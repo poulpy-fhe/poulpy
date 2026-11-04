@@ -168,8 +168,15 @@ fn is_aligned_custom<T>(ptr: *const T, align: usize) -> bool {
 /// `rev_m(r)` of the [`api`] notation: the `log2(m)` low bits of `r` reversed, for `m` a
 /// power of two and `r < m`.
 pub fn bit_reverse(r: usize, m: usize) -> usize {
-    debug_assert!(m.is_power_of_two() && r < m, "bit_reverse: r must be below the power of two m");
-    if m == 1 { 0 } else { r.reverse_bits() >> (usize::BITS - m.ilog2()) }
+    debug_assert!(
+        m.is_power_of_two() && r < m,
+        "bit_reverse: r must be below the power of two m"
+    );
+    if m == 1 {
+        0
+    } else {
+        r.reverse_bits() >> (usize::BITS - m.ilog2())
+    }
 }
 
 /// Returns `true` if `ptr` is aligned to [`DEFAULTALIGN`] bytes.
