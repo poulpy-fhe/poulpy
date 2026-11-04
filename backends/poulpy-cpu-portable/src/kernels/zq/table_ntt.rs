@@ -1,4 +1,5 @@
 use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
+use poulpy_hal::bit_reverse;
 
 use super::{ZqDFTExecute, zq_ntt_portable};
 
@@ -7,7 +8,7 @@ pub struct ZqNTTPortable;
 
 impl ZqDFTExecute<ZqNTTTable<UBig>, UBig> for ZqNTTPortable {
     fn zq_dft_execute(table: &ZqNTTTable<UBig>, data: &mut [UBig]) {
-        zq_ntt_portable(&table.q, &table.twiddles, data);
+        zq_ntt_portable(table, data);
     }
 }
 
@@ -64,12 +65,7 @@ pub(super) fn bit_reversed_powers(ring: &ConstDivisor, base: &UBig, n: usize) ->
     let mut power = ring.reduce(1u8);
     let mut res: Vec<UBig> = vec![UBig::ZERO; n];
     for k in 0..n {
-        let index: usize = if n == 1 {
-            0
-        } else {
-            k.reverse_bits() >> (usize::BITS - n.ilog2())
-        };
-        res[index] = power.residue();
+        res[bit_reverse(k, n)] = power.residue();
         power *= &base;
     }
     res

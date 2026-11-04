@@ -123,6 +123,9 @@
 //! - `rev_m(r)` reverses the `log2(m)` bits of `r`, with `rev_1(0) = 0`.
 //! - `omega(m,r) = exp(2*pi*I*(rev_m(r) + 1/4)/m)` is evaluation root `r`
 //!   of the raw complex transform.
+//! - For a transform over `Z/q`, `n` is the table degree returned by `n()`, and
+//!   `q` and `psi` are the odd modulus and the root, with `psi^n = -1 mod q`,
+//!   the table was built for.
 //!
 //! # Canonical form
 //!

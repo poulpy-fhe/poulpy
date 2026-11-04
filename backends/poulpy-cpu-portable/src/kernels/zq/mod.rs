@@ -8,6 +8,9 @@
 //! [`ZqNew`](poulpy_hal::api::ZqNew), [`ZqNTT`](poulpy_hal::api::ZqNTT) and
 //! [`ZqINTT`](poulpy_hal::api::ZqINTT). A SIMD crate can add its own executors and plug
 //! them into [`ZqPlan`].
+//!
+//! For a power-of-two `n` and an odd `q`, `psi^n = -1 mod q` makes `psi^2` a principal
+//! `n`-th root of unity, so the transform is invertible; `q` need not be prime.
 
 mod kernels;
 mod plan;

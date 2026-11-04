@@ -1853,7 +1853,7 @@ backend_test_suite! {
 mod zq {
     use dashu_int::UBig;
     use poulpy_cpu_oracle::ZqOracle;
-    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_parity};
+    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_parity, test_zq_ntt_rejects_wrong_length};
 
     use crate::kernels::zq::ZqPlan;
 
@@ -1863,13 +1863,18 @@ mod zq {
     }
 
     #[test]
+    fn test_zq_ntt_rejects_wrong_length_portable() {
+        test_zq_ntt_rejects_wrong_length::<ZqPlan<UBig>>();
+    }
+
+    #[test]
     fn test_zq_new_rejects_portable() {
         test_zq_new_rejects::<ZqPlan<UBig>>();
     }
 
     #[test]
     fn test_zq_ntt_parity_portable_oracle() {
-        test_zq_ntt_parity::<ZqPlan<UBig>, ZqOracle>();
+        test_zq_ntt_parity::<ZqOracle, ZqPlan<UBig>>();
     }
 }
 

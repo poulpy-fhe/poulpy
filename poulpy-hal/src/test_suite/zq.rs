@@ -1,8 +1,10 @@
 //! Direct evaluation oracles for negacyclic transform tables over `Z/q`.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
 
-use crate::api::ZqNew;
+use crate::{api::ZqNew, bit_reverse};
 
 /// `(n, q, psi)` cases: `q = p^e` for a prime `p = 1 mod 2n` and `psi` a primitive
 /// `2n`-th root modulo `q`, from 17 bits up to 186 bits, degrees 1 to 1024.
@@ -58,21 +60,13 @@ fn residues(n: usize, seed: u64, q: &UBig) -> Vec<UBig> {
         .collect()
 }
 
-fn rev(r: usize, n: usize) -> usize {
-    if n == 1 {
-        0
-    } else {
-        r.reverse_bits() >> (usize::BITS - n.ilog2())
-    }
-}
-
 /// The definition of `zq_ntt`, by Horner evaluation at `psi^(2 rev_n(r) + 1)`.
 fn direct_ntt(a: &[UBig], q: &UBig, psi: &UBig) -> Vec<UBig> {
     let ring = ConstDivisor::new(q.clone());
     let n: usize = a.len();
     (0..n)
         .map(|r| {
-            let x = ring.reduce(psi.clone()).pow(&UBig::from(2 * rev(r, n) + 1));
+            let x = ring.reduce(psi.clone()).pow(&UBig::from(2 * bit_reverse(r, n) + 1));
             a.iter()
                 .rev()
                 .fold(ring.reduce(0u8), |acc, c| acc * &x + ring.reduce(c.clone()))
@@ -123,24 +117,46 @@ pub fn test_zq_ntt<T: ZqNew<UBig>>() {
     }
 }
 
-/// Checks that two implementations return the same residues, forward and inverse, on the
-/// cases of [`test_zq_ntt`] and on edge inputs: zeros, `q - 1` everywhere, an impulse.
-pub fn test_zq_ntt_parity<A: ZqNew<UBig>, B: ZqNew<UBig>>() {
+/// Checks that the tested implementation `BT` returns the residues of the reference `BR`,
+/// forward and inverse, on the cases of [`test_zq_ntt`] and on edge inputs: zeros, `q - 1`
+/// everywhere, an impulse.
+pub fn test_zq_ntt_parity<BR: ZqNew<UBig>, BT: ZqNew<UBig>>() {
     for (n, q, psi) in cases() {
-        let (a, b) = (A::new(n, &q, &psi), B::new(n, &q, &psi));
+        let (table_ref, table_test) = (BR::new(n, &q, &psi), BT::new(n, &q, &psi));
         let mut impulse: Vec<UBig> = vec![UBig::ZERO; n];
         impulse[n / 2] = UBig::ONE;
         let inputs: [Vec<UBig>; 4] = [vec![UBig::ZERO; n], vec![&q - UBig::ONE; n], impulse, residues(n, 3, &q)];
         for (sample, input) in inputs.iter().enumerate() {
-            let (mut have, mut want) = (input.clone(), input.clone());
-            a.zq_ntt(&mut have);
-            b.zq_ntt(&mut want);
+            let (mut want, mut have) = (input.clone(), input.clone());
+            table_ref.zq_ntt(&mut want);
+            table_test.zq_ntt(&mut have);
             assert_eq!(have, want, "n={n}, q={q}, sample={sample}: forward");
-            let (mut have, mut want) = (input.clone(), input.clone());
-            a.zq_intt(&mut have);
-            b.zq_intt(&mut want);
+            let (mut want, mut have) = (input.clone(), input.clone());
+            table_ref.zq_intt(&mut want);
+            table_test.zq_intt(&mut have);
             assert_eq!(have, want, "n={n}, q={q}, sample={sample}: inverse");
         }
+    }
+}
+
+/// Checks that both transforms refuse a slice whose length is not the table degree and leave
+/// it unchanged: empty, a smaller power of two, one element short or over, twice the degree.
+pub fn test_zq_ntt_rejects_wrong_length<T: ZqNew<UBig>>() {
+    let (q, psi) = prime_power_root(4, &UBig::from(65537u32), 1);
+    let table = T::new(16, &q, &psi);
+    for len in [0, 8, 15, 17, 32] {
+        let original: Vec<UBig> = residues(len, 4, &q);
+        let mut data: Vec<UBig> = original.clone();
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| table.zq_ntt(&mut data))).is_err(),
+            "length {len}: forward"
+        );
+        assert_eq!(data, original, "length {len}: forward wrote");
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| table.zq_intt(&mut data))).is_err(),
+            "length {len}: inverse"
+        );
+        assert_eq!(data, original, "length {len}: inverse wrote");
     }
 }
 

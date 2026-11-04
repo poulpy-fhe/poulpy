@@ -11,7 +11,7 @@ pub struct ZqINTTPortable;
 
 impl ZqDFTExecute<ZqINTTTable<UBig>, UBig> for ZqINTTPortable {
     fn zq_dft_execute(table: &ZqINTTTable<UBig>, data: &mut [UBig]) {
-        zq_intt_portable(&table.q, &table.twiddles, &table.n_inv, &table.last, data);
+        zq_intt_portable(table, data);
     }
 }
 
@@ -68,5 +68,9 @@ impl ZqINTTTable<UBig> {
 
     pub fn n_inv(&self) -> &UBig {
         &self.n_inv
+    }
+
+    pub fn last(&self) -> &UBig {
+        &self.last
     }
 }

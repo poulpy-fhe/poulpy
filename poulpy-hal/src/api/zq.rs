@@ -22,9 +22,9 @@ pub trait ZqNTT<W>: ZqN {
     /// class      basis
     /// mutation   in-place
     /// definition data[r] = sum_{0 <= t < n} old(data)[t] * psi^((2 rev_n(r) + 1) t) mod q for every 0 <= r < n
-    /// domain     data: n residues in [0, q), where q and psi are the modulus and root the table was built for
+    /// domain     data: n residues in [0, q)
     /// ensures    every element of data is written in [0, q); the result is the evaluation of old(data) at the n roots of X^n + 1 in bit-reversed order
-    /// test       test_zq_ntt
+    /// test       test_zq_ntt, test_zq_ntt_rejects_wrong_length
     /// ```
     fn zq_ntt(&self, data: &mut [W]);
 }
@@ -38,17 +38,14 @@ pub trait ZqINTT<W>: ZqN {
     /// class      basis
     /// mutation   in-place
     /// definition data[t] = n^(-1) * sum_{0 <= r < n} old(data)[r] * psi^(-(2 rev_n(r) + 1) t) mod q for every 0 <= t < n
-    /// domain     data: n residues in [0, q), where q and psi are the modulus and root the table was built for
+    /// domain     data: n residues in [0, q)
     /// ensures    every element of data is written in [0, q); zq_intt after zq_ntt returns the original residues exactly
-    /// test       test_zq_ntt
+    /// test       test_zq_ntt, test_zq_ntt_rejects_wrong_length
     /// ```
     fn zq_intt(&self, data: &mut [W]);
 }
 
 /// Constructs a precomputed negacyclic transform table over `Z/q`.
-///
-/// For a power-of-two `n` and an odd `q`, `psi^n = -1 mod q` makes `psi^2` a principal
-/// `n`-th root of unity, so the transform is invertible; `q` need not be prime.
 ///
 /// ```text
 /// op         ZqNew::new(n, q, psi)

@@ -1,5 +1,7 @@
 use dashu_int::UBig;
 
+use super::{ZqINTTTable, ZqNTTTable};
+
 /// Forward negacyclic NTT over `Z/q` in place: Cooley-Tukey, natural order in, bit-reversed
 /// order out.
 ///
@@ -9,8 +11,9 @@ use dashu_int::UBig;
 ///
 /// # Panics
 ///
-/// When `data` and `twiddles` differ in length.
-pub fn zq_ntt_portable(q: &UBig, twiddles: &[UBig], data: &mut [UBig]) {
+/// When the length of `data` is not the table degree.
+pub fn zq_ntt_portable(table: &ZqNTTTable<UBig>, data: &mut [UBig]) {
+    let (q, twiddles): (&UBig, &[UBig]) = (table.q(), table.twiddles());
     let n: usize = data.len();
     assert!(n == twiddles.len(), "zq ntt: data length must equal the degree");
     let mut t: usize = n;
@@ -42,8 +45,10 @@ pub fn zq_ntt_portable(q: &UBig, twiddles: &[UBig], data: &mut [UBig]) {
 ///
 /// # Panics
 ///
-/// When `data` and `twiddles` differ in length.
-pub fn zq_intt_portable(q: &UBig, twiddles: &[UBig], n_inv: &UBig, last: &UBig, data: &mut [UBig]) {
+/// When the length of `data` is not the table degree.
+pub fn zq_intt_portable(table: &ZqINTTTable<UBig>, data: &mut [UBig]) {
+    let (q, twiddles): (&UBig, &[UBig]) = (table.q(), table.twiddles());
+    let (n_inv, last): (&UBig, &UBig) = (table.n_inv(), table.last());
     let n: usize = data.len();
     assert!(n == twiddles.len(), "zq ntt: data length must equal the degree");
     let mut t: usize = 1;

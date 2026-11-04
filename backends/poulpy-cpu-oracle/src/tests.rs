@@ -672,13 +672,18 @@ mod bin_fhe_tests {
 }
 
 mod zq {
-    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt};
+    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length};
 
     use crate::ZqOracle;
 
     #[test]
     fn test_zq_ntt_oracle() {
         test_zq_ntt::<ZqOracle>();
+    }
+
+    #[test]
+    fn test_zq_ntt_rejects_wrong_length_oracle() {
+        test_zq_ntt_rejects_wrong_length::<ZqOracle>();
     }
 
     #[test]

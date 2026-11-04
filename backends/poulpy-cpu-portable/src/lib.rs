@@ -27,6 +27,8 @@
 //!   comparison.
 //! - `enable-ckks`: implies `enable-core` and adds the `poulpy-ckks` layer.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
+//! - `enable-gbfv`: registers the `poulpy-gbfv` batch encoder suite on the `Z/q` transform in
+//!   this crate's tests. It adds nothing to the library.
 //!
 //! # Platform support
 //!
