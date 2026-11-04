@@ -693,4 +693,7 @@ mod zq {
 }
 
 #[cfg(feature = "enable-gbfv")]
-poulpy_gbfv::gbfv_batch_encoder_test_suite!(mod gbfv_zq_oracle, transform = crate::ZqOracle);
+mod gbfv {
+    poulpy_gbfv::gbfv_backend_test_suite!(mod fft64, backend = crate::FFT64Oracle);
+    poulpy_gbfv::gbfv_backend_test_suite!(mod ntt4x30, backend = crate::NTT4x30Oracle);
+}
