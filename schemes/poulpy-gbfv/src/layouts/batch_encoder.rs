@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
 use poulpy_core::layouts::TorusPrecision;
-use poulpy_hal::{bit_reverse, layouts::Module};
+use poulpy_hal::layouts::Module;
 
 use super::{GBFVPlaintextModulus, residue_limbs, validation::check_module_degree};
 use crate::oep::GBFVEncodingImpl;
@@ -163,28 +163,6 @@ fn batch_root(ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n
     let ring: ConstDivisor = ConstDivisor::new(characteristic.pow(max_hensel_exponent));
     let root_of_unity: UBig = ring.reduce(root).pow(&characteristic.pow(max_hensel_exponent - 1)).residue();
     Ok((characteristic, root_of_unity))
-}
-
-/// For every slot position `pos < n = 2^log_n`, the index in the output of the forward
-/// NTT of degree `n`, which holds the value at `psi^(2 brv(index) + 1)`, of the root
-/// `psi^(e(pos))`, `e(pos) = (-1)^j 5^i mod 2n` for `pos = 2 i + j` (`e(0) = 1` for `n = 1`).
-///
-/// Plan material for a backend whose forward transform has the output order of
-/// [`ZqNTT`](poulpy_hal::api::ZqNTT).
-pub fn slot_ntt_indices(log_n: usize) -> Vec<usize> {
-    let two_n: usize = 2 << log_n;
-    let index = |e: usize| bit_reverse((e - 1) / 2, 1 << log_n);
-    if log_n == 0 {
-        return vec![index(1)];
-    }
-    let mut indices: Vec<usize> = Vec::with_capacity(1 << log_n);
-    let mut power: usize = 1;
-    for _ in 0..(1 << log_n) / 2 {
-        indices.push(index(power));
-        indices.push(index(two_n - power));
-        power = power * 5 % two_n;
-    }
-    indices
 }
 
 /// `w_0^k mod p`, with `w_0 = g^((p - 1) / 2n)`, `n = 2^log_n`, `g` the smallest
@@ -370,10 +348,12 @@ mod tests {
         // slots are roots of `t(X^(n/n_t))` modulo `p`.
         let t: GBFVPlaintextModulus = magma_modulus();
         let (p, w) = batch_root(&t, 2, 9).unwrap();
-        let indices: Vec<usize> = slot_ntt_indices(9);
-        for k in 0..512 / t.n() {
-            let e: usize = 2 * bit_reverse(indices[k * t.n()], 512) + 1;
+        // Slot position `k n_t` has the exponent `5^(k n_t / 2)` modulo `2n`.
+        let step: usize = (0..t.n() / 2).fold(1, |power, _| power * 5 % 1024);
+        let mut e: usize = 1;
+        for _ in 0..512 / t.n() {
             assert_eq!(pow_mod(&w, &UBig::from(e * 512 / t.n()), &p), UBig::from(2u8));
+            e = e * step % 1024;
         }
     }
 

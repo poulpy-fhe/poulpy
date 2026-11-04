@@ -15,15 +15,15 @@ use dashu_int::{
 use poulpy_core::layouts::{Base2K, Degree, LWEInfos, TorusPrecision};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, Module, ScratchArena, ScratchOwned, VecZnx},
+    layouts::{Backend, HostDataMut, HostDataRef, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView, ZnxViewMut},
 };
 
 use crate::{
     api::{GBFVEncodingHostOps, GBFVEncodingOps},
     layouts::{
         GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
-        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
-        read_plaintext_coeff, read_residue, reduce, write_plaintext_coeff, write_residue,
+        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue,
+        reduce, write_residue,
     },
     oep::GBFVEncodingImpl,
 };
@@ -180,17 +180,40 @@ fn plaintext<BE: GBFVEncodingImpl>(
     module.gbfv_plaintext_alloc(Degree(n as u32), Base2K(base2k as u32), encoder.plaintext_min_k())
 }
 
+/// The signed integer at coefficient `index` of column 0 of `a`.
+fn coeff_value<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
+    (0..a.size()).fold(IBig::ZERO, |value, limb| (value << base2k) + IBig::from(a.at(0, limb)[index]))
+}
+
+/// Writes `value` at coefficient `index` of column 0 of `res`, in balanced digits.
+fn set_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: &IBig) {
+    let half: IBig = IBig::ONE << (base2k - 1);
+    let base: UBig = UBig::ONE << base2k;
+    let mut rest: IBig = value.clone();
+    for limb in (0..res.size()).rev() {
+        let digit: IBig = IBig::from(reduce(&(&rest + &half), &base)) - &half;
+        rest = (rest - &digit) / IBig::from(base.clone());
+        res.at_mut(0, limb)[index] = i64::try_from(digit).expect("a digit fits a word");
+    }
+}
+
+/// The digits of `pt`, limb by limb.
+fn digits<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<Vec<i64>> {
+    let host = pt.to_host_owned::<BE>();
+    (0..pt.max_size()).map(|limb| host.data().at(0, limb).to_vec()).collect()
+}
+
 /// The coefficients of `pt`, as signed integers.
-pub fn download_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<IBig> {
+fn download_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<IBig> {
     let host = pt.to_host_owned::<BE>();
     let base2k: usize = pt.base2k().as_usize();
     (0..pt.n().as_usize())
-        .map(|index| read_plaintext_coeff(host.data(), base2k, index))
+        .map(|index| coeff_value(host.data(), base2k, index))
         .collect()
 }
 
 /// Overwrites the coefficients of `pt`.
-pub fn upload_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &mut GBFVPlaintextOwned<BE>, values: &[IBig]) {
+fn upload_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &mut GBFVPlaintextOwned<BE>, values: &[IBig]) {
     let (n, size, base2k): (usize, usize, usize) = (pt.n().as_usize(), pt.max_size(), pt.base2k().as_usize());
     let mut host: VecZnx<AlignedBuf, i64> = VecZnx::from_data(
         alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(n, 1, size)),
@@ -199,7 +222,7 @@ pub fn upload_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &mut GBFVPlaintextO
         size,
     );
     for (index, value) in values.iter().enumerate() {
-        write_plaintext_coeff(&mut host, base2k, index, value.clone());
+        set_coeff(&mut host, base2k, index, value);
     }
     pt.copy_from_host_bytes::<BE>(host.data().as_ref());
 }
@@ -441,11 +464,43 @@ pub fn test_gbfv_encode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Modu
                         assert_eq!(download_host_residues(a), values, "the input changed");
                     },
                 );
+                let half: i64 = 1 << (base2k - 1);
+                assert!(
+                    digits::<BE>(&res).iter().flatten().all(|d| (-half..half).contains(d)),
+                    "digits not canonical: n={n}, base2k={base2k}"
+                );
                 let poly: Vec<UBig> = reduced(&download_host_plaintext::<BE>(&res), &q);
                 for (pos, e) in slot_exponents(n).into_iter().enumerate() {
                     assert_eq!(evaluate(&encoder, &poly, e), values[pos], "n={n}, base2k={base2k}, pos={pos}");
                 }
             }
+        }
+    }
+}
+
+/// `gbfv_encode_slots` keeps digits canonical on coefficients with a digit exactly at the
+/// balance point, `2^(base2k - 1)` on some limb, which random values do not reach.
+pub fn test_gbfv_encode_slots_balance_point<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+    for encoder in [magma_encoder(module), wide_encoder(module)] {
+        let q: UBig = encoder.modulus().clone();
+        for base2k in BASE2K {
+            let poly: Vec<UBig> = (0..4)
+                .map(|limb| UBig::ONE << (limb * base2k + base2k - 1))
+                .map(|c| if c < q { c } else { UBig::ZERO })
+                .collect();
+            let mut res: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, poly.len(), base2k);
+            with_residues::<BE, _>(
+                encoder.limbs(),
+                &slots_of(&encoder, &poly),
+                module.gbfv_encoding_tmp_bytes(poly.len(), &encoder),
+                |a, rest| module.gbfv_encode_slots(&encoder, &mut res, a, rest).unwrap(),
+            );
+            assert_eq!(reduced(&download_host_plaintext::<BE>(&res), &q), poly, "base2k={base2k}");
+            let half: i64 = 1 << (base2k - 1);
+            assert!(
+                digits::<BE>(&res).iter().flatten().all(|d| (-half..half).contains(d)),
+                "digits not canonical: base2k={base2k}"
+            );
         }
     }
 }
@@ -737,8 +792,8 @@ where
                     },
                 );
                 assert_eq!(
-                    download_host_plaintext::<BR>(&pt_ref),
-                    download_host_plaintext::<BT>(&pt_test),
+                    digits::<BR>(&pt_ref),
+                    digits::<BT>(&pt_test),
                     "encode: n={n}, base2k={base2k}"
                 );
                 let dirty: Vec<UBig> = vec![UBig::ONE; n];
@@ -812,6 +867,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_encode_slots() {
                 test_gbfv_encode_slots(&module());
+            }
+
+            #[test]
+            fn gbfv_encode_slots_balance_point() {
+                test_gbfv_encode_slots_balance_point(&module());
             }
 
             #[test]
