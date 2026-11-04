@@ -1,13 +1,9 @@
 //! GBFV layouts.
 
 mod batch_encoder;
-mod ntt;
 mod plaintext_modulus;
 
 pub use batch_encoder::GBFVBatchEncoder;
-pub use ntt::{
-    GBFVNttBuffer, GBFVNttBufferBackendMut, GBFVNttBufferBackendRef, GBFVNttBufferToBackendMut, GBFVNttBufferToBackendRef,
-    GBFVNttInfos, GBFVNttPlan, GBFVNttPlanBackendRef, GBFVNttPlanToBackendRef,
-};
-pub(crate) use ntt::{bit_reverse, read_residue, write_residue};
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) use batch_encoder::reduce;
 pub use plaintext_modulus::GBFVPlaintextModulus;

@@ -1849,3 +1849,29 @@ backend_test_suite! {
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
 }
+
+mod zq {
+    use dashu_int::UBig;
+    use poulpy_cpu_oracle::ZqOracle;
+    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_parity};
+
+    use crate::kernels::zq::ZqPlan;
+
+    #[test]
+    fn test_zq_ntt_portable() {
+        test_zq_ntt::<ZqPlan<UBig>>();
+    }
+
+    #[test]
+    fn test_zq_new_rejects_portable() {
+        test_zq_new_rejects::<ZqPlan<UBig>>();
+    }
+
+    #[test]
+    fn test_zq_ntt_parity_portable_oracle() {
+        test_zq_ntt_parity::<ZqPlan<UBig>, ZqOracle>();
+    }
+}
+
+#[cfg(feature = "enable-gbfv")]
+poulpy_gbfv::gbfv_batch_encoder_test_suite!(mod gbfv_zq_portable, transform = crate::kernels::zq::ZqPlan<dashu_int::UBig>);

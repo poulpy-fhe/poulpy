@@ -15,16 +15,14 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`layouts`] | The plaintext modulus, the batch encoder, and the NTT operands |
-//! | [`api`] | Public operations on `Module<BE>`: the negacyclic NTT over `Z/q` |
-//! | [`oep`] | Backend contracts and the reference opt-in macros |
-//! | [`reference`](mod@crate::reference) | Reference bodies of the backend contracts |
+//! | [`layouts`] | The plaintext modulus and the batch encoder |
+//! | `test_suite` | Transform-generic conformance tests of the batch encoder, behind the `test-utils` feature |
+//!
+//! The batch encoder runs a negacyclic NTT over `Z/p^e` through the `poulpy-hal`
+//! traits [`ZqNew`](poulpy_hal::api::ZqNew), [`ZqNTT`](poulpy_hal::api::ZqNTT) and
+//! [`ZqINTT`](poulpy_hal::api::ZqINTT); the caller chooses the implementation.
+//! Fallible operations return [`anyhow::Result`].
 
-pub mod api;
-mod delegates;
 pub mod layouts;
-pub mod oep;
-pub mod reference;
-
-/// Result of the fallible GBFV operations and setup constructors.
-pub type GBFVResult<T> = anyhow::Result<T>;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_suite;

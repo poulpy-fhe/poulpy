@@ -15,6 +15,8 @@ enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow"]
 enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe"]
 enable-mhe = ["dep:poulpy-mhe", "enable-core"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
+# Registers the GBFV batch encoder suite on the `Z/q` transform in the tests.
+enable-gbfv = []
 
 [dependencies]
 anyhow = {workspace = true, optional = true}
@@ -35,4 +37,5 @@ doctest = false
 [dev-dependencies]
 once_cell = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}

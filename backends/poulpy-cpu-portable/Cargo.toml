@@ -15,6 +15,8 @@ enable-core = []
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-ckks = ["dep:poulpy-ckks", "enable-core"]
 enable-mhe = ["dep:poulpy-mhe", "enable-core"]
+# Registers the GBFV batch encoder suite on the `Z/q` transform in the tests.
+enable-gbfv = []
 # Ships the portable comparison adapters other backend crates test against.
 # They panic outside a controlled-sampling scope, so keep this out of a build
 # that is not running tests: enable it from `[dev-dependencies]` only.
@@ -108,6 +110,7 @@ required-features = ["enable-blas"]
 poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas"]}
 paste = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
