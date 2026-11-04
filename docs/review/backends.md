@@ -58,10 +58,6 @@ This file adds the rules specific to the CPU backend crates (`poulpy-cpu-portabl
   - word-compat: the portable sibling.
 - **Encryption parity compares draws.** Encryption and key-generation parity runs under `with_backend_samples` against a backend drawing the same values from a seed (a twin's base, both on one `impl_sampling_host!` word family) or a `ControlledSampling*` type (`ControlledSamplingFFT64Portable` or its CI form for the SIMD crates, `ControlledSamplingFFT64Oracle` or its CI form for poulpy-cpu-portable, each serving both families), never a plain oracle type.
 
-### 3.6. GBFV
-
-- **GBFV registration.** The serial standard-ring types of poulpy-cpu-portable call `impl_gbfv_encoding!` and the oracle's call `impl_oracle_gbfv_encoding!`, both behind `enable-gbfv`, each portable type running parity against the oracle of its family. Rayon, SIMD and GPU types stay out until they ship an encoder, so the hand-kept lists of section 3.3 do not carry this family.
-
 ## 4. Overrides
 
 - **Specialize at the lowest level.** A CPU backend specializes at the lowest level reaching the operation: (a) its impl of the kernel trait the portable `*Default` body calls, forwarding the rest to `<op>_portable` or the trait default; (b) a split binding macro plus hand-written methods; (c) a hand-written family only for a transform-domain or prepared representation unlike portable's.
