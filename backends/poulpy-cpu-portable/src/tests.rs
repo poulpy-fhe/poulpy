@@ -1849,3 +1849,39 @@ backend_test_suite! {
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
 }
+
+mod zq {
+    use dashu_int::UBig;
+    use poulpy_cpu_oracle::ZqOracle;
+    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_parity, test_zq_ntt_rejects_wrong_length};
+
+    use crate::kernels::zq::ZqPlan;
+
+    #[test]
+    fn test_zq_ntt_portable() {
+        test_zq_ntt::<ZqPlan<UBig>>();
+    }
+
+    #[test]
+    fn test_zq_ntt_rejects_wrong_length_portable() {
+        test_zq_ntt_rejects_wrong_length::<ZqPlan<UBig>>();
+    }
+
+    #[test]
+    fn test_zq_new_rejects_portable() {
+        test_zq_new_rejects::<ZqPlan<UBig>>();
+    }
+
+    #[test]
+    fn test_zq_ntt_parity_portable_oracle() {
+        test_zq_ntt_parity::<ZqOracle, ZqPlan<UBig>>();
+    }
+}
+
+#[cfg(feature = "enable-gbfv")]
+mod gbfv {
+    poulpy_gbfv::gbfv_backend_test_suite!(mod fft64, backend = crate::FFT64Portable);
+    poulpy_gbfv::gbfv_backend_test_suite!(mod ntt4x30, backend = crate::NTT4x30Portable);
+    poulpy_gbfv::gbfv_parity_test_suite!(mod fft64_parity, backend_ref = poulpy_cpu_oracle::FFT64Oracle, backend_test = crate::FFT64Portable);
+    poulpy_gbfv::gbfv_parity_test_suite!(mod ntt4x30_parity, backend_ref = poulpy_cpu_oracle::NTT4x30Oracle, backend_test = crate::NTT4x30Portable);
+}

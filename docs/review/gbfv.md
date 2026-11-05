@@ -1,0 +1,21 @@
+# poulpy-gbfv review rules
+
+## 1. Scheme model
+
+- **`t` is a ring element.** A new operation takes a `GBFVPlaintextModulus` and holds for every `t`, never assuming an integer: dividing by `t` goes through `numerator / characteristic`, and its tests run a constant and a non-constant `t`.
+- **Subrings.** A new operation taking a ring element accepts it in its smallest subring and acts through the embedding `X -> X^(N/n)`, with a test at `n < N`.
+- **Encoding stays free of `t`.** A new encoding operation reads no `t` and reduces nothing modulo `t`: only an operation that fixes a plaintext modulus (encryption, decryption, plaintext arithmetic) does.
+- **One encoder per slot space.** A new operation combining plaintexts takes one encoder, so their slots line up, and positions come from its slot order, tested against the automorphism the operation relies on.
+
+## 2. Integration with the workspace
+
+- **Core first.** A new polynomial or ciphertext layout wraps its core layout, code that does not depend on `t` goes in core or hal, and a missing seam is added there, never reimplemented in gbfv.
+- **Large integers stay on the host.** `UBig` and `IBig` appear only in setup, host-named adapters and CPU kernels, and a new host operation is an adapter over a backend-operand operation, with one transfer each way. Their workspace in a CPU kernel is the only per-call heap allocation allowed, as the arena holds no `UBig`.
+- **No width or CRT assumption.** New code on residues takes its width from the encoder, never from a word, `i128` or a CRT split of `p^e`, and its tests run at 49 and 186 bits.
+- **Tables follow their inputs.** A new table depending on `p`, `e` or `t` lives on the object owning those values and is built once; a table depending only on the degree lives in `ModulePlanCache`.
+- **Encoder degrees.** A new per-degree table or slot sweep runs from degree 1 to `encoder.n()`, not from `BE::MIN_DEGREE`, because the encoder serves degrees the module floor excludes.
+
+## 3. Backends
+
+- **New hooks.** A new hook has a contract block, a portable kernel and an oracle body, as a hal basis operation, with no `reference` module; a composition of hooks is a derived default.
+- **Hooks stay device-ready.** A new hook takes backend operands in a fixed format and keeps its working format private, and a value precondition generic code cannot check is a `domain` line of its contract.

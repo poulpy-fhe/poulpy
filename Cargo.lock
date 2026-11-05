@@ -3471,6 +3471,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
  "rand 0.10.3",
@@ -3496,6 +3497,7 @@ dependencies = [
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-oracle",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "poulpy-mhe",
@@ -3527,6 +3529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "poulpy-gbfv"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "dashu-int",
+ "poulpy-core",
+ "poulpy-hal",
+]
+
+[[package]]
 name = "poulpy-gpu-portable"
 version = "0.10.0"
 dependencies = [
@@ -3555,6 +3567,7 @@ dependencies = [
  "bytemuck",
  "byteorder",
  "dashu-float",
+ "dashu-int",
  "itertools 0.15.0",
  "libc",
  "once_cell",

@@ -10,6 +10,7 @@ Read `workspace.md`, then each file the diff selects, all in full:
 - `core.md`: `poulpy-core/`.
 - `ckks.md`: `schemes/poulpy-ckks/`.
 - `bin-fhe.md`: `schemes/poulpy-bin-fhe/`.
+- `gbfv.md`: `schemes/poulpy-gbfv/`.
 - `mhe.md`: `poulpy-mhe/`.
 - `blas.md`: `libs/poulpy-blas/`.
 - `backends.md`: `backends/poulpy-cpu-*/` (portable, rayon, avx, avx512, arm, oracle), `.github/`, or a new or changed OEP trait or method, opt-in or registration macro or public test suite in any crate.
