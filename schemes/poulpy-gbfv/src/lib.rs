@@ -15,14 +15,19 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`layouts`] | The plaintext modulus and the batch encoder |
-//! | `test_suite` | Transform-generic conformance tests of the batch encoder, behind the `test-utils` feature |
+//! | [`api`] | The encoding operations on `Module` |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext and the slot residues |
+//! | [`oep`] | The backend extension point |
+//! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
 //!
-//! The batch encoder runs a negacyclic NTT over `Z/p^e` through the `poulpy-hal`
-//! traits [`ZqNew`](poulpy_hal::api::ZqNew), [`ZqNTT`](poulpy_hal::api::ZqNTT) and
-//! [`ZqINTT`](poulpy_hal::api::ZqINTT); the caller chooses the implementation.
-//! Fallible operations return [`anyhow::Result`].
+//! The batch encoder runs a negacyclic transform over `Z/p^e` behind
+//! [`GBFVEncodingImpl`](oep::GBFVEncodingImpl), so a backend picks its kernels and its
+//! working format, and values stay on the backend between host transfers. Fallible
+//! operations return [`anyhow::Result`].
 
+pub mod api;
+mod delegates;
 pub mod layouts;
+pub mod oep;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_suite;

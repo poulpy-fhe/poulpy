@@ -1,20 +1,26 @@
 //! The GBFV batch encoder.
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
-use poulpy_hal::{api::ZqNew, bit_reverse, layouts::MAX_RING_DEGREE};
+use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
+use poulpy_core::layouts::TorusPrecision;
+use poulpy_hal::layouts::Module;
 
-use super::GBFVPlaintextModulus;
+use super::{GBFVPlaintextModulus, residue_limbs, validation::check_module_degree};
+use crate::oep::GBFVEncodingImpl;
 
-/// GBFV batch encoder over a prime characteristic `p`, with the negacyclic transform `T`
-/// over `Z/p^e`.
+/// GBFV batch encoder over a prime characteristic `p`, with the negacyclic transform over
+/// `Z/p^e` of the backend `BE`.
 ///
 /// Holds one primitive `2n`-th root of unity `w` modulo `p^e`, for the maximum ring
 /// degree `n` and the maximum Hensel lifting exponent `e`, that is also a root of the
 /// plaintext modulus `t`, embedded in degree `n` as `t(X^(n/n_t))`. Plaintext moduli of
 /// characteristic `p^k`, `k <= e`, that vanish at this root, such as the powers of `t`
-/// and `p`, encode with it, so their slots line up. It also holds, for every degree
-/// `n' <= n`, one transform table for the root `w^(n/n')` and the slot map, built once.
+/// and `p`, encode with it, so their slots line up. It also holds the backend's plans for
+/// every degree `n' <= n` and the root `w^(n/n')`, built once.
+///
+/// The slots of degree `n'` are the values at the roots `w'^(e(pos))` of `X^n' + 1`,
+/// `w' = w^(n/n')`, in the order `pos = 2 i + j -> e(pos) = (-1)^j 5^i mod 2n'`
+/// (`e(0) = 1` for `n' = 1`).
 ///
 /// The root is fixed as a function of `p`, `n` and `t`:
 /// - modulo `p`, `w = w_0^k` with `w_0 = g^((p - 1) / 2n)`, `g` the smallest quadratic
@@ -27,7 +33,7 @@ use super::GBFVPlaintextModulus;
 ///
 /// The roots of smaller degrees are compatible: the root for degree `n_t <= n' <= n` is
 /// `w^(n/n')`, the same root that an encoder of maximum degree `n'` holds.
-pub struct GBFVBatchEncoder<T> {
+pub struct GBFVBatchEncoder<BE: GBFVEncodingImpl> {
     /// Prime characteristic `p`.
     characteristic: UBig,
     /// Maximum Hensel lifting exponent `e`.
@@ -38,110 +44,52 @@ pub struct GBFVBatchEncoder<T> {
     root_of_unity: UBig,
     /// `p^e`.
     modulus: UBig,
-    /// `plans[log_n']`: the transform of degree `2^log_n'` modulo `p^e` for the root
-    /// `w^(n / 2^log_n')`.
-    plans: Vec<T>,
-    /// `slot_indices[log_n']`: the output index of the forward NTT of degree `2^log_n'` for
-    /// every slot position.
-    slot_indices: Vec<Vec<usize>>,
+    /// 64-bit words of a residue modulo `p^e`.
+    limbs: usize,
+    /// The backend's plans for every degree up to `n`.
+    plans: BE::Plans,
 }
 
-impl<T: ZqNew<UBig>> GBFVBatchEncoder<T> {
+impl<BE: GBFVEncodingImpl> GBFVBatchEncoder<BE> {
     /// Builds the batch encoder for the characteristic `p` of `ptxt_mod`, the maximum
     /// Hensel lifting exponent `max_hensel_exponent` and the maximum ring degree
-    /// `n = 2^log_n`: precomputes its root of unity, and one transform and slot map per degree.
+    /// `n = 2^log_n`: precomputes its root of unity and the backend's plans for every
+    /// degree.
     ///
     /// Errors when:
+    /// - `n` exceeds the degree of `module`;
     /// - `max_hensel_exponent` is zero;
-    /// - `n` exceeds [`MAX_RING_DEGREE`];
     /// - `t` does not live in the ring of degree `n`;
     /// - `p` is not `1` modulo `2n`, or not prime;
     /// - the norm of `t` is not `p`, so that `t` is not a prime of degree one.
     ///
     /// The primality test is deterministic Miller-Rabin over the first 13 prime bases:
     /// a proof below `3.3 * 10^24`, a strong probable-prime test above.
-    pub fn new(ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n: usize) -> Result<Self> {
+    pub fn new(module: &Module<BE>, ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n: usize) -> Result<Self> {
+        check_module_degree(module, log_n)?;
         let (characteristic, root_of_unity): (UBig, UBig) = batch_root(ptxt_mod, max_hensel_exponent, log_n)?;
         let modulus: UBig = characteristic.pow(max_hensel_exponent);
         let ring: ConstDivisor = ConstDivisor::new(modulus.clone());
-        let plans: Vec<T> = (0..=log_n)
+        let roots: Vec<UBig> = (0..=log_n)
             .map(|log_degree| {
-                let root: UBig = ring
-                    .reduce(root_of_unity.clone())
+                ring.reduce(root_of_unity.clone())
                     .pow(&(UBig::ONE << (log_n - log_degree)))
-                    .residue();
-                T::new(1 << log_degree, &modulus, &root)
+                    .residue()
             })
             .collect();
-        let slot_indices: Vec<Vec<usize>> = (0..=log_n).map(slot_ntt_indices).collect();
+        let plans: BE::Plans = BE::gbfv_encoding_plans_create(module, &modulus, &roots);
+        let limbs: usize = residue_limbs(&modulus);
         Ok(Self {
             characteristic,
             max_hensel_exponent,
             log_n,
             root_of_unity,
             modulus,
+            limbs,
             plans,
-            slot_indices,
         })
     }
 
-    /// Encodes `slots` modulo `p^e` into the polynomial of degree less than
-    /// `n' = slots.len() * sparsity` that takes them in the slots of `(Z/p^e)[X]/(X^n' + 1)`.
-    ///
-    /// The slots of degree `n'` are the values at the roots `w'^(e(pos))` of `X^n' + 1`,
-    /// `w' = w^(n/n')`, in the order `pos = 2 i + j -> e(pos) = (-1)^j 5^i mod 2n'`
-    /// (`e(0) = 1` for `n' = 1`). Value `k` of `slots` goes to position `k * sparsity` and
-    /// the other positions are zero. The plaintext modulus plays no part: the result is
-    /// not reduced modulo `t`. Its `n'` coefficients are returned in `[0, p^e)`.
-    ///
-    /// Errors when `sparsity` is zero, or `n'` is not a power of two at most `n`.
-    pub fn embed_in_slots(&self, slots: &[IBig], sparsity: usize) -> Result<Vec<UBig>> {
-        ensure!(sparsity > 0, "batch encoder: sparsity must be positive");
-        let n: usize = slots
-            .len()
-            .checked_mul(sparsity)
-            .ok_or_else(|| anyhow::anyhow!("batch encoder: ring degree overflows usize"))?;
-        let (plan, indices) = self.plan(n)?;
-        let mut values: Vec<UBig> = vec![UBig::ZERO; n];
-        for (k, slot) in slots.iter().enumerate() {
-            values[indices[k * sparsity]] = reduce(slot, &self.modulus);
-        }
-        plan.zq_intt(&mut values);
-        Ok(values)
-    }
-
-    /// Retrieves the slots modulo `p^e` of `poly` in `(Z/p^e)[X]/(X^n' + 1)`,
-    /// `n' = poly.len()`: the values at positions `0, sparsity, 2 sparsity, ...` in the
-    /// order of [`Self::embed_in_slots`], in `[0, p^e)`. The plaintext modulus plays no
-    /// part.
-    ///
-    /// Errors when `n'` is not a power of two at most `n`, or `sparsity` is zero or does
-    /// not divide `n'`.
-    pub fn retrieve_slots(&self, poly: &[IBig], sparsity: usize) -> Result<Vec<UBig>> {
-        ensure!(
-            sparsity > 0 && poly.len().is_multiple_of(sparsity),
-            "batch encoder: sparsity must divide the ring degree"
-        );
-        let (plan, indices) = self.plan(poly.len())?;
-        let mut values: Vec<UBig> = poly.iter().map(|c| reduce(c, &self.modulus)).collect();
-        plan.zq_ntt(&mut values);
-        Ok((0..poly.len() / sparsity)
-            .map(|k| std::mem::take(&mut values[indices[k * sparsity]]))
-            .collect())
-    }
-
-    /// The transform and the slot map of degree `n'`.
-    fn plan(&self, n: usize) -> Result<(&T, &[usize])> {
-        ensure!(
-            n.is_power_of_two() && n <= self.n(),
-            "batch encoder: ring degree must be a power of two at most n"
-        );
-        let log_n: usize = n.trailing_zeros() as usize;
-        Ok((&self.plans[log_n], self.slot_indices[log_n].as_slice()))
-    }
-}
-
-impl<T> GBFVBatchEncoder<T> {
     /// Prime characteristic `p`.
     pub fn characteristic(&self) -> &UBig {
         &self.characteristic
@@ -166,6 +114,26 @@ impl<T> GBFVBatchEncoder<T> {
     pub fn root_of_unity(&self) -> &UBig {
         &self.root_of_unity
     }
+
+    /// The modulus `p^e`.
+    pub fn modulus(&self) -> &UBig {
+        &self.modulus
+    }
+
+    /// 64-bit words of a residue modulo `p^e`.
+    pub fn limbs(&self) -> usize {
+        self.limbs
+    }
+
+    /// An encoded width that holds every residue modulo `p^e`: `bits(p^e) + 2`, as
+    /// balanced digits do not reach `2^(E-1)`.
+    pub fn plaintext_min_k(&self) -> TorusPrecision {
+        TorusPrecision((self.modulus.bit_len() + 2) as u32)
+    }
+
+    pub(crate) fn plans(&self) -> &BE::Plans {
+        &self.plans
+    }
 }
 
 /// Validates the batch encoder parameters and returns the characteristic `p` and the root
@@ -174,10 +142,6 @@ fn batch_root(ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n
     ensure!(
         max_hensel_exponent > 0,
         "batch encoder: hensel lifting exponent must be positive"
-    );
-    ensure!(
-        log_n <= MAX_RING_DEGREE.trailing_zeros() as usize,
-        "batch encoder: ring degree exceeds the supported maximum"
     );
     ensure!(
         ptxt_mod.n() <= 1 << log_n,
@@ -199,31 +163,6 @@ fn batch_root(ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n
     let ring: ConstDivisor = ConstDivisor::new(characteristic.pow(max_hensel_exponent));
     let root_of_unity: UBig = ring.reduce(root).pow(&characteristic.pow(max_hensel_exponent - 1)).residue();
     Ok((characteristic, root_of_unity))
-}
-
-/// For every slot position `pos < n = 2^log_n`, the index in the output of the forward
-/// NTT of degree `n`, which holds the value at `psi^(2 brv(index) + 1)`, of the root
-/// `psi^(e(pos))`, `e(pos) = (-1)^j 5^i mod 2n` for `pos = 2 i + j` (`e(0) = 1` for `n = 1`).
-fn slot_ntt_indices(log_n: usize) -> Vec<usize> {
-    let two_n: usize = 2 << log_n;
-    let index = |e: usize| bit_reverse((e - 1) / 2, 1 << log_n);
-    if log_n == 0 {
-        return vec![index(1)];
-    }
-    let mut indices: Vec<usize> = Vec::with_capacity(1 << log_n);
-    let mut power: usize = 1;
-    for _ in 0..(1 << log_n) / 2 {
-        indices.push(index(power));
-        indices.push(index(two_n - power));
-        power = power * 5 % two_n;
-    }
-    indices
-}
-
-/// `x mod m` in `[0, m)`.
-pub(crate) fn reduce(x: &IBig, m: &UBig) -> UBig {
-    let m: IBig = IBig::from(m.clone());
-    UBig::try_from(((x % &m) + &m) % &m).expect("a reduced residue is non-negative")
 }
 
 /// `w_0^k mod p`, with `w_0 = g^((p - 1) / 2n)`, `n = 2^log_n`, `g` the smallest
@@ -298,6 +237,8 @@ fn is_prime(n: &UBig) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use dashu_int::IBig;
+
     use super::*;
     use crate::test_suite::{magma_modulus, pow_mod};
 
@@ -407,10 +348,12 @@ mod tests {
         // slots are roots of `t(X^(n/n_t))` modulo `p`.
         let t: GBFVPlaintextModulus = magma_modulus();
         let (p, w) = batch_root(&t, 2, 9).unwrap();
-        let indices: Vec<usize> = slot_ntt_indices(9);
-        for k in 0..512 / t.n() {
-            let e: usize = 2 * bit_reverse(indices[k * t.n()], 512) + 1;
+        // Slot position `k n_t` has the exponent `5^(k n_t / 2)` modulo `2n`.
+        let step: usize = (0..t.n() / 2).fold(1, |power, _| power * 5 % 1024);
+        let mut e: usize = 1;
+        for _ in 0..512 / t.n() {
             assert_eq!(pow_mod(&w, &UBig::from(e * 512 / t.n()), &p), UBig::from(2u8));
+            e = e * step % 1024;
         }
     }
 
@@ -419,7 +362,6 @@ mod tests {
         let t: GBFVPlaintextModulus = magma_modulus();
         // `2^16 + 1` is not 1 modulo `2^18`.
         assert!(batch_root(&t, 2, 17).is_err());
-        assert!(batch_root(&t, 2, 1000).is_err());
         assert!(batch_root(&t, 0, 9).is_err());
         // `X - 2` lives in degree 16, above the ring degree 8.
         assert!(batch_root(&t, 2, 3).is_err());

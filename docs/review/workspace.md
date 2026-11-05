@@ -4,7 +4,7 @@ This file holds the rules that apply to more than one crate; the crate files und
 
 ## 1. Workspace
 
-- **Dependency direction.** hal depends on no poulpy crate, core on hal, ckks, bin-fhe and mhe (scheme modules included) on hal and core, blas on hal, core and ckks, gbfv on hal; library crates never depend on `poulpy-cpu-*`, even as dev-dependencies, backends take scheme crates only behind `enable-<scheme>`, poulpy-cpu-rayon depends on poulpy-cpu-portable, never the reverse, and poulpy-cpu-oracle and poulpy-bench are dev-dependencies only.
+- **Dependency direction.** hal depends on no poulpy crate, core on hal, ckks, bin-fhe, mhe (scheme modules included) and gbfv on hal and core, blas on hal, core and ckks; library crates never depend on `poulpy-cpu-*`, even as dev-dependencies, backends take scheme crates only behind `enable-<scheme>`, poulpy-cpu-rayon depends on poulpy-cpu-portable, never the reverse, and poulpy-cpu-oracle and poulpy-bench are dev-dependencies only.
 - **No backend in library crates.** Library crates (hal, core, ckks, gbfv, bin-fhe, mhe, blas), rustdoc, comments, contract docs, suites and doc examples included, name no concrete backend type, backend crate or ISA ("an FFT backend" is generic); registrations, attestation routes, runnable examples and build commands belong in backend crates, READMEs and `docs/`, and per-target math routing is not a backend.
 - **Runnable examples.** Core and scheme examples live in `backends/poulpy-cpu-portable/examples`, each `[[example]]` entry's `required-features` enabling its layer; ISA crates keep only HAL-level examples of their own backends and bench binaries, and host-math examples may stay in their crate.
 - **One shared version.** All workspace crates carry the current `version`, bumped only by the release commit; `[workspace.dependencies]` gives published crates `path` plus `version`, unpublished ones (`publish = false`) `path` only and only as dev-dependencies of published crates.
@@ -84,7 +84,7 @@ This file holds the rules that apply to more than one crate; the crate files und
 | core | `()` or value; panic, release included | `std::io::Result` (serialization), `CoreError` (key-source lookups, key-layout coarsening; a variant lands with its first producer), `anyhow::Result` (polynomial-evaluation entry points) |
 | ckks | `CKKSResult<T>`: typed `CKKSCompositionError` for caller-branchable conditions, untyped `Internal` (`ckks_ensure!`/`ckks_bail!`) for invariants, backend failures and own arena checks; allocation, sizing and carving panic | `std::io::Result` (serialization), `anyhow::Result` (setup outside the API traits: plans, presets, approximations, key generation and preparation, host codecs, plan-material encoders), typed errors kept in the chain for `From<anyhow::Error>` |
 | bin-fhe | `()` or value; panic, key-lookup `Result`s included | `std::io::Result` (serialization) |
-| gbfv | `anyhow::Result` for caller input (setup and host encoding); transform construction panics as in hal | none |
+| gbfv | `anyhow::Result` for caller input (setup, backend encoding and host encoding); sizing, allocation, carving and transform construction panic as in hal | none |
 | mhe | `()` or value; panic, incompatible shares included | `std::io::Result` (serialization) |
 | blas | ckks's `CKKSResult`, no own error type, fixed failure order | `std::io::Result` (serialization), `anyhow::Result` (grid construction from blocks); allocations and factory preparations panic |
 
