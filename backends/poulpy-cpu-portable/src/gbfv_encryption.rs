@@ -7,31 +7,10 @@
 //! [`impl_gbfv_encryption!`](crate::impl_gbfv_encryption).
 
 use dashu_int::{IBig, ops::DivEuclid};
-use poulpy_gbfv::layouts::GBFVPlaintextModulus;
+use poulpy_gbfv::layouts::{GBFVPlaintextModulus, negacyclic_mul};
 use poulpy_hal::layouts::{HostDataMut, HostDataRef, VecZnx};
 
 use crate::gbfv_encoding::{read_coeff, write_coeff};
-
-/// `a * b` in `Z[X]/(X^n + 1)`, each operand of a degree dividing `n` standing for its
-/// embedding `X -> X^(n / degree)`.
-fn negacyclic_mul(a: &[IBig], b: &[IBig], n: usize) -> Vec<IBig> {
-    let (step_a, step_b): (usize, usize) = (n / a.len(), n / b.len());
-    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
-    for (i, x) in a.iter().enumerate() {
-        if *x == IBig::ZERO {
-            continue;
-        }
-        for (j, y) in b.iter().enumerate() {
-            let e: usize = i * step_a + j * step_b;
-            if e < n {
-                res[e] += x * y;
-            } else {
-                res[e - n] -= x * y;
-            }
-        }
-    }
-    res
-}
 
 /// The plaintext modulus `t`, the numerator `v` and the characteristic `c` of `1/t = v / c`.
 pub struct GBFVPtxtModPlans {
@@ -63,11 +42,19 @@ impl GBFVPtxtModPlans {
         let n: usize = res.n();
         let pad: usize = base2k * res.size() - k;
         let m: Vec<IBig> = (0..a.n()).map(|index| read_coeff(a, a_base2k, index)).collect();
-        let w: Vec<IBig> = negacyclic_mul(&m, &self.numerator, n);
+        // The product in the subring of `m` and `v`, which the embedding into degree `n`
+        // maps to the product of the embeddings: its coefficients land at stride `n / d`.
+        let w: Vec<IBig> = negacyclic_mul(&m, &self.numerator);
+        let stride: usize = n / w.len();
         let twice_c: IBig = &self.characteristic << 1;
-        for (index, w) in w.into_iter().enumerate() {
-            // `floor((2^(k + 1) w + c) / 2c) = round(2^k w / c)`, placed above the padding bits.
-            let y: IBig = ((w << (k + 1)) + &self.characteristic).div_euclid(&twice_c);
+        for index in 0..n {
+            let y: IBig = if index.is_multiple_of(stride) {
+                // `floor((2^(k + 1) w + c) / 2c) = round(2^k w / c)`.
+                ((&w[index / stride] << (k + 1)) + &self.characteristic).div_euclid(&twice_c)
+            } else {
+                IBig::ZERO
+            };
+            // Placed above the padding bits.
             write_coeff(res, base2k, index, y << pad);
         }
     }
@@ -86,7 +73,7 @@ impl GBFVPtxtModPlans {
         let y: Vec<IBig> = (0..n).map(|index| read_coeff(a, a_base2k, index)).collect();
         let half: IBig = IBig::ONE << (width - 1);
         let scale: IBig = IBig::ONE << width;
-        let x: Vec<IBig> = negacyclic_mul(&y, &self.t, n)
+        let x: Vec<IBig> = negacyclic_mul(&y, &self.t)
             .into_iter()
             .map(|u| (u + &half).div_euclid(&scale))
             .collect();
