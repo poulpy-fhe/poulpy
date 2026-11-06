@@ -1,8 +1,9 @@
-//! Backend-generic conformance tests of the batch encoder.
+//! Backend-generic conformance tests of the batch encoder, encryption and decryption.
 //!
 //! A backend registers the functional tests with
 //! [`gbfv_backend_test_suite!`](crate::gbfv_backend_test_suite) and compares two backends
-//! with [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
+//! with [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite) and, for the randomized
+//! encryption, [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
 
 use std::marker::PhantomData;
 
@@ -12,20 +13,25 @@ use dashu_int::{
     fast_div::ConstDivisor,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{Base2K, Degree, LWEInfos, TorusPrecision};
+use poulpy_core::{
+    GLWEDecrypt, GLWEEncryptSk,
+    api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling},
+    layouts::{Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, LWEInfos, Rank, TorusPrecision},
+};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
     layouts::{Backend, HostDataMut, HostDataRef, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView, ZnxViewMut},
+    source::Source,
 };
 
 use crate::{
-    api::{GBFVEncodingHostOps, GBFVEncodingOps},
+    api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps},
     layouts::{
-        GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
-        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue,
-        reduce, write_residue,
+        GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
+        GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue, reduce, write_residue,
     },
-    oep::GBFVEncodingImpl,
+    oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
 };
 
 /// Plaintext digit widths the tests run at.
@@ -822,6 +828,317 @@ where
     }
 }
 
+/// Core operations the encryption tests run: key generation, GLWE encryption and decryption.
+pub trait GBFVEncryptionTestModule<BE: Backend>:
+    GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWEPlaintextBytesOf<BE> + GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE>
+{
+}
+
+impl<BE: Backend, M> GBFVEncryptionTestModule<BE> for M where
+    M: GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWEPlaintextBytesOf<BE> + GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE>
+{
+}
+
+/// Ciphertext digit width and precision of the encryption tests: 8 limbs of 17 bits.
+const CT_BASE2K: usize = 17;
+const CT_K: usize = 136;
+
+/// Hamming weight of the ternary secrets of the encryption tests.
+const HAMMING_WEIGHT: usize = 128;
+
+/// Plaintext moduli of the encryption tests: the Magma binomial `X^32 - 2` in degree 16, an
+/// integer of 62 bits, a dense element of degree 8, `2 + 2i` whose inverse simplifies to
+/// `(1 - i) / 4`, and a negative integer.
+fn encryption_moduli() -> [GBFVPlaintextModulus; 5] {
+    [
+        magma_modulus(),
+        GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[2, 2]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[-7]).expect("valid plaintext modulus"),
+    ]
+}
+
+fn ct_layout(n: usize, rank: u32) -> GLWELayout {
+    GLWELayout {
+        n: n.into(),
+        base2k: CT_BASE2K.into(),
+        k: CT_K.into(),
+        rank: Rank(rank),
+    }
+}
+
+/// A prepared ternary secret of the degree and rank of `layout`, sampled from `seed`.
+fn secret<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8) -> GLWESecretPrepared<BE::OwnedBuf, BE>
+where
+    BE: Backend,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut raw = module.glwe_secret_alloc_from_infos(layout);
+    module.glwe_secret_fill_ternary_hw(
+        &mut raw,
+        HAMMING_WEIGHT.min(layout.n.as_usize()),
+        &mut Source::new([seed; 32]),
+    );
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(layout);
+    module.glwe_secret_prepare(&mut sk, &raw);
+    sk
+}
+
+/// Encrypts `pt` into `ct` from fixed seeds, in an arena of exactly its query.
+fn encrypt<BE>(
+    module: &Module<BE>,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    with_scratch::<BE, _>(module.gbfv_encrypt_sk_tmp_bytes(&*ct, ptxt_mod), |scratch| {
+        module.gbfv_encrypt_sk(
+            ct,
+            pt,
+            ptxt_mod,
+            sk,
+            &mut Source::new([3; 32]),
+            &mut Source::new([4; 32]),
+            scratch,
+        )
+    })
+}
+
+/// Decrypts `ct` into a plaintext at `base2k` of the minimum width of the plaintext modulus,
+/// in an arena of exactly its query, and returns its coefficients.
+fn decrypt<BE>(
+    module: &Module<BE>,
+    ct: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    base2k: usize,
+) -> Result<Vec<IBig>>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let k: usize = ptxt_mod.ptxt_mod().plaintext_min_k().as_usize().next_multiple_of(base2k);
+    let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
+    with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
+        module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch)
+    })?;
+    Ok(download_host_plaintext::<BE>(&pt))
+}
+
+/// `a(X^(n / a.len()))`, of degree `n`.
+fn embedded(a: &[IBig], n: usize) -> Vec<IBig> {
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (index, value) in a.iter().enumerate() {
+        res[index * (n / a.len())] = value.clone();
+    }
+    res
+}
+
+/// Every digit of every column of `ct`.
+fn ciphertext_digits<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -> Vec<Vec<i64>> {
+    let host = ct.to_host_owned::<BE>();
+    (0..host.data().cols())
+        .flat_map(|col| (0..host.data().size()).map(move |limb| (col, limb)))
+        .map(|(col, limb)| host.data().at(col, limb).to_vec())
+        .collect()
+}
+
+/// Decryption returns the encrypted plaintext flattened modulo `t`, for an integer, a
+/// binomial, a dense and a simplified `t`, a plaintext at the ciphertext degree and one of
+/// a quarter of it, and both output widths; the ciphertext records `t`.
+pub fn test_gbfv_encrypt_decrypt<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let n: usize = module.n();
+    let sk = secret(module, &ct_layout(n, 1), 1);
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, ptxt_mod);
+        for pt_n in [n, n / 4] {
+            let message: Vec<IBig> = pseudo_random(pt_n, index as u64, 52);
+            let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, BASE2K[index % 2]);
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+            encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+            assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
+            let expected: Vec<IBig> = ptxt_mod.flatten(&embedded(&message, n)).unwrap();
+            for base2k in BASE2K {
+                assert_eq!(
+                    decrypt(module, &ct, &prepared, &sk, base2k).unwrap(),
+                    expected,
+                    "t={:?}, pt_n={pt_n}, base2k={base2k}",
+                    ptxt_mod.ptxt_mod()
+                );
+            }
+        }
+    }
+}
+
+/// Slots at the sparsity of `t` survive encryption and decryption: they lie at roots of
+/// `t`, so flattening modulo `t` leaves them unchanged modulo `p`.
+pub fn test_gbfv_encrypt_decrypt_slots<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &ptxt_mod, 1, 9).unwrap();
+    let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, &ptxt_mod);
+    let sk = secret(module, &ct_layout(512, 1), 2);
+    let sparsity: usize = ptxt_mod.n();
+    let slots: Vec<IBig> = pseudo_random(512 / sparsity, 5, 17);
+    let poly: Vec<UBig> = embed(module, &encoder, &slots, sparsity, BASE2K[0]).unwrap();
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &signed(&poly), BASE2K[1]);
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(512, 1));
+    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, BASE2K[0]).unwrap();
+    assert_eq!(
+        retrieve(module, &encoder, &decrypted, sparsity).unwrap(),
+        reduced(&slots, encoder.modulus())
+    );
+}
+
+/// Encryption and decryption refuse a ciphertext and secret that do not match, a plaintext
+/// modulus or plaintext of a degree the ciphertext does not serve, a ciphertext without or
+/// with another plaintext modulus, an output too narrow or of another degree, and an arena
+/// below the query.
+pub fn test_gbfv_encryption_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let n: usize = module.n();
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, &ptxt_mod);
+    let other: GBFVPlaintextModulusPrepared<BE> =
+        GBFVPlaintextModulusPrepared::new(module, &GBFVPlaintextModulus::new(&[-7]).unwrap());
+    let sk = secret(module, &ct_layout(n, 1), 1);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
+
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    assert!(
+        decrypt(module, &fresh, &prepared, &sk, CT_BASE2K).is_err(),
+        "no plaintext modulus"
+    );
+
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    assert!(
+        decrypt(module, &ct, &other, &sk, CT_BASE2K).is_err(),
+        "another plaintext modulus"
+    );
+
+    let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
+    let mut narrow: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), (min_k - 1).into(), (min_k - 1).into());
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared), |scratch| {
+        module.gbfv_decrypt(&mut narrow, &ct, &prepared, &sk, scratch)
+    });
+    assert!(refused.is_err(), "output too narrow");
+    let mut half: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc((n / 2).into(), min_k.into(), min_k.into());
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared), |scratch| {
+        module.gbfv_decrypt(&mut half, &ct, &prepared, &sk, scratch)
+    });
+    assert!(refused.is_err(), "output of another degree");
+
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared) - 1, |scratch| {
+        let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
+        module.gbfv_decrypt(&mut res, &ct, &prepared, &sk, scratch)
+    });
+    assert!(refused.is_err(), "decryption arena below its query");
+    let refused = with_scratch::<BE, _>(module.gbfv_encrypt_sk_tmp_bytes(&ct, &prepared) - 1, |scratch| {
+        module.gbfv_encrypt_sk(
+            &mut ct,
+            &pt,
+            &prepared,
+            &sk,
+            &mut Source::new([3; 32]),
+            &mut Source::new([4; 32]),
+            scratch,
+        )
+    });
+    assert!(refused.is_err(), "encryption arena below its query");
+
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
+    assert!(encrypt(module, &mut rank2, &pt, &prepared, &sk).is_err(), "ranks differ");
+
+    // At degree 8, the plaintext modulus of degree 16 does not live in the ciphertext ring.
+    let sk8 = secret(module, &ct_layout(8, 1), 1);
+    let pt8: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(8, 1, 20), CT_BASE2K);
+    let mut ct8: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(8, 1));
+    assert!(encrypt(module, &mut ct8, &pt8, &prepared, &sk8).is_err(), "t above the ring");
+    assert!(
+        encrypt(module, &mut ct8, &pt, &other, &sk8).is_err(),
+        "plaintext above the ring"
+    );
+    assert!(
+        encrypt(module, &mut ct8, &pt8, &other, &sk).is_err(),
+        "secret of another degree"
+    );
+    assert!(ct8.ptxt_mod().is_none(), "a refused encryption must not record t");
+}
+
+/// Encryption and decryption agree on two backends, digit for digit, from the same seeds.
+///
+/// Backends map a seed to their own random stream, so the reference must sample through the
+/// tested backend: run it under
+/// [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
+pub fn test_gbfv_encryption_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+where
+    BR: GBFVEncryptionImpl<ZnxWord = i64>,
+    BT: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BR>: GBFVEncryptionTestModule<BR>,
+    Module<BT>: GBFVEncryptionTestModule<BT>,
+{
+    let n: usize = module_ref.n();
+    let (sk_ref, sk_test) = (
+        secret(module_ref, &ct_layout(n, 1), 1),
+        secret(module_test, &ct_layout(n, 1), 1),
+    );
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let prepared_ref: GBFVPlaintextModulusPrepared<BR> = GBFVPlaintextModulusPrepared::new(module_ref, ptxt_mod);
+        let prepared_test: GBFVPlaintextModulusPrepared<BT> = GBFVPlaintextModulusPrepared::new(module_test, ptxt_mod);
+        let message: Vec<IBig> = pseudo_random(n / 2, index as u64, 52);
+        let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+        let mut ct_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+        encrypt(
+            module_ref,
+            &mut ct_ref,
+            &plaintext_holding(module_ref, &message, CT_BASE2K),
+            &prepared_ref,
+            &sk_ref,
+        )
+        .unwrap();
+        encrypt(
+            module_test,
+            &mut ct_test,
+            &plaintext_holding(module_test, &message, CT_BASE2K),
+            &prepared_test,
+            &sk_test,
+        )
+        .unwrap();
+        assert_eq!(
+            ciphertext_digits::<BR>(&ct_ref),
+            ciphertext_digits::<BT>(&ct_test),
+            "encrypt: t={:?}",
+            ptxt_mod.ptxt_mod()
+        );
+        for base2k in BASE2K {
+            assert_eq!(
+                decrypt(module_ref, &ct_ref, &prepared_ref, &sk_ref, base2k).unwrap(),
+                decrypt(module_test, &ct_test, &prepared_test, &sk_test, base2k).unwrap(),
+                "decrypt: t={:?}, base2k={base2k}",
+                ptxt_mod.ptxt_mod()
+            );
+        }
+    }
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -918,6 +1235,21 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_retrieve_slots_host_scratch_budget() {
                 test_gbfv_retrieve_slots_host_scratch_budget(&module());
             }
+
+            #[test]
+            fn gbfv_encrypt_decrypt() {
+                test_gbfv_encrypt_decrypt(&module());
+            }
+
+            #[test]
+            fn gbfv_encrypt_decrypt_slots() {
+                test_gbfv_encrypt_decrypt_slots(&module());
+            }
+
+            #[test]
+            fn gbfv_encryption_rejects_invalid_operands() {
+                test_gbfv_encryption_rejects_invalid_operands(&module());
+            }
         }
     };
 }
@@ -934,6 +1266,28 @@ macro_rules! gbfv_parity_test_suite {
                 $crate::test_suite::test_gbfv_encoding_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
+                );
+            }
+        }
+    };
+}
+
+/// Registers the encryption parity suite of `$backend_test` against `$backend_ref` in a
+/// module `$name`. The reference copies the draws of the tested backend, as
+/// `poulpy_core::test_suite::parity::controlled_sampling` requires of it.
+#[macro_export]
+macro_rules! gbfv_encryption_parity_test_suite {
+    (mod $name:ident, backend_ref = $backend_ref:ty, backend_test = $backend_test:ty $(,)?) => {
+        mod $name {
+            use ::poulpy_hal::layouts::Module;
+
+            #[test]
+            fn gbfv_encryption() {
+                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
+                    Module::<$backend_test>::new(512),
+                    |tested| {
+                        $crate::test_suite::test_gbfv_encryption_parity(&Module::<$backend_ref>::new(512), tested);
+                    },
                 );
             }
         }

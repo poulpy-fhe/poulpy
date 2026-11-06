@@ -16,7 +16,7 @@ use crate::kernels::zq::ZqPlan;
 
 /// Writes `value` as coefficient `index` of column 0 of `res`, in the balanced digits of a
 /// GBFV plaintext, on every limb.
-fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: IBig) {
+pub(crate) fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: IBig) {
     let size: usize = res.size();
     // Balanced digits are unique modulo `2^(base2k * size)`, the encoded width.
     let mut rest: UBig = reduce(&value, &(UBig::ONE << (base2k * size)));
@@ -34,7 +34,7 @@ fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: u
 
 /// Reads coefficient `index` of column 0 of `a` as a signed integer. The digits need not
 /// be canonical.
-fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
+pub(crate) fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
     (0..a.size()).fold(IBig::ZERO, |value, limb| (value << base2k) + IBig::from(a.at(0, limb)[index]))
 }
 

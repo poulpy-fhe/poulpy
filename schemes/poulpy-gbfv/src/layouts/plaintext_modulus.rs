@@ -1,7 +1,11 @@
 //! The GBFV plaintext modulus `t(X)` and its inverse.
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, ops::Gcd, ops::UnsignedAbs};
+use dashu_int::{
+    IBig, UBig,
+    ops::{BitTest, Gcd, UnsignedAbs},
+};
+use poulpy_core::layouts::TorusPrecision;
 
 /// GBFV plaintext modulus: a non-zero, non-unit element `t(X)` of a power-of-two
 /// cyclotomic ring, together with its inverse.
@@ -114,6 +118,15 @@ impl GBFVPlaintextModulus {
     /// Base-2 logarithm of [`Self::n`].
     pub fn log_n(&self) -> usize {
         self.n().trailing_zeros() as usize
+    }
+
+    /// An encoded width that holds every coefficient [`Self::flatten`] returns:
+    /// `bits(|t|_1) + 1`. Those coefficients are at most `|t|_1 / 2` in absolute value, as
+    /// every coefficient of `r / t` lies in `[-1/2, 1/2)`, and balanced digits of width `E`
+    /// hold every `|v| <= 2^(E-2)`.
+    pub fn plaintext_min_k(&self) -> TorusPrecision {
+        let norm: UBig = self.ptxt_mod.iter().map(|&c| UBig::from(c.unsigned_abs())).sum();
+        TorusPrecision((norm.bit_len() + 1) as u32)
     }
 
     /// Unique representative `r` of `a` modulo `t`: `r = a - t * q` for a ring element

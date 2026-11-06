@@ -16,8 +16,18 @@ The crate currently exposes:
   `GBFVEncodingHostOps`, their host-value adapters;
 - `GBFVEncodingImpl`: the extension point a backend implements. Its working format
   stays private to its hooks;
-- `test_suite`, behind the `test-utils` feature: the encoding tests, generic over
-  the backend, registered with `gbfv_backend_test_suite!` and
-  `gbfv_parity_test_suite!`.
+- `GBFVCiphertext`: a GLWE ciphertext that records its plaintext modulus, and
+  `GBFVPlaintextModulusPrepared`, a plaintext modulus with the backend's plans;
+- `GBFVEncryptOps` and `GBFVDecryptOps`: secret-key encryption, which scales the
+  plaintext by `1/t` into the torus, and decryption, which scales by `t`, rounds and
+  returns the plaintext flattened modulo `t`, through the extension point
+  `GBFVEncryptionImpl`;
+- `test_suite`, behind the `test-utils` feature: the encoding, encryption and
+  decryption tests, generic over the backend, registered with
+  `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
+  `gbfv_encryption_parity_test_suite!`.
+
+Keys (secret, public, relinearization and automorphism keys) are generated with
+`poulpy-core`, exactly as for CKKS.
 
 Fallible operations return `anyhow::Result`.
