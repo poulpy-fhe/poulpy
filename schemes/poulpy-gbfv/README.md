@@ -22,6 +22,8 @@ The crate currently exposes:
   plaintext by `1/t` into the torus, and decryption, which scales by `t`, rounds and
   returns the plaintext flattened modulo `t`, through the extension point
   `GBFVEncryptionImpl`;
+- `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
+  diagnostic computed as Magma's `NoiseBudget`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption and
   decryption tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and

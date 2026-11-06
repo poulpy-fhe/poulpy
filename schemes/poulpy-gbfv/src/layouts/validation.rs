@@ -1,10 +1,12 @@
 //! Refusal checks of the GBFV encoding, encryption and decryption operations.
 
+use std::sync::Arc;
+
 use anyhow::{Result, ensure};
 use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
 use poulpy_hal::layouts::{Backend, Module};
 
-use super::{GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVResiduesInfos};
+use super::{GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVResiduesInfos};
 use crate::oep::{GBFVEncodingImpl, GBFVEncryptionImpl};
 
 /// Refuses a degree `n` the encoder has no plan for.
@@ -100,15 +102,14 @@ pub(crate) fn check_sparsity_divides(n: usize, sparsity: usize) -> Result<()> {
 }
 
 /// Refuses a ciphertext and a secret of different degrees or ranks, or of a degree above
-/// that of `module`, with the operation `op` in the message.
-fn check_ciphertext_and_secret<BE, C, S>(op: &'static str, module: &Module<BE>, ct: &C, sk: &S) -> Result<()>
+/// the module degree `module_n`, with the operation `op` in the message.
+fn check_ciphertext_and_secret<C, S>(op: &'static str, module_n: usize, ct: &C, sk: &S) -> Result<()>
 where
-    BE: Backend,
     C: GLWEInfos,
     S: GLWEInfos,
 {
     ensure!(
-        ct.n() == sk.n() && ct.n().as_usize() <= module.n(),
+        ct.n() == sk.n() && ct.n().as_usize() <= module_n,
         "{op}: ciphertext and secret degrees differ or exceed the module degree"
     );
     ensure!(ct.rank() == sk.rank(), "{op}: ciphertext and secret ranks differ");
@@ -124,7 +125,7 @@ where
     C: GLWEInfos,
     S: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv encryption", module, ct, sk)?;
+    check_ciphertext_and_secret("gbfv encryption", module.n(), ct, sk)?;
     let ct_n: usize = ct.n().as_usize();
     ensure!(
         t_n <= ct_n,
@@ -153,7 +154,7 @@ where
     C: GLWEInfos + GBFVInfos,
     S: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv decryption", module, ct, sk)?;
+    check_ciphertext_and_secret("gbfv decryption", module.n(), ct, sk)?;
     let recorded = ct
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
@@ -173,4 +174,16 @@ where
 pub(crate) fn check_encryption_scratch(required: usize, available: usize) -> Result<()> {
     ensure!(available >= required, "gbfv encryption: scratch below its query");
     Ok(())
+}
+
+/// Refuses noise-budget operands: a ciphertext and a secret that do not match, or a
+/// ciphertext without a plaintext modulus, which it returns otherwise.
+pub(crate) fn check_noise_budget_operands<'a, C, S>(module_n: usize, ct: &'a C, sk: &S) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    C: GLWEInfos + GBFVInfos,
+    S: GLWEInfos,
+{
+    check_ciphertext_and_secret("gbfv noise budget", module_n, ct, sk)?;
+    ct.ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))
 }

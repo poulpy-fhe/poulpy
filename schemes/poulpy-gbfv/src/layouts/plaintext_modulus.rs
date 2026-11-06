@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, Gcd, UnsignedAbs},
+    ops::{BitTest, Gcd, RemEuclid, UnsignedAbs},
 };
 use poulpy_core::layouts::TorusPrecision;
 
@@ -129,6 +129,38 @@ impl GBFVPlaintextModulus {
         TorusPrecision((norm.bit_len() + 1) as u32)
     }
 
+    /// Remaining noise budget, in bits, of a ciphertext of precision `k` under `t`, from its
+    /// phase `y / 2^width`, `y` given by its integer coefficients: Magma's `NoiseBudget` with
+    /// the ciphertext modulus `q = 2^k`,
+    ///
+    /// ```text
+    /// log2(2^width / max(max_i |2 z_i|, max_j |t_j| 2^(width - k))),
+    /// ```
+    ///
+    /// with `z = t * y` in `Z[X]/(X^n + 1)` reduced into `[-2^(width-1), 2^(width-1))`. As
+    /// `t` times the encoded message is an integer, `z / 2^width` is `t` times the noise; the
+    /// term in `t` caps the budget of a noiseless phase at `log2(q / max_j |t_j|)`.
+    ///
+    /// Errors when `y` is not of a power-of-two degree at least that of `t`, or `k` is not in
+    /// `1..=width`.
+    pub fn noise_budget(&self, y: &[IBig], width: usize, k: usize) -> Result<f64> {
+        ensure!(
+            y.len().is_power_of_two() && y.len() >= self.n(),
+            "noise budget: phase degree must be a power of two at least that of t"
+        );
+        ensure!(k > 0 && k <= width, "noise budget: precision must be in 1..=width");
+        let t: Vec<IBig> = self.ptxt_mod.iter().map(|&c| IBig::from(c)).collect();
+        let modulus: IBig = IBig::ONE << width;
+        let half: IBig = IBig::ONE << (width - 1);
+        let noise: UBig = negacyclic_mul(y, &t)
+            .into_iter()
+            .map(|z| (IBig::from((z + &half).rem_euclid(&modulus)) - &half).unsigned_abs() << 1)
+            .max()
+            .unwrap_or(UBig::ZERO);
+        let cap: UBig = UBig::from(self.ptxt_mod.iter().map(|c| c.unsigned_abs()).max().unwrap_or(0)) << (width - k);
+        Ok(width as f64 - log2(&noise.max(cap)))
+    }
+
     /// Unique representative `r` of `a` modulo `t`: `r = a - t * q` for a ring element
     /// `q`, such that every coefficient of `r / t` lies in `[-1/2, 1/2)`.
     ///
@@ -205,6 +237,13 @@ fn norm_and_adjugate(t: &[i64]) -> (IBig, Vec<IBig>) {
         adjugate = negacyclic_mul(conjugate, &adjugate);
     }
     (norm, adjugate)
+}
+
+/// `log2(x)` for `x >= 1`, from its 53 leading bits.
+fn log2(x: &UBig) -> f64 {
+    let shift: usize = x.bit_len().saturating_sub(53);
+    let top: u64 = u64::try_from(x >> shift).expect("53 bits fit a word");
+    (top as f64).log2() + shift as f64
 }
 
 /// `a * b` in `Z[X]/(X^n + 1)`, `n = max(a.len(), b.len())`, both lengths powers of two:
@@ -325,6 +364,34 @@ mod tests {
         assert!(GBFVPlaintextModulus::new(&[-1]).is_err());
         // 1 - X + X^2 = (1 + X^3) / (1 + X), both of norm 2.
         assert!(GBFVPlaintextModulus::new(&[1, -1, 1, 0]).is_err());
+    }
+
+    #[test]
+    fn noise_budget_matches_its_definition() {
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[7]).unwrap();
+        // Noise 3 and -5 in units of 2^-20: max |2 * 7 * e| = 70.
+        let y: Vec<IBig> = ints(&[3, -5, 0, 1]);
+        let budget: f64 = t.noise_budget(&y, 20, 20).unwrap();
+        assert!((budget - (20.0 - 70f64.log2())).abs() < 1e-12);
+        // A noiseless phase is capped at log2(q / 7), with the padding bits scaled in.
+        let zero: Vec<IBig> = ints(&[0, 0, 0, 0]);
+        assert!((t.noise_budget(&zero, 20, 20).unwrap() - (20.0 - 7f64.log2())).abs() < 1e-12);
+        assert!((t.noise_budget(&zero, 24, 20).unwrap() - (20.0 - 7f64.log2())).abs() < 1e-12);
+        // `7 y` wraps modulo 2^20: 7 * 149797 = 2^20 + 3 reduces to 3, so max |2 z| = 6.
+        assert!((t.noise_budget(&ints(&[149_797]), 20, 20).unwrap() - (20.0 - 7f64.log2())).abs() < 1e-12);
+        // A non-constant t embeds, and multiplies before reducing: (X - 2) * (1 + X) at degree 2
+        // is -3 - X, so max |2 z| = 6 above the cap 2.
+        let binomial: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, 1]).unwrap();
+        assert!((binomial.noise_budget(&ints(&[1, 1]), 10, 10).unwrap() - (10.0 - 6f64.log2())).abs() < 1e-12);
+    }
+
+    #[test]
+    fn noise_budget_rejects_invalid_shapes() {
+        let t: GBFVPlaintextModulus = magma_modulus();
+        assert!(t.noise_budget(&ints(&[1; 8]), 20, 20).is_err());
+        assert!(t.noise_budget(&ints(&[1; 16]), 20, 21).is_err());
+        assert!(t.noise_budget(&ints(&[1; 16]), 20, 0).is_err());
+        assert!(t.noise_budget(&ints(&[1; 16]), 20, 20).is_ok());
     }
 
     #[test]

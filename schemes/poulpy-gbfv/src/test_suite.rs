@@ -25,7 +25,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps},
+    api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps, GBFVNoiseHostOps},
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
         GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
@@ -860,10 +860,14 @@ fn encryption_moduli() -> [GBFVPlaintextModulus; 5] {
 }
 
 fn ct_layout(n: usize, rank: u32) -> GLWELayout {
+    ct_layout_at(n, rank, CT_K)
+}
+
+fn ct_layout_at(n: usize, rank: u32, k: usize) -> GLWELayout {
     GLWELayout {
         n: n.into(),
         base2k: CT_BASE2K.into(),
-        k: CT_K.into(),
+        k: k.into(),
         rank: Rank(rank),
     }
 }
@@ -1083,6 +1087,86 @@ where
     assert!(ct8.ptxt_mod().is_none(), "a refused encryption must not record t");
 }
 
+/// The noise budget of `ct` under `sk`, in an arena of exactly its query.
+fn noise_budget<BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>) -> Result<f64>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    with_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
+        module.gbfv_noise_budget_host(ct, sk, scratch)
+    })
+}
+
+/// Right after encryption, the noise budget is close to the ciphertext modulus: the fresh
+/// noise is at most `19.5` in units of `2^-k` (the Gaussian cutoff `19` plus the rounding of
+/// the scaled plaintext), so `t` times it is at most `19.5 |t|_1`, and the budget lies within
+/// `log2(39) < 6` bits below `log2(q / |t|_1)`, `q = 2^k`, and never above the cap
+/// `log2(q / |t|_inf)`. That holds at two precisions, for every test modulus; and an encryption
+/// whose noise times `t` wraps modulo `q` has no budget left.
+pub fn test_gbfv_noise_budget_after_encryption<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let n: usize = module.n();
+    let sk = secret(module, &ct_layout(n, 1), 1);
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, ptxt_mod);
+        let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs() as f64).sum();
+        let norm_inf: f64 = ptxt_mod
+            .ptxt_mod()
+            .iter()
+            .map(|c| c.unsigned_abs() as f64)
+            .fold(0.0, f64::max);
+        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
+        for k in [CT_K, 5 * CT_BASE2K] {
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 1, k));
+            encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+            let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+            let (low, high): (f64, f64) = (k as f64 - norm_1.log2() - 6.0, k as f64 - norm_inf.log2());
+            assert!(
+                (low..=high + 1e-9).contains(&budget),
+                "t={:?}, k={k}: budget {budget} outside [{low}, {high}]",
+                ptxt_mod.ptxt_mod()
+            );
+        }
+    }
+
+    // `t` of 62 bits times a noise of a few bits wraps modulo `q = 2^51`.
+    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
+    let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, &ptxt_mod);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 7, 52), CT_BASE2K);
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 1, 3 * CT_BASE2K));
+    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+    assert!(budget < 2.0, "exhausted budget {budget}");
+}
+
+/// The noise budget refuses a ciphertext without a plaintext modulus, a secret of another
+/// degree, and an arena below its query.
+pub fn test_gbfv_noise_budget_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let n: usize = module.n();
+    let prepared: GBFVPlaintextModulusPrepared<BE> = GBFVPlaintextModulusPrepared::new(module, &magma_modulus());
+    let sk = secret(module, &ct_layout(n, 1), 1);
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    assert!(noise_budget(module, &fresh, &sk).is_err(), "no plaintext modulus");
+
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
+    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    let sk8 = secret(module, &ct_layout(8, 1), 1);
+    assert!(noise_budget(module, &ct, &sk8).is_err(), "secret of another degree");
+    let refused = with_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(&ct) - 1, |scratch| {
+        module.gbfv_noise_budget_host(&ct, &sk, scratch)
+    });
+    assert!(refused.is_err(), "arena below its query");
+}
+
 /// Encryption and decryption agree on two backends, digit for digit, from the same seeds.
 ///
 /// Backends map a seed to their own random stream, so the reference must sample through the
@@ -1249,6 +1333,16 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_encryption_rejects_invalid_operands() {
                 test_gbfv_encryption_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_noise_budget_after_encryption() {
+                test_gbfv_noise_budget_after_encryption(&module());
+            }
+
+            #[test]
+            fn gbfv_noise_budget_rejects_invalid_operands() {
+                test_gbfv_noise_budget_rejects_invalid_operands(&module());
             }
         }
     };
