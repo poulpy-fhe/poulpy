@@ -979,7 +979,7 @@ where
         .ptxt_mod()
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
-    with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct), |scratch| {
+    with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, &pt), |scratch| {
         module.gbfv_decrypt(&mut pt, ct, sk, scratch)
     })?;
     Ok(download_host_plaintext::<BE>(&pt))
@@ -1162,17 +1162,17 @@ where
     encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
     let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
     let mut narrow: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), (min_k - 1).into(), (min_k - 1).into());
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct), |scratch| {
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &narrow), |scratch| {
         module.gbfv_decrypt(&mut narrow, &ct, &sk, scratch)
     });
     assert!(refused.is_err(), "output too narrow");
     let mut half: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc((n / 2).into(), min_k.into(), min_k.into());
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct), |scratch| {
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &half), |scratch| {
         module.gbfv_decrypt(&mut half, &ct, &sk, scratch)
     });
     assert!(refused.is_err(), "output of another degree");
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct) - 1, |scratch| {
-        let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
+    let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
+    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &res) - 1, |scratch| {
         module.gbfv_decrypt(&mut res, &ct, &sk, scratch)
     });
     assert!(refused.is_err(), "decryption arena below its query");

@@ -68,7 +68,7 @@ pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
 /// receives the representative of `x` modulo `t` that
 /// [`GBFVPlaintextModulus::flatten`](crate::layouts::GBFVPlaintextModulus::flatten) returns.
 /// It is the encrypted plaintext while the noise budget is positive. The scaling by `t` and
-/// the flattening run on the host, on big integers.
+/// the rounding run on the backend; only the flattening runs on the host, on big integers.
 ///
 /// `pt` has the ciphertext's degree and at least the width
 /// [`GBFVPlaintextModulus::plaintext_min_k`](crate::layouts::GBFVPlaintextModulus::plaintext_min_k).
@@ -80,10 +80,12 @@ pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
 /// has another degree or is too narrow, or `scratch` is below
 /// [`Self::gbfv_decrypt_tmp_bytes`].
 pub trait GBFVDecryptOps<BE: GBFVEncryptionImpl> {
-    /// Scratch of [`Self::gbfv_decrypt`] for a ciphertext of the layout of `ct_infos`.
-    fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C) -> usize
+    /// Scratch of [`Self::gbfv_decrypt`] for a ciphertext of the layout of `ct_infos` and a
+    /// plaintext of the layout of `pt_infos`.
+    fn gbfv_decrypt_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P) -> usize
     where
-        C: GLWEInfos;
+        C: GLWEInfos,
+        P: GLWEInfos;
 
     fn gbfv_decrypt<P, C, S>(&self, pt: &mut P, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where

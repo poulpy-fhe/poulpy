@@ -248,7 +248,7 @@ fn log2(x: &UBig) -> f64 {
 
 /// `a * b` in `Z[X]/(X^n + 1)`, `n = max(a.len(), b.len())`, both lengths powers of two:
 /// the operand of smaller degree `m` stands for its embedding `X -> X^(n/m)`.
-pub(crate) fn negacyclic_mul(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
+fn negacyclic_mul(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
     let (a, b): (&[IBig], &[IBig]) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     let n: usize = a.len();
     let stride: usize = n / b.len();

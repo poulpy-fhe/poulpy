@@ -52,9 +52,10 @@ pub unsafe trait GBFVEncryptionImpl: Backend<Ring = Standard, ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_decrypt`]; may report less than the reference, never less
     /// than the body takes.
-    fn gbfv_decrypt_tmp_bytes<C>(module: &Module<Self>, ct_infos: &C) -> usize
+    fn gbfv_decrypt_tmp_bytes<C, P>(module: &Module<Self>, ct_infos: &C, pt_infos: &P) -> usize
     where
-        C: GLWEInfos;
+        C: GLWEInfos,
+        P: GLWEInfos;
 
     /// Reproduces
     /// [`gbfv_decrypt_reference`](crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference)
@@ -114,11 +115,14 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 )
             }
 
-            fn gbfv_decrypt_tmp_bytes<C>(module: &::poulpy_hal::layouts::Module<Self>, ct_infos: &C) -> usize
+            fn gbfv_decrypt_tmp_bytes<C, P>(module: &::poulpy_hal::layouts::Module<Self>, ct_infos: &C, pt_infos: &P) -> usize
             where
                 C: ::poulpy_core::layouts::GLWEInfos,
+                P: ::poulpy_core::layouts::GLWEInfos,
             {
-                $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_tmp_bytes_reference(module, ct_infos)
+                $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_tmp_bytes_reference(
+                    module, ct_infos, pt_infos,
+                )
             }
 
             fn gbfv_decrypt<P, C, S>(

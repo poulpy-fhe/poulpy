@@ -152,8 +152,9 @@ where
 }
 
 /// Refuses decryption operands: a ciphertext and a secret that do not match, a ciphertext
-/// without a plaintext modulus, which it returns otherwise, or a plaintext of another
-/// degree than the ciphertext or too narrow for the flattened coefficients.
+/// without a plaintext modulus, which it returns otherwise, or with one above its degree, or
+/// a plaintext of another degree than the ciphertext or too narrow for the flattened
+/// coefficients.
 pub(crate) fn check_decryption_operands<'a, P, C, S>(
     module_n: usize,
     pt: &P,
@@ -170,6 +171,10 @@ where
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
     ensure!(pt.n() == ct.n(), "gbfv decryption: plaintext and ciphertext degrees differ");
+    ensure!(
+        recorded.n() <= ct.n().as_usize(),
+        "gbfv decryption: the recorded plaintext modulus does not live in the ciphertext ring"
+    );
     ensure!(
         pt.encoded_k() >= recorded.plaintext_min_k(),
         "gbfv decryption: plaintext is narrower than the minimum width of the plaintext modulus"
