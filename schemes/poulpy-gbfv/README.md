@@ -17,7 +17,8 @@ The crate currently exposes:
 - `GBFVEncodingImpl`: the extension point a backend implements. Its working format
   stays private to its hooks;
 - `GBFVCiphertext`: a GLWE ciphertext that records its plaintext modulus, and
-  `GBFVPlaintextModulusPrepared`, a plaintext modulus with the backend's plans;
+  `GBFVPlaintextModulusPrepared`, the inverse of `t` on the torus for one ciphertext
+  layout;
 - `GBFVEncryptOps` and `GBFVDecryptOps`: secret-key encryption of a flattened
   plaintext, a zero encryption plus the plaintext times the inverse of `t` precomputed on
   the torus (`GBFVPlaintextModulusPrepared`), and decryption, which scales by `t`, rounds
