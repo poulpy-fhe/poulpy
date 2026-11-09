@@ -12,6 +12,11 @@
 - `poulpy-cpu-oracle` adds `ZqOracle`, an independent direct evaluation of the same transform, and the portable transform is checked against it.
 - `enable-gbfv` of both crates registers the GBFV encoding hooks on their standard-ring types: `impl_gbfv_encoding!` over the `Z/q` transform in `poulpy-cpu-portable`, and an implementation over `ZqOracle`, with a limb-plane workspace from the arena, in `poulpy-cpu-oracle`, which attests the portable one. It also selects the reference GBFV encryption, `poulpy_gbfv::impl_gbfv_encryption_reference_full!`, on the same types and, in `poulpy-cpu-oracle`, on `ControlledSamplingFFT64Oracle`, from which the parity suite attests the portable backend.
 
+### `poulpy-core`
+
+- **Breaking:** `GLWEKeyswitchImpl::glwe_keyswitch_dft_add[_tmp_bytes]` have no default body, and the `oep::derived` body is gone: `impl_glwe_keyswitch_reference_full!` forwards them to the new `GLWEKeyswitchReference::glwe_keyswitch_dft_add[_tmp_bytes]_reference`, which reach a backend's `gglwe_product_fused` at the same bits: `NTT4x30Gpu<Cuda>/core/glwe_keyswitch_dft_add/(n=65536,base2k=52,k=1296,rank=1,dsize=6)` takes 362 us against 399 us for the composition on an RTX 5090 (CUDA, CubeCL 0.11.3), 9% less. A hand-written `GLWEKeyswitchImpl` forwards them to those references. The trait drops its `HalVecZnxDftImpl` supertrait: generic code reading HAL DFT methods through `GLWEKeyswitchImpl` names that family itself.
+- Add `test_suite::parity::test_glwe_keyswitch_dft_add_parity`: `core_parity_test_suite!` registrations list it as `glwe_keyswitch_dft_add`.
+
 ### GBFV
 
 - New crate `poulpy-gbfv` in `schemes/`, for the GBFV scheme. Fallible operations return `anyhow::Result`.
@@ -23,6 +28,10 @@
 - `GBFVEncryptOps::gbfv_encrypt_sk` refuses a `GBFVPlaintext` that is not flattened modulo `t`, then encrypts zero with the core secret-key encryption, adds `round_k(m tau)`, the product of the plaintext by the prepared inverse with the core `glwe_mul_plain`, normalizes, and records `t` in the ciphertext. It makes no assumption on the characteristic: it only enters the precomputation of `tau`. `GBFVDecryptOps::gbfv_decrypt` decrypts with the core decryption, scales the phase by `t`, rounds and always writes the flattened representative modulo `t`; it takes `t` from the ciphertext and refuses one that records none. Both run through the extension point `GBFVEncryptionImpl`, whose reference implementation (`reference::encryption`, selected with `impl_gbfv_encryption_reference_full!`) runs the flattening check and the extraction on the host, on big integers. The plaintext must have the ciphertext's `base2k` and a degree dividing the ciphertext's. `GBFVPlaintextModulus::plaintext_min_k` is the width the decrypted plaintext needs.
 - `GBFVNoiseHostOps::gbfv_noise_budget_host` returns the remaining noise budget of a ciphertext in bits, Magma's `NoiseBudget` with `q = 2^k`: `log2(q / max(|2 e|_inf, |t|_inf))`, `e` being `t` times the phase reduced centered modulo `q`. It decrypts on the backend, downloads the phase once and computes on the host with `GBFVPlaintextModulus::noise_budget`, reading `t` from the ciphertext.
 - The `test-utils` feature exposes `test_suite`, the backend-generic encoding, encryption and decryption tests, registered with `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and `gbfv_encryption_parity_test_suite!`.
+
+### `poulpy-bench`
+
+- Add `runner_glwe_keyswitch_dft_add`, listed in `keyswitch_ops` and `standard_ops` under the id `<backend>/core/glwe_keyswitch_dft_add/<params>`.
 
 ## [0.10.0] - 2026-11-01
 
