@@ -1,21 +1,18 @@
-//! The GBFV encoding extension point over [`ZqOracle`], and the encryption extension point
-//! by direct evaluation of its contract blocks.
+//! The GBFV encoding extension point over [`ZqOracle`], and the reference GBFV encryption,
+//! which runs on the oracle's independent core operations.
 //!
 //! The working format is a limb-plane workspace carved from the scratch arena: limb `l` of
 //! residue `i` sits at byte `(l * n + i) * 8`. It differs from the fixed residue format on
 //! purpose, so the hooks exercise a nonzero query and the arena path.
 
-use dashu_int::{
-    IBig, UBig,
-    ops::{DivEuclid, RemEuclid},
-};
+use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos};
 use poulpy_gbfv::{
     layouts::{
-        GBFVPlaintextModulus, GBFVResidues, GBFVResiduesBackendMut, GBFVResiduesBackendRef, GBFVResiduesToBackendMut,
-        ScratchArenaTakeGBFVResidues, read_residue, reduce, residue_limbs, write_residue,
+        GBFVResidues, GBFVResiduesBackendMut, GBFVResiduesBackendRef, GBFVResiduesToBackendMut, ScratchArenaTakeGBFVResidues,
+        read_residue, reduce, residue_limbs, write_residue,
     },
-    oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
+    oep::GBFVEncodingImpl,
 };
 use poulpy_hal::{
     api::{ZqINTT, ZqNTT, ZqNew},
@@ -191,131 +188,7 @@ macro_rules! impl_oracle_gbfv_encoding {
 impl_oracle_gbfv_encoding!(FFT64Oracle);
 impl_oracle_gbfv_encoding!(NTT4x30Oracle);
 
-/// `t`, the numerator `v` and the characteristic `c` of `1/t = v / c`.
-pub struct GBFVPtxtModPlans {
-    t: Vec<IBig>,
-    numerator: Vec<IBig>,
-    characteristic: IBig,
-}
-
-impl GBFVPtxtModPlans {
-    fn new(ptxt_mod: &GBFVPlaintextModulus) -> Self {
-        Self {
-            t: ptxt_mod.ptxt_mod().iter().map(|&c| IBig::from(c)).collect(),
-            numerator: ptxt_mod.numerator().to_vec(),
-            characteristic: IBig::from(ptxt_mod.characteristic().clone()),
-        }
-    }
-
-    /// The coefficient of `X^e` of `a(X^(n / a.len())) * b(X^(n / b.len()))` in
-    /// `Z[X]/(X^n + 1)`, summed term by term.
-    fn product_coeff(a: &[IBig], b: &[IBig], n: usize, e: usize) -> IBig {
-        let mut sum: IBig = IBig::ZERO;
-        for (i, x) in a.iter().enumerate() {
-            for (j, y) in b.iter().enumerate() {
-                let d: usize = i * (n / a.len()) + j * (n / b.len());
-                if d == e {
-                    sum += x * y;
-                } else if d == e + n {
-                    sum -= x * y;
-                }
-            }
-        }
-        sum
-    }
-
-    /// `round(x / d) = floor(x / d + 1/2)` for `d > 0`, from the Euclidean quotient and
-    /// remainder.
-    fn round_div(x: &IBig, d: &IBig) -> IBig {
-        let (quotient, remainder) = (x.div_euclid(d), x.rem_euclid(d));
-        if IBig::from(remainder) * 2 >= *d {
-            quotient + 1
-        } else {
-            quotient
-        }
-    }
-
-    fn scale_by_inverse<D: HostDataMut, E: HostDataRef>(
-        &self,
-        res: &mut VecZnx<D, i64>,
-        base2k: usize,
-        k: usize,
-        a: &VecZnx<E, i64>,
-        a_base2k: usize,
-    ) {
-        let n: usize = res.n();
-        let m: Vec<IBig> = (0..a.n()).map(|index| read_coeff(a, a_base2k, index)).collect();
-        for e in 0..n {
-            let w: IBig = Self::product_coeff(&m, &self.numerator, n, e) * (IBig::ONE << k);
-            let y: IBig = Self::round_div(&w, &self.characteristic);
-            write_coeff(res, base2k, e, &(y * (IBig::ONE << (base2k * res.size() - k))));
-        }
-    }
-
-    fn scale_and_flatten<D: HostDataMut, E: HostDataRef>(
-        &self,
-        res: &mut VecZnx<D, i64>,
-        base2k: usize,
-        a: &VecZnx<E, i64>,
-        a_base2k: usize,
-    ) {
-        let n: usize = a.n();
-        let scale: IBig = IBig::ONE << (a_base2k * a.size());
-        let y: Vec<IBig> = (0..n).map(|index| read_coeff(a, a_base2k, index)).collect();
-        let x: Vec<IBig> = (0..n)
-            .map(|e| Self::round_div(&Self::product_coeff(&y, &self.t, n, e), &scale))
-            .collect();
-        // `x - t * round(x v / c)`: the representative whose quotient by `t` is centered.
-        let quotient: Vec<IBig> = (0..n)
-            .map(|e| Self::round_div(&Self::product_coeff(&x, &self.numerator, n, e), &self.characteristic))
-            .collect();
-        for (e, x_e) in x.iter().enumerate() {
-            write_coeff(res, base2k, e, &(x_e - Self::product_coeff(&quotient, &self.t, n, e)));
-        }
-    }
-}
-
-macro_rules! impl_oracle_gbfv_encryption {
-    ($be:ty) => {
-        unsafe impl GBFVEncryptionImpl for $be {
-            type PtxtModPlans = GBFVPtxtModPlans;
-
-            fn gbfv_ptxt_mod_plans_create(_module: &Module<$be>, ptxt_mod: &GBFVPlaintextModulus) -> Self::PtxtModPlans {
-                GBFVPtxtModPlans::new(ptxt_mod)
-            }
-
-            fn gbfv_ptxt_mod_with_plan_tmp_bytes(_module: &Module<$be>, _n: usize, _plans: &Self::PtxtModPlans) -> usize {
-                0
-            }
-
-            fn gbfv_scale_by_ptxt_mod_inverse_with_plan(
-                _module: &Module<$be>,
-                plans: &Self::PtxtModPlans,
-                res: &mut GLWEBackendMut<'_, $be>,
-                a: &GLWEBackendRef<'_, $be>,
-                _scratch: &mut ScratchArena<'_, $be>,
-            ) {
-                let (base2k, k): (usize, usize) = (res.base2k().as_usize(), res.k().as_usize());
-                let a_base2k: usize = a.base2k().as_usize();
-                plans.scale_by_inverse(res.data_mut(), base2k, k, a.data(), a_base2k);
-            }
-
-            fn gbfv_scale_by_ptxt_mod_and_flatten_with_plan(
-                _module: &Module<$be>,
-                plans: &Self::PtxtModPlans,
-                res: &mut GLWEBackendMut<'_, $be>,
-                a: &GLWEBackendRef<'_, $be>,
-                _scratch: &mut ScratchArena<'_, $be>,
-            ) {
-                let base2k: usize = res.base2k().as_usize();
-                let a_base2k: usize = a.base2k().as_usize();
-                plans.scale_and_flatten(res.data_mut(), base2k, a.data(), a_base2k);
-            }
-        }
-    };
-}
-
-impl_oracle_gbfv_encryption!(FFT64Oracle);
-impl_oracle_gbfv_encryption!(NTT4x30Oracle);
+poulpy_gbfv::impl_gbfv_encryption_reference_full!(FFT64Oracle);
+poulpy_gbfv::impl_gbfv_encryption_reference_full!(NTT4x30Oracle);
 // The reference of the encryption parity suite, which copies the tested backend's draws.
-impl_oracle_gbfv_encryption!(crate::test_suite::ControlledSamplingFFT64Oracle);
+poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::test_suite::ControlledSamplingFFT64Oracle);

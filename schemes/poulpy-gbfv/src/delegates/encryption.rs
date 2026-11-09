@@ -1,9 +1,5 @@
 use anyhow::Result;
-use poulpy_core::{
-    GLWEDecrypt, GLWEEncryptSk,
-    api::GLWEPlaintextBytesOf,
-    layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef},
-};
+use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::{
     layouts::{Module, ScratchArena},
     source::Source,
@@ -15,15 +11,13 @@ use crate::{
     oep::GBFVEncryptionImpl,
 };
 
-impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE>
-where
-    Module<BE>: GLWEEncryptSk<BE> + GLWEPlaintextBytesOf<BE>,
-{
-    fn gbfv_encrypt_sk_tmp_bytes<A>(&self, ct_infos: &A, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
+    fn gbfv_encrypt_sk_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
-        A: GLWEInfos,
+        C: GLWEInfos,
+        P: GLWEInfos,
     {
-        BE::gbfv_encrypt_sk_tmp_bytes(self, ct_infos, ptxt_mod)
+        BE::gbfv_encrypt_sk_tmp_bytes(self, ct_infos, pt_infos, ptxt_mod)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -46,30 +40,20 @@ where
     }
 }
 
-impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE>
-where
-    Module<BE>: GLWEDecrypt<BE> + GLWEPlaintextBytesOf<BE>,
-{
-    fn gbfv_decrypt_tmp_bytes<A>(&self, ct_infos: &A, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE> {
+    fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C) -> usize
     where
-        A: GLWEInfos,
+        C: GLWEInfos,
     {
-        BE::gbfv_decrypt_tmp_bytes(self, ct_infos, ptxt_mod)
+        BE::gbfv_decrypt_tmp_bytes(self, ct_infos)
     }
 
-    fn gbfv_decrypt<P, C, S>(
-        &self,
-        pt: &mut P,
-        ct: &C,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        sk: &S,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_decrypt<P, C, S>(&self, pt: &mut P, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<BE>,
         C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
-        BE::gbfv_decrypt(self, pt, ct, ptxt_mod, sk, scratch)
+        BE::gbfv_decrypt(self, pt, ct, sk, scratch)
     }
 }

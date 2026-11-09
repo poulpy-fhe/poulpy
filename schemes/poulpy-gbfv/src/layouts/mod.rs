@@ -2,6 +2,7 @@
 
 mod batch_encoder;
 mod ciphertext;
+pub(crate) mod coeffs;
 mod plaintext;
 mod plaintext_modulus;
 mod plaintext_modulus_prepared;

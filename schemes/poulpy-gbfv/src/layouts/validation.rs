@@ -7,7 +7,7 @@ use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVResiduesInfos};
-use crate::oep::{GBFVEncodingImpl, GBFVEncryptionImpl};
+use crate::oep::GBFVEncodingImpl;
 
 /// Refuses a degree `n` the encoder has no plan for.
 pub(crate) fn check_encoder_degree<BE: GBFVEncodingImpl>(encoder: &GBFVBatchEncoder<BE>, n: usize) -> Result<()> {
@@ -117,57 +117,64 @@ where
 }
 
 /// Refuses encryption operands: a ciphertext and a secret that do not match, a plaintext
-/// modulus of a degree `t_n` above the ciphertext's, or a plaintext degree `pt_n` that does
-/// not divide it.
-pub(crate) fn check_encryption_operands<BE, C, S>(module: &Module<BE>, ct: &C, sk: &S, pt_n: usize, t_n: usize) -> Result<()>
+/// modulus prepared for another ciphertext layout, a plaintext of another `base2k` than the
+/// ciphertext, or of a degree that does not divide the ciphertext degree or lies below
+/// `min_degree`, the backend's floor for an embedded operand.
+pub(crate) fn check_encryption_operands<BE, C, S, P>(
+    module_n: usize,
+    ct: &C,
+    sk: &S,
+    pt: &P,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    min_degree: usize,
+) -> Result<()>
 where
     BE: Backend,
     C: GLWEInfos,
     S: GLWEInfos,
+    P: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv encryption", module.n(), ct, sk)?;
-    let ct_n: usize = ct.n().as_usize();
+    check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
     ensure!(
-        t_n <= ct_n,
-        "gbfv encryption: plaintext modulus must live in the ciphertext ring"
+        ptxt_mod.serves(ct),
+        "gbfv encryption: plaintext modulus prepared for another ciphertext layout"
     );
     ensure!(
-        pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n),
-        "gbfv encryption: plaintext degree must divide the ciphertext degree"
+        pt.base2k() == ct.base2k(),
+        "gbfv encryption: plaintext and ciphertext base2k differ"
+    );
+    let (ct_n, pt_n): (usize, usize) = (ct.n().as_usize(), pt.n().as_usize());
+    ensure!(
+        pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n) && (pt_n == ct_n || pt_n >= min_degree),
+        "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree"
     );
     Ok(())
 }
 
 /// Refuses decryption operands: a ciphertext and a secret that do not match, a ciphertext
-/// without a plaintext modulus or of another one than `ptxt_mod`, a plaintext of another
+/// without a plaintext modulus, which it returns otherwise, or a plaintext of another
 /// degree than the ciphertext or too narrow for the flattened coefficients.
-pub(crate) fn check_decryption_operands<BE, P, C, S>(
-    module: &Module<BE>,
+pub(crate) fn check_decryption_operands<'a, P, C, S>(
+    module_n: usize,
     pt: &P,
-    ct: &C,
+    ct: &'a C,
     sk: &S,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-) -> Result<()>
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
-    BE: GBFVEncryptionImpl,
     P: GLWEInfos + IntPolyInfos,
     C: GLWEInfos + GBFVInfos,
     S: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv decryption", module.n(), ct, sk)?;
+    check_ciphertext_and_secret("gbfv decryption", module_n, ct, sk)?;
     let recorded = ct
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
-    ensure!(
-        **recorded == **ptxt_mod.ptxt_mod(),
-        "gbfv decryption: plaintext modulus differs from the ciphertext's"
-    );
     ensure!(pt.n() == ct.n(), "gbfv decryption: plaintext and ciphertext degrees differ");
     ensure!(
         pt.encoded_k() >= recorded.plaintext_min_k(),
         "gbfv decryption: plaintext is narrower than the minimum width of the plaintext modulus"
     );
-    Ok(())
+    Ok(recorded)
 }
 
 /// Refuses an arena below the `required` bytes of an encryption or decryption query.

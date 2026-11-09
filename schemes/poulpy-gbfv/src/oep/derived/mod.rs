@@ -1,4 +1,3 @@
 //! Bodies of the derived defaults of the OEP traits.
 
 pub(crate) mod encoding;
-pub(crate) mod encryption;

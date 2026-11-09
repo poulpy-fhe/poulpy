@@ -5,15 +5,16 @@ use dashu_int::IBig;
 use poulpy_core::{
     GLWEDecrypt, ScratchArenaTakeGLWEPlaintext,
     api::GLWEPlaintextBytesOf,
-    layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendRef, LWEInfos},
+    layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendRef},
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, ScratchArena, VecZnx, ZnxView},
+    layouts::{Backend, ScratchArena},
 };
 
 use crate::layouts::{
     GBFVInfos,
+    coeffs::download_coeffs,
     validation::{check_encryption_scratch, check_noise_budget_operands},
 };
 
@@ -50,20 +51,12 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
         let ptxt_mod = check_noise_budget_operands(self.n(), ct, sk)?;
         let tmp_bytes: usize = self.gbfv_noise_budget_host_tmp_bytes(ct);
         check_encryption_scratch(tmp_bytes, scratch.available())?;
-        let (stage, n, size, base2k): (Vec<u8>, usize, usize, usize) = {
+        let (y, width): (Vec<IBig>, usize) = {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(ct);
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest);
-            let phase = GLWEToBackendRef::<BE>::to_backend_ref(&phase);
-            let (n, size, base2k): (usize, usize, usize) = (phase.n().as_usize(), phase.data().size(), phase.base2k().as_usize());
-            let mut stage: Vec<u8> = vec![0; VecZnx::<&[u8], i64>::bytes_of(n, 1, size)];
-            BE::copy_view_to_host(phase.data().data(), &mut stage);
-            (stage, n, size, base2k)
+            download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&phase))
         };
         scratch.wipe(tmp_bytes);
-        let host: VecZnx<&[u8], i64> = VecZnx::from_data(&stage, n, 1, size);
-        let y: Vec<IBig> = (0..n)
-            .map(|index| (0..size).fold(IBig::ZERO, |acc, limb| (acc << base2k) + IBig::from(host.at(0, limb)[index])))
-            .collect();
-        ptxt_mod.noise_budget(&y, base2k * size, ct.k().as_usize())
+        ptxt_mod.noise_budget(&y, width, ct.k().as_usize())
     }
 }

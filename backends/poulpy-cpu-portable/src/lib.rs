@@ -27,7 +27,7 @@
 //!   comparison.
 //! - `enable-ckks`: implies `enable-core` and adds the `poulpy-ckks` layer.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding and encryption hooks on [`FFT64Portable`] and
+//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding hooks and the reference encryption on [`FFT64Portable`] and
 //!   [`NTT4x30Portable`], and implies `enable-core`.
 //!
 //! # Platform support
@@ -53,8 +53,6 @@ pub mod core_impl;
 pub mod fft64;
 #[cfg(feature = "enable-gbfv")]
 pub mod gbfv_encoding;
-#[cfg(feature = "enable-gbfv")]
-pub mod gbfv_encryption;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 pub mod hal_defaults;

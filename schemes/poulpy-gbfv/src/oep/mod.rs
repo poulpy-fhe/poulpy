@@ -6,4 +6,4 @@ mod encoding;
 mod encryption;
 
 pub use encoding::GBFVEncodingImpl;
-pub use encryption::GBFVEncryptionImpl;
+pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
