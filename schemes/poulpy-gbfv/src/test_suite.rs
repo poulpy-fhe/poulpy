@@ -846,16 +846,26 @@ const CT_K: usize = 136;
 /// Hamming weight of the ternary secrets of the encryption tests.
 const HAMMING_WEIGHT: usize = 128;
 
+/// `X - 2` at degree 512: `|t|_1 = 3`, but its characteristic is `2^512 + 1`, far above the
+/// ciphertext precision and the precision of the precomputed inverse.
+fn wide_characteristic_modulus() -> GBFVPlaintextModulus {
+    let mut coeffs: Vec<i64> = vec![0; 512];
+    coeffs[0] = -2;
+    coeffs[1] = 1;
+    GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
+}
+
 /// Plaintext moduli of the encryption tests: the Magma binomial `X^32 - 2` in degree 16, an
 /// integer of 62 bits, a dense element of degree 8, `2 + 2i` whose inverse simplifies to
-/// `(1 - i) / 4`, and a negative integer.
-fn encryption_moduli() -> [GBFVPlaintextModulus; 5] {
+/// `(1 - i) / 4`, a negative integer, and `X - 2` of characteristic `2^512 + 1`.
+fn encryption_moduli() -> [GBFVPlaintextModulus; 6] {
     [
         magma_modulus(),
         GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus"),
         GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).expect("valid plaintext modulus"),
         GBFVPlaintextModulus::new(&[2, 2]).expect("valid plaintext modulus"),
         GBFVPlaintextModulus::new(&[-7]).expect("valid plaintext modulus"),
+        wide_characteristic_modulus(),
     ]
 }
 
@@ -1019,6 +1029,42 @@ where
                 );
             }
         }
+    }
+}
+
+/// A characteristic far above the ciphertext precision and the precision of the precomputed
+/// inverse does not matter: encryption only needs `frac(numerator / characteristic)` at that
+/// precision, and decryption only needs the noise times `|t|_1` below `q`. `X - 2` has
+/// characteristic `2^512 + 1` and `|t|_1 = 3`; its messages decrypt exactly at every test
+/// precision, and keep a budget close to `log2(q / 3)`.
+pub fn test_gbfv_encrypt_decrypt_wide_characteristic<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let n: usize = module.n();
+    let ptxt_mod: GBFVPlaintextModulus = wide_characteristic_modulus();
+    let sk = secret(module, &ct_layout(n, 1), 3);
+    let (pt, flat) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 11, 52));
+    for k in [CT_K, 5 * CT_BASE2K, 3 * CT_BASE2K] {
+        let layout: GLWELayout = ct_layout_at(n, 1, k);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout);
+        let tau_k: usize = prepared.tau().k().as_usize();
+        assert!(
+            ptxt_mod.characteristic().bit_len() > tau_k,
+            "k={k}: the characteristic must exceed the precision {tau_k} of the inverse"
+        );
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+        for base2k in BASE2K {
+            assert_eq!(decrypt(module, &ct, &sk, base2k).unwrap(), flat, "k={k}, base2k={base2k}");
+        }
+        let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+        let (low, high): (f64, f64) = (k as f64 - 3f64.log2() - 6.0, k as f64 - 1.0);
+        assert!(
+            (low..=high + 1e-9).contains(&budget),
+            "k={k}: budget {budget} outside [{low}, {high}]"
+        );
     }
 }
 
@@ -1382,6 +1428,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_encrypt_decrypt() {
                 test_gbfv_encrypt_decrypt(&module());
+            }
+
+            #[test]
+            fn gbfv_encrypt_decrypt_wide_characteristic() {
+                test_gbfv_encrypt_decrypt_wide_characteristic(&module());
             }
 
             #[test]
