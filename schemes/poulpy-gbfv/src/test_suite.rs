@@ -943,51 +943,43 @@ fn flattened_plaintext<BE: Backend<ZnxWord = i64>>(
     (plaintext_holding(module, &flat, CT_BASE2K), flat)
 }
 
-/// Encrypts `pt` into `ct` from fixed seeds, in an arena of exactly its query.
+/// The error and mask sources of the encryptions of one test: every encryption draws from
+/// them in turn, so each samples fresh randomness.
+struct EncryptionSources {
+    xe: Source,
+    xa: Source,
+}
+
+impl EncryptionSources {
+    /// The sources of the test tagged `tag`.
+    fn new(tag: u8) -> Self {
+        Self {
+            xe: Source::new([tag; 32]),
+            xa: Source::new([!tag; 32]),
+        }
+    }
+}
+
+/// Encrypts `pt` into `ct` from `sources`, in an arena of exactly its query.
 fn encrypt<BE>(
     module: &Module<BE>,
     ct: &mut GBFVCiphertextOwned<BE>,
     pt: &GBFVPlaintextOwned<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    sources: &mut EncryptionSources,
 ) -> Result<()>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let bytes: usize = module.gbfv_encrypt_sk_tmp_bytes(&*ct, pt, ptxt_mod);
-    encrypt_in(module, bytes, ct, pt, ptxt_mod, sk)
-}
-
-/// Encrypts `pt` into `ct` from fixed seeds, in an arena of `bytes`: the query of a plaintext
-/// of a shape the encryption refuses may panic, as in core, so a refusal test sizes the arena
-/// from a valid plaintext.
-fn encrypt_in<BE>(
-    module: &Module<BE>,
-    bytes: usize,
-    ct: &mut GBFVCiphertextOwned<BE>,
-    pt: &GBFVPlaintextOwned<BE>,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
-) -> Result<()>
-where
-    BE: GBFVEncryptionImpl<ZnxWord = i64>,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
-{
-    encrypt_from(
-        module,
-        bytes,
-        ct,
-        pt,
-        ptxt_mod,
-        sk,
-        &mut Source::new([3; 32]),
-        &mut Source::new([4; 32]),
-    )
+    encrypt_from(module, bytes, ct, pt, ptxt_mod, sk, &mut sources.xe, &mut sources.xa)
 }
 
 /// Encrypts `pt` into `ct` from the sources `source_xe` and `source_xa`, in an arena of
-/// `bytes`.
+/// `bytes`, and checks what every encryption leaves: a canonical ciphertext in balanced
+/// digits, a noise estimate and the recorded `t`.
 #[allow(clippy::too_many_arguments)]
 fn encrypt_from<BE>(
     module: &Module<BE>,
@@ -1005,7 +997,19 @@ where
 {
     with_wiped_scratch::<BE, _>(bytes, |scratch| {
         module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
-    })
+    })?;
+    let half: i64 = 1 << (ct.base2k().as_usize() - 1);
+    assert!(
+        GLWEToBackendRef::<BE>::is_canonical(ct),
+        "encryption leaves the ciphertext canonical"
+    );
+    assert!(
+        ciphertext_digits::<BE>(ct).iter().flatten().all(|digit| digit.abs() <= half),
+        "encryption leaves balanced digits"
+    );
+    assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
+    assert_eq!(ct.ptxt_mod(), ptxt_mod.ptxt_mod(), "encryption records t");
+    Ok(())
 }
 
 /// Fills every digit of `ct` with the word of the repeated byte `fill`, clears its canonical
@@ -1090,11 +1094,12 @@ fn ciphertext_digits<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -
 /// and a simplified `t`, a plaintext at the ciphertext degree and one of a quarter of it,
 /// flattened or wider than `t` and unreduced, and both output widths; the ciphertext records
 /// `t`.
-pub fn test_gbfv_encrypt_decrypt<BE>(module: &Module<BE>)
+pub fn test_gbfv_encrypt_sk<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x01);
     let n: usize = module.n();
     let layout: GLWELayout = ct_layout(n, 1);
     let sk = secret(module, &layout, 1);
@@ -1106,7 +1111,7 @@ where
             let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, unreduced.encoded_k());
             for (form, pt) in [("flattened", &flattened), ("unreduced", &unreduced)] {
                 let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                encrypt(module, &mut ct, pt, &prepared, &sk).unwrap();
+                encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
                 assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
                 for base2k in BASE2K {
                     assert_decrypts_to(
@@ -1126,11 +1131,12 @@ where
 /// precision, and decryption only needs the noise times `|t|_1` below `q`. `X - 2` has
 /// characteristic `2^512 + 1` and `|t|_1 = 3`; its messages decrypt modulo `t` at every test
 /// precision, and keep a budget close to `log2(q / 3)`.
-pub fn test_gbfv_encrypt_decrypt_wide_characteristic<BE>(module: &Module<BE>)
+pub fn test_gbfv_encrypt_sk_wide_characteristic<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x02);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = wide_characteristic_modulus();
     let sk = secret(module, &ct_layout(n, 1), 3);
@@ -1144,7 +1150,7 @@ where
             "k={k}: the characteristic must exceed the precision {tau_k} of the inverse"
         );
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
         for base2k in BASE2K {
             let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, base2k).unwrap();
             assert_decrypts_to(&ptxt_mod, &decrypted, &flat, &format!("k={k}, base2k={base2k}"));
@@ -1161,11 +1167,12 @@ where
 /// The encoder's plaintext encrypts as is, unreduced modulo `t`, and its slots at the
 /// sparsity of `t` survive encryption and decryption: they lie at roots of `t`, so every
 /// representative modulo `t` holds them modulo `p`.
-pub fn test_gbfv_encrypt_decrypt_slots<BE>(module: &Module<BE>)
+pub fn test_gbfv_encrypt_sk_slots<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x03);
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &ptxt_mod, 1, 9).unwrap();
     let sparsity: usize = ptxt_mod.n();
@@ -1178,7 +1185,7 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &ct_layout(512, 1), pt.encoded_k());
     let sk = secret(module, &ct_layout(512, 1), 2);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(512, 1));
-    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
     let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, BASE2K[0]).unwrap();
     assert_eq!(
         retrieve(module, &encoder, &decrypted, sparsity).unwrap(),
@@ -1200,7 +1207,7 @@ where
 {
     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(module.n(), 7, 20), CT_BASE2K);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(module.n(), 1));
-    encrypt(module, &mut ct, &pt, prepared, sk).unwrap();
+    encrypt(module, &mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70)).unwrap();
     (
         prepared.ptxt_mod().map(|t| (**t).clone()),
         ciphertext_digits::<BE>(&ct),
@@ -1462,6 +1469,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x04);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let layout: GLWELayout = ct_layout(n, 1);
@@ -1469,7 +1477,7 @@ where
     let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 1, 20));
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, TorusPrecision(128));
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
     let bytes: usize = module.gbfv_decrypt_tmp_bytes(&ct, &prepared);
     let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
     let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
@@ -1518,7 +1526,7 @@ where
         "gbfv decryption: ciphertext records another plaintext modulus",
     );
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut above, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources).unwrap();
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     assert_decrypt_refused(
         module,
@@ -1598,11 +1606,12 @@ where
 /// `log2(q / |t|_1)`, `q = 2^k`, and never above the cap `log2(q / |t|_inf)`. That holds at
 /// two precisions, for every test modulus; and an encryption whose noise times `t` wraps
 /// modulo `q` has no budget left.
-pub fn test_gbfv_noise_budget_after_encryption<BE>(module: &Module<BE>)
+pub fn test_gbfv_noise_budget_host<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x05);
     let n: usize = module.n();
     let sk = secret(module, &ct_layout(n, 1), 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
@@ -1616,7 +1625,7 @@ where
         for k in [CT_K, 5 * CT_BASE2K] {
             let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &ct_layout_at(n, 1, k), pt.encoded_k());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 1, k));
-            encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+            encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
             let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
             let (low, high): (f64, f64) = (k as f64 - norm_1.log2() - 6.0, k as f64 - norm_inf.log2());
             assert!(
@@ -1627,13 +1636,20 @@ where
         }
     }
 
-    // `t` of 62 bits times a noise of a few bits wraps modulo `q = 2^51`.
-    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
-    let layout: GLWELayout = ct_layout_at(n, 1, 3 * CT_BASE2K);
-    let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 7, 52));
+    // 64 coefficients of `+-2^46` leave the cap `log2(q / |t|_inf)` at 5 bits for
+    // `q = 2^51`, while `t` times the noise, about `2^46 * 3.2 * 8`, wraps modulo `q`.
+    let coeffs: Vec<i64> = pseudo_random(64, 9, 0)
+        .iter()
+        .map(|c| if *c < IBig::ZERO { -(1i64 << 46) } else { 1i64 << 46 })
+        .collect();
+    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&coeffs).unwrap();
+    let k: usize = 3 * CT_BASE2K;
+    assert!(k - 46 > 2, "the cap alone leaves more than 2 bits");
+    let layout: GLWELayout = ct_layout_at(n, 1, k);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 7, 20), CT_BASE2K);
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
     let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
     assert!(budget < 2.0, "exhausted budget {budget}");
 }
@@ -1645,6 +1661,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    let mut sources: EncryptionSources = EncryptionSources::new(0x06);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let layout: GLWELayout = ct_layout(n, 1);
@@ -1652,7 +1669,7 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
     let sk = secret(module, &layout, 1);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
     let bytes: usize = module.gbfv_noise_budget_host_tmp_bytes(&ct);
     let refuses = |ct: &GBFVCiphertextOwned<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, bytes: usize, message: &str| {
         let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_noise_budget_host(ct, sk, scratch));
@@ -1667,7 +1684,7 @@ where
         "gbfv noise budget: ciphertext records no plaintext modulus",
     );
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut above, &pt, &prepared, &sk).unwrap();
+    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources).unwrap();
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     refuses(
         &above,
@@ -1692,7 +1709,7 @@ where
 /// Backends map a seed to their own random stream, so the reference must sample through the
 /// tested backend: run it under
 /// [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
-pub fn test_gbfv_encryption_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+pub fn test_gbfv_encrypt_sk_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64>,
     BT: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -1864,18 +1881,18 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_encrypt_decrypt() {
-                test_gbfv_encrypt_decrypt(&module());
+            fn gbfv_encrypt_sk() {
+                test_gbfv_encrypt_sk(&module());
             }
 
             #[test]
-            fn gbfv_encrypt_decrypt_wide_characteristic() {
-                test_gbfv_encrypt_decrypt_wide_characteristic(&module());
+            fn gbfv_encrypt_sk_wide_characteristic() {
+                test_gbfv_encrypt_sk_wide_characteristic(&module());
             }
 
             #[test]
-            fn gbfv_encrypt_decrypt_slots() {
-                test_gbfv_encrypt_decrypt_slots(&module());
+            fn gbfv_encrypt_sk_slots() {
+                test_gbfv_encrypt_sk_slots(&module());
             }
 
             #[test]
@@ -1894,8 +1911,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_noise_budget_after_encryption() {
-                test_gbfv_noise_budget_after_encryption(&module());
+            fn gbfv_noise_budget_host() {
+                test_gbfv_noise_budget_host(&module());
             }
 
             #[test]
@@ -1938,7 +1955,7 @@ macro_rules! gbfv_encryption_parity_test_suite {
                 ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
                     Module::<$backend_test>::new(512),
                     |tested| {
-                        $crate::test_suite::test_gbfv_encryption_parity(&Module::<$backend_ref>::new(512), tested);
+                        $crate::test_suite::test_gbfv_encrypt_sk_parity(&Module::<$backend_ref>::new(512), tested);
                     },
                 );
             }
