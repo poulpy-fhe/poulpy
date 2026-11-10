@@ -17,13 +17,13 @@ The crate currently exposes:
 - `GBFVEncodingImpl`: the extension point a backend implements. Its working format
   stays private to its hooks;
 - `GBFVCiphertext`: a GLWE ciphertext that records its plaintext modulus, and
-  `GBFVPlaintextModulusPrepared`, the inverse of `t` on the torus for one ciphertext
-  layout;
-- `GBFVEncryptOps` and `GBFVDecryptOps`: secret-key encryption of a flattened
-  plaintext, a zero encryption plus the plaintext times the inverse of `t` precomputed on
-  the torus (`GBFVPlaintextModulusPrepared`), and decryption, which scales by `t`, rounds
-  and always returns the plaintext flattened modulo `t`, through the extension point
-  `GBFVEncryptionImpl` and its reference implementation in `reference`;
+  `GBFVPlaintextModulusPrepared`, the context of one ciphertext layout: the inverse of `t`
+  on the torus and `t` as an integer polynomial, precomputed once;
+- `GBFVEncryptOps` and `GBFVDecryptOps`: secret-key encryption of a plaintext modulo
+  `t`, a zero encryption plus the plaintext times the inverse of `t`, with no reduction
+  modulo `t` needed, and decryption, which scales by `t` and rounds, giving a
+  representative of the message modulo `t`, both on the backend, through the extension
+  point `GBFVEncryptionImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption and

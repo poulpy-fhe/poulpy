@@ -24,8 +24,8 @@
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind
 //! [`GBFVEncodingImpl`](oep::GBFVEncodingImpl), so a backend picks its kernels and its
 //! working format, and values stay on the backend between host transfers. Encryption
-//! adds a flattened plaintext times the inverse of `t`, precomputed on the torus, to a zero
-//! encryption, and decryption scales by `t` and flattens, behind
+//! adds a plaintext times the inverse of `t`, precomputed on the torus, to a zero
+//! encryption, and decryption scales by `t` and rounds, both on the backend, behind
 //! [`GBFVEncryptionImpl`](oep::GBFVEncryptionImpl), whose reference composes core operations; and
 //! keys come from `poulpy-core`, as in CKKS. Fallible operations return
 //! [`anyhow::Result`].

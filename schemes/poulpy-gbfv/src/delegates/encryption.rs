@@ -41,20 +41,26 @@ impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
 }
 
 impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE> {
-    fn gbfv_decrypt_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P) -> usize
+    fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         C: GLWEInfos,
-        P: GLWEInfos,
     {
-        BE::gbfv_decrypt_tmp_bytes(self, ct_infos, pt_infos)
+        BE::gbfv_decrypt_tmp_bytes(self, ct_infos, ptxt_mod)
     }
 
-    fn gbfv_decrypt<P, C, S>(&self, pt: &mut P, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_decrypt<P, C, S>(
+        &self,
+        pt: &mut P,
+        ct: &C,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        sk: &S,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<BE>,
         C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
-        BE::gbfv_decrypt(self, pt, ct, sk, scratch)
+        BE::gbfv_decrypt(self, pt, ct, ptxt_mod, sk, scratch)
     }
 }

@@ -120,10 +120,11 @@ impl GBFVPlaintextModulus {
         self.n().trailing_zeros() as usize
     }
 
-    /// An encoded width that holds every coefficient [`Self::flatten`] returns:
-    /// `bits(|t|_1) + 1`. Those coefficients are at most `|t|_1 / 2` in absolute value, as
-    /// every coefficient of `r / t` lies in `[-1/2, 1/2)`, and balanced digits of width `E`
-    /// hold every `|v| <= 2^(E-2)`.
+    /// An encoded width that holds every coefficient [`Self::flatten`] returns and every
+    /// coefficient decryption writes: `bits(|t|_1) + 1`. Those coefficients are at most
+    /// `|t|_1 / 2`, as every coefficient of `r / t` lies in `[-1/2, 1/2)`, and
+    /// `|t|_1 (1/2 + 2^-base2k) + 1/2` for `round(t y)` with `y` in centered digits, both
+    /// below `2^bits(|t|_1)` in absolute value, the range balanced digits of that width hold.
     pub fn plaintext_min_k(&self) -> TorusPrecision {
         let norm: UBig = self.ptxt_mod.iter().map(|&c| UBig::from(c.unsigned_abs())).sum();
         TorusPrecision((norm.bit_len() + 1) as u32)

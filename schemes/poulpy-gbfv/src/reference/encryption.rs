@@ -1,34 +1,29 @@
 //! Reference GBFV encryption and decryption, composed of core operations.
 //!
 //! Encryption is a zero encryption, [`GBFVEncryptionReference::gbfv_add_pt_reference`] and a
-//! normalization; decryption is the core decryption and
-//! [`GBFVEncryptionReference::gbfv_extract_pt_reference`], whose product by `t` and rounding
-//! are a core product. The check that a plaintext is flattened and the flattening after
-//! decryption run on the host, on big integers: they are the scheme-specific normalization
-//! of plaintexts.
+//! normalization; decryption is the core decryption, a core product by `t` and a
+//! normalization into the plaintext. Every step runs on the backend, from the context the
+//! prepared plaintext modulus holds.
 
 #![allow(clippy::too_many_arguments)]
 
-use anyhow::{Result, ensure};
-use dashu_int::IBig;
+use anyhow::Result;
 use poulpy_core::{
     ComponentNoise, GLWEDecrypt, GLWEEncryptSk, GLWEMulPlain, GLWENormalize, GetDistribution, ScratchArenaTakeGLWEPlaintext,
     api::GLWEPlaintextBytesOf,
     layouts::{
-        GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-        TorusPrecision,
+        GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
+        LWEInfos,
     },
 };
 use poulpy_hal::{
-    api::{ModuleN, VecZnxAddAssign},
+    api::{ModuleN, VecZnxAddAssign, VecZnxNormalize, VecZnxNormalizeTmpBytes},
     layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
-    SetGBFVInfos,
-    coeffs::{download_coeffs, upload_coeffs},
+    GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
     validation::{check_decryption_operands, check_encryption_operands, check_encryption_scratch},
 };
 
@@ -49,7 +44,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             .max(self.glwe_normalize_tmp_bytes())
     }
 
-    /// Encrypts the flattened plaintext `pt` under `ptxt_mod` and `sk`: a zero encryption of
+    /// Encrypts the plaintext `pt` under `ptxt_mod` and `sk`: a zero encryption of
     /// `ct`, [`Self::gbfv_add_pt_reference`] and a normalization, the noise metadata of the
     /// zero encryption, and `ct` records `t`. Refuses, before the first draw, the operands
     /// [`GBFVEncryptOps::gbfv_encrypt_sk`](crate::api::GBFVEncryptOps::gbfv_encrypt_sk)
@@ -71,7 +66,6 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEEncryptSk<BE> + GLWEMulPlain<BE> + GLWENormalize<BE> + GLWEPlaintextBytesOf<BE> + VecZnxAddAssign<BE>,
     {
         check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?;
-        check_flattened::<BE, P>(pt, ptxt_mod.ptxt_mod())?;
         check_encryption_scratch(
             self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod),
             scratch.available(),
@@ -123,93 +117,73 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         ct.set_canonical(false);
     }
 
-    fn gbfv_decrypt_tmp_bytes_reference<C, P>(&self, ct_infos: &C, pt_infos: &P) -> usize
+    fn gbfv_decrypt_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         C: GLWEInfos,
-        P: GLWEInfos,
-        Self: GLWEDecrypt<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>,
+        Self: GLWEDecrypt<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE> + VecZnxNormalizeTmpBytes,
     {
         let phase: GLWEPlaintextLayout = phase_layout(ct_infos);
-        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&phase))
+        let product: usize = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(ptxt_mod.t()))
             .checked_add(
-                self.glwe_decrypt_tmp_bytes(ct_infos)
-                    .max(self.gbfv_extract_pt_tmp_bytes_reference(&phase, pt_infos)),
+                self.glwe_mul_plain_tmp_bytes(ptxt_mod.t(), &phase, ptxt_mod.t())
+                    .max(self.vec_znx_normalize_tmp_bytes()),
             )
+            .expect("gbfv decryption: scratch size overflows usize");
+        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&phase))
+            .checked_add(self.glwe_decrypt_tmp_bytes(ct_infos).max(product))
             .expect("gbfv decryption: scratch size overflows usize")
     }
 
-    /// Decrypts `ct` under `sk` into `pt`: the core decryption into a torus plaintext and
-    /// [`Self::gbfv_extract_pt_reference`] under the plaintext modulus `ct` records, then the
-    /// arena is wiped. Refuses, before decrypting, the operands
+    /// Decrypts `ct` under `sk` into `pt`, on the backend: the core decryption into a torus
+    /// plaintext, the phase `y` at the precision of `ct`; `x = round(t y)`, the core
+    /// `glwe_mul_plain` of `y` by the integer polynomial `t` of `ptxt_mod`, at the width of
+    /// that polynomial; `x` written into `pt` by an exact normalization at the encoded width
+    /// of `pt`; then the arena is wiped. Refuses, before decrypting, the operands
     /// [`GBFVDecryptOps::gbfv_decrypt`](crate::api::GBFVDecryptOps::gbfv_decrypt) documents.
-    fn gbfv_decrypt_reference<P, C, S>(&self, pt: &mut P, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
-    where
-        P: GBFVPlaintextToBackendMut<BE>,
-        C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-        Self: ModuleN + GLWEDecrypt<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>,
-    {
-        let ptxt_mod = check_decryption_operands(self.n(), &*pt, ct, sk)?;
-        let tmp_bytes: usize = self.gbfv_decrypt_tmp_bytes_reference(ct, &*pt);
-        check_encryption_scratch(tmp_bytes, scratch.available())?;
-        {
-            let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
-            self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());
-            self.gbfv_extract_pt_reference(pt, &phase, ptxt_mod, &mut rest)?;
-        }
-        scratch.wipe(tmp_bytes);
-        Ok(())
-    }
-
-    fn gbfv_extract_pt_tmp_bytes_reference<A, P>(&self, phase_infos: &A, pt_infos: &P) -> usize
-    where
-        A: GLWEInfos,
-        P: GLWEInfos,
-        Self: GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>,
-    {
-        let scaled: GLWEPlaintextLayout = scaled_layout(phase_infos, pt_infos);
-        (2 * BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&scaled)))
-            .checked_add(self.glwe_mul_plain_tmp_bytes(&scaled, phase_infos, &scaled))
-            .expect("gbfv decryption: scratch size overflows usize")
-    }
-
-    /// Writes into `pt` the flattened message of the decrypted `phase`, on operands
-    /// [`Self::gbfv_decrypt_reference`] validated: `x = round(t phase)`, then
-    /// `pt = flatten(x)`, the representative of `x` modulo `t` that
-    /// [`GBFVPlaintextModulus::flatten`] returns.
-    ///
-    /// The product and its rounding run on the backend, with the core `glwe_mul_plain`: with
-    /// `E` the encoded width of `pt` rounded up to a multiple of the digit width of `phase`,
-    /// `t` is uploaded as an integer polynomial of width `E`, and the product at offset 0,
-    /// `t phase / 2^E`, normalized at precision `E`, holds `x / 2^E`. The phase in balanced
-    /// digits is its centered lift, so `|x_i| <= |t|_1 / 2 < 2^(E - 1)` and `x` is exact.
-    /// Only the flattening runs on the host, on big integers: `x` is downloaded and `pt`
-    /// uploaded once each.
-    fn gbfv_extract_pt_reference<P, A>(
+    fn gbfv_decrypt_reference<P, C, S>(
         &self,
         pt: &mut P,
-        phase: &A,
-        ptxt_mod: &GBFVPlaintextModulus,
+        ct: &C,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        sk: &S,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<BE>,
-        A: GLWEToBackendRef<BE> + GLWEInfos,
-        Self: GLWEMulPlain<BE>,
+        C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
+        Self: ModuleN
+            + GLWEDecrypt<BE>
+            + GLWEMulPlain<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + VecZnxNormalize<BE>
+            + VecZnxNormalizeTmpBytes,
     {
-        let scaled: GLWEPlaintextLayout = scaled_layout(phase, &*pt);
-        let n: usize = scaled.n.as_usize();
-        let (mut t, rest) = scratch.borrow().take_glwe_plaintext_scratch(&scaled);
-        let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(&scaled);
-        let mut t_embedded: Vec<IBig> = vec![IBig::ZERO; n];
-        let stride: usize = n / ptxt_mod.n();
-        for (index, &c) in ptxt_mod.ptxt_mod().iter().enumerate() {
-            t_embedded[index * stride] = IBig::from(c);
+        check_decryption_operands(self.n(), &*pt, ct, ptxt_mod, sk)?;
+        let tmp_bytes: usize = self.gbfv_decrypt_tmp_bytes_reference(ct, ptxt_mod);
+        check_encryption_scratch(tmp_bytes, scratch.available())?;
+        {
+            let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
+            self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());
+            let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(ptxt_mod.t());
+            self.glwe_mul_plain(0, &mut x, &phase, ptxt_mod.t(), &mut rest.borrow());
+            let (x_base2k, x_k): (usize, usize) = (x.base2k().as_usize(), x.max_k().as_usize());
+            let (pt_base2k, pt_k): (usize, usize) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+            let x = GLWEToBackendRef::<BE>::to_backend_ref(&x);
+            let mut pt = GLWEToBackendMut::<BE>::to_backend_mut(pt);
+            self.vec_znx_normalize(
+                pt.data_mut(),
+                pt_base2k,
+                pt_k,
+                x_k as i64 - pt_k as i64,
+                0,
+                x.data(),
+                x_base2k,
+                0,
+                &mut rest,
+            );
         }
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut t), &t_embedded);
-        self.glwe_mul_plain(0, &mut x, phase, &t, &mut rest);
-        let (x, _): (Vec<IBig>, usize) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&x));
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(pt), &ptxt_mod.flatten(&x)?);
+        scratch.wipe(tmp_bytes);
         Ok(())
     }
 }
@@ -223,37 +197,4 @@ fn phase_layout<C: GLWEInfos>(ct_infos: &C) -> GLWEPlaintextLayout {
     }
 }
 
-/// The layout of `t` and of `t phase / 2^E` in the extraction: the degree and digit width of
-/// the phase, and `E`, the width of `pt` rounded up to whole digits.
-fn scaled_layout<A: GLWEInfos, P: GLWEInfos>(phase_infos: &A, pt_infos: &P) -> GLWEPlaintextLayout {
-    let base2k: usize = phase_infos.base2k().as_usize();
-    GLWEPlaintextLayout {
-        n: phase_infos.n(),
-        base2k: phase_infos.base2k(),
-        k: TorusPrecision(pt_infos.max_k().as_usize().next_multiple_of(base2k) as u32),
-    }
-}
-
 impl<BE: Backend<ZnxWord = i64>> GBFVEncryptionReference<BE> for Module<BE> {}
-
-/// Refuses a plaintext that is not flattened modulo `t`: downloads it once and compares it
-/// with [`GBFVPlaintextModulus::flatten`] on the host.
-fn check_flattened<BE, P>(pt: &P, ptxt_mod: &GBFVPlaintextModulus) -> Result<()>
-where
-    BE: Backend<ZnxWord = i64>,
-    P: GBFVPlaintextToBackendRef<BE>,
-{
-    let (m, _): (Vec<IBig>, usize) = download_coeffs::<BE>(&pt.to_backend_ref());
-    let flat: Vec<IBig> = ptxt_mod.flatten(&m)?;
-    // `flatten` answers at `max(deg m, deg t)`; `m` stands for its embedding there.
-    let stride: usize = flat.len() / m.len();
-    let flattened: bool = flat.iter().enumerate().all(|(index, value)| {
-        if index % stride == 0 {
-            *value == m[index / stride]
-        } else {
-            *value == IBig::ZERO
-        }
-    });
-    ensure!(flattened, "gbfv encryption: plaintext is not flattened modulo t");
-    Ok(())
-}

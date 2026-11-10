@@ -52,10 +52,9 @@ pub unsafe trait GBFVEncryptionImpl: Backend<Ring = Standard, ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_decrypt`]; may report less than the reference, never less
     /// than the body takes.
-    fn gbfv_decrypt_tmp_bytes<C, P>(module: &Module<Self>, ct_infos: &C, pt_infos: &P) -> usize
+    fn gbfv_decrypt_tmp_bytes<C>(module: &Module<Self>, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
     where
-        C: GLWEInfos,
-        P: GLWEInfos;
+        C: GLWEInfos;
 
     /// Reproduces
     /// [`gbfv_decrypt_reference`](crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference)
@@ -64,6 +63,7 @@ pub unsafe trait GBFVEncryptionImpl: Backend<Ring = Standard, ZnxWord = i64> {
         module: &Module<Self>,
         pt: &mut P,
         ct: &C,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         sk: &S,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -115,13 +115,16 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 )
             }
 
-            fn gbfv_decrypt_tmp_bytes<C, P>(module: &::poulpy_hal::layouts::Module<Self>, ct_infos: &C, pt_infos: &P) -> usize
+            fn gbfv_decrypt_tmp_bytes<C>(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                ct_infos: &C,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+            ) -> usize
             where
                 C: ::poulpy_core::layouts::GLWEInfos,
-                P: ::poulpy_core::layouts::GLWEInfos,
             {
                 $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_tmp_bytes_reference(
-                    module, ct_infos, pt_infos,
+                    module, ct_infos, ptxt_mod,
                 )
             }
 
@@ -129,6 +132,7 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 pt: &mut P,
                 ct: &C,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
                 sk: &S,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::GBFVResult<()>
@@ -139,7 +143,9 @@ macro_rules! impl_gbfv_encryption_reference_full {
                     + $crate::layouts::GBFVInfos,
                 S: ::poulpy_core::layouts::GLWESecretPreparedToBackendRef<Self> + ::poulpy_core::layouts::GLWEInfos,
             {
-                $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference(module, pt, ct, sk, scratch)
+                $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference(
+                    module, pt, ct, ptxt_mod, sk, scratch,
+                )
             }
         }
     };
