@@ -5,7 +5,7 @@
 //! with [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite) and, for the randomized
 //! encryption, [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
 
-use std::marker::PhantomData;
+use std::{marker::PhantomData, sync::Arc};
 
 use anyhow::Result;
 use dashu_int::{
@@ -22,7 +22,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    layouts::{Backend, Module, ScratchArena, ScratchOwned, ZnxView},
+    layouts::{Backend, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView},
     source::Source,
 };
 
@@ -34,7 +34,7 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
         GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
-        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
+        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
@@ -974,17 +974,54 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    encrypt_from(
+        module,
+        bytes,
+        ct,
+        pt,
+        ptxt_mod,
+        sk,
+        &mut Source::new([3; 32]),
+        &mut Source::new([4; 32]),
+    )
+}
+
+/// Encrypts `pt` into `ct` from the sources `source_xe` and `source_xa`, in an arena of
+/// `bytes`.
+#[allow(clippy::too_many_arguments)]
+fn encrypt_from<BE>(
+    module: &Module<BE>,
+    bytes: usize,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    source_xe: &mut Source,
+    source_xa: &mut Source,
+) -> Result<()>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
     with_wiped_scratch::<BE, _>(bytes, |scratch| {
-        module.gbfv_encrypt_sk(
-            ct,
-            pt,
-            ptxt_mod,
-            sk,
-            &mut Source::new([3; 32]),
-            &mut Source::new([4; 32]),
-            scratch,
-        )
+        module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
     })
+}
+
+/// Fills every digit of `ct` with the word of the repeated byte `fill`, clears its canonical
+/// flag and records `X + 7` as its plaintext modulus, so an output compared afterwards starts
+/// from content the operation must overwrite.
+fn dirty<BE: Backend<ZnxWord = i64>>(ct: &mut GBFVCiphertextOwned<BE>, fill: u8) {
+    {
+        let mut view = GLWEToBackendMut::<BE>::to_backend_mut(ct);
+        let (n, cols, size): (usize, usize, usize) = (view.n().as_usize(), view.data().cols(), view.data().size());
+        BE::copy_host_to_view(
+            view.data_mut().data_mut(),
+            &vec![fill; VecZnx::<&[u8], i64>::bytes_of(n, cols, size)],
+        );
+    }
+    GLWEToBackendMut::<BE>::set_canonical(ct, false);
+    ct.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[7, 1]).unwrap()));
 }
 
 /// Decrypts `ct` under the plaintext modulus `ptxt_mod` into a plaintext at `base2k` of the
@@ -1005,6 +1042,7 @@ where
         .ptxt_mod()
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
+    upload_host_plaintext::<BE>(&mut pt, &pseudo_random(ct.n().as_usize(), 0xD1, k));
     with_wiped_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
         module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch)
     })?;
@@ -1453,13 +1491,50 @@ where
         let prepared_test: GBFVPlaintextModulusPrepared<BT> = prepare(module_test, ptxt_mod, &layout, pt_test.encoded_k());
         let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&layout);
         let mut ct_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module_ref, &mut ct_ref, &pt_ref, &prepared_ref, &sk_ref).unwrap();
-        encrypt(module_test, &mut ct_test, &pt_test, &prepared_test, &sk_test).unwrap();
+        dirty::<BR>(&mut ct_ref, 0x11);
+        dirty::<BT>(&mut ct_test, 0x77);
+        let seeds: [u8; 2] = [0x20 + index as u8, 0x40 + index as u8];
+        let (mut xe_ref, mut xa_ref) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
+        let (mut xe_test, mut xa_test) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
+        encrypt_from(
+            module_ref,
+            module_ref.gbfv_encrypt_sk_tmp_bytes(&ct_ref, &pt_ref, &prepared_ref),
+            &mut ct_ref,
+            &pt_ref,
+            &prepared_ref,
+            &sk_ref,
+            &mut xe_ref,
+            &mut xa_ref,
+        )
+        .unwrap();
+        encrypt_from(
+            module_test,
+            module_test.gbfv_encrypt_sk_tmp_bytes(&ct_test, &pt_test, &prepared_test),
+            &mut ct_test,
+            &pt_test,
+            &prepared_test,
+            &sk_test,
+            &mut xe_test,
+            &mut xa_test,
+        )
+        .unwrap();
+        let context: String = format!("encrypt: t={:?}", ptxt_mod.ptxt_mod());
         assert_eq!(
             ciphertext_digits::<BR>(&ct_ref),
             ciphertext_digits::<BT>(&ct_test),
-            "encrypt: t={:?}",
-            ptxt_mod.ptxt_mod()
+            "{context}"
+        );
+        assert_eq!(ct_ref.noise(), ct_test.noise(), "{context}: noise estimate");
+        assert_eq!(
+            GLWEToBackendRef::<BR>::is_canonical(&ct_ref),
+            GLWEToBackendRef::<BT>::is_canonical(&ct_test),
+            "{context}: canonical flag"
+        );
+        assert_eq!(ct_ref.ptxt_mod(), ct_test.ptxt_mod(), "{context}: recorded t");
+        assert_eq!(
+            (xe_ref.new_seed(), xa_ref.new_seed()),
+            (xe_test.new_seed(), xa_test.new_seed()),
+            "{context}: sources after the call"
         );
         for base2k in BASE2K {
             assert_eq!(
