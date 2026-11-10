@@ -53,6 +53,17 @@ impl<D: Data, W: ZnxWord> SetGBFVInfos for GBFVCiphertext<D, W> {
     }
 }
 
+impl<D: Data, W: ZnxWord> PartialEq for GBFVCiphertext<D, W>
+where
+    GLWE<D, W>: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner && self.ptxt_mod == other.ptxt_mod
+    }
+}
+
+impl<D: Data, W: ZnxWord> Eq for GBFVCiphertext<D, W> where GLWE<D, W>: Eq {}
+
 impl<D: Data, W: ZnxWord> Deref for GBFVCiphertext<D, W> {
     type Target = GLWE<D, W>;
 

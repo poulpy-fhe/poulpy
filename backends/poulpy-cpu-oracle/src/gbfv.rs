@@ -185,10 +185,15 @@ macro_rules! impl_oracle_gbfv_encoding {
     };
 }
 
-impl_oracle_gbfv_encoding!(FFT64Oracle);
-impl_oracle_gbfv_encoding!(NTT4x30Oracle);
+/// The GBFV families of an oracle type: the encoding hooks and the encryption reference.
+macro_rules! impl_oracle_gbfv {
+    ($be:ty) => {
+        impl_oracle_gbfv_encoding!($be);
+        ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
+    };
+}
 
-poulpy_gbfv::impl_gbfv_encryption_reference_full!(FFT64Oracle);
-poulpy_gbfv::impl_gbfv_encryption_reference_full!(NTT4x30Oracle);
+impl_oracle_gbfv!(FFT64Oracle);
+impl_oracle_gbfv!(NTT4x30Oracle);
 // The reference of the encryption parity suite, which copies the tested backend's draws.
-poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::test_suite::ControlledSamplingFFT64Oracle);
+impl_oracle_gbfv!(crate::test_suite::ControlledSamplingFFT64Oracle);
