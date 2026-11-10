@@ -6,7 +6,10 @@ use anyhow::{Result, ensure};
 use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
 use poulpy_hal::layouts::{Backend, Module};
 
-use super::{GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVResiduesInfos};
+use super::{
+    GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVResiduesInfos,
+};
 use crate::oep::GBFVEncodingImpl;
 
 /// Refuses a degree `n` the encoder has no plan for.
@@ -117,17 +120,18 @@ where
 }
 
 /// Refuses encryption operands: a ciphertext and a secret that do not match, a plaintext
-/// modulus prepared for another ciphertext layout, a plaintext wider than it serves, of
-/// another `base2k` than the ciphertext, or of a degree that does not divide the ciphertext
-/// degree or lies below `min_degree`, the backend's floor for an embedded operand.
-pub(crate) fn check_encryption_operands<BE, C, S, P>(
+/// modulus not prepared or prepared for another ciphertext layout, which it returns otherwise,
+/// a plaintext wider than it serves, of another `base2k` than the ciphertext, or of a degree
+/// that does not divide the ciphertext degree or lies below `min_degree`, the backend's floor
+/// for an embedded operand.
+pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
     module_n: usize,
     ct: &C,
     sk: &S,
     pt: &P,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
     min_degree: usize,
-) -> Result<()>
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
     C: GLWEInfos,
@@ -135,6 +139,9 @@ where
     P: GLWEInfos + IntPolyInfos,
 {
     check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv encryption: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.serves(ct),
         "gbfv encryption: plaintext modulus prepared for another ciphertext layout"
@@ -152,11 +159,11 @@ where
         pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n) && (pt_n == ct_n || pt_n >= min_degree),
         "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree"
     );
-    Ok(())
+    Ok(prepared)
 }
 
 /// Refuses decryption operands: a ciphertext and a secret that do not match, a plaintext
-/// modulus prepared for another ciphertext layout, a ciphertext that records no plaintext
+/// modulus not prepared or prepared for another ciphertext layout, a ciphertext that records no plaintext
 /// modulus or another one, or a plaintext of another degree than the ciphertext or too narrow
 /// for the decrypted coefficients.
 pub(crate) fn check_decryption_operands<BE, P, C, S>(
@@ -173,6 +180,9 @@ where
     S: GLWEInfos,
 {
     check_ciphertext_and_secret("gbfv decryption", module_n, ct, sk)?;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv decryption: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.serves(ct),
         "gbfv decryption: plaintext modulus prepared for another ciphertext layout"
@@ -181,7 +191,7 @@ where
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
     ensure!(
-        Arc::ptr_eq(recorded, ptxt_mod.ptxt_mod()) || recorded == ptxt_mod.ptxt_mod(),
+        Arc::ptr_eq(recorded, prepared) || recorded == prepared,
         "gbfv decryption: ciphertext records another plaintext modulus"
     );
     ensure!(pt.n() == ct.n(), "gbfv decryption: plaintext and ciphertext degrees differ");

@@ -13,7 +13,7 @@ use crate::{
 ///
 /// Encrypts the integer polynomial `pt` modulo the plaintext modulus `t` of `ptxt_mod`,
 /// prepared for the layout of `ct` and plaintexts at most
-/// [`pt_k`](GBFVPlaintextModulusPrepared::pt_k) wide. The message `pt / t` is added to a
+/// [`pt_k`](crate::layouts::GBFVPlaintextModulusPreparedInfos::pt_k) wide. The message `pt / t` is added to a
 /// zero encryption on the torus: `pt` times the precomputed inverse
 /// `tau = frac(numerator / characteristic)` of `t`, rounded once to the ciphertext precision
 /// `k`, as `ScaleAndRound` does with the ciphertext modulus `2^k`, up to an error below
@@ -29,8 +29,8 @@ use crate::{
 /// # Errors
 ///
 /// Before changing the ciphertext or drawing randomness, when the ciphertext and secret
-/// degrees differ or exceed the module degree, their ranks differ, `ptxt_mod` is prepared
-/// for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
+/// degrees differ or exceed the module degree, their ranks differ, `ptxt_mod` is not prepared
+/// or prepared for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
 /// than the ciphertext or a degree that does not divide the ciphertext degree or lies below
 /// the backend's minimum degree, or `scratch` is below [`Self::gbfv_encrypt_sk_tmp_bytes`].
 pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
@@ -81,8 +81,8 @@ pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
 /// # Errors
 ///
 /// Before changing the plaintext, when the ciphertext and secret degrees differ or exceed
-/// the module degree, their ranks differ, `ptxt_mod` is prepared for another ciphertext
-/// layout, the ciphertext records no plaintext modulus or another one than `ptxt_mod`, `pt`
+/// the module degree, their ranks differ, `ptxt_mod` is not prepared or prepared for another
+/// ciphertext layout, the ciphertext records no plaintext modulus or another one than `ptxt_mod`, `pt`
 /// has another degree or is too narrow, or `scratch` is below
 /// [`Self::gbfv_decrypt_tmp_bytes`].
 pub trait GBFVDecryptOps<BE: GBFVEncryptionImpl> {

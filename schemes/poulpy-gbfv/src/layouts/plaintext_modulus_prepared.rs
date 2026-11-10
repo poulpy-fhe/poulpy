@@ -7,7 +7,7 @@ use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::layouts::Backend;
 
 use super::{GBFVPlaintextModulus, coeffs::upload_coeffs};
 
@@ -15,51 +15,185 @@ use super::{GBFVPlaintextModulus, coeffs::upload_coeffs};
 /// growth of its product with a plaintext.
 const GUARD_BITS: usize = 10;
 
+/// The layout of a [`GBFVPlaintextModulusPrepared`]: the ciphertext layout `(n, base2k, k)` it
+/// serves, the widest plaintext `pt_k` encryption takes, and the width `t_k` of `t` as an
+/// integer polynomial. [`GBFVPlaintextModulus::prepared_layout`] derives it.
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+pub struct GBFVPlaintextModulusPreparedLayout {
+    pub n: Degree,
+    pub base2k: Base2K,
+    pub k: TorusPrecision,
+    pub pt_k: TorusPrecision,
+    pub t_k: TorusPrecision,
+}
+
+/// The parameters of a [`GBFVPlaintextModulusPrepared`] layout.
+pub trait GBFVPlaintextModulusPreparedInfos {
+    /// The ciphertext degree.
+    fn n(&self) -> Degree;
+
+    /// The ciphertext digit width.
+    fn base2k(&self) -> Base2K;
+
+    /// The ciphertext precision.
+    fn k(&self) -> TorusPrecision;
+
+    /// The widest plaintext encryption takes, in encoded bits.
+    fn pt_k(&self) -> TorusPrecision;
+
+    /// The width of `t` as an integer polynomial, a multiple of `base2k`.
+    fn t_k(&self) -> TorusPrecision;
+
+    /// The precision of the inverse of `t` on the torus: `k + pt_k + log2(n) + 10`.
+    fn tau_k(&self) -> TorusPrecision {
+        TorusPrecision(
+            (self.k().as_usize() + self.pt_k().as_usize() + self.n().as_usize().trailing_zeros() as usize + GUARD_BITS) as u32,
+        )
+    }
+
+    /// The torus plaintext holding the inverse of `t`.
+    fn tau_layout(&self) -> GLWEPlaintextLayout {
+        GLWEPlaintextLayout {
+            n: self.n(),
+            base2k: self.base2k(),
+            k: self.tau_k(),
+        }
+    }
+
+    /// The integer plaintext holding `t`.
+    fn t_layout(&self) -> GLWEPlaintextLayout {
+        GLWEPlaintextLayout {
+            n: self.n(),
+            base2k: self.base2k(),
+            k: self.t_k(),
+        }
+    }
+}
+
+impl GBFVPlaintextModulusPreparedInfos for GBFVPlaintextModulusPreparedLayout {
+    fn n(&self) -> Degree {
+        self.n
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.base2k
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.k
+    }
+
+    fn pt_k(&self) -> TorusPrecision {
+        self.pt_k
+    }
+
+    fn t_k(&self) -> TorusPrecision {
+        self.t_k
+    }
+}
+
+impl GBFVPlaintextModulus {
+    /// The layout preparing `t` for the ciphertexts of the layout of `ct_infos` and the
+    /// plaintexts at most `pt_k` bits wide takes: `t_k` is [`Self::plaintext_min_k`] rounded
+    /// up to whole digits.
+    pub fn prepared_layout<A: GLWEInfos>(&self, ct_infos: &A, pt_k: TorusPrecision) -> GBFVPlaintextModulusPreparedLayout {
+        let base2k: usize = ct_infos.base2k().as_usize();
+        GBFVPlaintextModulusPreparedLayout {
+            n: ct_infos.n(),
+            base2k: ct_infos.base2k(),
+            k: ct_infos.k(),
+            pt_k,
+            t_k: self.plaintext_min_k().as_usize().next_multiple_of(base2k).into(),
+        }
+    }
+}
+
 /// The plaintext modulus `t` prepared for the ciphertexts of one layout `(n, base2k, k)` and
-/// the plaintexts at most `pt_k` bits wide: the context encryption and decryption read, built
-/// once on the host and stored on the backend.
+/// the plaintexts at most `pt_k` bits wide: the context encryption and decryption read,
+/// computed once on the host and stored on the backend.
 ///
 /// With `1/t = v / c`, encryption reads the inverse `tau = frac(v / c)`, each coefficient
-/// rounded to `K' = k + pt_k + log2(n) + 10` bits and embedded at degree `n`: a plaintext `m`
-/// encrypts as `m tau mod 1` rounded to `k` bits. Dropping the integer parts of `v / c`
-/// changes `m v / c` by an integer polynomial, nothing modulo 1, and so does adding a multiple
-/// of `t` to `m`, so `m` needs no reduction modulo `t`. A plaintext `pt_k` bits wide has
-/// `|m_i| <= 2^(pt_k - 1)`, so the rounding of `tau` moves each coefficient of `m tau` by less
-/// than `2^-(k + 10)`, far below the encryption noise. The characteristic `c` enters only this
-/// precomputation, so it can have any size.
+/// rounded to [`tau_k`](GBFVPlaintextModulusPreparedInfos::tau_k) `= k + pt_k + log2(n) + 10`
+/// bits and embedded at degree `n`: a plaintext `m` encrypts as `m tau mod 1` rounded to `k`
+/// bits. Dropping the integer parts of `v / c` changes `m v / c` by an integer polynomial,
+/// nothing modulo 1, and so does adding a multiple of `t` to `m`, so `m` needs no reduction
+/// modulo `t`. A plaintext `pt_k` bits wide has `|m_i| <= 2^(pt_k - 1)`, so the rounding of
+/// `tau` moves each coefficient of `m tau` by less than `2^-(k + 10)`, far below the
+/// encryption noise. The characteristic `c` enters only this precomputation, so it can have
+/// any size.
 ///
 /// Decryption reads `t` as an integer polynomial at the ciphertext degree and `base2k`, on
-/// [`GBFVPlaintextModulus::plaintext_min_k`] rounded up to whole digits.
+/// `t_k` bits.
+///
+/// Allocated by
+/// [`gbfv_plaintext_modulus_prepared_alloc_from_infos`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepared_alloc_from_infos)
+/// without a plaintext modulus, and filled by
+/// [`gbfv_plaintext_modulus_prepare_host`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepare_host).
 pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
-    ptxt_mod: Arc<GBFVPlaintextModulus>,
+    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     tau: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
     t: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
-    n: Degree,
-    base2k: Base2K,
-    k: TorusPrecision,
-    pt_k: TorusPrecision,
+    layout: GBFVPlaintextModulusPreparedLayout,
+}
+
+impl<BE: Backend> GBFVPlaintextModulusPreparedInfos for GBFVPlaintextModulusPrepared<BE> {
+    fn n(&self) -> Degree {
+        self.layout.n
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.layout.base2k
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.layout.k
+    }
+
+    fn pt_k(&self) -> TorusPrecision {
+        self.layout.pt_k
+    }
+
+    fn t_k(&self) -> TorusPrecision {
+        self.layout.t_k
+    }
 }
 
 impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
-    /// Prepares `ptxt_mod` for the ciphertexts of the layout of `ct_infos` and the plaintexts
-    /// of encoded width at most `pt_k`, on the backend of `module`.
-    ///
-    /// Errors when `t` does not live in the ring of degree `ct_infos.n()`.
-    pub fn new<A: GLWEInfos>(
-        module: &Module<BE>,
-        ptxt_mod: &GBFVPlaintextModulus,
-        ct_infos: &A,
-        pt_k: TorusPrecision,
-    ) -> Result<Self> {
-        let (n, base2k, k): (usize, usize, usize) =
-            (ct_infos.n().as_usize(), ct_infos.base2k().as_usize(), ct_infos.k().as_usize());
+    /// The zero context of the layout of `infos`, without a plaintext modulus.
+    pub(crate) fn alloc_from_infos<M, A>(module: &M, infos: &A) -> Self
+    where
+        M: GLWEPlaintextAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64> + ?Sized,
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        Self {
+            ptxt_mod: None,
+            tau: module.glwe_plaintext_alloc_from_infos(&infos.tau_layout()),
+            t: module.glwe_plaintext_alloc_from_infos(&infos.t_layout()),
+            layout: GBFVPlaintextModulusPreparedLayout {
+                n: infos.n(),
+                base2k: infos.base2k(),
+                k: infos.k(),
+                pt_k: infos.pt_k(),
+                t_k: infos.t_k(),
+            },
+        }
+    }
+
+    /// Writes `tau` and `t` of `ptxt_mod` in place, one upload each, after refusing a `t` the
+    /// layout does not hold.
+    pub(crate) fn prepare_host(&mut self, ptxt_mod: &GBFVPlaintextModulus) -> Result<()> {
+        let (n, base2k): (usize, usize) = (self.layout.n.as_usize(), self.layout.base2k.as_usize());
         ensure!(
             ptxt_mod.n() <= n,
-            "gbfv encryption: plaintext modulus must live in the ciphertext ring"
+            "gbfv plaintext modulus preparation: t must live in the ciphertext ring"
+        );
+        ensure!(
+            ptxt_mod.plaintext_min_k() <= self.layout.t_k,
+            "gbfv plaintext modulus preparation: t is wider than the layout holds"
         );
         let stride: usize = n / ptxt_mod.n();
 
-        let tau_k: usize = k + pt_k.as_usize() + n.trailing_zeros() as usize + GUARD_BITS;
+        let tau_k: usize = self.layout.tau_k().as_usize();
         let pad: usize = tau_k.div_ceil(base2k) * base2k - tau_k;
         // `round(2^K' frac(v_i / c))`, from the residue of `v_i` modulo `c`, above the padding.
         let c: IBig = IBig::from(ptxt_mod.characteristic().clone());
@@ -70,40 +204,23 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             let rounded: IBig = ((residue << (tau_k + 1)) + &c) / &twice_c;
             tau_values[index * stride] = rounded << pad;
         }
-        let mut tau: GLWEPlaintext<BE::OwnedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
-            n: n.into(),
-            base2k: base2k.into(),
-            k: tau_k.into(),
-        });
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut tau), &tau_values);
+        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.tau), &tau_values);
 
         let mut t_values: Vec<IBig> = vec![IBig::ZERO; n];
         for (index, &coeff) in ptxt_mod.ptxt_mod().iter().enumerate() {
             t_values[index * stride] = IBig::from(coeff);
         }
-        let mut t: GLWEPlaintext<BE::OwnedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
-            n: n.into(),
-            base2k: base2k.into(),
-            k: ptxt_mod.plaintext_min_k().as_usize().next_multiple_of(base2k).into(),
-        });
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut t), &t_values);
+        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.t), &t_values);
 
-        Ok(Self {
-            ptxt_mod: Arc::new(ptxt_mod.clone()),
-            tau,
-            t,
-            n: n.into(),
-            base2k: base2k.into(),
-            k: k.into(),
-            pt_k,
-        })
+        self.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
+        Ok(())
     }
 }
 
 impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
-    /// The plaintext modulus.
-    pub fn ptxt_mod(&self) -> &Arc<GBFVPlaintextModulus> {
-        &self.ptxt_mod
+    /// The plaintext modulus, once prepared.
+    pub fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
+        self.ptxt_mod.as_ref()
     }
 
     /// The inverse of `t` on the torus, at the degree and `base2k` of the ciphertext layout.
@@ -116,23 +233,18 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
         &self.t
     }
 
-    /// The widest plaintext encryption serves, in encoded bits.
-    pub fn pt_k(&self) -> TorusPrecision {
-        self.pt_k
-    }
-
     /// The torus plaintext an encryption scales the message into: the ciphertext layout
     /// without its mask.
     pub fn scaled_layout(&self) -> GLWEPlaintextLayout {
         GLWEPlaintextLayout {
-            n: self.n,
-            base2k: self.base2k,
-            k: self.k,
+            n: self.layout.n,
+            base2k: self.layout.base2k,
+            k: self.layout.k,
         }
     }
 
     /// Whether the ciphertext layout of `ct_infos` is the one this modulus is prepared for.
     pub fn serves<A: GLWEInfos>(&self, ct_infos: &A) -> bool {
-        ct_infos.n() == self.n && ct_infos.base2k() == self.base2k && ct_infos.k() == self.k
+        ct_infos.n() == self.layout.n && ct_infos.base2k() == self.layout.base2k && ct_infos.k() == self.layout.k
     }
 }

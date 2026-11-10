@@ -13,5 +13,7 @@ pub use batch_encoder::GBFVBatchEncoder;
 pub use ciphertext::*;
 pub use plaintext::*;
 pub use plaintext_modulus::GBFVPlaintextModulus;
-pub use plaintext_modulus_prepared::GBFVPlaintextModulusPrepared;
+pub use plaintext_modulus_prepared::{
+    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
+};
 pub use residues::*;

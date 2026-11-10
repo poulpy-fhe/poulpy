@@ -65,7 +65,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         Self: ModuleN + GLWEEncryptSk<BE> + GLWEMulPlain<BE> + GLWENormalize<BE> + GLWEPlaintextBytesOf<BE> + VecZnxAddAssign<BE>,
     {
-        check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?;
+        let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
         check_encryption_scratch(
             self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod),
             scratch.available(),
@@ -75,7 +75,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         self.glwe_normalize_assign(ct, &mut scratch.borrow());
         let noise = ComponentNoise::from_secret_at(*sk.to_backend_ref().dist(), ct.k(), ct.rank().as_usize());
         ct.set_noise(Some(noise));
-        ct.set_ptxt_mod(ptxt_mod.ptxt_mod().clone());
+        ct.set_ptxt_mod(recorded);
         Ok(())
     }
 

@@ -3,3 +3,4 @@
 mod encoding;
 mod encryption;
 mod noise;
+mod preparation;
