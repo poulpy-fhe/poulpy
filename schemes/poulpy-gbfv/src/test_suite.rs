@@ -65,8 +65,9 @@ fn wide_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<B
     GBFVBatchEncoder::new(module, &t, 3, 6).expect("valid encoder parameters")
 }
 
-/// Runs with exactly `bytes` accessible poisoned scratch bytes, surrounded by guards.
-fn with_scratch<BE: Backend, T>(bytes: usize, run: impl FnOnce(&mut ScratchArena<'_, BE>) -> T) -> T {
+/// Runs with exactly `bytes` accessible poisoned scratch bytes, surrounded by guards it
+/// asserts untouched, and reports whether the accessible bytes end zero.
+fn scratch_run<BE: Backend, T>(bytes: usize, run: impl FnOnce(&mut ScratchArena<'_, BE>) -> T) -> (T, bool) {
     let guard: usize = BE::scratch_aligned(64);
     let mut owned: ScratchOwned<BE> = ScratchOwned::<BE> {
         data: BE::from_host_bytes(&vec![0xA5; guard + bytes + guard]),
@@ -84,6 +85,19 @@ fn with_scratch<BE: Backend, T>(bytes: usize, run: impl FnOnce(&mut ScratchArena
         host[guard + bytes..guard + bytes + guard].iter().all(|v| *v == 0xA5),
         "scratch suffix overwritten"
     );
+    (result, host[guard..guard + bytes].iter().all(|v| *v == 0))
+}
+
+/// Runs with exactly `bytes` accessible poisoned scratch bytes, surrounded by guards.
+fn with_scratch<BE: Backend, T>(bytes: usize, run: impl FnOnce(&mut ScratchArena<'_, BE>) -> T) -> T {
+    scratch_run(bytes, run).0
+}
+
+/// As [`with_scratch`], for an operation handling a secret: once it succeeds, every
+/// accessible byte is zero.
+fn with_wiped_scratch<BE: Backend, T>(bytes: usize, run: impl FnOnce(&mut ScratchArena<'_, BE>) -> Result<T>) -> Result<T> {
+    let (result, wiped): (Result<T>, bool) = scratch_run(bytes, run);
+    assert!(result.is_err() || wiped, "the operation left data in its scratch");
     result
 }
 
@@ -988,7 +1002,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    with_scratch::<BE, _>(bytes, |scratch| {
+    with_wiped_scratch::<BE, _>(bytes, |scratch| {
         module.gbfv_encrypt_sk(
             ct,
             pt,
@@ -1019,7 +1033,7 @@ where
         .ptxt_mod()
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
-    with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
+    with_wiped_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
         module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch)
     })?;
     Ok(download_host_plaintext::<BE>(&pt))
@@ -1367,7 +1381,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    with_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
+    with_wiped_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
         module.gbfv_noise_budget_host(ct, sk, scratch)
     })
 }

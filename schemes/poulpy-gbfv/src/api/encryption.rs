@@ -19,7 +19,7 @@ use crate::{
 /// ciphertext precision `k`, as `ScaleAndRound` does with the ciphertext modulus `2^k`, up
 /// to an error below `2^-(k + 10)`. As `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`: every
 /// representative encrypts the same message. A plaintext of a smaller degree stands for its
-/// embedding `X -> X^(N/n)`.
+/// embedding `X -> X^(N/n)`. The arena is left zeroed, as it holds the scaled message.
 ///
 /// # Metadata
 ///
@@ -73,7 +73,7 @@ pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
 /// [`GBFVPlaintextModulus::flatten`](crate::layouts::GBFVPlaintextModulus::flatten) returns
 /// except at coefficients where the noise moves `flatten(m) / t` across `+-1/2`. Its
 /// coefficients are at most `|t|_1 (1/2 + 2^-base2k) + 1/2` in absolute value, `base2k` the
-/// ciphertext's.
+/// ciphertext's. The arena is left zeroed, as it holds the phase.
 ///
 /// `pt` has the ciphertext's degree and at least the width
 /// [`GBFVPlaintextModulus::plaintext_min_k`](crate::layouts::GBFVPlaintextModulus::plaintext_min_k).

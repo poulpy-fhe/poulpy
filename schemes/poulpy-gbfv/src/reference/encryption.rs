@@ -62,7 +62,8 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     /// inverse of `t` on the torus, normalized at the precision `k` of `ct`, and `ct` records
     /// `t`. The product is `glwe_mul_prepared_plain_sum` of the prepared `tau` and of `pt`
     /// prepared as a right operand on its encoded limbs, which is `glwe_mul_plain` of `tau`
-    /// and `pt`, bit for bit. Refuses, before the first draw, the operands
+    /// and `pt`, bit for bit. The arena is wiped, as it held the scaled message. Refuses,
+    /// before the first draw, the operands
     /// [`GBFVEncryptOps::gbfv_encrypt_sk`](crate::api::GBFVEncryptOps::gbfv_encrypt_sk)
     /// documents.
     fn gbfv_encrypt_sk_reference<C, P, S>(
@@ -90,13 +91,14 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
-        check_encryption_scratch(
-            self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod),
-            scratch.available(),
-        )?;
-        let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
-        scale(self, &mut scaled, pt, ptxt_mod, &mut rest.borrow());
-        self.glwe_encrypt_sk(ct, &scaled, sk, source_xe, source_xa, &mut rest);
+        let tmp_bytes: usize = self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod);
+        check_encryption_scratch(tmp_bytes, scratch.available())?;
+        {
+            let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
+            scale(self, &mut scaled, pt, ptxt_mod, &mut rest.borrow());
+            self.glwe_encrypt_sk(ct, &scaled, sk, source_xe, source_xa, &mut rest);
+        }
+        scratch.wipe(tmp_bytes);
         ct.set_ptxt_mod(recorded);
         Ok(())
     }
