@@ -14,7 +14,7 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    GLWEDecrypt, GLWEEncryptSk,
+    ComponentNoise, GLWEDecrypt, GLWEEncryptSk,
     api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
@@ -1254,14 +1254,210 @@ where
     );
 }
 
-/// Encryption refuses a plaintext wider than the prepared modulus serves, of another digit
-/// width or of a degree the ciphertext does not serve, a plaintext modulus not prepared or
-/// prepared for another ciphertext layout,
-/// a ciphertext and secret that do not match, and an arena below the query, and a refused
-/// encryption does not record `t`. Decryption refuses a ciphertext without a plaintext
-/// modulus or with another one, a plaintext modulus not prepared or prepared for another
-/// ciphertext layout, an output too narrow or of another degree, and an arena below the query.
-pub fn test_gbfv_encryption_rejects_invalid_operands<BE>(module: &Module<BE>)
+/// The data and metadata of `ct`: its digits, noise estimate, canonical flag and recorded `t`.
+#[allow(clippy::type_complexity)]
+fn ciphertext_state<BE: Backend<ZnxWord = i64>>(
+    ct: &GBFVCiphertextOwned<BE>,
+) -> (Vec<Vec<i64>>, Option<ComponentNoise>, bool, Option<GBFVPlaintextModulus>) {
+    (
+        ciphertext_digits::<BE>(ct),
+        ct.noise(),
+        GLWEToBackendRef::<BE>::is_canonical(ct),
+        ct.ptxt_mod().map(|t| (**t).clone()),
+    )
+}
+
+/// Asserts that encrypting `pt` into `ct` in an arena of `bytes` is refused with `message`,
+/// leaving the data and metadata of `ct`, dirtied first, and both sources unchanged.
+#[allow(clippy::too_many_arguments)]
+fn assert_encrypt_sk_refused<BE>(
+    module: &Module<BE>,
+    bytes: usize,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    message: &str,
+) where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    dirty::<BE>(ct, 0x3C);
+    let before = ciphertext_state::<BE>(ct);
+    let (mut source_xe, mut source_xa) = (Source::new([0x51; 32]), Source::new([0x52; 32]));
+    let refused = with_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, &mut source_xe, &mut source_xa, scratch)
+    });
+    assert_eq!(refused.unwrap_err().to_string(), message);
+    assert!(ciphertext_state::<BE>(ct) == before, "{message}: a refused call wrote ct");
+    assert_eq!(
+        (source_xe.new_seed(), source_xa.new_seed()),
+        (Source::new([0x51; 32]).new_seed(), Source::new([0x52; 32]).new_seed()),
+        "{message}: a refused call drew from a source"
+    );
+}
+
+/// Asserts that decrypting `ct` into `pt` in an arena of `bytes` is refused with `message`,
+/// leaving `pt`, dirtied first, unchanged.
+fn assert_decrypt_refused<BE>(
+    module: &Module<BE>,
+    bytes: usize,
+    pt: &mut GBFVPlaintextOwned<BE>,
+    ct: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    message: &str,
+) where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    upload_host_plaintext::<BE>(pt, &pseudo_random(pt.n().as_usize(), 0xD2, pt.max_k().as_usize()));
+    let before: Vec<IBig> = download_host_plaintext::<BE>(pt);
+    let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_decrypt(pt, ct, ptxt_mod, sk, scratch));
+    assert_eq!(refused.unwrap_err().to_string(), message);
+    assert_eq!(
+        download_host_plaintext::<BE>(pt),
+        before,
+        "{message}: a refused call wrote pt"
+    );
+}
+
+/// `X - 2` in the ring of degree `2 n`, which it needs whole: a plaintext modulus above a
+/// ring of degree `n`.
+fn modulus_above(n: usize) -> GBFVPlaintextModulus {
+    let mut coeffs: Vec<i64> = vec![0; 2 * n];
+    coeffs[0] = -2;
+    coeffs[1] = 1;
+    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus");
+    assert_eq!(ptxt_mod.n(), 2 * n, "t lives above the ring of degree n");
+    ptxt_mod
+}
+
+/// Encryption refuses, before writing the ciphertext or drawing from a source: a plaintext
+/// wider than the prepared modulus serves, of another digit width, above the ciphertext ring
+/// or below the minimum degree, a plaintext modulus not prepared or prepared for another
+/// ciphertext layout, a secret of another degree or rank, and an arena below the query.
+pub fn test_gbfv_encrypt_sk_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let (n, min_n): (usize, usize) = (module.n(), BE::MIN_DEGREE);
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let layout: GLWELayout = ct_layout(n, 1);
+    let sk = secret(module, &layout, 1);
+    let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 1, 20));
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, TorusPrecision(128));
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let bytes: usize = module.gbfv_encrypt_sk_tmp_bytes(&ct, &pt, &prepared);
+
+    let narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
+    let wide: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 128), CT_BASE2K);
+    assert_encrypt_sk_refused(
+        module,
+        module.gbfv_encrypt_sk_tmp_bytes(&ct, &wide, &narrow),
+        &mut ct,
+        &wide,
+        &narrow,
+        &sk,
+        "gbfv encryption: plaintext wider than the plaintext modulus is prepared for",
+    );
+    let flat: Vec<IBig> = ptxt_mod.flatten(&pseudo_random(n, 1, 20)).unwrap();
+    let other_base2k: GBFVPlaintextOwned<BE> = plaintext_holding(module, &flat, BASE2K[1]);
+    assert_encrypt_sk_refused(
+        module,
+        bytes,
+        &mut ct,
+        &other_base2k,
+        &prepared,
+        &sk,
+        "gbfv encryption: plaintext and ciphertext base2k differ",
+    );
+    let elsewhere: GBFVPlaintextModulusPrepared<BE> =
+        prepare(module, &ptxt_mod, &ct_layout_at(n, 1, 5 * CT_BASE2K), TorusPrecision(128));
+    assert_encrypt_sk_refused(
+        module,
+        bytes,
+        &mut ct,
+        &pt,
+        &elsewhere,
+        &sk,
+        "gbfv encryption: plaintext modulus prepared for another ciphertext layout",
+    );
+    let unprepared: GBFVPlaintextModulusPrepared<BE> =
+        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(128)));
+    assert_encrypt_sk_refused(
+        module,
+        bytes,
+        &mut ct,
+        &pt,
+        &unprepared,
+        &sk,
+        "gbfv encryption: plaintext modulus not prepared",
+    );
+    if min_n >= 2 {
+        let below: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(min_n / 2, 1, 20), CT_BASE2K);
+        assert_encrypt_sk_refused(
+            module,
+            bytes,
+            &mut ct,
+            &below,
+            &prepared,
+            &sk,
+            "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree",
+        );
+    }
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
+    assert_encrypt_sk_refused(
+        module,
+        module.gbfv_encrypt_sk_tmp_bytes(&rank2, &pt, &prepared),
+        &mut rank2,
+        &pt,
+        &prepared,
+        &sk,
+        "gbfv encryption: ciphertext and secret ranks differ",
+    );
+    let sk_small = secret(module, &ct_layout(min_n, 1), 1);
+    assert_encrypt_sk_refused(
+        module,
+        bytes,
+        &mut ct,
+        &pt,
+        &prepared,
+        &sk_small,
+        "gbfv encryption: ciphertext and secret degrees differ or exceed the module degree",
+    );
+    assert_encrypt_sk_refused(
+        module,
+        bytes - 1,
+        &mut ct,
+        &pt,
+        &prepared,
+        &sk,
+        "gbfv encryption: scratch below its query",
+    );
+
+    // A plaintext above the ring of a ciphertext at the minimum degree.
+    let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
+    let (pt_small, _) = flattened_plaintext(module, &seven, &pseudo_random(min_n, 1, 20));
+    let prepared_small: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &ct_layout(min_n, 1), TorusPrecision(128));
+    let mut ct_small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(min_n, 1));
+    assert_encrypt_sk_refused(
+        module,
+        module.gbfv_encrypt_sk_tmp_bytes(&ct_small, &pt_small, &prepared_small),
+        &mut ct_small,
+        &pt,
+        &prepared_small,
+        &sk_small,
+        "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree",
+    );
+}
+
+/// Decryption refuses, before writing the plaintext: a ciphertext recording no plaintext
+/// modulus, another one or one above its ring, a plaintext modulus not prepared or prepared
+/// for another ciphertext layout, an output too narrow or of another degree, a secret of
+/// another degree or rank, and an arena below the query.
+pub fn test_gbfv_decrypt_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -1272,117 +1468,116 @@ where
     let sk = secret(module, &layout, 1);
     let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 1, 20));
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, TorusPrecision(128));
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
+    let bytes: usize = module.gbfv_decrypt_tmp_bytes(&ct, &prepared);
+    let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
+    let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
 
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &fresh,
+        &prepared,
+        &sk,
+        "gbfv decryption: ciphertext records no plaintext modulus",
+    );
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(128)));
-
-    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    let narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
-    let wide: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 128), CT_BASE2K);
-    assert!(
-        encrypt(module, &mut ct, &wide, &narrow, &sk).is_err(),
-        "plaintext wider than the prepared modulus"
-    );
-    let flat: Vec<IBig> = ptxt_mod.flatten(&pseudo_random(n, 1, 20)).unwrap();
-    let other_base2k: GBFVPlaintextOwned<BE> = plaintext_holding(module, &flat, BASE2K[1]);
-    assert!(
-        encrypt_in(
-            module,
-            module.gbfv_encrypt_sk_tmp_bytes(&ct, &pt, &prepared),
-            &mut ct,
-            &other_base2k,
-            &prepared,
-            &sk
-        )
-        .is_err(),
-        "plaintext of another digit width"
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &ct,
+        &unprepared,
+        &sk,
+        "gbfv decryption: plaintext modulus not prepared",
     );
     let elsewhere: GBFVPlaintextModulusPrepared<BE> =
         prepare(module, &ptxt_mod, &ct_layout_at(n, 1, 5 * CT_BASE2K), TorusPrecision(128));
-    assert!(
-        encrypt(module, &mut ct, &pt, &elsewhere, &sk).is_err(),
-        "t prepared for another layout"
-    );
-    assert!(
-        encrypt(module, &mut ct, &pt, &unprepared, &sk).is_err(),
-        "plaintext modulus not prepared"
-    );
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
-    assert!(encrypt(module, &mut rank2, &pt, &prepared, &sk).is_err(), "ranks differ");
-    let refused = with_scratch::<BE, _>(module.gbfv_encrypt_sk_tmp_bytes(&ct, &pt, &prepared) - 1, |scratch| {
-        module.gbfv_encrypt_sk(
-            &mut ct,
-            &pt,
-            &prepared,
-            &sk,
-            &mut Source::new([3; 32]),
-            &mut Source::new([4; 32]),
-            scratch,
-        )
-    });
-    assert!(refused.is_err(), "encryption arena below its query");
-    assert!(ct.ptxt_mod().is_none(), "a refused encryption must not record t");
-
-    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    assert!(
-        decrypt(module, &fresh, &prepared, &sk, CT_BASE2K).is_err(),
-        "no plaintext modulus"
-    );
-    encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
-    assert!(
-        decrypt(module, &ct, &unprepared, &sk, CT_BASE2K).is_err(),
-        "decryption with a plaintext modulus not prepared"
-    );
-    assert!(
-        decrypt(module, &ct, &elsewhere, &sk, CT_BASE2K).is_err(),
-        "decryption with t prepared for another layout"
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &ct,
+        &elsewhere,
+        &sk,
+        "gbfv decryption: plaintext modulus prepared for another ciphertext layout",
     );
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
     let other: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &layout, TorusPrecision(128));
-    assert!(
-        decrypt(module, &ct, &other, &sk, CT_BASE2K).is_err(),
-        "another plaintext modulus"
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &ct,
+        &other,
+        &sk,
+        "gbfv decryption: ciphertext records another plaintext modulus",
     );
-    let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
-    let mut narrow_pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), (min_k - 1).into(), (min_k - 1).into());
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared), |scratch| {
-        module.gbfv_decrypt(&mut narrow_pt, &ct, &prepared, &sk, scratch)
-    });
-    assert!(refused.is_err(), "output too narrow");
+    let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut above, &pt, &prepared, &sk).unwrap();
+    above.set_ptxt_mod(Arc::new(modulus_above(n)));
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &above,
+        &prepared,
+        &sk,
+        "gbfv decryption: ciphertext records another plaintext modulus",
+    );
+    let mut narrow: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), (min_k - 1).into(), (min_k - 1).into());
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut narrow,
+        &ct,
+        &prepared,
+        &sk,
+        "gbfv decryption: plaintext is narrower than the minimum width of the plaintext modulus",
+    );
     let mut half: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc((n / 2).into(), min_k.into(), min_k.into());
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared), |scratch| {
-        module.gbfv_decrypt(&mut half, &ct, &prepared, &sk, scratch)
-    });
-    assert!(refused.is_err(), "output of another degree");
-    let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
-    let refused = with_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(&ct, &prepared) - 1, |scratch| {
-        module.gbfv_decrypt(&mut res, &ct, &prepared, &sk, scratch)
-    });
-    assert!(refused.is_err(), "decryption arena below its query");
-
-    // At degree 8: a plaintext above the ring, and a secret of another degree.
-    let (pt8, _) = flattened_plaintext(module, &seven, &pseudo_random(8, 1, 20));
-    let (pt_n, _) = flattened_plaintext(module, &seven, &pseudo_random(n, 1, 20));
-    let prepared8: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &ct_layout(8, 1), pt8.encoded_k());
-    let sk8 = secret(module, &ct_layout(8, 1), 1);
-    let mut ct8: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(8, 1));
-    assert!(
-        encrypt_in(
-            module,
-            module.gbfv_encrypt_sk_tmp_bytes(&ct8, &pt8, &prepared8),
-            &mut ct8,
-            &pt_n,
-            &prepared8,
-            &sk8
-        )
-        .is_err(),
-        "plaintext above the ring"
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut half,
+        &ct,
+        &prepared,
+        &sk,
+        "gbfv decryption: plaintext and ciphertext degrees differ",
     );
-    assert!(
-        encrypt(module, &mut ct8, &pt8, &prepared8, &sk).is_err(),
-        "secret of another degree"
+    let sk_rank2 = secret(module, &ct_layout(n, 2), 1);
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &ct,
+        &prepared,
+        &sk_rank2,
+        "gbfv decryption: ciphertext and secret ranks differ",
     );
-    assert!(ct8.ptxt_mod().is_none(), "a refused encryption must not record t");
+    let sk_small = secret(module, &ct_layout(BE::MIN_DEGREE, 1), 1);
+    assert_decrypt_refused(
+        module,
+        bytes,
+        &mut res,
+        &ct,
+        &prepared,
+        &sk_small,
+        "gbfv decryption: ciphertext and secret degrees differ or exceed the module degree",
+    );
+    assert_decrypt_refused(
+        module,
+        bytes - 1,
+        &mut res,
+        &ct,
+        &prepared,
+        &sk,
+        "gbfv decryption: scratch below its query",
+    );
 }
 
 /// The noise budget of `ct` under `sk`, in an arena of exactly its query.
@@ -1443,29 +1638,53 @@ where
     assert!(budget < 2.0, "exhausted budget {budget}");
 }
 
-/// The noise budget refuses a ciphertext without a plaintext modulus, a secret of another
-/// degree, and an arena below its query.
-pub fn test_gbfv_noise_budget_rejects_invalid_operands<BE>(module: &Module<BE>)
+/// The noise budget refuses, before decrypting: a ciphertext recording no plaintext modulus
+/// or one above its ring, a secret of another degree or rank, and an arena below its query.
+pub fn test_gbfv_noise_budget_host_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let layout: GLWELayout = ct_layout(n, 1);
     let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 1, 20));
-    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &ct_layout(n, 1), pt.encoded_k());
-    let sk = secret(module, &ct_layout(n, 1), 1);
-    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
-    assert!(noise_budget(module, &fresh, &sk).is_err(), "no plaintext modulus");
-
-    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
+    let sk = secret(module, &layout, 1);
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     encrypt(module, &mut ct, &pt, &prepared, &sk).unwrap();
-    let sk8 = secret(module, &ct_layout(8, 1), 1);
-    assert!(noise_budget(module, &ct, &sk8).is_err(), "secret of another degree");
-    let refused = with_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(&ct) - 1, |scratch| {
-        module.gbfv_noise_budget_host(&ct, &sk, scratch)
-    });
-    assert!(refused.is_err(), "arena below its query");
+    let bytes: usize = module.gbfv_noise_budget_host_tmp_bytes(&ct);
+    let refuses = |ct: &GBFVCiphertextOwned<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, bytes: usize, message: &str| {
+        let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_noise_budget_host(ct, sk, scratch));
+        assert_eq!(refused.unwrap_err().to_string(), message);
+    };
+
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    refuses(
+        &fresh,
+        &sk,
+        bytes,
+        "gbfv noise budget: ciphertext records no plaintext modulus",
+    );
+    let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut above, &pt, &prepared, &sk).unwrap();
+    above.set_ptxt_mod(Arc::new(modulus_above(n)));
+    refuses(
+        &above,
+        &sk,
+        bytes,
+        "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring",
+    );
+    let sk_small = secret(module, &ct_layout(BE::MIN_DEGREE, 1), 1);
+    refuses(
+        &ct,
+        &sk_small,
+        bytes,
+        "gbfv noise budget: ciphertext and secret degrees differ or exceed the module degree",
+    );
+    let sk_rank2 = secret(module, &ct_layout(n, 2), 1);
+    refuses(&ct, &sk_rank2, bytes, "gbfv noise budget: ciphertext and secret ranks differ");
+    refuses(&ct, &sk, bytes - 1, "gbfv noise budget: scratch below its query");
 }
 
 /// Encryption and decryption agree on two backends, digit for digit, from the same seeds.
@@ -1665,8 +1884,13 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_encryption_rejects_invalid_operands() {
-                test_gbfv_encryption_rejects_invalid_operands(&module());
+            fn gbfv_encrypt_sk_rejects_invalid_operands() {
+                test_gbfv_encrypt_sk_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_decrypt_rejects_invalid_operands() {
+                test_gbfv_decrypt_rejects_invalid_operands(&module());
             }
 
             #[test]
@@ -1675,8 +1899,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_noise_budget_rejects_invalid_operands() {
-                test_gbfv_noise_budget_rejects_invalid_operands(&module());
+            fn gbfv_noise_budget_host_rejects_invalid_operands() {
+                test_gbfv_noise_budget_host_rejects_invalid_operands(&module());
             }
         }
     };

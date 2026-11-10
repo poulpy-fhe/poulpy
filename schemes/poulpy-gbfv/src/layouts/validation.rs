@@ -71,15 +71,6 @@ where
     Ok(())
 }
 
-/// Refuses an arena below the `required` bytes of a query.
-pub(crate) fn check_scratch(required: usize, available: usize) -> Result<()> {
-    ensure!(
-        available >= required,
-        "batch encoder: needs {required} scratch bytes, but only {available} are available"
-    );
-    Ok(())
-}
-
 /// The degree that holds `slots` values at `sparsity`. Refuses a zero sparsity.
 pub(crate) fn embedded_degree(slots: usize, sparsity: usize) -> Result<usize> {
     ensure!(sparsity > 0, "batch encoder: sparsity must be positive");
@@ -202,20 +193,27 @@ where
     Ok(())
 }
 
-/// Refuses an arena below the `required` bytes of an encryption or decryption query.
-pub(crate) fn check_encryption_scratch(required: usize, available: usize) -> Result<()> {
-    ensure!(available >= required, "gbfv encryption: scratch below its query");
+/// Refuses an arena below the `required` bytes of the query of the operation `op`.
+pub(crate) fn check_scratch(op: &'static str, required: usize, available: usize) -> Result<()> {
+    ensure!(available >= required, "{op}: scratch below its query");
     Ok(())
 }
 
 /// Refuses noise-budget operands: a ciphertext and a secret that do not match, or a
-/// ciphertext without a plaintext modulus, which it returns otherwise.
+/// ciphertext without a plaintext modulus or recording one outside its ring, which it
+/// returns otherwise.
 pub(crate) fn check_noise_budget_operands<'a, C, S>(module_n: usize, ct: &'a C, sk: &S) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     C: GLWEInfos + GBFVInfos,
     S: GLWEInfos,
 {
     check_ciphertext_and_secret("gbfv noise budget", module_n, ct, sk)?;
-    ct.ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))
+    let recorded = ct
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))?;
+    ensure!(
+        recorded.n() <= ct.n().as_usize(),
+        "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring"
+    );
+    Ok(recorded)
 }

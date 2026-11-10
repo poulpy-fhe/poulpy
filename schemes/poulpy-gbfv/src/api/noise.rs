@@ -15,7 +15,7 @@ use poulpy_hal::{
 use crate::layouts::{
     GBFVInfos,
     coeffs::download_coeffs,
-    validation::{check_encryption_scratch, check_noise_budget_operands},
+    validation::{check_noise_budget_operands, check_scratch},
 };
 
 /// Noise budget of a GBFV ciphertext, a host diagnostic.
@@ -41,8 +41,8 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     /// # Errors
     ///
     /// Before decrypting, when the ciphertext and secret degrees differ or exceed the module
-    /// degree, their ranks differ, the ciphertext records no plaintext modulus, or `scratch`
-    /// is below [`Self::gbfv_noise_budget_host_tmp_bytes`].
+    /// degree, their ranks differ, the ciphertext records no plaintext modulus or one outside
+    /// its ring, or `scratch` is below [`Self::gbfv_noise_budget_host_tmp_bytes`].
     fn gbfv_noise_budget_host<C, S>(&self, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<f64>
     where
         C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
@@ -50,7 +50,7 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     {
         let ptxt_mod = check_noise_budget_operands(self.n(), ct, sk)?;
         let tmp_bytes: usize = self.gbfv_noise_budget_host_tmp_bytes(ct);
-        check_encryption_scratch(tmp_bytes, scratch.available())?;
+        check_scratch("gbfv noise budget", tmp_bytes, scratch.available())?;
         let (y, width): (Vec<IBig>, usize) = {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(ct);
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest);

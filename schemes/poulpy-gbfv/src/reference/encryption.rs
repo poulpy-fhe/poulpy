@@ -30,7 +30,7 @@ use poulpy_hal::{
 use crate::layouts::{
     GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut,
     GBFVPlaintextToBackendRef, SetGBFVInfos,
-    validation::{check_decryption_operands, check_encryption_operands, check_encryption_scratch},
+    validation::{check_decryption_operands, check_encryption_operands, check_scratch},
 };
 
 pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
@@ -92,7 +92,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     {
         let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
         let tmp_bytes: usize = self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod);
-        check_encryption_scratch(tmp_bytes, scratch.available())?;
+        check_scratch("gbfv encryption", tmp_bytes, scratch.available())?;
         {
             let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
             scale(self, &mut scaled, pt, ptxt_mod, &mut rest.borrow());
@@ -170,7 +170,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     {
         check_decryption_operands(self.n(), &*pt, ct, ptxt_mod, sk)?;
         let tmp_bytes: usize = self.gbfv_decrypt_tmp_bytes_reference(ct, ptxt_mod);
-        check_encryption_scratch(tmp_bytes, scratch.available())?;
+        check_scratch("gbfv decryption", tmp_bytes, scratch.available())?;
         {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());

@@ -13,7 +13,7 @@ use poulpy_hal::{
     layouts::{Backend, CnvPVecLOwned, CnvPVecROwned, PrepareHint, ScratchArena},
 };
 
-use super::{GBFVPlaintextModulus, coeffs::upload_coeffs};
+use super::{GBFVPlaintextModulus, coeffs::upload_coeffs, validation::check_scratch};
 
 /// Guard bits of the inverse of `t` on the torus, beyond the ciphertext precision and the
 /// growth of its product with a plaintext.
@@ -210,10 +210,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             ptxt_mod.plaintext_min_k() <= self.layout.t_k,
             "gbfv plaintext modulus preparation: t is wider than the layout holds"
         );
-        ensure!(
-            scratch.available() >= tmp_bytes,
-            "gbfv plaintext modulus preparation: scratch below gbfv_plaintext_modulus_prepare_host_tmp_bytes"
-        );
+        check_scratch("gbfv plaintext modulus preparation", tmp_bytes, scratch.available())?;
         let stride: usize = n / ptxt_mod.n();
 
         let tau_k: usize = self.layout.tau_k().as_usize();
