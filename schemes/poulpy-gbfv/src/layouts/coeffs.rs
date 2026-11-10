@@ -6,7 +6,10 @@
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::{GLWE, LWEInfos};
-use poulpy_hal::layouts::{Backend, VecZnx, ZnxView, ZnxViewMut};
+use poulpy_hal::{
+    AlignedBuf, alloc_aligned,
+    layouts::{Backend, VecZnx, ZnxView, ZnxViewMut},
+};
 
 use super::reduce;
 
@@ -15,9 +18,9 @@ use super::reduce;
 pub(crate) fn download_coeffs<BE: Backend<ZnxWord = i64>>(a: &GLWE<BE::BufRef<'_>, i64>) -> (Vec<IBig>, usize) {
     let (n, base2k): (usize, usize) = (a.n().as_usize(), a.base2k().as_usize());
     let (cols, size): (usize, usize) = (a.data().cols(), a.data().size());
-    let mut stage: Vec<u8> = vec![0; VecZnx::<&[u8], i64>::bytes_of(n, cols, size)];
-    BE::copy_view_to_host(a.data().data(), &mut stage);
-    let host: VecZnx<&[u8], i64> = VecZnx::from_data(&stage, n, cols, size);
+    let mut stage: AlignedBuf = alloc_aligned::<u8>(VecZnx::<&[u8], i64>::bytes_of(n, cols, size));
+    BE::copy_view_to_host(a.data().data(), &mut stage[..]);
+    let host: VecZnx<&[u8], i64> = VecZnx::from_data(&stage[..], n, cols, size);
     let coeffs: Vec<IBig> = (0..n)
         .map(|index| (0..size).fold(IBig::ZERO, |acc, limb| (acc << base2k) + IBig::from(host.at(0, limb)[index])))
         .collect();
@@ -29,7 +32,7 @@ pub(crate) fn download_coeffs<BE: Backend<ZnxWord = i64>>(a: &GLWE<BE::BufRef<'_
 pub(crate) fn upload_coeffs<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::BufMut<'_>, i64>, values: &[IBig]) {
     let (n, base2k): (usize, usize) = (res.n().as_usize(), res.base2k().as_usize());
     let (cols, size): (usize, usize) = (res.data().cols(), res.data().size());
-    let mut stage: Vec<u8> = vec![0; VecZnx::<&[u8], i64>::bytes_of(n, cols, size)];
+    let mut stage: AlignedBuf = alloc_aligned::<u8>(VecZnx::<&[u8], i64>::bytes_of(n, cols, size));
     {
         let mut host: VecZnx<&mut [u8], i64> = VecZnx::from_data(&mut stage[..], n, cols, size);
         let modulus: UBig = UBig::ONE << (base2k * size);
@@ -47,5 +50,5 @@ pub(crate) fn upload_coeffs<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::BufMu
             }
         }
     }
-    BE::copy_host_to_view(res.data_mut().data_mut(), &stage);
+    BE::copy_host_to_view(res.data_mut().data_mut(), &stage[..]);
 }

@@ -16,11 +16,13 @@ use dashu_int::{
 use poulpy_core::{
     GLWEDecrypt, GLWEEncryptSk,
     api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling},
-    layouts::{Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
+    layouts::{
+        Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
+        LWEInfos, Rank, TorusPrecision,
+    },
 };
 use poulpy_hal::{
-    AlignedBuf, alloc_aligned,
-    layouts::{Backend, HostDataMut, HostDataRef, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView, ZnxViewMut},
+    layouts::{Backend, Module, ScratchArena, ScratchOwned, ZnxView},
     source::Source,
 };
 
@@ -32,8 +34,9 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
         GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
-        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue,
-        reduce, write_residue,
+        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
+        coeffs::{download_coeffs, upload_coeffs},
+        read_residue, reduce, write_residue,
     },
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
 };
@@ -204,23 +207,6 @@ fn plaintext<BE: GBFVEncodingImpl>(
     module.gbfv_plaintext_alloc(Degree(n as u32), Base2K(base2k as u32), encoder.plaintext_min_k())
 }
 
-/// The signed integer at coefficient `index` of column 0 of `a`.
-fn coeff_value<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
-    (0..a.size()).fold(IBig::ZERO, |value, limb| (value << base2k) + IBig::from(a.at(0, limb)[index]))
-}
-
-/// Writes `value` at coefficient `index` of column 0 of `res`, in balanced digits.
-fn set_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: &IBig) {
-    let half: IBig = IBig::ONE << (base2k - 1);
-    let base: UBig = UBig::ONE << base2k;
-    let mut rest: IBig = value.clone();
-    for limb in (0..res.size()).rev() {
-        let digit: IBig = IBig::from(reduce(&(&rest + &half), &base)) - &half;
-        rest = (rest - &digit) / IBig::from(base.clone());
-        res.at_mut(0, limb)[index] = i64::try_from(digit).expect("a digit fits a word");
-    }
-}
-
 /// The digits of `pt`, limb by limb.
 fn digits<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<Vec<i64>> {
     let host = pt.to_host_owned::<BE>();
@@ -229,26 +215,12 @@ fn digits<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<Vec<i6
 
 /// The coefficients of `pt`, as signed integers.
 fn download_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<IBig> {
-    let host = pt.to_host_owned::<BE>();
-    let base2k: usize = pt.base2k().as_usize();
-    (0..pt.n().as_usize())
-        .map(|index| coeff_value(host.data(), base2k, index))
-        .collect()
+    download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(pt)).0
 }
 
 /// Overwrites the coefficients of `pt`.
 fn upload_host_plaintext<BE: Backend<ZnxWord = i64>>(pt: &mut GBFVPlaintextOwned<BE>, values: &[IBig]) {
-    let (n, size, base2k): (usize, usize, usize) = (pt.n().as_usize(), pt.max_size(), pt.base2k().as_usize());
-    let mut host: VecZnx<AlignedBuf, i64> = VecZnx::from_data(
-        alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(n, 1, size)),
-        n,
-        1,
-        size,
-    );
-    for (index, value) in values.iter().enumerate() {
-        set_coeff(&mut host, base2k, index, value);
-    }
-    pt.copy_from_host_bytes::<BE>(host.data().as_ref());
+    upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(pt), values);
 }
 
 /// A plaintext at `base2k` holding `values` exactly.
