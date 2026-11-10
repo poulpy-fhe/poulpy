@@ -4,10 +4,14 @@ use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, ops::RemEuclid};
-use poulpy_core::layouts::{
-    Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, TorusPrecision,
+use poulpy_core::{
+    GLWENormalize, ScratchArenaTakeGLWEPlaintext, glwe_left_operand_prepare, glwe_right_operand_prepare,
+    layouts::{Base2K, Degree, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos, TorusPrecision},
 };
-use poulpy_hal::layouts::Backend;
+use poulpy_hal::{
+    api::{CnvOps, CnvPVecAlloc},
+    layouts::{Backend, CnvPVecLOwned, CnvPVecROwned, PrepareHint, ScratchArena},
+};
 
 use super::{GBFVPlaintextModulus, coeffs::upload_coeffs};
 
@@ -125,14 +129,18 @@ impl GBFVPlaintextModulus {
 /// Decryption reads `t` as an integer polynomial at the ciphertext degree and `base2k`, on
 /// `t_k` bits.
 ///
+/// Both are stored as prepared convolution operands under [`PrepareHint::Reuse`]: `tau` on
+/// the left, against a plaintext of any degree dividing `n` on the right, and `t` on the
+/// right, against the phase on the left, so no call transforms them again.
+///
 /// Allocated by
 /// [`gbfv_plaintext_modulus_prepared_alloc_from_infos`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepared_alloc_from_infos)
 /// without a plaintext modulus, and filled by
 /// [`gbfv_plaintext_modulus_prepare_host`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepare_host).
 pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
-    tau: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
-    t: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+    tau: CnvPVecLOwned<BE>,
+    t: CnvPVecROwned<BE>,
     layout: GBFVPlaintextModulusPreparedLayout,
 }
 
@@ -159,16 +167,17 @@ impl<BE: Backend> GBFVPlaintextModulusPreparedInfos for GBFVPlaintextModulusPrep
 }
 
 impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
-    /// The zero context of the layout of `infos`, without a plaintext modulus.
+    /// The context of the layout of `infos`, without a plaintext modulus.
     pub(crate) fn alloc_from_infos<M, A>(module: &M, infos: &A) -> Self
     where
-        M: GLWEPlaintextAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64> + ?Sized,
+        M: CnvPVecAlloc<BE> + ?Sized,
         A: GBFVPlaintextModulusPreparedInfos,
     {
+        let n: usize = infos.n().as_usize();
         Self {
             ptxt_mod: None,
-            tau: module.glwe_plaintext_alloc_from_infos(&infos.tau_layout()),
-            t: module.glwe_plaintext_alloc_from_infos(&infos.t_layout()),
+            tau: module.cnv_pvec_left_alloc(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
+            t: module.cnv_pvec_right_alloc(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
             layout: GBFVPlaintextModulusPreparedLayout {
                 n: infos.n(),
                 base2k: infos.base2k(),
@@ -179,9 +188,19 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
         }
     }
 
-    /// Writes `tau` and `t` of `ptxt_mod` in place, one upload each, after refusing a `t` the
-    /// layout does not hold.
-    pub(crate) fn prepare_host(&mut self, ptxt_mod: &GBFVPlaintextModulus) -> Result<()> {
+    /// Prepares `tau` and `t` of `ptxt_mod` in place, each uploaded once into `scratch` and
+    /// prepared from there, after refusing a `t` the layout does not hold or an arena below
+    /// `tmp_bytes`.
+    pub(crate) fn prepare_host<M>(
+        &mut self,
+        module: &M,
+        ptxt_mod: &GBFVPlaintextModulus,
+        tmp_bytes: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        M: CnvOps<BE> + GLWENormalize<BE>,
+    {
         let (n, base2k): (usize, usize) = (self.layout.n.as_usize(), self.layout.base2k.as_usize());
         ensure!(
             ptxt_mod.n() <= n,
@@ -190,6 +209,10 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
         ensure!(
             ptxt_mod.plaintext_min_k() <= self.layout.t_k,
             "gbfv plaintext modulus preparation: t is wider than the layout holds"
+        );
+        ensure!(
+            scratch.available() >= tmp_bytes,
+            "gbfv plaintext modulus preparation: scratch below gbfv_plaintext_modulus_prepare_host_tmp_bytes"
         );
         let stride: usize = n / ptxt_mod.n();
 
@@ -204,13 +227,21 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             let rounded: IBig = ((residue << (tau_k + 1)) + &c) / &twice_c;
             tau_values[index * stride] = rounded << pad;
         }
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.tau), &tau_values);
+        {
+            let (mut staged, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&self.layout.tau_layout());
+            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &tau_values);
+            glwe_left_operand_prepare(module, &mut self.tau, &staged, tau_k, &mut rest);
+        }
 
         let mut t_values: Vec<IBig> = vec![IBig::ZERO; n];
         for (index, &coeff) in ptxt_mod.ptxt_mod().iter().enumerate() {
             t_values[index * stride] = IBig::from(coeff);
         }
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.t), &t_values);
+        {
+            let (mut staged, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&self.layout.t_layout());
+            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &t_values);
+            glwe_right_operand_prepare(module, &mut self.t, &staged, self.layout.t_k.as_usize(), &mut rest);
+        }
 
         self.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
         Ok(())
@@ -223,13 +254,17 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
         self.ptxt_mod.as_ref()
     }
 
-    /// The inverse of `t` on the torus, at the degree and `base2k` of the ciphertext layout.
-    pub fn tau(&self) -> &GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> {
+    /// The inverse of `t` on the torus, at the degree and `base2k` of the ciphertext layout,
+    /// prepared as a left operand of one column on the limbs of
+    /// [`tau_layout`](GBFVPlaintextModulusPreparedInfos::tau_layout).
+    pub fn tau(&self) -> &CnvPVecLOwned<BE> {
         &self.tau
     }
 
-    /// `t` as an integer polynomial, at the degree and `base2k` of the ciphertext layout.
-    pub fn t(&self) -> &GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> {
+    /// `t` as an integer polynomial, at the degree and `base2k` of the ciphertext layout,
+    /// prepared as a right operand of one column on the limbs of
+    /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout).
+    pub fn t(&self) -> &CnvPVecROwned<BE> {
         &self.t
     }
 

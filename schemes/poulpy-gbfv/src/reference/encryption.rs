@@ -3,27 +3,34 @@
 //! Encryption is a zero encryption, [`GBFVEncryptionReference::gbfv_add_pt_reference`] and a
 //! normalization; decryption is the core decryption, a core product by `t` and a
 //! normalization into the plaintext. Every step runs on the backend, from the context the
-//! prepared plaintext modulus holds.
+//! prepared plaintext modulus holds, whose operands no call transforms again.
 
 #![allow(clippy::too_many_arguments)]
 
 use anyhow::Result;
 use poulpy_core::{
-    ComponentNoise, GLWEDecrypt, GLWEEncryptSk, GLWEMulPlain, GLWENormalize, GetDistribution, ScratchArenaTakeGLWEPlaintext,
-    api::GLWEPlaintextBytesOf,
+    ComponentNoise, GLWEDecrypt, GLWEEncryptSk, GLWEMulPreparedPlainSum, GLWENormalize, GetDistribution,
+    ScratchArenaTakeGLWEPlaintext,
+    api::{GLWEBytesOf, GLWEPlaintextBytesOf},
+    glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
+    glwe_right_operand_prepare_tmp_bytes,
     layouts::{
         GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
         LWEInfos,
     },
 };
 use poulpy_hal::{
-    api::{ModuleN, VecZnxAddAssign, VecZnxNormalize, VecZnxNormalizeTmpBytes},
-    layouts::{Backend, Module, ScratchArena},
+    api::{
+        CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, VecZnxAddAssign, VecZnxNormalize,
+        VecZnxNormalizeTmpBytes,
+    },
+    layouts::{Backend, Module, PrepareHint, ScratchArena},
     source::Source,
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
+    GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut,
+    GBFVPlaintextToBackendRef, SetGBFVInfos,
     validation::{check_decryption_operands, check_encryption_operands, check_encryption_scratch},
 };
 
@@ -37,7 +44,14 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     where
         C: GLWEInfos,
         P: GLWEInfos,
-        Self: GLWEEncryptSk<BE> + GLWEMulPlain<BE> + GLWENormalize<BE> + GLWEPlaintextBytesOf<BE>,
+        Self: GLWEEncryptSk<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized,
     {
         self.glwe_encrypt_sk_tmp_bytes(ct_infos)
             .max(self.gbfv_add_pt_tmp_bytes_reference(pt_infos, ptxt_mod))
@@ -63,7 +77,16 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         C: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         P: GBFVPlaintextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-        Self: ModuleN + GLWEEncryptSk<BE> + GLWEMulPlain<BE> + GLWENormalize<BE> + GLWEPlaintextBytesOf<BE> + VecZnxAddAssign<BE>,
+        Self: ModuleN
+            + GLWEEncryptSk<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized
+            + VecZnxAddAssign<BE>,
     {
         let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
         check_encryption_scratch(
@@ -82,18 +105,35 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     fn gbfv_add_pt_tmp_bytes_reference<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         P: GLWEInfos,
-        Self: GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>,
+        Self: GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized,
     {
-        let scaled = ptxt_mod.scaled_layout();
-        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&scaled))
-            .checked_add(self.glwe_mul_plain_tmp_bytes(&scaled, ptxt_mod.tau(), pt_infos))
-            .expect("gbfv encryption: scratch size overflows usize")
+        let scaled: GLWEPlaintextLayout = ptxt_mod.scaled_layout();
+        let pt_size: usize = pt_infos.size();
+        let pt_prepared: usize = self.cnv_pvec_right_bytes_of(pt_infos.n().as_usize(), 1, pt_size, PrepareHint::OneShot);
+        let product: usize = glwe_right_operand_prepare_tmp_bytes(self, pt_size, pt_infos)
+            .max(self.glwe_mul_prepared_plain_sum_tmp_bytes(&scaled, ptxt_mod.tau_layout().size(), pt_size));
+        [
+            BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&scaled)),
+            BE::scratch_aligned(pt_prepared),
+            product,
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .expect("gbfv encryption: scratch size overflows usize")
     }
 
     /// Adds `pt / t` to the body of `ct`, on operands [`Self::gbfv_encrypt_sk_reference`]
     /// validated: the product `pt tau mod 1` of the plaintext, an integer polynomial, by the
     /// inverse of `t` on the torus, normalized at the precision `k` of `ct`, which rounds it
-    /// to `k` bits, then added limb by limb to column 0. Leaves `ct` flag-clear.
+    /// to `k` bits, then added limb by limb to column 0. Leaves `ct` flag-clear. The product
+    /// is `glwe_mul_prepared_plain_sum` of the prepared `tau` and of `pt` prepared as a right
+    /// operand on its encoded limbs, which is `glwe_mul_plain` of `tau` and `pt`, bit for bit.
     fn gbfv_add_pt_reference<C, P>(
         &self,
         ct: &mut C,
@@ -103,12 +143,26 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     ) where
         C: GLWEToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>,
-        Self: GLWEMulPlain<BE> + VecZnxAddAssign<BE>,
+        Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + GLWENormalize<BE> + VecZnxAddAssign<BE> + Sized,
     {
-        let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
+        let pt_k: usize = pt.encoded_k().as_usize();
+        let pt_size: usize = pt_k.div_ceil(ptxt_mod.base2k().as_usize());
+        let (mut scaled, rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
+        let (mut pt_prepared, mut rest) = rest.take_cnv_pvec_right_scratch(pt.n().as_usize(), 1, pt_size, PrepareHint::OneShot);
+        glwe_right_operand_prepare(self, &mut pt_prepared, pt, pt_k, &mut rest.borrow());
         // The offset of an integer operand is its encoded width: the product keeps the scale
         // of the torus operand.
-        self.glwe_mul_plain(pt.encoded_k().as_usize(), &mut scaled, ptxt_mod.tau(), pt, &mut rest);
+        self.glwe_mul_prepared_plain_sum(
+            pt_k,
+            &mut scaled,
+            &[ptxt_mod.tau()],
+            ptxt_mod.tau_layout().size(),
+            &[&pt_prepared],
+            pt_size,
+            &[1],
+            ptxt_mod.base2k(),
+            &mut rest,
+        );
         {
             let scaled = GLWEToBackendRef::<BE>::to_backend_ref(&scaled);
             let mut ct = GLWEToBackendMut::<BE>::to_backend_mut(ct);
@@ -120,15 +174,31 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     fn gbfv_decrypt_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         C: GLWEInfos,
-        Self: GLWEDecrypt<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE> + VecZnxNormalizeTmpBytes,
+        Self: GLWEDecrypt<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized
+            + VecZnxNormalizeTmpBytes,
     {
         let phase: GLWEPlaintextLayout = phase_layout(ct_infos);
-        let product: usize = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(ptxt_mod.t()))
-            .checked_add(
-                self.glwe_mul_plain_tmp_bytes(ptxt_mod.t(), &phase, ptxt_mod.t())
-                    .max(self.vec_znx_normalize_tmp_bytes()),
-            )
-            .expect("gbfv decryption: scratch size overflows usize");
+        let x: GLWEPlaintextLayout = ptxt_mod.t_layout();
+        let phase_size: usize = phase.size();
+        let phase_prepared: usize = self.cnv_pvec_left_bytes_of(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
+        let steps: usize = glwe_left_operand_prepare_tmp_bytes(self, phase_size, &phase)
+            .max(self.glwe_mul_prepared_plain_sum_tmp_bytes(&x, phase_size, x.size()))
+            .max(self.vec_znx_normalize_tmp_bytes());
+        let product: usize = [
+            BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&x)),
+            BE::scratch_aligned(phase_prepared),
+            steps,
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .expect("gbfv decryption: scratch size overflows usize");
         BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&phase))
             .checked_add(self.glwe_decrypt_tmp_bytes(ct_infos).max(product))
             .expect("gbfv decryption: scratch size overflows usize")
@@ -136,9 +206,11 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
 
     /// Decrypts `ct` under `sk` into `pt`, on the backend: the core decryption into a torus
     /// plaintext, the phase `y` at the precision of `ct`; `x = round(t y)`, the core
-    /// `glwe_mul_plain` of `y` by the integer polynomial `t` of `ptxt_mod`, at the width of
-    /// that polynomial; `x` written into `pt` by an exact normalization at the encoded width
-    /// of `pt`; then the arena is wiped. Refuses, before decrypting, the operands
+    /// `glwe_mul_prepared_plain_sum` of `y`, prepared as a left operand, by the prepared
+    /// integer polynomial `t` of `ptxt_mod`, at the width of that polynomial, which is
+    /// `glwe_mul_plain` of `y` and `t`, bit for bit; `x` written into `pt` by an exact
+    /// normalization at the encoded width of `pt`; then the arena is wiped. Refuses, before
+    /// decrypting, the operands
     /// [`GBFVDecryptOps::gbfv_decrypt`](crate::api::GBFVDecryptOps::gbfv_decrypt) documents.
     fn gbfv_decrypt_reference<P, C, S>(
         &self,
@@ -154,8 +226,13 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         Self: ModuleN
             + GLWEDecrypt<BE>
-            + GLWEMulPlain<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
             + GLWEPlaintextBytesOf<BE>
+            + Sized
             + VecZnxNormalize<BE>
             + VecZnxNormalizeTmpBytes,
     {
@@ -165,8 +242,22 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());
-            let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(ptxt_mod.t());
-            self.glwe_mul_plain(0, &mut x, &phase, ptxt_mod.t(), &mut rest.borrow());
+            let (mut x, rest) = rest.take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
+            let (phase_k, phase_size): (usize, usize) = (phase.k().as_usize(), phase.size());
+            let (mut phase_prepared, mut rest) =
+                rest.take_cnv_pvec_left_scratch(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
+            glwe_left_operand_prepare(self, &mut phase_prepared, &phase, phase_k, &mut rest.borrow());
+            self.glwe_mul_prepared_plain_sum(
+                0,
+                &mut x,
+                &[&phase_prepared],
+                phase_size,
+                &[ptxt_mod.t()],
+                ptxt_mod.t_layout().size(),
+                &[1],
+                ptxt_mod.base2k(),
+                &mut rest.borrow(),
+            );
             let (x_base2k, x_k): (usize, usize) = (x.base2k().as_usize(), x.max_k().as_usize());
             let (pt_base2k, pt_k): (usize, usize) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
             let x = GLWEToBackendRef::<BE>::to_backend_ref(&x);

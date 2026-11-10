@@ -16,10 +16,7 @@ use dashu_int::{
 use poulpy_core::{
     GLWEDecrypt, GLWEEncryptSk,
     api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling},
-    layouts::{
-        Base2K, Degree, GLWELayout, GLWEPlaintext, GLWESecretAlloc, GLWESecretPrepared, IntPolyInfos, LWEInfos, Rank,
-        TorusPrecision,
-    },
+    layouts::{Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
 };
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
@@ -34,8 +31,9 @@ use crate::{
     },
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
-        GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue, reduce, write_residue,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
+        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, read_residue,
+        reduce, write_residue,
     },
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
 };
@@ -834,14 +832,25 @@ where
     }
 }
 
-/// Core operations the encryption tests run: key generation, GLWE encryption and decryption.
-pub trait GBFVEncryptionTestModule<BE: Backend>:
-    GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWEPlaintextBytesOf<BE> + GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE>
+/// Operations the encryption tests run: key generation, GLWE encryption and decryption, and
+/// the preparation of the plaintext modulus.
+pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
+    GLWEEncryptSk<BE>
+    + GLWEDecrypt<BE>
+    + GLWEPlaintextBytesOf<BE>
+    + GLWESecretSampling<BE>
+    + GLWESecretPreparedFactory<BE>
+    + GBFVPlaintextModulusPreparedFactory<BE>
 {
 }
 
-impl<BE: Backend, M> GBFVEncryptionTestModule<BE> for M where
-    M: GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWEPlaintextBytesOf<BE> + GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE>
+impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
+    M: GLWEEncryptSk<BE>
+        + GLWEDecrypt<BE>
+        + GLWEPlaintextBytesOf<BE>
+        + GLWESecretSampling<BE>
+        + GLWESecretPreparedFactory<BE>
+        + GBFVPlaintextModulusPreparedFactory<BE>
 {
 }
 
@@ -891,7 +900,7 @@ fn ct_layout_at(n: usize, rank: u32, k: usize) -> GLWELayout {
 /// A prepared ternary secret of the degree and rank of `layout`, sampled from `seed`.
 fn secret<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8) -> GLWESecretPrepared<BE::OwnedBuf, BE>
 where
-    BE: Backend,
+    BE: Backend<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let mut raw = module.glwe_secret_alloc_from_infos(layout);
@@ -914,13 +923,27 @@ fn prepare<BE>(
 ) -> GBFVPlaintextModulusPrepared<BE>
 where
     BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVPlaintextModulusPreparedFactory<BE>,
 {
     let mut prepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(layout, pt_k));
-    module
-        .gbfv_plaintext_modulus_prepare_host(&mut prepared, ptxt_mod)
-        .expect("t lives in the ciphertext ring");
+    prepare_into(module, &mut prepared, ptxt_mod).expect("t lives in the ciphertext ring");
     prepared
+}
+
+/// Prepares `ptxt_mod` into `res`, in an arena of exactly its query.
+fn prepare_into<BE>(
+    module: &Module<BE>,
+    res: &mut GBFVPlaintextModulusPrepared<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+) -> Result<()>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVPlaintextModulusPreparedFactory<BE>,
+{
+    with_scratch::<BE, _>(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&*res), |scratch| {
+        module.gbfv_plaintext_modulus_prepare_host(res, ptxt_mod, scratch)
+    })
 }
 
 /// A plaintext at the ciphertext digit width holding `message` flattened modulo `t`, and the
@@ -1091,7 +1114,7 @@ where
     for k in [CT_K, 5 * CT_BASE2K, 3 * CT_BASE2K] {
         let layout: GLWELayout = ct_layout_at(n, 1, k);
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
-        let tau_k: usize = prepared.tau().k().as_usize();
+        let tau_k: usize = prepared.tau_k().as_usize();
         assert!(
             ptxt_mod.characteristic().bit_len() > tau_k,
             "k={k}: the characteristic must exceed the precision {tau_k} of the inverse"
@@ -1139,57 +1162,70 @@ where
     );
 }
 
-/// The plaintext modulus `t` and the digits of its inverse and of `t` on the backend.
-fn prepared_snapshot<BE: Backend<ZnxWord = i64>>(
+/// What a context computes, as its prepared operands are opaque: the plaintext modulus it
+/// holds, the encryption of a fixed plaintext from fixed seeds, which reads the inverse of
+/// `t`, and its decryption, which reads `t`.
+fn prepared_outputs<BE>(
+    module: &Module<BE>,
     prepared: &GBFVPlaintextModulusPrepared<BE>,
-) -> (Option<GBFVPlaintextModulus>, Vec<Vec<i64>>, Vec<Vec<i64>>) {
-    let digits = |pt: &GLWEPlaintext<BE::OwnedBuf, i64>| {
-        let host = pt.to_host_owned::<BE>();
-        (0..pt.max_size()).map(|limb| host.data().at(0, limb).to_vec()).collect()
-    };
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+) -> (Option<GBFVPlaintextModulus>, Vec<Vec<i64>>, Vec<IBig>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(module.n(), 7, 20), CT_BASE2K);
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(module.n(), 1));
+    encrypt(module, &mut ct, &pt, prepared, sk).unwrap();
     (
         prepared.ptxt_mod().map(|t| (**t).clone()),
-        digits(prepared.tau()),
-        digits(prepared.t()),
+        ciphertext_digits::<BE>(&ct),
+        decrypt(module, &ct, prepared, sk, BASE2K[0]).unwrap(),
     )
 }
 
 /// Preparing `t` into a context already prepared with another `t` gives the context a fresh
 /// preparation gives, and a preparation refuses, leaving the context unchanged, a `t` outside
-/// the ring of its layout or wider than its `t_k`.
+/// the ring of its layout or wider than its `t_k`, and an arena below the query.
 pub fn test_gbfv_plaintext_modulus_prepare_host<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let layout: GLWELayout = ct_layout(module.n(), 1);
+    let sk = secret(module, &layout, 4);
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
 
     let fresh: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, TorusPrecision(64));
     let mut refilled: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(64)));
-    module.gbfv_plaintext_modulus_prepare_host(&mut refilled, &seven).unwrap();
-    module.gbfv_plaintext_modulus_prepare_host(&mut refilled, &ptxt_mod).unwrap();
+    prepare_into(module, &mut refilled, &seven).unwrap();
+    prepare_into(module, &mut refilled, &ptxt_mod).unwrap();
     assert!(
-        prepared_snapshot(&refilled) == prepared_snapshot(&fresh),
+        prepared_outputs(module, &refilled, &sk) == prepared_outputs(module, &fresh, &sk),
         "a refill differs from a fresh preparation"
     );
 
-    let before = prepared_snapshot(&refilled);
-    let mut small: GBFVPlaintextModulusPrepared<BE> =
-        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&seven.prepared_layout(&ct_layout(8, 1), TorusPrecision(64)));
-    assert!(
-        module.gbfv_plaintext_modulus_prepare_host(&mut small, &ptxt_mod).is_err(),
-        "t above the ring"
+    let before = prepared_outputs(module, &refilled, &sk);
+    let mut small: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(
+        &seven.prepared_layout(&ct_layout(BE::MIN_DEGREE, 1), TorusPrecision(64)),
     );
+    assert!(prepare_into(module, &mut small, &ptxt_mod).is_err(), "t above the ring");
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
+    assert!(prepare_into(module, &mut refilled, &wide).is_err(), "t wider than the layout");
+    let short: usize = module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&refilled) - 1;
     assert!(
-        module.gbfv_plaintext_modulus_prepare_host(&mut refilled, &wide).is_err(),
-        "t wider than the layout"
+        with_scratch::<BE, _>(short, |scratch| module.gbfv_plaintext_modulus_prepare_host(
+            &mut refilled,
+            &seven,
+            scratch
+        ))
+        .is_err(),
+        "arena below the query"
     );
     assert!(
-        prepared_snapshot(&refilled) == before,
+        prepared_outputs(module, &refilled, &sk) == before,
         "a refused preparation changed the context"
     );
 }
