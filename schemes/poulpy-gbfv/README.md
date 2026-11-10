@@ -21,7 +21,7 @@ The crate currently exposes:
   on the torus and `t` as an integer polynomial, allocated and prepared on the module
   through `GBFVPlaintextModulusPreparedFactory`;
 - `GBFVEncryptOps` and `GBFVDecryptOps`: secret-key encryption of a plaintext modulo
-  `t`, a zero encryption plus the plaintext times the inverse of `t`, with no reduction
+  `t`, the core encryption of the plaintext times the inverse of `t`, with no reduction
   modulo `t` needed, and decryption, which scales by `t` and rounds, giving a
   representative of the message modulo `t`, both on the backend, through the extension
   point `GBFVEncryptionImpl` and its reference implementation in `reference`;

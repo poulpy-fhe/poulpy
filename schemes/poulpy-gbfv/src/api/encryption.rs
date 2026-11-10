@@ -13,11 +13,11 @@ use crate::{
 ///
 /// Encrypts the integer polynomial `pt` modulo the plaintext modulus `t` of `ptxt_mod`,
 /// prepared for the layout of `ct` and plaintexts at most
-/// [`pt_k`](crate::layouts::GBFVPlaintextModulusPreparedInfos::pt_k) wide. The message `pt / t` is added to a
-/// zero encryption on the torus: `pt` times the precomputed inverse
-/// `tau = frac(numerator / characteristic)` of `t`, rounded once to the ciphertext precision
-/// `k`, as `ScaleAndRound` does with the ciphertext modulus `2^k`, up to an error below
-/// `2^-(k + 10)`. As `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`: every
+/// [`pt_k`](crate::layouts::GBFVPlaintextModulusPreparedInfos::pt_k) wide. The core
+/// secret-key encryption encrypts the message `pt / t` on the torus: `pt` times the
+/// precomputed inverse `tau = frac(numerator / characteristic)` of `t`, rounded once to the
+/// ciphertext precision `k`, as `ScaleAndRound` does with the ciphertext modulus `2^k`, up
+/// to an error below `2^-(k + 10)`. As `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`: every
 /// representative encrypts the same message. A plaintext of a smaller degree stands for its
 /// embedding `X -> X^(N/n)`.
 ///
