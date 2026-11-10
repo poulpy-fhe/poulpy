@@ -33,7 +33,12 @@ use crate::layouts::{
     validation::{check_decryption_operands, check_encryption_operands, check_scratch},
 };
 
+/// Reference bodies of [`GBFVEncryptionImpl`](crate::oep::GBFVEncryptionImpl), which
+/// [`impl_gbfv_encryption_reference_full!`](crate::impl_gbfv_encryption_reference_full)
+/// forwards to; an override reproduces them bit for bit.
 pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
+    /// Scratch of [`Self::gbfv_encrypt_sk_reference`]: the scaled message beside the larger
+    /// of its product and the core encryption.
     fn gbfv_encrypt_sk_tmp_bytes_reference<C, P>(
         &self,
         ct_infos: &C,
@@ -103,6 +108,8 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
+    /// Scratch of [`Self::gbfv_decrypt_reference`]: the phase beside the larger of the core
+    /// decryption and the product by `t` with its output and normalization.
     fn gbfv_decrypt_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         C: GLWEInfos,

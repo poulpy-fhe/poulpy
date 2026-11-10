@@ -102,7 +102,7 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 source_xe: &mut ::poulpy_hal::source::Source,
                 source_xa: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::GBFVResult<()>
+            ) -> $crate::__private::anyhow::Result<()>
             where
                 C: ::poulpy_core::layouts::GLWEToBackendMut<Self>
                     + ::poulpy_core::layouts::GLWEInfos
@@ -135,7 +135,7 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
                 sk: &S,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::GBFVResult<()>
+            ) -> $crate::__private::anyhow::Result<()>
             where
                 P: $crate::layouts::GBFVPlaintextToBackendMut<Self>,
                 C: ::poulpy_core::layouts::GLWEToBackendRef<Self>

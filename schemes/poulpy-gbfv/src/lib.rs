@@ -36,7 +36,10 @@ pub mod layouts;
 pub mod oep;
 pub mod reference;
 
-/// Result of the fallible GBFV operations and setup constructors.
-pub type GBFVResult<T> = anyhow::Result<T>;
+/// Dependencies the exported macros reach; no stability promise.
+#[doc(hidden)]
+pub mod __private {
+    pub use anyhow;
+}
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_suite;
