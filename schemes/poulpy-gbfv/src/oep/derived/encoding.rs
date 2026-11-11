@@ -35,7 +35,11 @@ where
 {
     check_operands(module, encoder, res.n().as_usize(), a)?;
     check_plaintext_width(encoder, res)?;
-    check_scratch(BE::gbfv_encoding_tmp_bytes(module, a.n(), encoder), scratch.available())?;
+    check_scratch(
+        "batch encoder",
+        BE::gbfv_encoding_tmp_bytes(module, a.n(), encoder),
+        scratch.available(),
+    )?;
     let a = a.to_backend_ref();
     let mut res = GLWEToBackendMut::<BE>::to_backend_mut(res);
     BE::gbfv_encode_slots_with_plan(module, encoder.plans(), &mut res, &a, scratch);
@@ -55,7 +59,11 @@ where
     A: GBFVPlaintextToBackendRef<BE>,
 {
     check_operands(module, encoder, a.n().as_usize(), res)?;
-    check_scratch(BE::gbfv_encoding_tmp_bytes(module, res.n(), encoder), scratch.available())?;
+    check_scratch(
+        "batch encoder",
+        BE::gbfv_encoding_tmp_bytes(module, res.n(), encoder),
+        scratch.available(),
+    )?;
     let a = GLWEToBackendRef::<BE>::to_backend_ref(a);
     let mut res = res.to_backend_mut();
     BE::gbfv_decode_slots_with_plan(module, encoder.plans(), &mut res, &a, scratch);

@@ -15,19 +15,31 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding operations on `Module` |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext and the slot residues |
-//! | [`oep`] | The backend extension point |
+//! | [`api`] | The encoding, encryption and decryption operations on `Module` |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the slot residues and the ciphertext |
+//! | [`oep`] | The backend extension points |
+//! | [`mod@reference`] | The reference encryption and decryption, composed of core operations |
 //! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind
 //! [`GBFVEncodingImpl`](oep::GBFVEncodingImpl), so a backend picks its kernels and its
-//! working format, and values stay on the backend between host transfers. Fallible
-//! operations return [`anyhow::Result`].
+//! working format, and values stay on the backend between host transfers. Encryption
+//! adds a plaintext times the inverse of `t`, precomputed on the torus, to a zero
+//! encryption, and decryption scales by `t` and rounds, both on the backend, behind
+//! [`GBFVEncryptionImpl`](oep::GBFVEncryptionImpl), whose reference composes core operations; and
+//! keys come from `poulpy-core`, as in CKKS. Fallible operations return
+//! [`anyhow::Result`].
 
 pub mod api;
 mod delegates;
 pub mod layouts;
 pub mod oep;
+pub mod reference;
+
+/// Dependencies the exported macros reach; no stability promise.
+#[doc(hidden)]
+pub mod __private {
+    pub use anyhow;
+}
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_suite;

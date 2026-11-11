@@ -1,10 +1,15 @@
-//! Refusal checks of the GBFV encoding operations.
+//! Refusal checks of the GBFV encoding, encryption and decryption operations.
+
+use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use poulpy_core::layouts::IntPolyInfos;
-use poulpy_hal::layouts::Module;
+use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
+use poulpy_hal::layouts::{Backend, Module};
 
-use super::{GBFVBatchEncoder, GBFVResiduesInfos};
+use super::{
+    GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVResiduesInfos,
+};
 use crate::oep::GBFVEncodingImpl;
 
 /// Refuses a degree `n` the encoder has no plan for.
@@ -66,15 +71,6 @@ where
     Ok(())
 }
 
-/// Refuses an arena below the `required` bytes of a query.
-pub(crate) fn check_scratch(required: usize, available: usize) -> Result<()> {
-    ensure!(
-        available >= required,
-        "batch encoder: needs {required} scratch bytes, but only {available} are available"
-    );
-    Ok(())
-}
-
 /// The degree that holds `slots` values at `sparsity`. Refuses a zero sparsity.
 pub(crate) fn embedded_degree(slots: usize, sparsity: usize) -> Result<usize> {
     ensure!(sparsity > 0, "batch encoder: sparsity must be positive");
@@ -97,4 +93,127 @@ pub(crate) fn check_sparsity_divides(n: usize, sparsity: usize) -> Result<()> {
         "batch encoder: sparsity must divide the ring degree"
     );
     Ok(())
+}
+
+/// Refuses a ciphertext and a secret of different degrees or ranks, or of a degree above
+/// the module degree `module_n`, with the operation `op` in the message.
+fn check_ciphertext_and_secret<C, S>(op: &'static str, module_n: usize, ct: &C, sk: &S) -> Result<()>
+where
+    C: GLWEInfos,
+    S: GLWEInfos,
+{
+    ensure!(
+        ct.n() == sk.n() && ct.n().as_usize() <= module_n,
+        "{op}: ciphertext and secret degrees differ or exceed the module degree"
+    );
+    ensure!(ct.rank() == sk.rank(), "{op}: ciphertext and secret ranks differ");
+    Ok(())
+}
+
+/// Refuses encryption operands: a ciphertext and a secret that do not match, a plaintext
+/// modulus not prepared or prepared for another ciphertext layout, which it returns otherwise,
+/// a plaintext wider than it serves, of another `base2k` than the ciphertext, or of a degree
+/// that does not divide the ciphertext degree or lies below `min_degree`, the backend's floor
+/// for an embedded operand.
+pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
+    module_n: usize,
+    ct: &C,
+    sk: &S,
+    pt: &P,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    min_degree: usize,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    C: GLWEInfos,
+    S: GLWEInfos,
+    P: GLWEInfos + IntPolyInfos,
+{
+    check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv encryption: plaintext modulus not prepared"))?;
+    ensure!(
+        ptxt_mod.serves(ct),
+        "gbfv encryption: plaintext modulus prepared for another ciphertext layout"
+    );
+    ensure!(
+        pt.encoded_k() <= ptxt_mod.pt_k(),
+        "gbfv encryption: plaintext wider than the plaintext modulus is prepared for"
+    );
+    ensure!(
+        pt.base2k() == ct.base2k(),
+        "gbfv encryption: plaintext and ciphertext base2k differ"
+    );
+    let (ct_n, pt_n): (usize, usize) = (ct.n().as_usize(), pt.n().as_usize());
+    ensure!(
+        pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n) && (pt_n == ct_n || pt_n >= min_degree),
+        "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree"
+    );
+    Ok(prepared)
+}
+
+/// Refuses decryption operands: a ciphertext and a secret that do not match, a plaintext
+/// modulus not prepared or prepared for another ciphertext layout, a ciphertext that records no plaintext
+/// modulus or another one, or a plaintext of another degree than the ciphertext or too narrow
+/// for the decrypted coefficients.
+pub(crate) fn check_decryption_operands<BE, P, C, S>(
+    module_n: usize,
+    pt: &P,
+    ct: &C,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &S,
+) -> Result<()>
+where
+    BE: Backend,
+    P: GLWEInfos + IntPolyInfos,
+    C: GLWEInfos + GBFVInfos,
+    S: GLWEInfos,
+{
+    check_ciphertext_and_secret("gbfv decryption", module_n, ct, sk)?;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv decryption: plaintext modulus not prepared"))?;
+    ensure!(
+        ptxt_mod.serves(ct),
+        "gbfv decryption: plaintext modulus prepared for another ciphertext layout"
+    );
+    let recorded = ct
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
+    ensure!(
+        Arc::ptr_eq(recorded, prepared) || recorded == prepared,
+        "gbfv decryption: ciphertext records another plaintext modulus"
+    );
+    ensure!(pt.n() == ct.n(), "gbfv decryption: plaintext and ciphertext degrees differ");
+    ensure!(
+        pt.encoded_k() >= recorded.plaintext_min_k(),
+        "gbfv decryption: plaintext is narrower than the minimum width of the plaintext modulus"
+    );
+    Ok(())
+}
+
+/// Refuses an arena below the `required` bytes of the query of the operation `op`.
+pub(crate) fn check_scratch(op: &'static str, required: usize, available: usize) -> Result<()> {
+    ensure!(available >= required, "{op}: scratch below its query");
+    Ok(())
+}
+
+/// Refuses noise-budget operands: a ciphertext and a secret that do not match, or a
+/// ciphertext without a plaintext modulus or recording one outside its ring, which it
+/// returns otherwise.
+pub(crate) fn check_noise_budget_operands<'a, C, S>(module_n: usize, ct: &'a C, sk: &S) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    C: GLWEInfos + GBFVInfos,
+    S: GLWEInfos,
+{
+    check_ciphertext_and_secret("gbfv noise budget", module_n, ct, sk)?;
+    let recorded = ct
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))?;
+    ensure!(
+        recorded.n() <= ct.n().as_usize(),
+        "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring"
+    );
+    Ok(recorded)
 }

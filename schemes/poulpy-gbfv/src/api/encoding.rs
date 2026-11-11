@@ -96,7 +96,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         // The query below is only defined on a degree the encoder serves. `res` is
         // checked by `gbfv_encode_slots`, before it writes anything.
         check_encoder_degree(encoder, n)?;
-        check_scratch(self.gbfv_encoding_host_tmp_bytes(n, encoder), scratch.available())?;
+        check_scratch(
+            "batch encoder",
+            self.gbfv_encoding_host_tmp_bytes(n, encoder),
+            scratch.available(),
+        )?;
         let limbs: usize = encoder.limbs();
         let mut stage: Vec<u8> = vec![0; GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)];
         for (k, slot) in slots.iter().enumerate() {
@@ -133,7 +137,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         check_encoder_degree(encoder, n)?;
         check_sparsity_divides(n, sparsity)?;
         check_slot_count(res.len(), n, sparsity)?;
-        check_scratch(self.gbfv_encoding_host_tmp_bytes(n, encoder), scratch.available())?;
+        check_scratch(
+            "batch encoder",
+            self.gbfv_encoding_host_tmp_bytes(n, encoder),
+            scratch.available(),
+        )?;
         let limbs: usize = encoder.limbs();
         let mut stage: Vec<u8> = vec![0; GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)];
         scratch.scope(|arena| -> Result<()> {

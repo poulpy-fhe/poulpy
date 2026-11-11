@@ -1,4 +1,5 @@
-//! The GBFV encoding extension point over [`ZqOracle`].
+//! The GBFV encoding extension point over [`ZqOracle`], and the reference GBFV encryption,
+//! which runs on the oracle's independent core operations.
 //!
 //! The working format is a limb-plane workspace carved from the scratch arena: limb `l` of
 //! residue `i` sits at byte `(l * n + i) * 8`. It differs from the fixed residue format on
@@ -184,5 +185,15 @@ macro_rules! impl_oracle_gbfv_encoding {
     };
 }
 
-impl_oracle_gbfv_encoding!(FFT64Oracle);
-impl_oracle_gbfv_encoding!(NTT4x30Oracle);
+/// The GBFV families of an oracle type: the encoding hooks and the encryption reference.
+macro_rules! impl_oracle_gbfv {
+    ($be:ty) => {
+        impl_oracle_gbfv_encoding!($be);
+        ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
+    };
+}
+
+impl_oracle_gbfv!(FFT64Oracle);
+impl_oracle_gbfv!(NTT4x30Oracle);
+// The reference of the encryption parity suite, which copies the tested backend's draws.
+impl_oracle_gbfv!(crate::test_suite::ControlledSamplingFFT64Oracle);

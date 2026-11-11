@@ -2,3 +2,5 @@
 
 crate::impl_gbfv_encoding!(crate::FFT64Portable);
 crate::impl_gbfv_encoding!(crate::NTT4x30Portable);
+poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::FFT64Portable);
+poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::NTT4x30Portable);
