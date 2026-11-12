@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextLayout, IntPolyInfos, LWEInfos};
+use poulpy_core::layouts::{
+    GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
+    prepared::GLWETensorKeyPreparedBackendRef,
+};
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
@@ -364,4 +367,60 @@ where
         "{op}: the ciphertext records another plaintext modulus than the plaintext is reduced modulo"
     );
     Ok(recorded)
+}
+
+/// Refuses the operands of a multiplication of the ciphertexts `a` and `b` into `dst` through
+/// `ptxt_mod`: operands and destination that do not match, as [`check_add_operands`] refuses
+/// them, a rank other than 1, a plaintext modulus not prepared, prepared for another degree or
+/// `base2k` than the ciphertexts or another than they record. Returns the plaintext modulus
+/// otherwise.
+pub(crate) fn check_mul_operands<'a, BE, D, A, B>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    b: &B,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+    B: GLWEInfos + GBFVInfos,
+{
+    let recorded = check_add_operands(op, module_n, dst, a, b)?;
+    ensure!(dst.rank().as_usize() == 1, "{op}: only rank 1 is supported");
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+    ensure!(
+        ptxt_mod.n() == dst.n() && ptxt_mod.base2k() == dst.base2k(),
+        "{op}: plaintext modulus prepared for another degree or base2k than the ciphertexts"
+    );
+    ensure!(
+        recorded == prepared,
+        "{op}: the ciphertexts record another plaintext modulus than the prepared one"
+    );
+    Ok(recorded)
+}
+
+/// Refuses a tensor key that does not cover a product of width `tensor_k`, or of another
+/// `base2k` or rank than the ciphertext `dst`. Returns the key otherwise.
+pub(crate) fn check_tensor_key<'k, BE, D, H>(
+    op: &'static str,
+    dst: &D,
+    tsk: &'k H,
+    tensor_k: TorusPrecision,
+) -> Result<GLWETensorKeyPreparedBackendRef<'k, BE>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    H: GetTensorKey<BE>,
+{
+    let key = tsk
+        .get_tensor_key(tensor_k)
+        .map_err(|_| anyhow::anyhow!("{op}: the tensor key does not cover the product"))?;
+    ensure!(key.base2k() == dst.base2k(), "{op}: tensor key and ciphertext base2k differ");
+    ensure!(key.rank_out() == dst.rank(), "{op}: tensor key and ciphertext ranks differ");
+    Ok(key)
 }

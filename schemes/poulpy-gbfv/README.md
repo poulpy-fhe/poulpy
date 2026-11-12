@@ -32,7 +32,9 @@ The crate currently exposes:
 - `GBFVMulOps`: multiplication of a ciphertext by a plaintext, an integer polynomial,
   reduced modulo `t` once on the backend into a `GBFVPlaintextPrepared` (scaled by the
   inverse of `t` as encryption does, then by `t` and rounded as decryption does), through
-  the extension point `GBFVMulImpl` and its reference implementation in `reference`;
+  the extension point `GBFVMulImpl` and its reference implementation in `reference`, and of
+  two ciphertexts, `t` times their tensor reduced modulo 1 and relinearized with a core
+  tensor key;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,

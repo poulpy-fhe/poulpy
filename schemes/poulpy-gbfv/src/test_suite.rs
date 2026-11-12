@@ -14,11 +14,11 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    ComponentNoise, GLWEDecrypt, GLWEEncryptSk,
-    api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling},
+    ComponentNoise, GLWEDecrypt, GLWEEncryptSk, GLWETensorKeyEncryptSk,
+    api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{
-        Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
-        LWEInfos, Rank, TorusPrecision,
+        Base2K, Degree, Dnum, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc, GLWETensorKeyLayout,
+        GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -820,7 +820,8 @@ where
 }
 
 /// Operations the encryption tests run: key generation, GLWE encryption and decryption, the
-/// preparation of the plaintext modulus and the allocation of prepared and scaled plaintexts.
+/// preparation of the plaintext modulus, the allocation of prepared and scaled plaintexts,
+/// and tensor key generation.
 pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     GLWEEncryptSk<BE>
     + GLWEDecrypt<BE>
@@ -830,6 +831,9 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GBFVPlaintextModulusPreparedFactory<BE>
     + GBFVPlaintextPreparedFactory<BE>
     + GBFVPlaintextScaledFactory<BE>
+    + GLWETensorKeyAlloc
+    + GLWETensorKeyEncryptSk<BE>
+    + GLWETensorKeyPreparedFactory<BE>
 {
 }
 
@@ -842,6 +846,9 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextPreparedFactory<BE>
         + GBFVPlaintextScaledFactory<BE>
+        + GLWETensorKeyAlloc
+        + GLWETensorKeyEncryptSk<BE>
+        + GLWETensorKeyPreparedFactory<BE>
 {
 }
 
@@ -2338,6 +2345,45 @@ where
 /// integer modulus, whose reduced plaintexts are as wide, keeps a budget after a product.
 const MUL_K: usize = 10 * CT_BASE2K;
 
+/// A prepared tensor key of the secret [`secret`] samples from `seed` for `layout`, covering
+/// products of width `k_in`, in digits of one limb.
+fn tensor_key<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8, k_in: usize) -> GLWETensorKeyPrepared<BE::OwnedBuf, BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut raw = module.glwe_secret_alloc_from_infos(layout);
+    module.glwe_secret_fill_ternary_hw(
+        &mut raw,
+        HAMMING_WEIGHT.min(layout.n.as_usize()),
+        &mut Source::new([seed; 32]),
+    );
+    let tsk_layout = GLWETensorKeyLayout {
+        n: layout.n,
+        base2k: layout.base2k,
+        dnum: Dnum(k_in.div_ceil(CT_BASE2K) as u32),
+        k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+        rank: layout.rank,
+        k_digit: TorusPrecision(CT_BASE2K as u32),
+    };
+    let bytes: usize = module
+        .glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout)
+        .max(module.glwe_tensor_key_prepare_tmp_bytes(&tsk_layout));
+    let mut tsk = module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
+    let mut tsk_prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_layout);
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.glwe_tensor_key_encrypt_sk(
+            &mut tsk,
+            &raw,
+            &mut Source::new([seed ^ 0x55; 32]),
+            &mut Source::new([seed ^ 0xAA; 32]),
+            scratch,
+        );
+        module.glwe_tensor_key_prepare(&mut tsk_prepared, &tsk, scratch);
+    });
+    tsk_prepared
+}
+
 /// `a b` in `Z[X] / (X^n + 1)`, `n` the common length of `a` and `b`.
 fn negacyclic_product(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
     let n: usize = a.len();
@@ -2698,6 +2744,415 @@ where
     }
 }
 
+/// Computes `dst = a b`, in an arena of exactly its query.
+fn mul_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    b: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_tmp_bytes(&*dst, a, b, ptxt_mod, tsk), |scratch| {
+        module.gbfv_mul_into(dst, a, b, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// Computes `dst *= a`, in an arena of exactly its query.
+fn mul_assign<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_tmp_bytes(&*dst, &*dst, a, ptxt_mod, tsk), |scratch| {
+        module.gbfv_mul_assign(dst, a, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// Multiplying two ciphertexts encrypts the product of the messages modulo `t`, for every
+/// test modulus and unreduced 52-bit messages: `gbfv_mul_into` into a dirtied destination,
+/// `gbfv_mul_assign`, `gbfv_mul_into` from an unnormalized first operand, and into a
+/// destination of a lower precision from an unnormalized second operand. Every product is
+/// canonical, records `t` and no noise estimate, and keeps a positive noise budget.
+pub fn test_gbfv_mul<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x10);
+    let n: usize = module.n();
+    let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout_at(n, 1, MUL_K), ct_layout_at(n, 1, 7 * CT_BASE2K));
+    let sk = secret(module, &layout, 1);
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (pseudo_random(n, index as u64, 52), pseudo_random(n, 400 + index as u64, 52));
+        let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &m_a, CT_BASE2K);
+        let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &m_b, CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
+        let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt_a.encoded_k());
+        let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
+        let encrypted = |pt: &GBFVPlaintextOwned<BE>, sources: &mut EncryptionSources| {
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, pt, &prepared, &sk, sources).unwrap();
+            ct
+        };
+        let (ct_a, ct_b) = (encrypted(&pt_a, &mut sources), encrypted(&pt_b, &mut sources));
+        let m_ab: Vec<IBig> = negacyclic_product(&m_a, &m_b);
+        let context = |form: &str| format!("t={:?}, {form}", ptxt_mod.ptxt_mod());
+        let check = |ct: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
+            let context: String = context(form);
+            assert_eq!(
+                ct.ptxt_mod().map(|t| &**t),
+                Some(ptxt_mod),
+                "{context}: the product must record t"
+            );
+            assert!(ct.noise().is_none(), "{context}: the product keeps no noise estimate");
+            assert!(
+                GLWEToBackendRef::<BE>::is_canonical(ct),
+                "{context}: the product is normalized"
+            );
+            assert!(
+                noise_budget(module, ct, &sk).unwrap() > 0.0,
+                "{context}: the product has no budget left"
+            );
+            assert_decrypts_to(
+                ptxt_mod,
+                &decrypt(module, ct, prepared, &sk, CT_BASE2K).unwrap(),
+                &ptxt_mod.flatten(message).unwrap(),
+                &context,
+            );
+        };
+
+        let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        dirty::<BE>(&mut res, 0x5A);
+        mul_into(module, &mut res, &ct_a, &ct_b, &prepared, &tsk).unwrap();
+        check(&res, &prepared, &m_ab, "into");
+
+        let mut acc: GBFVCiphertextOwned<BE> = encrypted(&pt_a, &mut sources);
+        mul_assign(module, &mut acc, &ct_b, &prepared, &tsk).unwrap();
+        check(&acc, &prepared, &m_ab, "assign");
+
+        let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        add_into(module, &mut twice, &ct_a, &ct_a).unwrap();
+        assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
+        let m_2ab: Vec<IBig> = sum(&m_ab, &m_ab);
+        let mut res_unnormalized: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        mul_into(module, &mut res_unnormalized, &twice, &ct_b, &prepared, &tsk).unwrap();
+        check(&res_unnormalized, &prepared, &m_2ab, "into from an unnormalized operand");
+
+        let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+        dirty::<BE>(&mut res_narrow, 0xA5);
+        mul_into(module, &mut res_narrow, &ct_b, &twice, &prepared, &tsk).unwrap();
+        check(&res_narrow, &prepared_narrow, &m_2ab, "into a narrower destination");
+    }
+}
+
+/// Multiplying two ciphertexts refuses, before writing: operands without a plaintext modulus
+/// or under different ones, a destination of another rank than the operands, operands of rank
+/// 2, a plaintext modulus not prepared, prepared for another digit width or another modulus
+/// than the operands record, a tensor key that does not cover the product, and an arena below
+/// its query.
+pub fn test_gbfv_mul_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x11);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
+    let sk = secret(module, &layout, 1);
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
+    let prepared_seven: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &layout, pt.encoded_k());
+    let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
+    let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, prepared, &sk, sources).unwrap();
+        ct
+    };
+    let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
+    let ct_seven: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let bytes: usize = module.gbfv_mul_tmp_bytes(&layout, &layout, &layout, &prepared, &tsk);
+    let into = |dst: &mut GBFVCiphertextOwned<BE>,
+                a: &GBFVCiphertextOwned<BE>,
+                b: &GBFVCiphertextOwned<BE>,
+                prepared: &GBFVPlaintextModulusPrepared<BE>,
+                tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+                bytes: usize| {
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_into(dst, a, b, prepared, tsk, scratch))
+    };
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_mul_into: an operand records no plaintext modulus",
+        |dst| into(dst, &ct, &fresh, &prepared, &tsk, bytes),
+    );
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_mul_into: operands record different plaintext moduli",
+        |dst| into(dst, &ct, &ct_seven, &prepared, &tsk, bytes),
+    );
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
+    assert_add_refused::<BE>(
+        &mut rank2,
+        false,
+        "gbfv_mul_into: first operand and destination ranks differ",
+        |dst| into(dst, &ct, &ct, &prepared, &tsk, bytes),
+    );
+    let mut rank2_operand: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
+    rank2_operand.set_ptxt_mod(Arc::new(ptxt_mod.clone()));
+    assert_add_refused::<BE>(&mut rank2, false, "gbfv_mul_into: only rank 1 is supported", |dst| {
+        into(dst, &rank2_operand, &rank2_operand, &prepared, &tsk, bytes)
+    });
+    let unprepared: GBFVPlaintextModulusPrepared<BE> =
+        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, pt.encoded_k()));
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_into: plaintext modulus not prepared", |dst| {
+        into(dst, &ct, &ct, &unprepared, &tsk, bytes)
+    });
+    let layout50: GLWELayout = GLWELayout {
+        base2k: BASE2K[1].into(),
+        ..layout
+    };
+    let prepared50: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout50, pt.encoded_k());
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_mul_into: plaintext modulus prepared for another degree or base2k than the ciphertexts",
+        |dst| into(dst, &ct, &ct, &prepared50, &tsk, bytes),
+    );
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_mul_into: the ciphertexts record another plaintext modulus than the prepared one",
+        |dst| into(dst, &ct, &ct, &prepared_seven, &tsk, bytes),
+    );
+    let short_tsk = tensor_key(module, &layout, 1, MUL_K);
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_mul_into: the tensor key does not cover the product",
+        |dst| into(dst, &ct, &ct, &prepared, &short_tsk, bytes),
+    );
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_into: scratch below its query", |dst| {
+        into(dst, &ct, &ct, &prepared, &tsk, bytes - 1)
+    });
+    let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
+    assert_add_refused::<BE>(
+        &mut acc,
+        true,
+        "gbfv_mul_assign: operands record different plaintext moduli",
+        |dst| {
+            with_scratch::<BE, _>(bytes, |scratch| {
+                module.gbfv_mul_assign(dst, &ct_seven, &prepared, &tsk, scratch)
+            })
+        },
+    );
+    assert_add_refused::<BE>(&mut acc, true, "gbfv_mul_assign: scratch below its query", |dst| {
+        with_scratch::<BE, _>(bytes - 1, |scratch| {
+            module.gbfv_mul_assign(dst, &ct, &prepared, &tsk, scratch)
+        })
+    });
+}
+
+/// Ciphertext multiplication agrees on two backends, digit for digit and in its metadata, on
+/// ciphertexts encrypted and tensor keys generated from the same seeds: into a destination of
+/// the operands' precision, in place, and into a narrower one from an unnormalized operand.
+///
+/// Run it under [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite),
+/// as the ciphertexts and keys are encrypted on each backend.
+pub fn test_gbfv_mul_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+where
+    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    Module<BR>: GBFVEncryptionTestModule<BR>,
+    Module<BT>: GBFVEncryptionTestModule<BT>,
+{
+    fn products<BE>(module: &Module<BE>, ptxt_mod: &GBFVPlaintextModulus, index: usize) -> [GBFVCiphertextOwned<BE>; 3]
+    where
+        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+        Module<BE>: GBFVEncryptionTestModule<BE>,
+    {
+        let n: usize = module.n();
+        let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout_at(n, 1, MUL_K), ct_layout_at(n, 1, 7 * CT_BASE2K));
+        let sk = secret(module, &layout, 1);
+        let mut sources: EncryptionSources = EncryptionSources::new(0x50 + index as u8);
+        let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
+        let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 400 + index as u64, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
+        let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
+        let [ct_a, ct_b] = [&pt_a, &pt_b].map(|pt| {
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
+            ct
+        });
+        let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        mul_into(module, &mut res, &ct_a, &ct_b, &prepared, &tsk).unwrap();
+        let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        add_into(module, &mut acc, &ct_a, &ct_a).unwrap();
+        let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+        mul_into(module, &mut res_narrow, &ct_b, &acc, &prepared, &tsk).unwrap();
+        mul_assign(module, &mut acc, &ct_b, &prepared, &tsk).unwrap();
+        [res, acc, res_narrow]
+    }
+
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let got_ref = products(module_ref, ptxt_mod, index);
+        let got_test = products(module_test, ptxt_mod, index);
+        for ((ct_ref, ct_test), form) in got_ref
+            .iter()
+            .zip(&got_test)
+            .zip(["into", "assign", "into a narrower destination"])
+        {
+            assert!(
+                ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
+                "mul: t={:?}, {form}",
+                ptxt_mod.ptxt_mod()
+            );
+        }
+    }
+}
+
+/// TEMPORARY experiment: noise growth per ciphertext multiplication.
+pub fn experiment_mul_noise<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    use std::time::Instant;
+    const H: usize = 256;
+    const DEPTH: usize = 10;
+    let n: usize = module.n();
+    let k: usize = 24 * CT_BASE2K;
+    let layout: GLWELayout = ct_layout_at(n, 1, k);
+    let seed: u8 = 7;
+    let mut raw = module.glwe_secret_alloc_from_infos(&layout);
+    module.glwe_secret_fill_ternary_hw(&mut raw, H, &mut Source::new([seed; 32]));
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(&layout);
+    module.glwe_secret_prepare(&mut sk, &raw);
+
+    let start = Instant::now();
+    let mut coeffs: Vec<i64> = vec![0; n];
+    coeffs[0] = -2;
+    coeffs[1] = 1;
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&coeffs).unwrap();
+    eprintln!("t = X - 2 at N = {n}: inverse in {:?}, characteristic bits {}", start.elapsed(), t.characteristic().bit_len());
+    let p: UBig = t.characteristic().clone();
+    // Z[X]/(X^N + 1, X - 2) = Z/(2^N + 1): a polynomial maps to its value at 2.
+    let at2 = |x: &[IBig]| -> UBig {
+        let mut acc = IBig::ZERO;
+        for (i, c) in x.iter().enumerate() {
+            if *c != IBig::ZERO {
+                acc += c << i;
+            }
+        }
+        let pi = IBig::from(p.clone());
+        let r = ((acc % &pi) + &pi) % &pi;
+        r.unsigned_abs()
+    };
+
+    let messages: Vec<Vec<IBig>> = (0..=DEPTH).map(|i| pseudo_random(n, 1000 + i as u64, 8)).collect();
+    let pts: Vec<GBFVPlaintextOwned<BE>> = messages.iter().map(|m| plaintext_holding(module, m, CT_BASE2K)).collect();
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pts[0].encoded_k());
+    let t_k: usize = prepared.t_k().as_usize();
+
+    let start = Instant::now();
+    let tsk_layout = GLWETensorKeyLayout {
+        n: layout.n,
+        base2k: layout.base2k,
+        dnum: Dnum((k + t_k).div_ceil(CT_BASE2K) as u32),
+        k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+        rank: layout.rank,
+        k_digit: TorusPrecision(CT_BASE2K as u32),
+    };
+    let bytes: usize = module
+        .glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout)
+        .max(module.glwe_tensor_key_prepare_tmp_bytes(&tsk_layout));
+    let mut tsk_raw = module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
+    let mut tsk = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_layout);
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.glwe_tensor_key_encrypt_sk(&mut tsk_raw, &raw, &mut Source::new([1; 32]), &mut Source::new([2; 32]), scratch);
+        module.glwe_tensor_key_prepare(&mut tsk, &tsk_raw, scratch);
+    });
+    eprintln!("k = {k}, t_k = {t_k}, tensor key dnum {} in {:?}", tsk_layout.dnum.0, start.elapsed());
+
+    let mut sources = EncryptionSources::new(0x77);
+    let cts: Vec<GBFVCiphertextOwned<BE>> = pts
+        .iter()
+        .map(|pt| {
+            let mut ct = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
+            ct
+        })
+        .collect();
+    let values: Vec<UBig> = messages.iter().map(|m| at2(m)).collect();
+    let check = |ct: &GBFVCiphertextOwned<BE>, expected: &UBig| -> bool {
+        let x = decrypt(module, ct, &prepared, &sk, CT_BASE2K).unwrap();
+        at2(&x) == *expected
+    };
+    let fresh: Vec<f64> = cts.iter().map(|ct| noise_budget(module, ct, &sk).unwrap()).collect();
+    eprintln!("fresh budgets: {:?}", fresh.iter().map(|b| format!("{b:.2}")).collect::<Vec<_>>());
+
+    // Chain: acc_i = acc_{i-1} * fresh_i.
+    let mut acc: Option<GBFVCiphertextOwned<BE>> = None;
+    let mut expected: UBig = values[0].clone();
+    let mut prev: f64 = fresh[0];
+    for i in 1..=DEPTH {
+        let mut res = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        let start = Instant::now();
+        mul_into(module, &mut res, acc.as_ref().unwrap_or(&cts[0]), &cts[i], &prepared, &tsk).unwrap();
+        let took = start.elapsed();
+        expected = (&expected * &values[i]) % &p;
+        let budget = noise_budget(module, &res, &sk).unwrap();
+        eprintln!("chain depth {i}: budget {budget:.2}, drop {:.2}, decrypts {}, mul {:?}", prev - budget, check(&res, &expected), took);
+        prev = budget;
+        acc = Some(res);
+        if budget <= 0.0 {
+            break;
+        }
+    }
+
+    // Squaring tree: both operands at the same depth.
+    let mut sq: Option<GBFVCiphertextOwned<BE>> = None;
+    let mut expected: UBig = values[0].clone();
+    let mut prev: f64 = fresh[0];
+    for i in 1..=DEPTH {
+        let mut res = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        let operand = sq.as_ref().unwrap_or(&cts[0]);
+        mul_into(module, &mut res, operand, operand, &prepared, &tsk).unwrap();
+        expected = (&expected * &expected) % &p;
+        let budget = noise_budget(module, &res, &sk).unwrap();
+        eprintln!("square depth {i}: budget {budget:.2}, drop {:.2}, decrypts {}", prev - budget, check(&res, &expected));
+        prev = budget;
+        sq = Some(res);
+        if budget <= 0.0 {
+            break;
+        }
+    }
+
+    // Independent products of two fresh ciphertexts at depth 1.
+    let drops: Vec<f64> = (0..DEPTH / 2)
+        .map(|i| {
+            let mut res = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            mul_into(module, &mut res, &cts[2 * i], &cts[2 * i + 1], &prepared, &tsk).unwrap();
+            fresh[2 * i].min(fresh[2 * i + 1]) - noise_budget(module, &res, &sk).unwrap()
+        })
+        .collect();
+    eprintln!("fresh x fresh drops: {:?}", drops.iter().map(|b| format!("{b:.2}")).collect::<Vec<_>>());
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -2864,6 +3319,16 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_mul_pt_rejects_invalid_operands() {
                 test_gbfv_mul_pt_rejects_invalid_operands(&module());
             }
+
+            #[test]
+            fn gbfv_mul() {
+                test_gbfv_mul(&module());
+            }
+
+            #[test]
+            fn gbfv_mul_rejects_invalid_operands() {
+                test_gbfv_mul_rejects_invalid_operands(&module());
+            }
         }
     };
 }
@@ -2921,6 +3386,16 @@ macro_rules! gbfv_encryption_parity_test_suite {
                     Module::<$backend_test>::new(512),
                     |tested| {
                         $crate::test_suite::test_gbfv_mul_pt_parity(&Module::<$backend_ref>::new(512), tested);
+                    },
+                );
+            }
+
+            #[test]
+            fn gbfv_mul() {
+                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
+                    Module::<$backend_test>::new(512),
+                    |tested| {
+                        $crate::test_suite::test_gbfv_mul_parity(&Module::<$backend_ref>::new(512), tested);
                     },
                 );
             }

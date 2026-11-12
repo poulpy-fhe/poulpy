@@ -1,4 +1,4 @@
-//! Reference GBFV plaintext multiplication, composed of core operations.
+//! Reference GBFV multiplication, composed of core operations.
 //!
 //! A ciphertext holding `m / t + e` times an integer polynomial `r` holds
 //! `r m / t + r e`, and `r m / t` is `(r m mod t) / t` modulo 1, so the product encrypts
@@ -6,25 +6,35 @@
 //! reduced first to the representative `round(t y)` of its message `y = round_k(pt tau)`,
 //! whose coefficients are at most about `|t|_1 / 2`, and prepared once; each multiplication
 //! is then one prepared product of the ciphertext by it.
+//!
+//! Two ciphertexts multiply as in BFV: `t` times the tensor of their lifts, reduced modulo 1,
+//! encrypts `m_a m_b` modulo `t`. As `t` is a polynomial, not a power of two, it cannot be a
+//! shift of the tensor: the first ciphertext is multiplied by `t 2^-t_k` without wrapping,
+//! at `t_k` bits more precision, and the tensor taken at the offset `t_k`, which multiplies
+//! it by `2^t_k` and reduces it modulo 1, so by `t` exactly.
 
 use anyhow::Result;
 use poulpy_core::{
-    GLWEMulPreparedPlainSum, GLWENormalize, ScratchArenaTakeGLWEPlaintext,
+    GLWEMulPreparedPlainSum, GLWENormalize, GLWETensoring, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
     glwe_right_operand_prepare_tmp_bytes,
-    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
+    layouts::{
+        Base2K, GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos, TorusPrecision,
+    },
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL},
-    layouts::{Backend, CnvPVecLToBackendRef, Module, PrepareHint, ScratchArena},
+    layouts::{Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, PrepareHint, ScratchArena},
 };
 
 use crate::{
     layouts::{
         GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared,
         GBFVPlaintextToBackendRef, SetGBFVInfos,
-        validation::{check_mul_pt_operands, check_plaintext_prepare_operands, check_scratch},
+        validation::{
+            check_mul_operands, check_mul_pt_operands, check_plaintext_prepare_operands, check_scratch, check_tensor_key,
+        },
     },
     reference::encryption::{scale, scale_tmp_bytes, times_t, times_t_tmp_bytes},
 };
@@ -110,18 +120,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         P: GLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        let a_size: usize = prepared_size(a_infos);
-        let a_prepared: usize = self.cnv_pvec_left_bytes_of(
-            a_infos.n().as_usize(),
-            a_infos.rank().as_usize() + 1,
-            a_size,
-            PrepareHint::OneShot,
-        );
-        let product: usize = glwe_left_operand_prepare_tmp_bytes(self, a_size, a_infos)
-            .max(self.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, pt_infos.size()));
-        BE::scratch_aligned(a_prepared)
-            .checked_add(product)
-            .expect("gbfv plaintext multiplication: scratch size overflows usize")
+        mul_integer_tmp_bytes(self, res_infos, a_infos, pt_infos.size())
     }
 
     /// Writes `a pt` into `dst`: `a`, prepared as a left operand at its precision, normalized
@@ -145,7 +144,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_mul_pt_into";
         let recorded = check_mul_pt_operands(OP, self.n(), &*dst, a, pt)?.clone();
         check_scratch(OP, self.gbfv_mul_pt_tmp_bytes_reference(&*dst, a, pt), scratch.available())?;
-        mul_pt(self, dst, a, pt, scratch);
+        // The offset of an integer operand is its width: the product keeps the scale of the ciphertext.
+        mul_integer(self, pt.k().as_usize(), dst, a, pt, pt.size(), pt.base2k(), scratch);
         dst.set_noise(None);
         dst.set_ptxt_mod(recorded);
         Ok(())
@@ -181,7 +181,139 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             PrepareHint::OneShot,
         );
         glwe_left_operand_prepare(self, &mut a_prepared, &*dst, a_k, &mut rest.borrow());
-        product(self, dst, &a_prepared, a_size, pt, &mut rest);
+        product(
+            self,
+            pt.k().as_usize(),
+            dst,
+            &a_prepared,
+            a_size,
+            pt,
+            pt.size(),
+            pt.base2k(),
+            &mut rest,
+        );
+        dst.set_noise(None);
+        Ok(())
+    }
+
+    /// Scratch of [`Self::gbfv_mul_into_reference`] and [`Self::gbfv_mul_assign_reference`]
+    /// for a destination of the layout of `res_infos` and ciphertexts of the layouts of
+    /// `a_infos` (the destination's for the assignment) and `b_infos`: the scaled first
+    /// ciphertext beside the larger of its product by `t` and the one-pass product.
+    fn gbfv_mul_tmp_bytes_reference<R, A, B, T>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &T,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: GLWEInfos,
+        T: GGLWEInfos,
+        Self: GLWEMulPreparedPlainSum<BE>
+            + GLWETensoring<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + Sized,
+    {
+        let scaled: GLWELayout = scaled_by_t(a_infos, ptxt_mod);
+        let tensor_k: TorusPrecision = scaled.k().max(b_infos.k());
+        let one_pass: usize =
+            self.glwe_mul_relinearize_tmp_bytes(res_infos, scaled.size(), prepared_size(b_infos), tensor_k, tsk);
+        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&scaled))
+            .checked_add(mul_integer_tmp_bytes(self, &scaled, a_infos, ptxt_mod.t_layout().size()).max(one_pass))
+            .expect("gbfv multiplication: scratch size overflows usize")
+    }
+
+    /// Writes `a b` into `dst`, on the backend: `a' = t a 2^-t_k`, the core
+    /// `glwe_mul_prepared_plain_sum` of `a`, prepared as a left operand, by the prepared `t`
+    /// of `ptxt_mod` at the offset 0, normalized exactly at the precision `k_a + t_k`, as
+    /// `|t a| < 2^(t_k - 1)` does not wrap; then the core one-pass `glwe_mul_relinearize` of
+    /// `a'` and `b` at the offset `t_k`, which multiplies their tensor by `2^t_k`, so by `t`
+    /// the tensor of `a` and `b`, reduces it modulo 1, rounds it at the precision of `dst` and
+    /// relinearizes it with `tsk`. `dst` records `t` and no noise estimate. Refuses, before
+    /// writing, the operands [`GBFVMulOps::gbfv_mul_into`](crate::api::GBFVMulOps::gbfv_mul_into)
+    /// documents.
+    #[allow(clippy::too_many_arguments)]
+    fn gbfv_mul_into_reference<D, A, B, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        b: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>,
+        Self: ModuleN
+            + GLWEMulPreparedPlainSum<BE>
+            + GLWETensoring<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + Sized,
+    {
+        const OP: &str = "gbfv_mul_into";
+        let recorded = check_mul_operands(OP, self.n(), &*dst, a, b, ptxt_mod)?.clone();
+        let key = check_tensor_key(OP, &*dst, tsk, scaled_by_t(a, ptxt_mod).k().max(b.k()))?;
+        check_scratch(
+            OP,
+            self.gbfv_mul_tmp_bytes_reference(&*dst, a, b, ptxt_mod, &key),
+            scratch.available(),
+        )?;
+        mul(self, dst, a, b, ptxt_mod, tsk, scratch);
+        dst.set_noise(None);
+        dst.set_ptxt_mod(recorded);
+        Ok(())
+    }
+
+    /// Multiplies `dst` by `a` in place, as [`Self::gbfv_mul_into_reference`] does with `dst`
+    /// as its first ciphertext, which is scaled by `t` into the arena before the product
+    /// overwrites it. `dst` keeps no noise estimate. Refuses, before writing, the operands
+    /// [`GBFVMulOps::gbfv_mul_assign`](crate::api::GBFVMulOps::gbfv_mul_assign) documents.
+    fn gbfv_mul_assign_reference<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>,
+        Self: ModuleN
+            + GLWEMulPreparedPlainSum<BE>
+            + GLWETensoring<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + Sized,
+    {
+        const OP: &str = "gbfv_mul_assign";
+        check_mul_operands(OP, self.n(), &*dst, &*dst, a, ptxt_mod)?;
+        let key = check_tensor_key(OP, &*dst, tsk, scaled_by_t(&*dst, ptxt_mod).k().max(a.k()))?;
+        check_scratch(
+            OP,
+            self.gbfv_mul_tmp_bytes_reference(&*dst, &*dst, a, ptxt_mod, &key),
+            scratch.available(),
+        )?;
+        let (mut scaled, mut rest) = scratch.borrow().take_glwe_scratch(&scaled_by_t(&*dst, ptxt_mod));
+        scale_by_t(self, &mut scaled, &*dst, ptxt_mod, &mut rest.borrow());
+        let dst_k: TorusPrecision = dst.k();
+        self.glwe_mul_relinearize(ptxt_mod.t_k().as_usize(), dst, dst_k, &scaled, a, tsk, &mut rest);
         dst.set_noise(None);
         Ok(())
     }
@@ -194,13 +326,25 @@ fn prepared_size<A: GLWEInfos>(infos: &A) -> usize {
     infos.k().as_usize().div_ceil(infos.base2k().as_usize())
 }
 
-/// Writes `a pt` into `res`: `a` prepared as a left operand, then [`product`].
-fn mul_pt<BE, M, R, A>(module: &M, res: &mut R, a: &A, pt: &GBFVPlaintextPrepared<BE>, scratch: &mut ScratchArena<'_, BE>)
-where
+/// Writes into `res` the product of `a` by the prepared integer polynomial `b`, on `b_size`
+/// limbs, at `cnv_offset`: `a` prepared as a left operand at its precision, then
+/// [`product`].
+#[allow(clippy::too_many_arguments)]
+fn mul_integer<BE, M, R, A, BP>(
+    module: &M,
+    cnv_offset: usize,
+    res: &mut R,
+    a: &A,
+    b: &BP,
+    b_size: usize,
+    base2k: Base2K,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + GLWENormalize<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
+    BP: CnvPVecRToBackendRef<BE>,
 {
     let a_size: usize = prepared_size(a);
     let (mut a_prepared, mut rest) =
@@ -208,34 +352,113 @@ where
             .borrow()
             .take_cnv_pvec_left_scratch(a.n().as_usize(), a.rank().as_usize() + 1, a_size, PrepareHint::OneShot);
     glwe_left_operand_prepare(module, &mut a_prepared, a, a.k().as_usize(), &mut rest.borrow());
-    product(module, res, &a_prepared, a_size, pt, &mut rest);
+    product(module, cnv_offset, res, &a_prepared, a_size, b, b_size, base2k, &mut rest);
+}
+
+/// Scratch of [`mul_integer`] of a ciphertext of the layout of `a_infos` into one of the
+/// layout of `res_infos`, by an operand of `b_size` limbs.
+fn mul_integer_tmp_bytes<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A, b_size: usize) -> usize
+where
+    BE: Backend,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
+    R: GLWEInfos,
+    A: GLWEInfos,
+{
+    let a_size: usize = prepared_size(a_infos);
+    let a_prepared: usize = module.cnv_pvec_left_bytes_of(
+        a_infos.n().as_usize(),
+        a_infos.rank().as_usize() + 1,
+        a_size,
+        PrepareHint::OneShot,
+    );
+    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, a_size, a_infos)
+        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, b_size));
+    BE::scratch_aligned(a_prepared)
+        .checked_add(product)
+        .expect("gbfv multiplication: scratch size overflows usize")
 }
 
 /// Writes into `res` the product of the prepared ciphertext `a_prepared`, on `a_size` limbs,
-/// by the prepared plaintext `pt`. The offset of an integer operand is its width: the
-/// product keeps the scale of the ciphertext.
-fn product<BE, M, R, AP>(
+/// by the prepared integer polynomial `b`, on `b_size` limbs, at `cnv_offset`: `a b`
+/// times `2^(cnv_offset - b_k)`, `b_k` the width `b` was prepared at, normalized into `res`.
+#[allow(clippy::too_many_arguments)]
+fn product<BE, M, R, AP, BP>(
     module: &M,
+    cnv_offset: usize,
     res: &mut R,
     a_prepared: &AP,
     a_size: usize,
-    pt: &GBFVPlaintextPrepared<BE>,
+    b: &BP,
+    b_size: usize,
+    base2k: Base2K,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     AP: CnvPVecLToBackendRef<BE>,
+    BP: CnvPVecRToBackendRef<BE>,
 {
-    module.glwe_mul_prepared_plain_sum(
-        pt.k().as_usize(),
+    module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
+}
+
+/// The layout of `t a 2^-t_k` for a ciphertext `a` of the layout of `a_infos`: its precision
+/// widened by the width `t_k` of `t`, so the product by `t` loses no bit.
+fn scaled_by_t<A: GLWEInfos, BE: Backend>(a_infos: &A, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GLWELayout {
+    GLWELayout {
+        n: a_infos.n(),
+        base2k: a_infos.base2k(),
+        k: TorusPrecision(a_infos.k().as_u32() + ptxt_mod.t_k().as_u32()),
+        rank: a_infos.rank(),
+    }
+}
+
+/// Writes `t a 2^-t_k` into `res`, of the layout [`scaled_by_t`]: the product of `a` by the
+/// prepared `t` at the offset 0, exact as `|t a| < 2^(t_k - 1)`.
+fn scale_by_t<BE, M, R, A>(
+    module: &M,
+    res: &mut R,
+    a: &A,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    R: GLWEToBackendMut<BE> + GLWEInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos,
+{
+    mul_integer(
+        module,
+        0,
         res,
-        &[a_prepared],
-        a_size,
-        &[pt],
-        pt.size(),
-        &[1],
-        pt.base2k(),
+        a,
+        ptxt_mod.t(),
+        ptxt_mod.t_layout().size(),
+        ptxt_mod.base2k(),
         scratch,
     );
+}
+
+/// Writes `a b` into `dst`: [`scale_by_t`] of `a` into the arena, then the one-pass product
+/// at the offset `t_k`, rounded at the precision of `dst`.
+fn mul<BE, M, D, A, B, H>(
+    module: &M,
+    dst: &mut D,
+    a: &A,
+    b: &B,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &H,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWETensoring<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    D: GLWEToBackendMut<BE> + GLWEInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos,
+    B: GLWEToBackendRef<BE> + GLWEInfos,
+    H: GetTensorKey<BE>,
+{
+    let (mut scaled, mut rest) = scratch.borrow().take_glwe_scratch(&scaled_by_t(a, ptxt_mod));
+    scale_by_t(module, &mut scaled, a, ptxt_mod, &mut rest.borrow());
+    let dst_k: TorusPrecision = dst.k();
+    module.glwe_mul_relinearize(ptxt_mod.t_k().as_usize(), dst, dst_k, &scaled, b, tsk, &mut rest);
 }

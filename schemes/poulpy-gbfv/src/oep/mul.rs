@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos};
@@ -68,6 +68,56 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     ) -> Result<()>
     where
         D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos;
+
+    /// Scratch bound of [`Self::gbfv_mul_into`] and [`Self::gbfv_mul_assign`]; may report less
+    /// than the reference, never less than the body takes.
+    fn gbfv_mul_tmp_bytes<R, A, B, T>(
+        module: &Module<Self>,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        tsk: &T,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: GLWEInfos,
+        T: GGLWEInfos;
+
+    /// Reproduces
+    /// [`gbfv_mul_into_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_into_reference)
+    /// bit for bit, within [`Self::gbfv_mul_tmp_bytes`].
+    fn gbfv_mul_into<D, A, B, H>(
+        module: &Module<Self>,
+        dst: &mut D,
+        a: &A,
+        b: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        B: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<Self>;
+
+    /// Reproduces
+    /// [`gbfv_mul_assign_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_assign_reference)
+    /// bit for bit, within [`Self::gbfv_mul_tmp_bytes`].
+    fn gbfv_mul_assign<D, A, H>(
+        module: &Module<Self>,
+        dst: &mut D,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<Self>;
 }
 
 /// Selects the reference implementation of `GBFVMulImpl` for `$be`.
@@ -143,6 +193,70 @@ macro_rules! impl_gbfv_mul_reference_full {
                     + $crate::layouts::SetGBFVInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_pt_assign_reference(module, dst, pt, scratch)
+            }
+
+            fn gbfv_mul_tmp_bytes<R, A, B, T>(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                res_infos: &R,
+                a_infos: &A,
+                b_infos: &B,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                tsk: &T,
+            ) -> usize
+            where
+                R: ::poulpy_core::layouts::GLWEInfos,
+                A: ::poulpy_core::layouts::GLWEInfos,
+                B: ::poulpy_core::layouts::GLWEInfos,
+                T: ::poulpy_core::layouts::GGLWEInfos,
+            {
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_tmp_bytes_reference(
+                    module, res_infos, a_infos, b_infos, ptxt_mod, tsk,
+                )
+            }
+
+            fn gbfv_mul_into<D, A, B, H>(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                dst: &mut D,
+                a: &A,
+                b: &B,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                tsk: &H,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+            ) -> $crate::__private::anyhow::Result<()>
+            where
+                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::SetGBFVInfos,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::GBFVInfos,
+                B: ::poulpy_core::layouts::GLWEToBackendRef<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::GBFVInfos,
+                H: ::poulpy_core::layouts::GetTensorKey<Self>,
+            {
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_into_reference(module, dst, a, b, ptxt_mod, tsk, scratch)
+            }
+
+            fn gbfv_mul_assign<D, A, H>(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                dst: &mut D,
+                a: &A,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                tsk: &H,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+            ) -> $crate::__private::anyhow::Result<()>
+            where
+                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
+                    + ::poulpy_core::layouts::GLWEToBackendRef<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::SetGBFVInfos,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::GBFVInfos,
+                H: ::poulpy_core::layouts::GetTensorKey<Self>,
+            {
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_assign_reference(module, dst, a, ptxt_mod, tsk, scratch)
             }
         }
     };

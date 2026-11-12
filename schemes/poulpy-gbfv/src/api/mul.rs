@@ -1,7 +1,7 @@
-//! Public GBFV plaintext multiplication.
+//! Public GBFV multiplication.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     oep::GBFVMulImpl,
 };
 
-/// Ciphertext and plaintext multiplication.
+/// Ciphertext multiplication, by a plaintext or by a ciphertext.
 ///
 /// A plaintext multiplies a ciphertext as an integer polynomial: a ciphertext holding
 /// `m / t + e` times `r` holds `r m / t + r e`, and as `r m = (r m mod t) + t q` for an
@@ -27,6 +27,16 @@ use crate::{
 /// The product is normalized at the precision of the destination, records `t`, and has no
 /// noise estimate.
 ///
+/// Two ciphertexts under the same `t` multiply as in BFV: `t` times the tensor of their
+/// lifts, reduced modulo 1, encrypts `m_a m_b` modulo `t`, and the relinearization with a
+/// core tensor key brings it back to a ciphertext. `t` is a polynomial, so it cannot be a
+/// shift of the tensor as the power of two of CKKS is: the first ciphertext is multiplied
+/// first by `t 2^-t_k`, `t_k` the width of `t`, at `t_k` bits more precision, which holds
+/// it without wrapping, and the tensor is taken shifted by `t_k`, which multiplies it by
+/// `2^t_k` and reduces it modulo 1, so by `t` exactly. The product is rounded at the
+/// precision of the destination, records `t` and has no noise estimate. The tensor key must
+/// cover a product of width `max(k_a + t_k, k_b)`; only rank 1 is supported.
+///
 /// # Errors
 ///
 /// The preparation refuses, before writing, a plaintext modulus not prepared, a plaintext it
@@ -37,7 +47,12 @@ use crate::{
 /// ciphertext without a plaintext modulus, a destination of another degree, `base2k` or rank
 /// than the ciphertext or a degree above the module degree, a plaintext not prepared, of
 /// another degree or `base2k` than the ciphertext or reduced modulo another plaintext modulus
-/// than the ciphertext records, and an arena below the query.
+/// than the ciphertext records, and an arena below the query. The ciphertext
+/// multiplication refuses, before writing, operands without a plaintext modulus or under
+/// different ones, a destination of another degree, `base2k` or rank than the operands, a
+/// rank other than 1, a plaintext modulus not prepared, prepared for another degree or
+/// `base2k` or another than the operands record, a tensor key that does not cover the
+/// product or of another `base2k` or rank, and an arena below the query.
 pub trait GBFVMulOps<BE: GBFVMulImpl> {
     /// Scratch of [`Self::gbfv_plaintext_prepare`] for a plaintext of the layout of
     /// `pt_infos`.
@@ -95,4 +110,53 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
+
+    /// Scratch of [`Self::gbfv_mul_into`] and [`Self::gbfv_mul_assign`] for a destination of
+    /// the layout of `res_infos`, ciphertexts of the layouts of `a_infos` (the destination's
+    /// for the assignment) and `b_infos`, and the tensor key of `tsk`.
+    fn gbfv_mul_tmp_bytes<R, A, B, T>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &T,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: GLWEInfos,
+        T: GGLWEInfos;
+
+    /// Computes `dst = a b`, relinearized with `tsk`, with `ptxt_mod` prepared for the
+    /// degree and `base2k` of the ciphertexts.
+    fn gbfv_mul_into<D, A, B, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        b: &B,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>;
+
+    /// Computes `dst *= a` in place, as [`Self::gbfv_mul_into`] does with `dst` as its first
+    /// ciphertext.
+    fn gbfv_mul_assign<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>;
 }
