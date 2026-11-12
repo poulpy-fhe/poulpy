@@ -25,7 +25,15 @@ use crate::layouts::{
 /// context allocated once.
 pub trait GBFVPlaintextModulusPreparedFactory<BE: Backend<ZnxWord = i64>>
 where
-    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf + CnvOps<BE> + GLWENormalize<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE>,
+    Self: Sized
+        + CnvPVecAlloc<BE>
+        + CnvPVecBytesOf
+        + CnvOps<BE>
+        + GLWENormalize<BE>
+        + GLWEBytesOf<BE>
+        + GLWEPlaintextBytesOf<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWEPlaintextAlloc,
 {
     /// The context of the layout of `infos`, without a plaintext modulus: encryption and
     /// decryption refuse it until [`Self::gbfv_plaintext_modulus_prepare_host`] fills it.
@@ -41,9 +49,14 @@ where
         A: GBFVPlaintextModulusPreparedInfos,
     {
         let n: usize = infos.n().as_usize();
-        self.cnv_pvec_left_bytes_of(n, 1, infos.tau_layout().size(), PrepareHint::Reuse)
-            .checked_add(self.cnv_pvec_right_bytes_of(n, 1, infos.t_layout().size(), PrepareHint::Reuse))
-            .expect("gbfv plaintext modulus: byte size overflows usize")
+        [
+            self.cnv_pvec_left_bytes_of(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
+            self.cnv_pvec_right_bytes_of(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
+            self.glwe_plaintext_bytes_of_from_infos(&infos.t_layout()),
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .expect("gbfv plaintext modulus: byte size overflows usize")
     }
 
     /// Scratch of [`Self::gbfv_plaintext_modulus_prepare_host`] into a context of the layout

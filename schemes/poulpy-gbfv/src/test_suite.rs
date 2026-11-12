@@ -14,8 +14,9 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    ComponentNoise, GLWEDecrypt, GLWEEncryptSk, GLWETensorKeyEncryptSk,
-    api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
+    ComponentNoise, GLWEAdd, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst, GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate,
+    GLWETensorKeyEncryptSk,
+    api::{GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{
         Base2K, Degree, Dnum, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc,
         GLWETensorKeyLayout, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank,
@@ -23,6 +24,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
+    api::{CnvOps, CnvPVecBytesOf},
     layouts::{Backend, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView},
     source::Source,
 };
@@ -3407,6 +3409,74 @@ where
     });
 }
 
+/// The two products by `t` of the ciphertext multiplication agree digit for digit: term by
+/// term in the coefficient domain and through the transform domain, for every test modulus
+/// with at most three terms and a three-term `X^3 + X^2 - 5`, on a fresh and an unnormalized
+/// ciphertext. The prepared modulus records the terms of `t`.
+pub fn test_gbfv_scale_by_t_paths<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GLWEMulConst<BE>
+        + GLWERotate<BE>
+        + GLWEAdd<BE>
+        + GLWEMulPreparedPlainSum<BE>
+        + CnvOps<BE>
+        + CnvPVecBytesOf
+        + GLWENormalize<BE>
+        + GLWEBytesOf<BE>,
+{
+    use crate::reference::mul::{
+        SPARSE_T_MAX_TERMS, scale_by_t_dense, scale_by_t_dense_tmp_bytes, scale_by_t_sparse, scale_by_t_sparse_tmp_bytes,
+        scaled_by_t,
+    };
+    let mut sources: EncryptionSources = EncryptionSources::new(0x15);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
+    let sk = secret(module, &layout, 1);
+    let three_terms: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-5, 0, 1, 1]).unwrap();
+    for ptxt_mod in encryption_moduli().iter().chain([&three_terms]) {
+        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 7, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
+        let stride: usize = n / ptxt_mod.n();
+        let terms: Vec<usize> = (0..ptxt_mod.n())
+            .filter(|&i| ptxt_mod.ptxt_mod()[i] != 0)
+            .map(|i| i * stride)
+            .collect();
+        assert_eq!(prepared.t_terms(), terms.as_slice(), "t={:?}: terms", ptxt_mod.ptxt_mod());
+        if terms.len() > SPARSE_T_MAX_TERMS {
+            continue;
+        }
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        add_into(module, &mut twice, &ct, &ct).unwrap();
+        for (a, form) in [(&ct, "fresh"), (&twice, "unnormalized")] {
+            let scaled = scaled_by_t(a, &prepared);
+            let mut sparse: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&scaled);
+            let mut dense: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&scaled);
+            dirty::<BE>(&mut sparse, 0x5A);
+            dirty::<BE>(&mut dense, 0xA5);
+            with_scratch::<BE, _>(scale_by_t_sparse_tmp_bytes(module, a, &prepared), |scratch| {
+                scale_by_t_sparse(module, &mut sparse, a, &prepared, scratch)
+            });
+            with_scratch::<BE, _>(scale_by_t_dense_tmp_bytes(module, a, &prepared), |scratch| {
+                scale_by_t_dense(module, &mut dense, a, &prepared, scratch)
+            });
+            assert!(
+                ciphertext_digits::<BE>(&sparse) == ciphertext_digits::<BE>(&dense),
+                "t={:?}, {form}: the coefficient-domain product by t differs",
+                ptxt_mod.ptxt_mod()
+            );
+            assert!(
+                GLWEToBackendRef::<BE>::is_canonical(&sparse),
+                "t={:?}, {form}: not normalized",
+                ptxt_mod.ptxt_mod()
+            );
+        }
+    }
+}
+
 /// Ciphertext multiplication agrees on two backends, digit for digit and in its metadata, on
 /// ciphertexts encrypted and tensor keys generated from the same seeds: into a destination of
 /// the operands' precision, in place, into a narrower one from an unnormalized operand, by a
@@ -3650,6 +3720,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_mul_rejects_invalid_operands() {
                 test_gbfv_mul_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_scale_by_t_paths() {
+                test_gbfv_scale_by_t_paths(&module());
             }
 
             #[test]

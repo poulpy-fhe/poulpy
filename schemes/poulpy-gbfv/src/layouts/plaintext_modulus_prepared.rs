@@ -6,7 +6,10 @@ use anyhow::{Result, ensure};
 use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
     GLWENormalize, ScratchArenaTakeGLWEPlaintext, glwe_left_operand_prepare, glwe_right_operand_prepare,
-    layouts::{Base2K, Degree, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos, TorusPrecision},
+    layouts::{
+        Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos,
+        ModuleCoreAlloc, TorusPrecision,
+    },
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecAlloc},
@@ -141,6 +144,8 @@ pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     tau: CnvPVecLOwned<BE>,
     t: CnvPVecROwned<BE>,
+    t_coeffs: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+    t_terms: Vec<usize>,
     layout: GBFVPlaintextModulusPreparedLayout,
 }
 
@@ -170,7 +175,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
     /// The context of the layout of `infos`, without a plaintext modulus.
     pub(crate) fn alloc_from_infos<M, A>(module: &M, infos: &A) -> Self
     where
-        M: CnvPVecAlloc<BE> + ?Sized,
+        M: CnvPVecAlloc<BE> + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc + ?Sized,
         A: GBFVPlaintextModulusPreparedInfos,
     {
         let n: usize = infos.n().as_usize();
@@ -178,6 +183,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             ptxt_mod: None,
             tau: module.cnv_pvec_left_alloc(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
             t: module.cnv_pvec_right_alloc(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
+            t_coeffs: module.glwe_plaintext_alloc_from_infos(&infos.t_layout()),
+            t_terms: Vec::new(),
             layout: GBFVPlaintextModulusPreparedLayout {
                 n: infos.n(),
                 base2k: infos.base2k(),
@@ -239,6 +246,10 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &t_values);
             glwe_right_operand_prepare(module, &mut self.t, &staged, self.layout.t_k.as_usize(), &mut rest);
         }
+        // `t` in the coefficient domain and the exponents of its terms, for the products by
+        // `t` of a sparse `t`.
+        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.t_coeffs), &t_values);
+        self.t_terms = (0..n).filter(|&index| t_values[index] != IBig::ZERO).collect();
 
         self.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
         Ok(())
@@ -263,6 +274,19 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
     /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout).
     pub fn t(&self) -> &CnvPVecROwned<BE> {
         &self.t
+    }
+
+    /// `t` as an integer polynomial in the coefficient domain, at the degree and `base2k` of
+    /// the ciphertext layout, on the limbs of
+    /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout).
+    pub fn t_coeffs(&self) -> &GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> {
+        &self.t_coeffs
+    }
+
+    /// The exponents of the non-zero coefficients of `t` at the ciphertext degree, increasing:
+    /// its terms, once prepared.
+    pub fn t_terms(&self) -> &[usize] {
+        &self.t_terms
     }
 
     /// The torus plaintext an encryption scales the message into: the ciphertext layout

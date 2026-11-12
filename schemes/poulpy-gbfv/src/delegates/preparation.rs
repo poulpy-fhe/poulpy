@@ -13,7 +13,14 @@ use crate::api::{
 };
 
 impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPreparedFactory<BE> for Module<BE> where
-    Module<BE>: CnvPVecAlloc<BE> + CnvPVecBytesOf + CnvOps<BE> + GLWENormalize<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE>
+    Module<BE>: CnvPVecAlloc<BE>
+        + CnvPVecBytesOf
+        + CnvOps<BE>
+        + GLWENormalize<BE>
+        + GLWEBytesOf<BE>
+        + GLWEPlaintextBytesOf<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWEPlaintextAlloc
 {
 }
 
