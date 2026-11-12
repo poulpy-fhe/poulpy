@@ -3,11 +3,13 @@
 mod add;
 mod encoding;
 mod encryption;
+mod mul;
 mod noise;
 mod preparation;
 
 pub use add::GBFVAddOps;
 pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps};
+pub use mul::GBFVMulOps;
 pub use noise::GBFVNoiseHostOps;
-pub use preparation::GBFVPlaintextModulusPreparedFactory;
+pub use preparation::{GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory};

@@ -6,6 +6,7 @@ pub(crate) mod coeffs;
 mod plaintext;
 mod plaintext_modulus;
 mod plaintext_modulus_prepared;
+mod plaintext_prepared;
 mod residues;
 pub(crate) mod validation;
 
@@ -16,4 +17,5 @@ pub use plaintext_modulus::GBFVPlaintextModulus;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
+pub use plaintext_prepared::GBFVPlaintextPrepared;
 pub use residues::*;

@@ -6,6 +6,8 @@
 
 pub mod add;
 pub mod encryption;
+pub mod mul;
 
 pub use add::GBFVAddReference;
 pub use encryption::GBFVEncryptionReference;
+pub use mul::GBFVMulReference;

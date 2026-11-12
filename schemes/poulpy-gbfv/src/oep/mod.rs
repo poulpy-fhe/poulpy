@@ -1,11 +1,13 @@
 //! The backend extension points: the `unsafe` traits through which a backend implements the
-//! GBFV encoding, encryption, decryption and addition operations.
+//! GBFV encoding, encryption, decryption, addition and multiplication operations.
 
 mod add;
 pub(crate) mod derived;
 mod encoding;
 mod encryption;
+mod mul;
 
 pub use add::{GBFVAddImpl, impl_gbfv_add_reference_full};
 pub use encoding::GBFVEncodingImpl;
 pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
+pub use mul::{GBFVMulImpl, impl_gbfv_mul_reference_full};

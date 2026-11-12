@@ -6,3 +6,5 @@ poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_encryption_reference_full!(crate::NTT4x30Portable);
 poulpy_gbfv::impl_gbfv_add_reference_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_add_reference_full!(crate::NTT4x30Portable);
+poulpy_gbfv::impl_gbfv_mul_reference_full!(crate::FFT64Portable);
+poulpy_gbfv::impl_gbfv_mul_reference_full!(crate::NTT4x30Portable);

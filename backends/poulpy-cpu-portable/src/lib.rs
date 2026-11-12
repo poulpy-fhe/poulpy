@@ -27,7 +27,7 @@
 //!   comparison.
 //! - `enable-ckks`: implies `enable-core` and adds the `poulpy-ckks` layer.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding hooks and the reference encryption and addition on [`FFT64Portable`] and
+//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding hooks and the reference encryption, addition and multiplication on [`FFT64Portable`] and
 //!   [`NTT4x30Portable`], and implies `enable-core`.
 //!
 //! # Platform support

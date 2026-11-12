@@ -1,14 +1,15 @@
-//! Refusal checks of the GBFV encoding, encryption and decryption operations.
+//! Refusal checks of the GBFV encoding, encryption, decryption, addition and multiplication
+//! operations.
 
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
+use poulpy_core::layouts::{GLWEInfos, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
     GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVResiduesInfos,
+    GBFVPlaintextPrepared, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -305,4 +306,59 @@ where
         "{op}: the ciphertext records another plaintext modulus than the prepared one"
     );
     Ok(prepared)
+}
+
+/// Refuses the operands of the preparation of the plaintext `pt` into `res` through
+/// `ptxt_mod`: a plaintext refused by [`check_plaintext_operand`] for the ciphertext layout
+/// `ptxt_mod` is prepared for, or a destination allocated for another degree, `base2k` or
+/// width of `t`. Returns the plaintext modulus otherwise.
+pub(crate) fn check_plaintext_prepare_operands<'a, BE, P>(
+    op: &'static str,
+    res: &GBFVPlaintextPrepared<BE>,
+    pt: &P,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    min_degree: usize,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    P: GLWEInfos + IntPolyInfos,
+{
+    let prepared = check_plaintext_operand(op, &ptxt_mod.scaled_layout(), pt, ptxt_mod, min_degree)?;
+    let t = ptxt_mod.t_layout();
+    ensure!(
+        res.n() == t.n && res.base2k() == t.base2k && res.k() == t.k,
+        "{op}: prepared plaintext allocated for another layout than the plaintext modulus serves"
+    );
+    Ok(prepared)
+}
+
+/// Refuses the operands of a multiplication of the ciphertext `a` by the prepared plaintext
+/// `pt` into `dst`: a ciphertext and destination that do not match, as [`check_add_operands`]
+/// refuses them, a ciphertext without a plaintext modulus, a plaintext not prepared, of
+/// another degree or `base2k` than the ciphertext, or reduced modulo another plaintext
+/// modulus than the ciphertext records. Returns the plaintext modulus otherwise.
+pub(crate) fn check_mul_pt_operands<'a, BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    pt: &GBFVPlaintextPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let reduced = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not prepared"))?;
+    ensure!(pt.n() == a.n(), "{op}: plaintext and ciphertext degrees differ");
+    ensure!(pt.base2k() == a.base2k(), "{op}: plaintext and ciphertext base2k differ");
+    ensure!(
+        recorded == reduced,
+        "{op}: the ciphertext records another plaintext modulus than the plaintext is reduced modulo"
+    );
+    Ok(recorded)
 }

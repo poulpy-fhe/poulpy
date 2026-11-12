@@ -1,4 +1,5 @@
-//! Allocation, sizing and preparation of the GBFV plaintext modulus.
+//! Allocation, sizing and preparation of the GBFV plaintext modulus, and allocation of the
+//! prepared plaintext.
 
 use anyhow::Result;
 use poulpy_core::{
@@ -12,7 +13,9 @@ use poulpy_hal::{
     layouts::{Backend, PrepareHint, ScratchArena},
 };
 
-use crate::layouts::{GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos};
+use crate::layouts::{
+    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared,
+};
 
 /// Allocates, sizes and prepares [`GBFVPlaintextModulusPrepared`] on a module.
 ///
@@ -80,5 +83,28 @@ where
     ) -> Result<()> {
         let tmp_bytes: usize = self.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&*res);
         res.prepare_host(self, ptxt_mod, tmp_bytes, scratch)
+    }
+}
+
+/// Allocates and sizes [`GBFVPlaintextPrepared`] on a module; the backend fills it with
+/// [`GBFVMulOps::gbfv_plaintext_prepare`](crate::api::GBFVMulOps::gbfv_plaintext_prepare).
+pub trait GBFVPlaintextPreparedFactory<BE: Backend>
+where
+    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    /// The prepared plaintext of the layout of `infos`, a plaintext modulus prepared or its
+    /// layout, holding none yet: the multiplication refuses it until it is prepared.
+    fn gbfv_plaintext_prepared_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextPrepared<BE>
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVPlaintextPrepared::alloc_from_infos(self, infos)
+    }
+
+    fn gbfv_plaintext_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse)
     }
 }

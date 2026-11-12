@@ -15,10 +15,10 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption and addition operations on `Module` |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the slot residues and the ciphertext |
+//! | [`api`] | The encoding, encryption, decryption, addition and plaintext multiplication operations on `Module` |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the prepared plaintext, the slot residues and the ciphertext |
 //! | [`oep`] | The backend extension points |
-//! | [`mod@reference`] | The reference encryption, decryption and addition, composed of core operations |
+//! | [`mod@reference`] | The reference encryption, decryption, addition and plaintext multiplication, composed of core operations |
 //! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind

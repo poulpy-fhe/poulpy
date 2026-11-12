@@ -181,22 +181,8 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());
-            let (mut x, rest) = rest.take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
-            let (phase_k, phase_size): (usize, usize) = (phase.k().as_usize(), phase.size());
-            let (mut phase_prepared, mut rest) =
-                rest.take_cnv_pvec_left_scratch(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
-            glwe_left_operand_prepare(self, &mut phase_prepared, &phase, phase_k, &mut rest.borrow());
-            self.glwe_mul_prepared_plain_sum(
-                0,
-                &mut x,
-                &[&phase_prepared],
-                phase_size,
-                &[ptxt_mod.t()],
-                ptxt_mod.t_layout().size(),
-                &[1],
-                ptxt_mod.base2k(),
-                &mut rest.borrow(),
-            );
+            let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
+            times_t(self, &mut x, &phase, ptxt_mod, &mut rest.borrow());
             let (x_base2k, x_k): (usize, usize) = (x.base2k().as_usize(), x.max_k().as_usize());
             let (pt_base2k, pt_k): (usize, usize) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
             let x = GLWEToBackendRef::<BE>::to_backend_ref(&x);
@@ -275,6 +261,57 @@ pub(crate) fn scale<BE, M, R, P>(
         ptxt_mod.tau_layout().size(),
         &[&pt_prepared],
         pt_size,
+        &[1],
+        ptxt_mod.base2k(),
+        &mut rest,
+    );
+}
+
+/// Scratch of [`times_t`] for a torus plaintext of the layout of `y_infos`.
+pub(crate) fn times_t_tmp_bytes<BE, M, Y>(module: &M, y_infos: &Y, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
+    Y: GLWEInfos,
+{
+    let y_size: usize = y_infos.size();
+    let y_prepared: usize = module.cnv_pvec_left_bytes_of(y_infos.n().as_usize(), 1, y_size, PrepareHint::OneShot);
+    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, y_size, y_infos)
+        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&ptxt_mod.t_layout(), y_size, ptxt_mod.t_layout().size()));
+    BE::scratch_aligned(y_prepared)
+        .checked_add(product)
+        .expect("gbfv: scratch size overflows usize")
+}
+
+/// Writes `round(t y)` into `x`, an integer plaintext of the layout
+/// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout): `y`, a torus plaintext at the
+/// ciphertext degree and `base2k`, prepared as a left operand at its precision, then one
+/// prepared product by `t` at the width of `t`.
+pub(crate) fn times_t<BE, M, X, Y>(
+    module: &M,
+    x: &mut X,
+    y: &Y,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    X: GLWEToBackendMut<BE> + GLWEInfos,
+    Y: GLWEToBackendRef<BE> + GLWEInfos,
+{
+    let (y_k, y_size): (usize, usize) = (y.k().as_usize(), y.size());
+    let (mut y_prepared, mut rest) =
+        scratch
+            .borrow()
+            .take_cnv_pvec_left_scratch(y.n().as_usize(), 1, y_size, PrepareHint::OneShot);
+    glwe_left_operand_prepare(module, &mut y_prepared, y, y_k, &mut rest.borrow());
+    module.glwe_mul_prepared_plain_sum(
+        0,
+        x,
+        &[&y_prepared],
+        y_size,
+        &[ptxt_mod.t()],
+        ptxt_mod.t_layout().size(),
         &[1],
         ptxt_mod.base2k(),
         &mut rest,
