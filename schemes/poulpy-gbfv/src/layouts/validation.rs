@@ -130,25 +130,42 @@ where
     P: GLWEInfos + IntPolyInfos,
 {
     check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
+    check_plaintext_operand("gbfv encryption", ct, pt, ptxt_mod, min_degree)
+}
+
+/// Refuses a plaintext `pt` added on the torus to a ciphertext of the layout of `ct` through
+/// `ptxt_mod`, with the operation `op` in the message: a plaintext modulus not prepared or
+/// prepared for another ciphertext layout, a plaintext wider than it is prepared for, or of
+/// another `base2k` than the ciphertext, or of a degree that does not divide the ciphertext
+/// degree or lies below `min_degree`. Returns the prepared plaintext modulus otherwise.
+pub(crate) fn check_plaintext_operand<'a, BE, C, P>(
+    op: &'static str,
+    ct: &C,
+    pt: &P,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    min_degree: usize,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    C: GLWEInfos,
+    P: GLWEInfos + IntPolyInfos,
+{
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("gbfv encryption: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.serves(ct),
-        "gbfv encryption: plaintext modulus prepared for another ciphertext layout"
+        "{op}: plaintext modulus prepared for another ciphertext layout"
     );
     ensure!(
         pt.encoded_k() <= ptxt_mod.pt_k(),
-        "gbfv encryption: plaintext wider than the plaintext modulus is prepared for"
+        "{op}: plaintext wider than the plaintext modulus is prepared for"
     );
-    ensure!(
-        pt.base2k() == ct.base2k(),
-        "gbfv encryption: plaintext and ciphertext base2k differ"
-    );
+    ensure!(pt.base2k() == ct.base2k(), "{op}: plaintext and ciphertext base2k differ");
     let (ct_n, pt_n): (usize, usize) = (ct.n().as_usize(), pt.n().as_usize());
     ensure!(
         pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n) && (pt_n == ct_n || pt_n >= min_degree),
-        "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree"
+        "{op}: plaintext degree must divide the ciphertext degree, not below the minimum degree"
     );
     Ok(prepared)
 }
@@ -216,4 +233,76 @@ where
         "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring"
     );
     Ok(recorded)
+}
+
+/// Refuses the operands of an addition into `dst`: an operand without a plaintext modulus,
+/// operands under different ones, or a destination and operands of different degrees,
+/// digit widths or ranks, or of a degree above the module degree `module_n`. Returns the
+/// plaintext modulus of the operands otherwise.
+pub(crate) fn check_add_operands<'a, D, A, B>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    b: &B,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+    B: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "first", module_n, dst, a)?;
+    check_add_shape(op, "second", module_n, dst, b)?;
+    let (Some(t_a), Some(t_b)) = (a.ptxt_mod(), b.ptxt_mod()) else {
+        anyhow::bail!("{op}: an operand records no plaintext modulus");
+    };
+    ensure!(t_a == t_b, "{op}: operands record different plaintext moduli");
+    Ok(t_a)
+}
+
+/// Refuses an addition operand `x`, named `name`, of another degree, digit width or rank than
+/// the destination `dst`, or a destination of a degree above `module_n`.
+fn check_add_shape<D: GLWEInfos, X: GLWEInfos>(op: &'static str, name: &str, module_n: usize, dst: &D, x: &X) -> Result<()> {
+    ensure!(
+        x.n() == dst.n() && dst.n().as_usize() <= module_n,
+        "{op}: {name} operand and destination degrees differ or exceed the module degree"
+    );
+    ensure!(
+        x.base2k() == dst.base2k(),
+        "{op}: {name} operand and destination base2k differ"
+    );
+    ensure!(x.rank() == dst.rank(), "{op}: {name} operand and destination ranks differ");
+    Ok(())
+}
+
+/// Refuses the operands of an addition of the plaintext `pt` to the ciphertext `a` into
+/// `dst` through `ptxt_mod`: a ciphertext and destination that do not match or a ciphertext
+/// without a plaintext modulus, as [`check_add_operands`] does, a plaintext refused by
+/// [`check_plaintext_operand`] for the layout of `dst`, or a ciphertext under another
+/// plaintext modulus than `ptxt_mod`. Returns the plaintext modulus otherwise.
+pub(crate) fn check_add_pt_operands<'a, BE, D, A, P>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &A,
+    pt: &P,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    min_degree: usize,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+    P: GLWEInfos + IntPolyInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let prepared = check_plaintext_operand(op, dst, pt, ptxt_mod, min_degree)?;
+    ensure!(
+        recorded == prepared,
+        "{op}: the ciphertext records another plaintext modulus than the prepared one"
+    );
+    Ok(prepared)
 }

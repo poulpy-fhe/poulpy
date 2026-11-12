@@ -230,7 +230,7 @@ fn phase_layout<C: GLWEInfos>(ct_infos: &C) -> GLWEPlaintextLayout {
 impl<BE: Backend<ZnxWord = i64>> GBFVEncryptionReference<BE> for Module<BE> {}
 
 /// Scratch of [`scale`] for a plaintext of the layout of `pt_infos`.
-fn scale_tmp_bytes<BE, M, P>(module: &M, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+pub(crate) fn scale_tmp_bytes<BE, M, P>(module: &M, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
@@ -247,7 +247,7 @@ where
 
 /// Writes `round_k(pt tau)` into `res`, a torus plaintext of the ciphertext layout: `pt`
 /// prepared as a right operand, then one prepared product by `tau`.
-fn scale<BE, M, R, P>(
+pub(crate) fn scale<BE, M, R, P>(
     module: &M,
     res: &mut R,
     pt: &P,

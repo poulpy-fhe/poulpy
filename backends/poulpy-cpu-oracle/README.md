@@ -27,7 +27,7 @@ Transform tests check against direct polynomial evaluation, and the prime set ag
 `enable-ckks` adds CKKS, with the canonical encoding circuit of the CKKS reference over the oracle FFT, which is generic over the float precision, `enable-bin-fhe` adds binary FHE and `enable-mhe` multiparty HE, on the standard ring.
 Each registers the generic scheme compositions and implies `enable-core`.
 `enable-blas` implies `enable-ckks` and wires the oracle backends into `poulpy-blas`.
-`enable-gbfv` registers the `poulpy-gbfv` encoding hooks over `ZqOracle` and the reference encryption on the standard-ring oracle types, the reference encryption also on `ControlledSamplingFFT64Oracle`, and implies `enable-core`.
+`enable-gbfv` registers the `poulpy-gbfv` encoding hooks over `ZqOracle` and the reference encryption and addition on the standard-ring oracle types, also on `ControlledSamplingFFT64Oracle`, and implies `enable-core`.
 Generic HAL, Core and scheme compositions are shared with the production backends, so cross-backend tests validate backend implementations, not the correctness of a shared composition itself.
 The existing expected-result, noise, and cleartext tests complement these comparisons.
 

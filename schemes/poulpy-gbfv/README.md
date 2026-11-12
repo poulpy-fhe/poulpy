@@ -25,10 +25,13 @@ The crate currently exposes:
   modulo `t` needed, and decryption, which scales by `t` and rounds, giving a
   representative of the message modulo `t`, both on the backend, through the extension
   point `GBFVEncryptionImpl` and its reference implementation in `reference`;
+- `GBFVAddOps`: addition of two ciphertexts under the same plaintext modulus, and of a
+  plaintext to a ciphertext, scaled by the inverse of `t` as encryption scales it, through the
+  extension point `GBFVAddImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
-- `test_suite`, behind the `test-utils` feature: the encoding, encryption and
-  decryption tests, generic over the backend, registered with
+- `test_suite`, behind the `test-utils` feature: the encoding, encryption,
+  decryption and addition tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
   `gbfv_encryption_parity_test_suite!`.
 
