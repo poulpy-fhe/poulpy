@@ -725,6 +725,8 @@ pub(crate) fn scaled_by_t<A: GLWEInfos, BE: Backend>(a_infos: &A, ptxt_mod: &GBF
 
 /// The most terms of a plaintext modulus multiplied in the coefficient domain: a sparser `t`
 /// multiplies a ciphertext term by term, a denser one through the transform domain.
+// TODO (Robin): a third path uses the observation that t is often in a relatively small subring: we
+// can use partial FFT to compute the product.
 pub(crate) const SPARSE_T_MAX_TERMS: usize = 3;
 
 /// Scratch of [`scale_by_t`] for a ciphertext of the layout of `a_infos`.
