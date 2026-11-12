@@ -11,8 +11,8 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
-    GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVResiduesInfos,
+    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -423,4 +423,64 @@ where
     ensure!(key.base2k() == dst.base2k(), "{op}: tensor key and ciphertext base2k differ");
     ensure!(key.rank_out() == dst.rank(), "{op}: tensor key and ciphertext ranks differ");
     Ok(key)
+}
+
+/// Refuses the operands of the preparation of the ciphertext `a` into `res` through
+/// `ptxt_mod`: a ciphertext without a plaintext modulus, of a degree above `module_n`, of a
+/// rank other than 1, a plaintext modulus not prepared, prepared for another degree or
+/// `base2k` or another than the ciphertext records, or a destination allocated for another
+/// ciphertext layout or width of `t`. Returns the plaintext modulus otherwise.
+pub(crate) fn check_ciphertext_prepare_operands<'a, BE, A>(
+    op: &'static str,
+    module_n: usize,
+    res: &GBFVCiphertextPrepared<BE>,
+    a: &'a A,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    A: GLWEInfos + GBFVInfos,
+{
+    let recorded = check_mul_operands(op, module_n, a, a, a, ptxt_mod)?;
+    ensure!(
+        res.glwe_layout() == a.glwe_layout() && res.t_k() == ptxt_mod.t_k(),
+        "{op}: prepared ciphertext allocated for another layout"
+    );
+    Ok(recorded)
+}
+
+/// Refuses the operands of a multiplication of the ciphertext `a` by the prepared ciphertext
+/// `b` into `dst`: a ciphertext and destination that do not match, as [`check_add_operands`]
+/// refuses them, a rank other than 1, a ciphertext without a plaintext modulus, a prepared
+/// ciphertext not prepared, of another degree, `base2k` or rank, or under another plaintext
+/// modulus. Returns the plaintext modulus otherwise.
+pub(crate) fn check_mul_prepared_operands<'a, BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    b: &GBFVCiphertextPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    ensure!(dst.rank().as_usize() == 1, "{op}: only rank 1 is supported");
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let prepared = b
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: prepared ciphertext not prepared"))?;
+    ensure!(
+        b.n() == a.n() && b.base2k() == a.base2k() && b.rank() == a.rank(),
+        "{op}: prepared ciphertext and ciphertext degrees, base2k or ranks differ"
+    );
+    ensure!(
+        recorded == prepared,
+        "{op}: the ciphertexts record different plaintext moduli"
+    );
+    Ok(recorded)
 }

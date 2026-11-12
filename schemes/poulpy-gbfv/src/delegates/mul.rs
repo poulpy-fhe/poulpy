@@ -4,7 +4,10 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVMulOps,
-    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos},
+    layouts::{
+        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef,
+        SetGBFVInfos,
+    },
     oep::GBFVMulImpl,
 };
 
@@ -108,5 +111,109 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_assign(self, dst, a, ptxt_mod, tsk, scratch)
+    }
+
+    fn gbfv_square_tmp_bytes<R, A, T>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &T,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        T: GGLWEInfos,
+    {
+        BE::gbfv_square_tmp_bytes(self, res_infos, a_infos, ptxt_mod, tsk)
+    }
+
+    fn gbfv_square_into<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>,
+    {
+        BE::gbfv_square_into(self, dst, a, ptxt_mod, tsk, scratch)
+    }
+
+    fn gbfv_square_assign<D, H>(
+        &self,
+        dst: &mut D,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        H: GetTensorKey<BE>,
+    {
+        BE::gbfv_square_assign(self, dst, ptxt_mod, tsk, scratch)
+    }
+
+    fn gbfv_ciphertext_prepare_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        C: GLWEInfos,
+    {
+        BE::gbfv_ciphertext_prepare_tmp_bytes(self, ct_infos, ptxt_mod)
+    }
+
+    fn gbfv_ciphertext_prepare<A>(
+        &self,
+        res: &mut GBFVCiphertextPrepared<BE>,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    {
+        BE::gbfv_ciphertext_prepare(self, res, a, ptxt_mod, scratch)
+    }
+
+    fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        T: GGLWEInfos,
+    {
+        BE::gbfv_mul_prepared_tmp_bytes(self, res_infos, a_infos, b, tsk)
+    }
+
+    fn gbfv_mul_prepared_into<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        b: &GBFVCiphertextPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>,
+    {
+        BE::gbfv_mul_prepared_into(self, dst, a, b, tsk, scratch)
+    }
+
+    fn gbfv_mul_prepared_assign<D, H>(
+        &self,
+        dst: &mut D,
+        b: &GBFVCiphertextPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        H: GetTensorKey<BE>,
+    {
+        BE::gbfv_mul_prepared_assign(self, dst, b, tsk, scratch)
     }
 }

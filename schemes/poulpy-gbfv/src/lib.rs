@@ -16,7 +16,7 @@
 //! | Module | Role |
 //! |--------|------|
 //! | [`api`] | The encoding, encryption, decryption, addition and multiplication operations on `Module` |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, and the prepared ciphertext |
 //! | [`oep`] | The backend extension points |
 //! | [`mod@reference`] | The reference encryption, decryption, addition and multiplication, composed of core operations |
 //! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |

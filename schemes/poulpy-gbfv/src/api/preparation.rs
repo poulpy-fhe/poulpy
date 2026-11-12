@@ -1,12 +1,12 @@
 //! Allocation, sizing and preparation of the GBFV plaintext modulus, and allocation of the
-//! prepared and scaled plaintexts.
+//! prepared and scaled plaintexts and the prepared ciphertext.
 
 use anyhow::Result;
 use poulpy_core::{
     GLWENormalize,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
     glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare_tmp_bytes,
-    layouts::{GLWEPlaintextAlloc, LWEInfos, ModuleCoreAlloc},
+    layouts::{GLWEInfos, GLWEPlaintextAlloc, LWEInfos, ModuleCoreAlloc},
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecAlloc, CnvPVecBytesOf},
@@ -14,8 +14,8 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared,
-    GBFVPlaintextScaled, plaintext_scaled_layout,
+    GBFVCiphertextPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextPrepared, GBFVPlaintextScaled, plaintext_scaled_layout,
 };
 
 /// Allocates, sizes and prepares [`GBFVPlaintextModulusPrepared`] on a module.
@@ -130,5 +130,37 @@ where
         A: GBFVPlaintextModulusPreparedInfos,
     {
         self.glwe_plaintext_bytes_of_from_infos(&plaintext_scaled_layout(infos))
+    }
+}
+
+/// Allocates and sizes [`GBFVCiphertextPrepared`] on a module; the backend fills it with
+/// [`GBFVMulOps::gbfv_ciphertext_prepare`](crate::api::GBFVMulOps::gbfv_ciphertext_prepare).
+pub trait GBFVCiphertextPreparedFactory<BE: Backend>
+where
+    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    /// The prepared ciphertext of the layout of `ct_infos`, for the plaintext modulus prepared
+    /// as `ptxt_mod_infos` (or its layout), holding none yet: the multiplication refuses it
+    /// until it is prepared.
+    fn gbfv_ciphertext_prepared_alloc_from_infos<C, P>(&self, ct_infos: &C, ptxt_mod_infos: &P) -> GBFVCiphertextPrepared<BE>
+    where
+        C: GLWEInfos,
+        P: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVCiphertextPrepared::alloc_from_infos(self, ct_infos, ptxt_mod_infos)
+    }
+
+    fn gbfv_ciphertext_prepared_bytes_of_from_infos<C, P>(&self, ct_infos: &C, ptxt_mod_infos: &P) -> usize
+    where
+        C: GLWEInfos,
+        P: GBFVPlaintextModulusPreparedInfos,
+    {
+        let size: usize = (ct_infos.k().as_usize() + ptxt_mod_infos.t_k().as_usize()).div_ceil(ct_infos.base2k().as_usize());
+        self.cnv_pvec_left_bytes_of(
+            ct_infos.n().as_usize(),
+            ct_infos.rank().as_usize() + 1,
+            size,
+            PrepareHint::Reuse,
+        )
     }
 }

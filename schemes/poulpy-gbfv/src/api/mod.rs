@@ -12,4 +12,6 @@ pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps};
 pub use mul::GBFVMulOps;
 pub use noise::GBFVNoiseHostOps;
-pub use preparation::{GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory};
+pub use preparation::{
+    GBFVCiphertextPreparedFactory, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
+};
