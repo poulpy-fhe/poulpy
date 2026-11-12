@@ -5,7 +5,7 @@ use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos},
+    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos},
     oep::GBFVAddImpl,
 };
 
@@ -22,8 +22,10 @@ use crate::{
 /// estimate is cleared.
 ///
 /// A plaintext `pt`, an integer polynomial, is added as the message `pt / t`: the product
-/// `round_k(pt tau)` by the inverse `tau` of `t` on the torus, which `ptxt_mod` holds for
-/// the layout of the destination, exactly as encryption adds it to a zero encryption. As
+/// `round_k(pt tau)` by the inverse `tau` of `t` on the torus, exactly as encryption adds it
+/// to a zero encryption. [`Self::gbfv_plaintext_scale`] computes it once, on the backend,
+/// into a [`GBFVPlaintextScaled`] for one ciphertext layout, and each plaintext addition
+/// adds that torus plaintext to the body of the ciphertext limb by limb. As
 /// `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`; it may be of a degree
 /// dividing the ciphertext degree, and stands for its embedding `X -> X^(N/n)`.
 ///
@@ -31,14 +33,17 @@ use crate::{
 ///
 /// Before writing, when an operand records no plaintext modulus, the operands record
 /// different ones, the destination and an operand differ in degree, `base2k` or rank, the
-/// degree exceeds the module degree, or `scratch` is below the query. The plaintext variants
-/// also refuse a plaintext modulus not prepared or prepared for another layout than the
-/// destination's, a ciphertext under another plaintext modulus than it, and a plaintext it
-/// is not prepared for: wider than its `pt_k`, of another `base2k` than the ciphertext, or of
-/// a degree that does not divide the ciphertext degree or lies below the backend's minimum
-/// degree.
+/// degree exceeds the module degree, or `scratch` is below the query. The plaintext additions
+/// also refuse a plaintext not scaled, scaled for another ciphertext layout than the
+/// destination's, or by the inverse of another plaintext modulus than the ciphertext
+/// records. The scaling refuses a plaintext modulus not prepared, a plaintext it is not
+/// prepared for (wider than its `pt_k`, of another `base2k` than its ciphertext layout, or of
+/// a degree that does not divide its ciphertext degree or lies below the backend's minimum
+/// degree), a scaled plaintext allocated for another layout than it serves, and an arena
+/// below the query.
 pub trait GBFVAddOps<BE: GBFVAddImpl> {
-    /// Scratch of [`Self::gbfv_add_into`] and [`Self::gbfv_add_assign`] on a destination of
+    /// Scratch of [`Self::gbfv_add_into`], [`Self::gbfv_add_assign`],
+    /// [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] on a destination of
     /// `res_size` limbs.
     fn gbfv_add_tmp_bytes(&self, res_size: usize) -> usize;
 
@@ -55,41 +60,45 @@ pub trait GBFVAddOps<BE: GBFVAddImpl> {
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
 
-    /// Scratch of [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] for a
-    /// destination of the layout of `ct_infos` and a plaintext of the layout of `pt_infos`.
+    /// Scratch of [`Self::gbfv_plaintext_scale`] for a plaintext of the layout of `pt_infos`.
     ///
     /// # Panics
     ///
     /// As the core product it sizes, when `pt_infos` has another `base2k` than `ptxt_mod`
     /// serves or a degree that does not embed into the ciphertext degree.
-    fn gbfv_add_pt_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
-        C: GLWEInfos,
         P: GLWEInfos;
 
-    /// Computes `dst = a + pt`, with `ptxt_mod` prepared for the layout of `dst`.
-    fn gbfv_add_pt_into<D, A, P>(
+    /// Scales the plaintext `pt` into `res` as the addend of the ciphertexts of the layout
+    /// `ptxt_mod` is prepared for: `round_k(pt tau)`, as encryption scales it. As in
+    /// encryption, `pt` may be any representative at most `pt_k` bits wide, of a degree
+    /// dividing the ciphertext degree, standing for its embedding `X -> X^(N/n)`. `res`
+    /// records `t`.
+    fn gbfv_plaintext_scale<P>(
+        &self,
+        res: &mut GBFVPlaintextScaled<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>;
+
+    /// Computes `dst = a + pt`, with `pt` scaled for the layout of `dst`.
+    fn gbfv_add_pt_into<D, A>(
         &self,
         dst: &mut D,
         a: &A,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>;
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
 
-    /// Computes `dst += pt` in place, with `ptxt_mod` prepared for the layout of `dst`.
-    fn gbfv_add_pt_assign<D, P>(
-        &self,
-        dst: &mut D,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    /// Computes `dst += pt` in place, with `pt` scaled for the layout of `dst`.
+    fn gbfv_add_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>;
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
 }

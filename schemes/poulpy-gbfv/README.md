@@ -26,8 +26,9 @@ The crate currently exposes:
   representative of the message modulo `t`, both on the backend, through the extension
   point `GBFVEncryptionImpl` and its reference implementation in `reference`;
 - `GBFVAddOps`: addition of two ciphertexts under the same plaintext modulus, and of a
-  plaintext to a ciphertext, scaled by the inverse of `t` as encryption scales it, through the
-  extension point `GBFVAddImpl` and its reference implementation in `reference`;
+  plaintext to a ciphertext, scaled once on the backend by the inverse of `t` as encryption
+  scales it into a `GBFVPlaintextScaled`, through the extension point `GBFVAddImpl` and its
+  reference implementation in `reference`;
 - `GBFVMulOps`: multiplication of a ciphertext by a plaintext, an integer polynomial,
   reduced modulo `t` once on the backend into a `GBFVPlaintextPrepared` (scaled by the
   inverse of `t` as encryption does, then by `t` and rounded as decryption does), through

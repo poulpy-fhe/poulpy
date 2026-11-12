@@ -1,12 +1,12 @@
 //! Allocation, sizing and preparation of the GBFV plaintext modulus, and allocation of the
-//! prepared plaintext.
+//! prepared and scaled plaintexts.
 
 use anyhow::Result;
 use poulpy_core::{
     GLWENormalize,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
     glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare_tmp_bytes,
-    layouts::LWEInfos,
+    layouts::{GLWEPlaintextAlloc, LWEInfos, ModuleCoreAlloc},
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecAlloc, CnvPVecBytesOf},
@@ -15,6 +15,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared,
+    GBFVPlaintextScaled, plaintext_scaled_layout,
 };
 
 /// Allocates, sizes and prepares [`GBFVPlaintextModulusPrepared`] on a module.
@@ -106,5 +107,28 @@ where
         A: GBFVPlaintextModulusPreparedInfos,
     {
         self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse)
+    }
+}
+
+/// Allocates and sizes [`GBFVPlaintextScaled`] on a module; the backend fills it with
+/// [`GBFVAddOps::gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale).
+pub trait GBFVPlaintextScaledFactory<BE: Backend>
+where
+    Self: Sized + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc + GLWEPlaintextBytesOf<BE>,
+{
+    /// The scaled plaintext of the ciphertext layout of `infos`, a plaintext modulus prepared
+    /// or its layout, holding none yet: the addition refuses it until it is scaled.
+    fn gbfv_plaintext_scaled_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextScaled<BE>
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVPlaintextScaled::alloc_from_infos(self, infos)
+    }
+
+    fn gbfv_plaintext_scaled_bytes_of_from_infos<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        self.glwe_plaintext_bytes_of_from_infos(&plaintext_scaled_layout(infos))
     }
 }

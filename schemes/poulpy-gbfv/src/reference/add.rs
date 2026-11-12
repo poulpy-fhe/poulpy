@@ -4,12 +4,12 @@
 //! ciphertexts under the same `t` add limb by limb with no alignment: the body is the CKKS
 //! ciphertext addition with every alignment shift zero. A plaintext `pt` is added as the
 //! message `pt / t`: `round_k(pt tau)`, the product encryption adds to a zero encryption,
-//! added to the body of the ciphertext.
+//! computed once by the scaling and added to the body of the ciphertext.
 
 use anyhow::Result;
 use poulpy_core::{
-    GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, ScratchArenaTakeGLWEPlaintext,
-    api::{GLWEBytesOf, GLWEPlaintextBytesOf},
+    GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift,
+    api::GLWEBytesOf,
     layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
@@ -19,8 +19,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos,
-        validation::{check_add_operands, check_add_pt_operands, check_scratch},
+        GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        validation::{check_add_operands, check_add_pt_operands, check_plaintext_prepare_operands, check_scratch},
     },
     reference::encryption::{scale, scale_tmp_bytes},
 };
@@ -89,120 +89,99 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_add_pt_into_reference`] and
-    /// [`Self::gbfv_add_pt_assign_reference`] for a destination of the layout of `ct_infos`
-    /// and a plaintext of the layout of `pt_infos`: the scaled plaintext beside the larger of
-    /// its product and the ciphertext addition.
-    fn gbfv_add_pt_tmp_bytes_reference<C, P>(
-        &self,
-        ct_infos: &C,
-        pt_infos: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    ) -> usize
+    /// Scratch of [`Self::gbfv_plaintext_scale_reference`] for a plaintext of the layout of
+    /// `pt_infos`: the product by the inverse of `t`.
+    fn gbfv_plaintext_scale_tmp_bytes_reference<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
-        C: GLWEInfos,
         P: GLWEInfos,
-        Self: GLWEMulPreparedPlainSum<BE>
-            + CnvOps<BE>
-            + CnvPVecBytesOf
-            + GLWENormalize<BE>
-            + GLWEShift<BE>
-            + GLWEBytesOf<BE>
-            + GLWEPlaintextBytesOf<BE>
-            + Sized,
+        Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&ptxt_mod.scaled_layout()))
-            .checked_add(scale_tmp_bytes(self, pt_infos, ptxt_mod).max(self.gbfv_add_tmp_bytes_reference(ct_infos.size())))
-            .expect("gbfv addition: scratch size overflows usize")
+        scale_tmp_bytes(self, pt_infos, ptxt_mod)
     }
 
-    /// Writes `a + pt` into `dst`: `round_k(pt tau)`, the product of the plaintext by the
-    /// prepared inverse of `t` that encryption adds to a zero encryption, at the layout of
-    /// `dst`, added to the body of `a` by the core `glwe_add_into`. When `dst` cannot hold
-    /// `a` whole, `a` is first normalized into `dst` by `glwe_lsh` with a zero shift, and
-    /// the scaled plaintext added by `glwe_add_assign`. The sum is not normalized, records
-    /// `t` and keeps no noise estimate. Refuses, before writing, the operands
+    /// Scales the plaintext `pt` into `res` as the addend of the ciphertexts of the layout
+    /// `ptxt_mod` is prepared for, on the backend: `round_k(pt tau)`, the product of the
+    /// plaintext by the prepared inverse of `t` that encryption adds to a zero encryption,
+    /// normalized at the precision `k` of that layout; `res` records `t`. Refuses, before
+    /// writing, the operands
+    /// [`GBFVAddOps::gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale)
+    /// documents.
+    fn gbfv_plaintext_scale_reference<P>(
+        &self,
+        res: &mut GBFVPlaintextScaled<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>,
+        Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
+    {
+        const OP: &str = "gbfv_plaintext_scale";
+        let recorded =
+            check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod, BE::MIN_DEGREE)?
+                .clone();
+        check_scratch(
+            OP,
+            self.gbfv_plaintext_scale_tmp_bytes_reference(pt, ptxt_mod),
+            scratch.available(),
+        )?;
+        scale(self, res.inner_mut(), pt, ptxt_mod, scratch);
+        res.set_ptxt_mod(recorded);
+        Ok(())
+    }
+
+    /// Writes `a + pt` into `dst`: the scaled plaintext added to the body of `a` by the core
+    /// `glwe_add_into`. When `dst` cannot hold `a` whole, `a` is first normalized into `dst`
+    /// by `glwe_lsh` with a zero shift, and the plaintext added by `glwe_add_assign`. The sum
+    /// is not normalized, records `t` and keeps no noise estimate. Its scratch is
+    /// [`Self::gbfv_add_tmp_bytes_reference`]. Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add_pt_into`](crate::api::GBFVAddOps::gbfv_add_pt_into) documents.
-    fn gbfv_add_pt_into_reference<D, A, P>(
+    fn gbfv_add_pt_into_reference<D, A>(
         &self,
         dst: &mut D,
         a: &A,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>,
-        Self: ModuleN
-            + GLWEAdd<BE>
-            + GLWEMulPreparedPlainSum<BE>
-            + CnvOps<BE>
-            + CnvPVecBytesOf
-            + GLWENormalize<BE>
-            + GLWEShift<BE>
-            + GLWEBytesOf<BE>
-            + GLWEPlaintextBytesOf<BE>
-            + Sized,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt_into";
-        let ptxt_mod_recorded = check_add_pt_operands(OP, self.n(), &*dst, a, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
-        check_scratch(
-            OP,
-            self.gbfv_add_pt_tmp_bytes_reference(&*dst, pt, ptxt_mod),
-            scratch.available(),
-        )?;
-        let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
-        scale(self, &mut scaled, pt, ptxt_mod, &mut rest.borrow());
+        let ptxt_mod = check_add_pt_operands(OP, self.n(), &*dst, a, pt)?.clone();
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
         if holds_limbs::<BE, _, _>(&*dst, a) {
-            self.glwe_add_into(dst, a, &scaled);
+            self.glwe_add_into(dst, a, pt);
         } else {
-            self.glwe_lsh(dst, a, 0, &mut rest);
-            self.glwe_add_assign(dst, &scaled);
+            self.glwe_lsh(dst, a, 0, scratch);
+            self.glwe_add_assign(dst, pt);
         }
         dst.set_noise(None);
-        dst.set_ptxt_mod(ptxt_mod_recorded);
+        dst.set_ptxt_mod(ptxt_mod);
         Ok(())
     }
 
-    /// Adds `pt` to `dst` in place: `round_k(pt tau)`, as in
-    /// [`Self::gbfv_add_pt_into_reference`], added to the body of `dst` by the core
-    /// `glwe_add_assign`. The sum is not normalized and keeps no noise estimate. Refuses,
-    /// before writing, the operands
+    /// Adds the scaled plaintext `pt` to the body of `dst` in place by the core
+    /// `glwe_add_assign`. The sum is not normalized and keeps no noise estimate. Its scratch is
+    /// [`Self::gbfv_add_tmp_bytes_reference`]. Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add_pt_assign`](crate::api::GBFVAddOps::gbfv_add_pt_assign)
     /// documents.
-    fn gbfv_add_pt_assign_reference<D, P>(
+    fn gbfv_add_pt_assign_reference<D>(
         &self,
         dst: &mut D,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>,
-        Self: ModuleN
-            + GLWEAdd<BE>
-            + GLWEMulPreparedPlainSum<BE>
-            + CnvOps<BE>
-            + CnvPVecBytesOf
-            + GLWENormalize<BE>
-            + GLWEShift<BE>
-            + GLWEBytesOf<BE>
-            + GLWEPlaintextBytesOf<BE>
-            + Sized,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt_assign";
-        check_add_pt_operands(OP, self.n(), &*dst, &*dst, pt, ptxt_mod, BE::MIN_DEGREE)?;
-        check_scratch(
-            OP,
-            self.gbfv_add_pt_tmp_bytes_reference(&*dst, pt, ptxt_mod),
-            scratch.available(),
-        )?;
-        let (mut scaled, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
-        scale(self, &mut scaled, pt, ptxt_mod, &mut rest);
-        self.glwe_add_assign(dst, &scaled);
+        check_add_pt_operands(OP, self.n(), &*dst, &*dst, pt)?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
+        self.glwe_add_assign(dst, pt);
         dst.set_noise(None);
         Ok(())
     }

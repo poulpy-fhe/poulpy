@@ -2,7 +2,7 @@ use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos};
+use crate::layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos};
 
 /// Backend contract of [`GBFVAddOps`](crate::api::GBFVAddOps).
 ///
@@ -12,8 +12,9 @@ use crate::layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBac
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
 pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
-    /// Scratch bound of [`Self::gbfv_add_into`] and [`Self::gbfv_add_assign`] on a
-    /// destination of `res_size` limbs; may report less than the reference, never less than
+    /// Scratch bound of [`Self::gbfv_add_into`], [`Self::gbfv_add_assign`],
+    /// [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] on a destination of
+    /// `res_size` limbs; may report less than the reference, never less than
     /// the body takes.
     fn gbfv_add_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize;
 
@@ -40,47 +41,54 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
 
-    /// Scratch bound of [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`]; may
-    /// report less than the reference, never less than the body takes.
-    fn gbfv_add_pt_tmp_bytes<C, P>(
+    /// Scratch bound of [`Self::gbfv_plaintext_scale`]; may report less than the reference,
+    /// never less than the body takes.
+    fn gbfv_plaintext_scale_tmp_bytes<P>(
         module: &Module<Self>,
-        ct_infos: &C,
         pt_infos: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
     ) -> usize
     where
-        C: GLWEInfos,
         P: GLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_add_pt_into_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference)
-    /// bit for bit, within [`Self::gbfv_add_pt_tmp_bytes`].
-    fn gbfv_add_pt_into<D, A, P>(
+    /// [`gbfv_plaintext_scale_reference`](crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference)
+    /// bit for bit, within [`Self::gbfv_plaintext_scale_tmp_bytes`].
+    fn gbfv_plaintext_scale<P>(
         module: &Module<Self>,
-        dst: &mut D,
-        a: &A,
+        res: &mut GBFVPlaintextScaled<Self>,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
         P: GBFVPlaintextToBackendRef<Self>;
 
     /// Reproduces
-    /// [`gbfv_add_pt_assign_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference)
-    /// bit for bit, within [`Self::gbfv_add_pt_tmp_bytes`].
-    fn gbfv_add_pt_assign<D, P>(
+    /// [`gbfv_add_pt_into_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference)
+    /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
+    fn gbfv_add_pt_into<D, A>(
         module: &Module<Self>,
         dst: &mut D,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        a: &A,
+        pt: &GBFVPlaintextScaled<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        P: GBFVPlaintextToBackendRef<Self>;
+        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
+
+    /// Reproduces
+    /// [`gbfv_add_pt_assign_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference)
+    /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
+    fn gbfv_add_pt_assign<D>(
+        module: &Module<Self>,
+        dst: &mut D,
+        pt: &GBFVPlaintextScaled<Self>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos;
 }
 
 /// Selects the reference implementation of `GBFVAddImpl` for `$be`.
@@ -130,25 +138,35 @@ macro_rules! impl_gbfv_add_reference_full {
                 $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, dst, a, scratch)
             }
 
-            fn gbfv_add_pt_tmp_bytes<C, P>(
+            fn gbfv_plaintext_scale_tmp_bytes<P>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                ct_infos: &C,
                 pt_infos: &P,
                 ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
             ) -> usize
             where
-                C: ::poulpy_core::layouts::GLWEInfos,
                 P: ::poulpy_core::layouts::GLWEInfos,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_tmp_bytes_reference(module, ct_infos, pt_infos, ptxt_mod)
+                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_tmp_bytes_reference(module, pt_infos, ptxt_mod)
             }
 
-            fn gbfv_add_pt_into<D, A, P>(
+            fn gbfv_plaintext_scale<P>(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                res: &mut $crate::layouts::GBFVPlaintextScaled<Self>,
+                pt: &P,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+            ) -> $crate::__private::anyhow::Result<()>
+            where
+                P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
+            {
+                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference(module, res, pt, ptxt_mod, scratch)
+            }
+
+            fn gbfv_add_pt_into<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
-                pt: &P,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
@@ -158,25 +176,22 @@ macro_rules! impl_gbfv_add_reference_full {
                 A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
                     + ::poulpy_core::layouts::GLWEInfos
                     + $crate::layouts::GBFVInfos,
-                P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference(module, dst, a, pt, ptxt_mod, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference(module, dst, a, pt, scratch)
             }
 
-            fn gbfv_add_pt_assign<D, P>(
+            fn gbfv_add_pt_assign<D>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
-                pt: &P,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
                 D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
                     + ::poulpy_core::layouts::GLWEInfos
                     + $crate::layouts::SetGBFVInfos,
-                P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference(module, dst, pt, ptxt_mod, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference(module, dst, pt, scratch)
             }
         }
     };

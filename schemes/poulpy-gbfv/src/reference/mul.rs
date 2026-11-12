@@ -82,7 +82,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_plaintext_prepare";
-        let recorded = check_plaintext_prepare_operands(OP, res, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
+        let recorded =
+            check_plaintext_prepare_operands(OP, "prepared", &*res, ptxt_mod.t_layout(), pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
         check_scratch(
             OP,
             self.gbfv_plaintext_prepare_tmp_bytes_reference(pt, ptxt_mod),

@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use poulpy_core::layouts::{GLWEInfos, IntPolyInfos, LWEInfos};
+use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextLayout, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
     GBFVBatchEncoder, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextPrepared, GBFVResiduesInfos,
+    GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -276,58 +276,61 @@ fn check_add_shape<D: GLWEInfos, X: GLWEInfos>(op: &'static str, name: &str, mod
     Ok(())
 }
 
-/// Refuses the operands of an addition of the plaintext `pt` to the ciphertext `a` into
-/// `dst` through `ptxt_mod`: a ciphertext and destination that do not match or a ciphertext
-/// without a plaintext modulus, as [`check_add_operands`] does, a plaintext refused by
-/// [`check_plaintext_operand`] for the layout of `dst`, or a ciphertext under another
-/// plaintext modulus than `ptxt_mod`. Returns the plaintext modulus otherwise.
-pub(crate) fn check_add_pt_operands<'a, BE, D, A, P>(
+/// Refuses the operands of an addition of the scaled plaintext `pt` to the ciphertext `a`
+/// into `dst`: a ciphertext and destination that do not match or a ciphertext without a
+/// plaintext modulus, as [`check_add_operands`] does, a plaintext not scaled or scaled for
+/// another ciphertext layout than the destination's, or by the inverse of another plaintext
+/// modulus than the ciphertext records. Returns the plaintext modulus otherwise.
+pub(crate) fn check_add_pt_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     dst: &D,
-    a: &A,
-    pt: &P,
-    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    min_degree: usize,
+    a: &'a A,
+    pt: &GBFVPlaintextScaled<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
-    P: GLWEInfos + IntPolyInfos,
 {
     check_add_shape(op, "ciphertext", module_n, dst, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
-    let prepared = check_plaintext_operand(op, dst, pt, ptxt_mod, min_degree)?;
+    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
     ensure!(
-        recorded == prepared,
-        "{op}: the ciphertext records another plaintext modulus than the prepared one"
+        pt.n() == dst.n() && pt.base2k() == dst.base2k() && pt.k() == dst.k(),
+        "{op}: plaintext scaled for another ciphertext layout than the destination's"
     );
-    Ok(prepared)
+    ensure!(
+        recorded == scaled,
+        "{op}: the ciphertext records another plaintext modulus than the plaintext is scaled by"
+    );
+    Ok(recorded)
 }
 
-/// Refuses the operands of the preparation of the plaintext `pt` into `res` through
-/// `ptxt_mod`: a plaintext refused by [`check_plaintext_operand`] for the ciphertext layout
-/// `ptxt_mod` is prepared for, or a destination allocated for another degree, `base2k` or
-/// width of `t`. Returns the plaintext modulus otherwise.
-pub(crate) fn check_plaintext_prepare_operands<'a, BE, P>(
+/// Refuses the operands of the preparation of the plaintext `pt` into `res`, named `name`,
+/// through `ptxt_mod`: a plaintext refused by [`check_plaintext_operand`] for the ciphertext
+/// layout `ptxt_mod` is prepared for, or a destination of another degree, `base2k` or width
+/// than `layout`. Returns the plaintext modulus otherwise.
+pub(crate) fn check_plaintext_prepare_operands<'a, BE, R, P>(
     op: &'static str,
-    res: &GBFVPlaintextPrepared<BE>,
+    name: &str,
+    res: &R,
+    layout: GLWEPlaintextLayout,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
     min_degree: usize,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
+    R: LWEInfos,
     P: GLWEInfos + IntPolyInfos,
 {
     let prepared = check_plaintext_operand(op, &ptxt_mod.scaled_layout(), pt, ptxt_mod, min_degree)?;
-    let t = ptxt_mod.t_layout();
     ensure!(
-        res.n() == t.n && res.base2k() == t.base2k && res.k() == t.k,
-        "{op}: prepared plaintext allocated for another layout than the plaintext modulus serves"
+        res.n() == layout.n && res.base2k() == layout.base2k && res.k() == layout.k,
+        "{op}: {name} plaintext allocated for another layout than the plaintext modulus serves"
     );
     Ok(prepared)
 }

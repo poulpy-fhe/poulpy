@@ -4,7 +4,7 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVAddOps,
-    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos},
+    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos},
     oep::GBFVAddImpl,
 };
 
@@ -30,41 +30,44 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         BE::gbfv_add_assign(self, dst, a, scratch)
     }
 
-    fn gbfv_add_pt_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
-        C: GLWEInfos,
         P: GLWEInfos,
     {
-        BE::gbfv_add_pt_tmp_bytes(self, ct_infos, pt_infos, ptxt_mod)
+        BE::gbfv_plaintext_scale_tmp_bytes(self, pt_infos, ptxt_mod)
     }
 
-    fn gbfv_add_pt_into<D, A, P>(
+    fn gbfv_plaintext_scale<P>(
+        &self,
+        res: &mut GBFVPlaintextScaled<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>,
+    {
+        BE::gbfv_plaintext_scale(self, res, pt, ptxt_mod, scratch)
+    }
+
+    fn gbfv_add_pt_into<D, A>(
         &self,
         dst: &mut D,
         a: &A,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>,
     {
-        BE::gbfv_add_pt_into(self, dst, a, pt, ptxt_mod, scratch)
+        BE::gbfv_add_pt_into(self, dst, a, pt, scratch)
     }
 
-    fn gbfv_add_pt_assign<D, P>(
-        &self,
-        dst: &mut D,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_add_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        P: GBFVPlaintextToBackendRef<BE>,
     {
-        BE::gbfv_add_pt_assign(self, dst, pt, ptxt_mod, scratch)
+        BE::gbfv_add_pt_assign(self, dst, pt, scratch)
     }
 }
