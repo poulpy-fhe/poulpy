@@ -5,7 +5,7 @@
 //! with [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite) and, for the randomized
 //! encryption, [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
 
-use std::{marker::PhantomData, sync::Arc};
+use std::{collections::HashMap, marker::PhantomData, sync::Arc};
 
 use anyhow::Result;
 use dashu_int::{
@@ -14,13 +14,16 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    ComponentNoise, GLWEAdd, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst, GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate,
-    GLWETensorKeyEncryptSk,
-    api::{GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
+    ComponentNoise, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst, GLWEMulPreparedPlainSum,
+    GLWENormalize, GLWERotate, GLWETensorKeyEncryptSk,
+    api::{
+        GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
+        GLWETensorKeyPreparedFactory,
+    },
     layouts::{
-        Base2K, Degree, Dnum, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc,
-        GLWETensorKeyLayout, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank,
-        TorusPrecision,
+        Base2K, Degree, Dnum, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos,
+        GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared,
+        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -31,8 +34,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps,
-        GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory,
+        GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
+        GBFVEncryptOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory,
         GBFVPlaintextScaledFactory,
     },
     layouts::{
@@ -43,7 +46,7 @@ use crate::{
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
-    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl},
+    oep::{GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl},
 };
 
 /// Plaintext digit widths the tests run at.
@@ -825,7 +828,7 @@ where
 
 /// Operations the encryption tests run: key generation, GLWE encryption and decryption, the
 /// preparation of the plaintext modulus, the allocation of prepared and scaled plaintexts,
-/// and tensor key generation.
+/// and tensor and automorphism key generation.
 pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     GLWEEncryptSk<BE>
     + GLWEDecrypt<BE>
@@ -839,6 +842,9 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GLWETensorKeyAlloc
     + GLWETensorKeyEncryptSk<BE>
     + GLWETensorKeyPreparedFactory<BE>
+    + GLWEAutomorphismKeyAlloc
+    + GLWEAutomorphismKeyEncryptSk<BE>
+    + GLWEAutomorphismKeyPreparedFactory<BE>
 {
 }
 
@@ -855,6 +861,9 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GLWETensorKeyAlloc
         + GLWETensorKeyEncryptSk<BE>
         + GLWETensorKeyPreparedFactory<BE>
+        + GLWEAutomorphismKeyAlloc
+        + GLWEAutomorphismKeyEncryptSk<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
 {
 }
 
@@ -3545,6 +3554,318 @@ where
     }
 }
 
+/// Prepared automorphism keys of the secret [`secret`] samples from `seed` for `layout`, one
+/// per element of `galois`, covering inputs of the precision of `layout`, in digits of one limb.
+fn automorphism_keys<BE>(
+    module: &Module<BE>,
+    layout: &GLWELayout,
+    seed: u8,
+    galois: &[i64],
+) -> HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut raw = module.glwe_secret_alloc_from_infos(layout);
+    module.glwe_secret_fill_ternary_hw(
+        &mut raw,
+        HAMMING_WEIGHT.min(layout.n.as_usize()),
+        &mut Source::new([seed; 32]),
+    );
+    let key_layout: GLWEAutomorphismKeyLayout = automorphism_key_layout(layout);
+    let bytes: usize = module
+        .glwe_automorphism_key_encrypt_sk_tmp_bytes(&key_layout)
+        .max(module.glwe_automorphism_key_prepare_tmp_bytes(&key_layout));
+    galois
+        .iter()
+        .map(|&g| {
+            let mut key = module.glwe_automorphism_key_alloc_from_infos(&key_layout);
+            let mut prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&key_layout);
+            with_scratch::<BE, _>(bytes, |scratch| {
+                module.glwe_automorphism_key_encrypt_sk(
+                    &mut key,
+                    g,
+                    &raw,
+                    &mut Source::new([seed ^ 0x33; 32]),
+                    &mut Source::new([seed ^ 0xCC; 32]),
+                    scratch,
+                );
+                module.glwe_automorphism_key_prepare(&mut prepared, &key, scratch);
+            });
+            (g, prepared)
+        })
+        .collect()
+}
+
+/// The layout of the automorphism keys of ciphertexts of `layout`: inputs of its precision,
+/// in digits of one limb.
+fn automorphism_key_layout(layout: &GLWELayout) -> GLWEAutomorphismKeyLayout {
+    GLWEAutomorphismKeyLayout {
+        n: layout.n,
+        base2k: layout.base2k,
+        dnum: Dnum(layout.k.as_usize().div_ceil(CT_BASE2K) as u32),
+        k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+        rank: layout.rank,
+        k_digit: TorusPrecision(CT_BASE2K as u32),
+    }
+}
+
+/// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()`.
+fn ring_automorphism(a: &[IBig], galois: i64) -> Vec<IBig> {
+    let n: usize = a.len();
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (j, c) in a.iter().enumerate() {
+        let e: usize = (j as i64 * galois).rem_euclid(2 * n as i64) as usize;
+        if e < n {
+            res[e] += c;
+        } else {
+            res[e - n] -= c;
+        }
+    }
+    res
+}
+
+/// Galois elements `X -> X^g` other than the identity of the ring of degree `n` that fix a
+/// plaintext modulus of cyclotomic index `index`: up to three of `1 + index`, `1 + 3 index`,
+/// `-1` and `5`, each `1` modulo `index`.
+fn allowed_galois(n: usize, index: usize) -> Vec<i64> {
+    let two_n: i64 = 2 * n as i64;
+    let mut res: Vec<i64> = Vec::new();
+    for g in [1 + index as i64, 1 + 3 * index as i64, two_n - 1, 5] {
+        let g: i64 = g.rem_euclid(two_n);
+        if g.rem_euclid(index as i64) == 1 && g != 1 && !res.contains(&g) {
+            res.push(g);
+        }
+    }
+    res.truncate(3);
+    res
+}
+
+/// Computes `dst = sigma(a)`, `sigma: X -> X^galois`, in an arena of exactly its query.
+fn automorphism_into<BE>(
+    module: &Module<BE>,
+    galois: i64,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
+) -> Result<()>
+where
+    BE: GBFVAutomorphismImpl,
+{
+    let bytes: usize = module.gbfv_automorphism_tmp_bytes(&*dst, a, &automorphism_key_layout(&a.glwe_layout()));
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_into(galois, dst, a, keys, scratch))
+}
+
+/// Computes `dst = sigma(dst)`, in an arena of exactly its query.
+fn automorphism_assign<BE>(
+    module: &Module<BE>,
+    galois: i64,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
+) -> Result<()>
+where
+    BE: GBFVAutomorphismImpl,
+{
+    let bytes: usize = module.gbfv_automorphism_tmp_bytes(&*dst, &*dst, &automorphism_key_layout(&dst.glwe_layout()));
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_assign(galois, dst, keys, scratch))
+}
+
+/// An automorphism `X -> X^g` with `g = 1` modulo the index `2 n_t` of the plaintext modulus
+/// encrypts the image of the message modulo `t`, for every test modulus and up to three such
+/// `g` (`-1` among them for an integer `t`): `gbfv_automorphism_into` into a dirtied
+/// destination, `gbfv_automorphism_assign`, and into a narrower destination from an
+/// unnormalized ciphertext. The identity, the only allowed element for a `t` that needs the
+/// whole ring, takes no key. Every result records `t` and no noise estimate.
+pub fn test_gbfv_automorphism<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x16);
+    let n: usize = module.n();
+    let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
+    let sk = secret(module, &layout, 1);
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let m: Vec<IBig> = pseudo_random(n, 700 + index as u64, 52);
+        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &m, CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
+        let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt.encoded_k());
+        let galois: Vec<i64> = allowed_galois(n, 2 * ptxt_mod.n());
+        let keys = automorphism_keys(module, &layout, 1, &galois);
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        add_into(module, &mut twice, &ct, &ct).unwrap();
+        assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
+        let check = |got: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
+            let context: String = format!("t={:?}, {form}", ptxt_mod.ptxt_mod());
+            assert_eq!(got.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "{context}: must record t");
+            assert!(got.noise().is_none(), "{context}: keeps no noise estimate");
+            assert_decrypts_to(
+                ptxt_mod,
+                &decrypt(module, got, prepared, &sk, CT_BASE2K).unwrap(),
+                &ptxt_mod.flatten(message).unwrap(),
+                &context,
+            );
+        };
+
+        for g in galois.iter().copied().chain([1, 1 + 2 * n as i64]) {
+            let image: Vec<IBig> = ring_automorphism(&m, g);
+            let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            dirty::<BE>(&mut res, 0x5A);
+            automorphism_into(module, g, &mut res, &ct, &keys).unwrap();
+            check(&res, &prepared, &image, &format!("g={g}, into"));
+
+            let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources).unwrap();
+            automorphism_assign(module, g, &mut acc, &keys).unwrap();
+            check(&acc, &prepared, &image, &format!("g={g}, assign"));
+
+            let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+            dirty::<BE>(&mut res_narrow, 0xA5);
+            automorphism_into(module, g, &mut res_narrow, &twice, &keys).unwrap();
+            check(
+                &res_narrow,
+                &prepared_narrow,
+                &sum(&image, &image),
+                &format!("g={g}, into a narrower destination from an unnormalized ciphertext"),
+            );
+        }
+    }
+}
+
+/// An automorphism refuses, before writing: a ciphertext without a plaintext modulus, an even
+/// Galois element, one that is not `1` modulo the index of the plaintext modulus, a key store
+/// without its key, a destination of another rank, and an arena below its query.
+pub fn test_gbfv_automorphism_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAutomorphismImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x17);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout(n, 1);
+    let sk = secret(module, &layout, 1);
+    // `X^32 - 2` lies in the subring of degree 16: index 32.
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    assert_eq!(2 * ptxt_mod.n(), 32);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
+    let keys = automorphism_keys(module, &layout, 1, &[33, 17]);
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let bytes: usize = module.gbfv_automorphism_tmp_bytes(&layout, &layout, &keys[&33]);
+    let into = |g: i64, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, bytes: usize| {
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_into(g, dst, a, &keys, scratch))
+    };
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_automorphism_into: the ciphertext records no plaintext modulus",
+        |dst| into(33, dst, &fresh, bytes),
+    );
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_automorphism_into: the Galois element must be odd",
+        |dst| into(34, dst, &ct, bytes),
+    );
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_automorphism_into: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
+        |dst| into(17, dst, &ct, bytes),
+    );
+    assert_add_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_automorphism_into: no automorphism key for X -> X^65 covering the input",
+        |dst| into(65, dst, &ct, bytes),
+    );
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
+    assert_add_refused::<BE>(
+        &mut rank2,
+        false,
+        "gbfv_automorphism_into: ciphertext operand and destination ranks differ",
+        |dst| into(33, dst, &ct, bytes),
+    );
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_automorphism_into: scratch below its query", |dst| {
+        into(33, dst, &ct, bytes - 1)
+    });
+    let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources).unwrap();
+    assert_add_refused::<BE>(
+        &mut acc,
+        true,
+        "gbfv_automorphism_assign: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
+        |dst| with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_assign(17, dst, &keys, scratch)),
+    );
+    assert_add_refused::<BE>(&mut acc, true, "gbfv_automorphism_assign: scratch below its query", |dst| {
+        with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_automorphism_assign(33, dst, &keys, scratch))
+    });
+}
+
+/// Automorphisms agree on two backends, digit for digit and in their metadata, on ciphertexts
+/// encrypted and keys generated from the same seeds: into a destination of the ciphertext's
+/// precision, in place, and into a narrower one from an unnormalized ciphertext.
+///
+/// Run it under [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite),
+/// as the ciphertexts and keys are encrypted on each backend.
+pub fn test_gbfv_automorphism_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+where
+    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
+    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
+    Module<BR>: GBFVEncryptionTestModule<BR>,
+    Module<BT>: GBFVEncryptionTestModule<BT>,
+{
+    fn images<BE>(module: &Module<BE>, ptxt_mod: &GBFVPlaintextModulus, index: usize) -> Vec<GBFVCiphertextOwned<BE>>
+    where
+        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
+        Module<BE>: GBFVEncryptionTestModule<BE>,
+    {
+        let n: usize = module.n();
+        let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
+        let sk = secret(module, &layout, 1);
+        let mut sources: EncryptionSources = EncryptionSources::new(0x60 + index as u8);
+        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 800 + index as u64, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
+        let galois: Vec<i64> = allowed_galois(n, 2 * ptxt_mod.n());
+        let keys = automorphism_keys(module, &layout, 1, &galois);
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        add_into(module, &mut twice, &ct, &ct).unwrap();
+        let mut res: Vec<GBFVCiphertextOwned<BE>> = Vec::new();
+        for g in galois {
+            let mut into: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            automorphism_into(module, g, &mut into, &ct, &keys).unwrap();
+            let mut narrow_into: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+            automorphism_into(module, g, &mut narrow_into, &twice, &keys).unwrap();
+            let mut assign: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            add_into(module, &mut assign, &ct, &twice).unwrap();
+            automorphism_assign(module, g, &mut assign, &keys).unwrap();
+            res.extend([into, narrow_into, assign]);
+        }
+        res
+    }
+
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        let got_ref = images(module_ref, ptxt_mod, index);
+        let got_test = images(module_test, ptxt_mod, index);
+        assert_eq!(got_ref.len(), got_test.len());
+        for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
+            assert!(
+                ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
+                "automorphism: t={:?}, image {i}",
+                ptxt_mod.ptxt_mod()
+            );
+        }
+    }
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -3741,6 +4062,16 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_mul_prepared_rejects_invalid_operands() {
                 test_gbfv_mul_prepared_rejects_invalid_operands(&module());
             }
+
+            #[test]
+            fn gbfv_automorphism() {
+                test_gbfv_automorphism(&module());
+            }
+
+            #[test]
+            fn gbfv_automorphism_rejects_invalid_operands() {
+                test_gbfv_automorphism_rejects_invalid_operands(&module());
+            }
         }
     };
 }
@@ -3808,6 +4139,16 @@ macro_rules! gbfv_encryption_parity_test_suite {
                     Module::<$backend_test>::new(512),
                     |tested| {
                         $crate::test_suite::test_gbfv_mul_parity(&Module::<$backend_ref>::new(512), tested);
+                    },
+                );
+            }
+
+            #[test]
+            fn gbfv_automorphism() {
+                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
+                    Module::<$backend_test>::new(512),
+                    |tested| {
+                        $crate::test_suite::test_gbfv_automorphism_parity(&Module::<$backend_ref>::new(512), tested);
                     },
                 );
             }

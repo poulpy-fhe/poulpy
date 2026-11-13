@@ -185,14 +185,15 @@ macro_rules! impl_oracle_gbfv_encoding {
     };
 }
 
-/// The GBFV families of an oracle type: the encoding hooks and the encryption, addition and
-/// multiplication references.
+/// The GBFV families of an oracle type: the encoding hooks and the encryption, addition,
+/// multiplication and automorphism references.
 macro_rules! impl_oracle_gbfv {
     ($be:ty) => {
         impl_oracle_gbfv_encoding!($be);
         ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_add_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_mul_reference_full!($be);
+        ::poulpy_gbfv::impl_gbfv_automorphism_reference_full!($be);
     };
 }
 

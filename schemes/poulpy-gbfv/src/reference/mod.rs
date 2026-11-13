@@ -5,9 +5,11 @@
 //! custom `*Impl`; an override must reproduce the circuit.
 
 pub mod add;
+pub mod automorphism;
 pub mod encryption;
 pub mod mul;
 
 pub use add::GBFVAddReference;
+pub use automorphism::GBFVAutomorphismReference;
 pub use encryption::GBFVEncryptionReference;
 pub use mul::GBFVMulReference;

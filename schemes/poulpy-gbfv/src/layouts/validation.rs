@@ -1,12 +1,12 @@
-//! Refusal checks of the GBFV encoding, encryption, decryption, addition and multiplication
-//! operations.
+//! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication and
+//! automorphism operations.
 
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use poulpy_core::layouts::{
-    GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
-    prepared::GLWETensorKeyPreparedBackendRef,
+    GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
+    prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
 };
 use poulpy_hal::layouts::{Backend, Module};
 
@@ -483,4 +483,64 @@ where
         "{op}: the ciphertexts record different plaintext moduli"
     );
     Ok(recorded)
+}
+
+/// Refuses the operands of the automorphism `X -> X^galois` of the ciphertext `a` into `dst`:
+/// a ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
+/// ciphertext without a plaintext modulus, an even Galois element, or one the plaintext
+/// modulus `t` the ciphertext records does not allow: `galois` must be 1 modulo `m = 2 n_t`,
+/// `n_t` the degree of the smallest subring holding `t` and `m` the index of its cyclotomic
+/// field, `2` for an integer `t`. The automorphism fixes that subring, so `t`, exactly then.
+/// Returns the plaintext modulus otherwise.
+pub(crate) fn check_automorphism_operands<'a, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    galois: i64,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    ensure!(galois.rem_euclid(2) == 1, "{op}: the Galois element must be odd");
+    let index: i64 = 2 * recorded.n() as i64;
+    ensure!(
+        galois.rem_euclid(index) == 1,
+        "{op}: X -> X^{galois} does not fix the plaintext modulus: the Galois element must be 1 modulo {index}"
+    );
+    Ok(recorded)
+}
+
+/// Refuses an automorphism key store without a key for `galois` covering an input of width
+/// `k`, or whose key has another `base2k` or rank than the ciphertext `dst`. Returns the key
+/// otherwise.
+pub(crate) fn check_automorphism_key<'k, BE, D, H>(
+    op: &'static str,
+    dst: &D,
+    keys: &'k H,
+    galois: i64,
+    k: TorusPrecision,
+) -> Result<GLWEAutomorphismKeyPreparedBackendRef<'k, BE>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    H: GetAutomorphismKey<BE>,
+{
+    let key = keys
+        .get_automorphism_key(galois, k)
+        .map_err(|_| anyhow::anyhow!("{op}: no automorphism key for X -> X^{galois} covering the input"))?;
+    ensure!(
+        key.base2k() == dst.base2k(),
+        "{op}: automorphism key and ciphertext base2k differ"
+    );
+    ensure!(
+        key.rank_out() == dst.rank(),
+        "{op}: automorphism key and ciphertext ranks differ"
+    );
+    Ok(key)
 }

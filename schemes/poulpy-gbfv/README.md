@@ -36,10 +36,13 @@ The crate currently exposes:
   two ciphertexts, `t` times their tensor reduced modulo 1 and relinearized with a core
   tensor key, also by a ciphertext prepared once with `t` in it (`GBFVCiphertextPrepared`),
   and squaring;
+- `GBFVAutomorphismOps`: the automorphisms `X -> X^galois` that fix the plaintext modulus,
+  `galois = 1` modulo the index of its cyclotomic field, with a core automorphism key, through
+  the extension point `GBFVAutomorphismImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
-  decryption, addition and multiplication tests, generic over the backend, registered with
+  decryption, addition, multiplication and automorphism tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
   `gbfv_encryption_parity_test_suite!`.
 
