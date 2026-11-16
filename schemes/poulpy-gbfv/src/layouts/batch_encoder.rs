@@ -203,7 +203,7 @@ fn root_of_unity(p: &UBig, log_n: usize, t: &[i64]) -> Result<UBig> {
 
 /// Deterministic Miller-Rabin over the first 13 prime bases: exact below
 /// `3.317 * 10^24`, a strong probable-prime test above.
-fn is_prime(n: &UBig) -> bool {
+pub(crate) fn is_prime(n: &UBig) -> bool {
     const BASES: [u8; 13] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41];
     if *n < UBig::from(2u8) {
         return false;

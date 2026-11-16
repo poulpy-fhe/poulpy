@@ -18,6 +18,7 @@
 //! | [`api`] | The encoding, encryption, decryption, addition, multiplication and automorphism operations on `Module` |
 //! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, and the prepared ciphertext |
 //! | [`oep`] | The backend extension points |
+//! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
 //! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
 //!
@@ -34,6 +35,7 @@ pub mod api;
 mod delegates;
 pub mod layouts;
 pub mod oep;
+pub mod polynomial;
 pub mod reference;
 
 /// Dependencies the exported macros reach; no stability promise.
