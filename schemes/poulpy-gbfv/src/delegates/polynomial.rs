@@ -1,19 +1,22 @@
 use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEShift, GLWEZero,
-    api::GLWEPolynomialEvaluation,
+    GLWEMulConst, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
+    api::{GLWEBytesOf, GLWEPlaintextBytesOf, GLWEPolynomialEvaluation},
     layouts::{
         GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc, Parity,
     },
 };
-use poulpy_hal::layouts::{Module, ScratchArena};
+use poulpy_hal::{
+    api::{CnvOps, CnvPVecBytesOf},
+    layouts::{Module, ScratchArena},
+};
 
 use crate::{
     api::{GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared,
-        GBFVPolynomialPrepared, SetGBFVInfos,
+        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos,
     },
     oep::{GBFVAddImpl, GBFVMulImpl},
     reference::polynomial::{
@@ -33,21 +36,32 @@ where
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEZero<BE>
         + GLWEShift<BE>
-        + GLWEPolynomialEvaluation<BE>,
+        + GLWEPolynomialEvaluation<BE>
+        + GLWEMulConst<BE>
+        + GLWEMulPreparedPlainSum<BE>
+        + CnvOps<BE>
+        + CnvPVecBytesOf
+        + GLWENormalize<BE>
+        + GLWEBytesOf<BE>
+        + GLWEPlaintextBytesOf<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
     fn gbfv_polynomial_prepare_host_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
         gbfv_polynomial_prepare_host_tmp_bytes_reference(self, ptxt_mod)
     }
 
-    fn gbfv_polynomial_prepare_host(
+    fn gbfv_polynomial_prepare_host<P>(
         &self,
         coeffs: &[IBig],
+        el: Option<&P>,
         parity: Parity,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVPolynomialPrepared<BE>> {
-        gbfv_polynomial_prepare_host_reference(self, coeffs, parity, ptxt_mod, scratch)
+    ) -> Result<GBFVPolynomialPrepared<BE>>
+    where
+        P: GBFVPlaintextToBackendRef<BE>,
+    {
+        gbfv_polynomial_prepare_host_reference(self, coeffs, el, parity, ptxt_mod, scratch)
     }
 
     fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(

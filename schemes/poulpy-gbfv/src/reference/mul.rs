@@ -59,10 +59,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        let (y, x) = (ptxt_mod.scaled_layout(), ptxt_mod.t_layout());
-        let reduce: usize = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&x))
-            .checked_add(times_t_tmp_bytes(self, &y, ptxt_mod).max(glwe_right_operand_prepare_tmp_bytes(self, x.size(), &x)))
-            .expect("gbfv plaintext preparation: scratch size overflows usize");
+        let y = ptxt_mod.scaled_layout();
+        let reduce: usize = multiplier_from_message_tmp_bytes(self, &y, ptxt_mod);
         BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&y))
             .checked_add(scale_tmp_bytes(self, pt_infos, ptxt_mod).max(reduce))
             .expect("gbfv plaintext preparation: scratch size overflows usize")
@@ -103,9 +101,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         )?;
         let (mut y, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
         scale(self, &mut y, pt, ptxt_mod, &mut rest.borrow());
-        let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
-        times_t(self, &mut x, &y, ptxt_mod, &mut rest.borrow());
-        glwe_right_operand_prepare(self, res.cnv_mut(), &x, ptxt_mod.t_k().as_usize(), &mut rest);
+        multiplier_from_message(self, res, &y, ptxt_mod, &mut rest);
         res.set_ptxt_mod(recorded);
         Ok(())
     }
@@ -930,4 +926,42 @@ fn mul_prepared<BE, M, D, A, H>(
         tsk,
         &mut rest,
     );
+}
+
+/// Scratch of [`multiplier_from_message`] for a message of the layout of `y_infos`: `round(t y)`
+/// beside the larger of its product and its preparation.
+pub(crate) fn multiplier_from_message_tmp_bytes<BE, M, Y>(
+    module: &M,
+    y_infos: &Y,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> usize
+where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE>,
+    Y: GLWEInfos,
+{
+    let x = ptxt_mod.t_layout();
+    BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&x))
+        .checked_add(times_t_tmp_bytes(module, y_infos, ptxt_mod).max(glwe_right_operand_prepare_tmp_bytes(module, x.size(), &x)))
+        .expect("gbfv plaintext preparation: scratch size overflows usize")
+}
+
+/// Prepares into `res` the multiplier of the message `y`, a torus plaintext at the layout
+/// `ptxt_mod` serves: `round(t y)`, the product decryption takes of the phase, an integer
+/// polynomial on the width of `t`, then prepared as a right operand. For `y = round_k(pt tau)`
+/// it is the representative of `pt` modulo `t` with coefficients at most about `|t|_1 / 2`.
+pub(crate) fn multiplier_from_message<BE, M, Y>(
+    module: &M,
+    res: &mut GBFVPlaintextPrepared<BE>,
+    y: &Y,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    Y: GLWEToBackendRef<BE> + GLWEInfos,
+{
+    let (mut x, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
+    times_t(module, &mut x, y, ptxt_mod, &mut rest.borrow());
+    glwe_right_operand_prepare(module, res.cnv_mut(), &x, ptxt_mod.t_k().as_usize(), &mut rest);
 }

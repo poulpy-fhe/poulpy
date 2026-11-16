@@ -3915,10 +3915,12 @@ fn centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
         .collect()
 }
 
-/// `f` precomputed through `ptxt_mod`, in an arena of exactly its query.
+/// `el f` precomputed through `ptxt_mod`, `el = 1` when absent, in an arena of exactly its
+/// query.
 fn prepare_polynomial<BE>(
     module: &Module<BE>,
     coeffs: &[IBig],
+    el: Option<&GBFVPlaintextOwned<BE>>,
     parity: Parity,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<GBFVPolynomialPrepared<BE>>
@@ -3927,7 +3929,7 @@ where
     Module<BE>: GBFVPolynomialOps<BE>,
 {
     with_scratch::<BE, _>(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod), |scratch| {
-        module.gbfv_polynomial_prepare_host(coeffs, parity, ptxt_mod, scratch)
+        module.gbfv_polynomial_prepare_host(coeffs, el, parity, ptxt_mod, scratch)
     })
 }
 
@@ -3962,6 +3964,9 @@ struct DigitRemovalCase<BE: GBFVEncodingImpl> {
     tsk: GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
     ct: GBFVCiphertextOwned<BE>,
     f: Vec<IBig>,
+    /// A ring element of random slots modulo `p^2`, to compose with `f`.
+    el: GBFVPlaintextOwned<BE>,
+    el_slots: Vec<UBig>,
 }
 
 fn digit_removal_case<BE>(
@@ -4007,6 +4012,13 @@ where
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     encrypt(module, &mut ct, &pt, &prepared, &sk, sources).unwrap();
     let f: Vec<IBig> = centered(&lowest_digit_removal_polynomial(&p, DIGIT_B).unwrap(), &q);
+    let el_values: Vec<IBig> = pseudo_random(slots, seed + 2, 40);
+    let el_slots: Vec<UBig> = reduced(&el_values, &q);
+    let mut el: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 512, CT_BASE2K);
+    with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(512, &encoder), |scratch| {
+        module.gbfv_embed_in_slots_host(&encoder, &mut el, &el_values, sparsity, scratch)
+    })
+    .unwrap();
     DigitRemovalCase {
         encoder,
         sparsity,
@@ -4016,6 +4028,8 @@ where
         tsk,
         ct,
         f,
+        el,
+        el_slots,
     }
 }
 
@@ -4024,7 +4038,9 @@ where
 /// and of a GBFV ciphertext under `t = (X^32 - 2)^2`, both of characteristic `p^2`: the slots of
 /// the result are `p m` modulo `p^2`. The polynomial, of degree at most 9, is precomputed odd,
 /// its coefficients flattened modulo `t` beforehand. The same polynomial plus `7`, precomputed
-/// of full parity, adds the constant: the slots are `p m + 7`. Every result records `t`, has
+/// of full parity, adds the constant: the slots are `p m + 7`. Both composed with a ring
+/// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
+/// slots `s p m` and `s (p m + 7)`. Every result records `t`, has
 /// no noise estimate and a positive noise budget.
 pub fn test_gbfv_polynomial_digit_removal<BE>(module: &Module<BE>)
 where
@@ -4037,12 +4053,20 @@ where
         let case: DigitRemovalCase<BE> = digit_removal_case(module, t0, t, 900 + 10 * index as u64, &mut sources);
         let mut g: Vec<IBig> = case.f.clone();
         g[0] += 7;
-        for (coeffs, parity, constant, form) in [
-            (&case.f, Parity::Odd, 0u64, "digit removal, odd"),
-            (&g, Parity::Full, 7, "digit removal plus 7, full parity"),
+        for (coeffs, el, parity, constant, form) in [
+            (&case.f, None, Parity::Odd, 0u64, "digit removal, odd"),
+            (&g, None, Parity::Full, 7, "digit removal plus 7, full parity"),
+            (&case.f, Some(&case.el), Parity::Odd, 0, "el times digit removal, odd"),
+            (
+                &g,
+                Some(&case.el),
+                Parity::Full,
+                7,
+                "el times digit removal plus 7, full parity",
+            ),
         ] {
             let context: String = format!("{label}, {form}");
-            let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, coeffs, parity, &case.prepared).unwrap();
+            let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, coeffs, el, parity, &case.prepared).unwrap();
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
             dirty::<BE>(&mut res, 0x5A);
             evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
@@ -4054,20 +4078,24 @@ where
             let want: Vec<UBig> = case
                 .messages
                 .iter()
-                .map(|&m| (UBig::from(DIGIT_P) * UBig::from(m) + UBig::from(constant)) % &q)
+                .zip(&case.el_slots)
+                .map(|(&m, s)| {
+                    let removed: UBig = UBig::from(DIGIT_P) * UBig::from(m) + UBig::from(constant);
+                    if el.is_some() { (s * removed) % &q } else { removed % &q }
+                })
                 .collect();
             assert_eq!(
                 retrieve(module, &case.encoder, &decrypted, case.sparsity).unwrap(),
                 want,
-                "{context}: the slots are not p m + {constant}"
+                "{context}: the slots are not (el) (p m + {constant})"
             );
         }
     }
 }
 
 /// Precomputing a polynomial refuses a plaintext modulus not prepared, a polynomial of degree
-/// below 1, coefficients that break the parity and one wider than the plaintexts the modulus
-/// serves; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
+/// below 1, coefficients that break the parity, one wider than the plaintexts the modulus
+/// serves, and an `el` of another digit width; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
 /// prepared for another layout, and a polynomial precomputed for another plaintext modulus.
 pub fn test_gbfv_polynomial_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
@@ -4078,7 +4106,9 @@ where
     let [(_, t0, t), (_, other_t0, other_t)] = digit_removal_moduli();
     let case: DigitRemovalCase<BE> = digit_removal_case(module, &t0, &t, 950, &mut sources);
     let refused = |coeffs: &[IBig], parity: Parity, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>, message: &str| {
-        let err = prepare_polynomial(module, coeffs, parity, ptxt_mod).err().expect("refused");
+        let err = prepare_polynomial(module, coeffs, None, parity, ptxt_mod)
+            .err()
+            .expect("refused");
         assert_eq!(err.to_string(), message);
     };
     let layout: GLWELayout = ct_layout_at(512, 1, POLY_K);
@@ -4110,9 +4140,19 @@ where
         "gbfv_polynomial_prepare_host: a coefficient is wider than the plaintext modulus is prepared for",
     );
 
-    let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, &case.f, Parity::Odd, &case.prepared).unwrap();
+    let el50: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(512, 3, 20), BASE2K[1]);
+    let err = prepare_polynomial(module, &case.f, Some(&el50), Parity::Odd, &case.prepared)
+        .err()
+        .expect("refused");
+    assert_eq!(
+        err.to_string(),
+        "gbfv_polynomial_prepare_host: plaintext and ciphertext base2k differ"
+    );
+
+    let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, &case.f, None, Parity::Odd, &case.prepared).unwrap();
     let other: DigitRemovalCase<BE> = digit_removal_case(module, &other_t0, &other_t, 960, &mut sources);
-    let poly_other: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, &other.f, Parity::Odd, &other.prepared).unwrap();
+    let poly_other: GBFVPolynomialPrepared<BE> =
+        prepare_polynomial(module, &other.f, None, Parity::Odd, &other.prepared).unwrap();
     let evaluate =
         |dst: &mut GBFVCiphertextOwned<BE>,
          x: &GBFVCiphertextOwned<BE>,
@@ -4143,7 +4183,8 @@ where
 }
 
 /// Polynomial evaluation agrees on two backends, digit for digit and in its metadata: the
-/// digit removal polynomial evaluated at a GBFV ciphertext under `t = (X^32 - 2)^2`,
+/// digit removal polynomial, composed with a ring element, evaluated at a GBFV ciphertext under
+/// `t = (X^32 - 2)^2`,
 /// encrypted and keyed from the same seeds.
 ///
 /// Run it under [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite),
@@ -4163,7 +4204,8 @@ where
         let [_, (_, t0, t)] = digit_removal_moduli();
         let mut sources: EncryptionSources = EncryptionSources::new(0x70);
         let case: DigitRemovalCase<BE> = digit_removal_case(module, &t0, &t, 970, &mut sources);
-        let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, &case.f, Parity::Odd, &case.prepared).unwrap();
+        let poly: GBFVPolynomialPrepared<BE> =
+            prepare_polynomial(module, &case.f, Some(&case.el), Parity::Odd, &case.prepared).unwrap();
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
         evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
         res
