@@ -9,6 +9,7 @@ mod plaintext_modulus;
 mod plaintext_modulus_prepared;
 mod plaintext_prepared;
 mod plaintext_scaled;
+mod polynomial_prepared;
 mod residues;
 pub(crate) mod validation;
 
@@ -24,4 +25,5 @@ pub use plaintext_modulus_prepared::{
 pub use plaintext_prepared::GBFVPlaintextPrepared;
 pub use plaintext_scaled::GBFVPlaintextScaled;
 pub(crate) use plaintext_scaled::scaled_layout as plaintext_scaled_layout;
+pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialPrepared};
 pub use residues::*;

@@ -15,8 +15,8 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication and automorphism operations on `Module` |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, and the prepared ciphertext |
+//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism and polynomial evaluation operations on `Module` |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext and the prepared polynomial |
 //! | [`oep`] | The backend extension points |
 //! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |

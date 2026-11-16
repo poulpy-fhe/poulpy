@@ -1,0 +1,125 @@
+//! A polynomial with integer coefficients, precomputed for its homomorphic evaluation.
+
+use std::sync::Arc;
+
+use poulpy_core::layouts::{
+    Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEToBackendRef, LWEInfos, Parity, Rank, TorusPrecision,
+};
+use poulpy_hal::layouts::Backend;
+
+use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextPrepared, GBFVPlaintextScaled};
+
+/// One baby step of a [`GBFVPolynomialPrepared`]: the coefficients of the powers `x^0` to
+/// `x^(len - 1)` of one block of the polynomial, precomputed for the plaintext modulus `t`.
+///
+/// The coefficient of each non-zero power `x^i`, `i >= 1`, is the constant reduced modulo `t`
+/// and prepared as the multiplier of a ciphertext ([`GBFVPlaintextPrepared`]); a non-zero
+/// constant term is scaled onto the torus as the addend of a ciphertext
+/// ([`GBFVPlaintextScaled`]). It is the coefficient operand of the core BSGS engine, which
+/// reads its degree through its infos, `n = len`; the products and sums read the precomputed
+/// coefficients, never the backend view.
+pub struct GBFVPolynomialBabyStep<BE: Backend> {
+    pub(crate) constant: Option<GBFVPlaintextScaled<BE>>,
+    pub(crate) terms: Vec<Option<GBFVPlaintextPrepared<BE>>>,
+    /// The backend view the engine's operand bound asks for: one zero coefficient.
+    pub(crate) view: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+}
+
+impl<BE: Backend> GBFVPolynomialBabyStep<BE> {
+    /// The number of coefficients of the block, `x^0` to `x^(len - 1)`.
+    pub fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    /// Whether the block has no coefficient.
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// The scaled constant term, if non-zero.
+    pub fn constant(&self) -> Option<&GBFVPlaintextScaled<BE>> {
+        self.constant.as_ref()
+    }
+
+    /// The prepared coefficient of `x^i`, `i >= 1`, if non-zero.
+    pub fn term(&self, i: usize) -> Option<&GBFVPlaintextPrepared<BE>> {
+        self.terms.get(i).and_then(Option::as_ref)
+    }
+}
+
+impl<BE: Backend> LWEInfos for GBFVPolynomialBabyStep<BE> {
+    /// The number of coefficients of the block, which the engine reads as its degree plus one.
+    fn n(&self) -> Degree {
+        Degree(self.terms.len() as u32)
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.view.base2k()
+    }
+
+    fn max_size(&self) -> usize {
+        self.view.max_size()
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.view.k()
+    }
+}
+
+impl<BE: Backend> GLWEInfos for GBFVPolynomialBabyStep<BE> {
+    fn rank(&self) -> Rank {
+        Rank(0)
+    }
+}
+
+impl<BE: Backend> GLWEToBackendRef<BE> for GBFVPolynomialBabyStep<BE> {
+    fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord> {
+        GLWEToBackendRef::<BE>::to_backend_ref(&self.view)
+    }
+}
+
+/// A polynomial `f(x) = sum_i c_i x^i` with integer coefficients, precomputed for its
+/// homomorphic evaluation under the plaintext modulus `t`, which it records.
+///
+/// The coefficients are split into blocks of `2^log_split` powers, the baby steps of a BSGS
+/// evaluation, and each non-zero coefficient is precomputed once, on the backend, by
+/// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialOps::gbfv_polynomial_prepare_host):
+/// reduced modulo `t` and prepared as a multiplier, or scaled onto the torus for a constant
+/// term. So an evaluation multiplies by the small flattened representative of each
+/// coefficient, and reduces nothing online.
+pub struct GBFVPolynomialPrepared<BE: Backend> {
+    pub(crate) ptxt_mod: Arc<GBFVPlaintextModulus>,
+    pub(crate) degree: usize,
+    pub(crate) log_split: usize,
+    pub(crate) parity: Parity,
+    pub(crate) baby_steps: Vec<GBFVPolynomialBabyStep<BE>>,
+}
+
+impl<BE: Backend> GBFVPolynomialPrepared<BE> {
+    /// The degree of the polynomial.
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+
+    /// The number of powers per baby step, `2^log_split`.
+    pub fn base(&self) -> usize {
+        1 << self.log_split
+    }
+
+    /// The parity of the polynomial: the powers its coefficients may be non-zero at.
+    pub fn parity(&self) -> Parity {
+        self.parity
+    }
+
+    /// The baby steps, lowest powers first.
+    pub fn baby_steps(&self) -> &[GBFVPolynomialBabyStep<BE>] {
+        &self.baby_steps
+    }
+}
+
+impl<BE: Backend> GBFVInfos for GBFVPolynomialPrepared<BE> {
+    /// The plaintext modulus the coefficients are precomputed for.
+    fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
+        Some(&self.ptxt_mod)
+    }
+}

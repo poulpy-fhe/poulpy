@@ -8,6 +8,7 @@ pub mod add;
 pub mod automorphism;
 pub mod encryption;
 pub mod mul;
+pub(crate) mod polynomial;
 
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;

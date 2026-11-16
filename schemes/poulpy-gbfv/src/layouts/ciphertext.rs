@@ -9,8 +9,8 @@ use std::{
 use poulpy_core::{
     ComponentNoise,
     layouts::{
-        Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, Rank,
-        TorusPrecision,
+        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc,
+        Rank, SetBSGSMeta, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Data, Module, ZnxWord};
@@ -158,4 +158,23 @@ pub trait GBFVCiphertextAlloc<BE: Backend>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf
 impl<BE: Backend> GBFVCiphertextAlloc<BE> for Module<BE> where
     Module<BE>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
 {
+}
+
+// The core BSGS engine bounds its values by the CKKS precision metadata but neither reads nor
+// writes it. A GBFV ciphertext carries no scale: it reports its precision `k` as its budget
+// and no scale bits, and ignores writes.
+impl<D: Data, W: ZnxWord> BSGSMeta for GBFVCiphertext<D, W> {
+    fn bsgs_log_budget(&self) -> usize {
+        self.inner.k().as_usize()
+    }
+
+    fn bsgs_log_delta(&self) -> usize {
+        0
+    }
+}
+
+impl<D: Data, W: ZnxWord> SetBSGSMeta for GBFVCiphertext<D, W> {
+    fn set_bsgs_log_budget(&mut self, _log_budget: usize) {}
+
+    fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
 }

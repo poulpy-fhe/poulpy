@@ -12,7 +12,7 @@ use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
     GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVResiduesInfos,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -543,4 +543,82 @@ where
         "{op}: automorphism key and ciphertext ranks differ"
     );
     Ok(key)
+}
+
+/// Refuses the coefficients of a polynomial precomputed through `ptxt_mod`: a plaintext
+/// modulus not prepared, a polynomial of degree below 1, coefficients that break `parity`, or
+/// one wider than the plaintexts `ptxt_mod` is prepared for, `|c| > 2^(pt_k - 2)`. Returns the
+/// plaintext modulus and the degree otherwise.
+pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
+    op: &'static str,
+    coeffs: &[dashu_int::IBig],
+    parity: poulpy_core::layouts::Parity,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+) -> Result<(&'a Arc<GBFVPlaintextModulus>, usize)> {
+    use poulpy_core::layouts::Parity;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+    let degree: usize = coeffs
+        .iter()
+        .rposition(|c| *c != dashu_int::IBig::ZERO)
+        .filter(|&d| d >= 1)
+        .ok_or_else(|| anyhow::anyhow!("{op}: the polynomial must have degree at least 1"))?;
+    let broken: Option<usize> = match parity {
+        Parity::Full => None,
+        Parity::Odd => (0..=degree).step_by(2).find(|&i| coeffs[i] != dashu_int::IBig::ZERO),
+        Parity::Even => (1..=degree).step_by(2).find(|&i| coeffs[i] != dashu_int::IBig::ZERO),
+    };
+    if let Some(i) = broken {
+        anyhow::bail!("{op}: the coefficient of x^{i} breaks the parity of the polynomial");
+    }
+    let bound: usize = ptxt_mod.pt_k().as_usize().saturating_sub(2);
+    ensure!(
+        coeffs
+            .iter()
+            .all(|c| dashu_int::ops::BitTest::bit_len(&dashu_int::ops::UnsignedAbs::unsigned_abs(c)) <= bound),
+        "{op}: a coefficient is wider than the plaintext modulus is prepared for"
+    );
+    Ok((prepared, degree))
+}
+
+/// Refuses the operands of the evaluation of `poly` at the ciphertext `x` into `dst` through
+/// `ptxt_mod`: a ciphertext and destination that do not match, as [`check_add_operands`]
+/// refuses them, a ciphertext without a plaintext modulus, a plaintext modulus not prepared,
+/// prepared for another ciphertext layout than `x`'s or another modulus than `x` records, or a
+/// polynomial precomputed for another plaintext modulus. Returns the plaintext modulus
+/// otherwise.
+pub(crate) fn check_polynomial_evaluation_operands<'a, BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    x: &'a A,
+    poly: &GBFVPolynomialPrepared<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, x)?;
+    let recorded = x
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+    ensure!(
+        ptxt_mod.serves(x),
+        "{op}: plaintext modulus prepared for another ciphertext layout"
+    );
+    ensure!(
+        recorded == prepared,
+        "{op}: the ciphertext records another plaintext modulus than the prepared one"
+    );
+    ensure!(
+        poly.ptxt_mod().is_some_and(|t| t == recorded),
+        "{op}: the polynomial is precomputed for another plaintext modulus"
+    );
+    Ok(recorded)
 }

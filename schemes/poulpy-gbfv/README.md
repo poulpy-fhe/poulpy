@@ -41,6 +41,9 @@ The crate currently exposes:
   the extension point `GBFVAutomorphismImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
+- `GBFVPolynomialOps`: homomorphic evaluation of polynomials with integer coefficients,
+  precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
+  through the core BSGS engine with GBFV operations;
 - `polynomial`: bootstrapping polynomials precomputed on the host, starting with the lowest
   digit removal polynomial modulo `p^2`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,

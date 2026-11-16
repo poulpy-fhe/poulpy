@@ -6,4 +6,5 @@ mod encoding;
 mod encryption;
 mod mul;
 mod noise;
+mod polynomial;
 mod preparation;
