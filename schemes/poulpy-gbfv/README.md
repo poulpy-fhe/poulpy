@@ -46,8 +46,12 @@ The crate currently exposes:
   through the core BSGS engine with GBFV operations;
 - `polynomial`: bootstrapping polynomials precomputed on the host, starting with the lowest
   digit removal polynomial modulo `p^2`;
+- `eval_map`: sparse matrices over `Z / p^e` and Magma's factorized SlotToCoeff and
+  CoeffToSlot maps, in the natural slot order, on the host;
+- `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
+  an optional folding constant and defining modulus, on core's BSGS schedule;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
-  decryption, addition, multiplication and automorphism tests, generic over the backend, registered with
+  decryption, addition, multiplication, automorphism, polynomial and linear map tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
   `gbfv_encryption_parity_test_suite!`.
 

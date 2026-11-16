@@ -4,6 +4,7 @@ mod batch_encoder;
 mod ciphertext;
 mod ciphertext_prepared;
 pub(crate) mod coeffs;
+mod linear_map;
 mod plaintext;
 mod plaintext_modulus;
 mod plaintext_modulus_prepared;
@@ -17,6 +18,7 @@ pub use batch_encoder::GBFVBatchEncoder;
 pub(crate) use batch_encoder::is_prime;
 pub use ciphertext::*;
 pub use ciphertext_prepared::GBFVCiphertextPrepared;
+pub use linear_map::GBFVLinearMap;
 pub use plaintext::*;
 pub use plaintext_modulus::GBFVPlaintextModulus;
 pub use plaintext_modulus_prepared::{

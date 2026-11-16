@@ -15,8 +15,9 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism and polynomial evaluation operations on `Module` |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext and the prepared polynomial |
+//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism and polynomial evaluation operations on `Module`, and the precomputation of linear maps |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial and the precomputed linear map |
+//! | [`eval_map`] | Sparse matrices over `Z / p^e` and the factorized SlotToCoeff and CoeffToSlot maps, on the host |
 //! | [`oep`] | The backend extension points |
 //! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
@@ -33,6 +34,7 @@
 
 pub mod api;
 mod delegates;
+pub mod eval_map;
 pub mod layouts;
 pub mod oep;
 pub mod polynomial;

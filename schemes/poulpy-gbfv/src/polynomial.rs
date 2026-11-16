@@ -1,7 +1,7 @@
 //! Precomputed polynomials for GBFV bootstrapping, computed on the host.
 
 use anyhow::{Result, ensure};
-use dashu_int::{UBig, ops::BitTest};
+use dashu_int::{IBig, UBig, ops::BitTest};
 
 use crate::layouts::is_prime;
 
@@ -151,6 +151,38 @@ fn poly_div_monic(a: &[UBig], divisor: &[UBig], q: &UBig) -> (Vec<UBig>, Vec<UBi
     }
     rem.resize(degree, UBig::ZERO);
     (quotient, rem)
+}
+
+/// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()` a power of two, `galois` odd: the ring
+/// automorphism, a signed permutation of the coefficients.
+pub(crate) fn ring_automorphism(a: &[IBig], galois: i64) -> Vec<IBig> {
+    let n: usize = a.len();
+    let two_n: i64 = 2 * n as i64;
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (j, c) in a.iter().enumerate() {
+        let e: usize = (j as i64 * galois).rem_euclid(two_n) as usize;
+        if e < n {
+            res[e] += c;
+        } else {
+            res[e - n] -= c;
+        }
+    }
+    res
+}
+
+/// The inverse of the odd `galois` modulo `2n`, `n` a power of two: `galois^(n - 1)`, as the
+/// units modulo `2n` form a group of order `n`.
+pub(crate) fn galois_inverse(galois: i64, n: usize) -> i64 {
+    let two_n: i64 = 2 * n as i64;
+    let (mut base, mut exponent, mut res): (i64, usize, i64) = (galois.rem_euclid(two_n), n - 1, 1);
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            res = res * base % two_n;
+        }
+        base = base * base % two_n;
+        exponent >>= 1;
+    }
+    res
 }
 
 #[cfg(test)]
