@@ -519,6 +519,9 @@ mod tests {
     use super::*;
 
     /// A primitive root of unity of order `order` modulo `p^2`, `p = 1` modulo `order`.
+    /// The Fermat prime `2^16 + 1`, the characteristic of the tests.
+    const FERMAT_P: u64 = 65_537;
+
     fn root(p: u64, order: u64) -> (UBig, UBig) {
         let q: UBig = UBig::from(p) * UBig::from(p);
         let ring_p: ConstDivisor = ConstDivisor::new(UBig::from(p));
@@ -601,7 +604,7 @@ mod tests {
 
     #[test]
     fn closed_form_inverses_invert_the_factors() {
-        let (q, r) = root(193, 64);
+        let (q, r) = root(FERMAT_P, 64);
         let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::new(&q, &r, 64).unwrap();
         // A butterfly of size `dim` reads a root of order `4 dim`, a CRT factor of size `dim`
         // one of order `2 dim`: both at most 64.
@@ -622,7 +625,7 @@ mod tests {
 
     #[test]
     fn slot_to_coeff_and_coeff_to_slot_products() {
-        let (q, r) = root(193, 64);
+        let (q, r) = root(FERMAT_P, 64);
         let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::new(&q, &r, 64).unwrap();
         for (dim, nb) in SHAPES {
             let sp: usize = dim / nb;
@@ -660,7 +663,7 @@ mod tests {
 
     #[test]
     fn group_factors_multiplies_in_evaluation_order() {
-        let (q, r) = root(193, 64);
+        let (q, r) = root(FERMAT_P, 64);
         let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::new(&q, &r, 64).unwrap();
         let factors: Vec<GBFVSparseMatrix> = roots.gbfv_factors(16, 8, true).unwrap();
         let n: usize = factors.len();

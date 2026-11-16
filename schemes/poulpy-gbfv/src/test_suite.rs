@@ -4217,9 +4217,10 @@ where
     );
 }
 
-/// The characteristic of the linear map tests, `1` modulo `2 * 512`, so the BFV-domain encoder
-/// of `t = p` with Hensel exponent 2 has all 512 slots modulo `p^2`.
-const LT_P: u64 = 12_289;
+/// The characteristic of the linear map tests, the Fermat prime `2^16 + 1`, `1` modulo
+/// `2 * 512`, so the BFV-domain encoder of `t = p` with Hensel exponent 2 has all 512 slots
+/// modulo `p^2`.
+const LT_P: u64 = 65_537;
 
 /// The BFV-domain encoder of the linear map tests: `t = p`, Hensel exponent 2, degree 512.
 fn lt_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<BE> {
