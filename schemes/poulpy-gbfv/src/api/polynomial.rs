@@ -15,7 +15,8 @@ use crate::{
 /// A polynomial `f(x) = sum_i c_i x^i` with integer coefficients, composed with an optional
 /// ring element `el`, is precomputed once, offline, by [`Self::gbfv_polynomial_prepare_host`]
 /// into a [`GBFVPolynomialPrepared`] of `el f(x)` for one plaintext modulus `t`: its
-/// coefficients are split into baby steps of `2^ceil(bit_len(deg) / 2)` powers, and each
+/// coefficients are split into baby steps of `2^s` powers, `s` the depth-optimal split of the CKKS
+/// evaluation (`SplitStrategy::MinDepth`), and each
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
 /// block. So a constant `el` folds into the evaluation at no online cost. [`Self::gbfv_polynomial_evaluate`] then evaluates `f` at a ciphertext with the core

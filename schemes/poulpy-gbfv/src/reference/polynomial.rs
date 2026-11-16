@@ -214,11 +214,19 @@ where
     }
 }
 
-/// The number of powers per baby step of a polynomial of `degree`: `2^ceil(bit_len(degree) /
-/// 2)`, at least 2, so a block starts at an even power and keeps the polynomial's parity.
+/// The `log2` of the number of powers per baby step of a polynomial of `degree`: the
+/// depth-optimal split of the CKKS evaluation (`SplitStrategy::MinDepth`, core's
+/// `min_depth_split`), copied as core keeps it private. With `L = bit_len(degree)` and
+/// `s = floor(L / 2)`, it compares the multiplication counts of the splits `s` and `s + 1`,
+/// `2^s + 2^(L - s) + L - s - 3` and `2^(s + 1) + 2^(L - s - 1) + L - s - 4`, and takes `s + 1`
+/// when the first is larger. It is at least 1, so a block starts at an even power and keeps the
+/// polynomial's parity.
 pub(crate) fn log_split(degree: usize) -> usize {
-    let bits: usize = (usize::BITS - degree.leading_zeros()) as usize;
-    bits.div_ceil(2).max(1)
+    let log_degree: i64 = (usize::BITS - degree.leading_zeros()) as i64;
+    let s: i64 = log_degree >> 1;
+    let a: i64 = (1 << s) + (1 << (log_degree - s)) + log_degree - s - 3;
+    let b: i64 = (1 << (s + 1)) + (1 << (log_degree - s - 1)) + log_degree - s - 4;
+    (if a > b { s + 1 } else { s }).max(1) as usize
 }
 
 /// The powers of `x` a BSGS evaluation of `poly` reads: those of a baby step of its parity
@@ -550,4 +558,26 @@ where
     }
     basis.set_power(power, value);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_core::layouts::{Basis, Polynomial, SplitStrategy};
+
+    use super::log_split;
+
+    /// The split is the one the CKKS evaluation takes for every degree: core's
+    /// `SplitStrategy::MinDepth` decomposition, through its public interface.
+    #[test]
+    fn log_split_is_the_ckks_min_depth_split() {
+        for degree in 1..=512usize {
+            let mut coeffs: Vec<f64> = vec![0.0; degree + 1];
+            coeffs[degree] = 1.0;
+            let ckks = Polynomial::new(Basis::Monomial, coeffs)
+                .decompose_bsgs_with(SplitStrategy::MinDepth, |_| Ok(()))
+                .unwrap()
+                .log_split();
+            assert_eq!(log_split(degree), ckks.max(1), "degree {degree}");
+        }
+    }
 }
