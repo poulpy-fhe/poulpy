@@ -4339,9 +4339,11 @@ where
 /// factor its own map and all factors in one. SlotToCoeff of a vector `v` on the slots `sp k`,
 /// `sp = dim / nb_slots`, is a ring element of the subring of degree `dim` whose coefficient at
 /// `sp j(k)` is `v_(sp k) / sp`, `j` [`slot_to_coeff_position`]: bit reversal, then for GBFV
-/// the cyclic shift; its trace to the subring of degree `nb_slots` is the ring element with
-/// exactly `v_(sp k)` there and zero elsewhere. CoeffToSlot of a ring element of the subring of degree `nb_slots` has
-/// the coefficient at `sp j(k)` in slot `sp k` and zero in the other slots.
+/// the cyclic shift. These are all the coefficients of the subring of degree `nb_slots`; the
+/// others are unspecified: the bootstrapping projects onto that subring with the scaled trace
+/// after ModRaise and compensates the factor `1 / sp` with a post-multiplier folded into the
+/// polynomial evaluation. CoeffToSlot of a ring element of the subring of degree `nb_slots`
+/// has the coefficient at `sp j(k)` in slot `sp k` and zero in the other slots.
 pub fn test_gbfv_linear_map_slot_to_coeff<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
@@ -4380,7 +4382,6 @@ where
                     let a: Vec<IBig> = maps.iter().fold(encode_periodic(module, &encoder, &v), |x, map| {
                         evaluate_linear_map_host(map, &x)
                     });
-                    let mut want: Vec<UBig> = vec![UBig::ZERO; 512];
                     for k in 0..nb {
                         let position: usize = stride * sp * slot_to_coeff_position(k, dim, nb);
                         assert_eq!(
@@ -4388,15 +4389,7 @@ where
                             &v[sp * k] * &sp_inv % &q,
                             "SlotToCoeff, {context}: slot {k}"
                         );
-                        want[position] = v[sp * k].clone();
                     }
-                    // The trace to the subring of degree `nb`, over `X -> X^(1 + 2 nb i)`,
-                    // `i < sp`, clears the other coefficients and multiplies by `sp`.
-                    let traced: Vec<IBig> = (0..sp).fold(vec![IBig::ZERO; 512], |acc, i| {
-                        sum(&acc, &ring_automorphism(&a, (1 + 2 * nb * i) as i64))
-                    });
-                    let got: Vec<UBig> = traced.iter().map(|c| reduce(c, &q)).collect();
-                    assert_eq!(got, want, "SlotToCoeff then trace, {context}");
                 } else {
                     let coeffs: Vec<UBig> = reduced(&pseudo_random(nb, 5000 + index as u64, 40), &q);
                     let mut a: Vec<IBig> = vec![IBig::ZERO; 512];
