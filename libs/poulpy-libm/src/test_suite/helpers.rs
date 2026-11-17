@@ -45,12 +45,12 @@ pub(super) fn gen_composite<F, BE>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) -> (
-    SignComposite<F, CKKSPlaintext<BE::OwnedBuf, BE::ZnxWord, BE::Ring>>,
+    SignComposite<F, CKKSPlaintext<BE::OwnedBuf, BE::ZnxWord, Standard>>,
     SignComposite<F, CKKSPlaintext<AlignedBuf, i64, Standard>>,
     usize,
 )
 where
-    BE: TestContextBackend<Ring = Standard>,
+    BE: TestContextBackend,
     Module<BE>: TestContextModule<BE>,
     F: CKKSScalar + TestScalar,
 {
@@ -86,6 +86,7 @@ pub(super) fn params_for_with_headroom(base: &CKKSTestParams, consumed: usize, h
         base2k: base.base2k,
         k,
         prec_meta: GLWEPlaintextMeta {
+            slot_layout: poulpy_core::layouts::SlotLayout::Full,
             log_sparsity: 0,
             scale: Scale::Log(log_delta),
             slots: Default::default(),

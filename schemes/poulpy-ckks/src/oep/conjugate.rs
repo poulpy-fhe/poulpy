@@ -4,7 +4,7 @@ use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
     prepared::GLWEAutomorphismKeyPreparedBackendRef,
 };
-use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{CKKSCtBounds, SetCKKSInfos};
 
@@ -14,7 +14,7 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSConjugateImpl: Backend<Ring = Standard> {
+pub unsafe trait CKKSConjugateImpl: Backend {
     /// Default body: `ckks_conjugate_into_derived`, the selected `ckks_conjugate_rotate_into` with `k = 0`, within
     /// [`Self::ckks_conjugate_tmp_bytes`].
     fn ckks_conjugate_into<Dst, Src, H>(
@@ -68,7 +68,7 @@ pub unsafe trait CKKSConjugateImpl: Backend<Ring = Standard> {
 
     /// Scratch bound of [`Self::ckks_conjugate_with_key_into`] and [`Self::ckks_conjugate_with_key_assign`]; may report
     /// less than the reference, never less than the body takes.
-    fn ckks_conjugate_with_key_tmp_bytes<C: GLWEInfos, K: GGLWEInfos>(
+    fn ckks_conjugate_with_key_tmp_bytes<C: CKKSCtBounds, K: GGLWEInfos>(
         module: &Module<Self>,
         ct_infos: &C,
         key_infos: &K,
@@ -114,7 +114,7 @@ pub unsafe trait CKKSConjugateImpl: Backend<Ring = Standard> {
 macro_rules! impl_ckks_conjugate_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::CKKSConjugateImpl for $be {
-            fn ckks_conjugate_with_key_tmp_bytes<C: ::poulpy_core::layouts::GLWEInfos, K: ::poulpy_core::layouts::GGLWEInfos>(
+            fn ckks_conjugate_with_key_tmp_bytes<C: $crate::CKKSCtBounds, K: ::poulpy_core::layouts::GGLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
                 key_infos: &K,

@@ -120,7 +120,7 @@ impl Context {
 
     /// Decrypts and returns the real slots.
     pub fn decrypt(&mut self, ciphertext: &Ciphertext) -> Vec<f64> {
-        ckks_decrypt_decode::<Backend, f64, EncodingFFTTable<f64>>(
+        ckks_decrypt_decode::<Backend, f64, EncodingFFTTable<f64>, Standard>(
             &self.params,
             &self.module,
             &self.encoder,
@@ -154,6 +154,7 @@ fn params_for(consumed_bits: usize) -> CKKSTestParams {
         base2k: BASE2K,
         k,
         prec_meta: GLWEPlaintextMeta {
+            slot_layout: poulpy_core::layouts::SlotLayout::Full,
             log_sparsity: 0,
             scale: Scale::Log(LOG_DELTA),
             slots: Default::default(),

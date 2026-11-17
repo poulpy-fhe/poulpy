@@ -8,18 +8,19 @@
 //! [`docs/guides/bootstrapping.md`](https://github.com/poulpy-fhe/poulpy/blob/main/docs/guides/bootstrapping.md).
 
 use core::marker::PhantomData;
+use poulpy_core::layouts::Base2K;
 use std::collections::{BTreeMap, BTreeSet};
 
 use poulpy_core::{
-    LinearTransformationPrepared,
+    GLWEDiagonalProd, LinearTransformationPrepared,
     layouts::{
-        GLWEInfos, IntPolyInfos, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy,
-        optimal_bsgs_giant_step,
+        GLWEInfos, IntPolyInfos, LinearTransformation, LinearTransformationLayout, LinearTransformationPlan,
+        LinearTransformationStrategy, optimal_bsgs_giant_step,
     },
 };
-use poulpy_hal::layouts::{Backend, Module, galois_element};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena, galois_element};
 
-use crate::{CoeffsMeta, GLWEPlaintextMeta, layouts::CKKSPlaintextOwned, numerics::CKKSFloat};
+use crate::{CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos, api::LtDiagonalMeta, layouts::CKKSPlaintextOwned, numerics::CKKSFloat};
 use num_traits::FloatConst;
 
 /// Real scalar used for plaintext DFT-matrix generation, with platform-independent
@@ -79,7 +80,7 @@ pub enum DFTOutputFormat {
 /// (`s` read right-to-left) — that reversal is the caller's, not the library's.
 /// (Symmetric schedules such as `vec![(1, g); log_slots]` are their own reverse,
 /// so the same schedule round-trips.)
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DFTPlan {
     /// Encode (IDFT) or Decode (DFT).
     pub(crate) kind: DFTType,
@@ -680,35 +681,67 @@ impl DFTPlan {
         set.into_iter().collect()
     }
 
-    /// The Galois elements of each factor, in evaluation order: the keys factor
-    /// `i` switches with, on a ciphertext `i` factors below the input width.
+    /// The Galois elements of each factor, in evaluation order.
     ///
     /// Their union is [`Self::galois_elements`] less the repack rotation of the
     /// sparse path, which belongs to no factor. An element can serve several
     /// factors.
     pub fn galois_elements_per_factor(&self, log_n: usize, cyclotomic_order: i64) -> Vec<Vec<i64>> {
-        let slot_count = self.factor_slots(log_n);
         let identity = galois_element(0, cyclotomic_order);
+        self.factor_schedules(log_n)
+            .into_iter()
+            .map(|schedule| {
+                let Some(schedule) = schedule else {
+                    return Vec::new();
+                };
+                let mut set: BTreeSet<i64> = schedule.galois_elements(cyclotomic_order).into_iter().collect();
+                set.remove(&identity);
+                set.into_iter().collect()
+            })
+            .collect()
+    }
 
+    /// The BSGS schedule of each factor, in evaluation order, `None` for a first factor left to
+    /// the modulus raise, which rotates with keys of its own.
+    fn factor_schedules(&self, log_n: usize) -> Vec<Option<LinearTransformationPlan>> {
+        let slot_count = self.factor_slots(log_n);
         self.diagonal_indexes(log_n)
             .into_iter()
             .zip(&self.schedule.steps)
             .enumerate()
             .map(|(factor, (indexes, step))| {
-                // A first factor left to the modulus raise rotates with keys of its own.
-                if factor == 0 && self.first_factor_on_raise {
-                    return Vec::new();
-                }
-                let layout = LinearTransformationLayout {
-                    indexes,
-                    slots: slot_count,
-                    strategy: self.factor_strategy(step.giant_step),
-                };
-                let mut set: BTreeSet<i64> = layout.galois_elements(cyclotomic_order).into_iter().collect();
-                set.remove(&identity);
-                set.into_iter().collect()
+                (factor != 0 || !self.first_factor_on_raise).then(|| {
+                    LinearTransformationLayout {
+                        indexes,
+                        slots: slot_count,
+                        strategy: self.factor_strategy(step.giant_step),
+                    }
+                    .index()
+                })
             })
             .collect()
+    }
+
+    /// Every rotation key of this transform, by Galois element, with the bits between the
+    /// transform's input and the widest ciphertext the key switches: evaluated factor `i` starts
+    /// `i` factor scales down, its baby rotations switch there, and its giant rotations switch
+    /// the product, one factor scale lower. The repack rotation of the sparse path switches
+    /// what the factors leave.
+    pub(crate) fn key_offsets(&self, log_n: usize, cyclotomic_order: i64) -> BTreeMap<i64, usize> {
+        let scale = self.coeffs_meta.log_delta();
+        let mut offsets = BTreeMap::new();
+        for (factor, schedule) in self.factor_schedules(log_n).iter().flatten().enumerate() {
+            charge_factor_keys(&mut offsets, schedule, factor * scale, scale, cyclotomic_order);
+        }
+        if self.is_sparse_repack(log_n) {
+            charge_key(
+                &mut offsets,
+                galois_element(1i64 << self.log_slots(), cyclotomic_order),
+                self.consumed_bits(),
+            );
+        }
+        offsets.remove(&galois_element(0, cyclotomic_order));
+        offsets
     }
 
     /// The slots the factor diagonals, hence the BSGS schedules, live in: the `2·slots` working
@@ -724,13 +757,35 @@ impl DFTPlan {
     /// [`CIConversion::Folded`](crate::layouts::CIConversion::Folded), whose maps are the last
     /// factor times diagonals of `slots` slots, none of them zero.
     pub(crate) fn last_factor_galois_elements_at(&self, log_n: usize, slots: usize, cyclotomic_order: i64) -> Vec<i64> {
+        let mut set: BTreeSet<i64> = self
+            .last_factor_schedule_at(log_n, slots)
+            .galois_elements(cyclotomic_order)
+            .into_iter()
+            .collect();
+        set.remove(&galois_element(0, cyclotomic_order));
+        set.into_iter().collect()
+    }
+
+    /// [`Self::key_offsets`] of the folded factors of
+    /// [`Self::last_factor_galois_elements_at`], which run where the last factor would.
+    pub(crate) fn last_factor_key_offsets_at(&self, log_n: usize, slots: usize, cyclotomic_order: i64) -> BTreeMap<i64, usize> {
+        let scale = self.coeffs_meta.log_delta();
+        let below = (self.num_evaluated_factors() - 1) * scale;
+        let mut offsets = BTreeMap::new();
+        let schedule = self.last_factor_schedule_at(log_n, slots);
+        charge_factor_keys(&mut offsets, &schedule, below, scale, cyclotomic_order);
+        offsets.remove(&galois_element(0, cyclotomic_order));
+        offsets
+    }
+
+    fn last_factor_schedule_at(&self, log_n: usize, slots: usize) -> LinearTransformationPlan {
         let tile = self.factor_slots(log_n).max(slots);
         let last = self
             .diagonal_indexes(log_n)
             .pop()
             .expect("a DFT plan has at least one factor");
         let step = self.schedule.steps.last().expect("a DFT plan has at least one factor");
-        let layout = LinearTransformationLayout {
+        LinearTransformationLayout {
             indexes: last
                 .into_iter()
                 .map(|index| index.rem_euclid(tile as i64))
@@ -739,10 +794,32 @@ impl DFTPlan {
                 .collect(),
             slots: tile,
             strategy: self.factor_strategy(step.giant_step),
-        };
-        let mut set: BTreeSet<i64> = layout.galois_elements(cyclotomic_order).into_iter().collect();
-        set.remove(&galois_element(0, cyclotomic_order));
-        set.into_iter().collect()
+        }
+        .index()
+    }
+}
+
+/// `below` bits for the key `p`, unless a wider use already took less.
+fn charge_key(offsets: &mut BTreeMap<i64, usize>, p: i64, below: usize) {
+    offsets.entry(p).and_modify(|seen| *seen = below.min(*seen)).or_insert(below);
+}
+
+/// The keys of a factor starting `below` bits down, with a product of `scale` bits between its
+/// baby and its giant rotations.
+fn charge_factor_keys(
+    offsets: &mut BTreeMap<i64, usize>,
+    schedule: &LinearTransformationPlan,
+    below: usize,
+    scale: usize,
+    cyclotomic_order: i64,
+) {
+    let babies = schedule.baby_steps.iter().copied();
+    for p in schedule.rotations.galois_elements(babies, [], cyclotomic_order) {
+        charge_key(offsets, p, below);
+    }
+    let giants = schedule.giant_steps.iter().copied();
+    for p in schedule.rotations.galois_elements([], giants, cyclotomic_order) {
+        charge_key(offsets, p, below + scale);
     }
 }
 
@@ -761,13 +838,16 @@ pub struct DFTMatrixFactors<BE: Backend, R = LinearTransformation<CKKSPlaintextO
     pub plan: DFTPlan,
     /// Per-factor right operands, one per factor matrix, in evaluation order.
     pub(crate) factors: Vec<R>,
+    /// The schedule of each factor, read from `factors` once they are final, for every later evaluation and query.
+    plans: Vec<LinearTransformationPlan>,
     _backend: core::marker::PhantomData<BE>,
 }
 
-impl<BE: Backend, R> DFTMatrixFactors<BE, R> {
-    pub(crate) fn new(plan: DFTPlan, factors: Vec<R>) -> Self {
+impl<BE: Backend, P> DFTMatrixFactors<BE, LinearTransformation<P>> {
+    pub(crate) fn new(plan: DFTPlan, factors: Vec<LinearTransformation<P>>) -> Self {
         Self {
             plan,
+            plans: factors.iter().map(LinearTransformation::index).collect(),
             factors,
             _backend: core::marker::PhantomData,
         }
@@ -854,6 +934,90 @@ pub struct DFTMatrix<BE: Backend, Dir, Fmt, R = LinearTransformation<CKKSPlainte
     _marker: PhantomData<(Dir, Fmt)>,
 }
 
+/// The factors a homomorphic DFT evaluates, from a compiled matrix or a view of one.
+pub trait CKKSDFTFactors<BE: Backend, Dir, Fmt> {
+    /// The operand each factor multiplies by. The DFT evaluation takes no tensor key, so a factor of ciphertext diagonals
+    /// refuses with `MissingRelinearizationKey`.
+    type Diagonal: GLWEDiagonalProd<BE> + LtDiagonalMeta + GLWEInfos;
+
+    /// The resolved plan the factors were generated from.
+    fn dft_plan(&self) -> &DFTPlan;
+
+    /// The factors, in evaluation order.
+    fn factors<'a>(&'a self) -> impl Iterator<Item = &'a LinearTransformation<Self::Diagonal>>
+    where
+        BE: 'a,
+        Dir: 'a,
+        Fmt: 'a;
+
+    /// The BSGS schedule of each of [`Self::factors`], in the same order, kept so that an evaluation or a query builds
+    /// none. The evaluation refuses with `InvalidOperand`, and its query panics, on another number of schedules than of
+    /// factors.
+    fn factor_plans(&self) -> &[LinearTransformationPlan];
+
+    /// Labels the output of a SlotsToCoeffs that ends a bootstrap.
+    fn stamp_transform_output<C: SetCKKSInfos>(&self, _ct: &mut C) {}
+}
+
+impl<BE: Backend, Dir, Fmt, P> CKKSDFTFactors<BE, Dir, Fmt> for DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>>
+where
+    P: GLWEDiagonalProd<BE> + LtDiagonalMeta + GLWEInfos,
+{
+    type Diagonal = P;
+
+    fn dft_plan(&self) -> &DFTPlan {
+        self.plan()
+    }
+
+    fn factors<'a>(&'a self) -> impl Iterator<Item = &'a LinearTransformation<P>>
+    where
+        BE: 'a,
+        Dir: 'a,
+        Fmt: 'a,
+    {
+        self.factor_operands().iter()
+    }
+
+    fn factor_plans(&self) -> &[LinearTransformationPlan] {
+        &self.inner.plans
+    }
+}
+
+/// The factors of a matrix short of the last one, from [`DFTMatrix::head`].
+pub struct HeadFactors<'a, D> {
+    dft: &'a D,
+}
+
+// The format of a matrix reads on its output, and a head stops short of it: an unsplit chain, which reads as `Standard`.
+impl<BE: Backend, Dir, Fmt, P> CKKSDFTFactors<BE, Dir, Standard>
+    for HeadFactors<'_, DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>>>
+where
+    P: GLWEDiagonalProd<BE> + LtDiagonalMeta + GLWEInfos,
+{
+    type Diagonal = P;
+
+    fn dft_plan(&self) -> &DFTPlan {
+        self.dft.plan()
+    }
+
+    fn factors<'a>(&'a self) -> impl Iterator<Item = &'a LinearTransformation<P>>
+    where
+        BE: 'a,
+        Dir: 'a,
+        Standard: 'a,
+    {
+        self.dft
+            .factor_operands()
+            .split_last()
+            .map_or(&[][..], |(_, head)| head)
+            .iter()
+    }
+
+    fn factor_plans(&self) -> &[LinearTransformationPlan] {
+        self.dft.factor_plans().split_last().map_or(&[][..], |(_, head)| head)
+    }
+}
+
 /// Prepared (resident-RHS) [`DFTMatrix`]: each factor's diagonals are kept in the
 /// convolution domain ([`LinearTransformationPrepared`]) rather than materialized
 /// per factor, trading resident memory for faster repeated evaluation. Preserves
@@ -862,6 +1026,28 @@ pub struct DFTMatrix<BE: Backend, Dir, Fmt, R = LinearTransformation<CKKSPlainte
 /// and filled from a [`DFTMatrix`] by
 /// [`CKKSDFTMatrixPreparedFactory::ckks_dft_matrix_prepare`](crate::api::CKKSDFTMatrixPreparedFactory::ckks_dft_matrix_prepare).
 pub type DFTMatrixPrepared<BE, Dir, Fmt> = DFTMatrix<BE, Dir, Fmt, LinearTransformationPrepared<BE>>;
+
+// On the reference, not the matrix: a matrix keeps one format, so the free `Fmt` of `ckks_dft_matrix_eval_assign` infers.
+impl<BE: Backend> CKKSDFTFactors<BE, Encode, Standard> for &DFTMatrixPrepared<BE, Encode, Split> {
+    type Diagonal = <DFTMatrixPrepared<BE, Encode, Split> as CKKSDFTFactors<BE, Encode, Split>>::Diagonal;
+
+    fn dft_plan(&self) -> &DFTPlan {
+        (**self).dft_plan()
+    }
+
+    fn factors<'a>(&'a self) -> impl Iterator<Item = &'a LinearTransformation<Self::Diagonal>>
+    where
+        BE: 'a,
+        Encode: 'a,
+        Standard: 'a,
+    {
+        (**self).factors()
+    }
+
+    fn factor_plans(&self) -> &[LinearTransformationPlan] {
+        (**self).factor_plans()
+    }
+}
 
 impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
     /// Wraps factor operands into the typed matrix. Internal: the caller asserts
@@ -882,6 +1068,12 @@ impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
     /// The per-factor right operands, in evaluation order.
     pub fn factor_operands(&self) -> &[R] {
         &self.inner.factors
+    }
+
+    /// The factors of this matrix short of the last one, for a caller that runs that factor in another form, such as a
+    /// [`MergedS2CFactorPrepared`](crate::layouts::MergedS2CFactorPrepared).
+    pub fn head(&self) -> HeadFactors<'_, Self> {
+        HeadFactors { dft: self }
     }
 
     /// Replaces the factor representation, preserving the resolved plan and markers.
@@ -913,6 +1105,19 @@ impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
     /// factor_log_delta`. The input ciphertext must have at least this much.
     pub fn consumed_bits(&self) -> usize {
         self.plan().consumed_bits()
+    }
+}
+
+impl<BE: Backend, Dir, Fmt, P> DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>> {
+    /// The first factor when `first` asks for it, and the matrix of the factors left once it and, when `last` asks for
+    /// it, the last one are taken out: the factors a bootstrap evaluates outside the matrix.
+    pub(crate) fn split_off(self, first: bool, last: bool) -> (Option<LinearTransformation<P>>, Self) {
+        let DFTMatrixFactors { plan, mut factors, .. } = self.inner;
+        if last {
+            factors.pop();
+        }
+        let head = first.then(|| factors.remove(0));
+        (head, Self::from_factors(DFTMatrixFactors::new(plan, factors)))
     }
 }
 
@@ -1044,11 +1249,11 @@ impl<BE: Backend, Dir, Fmt: DftFormat, R> DFTMatrix<BE, Dir, Fmt, R> {
 /// [`DFTMatrix`] stores.
 pub(crate) fn ckks_scaled_last_factors<BE, F>(
     module: &Module<BE>,
-    base2k: poulpy_core::layouts::Base2K,
+    base2k: Base2K,
     plan: &DFTPlan,
     log_n: usize,
     scales: &[crate::layouts::ComplexDiagonals<F>],
-    scratch: &mut poulpy_hal::layouts::ScratchArena<'_, BE>,
+    scratch: &mut ScratchArena<'_, BE>,
 ) -> crate::CKKSResult<DFTMatrix<BE, crate::layouts::Encode, crate::layouts::Split>>
 where
     BE: Backend,
@@ -1068,7 +1273,7 @@ where
     let factors = scales
         .iter()
         .map(|scale| {
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F>(
+            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, poulpy_hal::layouts::Standard>(
                 module,
                 base2k,
                 plan.coeffs_meta,
@@ -1081,6 +1286,111 @@ where
         .collect::<core::result::Result<Vec<_>, ::anyhow::Error>>()
         .map_err(crate::CKKSError::from)?;
     Ok(DFTMatrix::from_factors(DFTMatrixFactors::new(plan.clone(), factors)))
+}
+
+/// The bits above the binary point of a modulus at most `max`: `ceil(log2(max))`, read from the exponent and the
+/// mantissa so that no logarithm rounds and no cast overflows.
+pub(crate) fn integer_bits<F: DftScalar>(max: F) -> usize {
+    max.to_f64().filter(|&max| max > 1.0).map_or(0, |max| {
+        let bits = max.to_bits();
+        let floor = ((bits >> 52) & 0x7ff) as usize - 1023;
+        floor + usize::from(bits & ((1 << 52) - 1) != 0)
+    })
+}
+
+/// The integer bits of the largest entry [`ckks_block_scaled_last_factor`] encodes, and so the widest factor its
+/// scratch query covers.
+pub(crate) const BLOCK_SCALED_INTEGER_BITS: usize = 63;
+
+/// The budget of a factor of entries of at most [`BLOCK_SCALED_INTEGER_BITS`] integer bits: a sign bit, those bits,
+/// and one bit for what the rounding of the largest entry carries.
+pub(crate) const BLOCK_SCALED_MAX_BUDGET: usize = 2 + BLOCK_SCALED_INTEGER_BITS;
+
+/// The last factor of the transform `plan` describes at degree `2^log_n`, with the columns of block `B` scaled on the
+/// left by the slots `values[B]` as [`block_scaled`] does, encoded at scale `2^log_delta`, in a matrix of `plan` to
+/// prepare as the others. The factor keeps the rotations of the plan. `plan` is a resolved plan, such as the one a
+/// [`DFTMatrix`] stores. `InvalidOperand` for `op` when an entry has more than [`BLOCK_SCALED_INTEGER_BITS`] integer
+/// bits, before the encoding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the factor takes its op, its plan, its degree, its values and its scale beside the module and the arena"
+)]
+pub(crate) fn ckks_block_scaled_last_factor<BE, F>(
+    op: &'static str,
+    module: &Module<BE>,
+    base2k: poulpy_core::layouts::Base2K,
+    plan: &DFTPlan,
+    log_n: usize,
+    values: &[(Vec<F>, Vec<F>)],
+    log_delta: usize,
+    scratch: &mut poulpy_hal::layouts::ScratchArena<'_, BE>,
+) -> crate::CKKSResult<DFTMatrix<BE, crate::layouts::Decode, crate::layouts::Split>>
+where
+    BE: Backend,
+    Module<BE>: crate::api::CKKSEncodingOps<BE, F>,
+    F: crate::layouts::DftScalar + crate::api::CKKSEncodingScalar,
+{
+    let last = crate::layouts::dft_matrices::ckks_dft_matrices_gen::<F>(plan, log_n)
+        .pop()
+        .expect("a DFT plan has at least one factor");
+    let merged = block_scaled(&last, values);
+    let step = plan.schedule.steps.last().expect("a DFT plan has at least one factor");
+    let max = merged
+        .indexes()
+        .iter()
+        .flat_map(|&d| [merged.re.get(d), merged.im.get(d)])
+        .flatten()
+        .flatten()
+        .fold(F::one(), |m, v| m.max(v.abs()));
+    let integer = integer_bits(max);
+    crate::ckks_ensure_operand!(
+        op,
+        integer <= BLOCK_SCALED_INTEGER_BITS,
+        "an entry of the factor exceeds 2^63"
+    );
+    // A sign bit, the integer bits of the largest entry, and one bit for what its rounding carries.
+    let budget = 2 + integer;
+    let coeffs_meta = crate::CoeffsMeta::from_delta_budget(log_delta, budget);
+    let factor = crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, poulpy_hal::layouts::Standard>(
+        module,
+        base2k,
+        coeffs_meta,
+        &merged,
+        plan.factor_strategy(step.giant_step),
+        false,
+        scratch,
+    )
+    .map_err(crate::CKKSError::from)?;
+    let mut plan = plan.clone();
+    plan.coeffs_meta = coeffs_meta;
+    Ok(DFTMatrix::from_factors(DFTMatrixFactors::new(plan, vec![factor])))
+}
+
+/// The diagonals of `last`, a factor of `slots` slots, with the columns of block `B` scaled on the left by the slots
+/// `values[B]`: `M[j][c]` becomes `values[c / m][j]·M[j][c]` for blocks of `m` columns. The diagonals keep their
+/// indexes, so the factor keeps its keys.
+fn block_scaled<F: DftScalar>(
+    last: &crate::layouts::ComplexDiagonals<F>,
+    values: &[(Vec<F>, Vec<F>)],
+) -> crate::layouts::ComplexDiagonals<F> {
+    use poulpy_core::layouts::Diagonals;
+
+    let slots = last.slots();
+    let m = slots / values.len();
+    let mut scaled = crate::layouts::ComplexDiagonals::new(Diagonals::new(slots), Diagonals::new(slots));
+    for d in last.indexes() {
+        let at = |part: &Diagonals<F>, j: usize| part.get(d).map_or(F::zero(), |v| v[j % v.len()]);
+        let (mut re, mut im) = (Vec::with_capacity(slots), Vec::with_capacity(slots));
+        for j in 0..slots {
+            let (scale_re, scale_im) = &values[(j + d as usize) % slots / m];
+            let (a, b, c, e) = (at(&last.re, j), at(&last.im, j), scale_re[j], scale_im[j]);
+            re.push(a * c - b * e);
+            im.push(a * e + b * c);
+        }
+        scaled.re.set(d, re);
+        scaled.im.set(d, im);
+    }
+    scaled
 }
 
 #[cfg(test)]
@@ -1139,6 +1449,90 @@ mod tests {
             let own_tile = plan.galois_elements_per_factor(log_n, order).pop().unwrap();
             assert_eq!(own_tile == want, !power_of_two_keys, "power_of_two_keys={power_of_two_keys}");
         }
+    }
+
+    /// A transform with its last factor scaled per block matches the split-and-multiply convolution: each coset of
+    /// the coefficients times its own polynomial. Before the last factor, block `B` holds the coset `bitrev(B)`.
+    #[test]
+    fn block_scaled_last_factor_is_the_convolution() {
+        use poulpy_core::layouts::Evaluate;
+        use poulpy_hal::source::Source;
+
+        let (log_n, cosets) = (10usize, 8usize);
+        let (n, half) = (1usize << log_n, 1usize << (log_n - 1));
+        let plan = plan(DFTType::Decode, &[3, 3, 3], DFTOutputFormat::SplitRealAndImag)
+            .with_optimal_bsgs(log_n)
+            .resolved_at(log_n);
+        let factors = crate::reference::dft::ckks_dft_matrices_gen::<f64>(&plan, log_n);
+        let strategies: Vec<_> = plan
+            .schedule
+            .steps
+            .iter()
+            .map(|s| plan.factor_strategy(s.giant_step))
+            .collect();
+        let bitrev = |k: usize, bits: u32| k.reverse_bits() >> (usize::BITS - bits);
+        let order = 2 * n as u64;
+        let mut roots = Vec::with_capacity(half);
+        let mut pow5 = 1u64;
+        for _ in 0..half {
+            roots.push(pow5);
+            pow5 = pow5 * 5 % order;
+        }
+        let eval = |poly: &[f64]| -> (Vec<f64>, Vec<f64>) {
+            let (mut re, mut im) = (vec![0.0; half], vec![0.0; half]);
+            for (j, &root) in roots.iter().enumerate() {
+                for (e, &c) in poly.iter().enumerate().filter(|&(_, &c)| c != 0.0) {
+                    let angle = std::f64::consts::PI * ((root * e as u64 % order) as f64) / n as f64;
+                    re[j] += c * angle.cos();
+                    im[j] += c * angle.sin();
+                }
+            }
+            (re, im)
+        };
+
+        // A complex input: coefficient `bitrev(k)` holds its real part, `N/2 + bitrev(k)` its imaginary part.
+        let mut source = Source::new([5; 32]);
+        let z_re: Vec<f64> = (0..half).map(|_| source.next_f64(-1.0, 1.0)).collect();
+        let z_im: Vec<f64> = (0..half).map(|_| source.next_f64(-1.0, 1.0)).collect();
+        let mut coeffs = vec![0.0; n];
+        for k in 0..half {
+            coeffs[bitrev(k, half.trailing_zeros())] = z_re[k];
+            coeffs[half + bitrev(k, half.trailing_zeros())] = z_im[k];
+        }
+        let head = factors[..2]
+            .iter()
+            .zip(&strategies)
+            .fold((z_re, z_im), |(re, im), (factor, &strategy)| {
+                factor.evaluate((&re, &im), strategy)
+            });
+
+        // Each coset times its own polynomial, the slow way.
+        let kernels: Vec<Vec<f64>> = (0..cosets)
+            .map(|_| {
+                let mut poly = vec![0.0; n];
+                for _ in 0..5 {
+                    poly[source.next_u64n(n as u64, n as u64 - 1) as usize] = source.next_f64(-2.0, 2.0);
+                }
+                poly
+            })
+            .collect();
+        let mut product = vec![0.0; n];
+        for (idx, &c) in coeffs.iter().enumerate() {
+            for (e, &w) in kernels[idx % cosets].iter().enumerate().filter(|&(_, &w)| w != 0.0) {
+                let (d, sign) = if idx + e < n { (idx + e, 1.0) } else { (idx + e - n, -1.0) };
+                product[d] += sign * w * c;
+            }
+        }
+        let (want_re, want_im) = eval(&product);
+
+        let values: Vec<(Vec<f64>, Vec<f64>)> = (0..cosets).map(|b| eval(&kernels[bitrev(b, 3)])).collect();
+        let (got_re, got_im) = block_scaled(&factors[2], &values).evaluate((&head.0, &head.1), strategies[2]);
+        let err = got_re
+            .iter()
+            .zip(&want_re)
+            .chain(got_im.iter().zip(&want_im))
+            .fold(0.0f64, |e, (g, w)| e.max((g - w).abs()));
+        assert!(err < 1e-9, "merged against split-and-multiply: {err:e}");
     }
 
     #[test]

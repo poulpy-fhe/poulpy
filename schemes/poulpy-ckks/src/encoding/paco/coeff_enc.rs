@@ -15,7 +15,6 @@
 //! polynomials `b̃_v^{(r)}` packed (per chunk `r`, one `2C`-wide block per
 //! `v`) exactly like the σ_t vectors of [`key`](super::key).
 
-use crate::CKKSModuleInfos;
 use crate::layouts::CKKSPlaintextOwned;
 use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{Base2K, GLWE, GLWEInfos, LWEInfos};
@@ -23,7 +22,7 @@ use poulpy_hal::layouts::{Backend, HostDataRef, Module, Standard, VecZnx};
 
 use crate::api::{CKKSEncodingOps, CKKSPaCoScalar};
 use crate::{
-    GLWEPlaintextMeta, Scale,
+    GLWEPlaintextMeta, Scale, SlotLayout,
     layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
 };
 
@@ -202,7 +201,7 @@ where
     // Host reference encoder: recomposes the ciphertext limbs through the i64
     // `decode_vec_i64` path, so it applies only to an i64-word backend. Device
     // backends bypass it via the OEP impl.
-    BE: Backend<ZnxWord = i64, Ring = Standard>,
+    BE: Backend<ZnxWord = i64>,
     Module<BE>: CKKSPlaintextAlloc<BE> + CKKSEncodingOps<BE, F>,
     D: HostDataRef,
     F: CKKSPaCoScalar,
@@ -256,11 +255,12 @@ where
             *re_slot = value.re;
             *im_slot = value.im;
         }
-        let mut pt = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots(), base2k, k_pt.into());
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(plan.half_n(), base2k, k_pt.into());
         pt.set_meta_checked(GLWEPlaintextMeta {
             scale: Scale::Log(log_delta),
             slots: SlotsKind::Complex,
             log_sparsity: 0,
+            slot_layout: SlotLayout::Full,
         })?;
         encoding_values[..re.len()].copy_from_slice(&re);
         encoding_values[re.len()..].copy_from_slice(&im);

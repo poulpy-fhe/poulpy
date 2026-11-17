@@ -11,30 +11,37 @@ use super::{
     },
 };
 use crate::{
-    CKKSCtBounds, CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotsKind,
+    CKKSCtBounds, CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotLayout, SlotsKind,
     api::{
-        CKKSAllOpsTmpBytes, CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingHostOps, CKKSEncodingOps,
-        CKKSEncodingScalar,
+        CKKSAllOpsTmpBytes, CKKSBootstrappingOps, CKKSCopyOps, CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps,
+        CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSLinearTransformationOps, CKKSPow2Ops,
     },
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys, BootstrappingPipeline,
-        BootstrappingPlan, BootstrappingTechniques, CKKSPlaintextOwned, DFTOutputFormat, DFTPlan, DFTType,
-        EncapsulationKeysLayout, EncodedLut, EvalModPlan, EvalModType, EvalRoundPlus, SparseSecretEncapsulation,
+        BootstrappingPlan, BootstrappingTechniques, CKKSCiphertextOwned, CKKSPlaintextOwned, DFTOutputFormat, DFTPlan, DFTType,
+        Decode, DftScalar, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan, EvalModType, EvalRoundPlus,
+        SparseSecretEncapsulation,
     },
     oep::{CKKSBootstrappingImpl, CKKSEncapsulatedModUpImpl},
     polynomial::SplitStrategy,
-    test_suite::CKKSTestParams,
+    test_suite::{CKKSTestParams, presets::compile_context},
 };
 use poulpy_core::{
-    GLWEAdd, GLWEDiagonalProd, GLWEFill,
+    GLWEAdd, GLWEDiagonalProd, GLWEFill, GLWELinearTransformationBabyStepsBytesOf,
+    ScratchArenaTakeGLWELinearTransformationBabySteps,
     api::{GGLWEPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{
         GGLWEInfos, GGLWELayout, GGLWEPrepared, GLWEAutomorphismKeyPrepared, GLWELayout, GLWETensorKeyPrepared, GLWEToBackendRef,
-        LWEInfos, TorusPrecision,
-        prepared::{GGLWEPreparedToBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedToBackendRef},
+        GetAutomorphismKey, LWEInfos, TorusPrecision,
+        prepared::{
+            GGLWEPreparedToBackendRef, GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef,
+            GLWETensorKeyPreparedToBackendRef,
+        },
     },
 };
-use poulpy_hal::layouts::{Backend, CyclotomicOrder, HostBytesBackend, HostStaged, Module};
+use poulpy_hal::layouts::{
+    Backend, ConjugateInvariant, CyclotomicOrder, HostBytesBackend, HostStaged, Module, Ring, ScratchArena, Standard,
+};
 
 fn run<BE>(params: CKKSTestParams, module: &Module<BE>) -> Vec<(Result<(), String>, Snapshot, Snapshot)>
 where
@@ -79,6 +86,7 @@ where
                 scale: Scale::Log(b),
                 slots: SlotsKind::Complex,
                 log_sparsity: 1,
+                slot_layout: SlotLayout::Full,
             },
         };
         let dst_layout = CKKSLayout {
@@ -126,8 +134,8 @@ where
             }
             results.push((
                 result.map_err(|error| error.to_string()),
-                snapshot::<BE, _>(&src),
-                snapshot::<BE, _>(&dst),
+                snapshot::<BE, _, Standard>(&src),
+                snapshot::<BE, _, Standard>(&dst),
             ));
         }
     }
@@ -158,6 +166,7 @@ where
                 scale: Scale::Log(b),
                 slots: SlotsKind::Complex,
                 log_sparsity: 1,
+                slot_layout: SlotLayout::Full,
             },
         };
         let dst_layout = CKKSLayout {
@@ -210,8 +219,8 @@ where
             }
             results.push((
                 result.map_err(|error| error.to_string()),
-                snapshot::<BE, _>(&src),
-                snapshot::<BE, _>(&dst),
+                snapshot::<BE, _, Standard>(&src),
+                snapshot::<BE, _, Standard>(&dst),
             ));
         }
     }
@@ -237,30 +246,46 @@ where
     assert_eq!(want, run(params, module_test), "encapsulated ModUp differs");
 }
 
+/// The dense-to-sparse key and, unless the raise applies the first factor, the sparse-to-dense key.
+type FixtureEncapsulationKeys<BE, Rg> = (FixtureSwitchingKey<BE, Rg>, Option<FixtureSwitchingKey<BE, Rg>>);
+
 /// Fixture key store of the bootstrapping parity tests: identical coefficients
 /// on every backend, each preparing its own representation.
-pub struct FixtureKeys<BE: Backend> {
-    rotation_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
-    tensor_key: GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
-    encapsulation_keys: Option<(FixtureSwitchingKey<BE>, FixtureSwitchingKey<BE>)>,
+pub struct FixtureKeys<BE: Backend, Rg: Ring = Standard> {
+    rotation_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg>>,
+    tensor_key: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg>,
+    encapsulation_keys: Option<FixtureEncapsulationKeys<BE, Rg>>,
+    first_factor_keys: HashMap<i64, FixtureSwitchingKey<BE, Rg>>,
 }
 
-type FixtureSwitchingKey<BE> = GGLWEPrepared<<BE as Backend>::OwnedBuf, BE>;
+type FixtureSwitchingKey<BE, Rg = Standard> = GGLWEPrepared<<BE as Backend>::OwnedBuf, BE, Rg>;
+
+impl<BE: Backend, Rg: Ring> GetAutomorphismKey<BE, Rg> for FixtureKeys<BE, Rg>
+where
+    GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg>: GLWEAutomorphismKeyPreparedToBackendRef<BE, Rg>,
+{
+    fn lookup_automorphism_key(
+        &self,
+        p: i64,
+        k: TorusPrecision,
+    ) -> poulpy_core::Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>> {
+        self.rotation_keys.lookup_automorphism_key(p, k)
+    }
+}
 
 impl<BE: Backend> BootstrappingLinearKeys<BE> for FixtureKeys<BE>
 where
     GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE>,
     GGLWEPrepared<BE::OwnedBuf, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
-    type RotationKeys = HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>;
     type SwitchingKey = GGLWEPrepared<BE::OwnedBuf, BE>;
 
-    fn rotation_keys(&self) -> &Self::RotationKeys {
-        &self.rotation_keys
+    fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
+        self.encapsulation_keys.as_ref().map(|(d2s, s2d)| (d2s, s2d.as_ref()))
     }
 
-    fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
-        self.encapsulation_keys.as_ref().map(|(d2s, s2d)| (d2s, Some(s2d)))
+    fn first_factor_key(&self, rotation: i64) -> Option<&Self::SwitchingKey> {
+        self.first_factor_keys.get(&rotation)
     }
 }
 
@@ -268,19 +293,37 @@ impl<BE: Backend> BootstrappingKeys<BE> for FixtureKeys<BE>
 where
     GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE>,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE>,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, ConjugateInvariant>: GLWETensorKeyPreparedToBackendRef<BE, ConjugateInvariant>,
     GGLWEPrepared<BE::OwnedBuf, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
     type TensorKey = GLWETensorKeyPrepared<BE::OwnedBuf, BE>;
+    type CITensorKey = GLWETensorKeyPrepared<BE::OwnedBuf, BE, ConjugateInvariant>;
+    type TraceKey = GGLWEPrepared<BE::OwnedBuf, BE>;
+    type EmbedKey = GGLWEPrepared<BE::OwnedBuf, BE>;
 
-    fn tensor_key(&self) -> &Self::TensorKey {
-        &self.tensor_key
+    fn tensor_key(&self) -> Option<&Self::TensorKey> {
+        Some(&self.tensor_key)
+    }
+
+    fn ci_tensor_key(&self) -> Option<&Self::CITensorKey> {
+        None
+    }
+
+    fn conversion_keys(&self) -> Option<(&Self::TraceKey, &Self::EmbedKey)> {
+        None
     }
 }
 
 const LOG_MSG_RATIO: usize = 4;
 
 /// A small full-slot recipe: one radix-2 layer per factor and a degree-8 EvalMod.
-fn plan(pipeline: BootstrappingPipeline, log_slots: usize, encapsulate: bool, eval_round: bool) -> BootstrappingPlan {
+fn plan(
+    pipeline: BootstrappingPipeline,
+    log_slots: usize,
+    encapsulate: bool,
+    eval_round: bool,
+    first_factor_on_raise: bool,
+) -> BootstrappingPlan {
     let meta = CoeffsMeta::from_delta_budget;
     let dft = |kind, log_delta| {
         DFTPlan::new(
@@ -300,7 +343,11 @@ fn plan(pipeline: BootstrappingPipeline, log_slots: usize, encapsulate: bool, ev
                 coeffs_to_slots_bypass: dft(DFTType::Encode, 20),
             }),
         },
-        dft(DFTType::Encode, 14),
+        if first_factor_on_raise {
+            dft(DFTType::Encode, 14).with_first_factor_on_raise()
+        } else {
+            dft(DFTType::Encode, 14)
+        },
         EvalModPlan {
             eval_mod_type: EvalModType::CosHK,
             log_msg_ratio: LOG_MSG_RATIO,
@@ -337,6 +384,7 @@ fn ct_layout(n: usize, base2k: usize, k: usize, log_delta: usize, slots: SlotsKi
             scale: Scale::Log(log_delta),
             slots,
             log_sparsity: 0,
+            slot_layout: SlotLayout::Full,
         },
     }
 }
@@ -347,37 +395,41 @@ fn keys_layout(
     atk: &GGLWELayout,
     d2s: &GGLWELayout,
     s2d: &GGLWELayout,
+    first: Option<&GGLWELayout>,
     encapsulate: bool,
 ) -> BootstrappingKeysLayout {
     BootstrappingKeysLayout {
         rotation_keys: elements.map(|p| (p, (*atk).into())).collect(),
-        first_factor_key: None,
+        first_factor_key: first.map(|key| (*key).into()),
         conversion_keys: None,
         tensor_key: (*atk).into(),
         encapsulation: encapsulate.then(|| EncapsulationKeysLayout {
             dense_to_sparse: (*d2s).into(),
-            sparse_to_dense: Some((*s2d).into()),
+            sparse_to_dense: first.is_none().then(|| (*s2d).into()),
         }),
     }
 }
 
-fn fixture_keys<BE>(
+fn fixture_keys<BE, Rg: Ring>(
     module: &Module<BE>,
     plan: &BootstrappingPlan,
     atk: &GGLWELayout,
     d2s: &GGLWELayout,
     s2d: &GGLWELayout,
-) -> FixtureKeys<BE>
+    first: Option<&GGLWELayout>,
+) -> FixtureKeys<BE, Rg>
 where
     BE: Backend<ZnxWord = i64>,
-    Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE>
-        + GLWETensorKeyPreparedFactory<BE>
-        + GGLWEPreparedFactory<BE>
-        + GLWEFill<BE>
+    Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE, Rg>
+        + GLWETensorKeyPreparedFactory<BE, Rg>
+        + GGLWEPreparedFactory<BE, Rg>
+        + GLWEFill<BE, Rg>
+        + crate::api::CKKSRightOperandPreparedFactory<BE, Rg>
         + CyclotomicOrder,
 {
+    let log_n = module.n().ilog2() as usize;
     let rotation_keys = plan
-        .galois_elements(module.n().ilog2() as usize, module.cyclotomic_order())
+        .galois_elements(log_n, module.cyclotomic_order::<Rg>())
         .into_iter()
         .chain([-1])
         .map(|p| (p, prepared_automorphism_key(module, atk, p, (p as u8).wrapping_add(71))))
@@ -385,15 +437,57 @@ where
     FixtureKeys {
         rotation_keys,
         tensor_key: prepared_tensor_key(module, atk, 73),
-        encapsulation_keys: plan
-            .sparse_secret_hamming_weight()
-            .map(|_| (prepared_gglwe(module, d2s, 79), prepared_gglwe(module, s2d, 83))),
+        encapsulation_keys: plan.sparse_secret_hamming_weight().map(|_| {
+            (
+                prepared_gglwe(module, d2s, 79),
+                first.is_none().then(|| prepared_gglwe(module, s2d, 83)),
+            )
+        }),
+        first_factor_keys: first.map_or_else(HashMap::new, |key| {
+            plan.coeffs_to_slots()
+                .first_factor_rotations(log_n)
+                .into_iter()
+                .map(|rotation| (rotation, prepared_gglwe(module, key, (rotation as u8).wrapping_add(113))))
+                .collect()
+        }),
     }
 }
 
 type Outcome = (Result<(), String>, Vec<Snapshot>);
 
-fn run_bootstrap<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Outcome>
+/// Snapshots of the hand composition of one case: the raise, the EvalRound+ bypass when the plan has one,
+/// CoeffsToSlots and the EvalMod or LUT output.
+type Steps = Vec<Snapshot>;
+
+/// Pipeline, encapsulation, EvalRound+, input slot kind and functional bootstrap of each fixture case.
+type CaseShape = (BootstrappingPipeline, bool, bool, SlotsKind, bool);
+
+const CASES: [CaseShape; 7] = [
+    (BootstrappingPipeline::C2SFirst, true, false, SlotsKind::Complex, false),
+    (BootstrappingPipeline::C2SFirst, false, true, SlotsKind::Complex, false),
+    (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Complex, false),
+    (BootstrappingPipeline::S2CFirst, true, false, SlotsKind::Real, false),
+    (BootstrappingPipeline::S2CFirst, false, true, SlotsKind::Real, false),
+    (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Complex, true),
+    (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Real, true),
+];
+
+/// One fixture case: its compiled context, keys and key layout, layouts, input and, functional, its LUT.
+struct Case<BE: Backend, F> {
+    ctx: BootstrappingContextPrepared<BE, F>,
+    keys: FixtureKeys<BE>,
+    keys_layout: BootstrappingKeysLayout,
+    in_layout: CKKSLayout,
+    out_layout: CKKSLayout,
+    ct_in: CKKSCiphertextOwned<BE>,
+    luts: Option<[EncodedLut<CKKSPlaintextOwned<BE>>; 1]>,
+}
+
+fn fixture_case<BE, F>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    (pipeline, encapsulate, eval_round, slots, functional): CaseShape,
+) -> Case<BE, F>
 where
     BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
     F: CKKSEncodingScalar,
@@ -407,15 +501,14 @@ where
         + GLWETensorKeyPreparedFactory<BE>
         + GGLWEPreparedFactory<BE>
         + GLWEFill<BE>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>
         + CyclotomicOrder,
+    Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
-    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
-    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
 {
     let (n, b) = (module.n(), params.base2k);
     let log_slots = n.ilog2() as usize - 1;
     let log_delta = 12;
-    let mut results = Vec::new();
     let host = Module::<HostBytesBackend>::new(n as u64);
     let lut = EncodedLut::binary(
         &host,
@@ -429,113 +522,457 @@ where
         SplitStrategy::MinDepth,
     )
     .unwrap();
-    for (pipeline, encapsulate, eval_round, slots, functional) in [
-        (BootstrappingPipeline::C2SFirst, true, false, SlotsKind::Complex, false),
-        (BootstrappingPipeline::C2SFirst, false, true, SlotsKind::Complex, false),
-        (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Complex, false),
-        (BootstrappingPipeline::S2CFirst, true, false, SlotsKind::Real, false),
-        (BootstrappingPipeline::S2CFirst, false, true, SlotsKind::Real, false),
-        (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Complex, true),
-        (BootstrappingPipeline::S2CFirst, false, false, SlotsKind::Real, true),
-    ] {
-        let mut plan = plan(pipeline, log_slots, encapsulate, eval_round);
-        if functional {
-            plan = plan.with_functional_bootstrap(&lut).unwrap();
+    let mut plan = plan(pipeline, log_slots, encapsulate, eval_round, false);
+    if functional {
+        plan = plan.with_functional_bootstrap(&lut).unwrap();
+    }
+    let log_modulus_in = log_delta + if functional { lut.log_msg_ratio() } else { LOG_MSG_RATIO };
+    let k_in = plan.input_k(log_modulus_in);
+    let output_k = log_modulus_in + 2 * b;
+    let k_boot = if functional {
+        plan.functional_bootstrap_k(output_k, log_delta, &lut).unwrap()
+    } else {
+        plan.bootstrap_k(output_k, log_delta)
+    }
+    .next_multiple_of(b);
+    let in_layout = ct_layout(n, b, k_in, log_delta, slots);
+    let out_layout = ct_layout(n, b, k_boot, log_delta, SlotsKind::Complex);
+    let atk = key_layout(n, b, k_boot, 2, 1, 1);
+    let d2s = key_layout(n, b, k_in, 1, 1, 1);
+    let s2d = key_layout(n, b, k_boot, 2, 1, 1);
+    let elements = plan
+        .key_widths(n.ilog2() as usize, k_boot, k_in, log_delta)
+        .rotation_keys
+        .into_keys();
+    let keys_layout = keys_layout(elements, &atk, &d2s, &s2d, None, encapsulate);
+    let pt = ct_layout(n, b, 16 + 2 * b, 16, SlotsKind::Complex);
+    let compile =
+        module.ckks_all_ops_with_atk_tmp_bytes(&out_layout, &pt, &atk, &atk).max(
+            <Module<BE> as CKKSEncodingHostOps<BE, F>>::ckks_encoding_host_tmp_bytes(module, n / 2),
+        );
+    // Staged compilation: preparation runs with exactly its advertised scratch.
+    let unprepared = with_scratch::<BE, _>(compile, |scratch| {
+        BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, b.into(), &plan, scratch)
+    })
+    .unwrap();
+    let ctx = with_scratch::<BE, _>(unprepared.prepare_tmp_bytes(module), |scratch| {
+        unprepared.prepare(module, scratch)
+    })
+    .unwrap();
+    Case {
+        keys: fixture_keys(module, &plan, &atk, &d2s, &s2d, None),
+        ctx,
+        keys_layout,
+        in_layout,
+        out_layout,
+        ct_in: fixture_ciphertext(module, &in_layout, 89),
+        luts: functional.then(|| [lut.transfer_to(module)]),
+    }
+}
+
+/// `ckks_bootstrap`, or `ckks_functional_bootstrap` with the LUT of a functional case, through the module on exactly
+/// its query.
+fn whole_bootstrap<BE, F>(module: &Module<BE>, case: &Case<BE, F>) -> Outcome
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl,
+    F: Sync,
+    Module<BE>: GLWEFill<BE>,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    let mut out = fixture_ciphertext(module, &case.out_layout, 97);
+    let result = match &case.luts {
+        Some(luts) => {
+            let bytes = module.ckks_functional_bootstrap_tmp_bytes(&out, &case.ct_in, &case.ctx, luts, &case.keys_layout);
+            with_scratch::<BE, _>(bytes, |scratch| {
+                module.ckks_functional_bootstrap(
+                    std::slice::from_mut(&mut out),
+                    &case.ct_in,
+                    &case.ctx,
+                    luts,
+                    &case.keys,
+                    scratch,
+                )
+            })
         }
-        let log_modulus_in = log_delta + if functional { lut.log_msg_ratio() } else { LOG_MSG_RATIO };
+        None => {
+            let bytes = module.ckks_bootstrap_tmp_bytes(&out, &case.ct_in, &case.ctx, &case.keys_layout);
+            with_scratch::<BE, _>(bytes, |scratch| {
+                module.ckks_bootstrap(&mut out, &case.ct_in, &case.ctx, &case.keys, scratch)
+            })
+        }
+    };
+    assert!(result.is_ok(), "{:?}: {result:?}", case.ctx.pipeline());
+    (result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&out)])
+}
+
+/// The outcome of every whole bootstrap of the fixture cases: `ckks_bootstrap` and `ckks_functional_bootstrap` alone,
+/// through the module, each on exactly its query.
+pub fn run_bootstrap<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Outcome>
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
+    F: CKKSEncodingScalar,
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, F>
+        + CKKSEncodingOps<BE, F>
+        + CKKSEncodingHostOps<BE, F>
+        + CKKSAllOpsTmpBytes<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>
+        + CyclotomicOrder,
+    Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    CASES
+        .into_iter()
+        .map(|shape| whole_bootstrap(module, &fixture_case::<BE, F>(params, module, shape)))
+        .collect()
+}
+
+/// `ckks_bootstrap` on the first identity case and `ckks_functional_bootstrap` on the first functional case, of a
+/// rank-2 input on a zero-byte arena: the refusals of their entry checks, each output left unchanged.
+pub fn run_refused_bootstraps<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> [crate::CKKSError; 2]
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
+    F: CKKSEncodingScalar,
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, F>
+        + CKKSEncodingOps<BE, F>
+        + CKKSEncodingHostOps<BE, F>
+        + CKKSAllOpsTmpBytes<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>
+        + CyclotomicOrder,
+    Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    [false, true].map(|functional| {
+        let shape = CASES.into_iter().find(|shape| shape.4 == functional).unwrap();
+        let case = fixture_case::<BE, F>(params, module, shape);
+        let mut rank2 = case.in_layout;
+        rank2.glwe_layout.rank = 2usize.into();
+        let ct_rank2 = fixture_ciphertext(module, &rank2, 127);
+        let mut out = fixture_ciphertext(module, &case.out_layout, 131);
+        let before = snapshot::<BE, _, Standard>(&out);
+        let error = with_scratch::<BE, _>(0, |scratch| match &case.luts {
+            Some(luts) => module.ckks_functional_bootstrap(
+                std::slice::from_mut(&mut out),
+                &ct_rank2,
+                &case.ctx,
+                luts,
+                &case.keys,
+                scratch,
+            ),
+            None => module.ckks_bootstrap(&mut out, &ct_rank2, &case.ctx, &case.keys, scratch),
+        })
+        .expect_err("a bootstrap of a rank-2 input was accepted");
+        assert_eq!(
+            snapshot::<BE, _, Standard>(&out),
+            before,
+            "a refused bootstrap wrote its output"
+        );
+        error
+    })
+}
+
+fn run_bootstrap_cases<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> (Vec<Outcome>, Vec<Steps>)
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
+    F: CKKSEncodingScalar,
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, F>
+        + CKKSEncodingOps<BE, F>
+        + CKKSEncodingHostOps<BE, F>
+        + CKKSAllOpsTmpBytes<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>
+        + CyclotomicOrder,
+    Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    let mut results = Vec::new();
+    let mut steps = Vec::new();
+    for shape in CASES {
+        let case = fixture_case::<BE, F>(params, module, shape);
+        results.push(whole_bootstrap(module, &case));
+        if case.ctx.pipeline() == BootstrappingPipeline::C2SFirst {
+            let mut raised = fixture_ciphertext(module, &case.out_layout, 103);
+            let mut raise_in = fixture_ciphertext(module, &case.in_layout, 89);
+            let bytes = module.ckks_mod_raise_tmp_bytes(&raised, &raise_in, &case.ctx, &case.keys_layout);
+            let result = with_scratch::<BE, _>(bytes, |scratch| {
+                module.ckks_mod_raise(&mut raised, &mut raise_in, &case.ctx, &case.keys, scratch)
+            });
+            assert!(result.is_ok(), "{:?}: {result:?}", case.ctx.pipeline());
+            results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&raised)]));
+        }
+        steps.push(compose_steps(module, &case));
+    }
+    (results, steps)
+}
+
+/// Runs one step on exactly `bytes` of poisoned scratch.
+fn run_step<BE: Backend>(label: &str, bytes: usize, step: impl FnOnce(&mut ScratchArena<'_, BE>) -> crate::CKKSResult<()>) {
+    if let Err(error) = with_scratch::<BE, _>(bytes, step) {
+        panic!("{label}: {error}");
+    }
+}
+
+/// The steps of `ckks_bootstrap`, or of `ckks_functional_bootstrap` on a functional case, composed by hand on the
+/// case's input, each on exactly its own query, the outputs snapshotted for the cross-backend comparison.
+fn compose_steps<BE, F>(module: &Module<BE>, case: &Case<BE, F>) -> Steps
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl,
+    F: Sync,
+    Module<BE>: GLWEFill<BE>,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    let (ctx, keys, keys_layout, ct_in) = (&case.ctx, &case.keys, &case.keys_layout, &case.ct_in);
+    let mut raised = fixture_ciphertext(module, &case.out_layout, 103);
+    let mut z_hp = fixture_ciphertext(module, &case.out_layout, 107);
+    let mut stepped = fixture_ciphertext(module, &case.out_layout, 109);
+    let mut coeffs = fixture_ciphertext(module, &case.in_layout, 113);
+    let run = ctx.run(ct_in.meta());
+    let mut steps = Vec::new();
+    if ctx.pipeline() == BootstrappingPipeline::S2CFirst {
+        run_step::<BE>("ckks_double_into", module.ckks_double_tmp_bytes(coeffs.size()), |s| {
+            module.ckks_double_into(&mut coeffs, ct_in, s)
+        });
+        let bytes = keys_layout
+            .rotation_key_layouts()
+            .map(|atk| module.ckks_dft_tmp_bytes::<Decode, crate::layouts::Standard, _, _, _, _>(&coeffs, &coeffs, &run, atk))
+            .max()
+            .unwrap();
+        run_step::<BE>("ckks_slots_to_coeffs_assign", bytes, |s| {
+            module.ckks_slots_to_coeffs_assign(&mut coeffs, &run, keys, s)
+        });
+    } else {
+        run_step::<BE>("ckks_copy", module.ckks_copy_tmp_bytes(&coeffs, ct_in), |s| {
+            module.ckks_copy(&mut coeffs, ct_in, s)
+        });
+    }
+    run_step::<BE>(
+        "ckks_mod_raise",
+        module.ckks_mod_raise_tmp_bytes(&raised, &coeffs, &run, keys_layout),
+        |s| module.ckks_mod_raise(&mut raised, &mut coeffs, &run, keys, s),
+    );
+    steps.push(snapshot::<BE, _, Standard>(&raised));
+    if let Some(bypass) = run.bypass() {
+        run_step::<BE>("ckks_copy", module.ckks_copy_tmp_bytes(&z_hp, &raised), |s| {
+            module.ckks_copy(&mut z_hp, &raised, s)
+        });
+        let bytes = keys_layout
+            .rotation_key_layouts()
+            .map(|atk| module.ckks_dft_tmp_bytes::<Encode, crate::layouts::Standard, _, _, _, _>(&z_hp, &z_hp, &bypass, atk))
+            .max()
+            .unwrap();
+        run_step::<BE>("ckks_coeffs_to_slots_assign", bytes, |s| {
+            module.ckks_coeffs_to_slots_assign(&mut z_hp, &bypass, keys, s)
+        });
+        steps.push(snapshot::<BE, _, Standard>(&z_hp));
+    }
+    let bytes = keys_layout
+        .rotation_key_layouts()
+        .map(|atk| module.ckks_dft_tmp_bytes::<Encode, crate::layouts::Standard, _, _, _, _>(&raised, &raised, &run, atk))
+        .max()
+        .unwrap();
+    run_step::<BE>("ckks_coeffs_to_slots_assign", bytes, |s| {
+        module.ckks_coeffs_to_slots_assign(&mut raised, &run, keys, s)
+    });
+    steps.push(snapshot::<BE, _, Standard>(&raised));
+    match &case.luts {
+        Some(luts) => run_step::<BE>(
+            "ckks_eval_lut",
+            module.ckks_eval_lut_tmp_bytes(&stepped, &raised, &run, luts, keys_layout),
+            |s| module.ckks_eval_lut(std::slice::from_mut(&mut stepped), &raised, &run, luts, keys, s),
+        ),
+        None => run_step::<BE>(
+            "ckks_bootstrap_eval_mod",
+            module.ckks_bootstrap_eval_mod_tmp_bytes(&stepped, &raised, &run, keys_layout),
+            |s| module.ckks_bootstrap_eval_mod(&mut stepped, &raised, &run, keys, s),
+        ),
+    }
+    steps.push(snapshot::<BE, _, Standard>(&stepped));
+    steps
+}
+
+/// The masked CoeffsToSlots, the merged SlotsToCoeffs factor and the raise of a gap on fixture keys, each composed from
+/// the steps: on the full ring and on the subring of gap 2, with and without a mask.
+fn run_coeffs_mask<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Outcome>
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
+    F: CKKSEncodingScalar + DftScalar + Sync,
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, F>
+        + CKKSEncodingOps<BE, F>
+        + CKKSEncodingHostOps<BE, F>
+        + CKKSAllOpsTmpBytes<BE>
+        + CKKSLinearTransformationOps<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>
+        + CyclotomicOrder,
+    Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE> + LWEInfos,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    let (n, b) = (module.n(), params.base2k);
+    let log_n = n.ilog2() as usize;
+    let log_delta = 12;
+    let log_modulus_in = log_delta + LOG_MSG_RATIO;
+    let mut results = Vec::new();
+    for log_gap in [0, 1] {
+        let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, true)
+            .with_log_gap(log_gap)
+            .unwrap();
         let k_in = plan.input_k(log_modulus_in);
-        let output_k = log_modulus_in + 2 * b;
-        let k_boot = if functional {
-            plan.functional_bootstrap_k(output_k, log_delta, &lut).unwrap()
-        } else {
-            plan.bootstrap_k(output_k, log_delta)
-        }
-        .next_multiple_of(b);
-        let in_layout = ct_layout(n, b, k_in, log_delta, slots);
-        let out_layout = ct_layout(n, b, k_boot, log_delta, SlotsKind::Complex);
+        let k_boot = plan.bootstrap_k(log_modulus_in + 2 * b, log_delta).next_multiple_of(b);
+        let raise_layout = ct_layout(n, b, log_modulus_in, log_delta, SlotsKind::Real);
+        let in_layout = ct_layout(n, b, k_in, log_delta, SlotsKind::Real);
+        let out_layout = ct_layout(n, b, k_boot, log_delta, SlotsKind::Real);
         let atk = key_layout(n, b, k_boot, 2, 1, 1);
         let d2s = key_layout(n, b, k_in, 1, 1, 1);
-        let s2d = key_layout(n, b, k_boot, 2, 1, 1);
-        let elements = plan
-            .key_widths(n.ilog2() as usize, k_boot, k_in, log_delta)
-            .rotation_keys
-            .into_keys();
-        let layout = keys_layout(elements, &atk, &d2s, &s2d, encapsulate);
-        let pt = ct_layout(n, b, 16 + 2 * b, 16, SlotsKind::Complex);
-        let compile =
-            module
-                .ckks_all_ops_with_atk_tmp_bytes(&out_layout, &pt, &atk, &atk)
-                .max(<Module<BE> as CKKSEncodingHostOps<BE, F>>::ckks_encoding_host_tmp_bytes(
-                    module,
-                    n / 2,
+        let first = CKKSTestParams {
+            n,
+            k: k_boot,
+            rank: 1,
+            ..params
+        }
+        .first_factor_key_layout(&plan, k_boot, log_modulus_in)
+        .gglwe_layout();
+        let elements = plan.key_widths(log_n, k_boot, k_in, log_delta).rotation_keys.into_keys();
+        let layout = keys_layout(elements, &atk, &d2s, &d2s, Some(&first), true);
+        let ctx = compile_context::<BE, F>(module, b.into(), &plan);
+        let keys = fixture_keys(module, &plan, &atk, &d2s, &d2s, Some(&first));
+
+        let keep: Vec<bool> = (0..n).map(|j| j < n / 2 && j.is_multiple_of(1 << (log_gap + 1))).collect();
+        let mask_bytes = ctx.coeffs_mask_tmp_bytes(module).unwrap();
+        let mask = with_scratch::<BE, _>(mask_bytes, |scratch| ctx.coeffs_mask(module, &keep, scratch)).unwrap();
+        let run = ctx.run(raise_layout.meta);
+        let raise_bytes = BE::ckks_mod_raise_tmp_bytes(module, &out_layout, &raise_layout, &run, &layout);
+        let masked_bytes = module.ckks_dft_tmp_bytes(&out_layout, &out_layout, &ctx.masked(&mask).unwrap(), &atk);
+        let eval_mod_bytes = BE::ckks_bootstrap_eval_mod_tmp_bytes(module, &out_layout, &out_layout, &run, &layout);
+        for mask in [None, Some(&mask)] {
+            let mut coeffs = fixture_ciphertext(module, &raise_layout, 107);
+            let mut z = fixture_ciphertext(module, &out_layout, 109);
+            let mut out = fixture_ciphertext(module, &out_layout, 113);
+            let staged = with_scratch::<BE, _>(raise_bytes, |scratch| {
+                BE::ckks_mod_raise(module, &mut z, &mut coeffs, &run, &keys, scratch)
+            })
+            .and_then(|()| match mask {
+                Some(mask) => with_scratch::<BE, _>(masked_bytes, |scratch| {
+                    module.ckks_coeffs_to_slots_assign(&mut z, &ctx.masked(mask)?, &keys, scratch)
+                }),
+                None => {
+                    let bytes = module.ckks_dft_tmp_bytes(&out_layout, &out_layout, ctx.coeffs_to_slots(), &atk);
+                    with_scratch::<BE, _>(bytes, |scratch| {
+                        module.ckks_coeffs_to_slots_assign(&mut z, &run, &keys, scratch)
+                    })
+                }
+            });
+            // EvalMod clobbers `z`.
+            let transformed = snapshot::<BE, _, Standard>(&z);
+            let result = staged.and_then(|()| {
+                with_scratch::<BE, _>(eval_mod_bytes, |scratch| {
+                    BE::ckks_bootstrap_eval_mod(module, &mut out, &z, &run, &keys, scratch)
+                })
+            });
+            assert!(result.is_ok(), "log_gap {log_gap}: {result:?}");
+            results.push((
+                result.map_err(|e| e.to_string()),
+                vec![transformed, snapshot::<BE, _, Standard>(&out)],
+            ));
+        }
+
+        // One kernel per coset, of dyadic coefficients of the subring.
+        let cosets = ctx.merged_s2c_cosets();
+        let kernels: Vec<Vec<F>> = (0..cosets)
+            .map(|r| {
+                let mut kernel = vec![F::zero(); n];
+                kernel[(r + 1) << log_gap] = F::from_f64(0.25).unwrap();
+                kernel
+            })
+            .collect();
+        let factor_bytes = ctx.merged_s2c_factor_tmp_bytes(module, 14).unwrap();
+        let merged = with_scratch::<BE, _>(factor_bytes, |scratch| ctx.merged_s2c_factor(module, &kernels, 14, scratch)).unwrap();
+        let factor = merged.factor();
+        let schedule = factor.index();
+        let head = ctx.slots_to_coeffs().head();
+        let head_bytes = module.ckks_dft_tmp_bytes(&in_layout, &in_layout, &head, &atk);
+        let babies_bytes = module.glwe_linear_transformation_baby_steps_bytes_of(&schedule, &in_layout);
+        let factor_eval_bytes = babies_bytes
+            + module
+                .ckks_linear_transformation_baby_steps_prepare_tmp_bytes(&in_layout, &schedule, &atk)
+                .max(module.ckks_linear_transformation_eval_tmp_bytes(
+                    &in_layout,
+                    factor.first_diagonal_plaintext().unwrap(),
+                    &schedule,
+                    &atk,
+                    &atk,
                 ));
-        // Staged compilation: preparation runs with exactly its advertised scratch.
-        let unprepared = with_scratch::<BE, _>(compile, |scratch| {
-            BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, b.into(), &plan, scratch)
+        let mut running = fixture_ciphertext(module, &in_layout, 127);
+        let result = with_scratch::<BE, _>(head_bytes, |scratch| {
+            module.ckks_slots_to_coeffs_assign(&mut running, &head, &keys.rotation_keys, scratch)
         })
-        .unwrap();
-        let ctx = with_scratch::<BE, _>(unprepared.prepare_tmp_bytes(module), |scratch| {
-            unprepared.prepare(module, scratch)
-        })
-        .unwrap();
-        let keys = fixture_keys(module, &plan, &atk, &d2s, &s2d);
-        let ct_in = fixture_ciphertext(module, &in_layout, 89);
-        if functional {
-            let luts = [lut.transfer_to(module)];
-            let mut outs = vec![fixture_ciphertext(module, &out_layout, 97)];
-            let bytes = BE::ckks_functional_bootstrap_tmp_bytes(module, &outs[0], &ct_in, &ctx, &luts, &layout);
-            let result = with_scratch::<BE, _>(bytes, |scratch| {
-                BE::ckks_functional_bootstrap(module, &mut outs, &ct_in, &ctx, &luts, &keys, scratch)
-            });
-            assert!(result.is_ok(), "{pipeline:?}: {result:?}");
-            results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _>(&outs[0])]));
-            continue;
-        }
-        let bytes = BE::ckks_bootstrap_tmp_bytes(module, &out_layout, &in_layout, &ctx, &layout);
-        let mut out = fixture_ciphertext(module, &out_layout, 97);
-        let result = with_scratch::<BE, _>(bytes, |scratch| {
-            BE::ckks_bootstrap(module, &mut out, &ct_in, &ctx, &keys, scratch)
+        .and_then(|()| {
+            with_scratch::<BE, _>(factor_eval_bytes, |scratch| {
+                let (mut babies, mut scratch) = scratch
+                    .borrow()
+                    .take_glwe_linear_transformation_baby_steps_scratch(module, &schedule, &running);
+                module.ckks_linear_transformation_baby_steps_prepare(&mut babies, &running, &keys.rotation_keys, &mut scratch)?;
+                module.ckks_linear_transformation_eval_assign(&mut running, &babies, factor, &keys.rotation_keys, &mut scratch)
+            })
         });
-        assert!(result.is_ok(), "{pipeline:?}: {result:?}");
-        results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _>(&out)]));
-        if pipeline == BootstrappingPipeline::C2SFirst {
-            let mut raised = fixture_ciphertext(module, &out_layout, 101);
-            let result = with_scratch::<BE, _>(BE::ckks_mod_up_tmp_bytes(module, raised.size()), |scratch| {
-                BE::ckks_mod_up_into(module, &mut raised, &ct_in, plan.eval_mod(), scratch)
-            });
-            assert!(result.is_ok(), "{pipeline:?}: {result:?}");
-            results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _>(&raised)]));
-            let mut raised = fixture_ciphertext(module, &out_layout, 103);
-            let bytes = BE::ckks_bootstrap_mod_up_tmp_bytes(module, &out_layout, &in_layout, &ctx, &layout);
-            let result = with_scratch::<BE, _>(bytes, |scratch| {
-                BE::ckks_bootstrap_mod_up(module, &mut raised, &ct_in, plan.eval_mod(), &keys, scratch)
-            });
-            assert!(result.is_ok(), "{pipeline:?}: {result:?}");
-            results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _>(&raised)]));
-        }
+        assert!(result.is_ok(), "log_gap {log_gap}: {result:?}");
+        results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&running)]));
     }
     results
 }
 
 /// Compare selected bootstrapping implementations on the same fixture inputs
 /// and key coefficients: C2S-first, S2C-first, real slots, EvalRound+,
-/// encapsulation, functional bootstrapping and the ModUp stages, each within its
-/// own exact guarded scratch budget.
+/// encapsulation, functional bootstrapping, the raise alone, the steps composed by
+/// hand, the masked CoeffsToSlots, the raise of a gap and the merged SlotsToCoeffs
+/// factor, each within its own exact guarded scratch budget.
 pub fn test_bootstrapping_parity<BR, BT, F>(params: CKKSTestParams, module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
     BT: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
-    F: CKKSEncodingScalar,
+    F: CKKSEncodingScalar + DftScalar + Sync,
     Module<BR>: CKKSDFTMatrixPreparedFactory<BR>
         + CKKSDFTOps<BR>
         + CKKSDFTMatrixOps<BR, F>
         + CKKSEncodingOps<BR, F>
         + CKKSEncodingHostOps<BR, F>
         + CKKSAllOpsTmpBytes<BR>
+        + CKKSLinearTransformationOps<BR>
         + GLWEAutomorphismKeyPreparedFactory<BR>
         + GLWETensorKeyPreparedFactory<BR>
         + GGLWEPreparedFactory<BR>
         + GLWEFill<BR>
+        + crate::api::CKKSRightOperandPreparedFactory<BR>
         + CyclotomicOrder,
     Module<BT>: CKKSDFTMatrixPreparedFactory<BT>
         + CKKSDFTOps<BT>
@@ -543,25 +980,39 @@ where
         + CKKSEncodingOps<BT, F>
         + CKKSEncodingHostOps<BT, F>
         + CKKSAllOpsTmpBytes<BT>
+        + CKKSLinearTransformationOps<BT>
         + GLWEAutomorphismKeyPreparedFactory<BT>
         + GLWETensorKeyPreparedFactory<BT>
         + GGLWEPreparedFactory<BT>
         + GLWEFill<BT>
+        + crate::api::CKKSRightOperandPreparedFactory<BT>
         + CyclotomicOrder,
-    CKKSPlaintextOwned<BR>: GLWEToBackendRef<BR> + CKKSCtBounds + GLWEDiagonalProd<BR>,
-    CKKSPlaintextOwned<BT>: GLWEToBackendRef<BT> + CKKSCtBounds + GLWEDiagonalProd<BT>,
+    Module<BR>: CKKSEncodingOps<BR, F, ConjugateInvariant>,
+    Module<BT>: CKKSEncodingOps<BT, F, ConjugateInvariant>,
+    CKKSPlaintextOwned<BR>: GLWEToBackendRef<BR> + CKKSCtBounds + GLWEDiagonalProd<BR> + LWEInfos,
+    CKKSPlaintextOwned<BT>: GLWEToBackendRef<BT> + CKKSCtBounds + GLWEDiagonalProd<BT> + LWEInfos,
     FixtureKeys<BR>: BootstrappingKeys<BR> + Sync,
     <FixtureKeys<BR> as BootstrappingKeys<BR>>::TensorKey: Sync,
     FixtureKeys<BT>: BootstrappingKeys<BT> + Sync,
     <FixtureKeys<BT> as BootstrappingKeys<BT>>::TensorKey: Sync,
 {
     assert_eq!(module_ref.n(), module_test.n());
-    let want = run_bootstrap::<BR, F>(params, module_ref);
+    let (want, want_steps) = run_bootstrap_cases::<BR, F>(params, module_ref);
     assert_untagged(
         "bootstrapping",
         want.iter()
             .filter(|(result, _)| result.is_ok())
             .flat_map(|(_, outputs)| outputs),
     );
-    assert_eq!(want, run_bootstrap::<BT, F>(params, module_test), "bootstrapping differs");
+    assert_untagged("bootstrapping steps", want_steps.iter().flatten());
+    let (got, got_steps) = run_bootstrap_cases::<BT, F>(params, module_test);
+    assert_eq!(want, got, "bootstrapping differs");
+    assert_eq!(want_steps, got_steps, "bootstrapping steps differ");
+    let want = run_coeffs_mask::<BR, F>(params, module_ref);
+    assert_untagged("coefficient mask", want.iter().flat_map(|(_, outputs)| outputs));
+    assert_eq!(
+        want,
+        run_coeffs_mask::<BT, F>(params, module_test),
+        "coefficient mask differs"
+    );
 }

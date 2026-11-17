@@ -1,65 +1,81 @@
 //! Downstream specialization probes: reference families remain available while
 //! polynomial kernels and EvalMod independently select execution and scratch.
 use crate::hal_impl::delegating_backend::DifferentSamplingFFT64Portable as OverrideBackend;
-use poulpy_ckks::CKKSModuleInfos;
-use poulpy_ckks::Scale;
 use poulpy_ckks::api::{
-    CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSCopyOps, CKKSEvalModOps, CKKSPolynomialEvaluationOps,
+    BSGSPolynomialInfos, CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSCopyOps, CKKSEvalModOps,
+    CKKSPolynomialEvaluationOps, PowerBasisHelper,
 };
+use poulpy_ckks::layouts::CKKSMaskedConstants;
+use poulpy_ckks::layouts::eval_mod::EvalMod;
 use poulpy_ckks::layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc, CKKSPlaintextOwned};
-use poulpy_ckks::oep::CKKSComplexPolynomialEvaluationImpl;
+use poulpy_ckks::oep::{CKKSComplexPolynomialEvaluationImpl, CKKSCopyImpl, CKKSEvalModImpl, CKKSPolynomialEvaluationImpl};
+use poulpy_ckks::polynomial::{BSGSPolynomial, ComplexBSGSPolynomial};
+use poulpy_ckks::reference::conjugate::CKKSConjugateReference;
+use poulpy_ckks::reference::copy::CKKSCopyReference;
+use poulpy_ckks::reference::eval_mod::CKKSEvalModReference;
+use poulpy_ckks::reference::imag::CKKSImagReference;
+use poulpy_ckks::reference::polynomial_evaluation::{
+    CKKSComplexPolynomialEvaluationReference, CKKSPolynomialEvaluationReference,
+};
+use poulpy_ckks::reference::rotate::CKKSRotateReference;
 use poulpy_ckks::test_suite::{
     helpers::{assert_ckks_error, assert_ckks_internal},
     parity::helpers::{fixture_ciphertext, snapshot, with_scratch},
 };
-use poulpy_ckks::{CKKSCompositionError, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos};
-use poulpy_core::GLWEFill;
+use poulpy_ckks::{
+    CKKSCompositionError, CKKSCtBounds, CKKSLayout, CKKSModuleInfos, CKKSResult, CoeffsMeta, GLWEPlaintextMeta, Scale,
+    SetCKKSInfos, SlotLayout,
+};
+use poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef;
 use poulpy_core::layouts::{
-    GLWEPlaintextInfos, GetTensorKey, LWEInfos, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    BSGSMeta, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWETensorKeyLayout, GLWEToBackendMut, GLWEToBackendRef,
+    GetTensorKey, IntPolyInfos, LWEInfos, SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
     prepared::GLWETensorKeyPreparedBackendRef,
 };
+use poulpy_core::{GLWEAutomorphism, GLWECopy, GLWEFill, GLWERotate, GLWEShift};
 use poulpy_cpu_oracle::FFT64Oracle;
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::api::ModuleN;
+use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, ScratchArena, Standard};
+use poulpy_hal::source::Source;
 use std::cell::{Cell, RefCell};
 thread_local! {
  static REAL_CALLS: Cell<usize> = const { Cell::new(0) };
  static COMPLEX_CALLS: Cell<usize> = const { Cell::new(0) };
  static EVAL_MOD_CALLS: Cell<usize> = const { Cell::new(0) };
+ static SHAPING_CALLS: Cell<usize> = const { Cell::new(0) };
+ /// Whether the EvalMod hook runs the reference behind its marked region instead of failing, for probes that need a
+ /// whole bootstrap.
+ static EVAL_MOD_FORWARD: Cell<bool> = const { Cell::new(false) };
  static MAX_COPY_CAPACITY: Cell<usize> = const { Cell::new(0) };
 }
 const OVERRIDE_SCRATCH: usize = 256;
 poulpy_ckks::impl_ckks_plaintext_vec_reference_full!(OverrideBackend);
 const COPY_WORKSPACE: usize = 1 << 20;
-unsafe impl poulpy_ckks::oep::CKKSCopyImpl for OverrideBackend {
-    fn ckks_copy_tmp_bytes<Dst: poulpy_ckks::CKKSCtBounds, Src: poulpy_ckks::CKKSCtBounds>(
-        module: &Module<Self>,
-        dst: &Dst,
-        src: &Src,
-    ) -> usize {
-        COPY_WORKSPACE * dst.max_size()
-            + poulpy_ckks::reference::copy::CKKSCopyReference::ckks_copy_tmp_bytes_reference(module, dst, src)
+unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
+    fn ckks_copy_tmp_bytes<Dst: CKKSCtBounds, Src: CKKSCtBounds>(module: &Module<Self>, dst: &Dst, src: &Src) -> usize {
+        COPY_WORKSPACE * dst.max_size() + <_ as CKKSCopyReference<_, Standard>>::ckks_copy_tmp_bytes_reference(module, dst, src)
     }
     fn ckks_copy<Dst, Src>(
         module: &Module<Self>,
         dst: &mut Dst,
         src: &Src,
-        scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()>
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
     where
-        Dst: poulpy_core::layouts::GLWEToBackendMut<Self> + poulpy_ckks::CKKSCtBounds + SetCKKSInfos,
-        Src: poulpy_core::layouts::GLWEToBackendRef<Self> + poulpy_ckks::CKKSCtBounds,
+        Dst: GLWEToBackendMut<Self, Standard> + CKKSCtBounds + SetCKKSInfos,
+        Src: GLWEToBackendRef<Self, Standard> + CKKSCtBounds,
     {
         MAX_COPY_CAPACITY.with(|capacity| capacity.set(capacity.get().max(dst.max_size())));
         let workspace = COPY_WORKSPACE * dst.max_size();
         // The reference refuses before any scratch use, so an arena short of the workspace goes to it and must refuse.
         if scratch.available() < workspace {
-            let result = poulpy_ckks::reference::copy::CKKSCopyReference::ckks_copy_reference(module, dst, src, scratch);
+            let result = CKKSCopyReference::ckks_copy_reference(module, dst, src, scratch);
             assert!(result.is_err(), "ckks_copy: scratch below the probe's query");
             return result;
         }
         let (mut region, mut remaining) = scratch.borrow().take_region(workspace);
         Self::copy_host_to_view(&mut region, &vec![0x5A; workspace]);
-        poulpy_ckks::reference::copy::CKKSCopyReference::ckks_copy_reference(module, dst, src, &mut remaining)
+        CKKSCopyReference::ckks_copy_reference(module, dst, src, &mut remaining)
     }
 }
 mod carry;
@@ -82,104 +98,118 @@ poulpy_ckks::impl_ckks_mul_add_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_affine_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_sub_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_approximation_derived_full!(OverrideBackend);
+unsafe impl<Rg: poulpy_hal::layouts::Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<Rg> for OverrideBackend {
+    fn ckks_shaped_round_correction(
+        _module: &Module<Self>,
+        carry: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        h: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        low: &poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+        profile: &poulpy_ckks::shaping::ShapingProfile<Rg>,
+        lambda: usize,
+    ) {
+        SHAPING_CALLS.with(|calls| calls.set(calls.get() + 1));
+        crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda);
+    }
+}
+::poulpy_ckks::impl_ckks_round_reference_full!(OverrideBackend);
+// The conjugate-invariant ring, on which a bootstrap's EvalMod runs, takes the reference of the overridden families,
+// the addition aside.
+poulpy_ckks::impl_ckks_copy_reference_full!(OverrideBackend, ConjugateInvariant);
+poulpy_ckks::impl_ckks_sub_reference_full!(OverrideBackend, ConjugateInvariant);
+poulpy_ckks::impl_ckks_polynomial_evaluation_reference_full!(OverrideBackend, ConjugateInvariant);
+poulpy_ckks::impl_ckks_eval_mod_reference_full!(OverrideBackend, ConjugateInvariant);
 
-unsafe impl poulpy_ckks::oep::CKKSPolynomialEvaluationImpl for OverrideBackend {
+unsafe impl CKKSPolynomialEvaluationImpl<Standard> for OverrideBackend {
     fn ckks_eval_poly_real_const_coeffs_from_power_basis<R, B, A, G, H>(
-        module: &::poulpy_hal::layouts::Module<Self>,
+        module: &Module<Self>,
         res: &mut R,
         power_basis: &G,
         poly: &B,
         tsk: &H,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()>
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
     where
-        R: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-            + poulpy_ckks::CKKSCtBounds
-            + poulpy_ckks::SetCKKSInfos
-            + ::poulpy_core::layouts::SetBSGSMeta,
-        B: poulpy_ckks::api::BSGSPolynomialInfos<Self>,
-        B::Coeffs: poulpy_ckks::CKKSCtBounds,
-        A: ::poulpy_core::layouts::GLWEToBackendRef<Self> + poulpy_ckks::CKKSCtBounds + poulpy_core::layouts::BSGSMeta,
-        G: poulpy_ckks::api::PowerBasisHelper<Self, A>,
-        H: ::poulpy_core::layouts::GetTensorKey<Self>,
+        R: GLWEToBackendMut<Self, Standard> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
+        B: BSGSPolynomialInfos<Self, Standard>,
+        B::Coeffs: CKKSCtBounds + CKKSMaskedConstants<Self>,
+        A: GLWEToBackendRef<Self, Standard> + CKKSCtBounds + BSGSMeta,
+        G: PowerBasisHelper<Self, A, Standard>,
+        H: GetTensorKey<Self, Standard>,
     {
         REAL_CALLS.with(|calls| calls.set(calls.get() + 1));
-        poulpy_ckks::reference::polynomial_evaluation::CKKSPolynomialEvaluationReference::ckks_eval_poly_real_const_coeffs_from_power_basis_reference::<R, B, A, G, H>(
-            module, res, power_basis, poly, tsk, scratch,
+        CKKSPolynomialEvaluationReference::ckks_eval_poly_real_const_coeffs_from_power_basis_reference::<R, B, A, G, H>(
+            module,
+            res,
+            power_basis,
+            poly,
+            tsk,
+            scratch,
         )
     }
 }
 
 unsafe impl CKKSComplexPolynomialEvaluationImpl for OverrideBackend {
     fn ckks_eval_poly_complex_const_coeffs_from_power_basis<R, C, A, G, H>(
-        module: &::poulpy_hal::layouts::Module<Self>,
+        module: &Module<Self>,
         res: &mut R,
         power_basis: &G,
-        poly: &poulpy_ckks::polynomial::ComplexBSGSPolynomial<C>,
+        poly: &ComplexBSGSPolynomial<C>,
         tsk: &H,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()>
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
     where
-        R: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-            + poulpy_ckks::CKKSCtBounds
-            + poulpy_ckks::SetCKKSInfos
-            + ::poulpy_core::layouts::SetBSGSMeta,
-        C: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-            + ::poulpy_core::layouts::GLWEInfos
-            + poulpy_core::layouts::BSGSMeta
-            + poulpy_ckks::CKKSCtBounds
-            + ::poulpy_core::layouts::IntPolyInfos,
-        A: ::poulpy_core::layouts::GLWEToBackendRef<Self> + poulpy_ckks::CKKSCtBounds + poulpy_core::layouts::BSGSMeta,
-        G: poulpy_ckks::api::PowerBasisHelper<Self, A>,
-        H: ::poulpy_core::layouts::GetTensorKey<Self>,
+        R: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
+        C: GLWEToBackendRef<Self> + GLWEInfos + BSGSMeta + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self>,
+        A: GLWEToBackendRef<Self> + CKKSCtBounds + BSGSMeta,
+        G: PowerBasisHelper<Self, A>,
+        H: GetTensorKey<Self>,
     {
         COMPLEX_CALLS.with(|calls| calls.set(calls.get() + 1));
-        poulpy_ckks::reference::polynomial_evaluation::CKKSPolynomialEvaluationReference::ckks_eval_poly_complex_const_coeffs_from_power_basis_reference::<R, C, A, G, H>(
-            module, res, power_basis, poly, tsk, scratch,
+        CKKSComplexPolynomialEvaluationReference::ckks_eval_poly_complex_const_coeffs_from_power_basis_reference::<R, C, A, G, H>(
+            module,
+            res,
+            power_basis,
+            poly,
+            tsk,
+            scratch,
         )
     }
 }
 
-unsafe impl poulpy_ckks::oep::CKKSEvalModImpl for OverrideBackend {
-    fn ckks_eval_mod_tmp_bytes<R, C, P, F, T>(
-        module: &::poulpy_hal::layouts::Module<Self>,
-        res: &R,
-        ct: &C,
-        params: &poulpy_ckks::layouts::eval_mod::EvalMod<F, P>,
-        tsk: &T,
-    ) -> usize
+unsafe impl CKKSEvalModImpl<Standard> for OverrideBackend {
+    fn ckks_eval_mod_tmp_bytes<R, C, P, F, T>(module: &Module<Self>, res: &R, ct: &C, params: &EvalMod<F, P>, tsk: &T) -> usize
     where
-        R: poulpy_ckks::CKKSCtBounds,
-        C: poulpy_ckks::CKKSCtBounds,
-        P: poulpy_ckks::CKKSCtBounds,
-        T: poulpy_core::layouts::GGLWEInfos,
+        R: CKKSCtBounds,
+        C: CKKSCtBounds,
+        P: CKKSCtBounds,
+        T: GGLWEInfos,
     {
-        let _ = (module, res, ct, params, tsk);
+        if EVAL_MOD_FORWARD.get() {
+            return OVERRIDE_SCRATCH
+                + <_ as CKKSEvalModReference<_, Standard>>::ckks_eval_mod_tmp_bytes_reference(module, res, ct, params, tsk);
+        }
         OVERRIDE_SCRATCH
     }
     fn ckks_eval_mod<R, C, P, F, H>(
-        module: &::poulpy_hal::layouts::Module<Self>,
+        module: &Module<Self>,
         res: &mut R,
-        ct: &C,
-        params: &poulpy_ckks::layouts::eval_mod::EvalMod<F, P>,
+        ct: &mut C,
+        params: &EvalMod<F, P>,
         tsk: &H,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()>
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
     where
-        R: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-            + ::poulpy_core::layouts::GLWEToBackendRef<Self>
-            + poulpy_ckks::CKKSCtBounds
-            + poulpy_ckks::SetCKKSInfos
-            + ::poulpy_core::layouts::SetBSGSMeta,
-        C: ::poulpy_core::layouts::GLWEToBackendRef<Self> + poulpy_ckks::CKKSCtBounds,
-        P: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-            + ::poulpy_core::layouts::IntPolyInfos
-            + poulpy_ckks::CKKSCtBounds
-            + ::poulpy_core::layouts::BSGSMeta,
-        H: ::poulpy_core::layouts::GetTensorKey<Self>,
+        R: GLWEToBackendMut<Self, Standard> + GLWEToBackendRef<Self, Standard> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
+        C: GLWEToBackendMut<Self, Standard> + GLWEToBackendRef<Self, Standard> + CKKSCtBounds,
+        P: GLWEToBackendRef<Self, Standard> + IntPolyInfos + CKKSCtBounds + BSGSMeta + CKKSMaskedConstants<Self>,
+        H: GetTensorKey<Self, Standard>,
     {
-        let _ = (module, res, ct, params, tsk);
         EVAL_MOD_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if EVAL_MOD_FORWARD.get() {
+            return carry::with_marked_region::<OVERRIDE_SCRATCH, _>(scratch, |rest| {
+                CKKSEvalModReference::ckks_eval_mod_reference(module, res, ct, params, tsk, rest)
+            });
+        }
         let (mut region, _remaining) = scratch.borrow().take_region(OVERRIDE_SCRATCH);
         Self::copy_host_to_view(&mut region, &[0x5A; OVERRIDE_SCRATCH]);
         Err(anyhow::anyhow!("EvalMod override probe").into())
@@ -187,13 +217,13 @@ unsafe impl poulpy_ckks::oep::CKKSEvalModImpl for OverrideBackend {
 }
 
 struct NoTensorKey;
-impl<BE: Backend> GetTensorKey<BE> for NoTensorKey {
-    fn lookup_tensor_key(&self, _: TorusPrecision) -> poulpy_core::Result<GLWETensorKeyPreparedBackendRef<'_, BE>> {
+impl<BE: Backend> GetTensorKey<BE, Standard> for NoTensorKey {
+    fn lookup_tensor_key(&self, _: TorusPrecision) -> poulpy_core::Result<GLWETensorKeyPreparedBackendRef<'_, BE, Standard>> {
         panic!("linear polynomial dispatch must not request a tensor key")
     }
 }
 
-fn polynomial(module: &Module<OverrideBackend>) -> poulpy_ckks::polynomial::BSGSPolynomial<CKKSPlaintextOwned<OverrideBackend>> {
+fn polynomial(module: &Module<OverrideBackend>) -> BSGSPolynomial<CKKSPlaintextOwned<OverrideBackend>> {
     use poulpy_ckks::polynomial::{Basis, Polynomial, SplitStrategy};
     Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])
         .decompose_bsgs_with(SplitStrategy::MinDepth, |coeffs| -> anyhow::Result<_> {
@@ -214,8 +244,8 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
     use poulpy_ckks::polynomial::ComplexBSGSPolynomial;
     let module_ref = Module::<FFT64Oracle>::new(64);
     let module_test = Module::<OverrideBackend>::new(64);
-    let layout = poulpy_ckks::CKKSLayout {
-        glwe_layout: poulpy_core::layouts::GLWELayout {
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
             n: 64usize.into(),
             base2k: 16usize.into(),
             k: 64usize.into(),
@@ -227,7 +257,7 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
         },
     };
     let src = fixture_ciphertext(&module_test, &layout, 61);
-    let key_infos = poulpy_core::layouts::GLWETensorKeyLayout {
+    let key_infos = GLWETensorKeyLayout {
         n: 64usize.into(),
         base2k: 16usize.into(),
         k_aux: 16usize.into(),
@@ -235,8 +265,8 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
         dnum: 4usize.into(),
         k_digit: 16usize.into(),
     };
-    let coeff_meta = poulpy_ckks::CKKSLayout {
-        glwe_layout: poulpy_core::layouts::GLWELayout {
+    let coeff_meta = CKKSLayout {
+        glwe_layout: GLWELayout {
             n: 2usize.into(),
             base2k: 16usize.into(),
             k: 32usize.into(),
@@ -250,7 +280,10 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
     };
     let bytes = module_test.ckks_all_ops_tmp_bytes(&src, &coeff_meta, &key_infos);
     // The ordinary reference families use less than COPY_WORKSPACE here.
-    assert_eq!(bytes, module_test.ckks_copy_tmp_bytes(&src, &src));
+    assert_eq!(
+        bytes,
+        <Module<OverrideBackend> as CKKSCopyOps<OverrideBackend, Standard>>::ckks_copy_tmp_bytes(&module_test, &src, &src)
+    );
     let bytes_ref = module_ref.ckks_all_ops_tmp_bytes(&src, &coeff_meta, &key_infos);
     let real = polynomial(&module_test);
     let complex = ComplexBSGSPolynomial {
@@ -271,8 +304,8 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
     .unwrap();
     assert_eq!(REAL_CALLS.get(), 1);
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&dst),
-        snapshot::<FFT64Oracle, _>(&want),
+        snapshot::<OverrideBackend, _, Standard>(&dst),
+        snapshot::<FFT64Oracle, _, Standard>(&want),
         "ckks_eval_poly_real_const_coeffs"
     );
 
@@ -289,8 +322,8 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
     .unwrap();
     assert_eq!(COMPLEX_CALLS.get(), 1);
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&dst),
-        snapshot::<FFT64Oracle, _>(&want),
+        snapshot::<OverrideBackend, _, Standard>(&dst),
+        snapshot::<FFT64Oracle, _, Standard>(&want),
         "ckks_eval_poly_complex_const_coeffs"
     );
 }
@@ -328,7 +361,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
         f_mod_poly: EvalModPoly::Real(Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])),
         f_mod_inv_poly: None,
     };
-    let key_infos = poulpy_core::layouts::GLWETensorKeyLayout {
+    let key_infos = GLWETensorKeyLayout {
         n: 64usize.into(),
         base2k: 16usize.into(),
         k_aux: 16usize.into(),
@@ -336,17 +369,21 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
         dnum: 4usize.into(),
         k_digit: 16usize.into(),
     };
-    let bytes = module.ckks_eval_mod_tmp_bytes(&dst, &src, &params, &key_infos);
+    let bytes = <Module<OverrideBackend> as CKKSEvalModOps<OverrideBackend, Standard>>::ckks_eval_mod_tmp_bytes(
+        &module, &dst, &src, &params, &key_infos,
+    );
     assert_eq!(bytes, OVERRIDE_SCRATCH);
-    module.glwe_fill_from_source(&mut dst, &mut poulpy_hal::source::Source::new([5u8; 32]));
-    let unchanged = snapshot::<OverrideBackend, _>(&dst);
+    module.glwe_fill_from_source(&mut dst, &mut Source::new([5u8; 32]));
+    let unchanged = snapshot::<OverrideBackend, _, Standard>(&dst);
     EVAL_MOD_CALLS.with(|calls| calls.set(0));
-    let err = with_scratch::<OverrideBackend, _>(bytes, |s| module.ckks_eval_mod(&mut dst, &src, &params, &NoTensorKey, s))
-        .unwrap_err();
+    let err = with_scratch::<OverrideBackend, _>(bytes, |s| {
+        module.ckks_eval_mod(&mut dst, &mut src.clone(), &params, &NoTensorKey, s)
+    })
+    .unwrap_err();
     assert_ckks_internal("ckks_eval_mod", &err, "EvalMod override probe");
     assert_eq!(EVAL_MOD_CALLS.with(Cell::get), 1);
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&dst),
+        snapshot::<OverrideBackend, _, Standard>(&dst),
         unchanged,
         "the probe wrote the destination"
     );
@@ -371,7 +408,7 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
             .encode_bsgs_with(&host, 16usize.into(), coeff_meta, SplitStrategy::MinDepth)
             .unwrap()
     };
-    let key_infos = poulpy_core::layouts::GLWETensorKeyLayout {
+    let key_infos = GLWETensorKeyLayout {
         n: 64usize.into(),
         base2k: 16usize.into(),
         k_aux: 16usize.into(),
@@ -386,7 +423,7 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
     });
     src.data_mut().at_mut(0, 0)[0] = 128;
     src.data_mut().at_mut(1, 0)[1] = -64;
-    let source_before = snapshot::<OverrideBackend, _>(&src);
+    let source_before = snapshot::<OverrideBackend, _, Standard>(&src);
     for (complex, inverse) in [(false, false), (true, false), (false, true)] {
         let params = EvalMod {
             plan: EvalModPlan::complex_exponential(1, 1, 0, SplitStrategy::MinDepth, coeff_meta, 16),
@@ -416,29 +453,36 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
             assert!(dst.max_size() > src.max_size());
             let capacity = dst.max_size();
             let mut expected = dst.clone();
-            let expected_bytes = module_ref.ckks_eval_mod_tmp_bytes(&expected, &src, &params, &key_infos);
+            let expected_bytes = <Module<FFT64Oracle> as CKKSEvalModOps<FFT64Oracle, Standard>>::ckks_eval_mod_tmp_bytes(
+                &module_ref,
+                &expected,
+                &src,
+                &params,
+                &key_infos,
+            );
             with_scratch::<FFT64Oracle, _>(expected_bytes, |s| {
-                module_ref.ckks_eval_mod(&mut expected, &src, &params, &NoTensorKey, s)
+                module_ref.ckks_eval_mod(&mut expected, &mut src.clone(), &params, &NoTensorKey, s)
             })
             .unwrap();
 
             // Bypass the independent EvalMod dispatch probe and exercise its
             // real reference circuit with the destination-dependent copy override.
-            let bytes = ckks_eval_mod_tmp_bytes_reference(&module_test, &dst, &src, &params, &key_infos);
+            let bytes =
+                ckks_eval_mod_tmp_bytes_reference::<_, _, _, _, _, _, Standard>(&module_test, &dst, &src, &params, &key_infos);
             MAX_COPY_CAPACITY.set(0);
             with_scratch::<OverrideBackend, _>(bytes, |s| {
-                module_test.ckks_eval_mod_reference(&mut dst, &src, &params, &NoTensorKey, s)
+                module_test.ckks_eval_mod_reference(&mut dst, &mut src.clone(), &params, &NoTensorKey, s)
             })
             .unwrap();
             assert_eq!(MAX_COPY_CAPACITY.get(), capacity);
             assert_eq!(
-                snapshot::<OverrideBackend, _>(&dst),
-                snapshot::<FFT64Oracle, _>(&expected),
+                snapshot::<OverrideBackend, _, Standard>(&dst),
+                snapshot::<FFT64Oracle, _, Standard>(&expected),
                 "EvalMod differs from the oracle's"
             );
             assert_eq!(dst.max_size(), capacity);
             assert_eq!(
-                snapshot::<OverrideBackend, _>(&src),
+                snapshot::<OverrideBackend, _, Standard>(&src),
                 source_before,
                 "EvalMod changed its source"
             );
@@ -452,8 +496,8 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
 #[test]
 fn add_many_and_inner_sum_queries_cover_the_selected_copy() {
     use poulpy_ckks::api::{CKKSAddManyOps, CKKSAddOps, CKKSInnerSumOps};
+    use poulpy_core::GLWETrace;
     use poulpy_core::layouts::{GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared};
-    use poulpy_core::{GLWENormalize, GLWETrace};
     use poulpy_hal::layouts::ZnxViewMut;
     use std::collections::HashMap;
     let module_test = Module::<OverrideBackend>::new(64);
@@ -483,15 +527,19 @@ fn add_many_and_inner_sum_queries_cover_the_selected_copy() {
 
     let mut res = destination();
     let mut expected = destination();
-    let bytes = module_ref.ckks_add_many_tmp_bytes(&expected, &a);
+    let bytes =
+        <Module<FFT64Oracle> as CKKSAddManyOps<FFT64Oracle, Standard>>::ckks_add_many_tmp_bytes(&module_ref, &expected, &a);
     with_scratch::<FFT64Oracle, _>(bytes, |s| module_ref.ckks_add_many(usize::MAX, &mut expected, &[&a], s)).unwrap();
-    let bytes = module_test.ckks_add_many_tmp_bytes(&res, &a);
-    let copy = module_test.ckks_copy_tmp_bytes(&res, &a);
+    let bytes =
+        <Module<OverrideBackend> as CKKSAddManyOps<OverrideBackend, Standard>>::ckks_add_many_tmp_bytes(&module_test, &res, &a);
+    let copy = <Module<OverrideBackend> as CKKSCopyOps<OverrideBackend, Standard>>::ckks_copy_tmp_bytes(&module_test, &res, &a);
     assert_eq!(
         bytes,
-        module_test
-            .ckks_add_tmp_bytes(res.max_size())
-            .max(module_test.glwe_normalize_tmp_bytes())
+        <Module<OverrideBackend> as CKKSAddOps<OverrideBackend, Standard>>::ckks_add_tmp_bytes(&module_test, res.max_size())
+            .max(<Module<OverrideBackend> as poulpy_core::GLWENormalize<
+                OverrideBackend,
+                Standard,
+            >>::glwe_normalize_tmp_bytes(&module_test))
             .max(copy)
     );
     assert_eq!(bytes, copy, "the overriding copy does not bound the sum");
@@ -499,34 +547,53 @@ fn add_many_and_inner_sum_queries_cover_the_selected_copy() {
     with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_add_many(usize::MAX, &mut res, &[&a], s)).unwrap();
     assert_eq!(MAX_COPY_CAPACITY.get(), res.max_size());
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&res),
-        snapshot::<FFT64Oracle, _>(&expected),
+        snapshot::<OverrideBackend, _, Standard>(&res),
+        snapshot::<FFT64Oracle, _, Standard>(&expected),
         "ckks_add_many"
     );
 
     let mut res = destination();
     let mut expected = destination();
-    let bytes = module_ref.ckks_inner_sum_tmp_bytes(&expected, &a, &key);
+    let bytes = <Module<FFT64Oracle> as CKKSInnerSumOps<FFT64Oracle, Standard>>::ckks_inner_sum_tmp_bytes(
+        &module_ref,
+        &expected,
+        &a,
+        &key,
+    );
     with_scratch::<FFT64Oracle, _>(bytes, |s| {
         module_ref.ckks_inner_sum(0, 0, false, &mut expected, &a, &no_keys_ref, s)
     })
     .unwrap();
-    let bytes = module_test.ckks_inner_sum_tmp_bytes(&res, &a, &key);
-    let copy = module_test.ckks_copy_tmp_bytes(&res, &a);
-    assert_eq!(bytes, copy.max(module_test.glwe_trace_assign_tmp_bytes(&res, &key)));
+    let bytes = <Module<OverrideBackend> as CKKSInnerSumOps<OverrideBackend, Standard>>::ckks_inner_sum_tmp_bytes(
+        &module_test,
+        &res,
+        &a,
+        &key,
+    );
+    let copy = <Module<OverrideBackend> as CKKSCopyOps<OverrideBackend, Standard>>::ckks_copy_tmp_bytes(&module_test, &res, &a);
+    assert_eq!(
+        bytes,
+        copy.max(
+            <Module<OverrideBackend> as GLWETrace<OverrideBackend, Standard>>::glwe_trace_assign_tmp_bytes(
+                &module_test,
+                &res,
+                &key
+            )
+        )
+    );
     assert_eq!(bytes, copy, "the overriding copy does not bound the inner sum");
     MAX_COPY_CAPACITY.set(0);
     with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_inner_sum(0, 0, false, &mut res, &a, &no_keys, s)).unwrap();
     assert_eq!(MAX_COPY_CAPACITY.get(), res.max_size());
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&res),
-        snapshot::<FFT64Oracle, _>(&expected),
+        snapshot::<OverrideBackend, _, Standard>(&res),
+        snapshot::<FFT64Oracle, _, Standard>(&expected),
         "ckks_inner_sum"
     );
 
     MAX_COPY_CAPACITY.set(0);
     let mut res = destination();
-    let unchanged = snapshot::<OverrideBackend, _>(&res);
+    let unchanged = snapshot::<OverrideBackend, _, Standard>(&res);
     let err = with_scratch::<OverrideBackend, _>(0, |s| module_test.ckks_add_many(0, &mut res, &[&a], s)).unwrap_err();
     assert_ckks_error(
         "ckks_add_many with normalize_after 0",
@@ -536,7 +603,11 @@ fn add_many_and_inner_sum_queries_cover_the_selected_copy() {
             reason: "normalize_after must be at least 1".into(),
         },
     );
-    assert_eq!(snapshot::<OverrideBackend, _>(&res), unchanged, "a refused sum wrote res");
+    assert_eq!(
+        snapshot::<OverrideBackend, _, Standard>(&res),
+        unchanged,
+        "a refused sum wrote res"
+    );
     let err = with_scratch::<OverrideBackend, _>(0, |s| module_test.ckks_inner_sum(32, 1, false, &mut res, &a, &no_keys, s))
         .unwrap_err();
     assert_ckks_error(
@@ -544,11 +615,14 @@ fn add_many_and_inner_sum_queries_cover_the_selected_copy() {
         &err,
         CKKSCompositionError::InvalidOperand {
             op: "ckks_inner_sum",
-            reason: format!("2^1 batches of 2^32 slots exceed the {} slots", module_test.ckks_max_slots()),
+            reason: format!(
+                "2^1 batches of 2^32 slots exceed the {} slots",
+                module_test.ckks_max_slots::<Standard>()
+            ),
         },
     );
     assert_eq!(
-        snapshot::<OverrideBackend, _>(&res),
+        snapshot::<OverrideBackend, _, Standard>(&res),
         unchanged,
         "a refused inner sum wrote res"
     );
@@ -572,26 +646,45 @@ enum ImagCoreCall {
 }
 const CORE_COPY_WORKSPACE: usize = 3 << 20;
 const CORE_SHIFT_WORKSPACE: usize = 2 << 20;
-impl poulpy_ckks::reference::copy::CKKSCopyReference<OverrideBackend> for CoreQueryOverrides<'_> {}
-impl poulpy_ckks::reference::rotate::CKKSRotateReference<OverrideBackend> for CoreQueryOverrides<'_> {}
-impl poulpy_ckks::reference::conjugate::CKKSConjugateReference<OverrideBackend> for CoreQueryOverrides<'_> {}
-impl poulpy_ckks::reference::imag::CKKSImagReference<OverrideBackend> for CoreQueryOverrides<'_> {}
+impl CKKSCopyReference<OverrideBackend, Standard> for CoreQueryOverrides<'_> {}
+impl CKKSRotateReference<OverrideBackend, Standard> for CoreQueryOverrides<'_> {}
+impl CKKSConjugateReference<OverrideBackend> for CoreQueryOverrides<'_> {}
+impl CKKSImagReference<OverrideBackend> for CoreQueryOverrides<'_> {}
 
-impl poulpy_core::GLWECopy<OverrideBackend> for CoreQueryOverrides<'_> {
-    fn glwe_copy_tmp_bytes<R: poulpy_core::layouts::GLWEInfos, A: poulpy_core::layouts::GLWEInfos>(
+impl poulpy_ckks::api::CKKSRoundOps<OverrideBackend> for CoreQueryOverrides<'_> {
+    fn ckks_round_tmp_bytes<Dst: poulpy_ckks::CKKSCtBounds, Src: poulpy_ckks::CKKSCtBounds>(
         &self,
-        res: &R,
-        a: &A,
+        dst: &Dst,
+        src: &Src,
     ) -> usize {
+        poulpy_ckks::api::CKKSRoundOps::<OverrideBackend>::ckks_round_tmp_bytes(self.module, dst, src)
+    }
+
+    fn ckks_round<Dst, Src>(
+        &self,
+        dst: &mut Dst,
+        src: &Src,
+        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_ckks::CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+        Src: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_ckks::CKKSCtBounds,
+    {
+        self.module.ckks_round(dst, src, scratch)
+    }
+}
+
+impl GLWECopy<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
+    fn glwe_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize {
         self.copy_calls.borrow_mut().push((res.k(), res.max_size()));
         CORE_COPY_WORKSPACE
             + (res.k().as_usize() + res.max_size()) * 64
-            + poulpy_core::GLWECopy::glwe_copy_tmp_bytes(self.module, res, a)
+            + <_ as GLWECopy<_, Standard>>::glwe_copy_tmp_bytes(self.module, res, a)
     }
-    fn glwe_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>)
+    fn glwe_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
+        A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
         let layout = {
             let res = res.to_backend_ref();
@@ -601,209 +694,199 @@ impl poulpy_core::GLWECopy<OverrideBackend> for CoreQueryOverrides<'_> {
         let (_workspace, mut remaining) = scratch
             .borrow()
             .take_region(CORE_COPY_WORKSPACE + (layout.0.as_usize() + layout.1) * 64);
-        poulpy_core::GLWECopy::glwe_copy(self.module, res, a, &mut remaining)
+        GLWECopy::glwe_copy(self.module, res, a, &mut remaining)
     }
 }
 
-impl poulpy_core::GLWEShift<OverrideBackend> for CoreQueryOverrides<'_> {
+impl GLWEShift<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
     fn glwe_shift_tmp_bytes(&self, res_size: usize) -> usize {
-        CORE_SHIFT_WORKSPACE + poulpy_core::GLWEShift::glwe_shift_tmp_bytes(self.module, res_size)
+        CORE_SHIFT_WORKSPACE + <_ as GLWEShift<_, Standard>>::glwe_shift_tmp_bytes(self.module, res_size)
     }
-    fn glwe_rsh_assign<R>(&self, k: usize, res: &mut R, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>)
+    fn glwe_rsh_assign<R>(&self, k: usize, res: &mut R, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
     {
         let (_workspace, mut remaining) = scratch.borrow().take_region(CORE_SHIFT_WORKSPACE);
-        poulpy_core::GLWEShift::glwe_rsh_assign(self.module, k, res, &mut remaining)
+        GLWEShift::glwe_rsh_assign(self.module, k, res, &mut remaining)
     }
-    fn glwe_lsh_assign<R>(&self, res: &mut R, k: usize, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>)
+    fn glwe_lsh_assign<R>(&self, res: &mut R, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
     {
         let (_workspace, mut remaining) = scratch.borrow().take_region(CORE_SHIFT_WORKSPACE);
-        poulpy_core::GLWEShift::glwe_lsh_assign(self.module, res, k, &mut remaining)
+        GLWEShift::glwe_lsh_assign(self.module, res, k, &mut remaining)
     }
-    fn glwe_lsh<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>)
+    fn glwe_lsh<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
+        A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
         self.imag_calls.borrow_mut().push(ImagCoreCall::LeftShift(k));
         let (_workspace, mut remaining) = scratch.borrow().take_region(CORE_SHIFT_WORKSPACE);
-        poulpy_core::GLWEShift::glwe_lsh(self.module, res, a, k, &mut remaining)
+        GLWEShift::glwe_lsh(self.module, res, a, k, &mut remaining)
     }
-    fn glwe_lsh_add<R, A>(
-        &self,
-        res: &mut R,
-        a: &A,
-        k: usize,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
-    ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend>,
+    fn glwe_lsh_add<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
+    where
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
+        A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
         let (_workspace, mut remaining) = scratch.borrow().take_region(CORE_SHIFT_WORKSPACE);
-        poulpy_core::GLWEShift::glwe_lsh_add(self.module, res, a, k, &mut remaining)
+        GLWEShift::glwe_lsh_add(self.module, res, a, k, &mut remaining)
     }
-    fn glwe_lsh_sub<R, A>(
-        &self,
-        res: &mut R,
-        a: &A,
-        k: usize,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
-    ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend>,
+    fn glwe_lsh_sub<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
+    where
+        R: GLWEToBackendMut<OverrideBackend, Standard>,
+        A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
         let (_workspace, mut remaining) = scratch.borrow().take_region(CORE_SHIFT_WORKSPACE);
-        poulpy_core::GLWEShift::glwe_lsh_sub(self.module, res, a, k, &mut remaining)
+        GLWEShift::glwe_lsh_sub(self.module, res, a, k, &mut remaining)
     }
 }
 
-impl poulpy_hal::api::ModuleN for CoreQueryOverrides<'_> {
+impl ModuleN for CoreQueryOverrides<'_> {
     fn n(&self) -> usize {
-        poulpy_hal::api::ModuleN::n(self.module)
+        ModuleN::n(self.module)
     }
 }
 
-impl poulpy_core::GLWERotate<OverrideBackend> for CoreQueryOverrides<'_> {
+impl GLWERotate<OverrideBackend> for CoreQueryOverrides<'_> {
     fn glwe_rotate_tmp_bytes(&self) -> usize {
-        self.rotate_workspace + poulpy_core::GLWERotate::glwe_rotate_tmp_bytes(self.module)
+        self.rotate_workspace + GLWERotate::glwe_rotate_tmp_bytes(self.module)
     }
     fn glwe_rotate<R, A>(&self, k: i64, res: &mut R, a: &A)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend>,
+        A: GLWEToBackendRef<OverrideBackend>,
     {
         self.imag_calls.borrow_mut().push(ImagCoreCall::Rotate(k));
-        poulpy_core::GLWERotate::glwe_rotate(self.module, k, res, a)
+        GLWERotate::glwe_rotate(self.module, k, res, a)
     }
-    fn glwe_rotate_assign<R>(&self, k: i64, res: &mut R, scratch: &mut poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>)
+    fn glwe_rotate_assign<R>(&self, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend>,
+        R: GLWEToBackendMut<OverrideBackend>,
     {
         self.imag_calls.borrow_mut().push(ImagCoreCall::RotateAssign(k));
         let (_workspace, mut remaining) = scratch.borrow().take_region(self.rotate_workspace);
-        poulpy_core::GLWERotate::glwe_rotate_assign(self.module, k, res, &mut remaining)
+        GLWERotate::glwe_rotate_assign(self.module, k, res, &mut remaining)
     }
 }
 
-impl poulpy_core::GLWEAutomorphism<OverrideBackend> for CoreQueryOverrides<'_> {
+impl GLWEAutomorphism<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
     fn glwe_automorphism_tmp_bytes<R, A, K>(&self, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
     where
-        R: poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEInfos,
-        K: poulpy_core::layouts::GGLWEInfos,
+        R: GLWEInfos,
+        A: GLWEInfos,
+        K: GGLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_tmp_bytes(self.module, res_infos, a_infos, key_infos)
+        <_ as GLWEAutomorphism<_, Standard>>::glwe_automorphism_tmp_bytes(self.module, res_infos, a_infos, key_infos)
     }
     fn glwe_automorphism<R, A>(
         &self,
         res: &mut R,
         a: &A,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism(self.module, res, a, key, scratch)
+        GLWEAutomorphism::glwe_automorphism(self.module, res, a, key, scratch)
     }
     fn glwe_automorphism_assign<R>(
         &self,
         res: &mut R,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_assign(self.module, res, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_assign(self.module, res, key, scratch)
     }
     fn glwe_automorphism_add<R, A>(
         &self,
         res: &mut R,
         a: &A,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_add(self.module, res, a, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_add(self.module, res, a, key, scratch)
     }
     fn glwe_automorphism_add_assign<R>(
         &self,
         res: &mut R,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_add_assign(self.module, res, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_add_assign(self.module, res, key, scratch)
     }
     fn glwe_automorphism_sub<R, A>(
         &self,
         res: &mut R,
         a: &A,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_sub(self.module, res, a, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_sub(self.module, res, a, key, scratch)
     }
     fn glwe_automorphism_sub_negate<R, A>(
         &self,
         res: &mut R,
         a: &A,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_sub_negate(self.module, res, a, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_sub_negate(self.module, res, a, key, scratch)
     }
     fn glwe_automorphism_sub_assign<R>(
         &self,
         res: &mut R,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_sub_assign(self.module, res, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_sub_assign(self.module, res, key, scratch)
     }
     fn glwe_automorphism_sub_negate_assign<R>(
         &self,
         res: &mut R,
-        key: &poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        key: &GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>,
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_sub_negate_assign(self.module, res, key, scratch)
+        GLWEAutomorphism::glwe_automorphism_sub_negate_assign(self.module, res, key, scratch)
     }
     fn glwe_automorphism_many_tmp_bytes<R, A, K>(&self, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
     where
-        R: poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEInfos,
-        K: poulpy_core::layouts::GGLWEInfos,
+        R: GLWEInfos,
+        A: GLWEInfos,
+        K: GGLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_many_tmp_bytes(self.module, res_infos, a_infos, key_infos)
+        <_ as GLWEAutomorphism<_, Standard>>::glwe_automorphism_many_tmp_bytes(self.module, res_infos, a_infos, key_infos)
     }
     fn glwe_automorphism_many<R, A>(
         &self,
         res: &mut [&mut R],
         a: &A,
-        keys: &[&poulpy_core::layouts::prepared::GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend>],
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, OverrideBackend>,
+        keys: &[&GLWEAutomorphismKeyPreparedBackendRef<'_, OverrideBackend, Standard>],
+        scratch: &mut ScratchArena<'_, OverrideBackend>,
     ) where
-        R: poulpy_core::layouts::GLWEToBackendMut<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
-        A: poulpy_core::layouts::GLWEToBackendRef<OverrideBackend> + poulpy_core::layouts::GLWEInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + GLWEInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + GLWEInfos,
     {
-        poulpy_core::GLWEAutomorphism::glwe_automorphism_many(self.module, res, a, keys, scratch)
+        GLWEAutomorphism::glwe_automorphism_many(self.module, res, a, keys, scratch)
     }
 }
 
@@ -820,7 +903,7 @@ fn reference_queries_follow_independent_core_copy_and_shift_workspaces() {
         copy_calls: RefCell::default(),
         imag_calls: RefCell::default(),
     };
-    let mut src = module.ckks_ciphertext_alloc(16usize.into(), 64usize.into());
+    let mut src = module.ckks_ciphertext_alloc::<Standard>(16usize.into(), 64usize.into());
     src.set_meta(GLWEPlaintextMeta {
         scale: Scale::Log(16),
         ..Default::default()
@@ -844,9 +927,10 @@ fn reference_queries_follow_independent_core_copy_and_shift_workspaces() {
             let mut expected = dst.clone();
             expected.set_meta(src.meta());
             expected.set_log_budget(src.log_budget());
-            with_scratch::<OverrideBackend, _>(module.glwe_copy_tmp_bytes(&expected, &src), |s| {
-                module.glwe_copy(&mut expected, &src, s)
-            });
+            with_scratch::<OverrideBackend, _>(
+                <Module<OverrideBackend> as GLWECopy<OverrideBackend, Standard>>::glwe_copy_tmp_bytes(&module, &expected, &src),
+                |s| module.glwe_copy(&mut expected, &src, s),
+            );
 
             query.copy_calls.borrow_mut().clear();
             let bytes = query.ckks_copy_tmp_bytes_reference(&dst, &src);
@@ -858,7 +942,7 @@ fn reference_queries_follow_independent_core_copy_and_shift_workspaces() {
             assert_eq!(dst.max_size(), original_layout.1);
         }
     }
-    let key = poulpy_core::layouts::GLWETensorKeyLayout {
+    let key = GLWETensorKeyLayout {
         n: 64usize.into(),
         base2k: 16usize.into(),
         k_aux: 16usize.into(),
@@ -868,7 +952,7 @@ fn reference_queries_follow_independent_core_copy_and_shift_workspaces() {
     };
     // Both queries are the larger of the automorphism's and the aligning shift's, the overriding shift here.
     let shift_bytes = query.glwe_shift_tmp_bytes(src.max_size());
-    let automorphism_bytes = poulpy_core::GLWEAutomorphism::glwe_automorphism_tmp_bytes(&query, &src, &src, &key);
+    let automorphism_bytes = GLWEAutomorphism::glwe_automorphism_tmp_bytes(&query, &src, &src, &key);
     assert!(shift_bytes > automorphism_bytes);
     assert_eq!(query.ckks_rotate_with_key_tmp_bytes_reference(&src, &key), shift_bytes);
     assert_eq!(query.ckks_conjugate_with_key_tmp_bytes_reference(&src, &key), shift_bytes);
@@ -885,6 +969,7 @@ fn division_by_i_uses_negative_monomials_and_selected_core_workspaces() {
         scale: Scale::Log(16),
         slots: SlotsKind::Real,
         log_sparsity: 1,
+        slot_layout: SlotLayout::Full,
     });
     // Exercise both choices of dominant constituent workspace. The proxy has
     // no CKKS multiplication-by-i or negation contract to compose through.
@@ -897,7 +982,8 @@ fn division_by_i_uses_negative_monomials_and_selected_core_workspaces() {
         };
         for output_k in [64usize, 47] {
             let mut dst = module.ckks_ciphertext_alloc(16usize.into(), output_k.into());
-            let shift_bytes = query.glwe_shift_tmp_bytes(dst.max_size());
+            let shift_bytes =
+                <CoreQueryOverrides<'_> as GLWEShift<OverrideBackend, Standard>>::glwe_shift_tmp_bytes(&query, dst.max_size());
             let rotate_bytes = query.glwe_rotate_tmp_bytes();
             assert_eq!(rotate_bytes > shift_bytes, rotate_workspace > CORE_SHIFT_WORKSPACE);
             let bytes = query.ckks_div_i_tmp_bytes_reference(dst.max_size());
@@ -937,20 +1023,79 @@ fn decrypt_query_uses_plaintext_allocation_width() {
     use poulpy_core::{GLWEDecrypt, GLWEPlaintextBytesOf};
 
     let module = Module::<OverrideBackend>::new(64);
-    let ct = module.ckks_ciphertext_alloc(16usize.into(), 64usize.into());
-    let narrow = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots(), 16usize.into(), 64usize.into());
-    let mut wide = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots(), 16usize.into(), 1024usize.into());
+    let ct = module.ckks_ciphertext_alloc::<Standard>(16usize.into(), 64usize.into());
+    let narrow =
+        module.ckks_plaintext_alloc_from_slots::<Standard>(module.ckks_max_slots::<Standard>(), 16usize.into(), 64usize.into());
+    let mut wide =
+        module.ckks_plaintext_alloc_from_slots::<Standard>(module.ckks_max_slots::<Standard>(), 16usize.into(), 1024usize.into());
     SetK::set_k(&mut wide, 32usize.into());
     let expected = |pt_size: usize| {
         module.glwe_plaintext_bytes_of_from_infos(&ct)
-            + module
-                .glwe_decrypt_tmp_bytes(&ct)
-                .max(module.ckks_extract_pt_tmp_bytes_reference(pt_size))
+            + <Module<OverrideBackend> as GLWEDecrypt<OverrideBackend, Standard>>::glwe_decrypt_tmp_bytes(&module, &ct)
+                .max(<Module<OverrideBackend> as CKKSPlaintextVecReference<
+                OverrideBackend,
+                Standard,
+            >>::ckks_extract_pt_tmp_bytes_reference(&module, pt_size))
     };
-    assert_eq!(module.ckks_decrypt_tmp_bytes(&wide, &ct), expected(wide.max_size()));
-    assert_eq!(module.ckks_decrypt_tmp_bytes(&narrow, &ct), expected(narrow.max_size()));
+    assert_eq!(
+        <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &wide, &ct),
+        expected(wide.max_size())
+    );
+    assert_eq!(
+        <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &narrow, &ct),
+        expected(narrow.max_size())
+    );
     assert!(
         expected(wide.max_size()) > expected(narrow.max_size()),
         "the plaintext allocation width does not reach the query"
+    );
+}
+
+#[test]
+fn ckks_round_reference_dispatches_shaping_correction() {
+    use poulpy_ckks::test_suite::parity::helpers::{fixture_ciphertext, snapshot, with_scratch};
+    use poulpy_ckks::{CKKSLayout, api::CKKSRoundOps, shaping::ShapingUnit};
+    use poulpy_core::layouts::GLWELayout;
+    let module = Module::<OverrideBackend>::new(64);
+    let reference = Module::<crate::FFT64Portable>::new(64);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: 64usize.into(),
+            base2k: 12usize.into(),
+            k: 72usize.into(),
+            rank: 1usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(40),
+            slot_layout: SlotLayout::Replicated(ShapingUnit::U32_45.layout(0).unwrap()),
+            ..Default::default()
+        },
+    };
+    let src = fixture_ciphertext::<_, Standard>(&module, &layout, 91);
+    let src_ref = fixture_ciphertext::<_, Standard>(&reference, &layout, 91);
+    let dst_layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            k: 60usize.into(),
+            ..layout.glwe_layout
+        },
+        ..layout
+    };
+    let mut dst = fixture_ciphertext::<_, Standard>(&module, &dst_layout, 93);
+    let mut expected = fixture_ciphertext::<_, Standard>(&reference, &dst_layout, 93);
+    SHAPING_CALLS.with(|calls| calls.set(0));
+    with_scratch::<OverrideBackend, _>(
+        CKKSRoundOps::<OverrideBackend, Standard>::ckks_round_tmp_bytes(&module, &dst, &src),
+        |scratch| module.ckks_round(&mut dst, &src, scratch),
+    )
+    .unwrap();
+    assert_eq!(SHAPING_CALLS.with(Cell::get), 2);
+    with_scratch::<crate::FFT64Portable, _>(
+        CKKSRoundOps::<crate::FFT64Portable, Standard>::ckks_round_tmp_bytes(&reference, &expected, &src_ref),
+        |scratch| reference.ckks_round(&mut expected, &src_ref, scratch),
+    )
+    .unwrap();
+    assert_eq!(
+        snapshot::<OverrideBackend, _, _>(&dst),
+        snapshot::<crate::FFT64Portable, _, _>(&expected)
     );
 }

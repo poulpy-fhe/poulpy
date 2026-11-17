@@ -4,14 +4,14 @@ use super::{
     CKKSAddImpl, CKKSAddManyImpl, CKKSAffineImpl, CKKSApproximationImpl, CKKSCIRingMapImpl, CKKSComplexPolynomialEvaluationImpl,
     CKKSConjugateImpl, CKKSCopyImpl, CKKSDFTImpl, CKKSDotProductImpl, CKKSEncryptionImpl, CKKSEvalModImpl, CKKSImagImpl,
     CKKSInnerSumImpl, CKKSLinearTransformationImpl, CKKSMulAddImpl, CKKSMulImpl, CKKSMulSubImpl, CKKSNegImpl,
-    CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSSubImpl,
+    CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
 };
 
 /// Aggregate CKKS dispatch surface: the scalar-independent evaluation families.
 ///
 /// Concrete APIs depend on narrower `CKKS*Impl` families; this bundle serves code spanning several of them, such as
-/// test and backend capability bounds. It includes standard-only families, so conjugate-invariant backends do not
-/// implement it. The scalar-generic families ([`CKKSEncodingImpl<F>`](super::CKKSEncodingImpl),
+/// test and backend capability bounds. It includes standard-only families, so it holds the standard-ring instance of
+/// each family serving both rings. The scalar-generic families ([`CKKSEncodingImpl<F, Rg>`](super::CKKSEncodingImpl),
 /// [`CKKSDFTMatrixImpl<F>`](super::CKKSDFTMatrixImpl)) and the fold, bootstrapping, ModUp, PaCo and SHIP families
 /// stay outside it and are bounded separately where needed.
 ///
@@ -25,6 +25,7 @@ pub unsafe trait CKKSImpl:
     + CKKSEncryptionImpl
     + CKKSSubImpl
     + CKKSNegImpl
+    + CKKSRoundImpl
     + CKKSPow2Impl
     + CKKSImagImpl
     + CKKSRotateImpl
@@ -53,6 +54,7 @@ unsafe impl<BE: Backend> CKKSImpl for BE where
         + CKKSEncryptionImpl
         + CKKSSubImpl
         + CKKSNegImpl
+        + CKKSRoundImpl
         + CKKSPow2Impl
         + CKKSImagImpl
         + CKKSRotateImpl

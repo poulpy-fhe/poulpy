@@ -19,19 +19,18 @@
 //! scheduled alone it is the unfused fast tail — one fused conj-rotate
 //! keyswitch and one μ-mask multiplication ([`PaCoPsiTailMaterial`]).
 
-use crate::CKKSModuleInfos;
 use crate::layouts::CKKSPlaintext;
 use std::marker::PhantomData;
 
 use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{Base2K, DiagonalArithmetic, LWEInfos, TorusPrecision};
-use poulpy_hal::layouts::{Backend, CyclotomicOrder, Module, ScratchArena, Standard};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
 
 use super::plan::{PaCoDFTPlan, PaCoPlan};
 use crate::SlotsKind;
 use crate::layouts::paco::factors::{PaCoPsiTail, paco_psi_c2s_factors, paco_stc_factors};
 use crate::{
-    GLWEPlaintextMeta, Scale,
+    GLWEPlaintextMeta, Scale, SlotLayout,
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSPaCoScalar, LinearTransformation},
     layouts::{CKKSPlaintextAlloc, CKKSScalar},
 };
@@ -147,20 +146,20 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
     /// backend-native slot encoding.
     ///
     /// Returns an error for a dimension-only or numerically unrepresentable
-    /// plan, incompatible module degree, invalid radix, or a
+    /// plan, a plan degree above the module's, invalid radix, or a
     /// factor/plaintext encoding failure.
     pub fn compile(module: &Module<BE>, base2k: Base2K, plan: PaCoPlan, scratch: &mut ScratchArena<'_, BE>) -> Result<Self>
     where
-        BE: Backend<Ring = Standard>,
+        BE: Backend,
         Module<BE>: CKKSPlaintextAlloc<BE> + CKKSEncodingOps<BE, F>,
         F: CKKSPaCoScalar,
     {
         plan.check_evaluation().context("invalid PaCo evaluation plan")?;
         ensure!(
-            module.n() == plan.n(),
-            "PaCo backend module degree {} does not match plan degree {}",
-            module.n(),
-            plan.n()
+            plan.n() <= module.n(),
+            "PaCo plan degree {} exceeds the module degree {}",
+            plan.n(),
+            module.n()
         );
         ensure!(
             (1..=63).contains(&base2k.as_usize()),
@@ -200,6 +199,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                         scale: Scale::Log(dft.log_delta()),
                         slots: SlotsKind::Complex,
                         log_sparsity: 0,
+                        slot_layout: SlotLayout::Full,
                     },
                 },
                 diagonals,
@@ -273,11 +273,12 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     .log_delta()
                     .checked_add(dft.log_budget())
                     .context("PaCo ψ mask torus width overflows usize")?;
-                let mut pt = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots(), base2k, k_pt.into());
+                let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(full, base2k, k_pt.into());
                 pt.set_meta_checked(GLWEPlaintextMeta {
                     scale: Scale::Log(dft.log_delta()),
                     slots: SlotsKind::Complex,
                     log_sparsity: 0,
+                    slot_layout: SlotLayout::Full,
                 })?;
                 module
                     .ckks_encode_slots_host_into(&mut pt, &re, &im, scratch)
@@ -294,7 +295,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
             &coeffs_to_slots_factors,
             &psi_factors,
             &slots_to_coeffs_factors,
-            module.cyclotomic_order(),
+            2 * plan.n() as i64,
         );
 
         Ok(Self {

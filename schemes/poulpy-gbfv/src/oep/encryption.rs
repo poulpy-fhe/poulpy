@@ -3,7 +3,7 @@
 use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::{
-    layouts::{Backend, Module, ScratchArena, Standard},
+    layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
 
@@ -19,7 +19,7 @@ use crate::layouts::{
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
-pub unsafe trait GBFVEncryptionImpl: Backend<Ring = Standard, ZnxWord = i64> {
+pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_encrypt_sk`]; may report less than the reference, never
     /// less than the body takes.
     fn gbfv_encrypt_sk_tmp_bytes<C, P>(
