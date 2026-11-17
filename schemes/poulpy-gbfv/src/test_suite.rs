@@ -53,7 +53,7 @@ use crate::{
         read_residue, reduce, write_residue,
     },
     linear_map_schedule::{coordinate, coordinate_galois},
-    oep::{GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl},
+    oep::{GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl},
     polynomial::{galois_inverse, lowest_digit_removal_polynomial},
 };
 
@@ -4563,6 +4563,7 @@ const LT_CT_K: usize = 14 * CT_BASE2K;
 fn prepare_linear_map<BE>(module: &Module<BE>, map: &GBFVLinearMap) -> GBFVLinearMapPrepared<BE>
 where
     BE: Backend<ZnxWord = i64>,
+    BE: GBFVLinearMapImpl,
     Module<BE>: GBFVLinearMapOps<BE>,
 {
     let base2k: Base2K = Base2K(CT_BASE2K as u32);
@@ -4582,6 +4583,7 @@ fn apply_linear_map<BE>(
 ) -> Result<()>
 where
     BE: Backend<ZnxWord = i64>,
+    BE: GBFVLinearMapImpl,
     Module<BE>: GBFVLinearMapOps<BE>,
 {
     let key = keys.values().next().expect("the maps of the tests rotate");
@@ -4628,6 +4630,7 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GB
 pub fn test_gbfv_linear_map_apply<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x30);
@@ -4698,6 +4701,7 @@ where
 pub fn test_gbfv_linear_map_apply_slot_to_coeff<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x31);
@@ -4793,6 +4797,7 @@ where
 pub fn test_gbfv_linear_map_apply_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x32);

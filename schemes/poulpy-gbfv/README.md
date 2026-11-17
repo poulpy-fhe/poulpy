@@ -51,7 +51,8 @@ The crate currently exposes:
 - `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
   an optional folding constant and defining modulus, on Magma's baby-step giant-step schedule;
 - `GBFVLinearMapOps`: homomorphic evaluation of the precomputed linear maps
-  (`GBFVLinearMapPrepared`) with core's BSGS evaluator;
+  (`GBFVLinearMapPrepared`) with core's BSGS evaluator, through the extension point
+  `GBFVLinearMapImpl` and its reference implementation in `reference`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
   decryption, addition, multiplication, automorphism, polynomial and linear map tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and

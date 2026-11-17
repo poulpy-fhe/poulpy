@@ -194,6 +194,7 @@ macro_rules! impl_oracle_gbfv {
         ::poulpy_gbfv::impl_gbfv_add_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_mul_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_automorphism_reference_full!($be);
+        ::poulpy_gbfv::impl_gbfv_linear_map_reference_full!($be);
     };
 }
 

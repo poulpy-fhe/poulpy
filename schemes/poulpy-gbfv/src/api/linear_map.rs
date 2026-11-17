@@ -11,7 +11,7 @@ use poulpy_core::layouts::{
     Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
     LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, ScratchArena};
+use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -23,7 +23,7 @@ use crate::{
         validation::check_scratch,
     },
     linear_map_schedule::{Coordinate, Schedule, bsgs_schedule, coordinate_galois, rotation},
-    oep::GBFVEncodingImpl,
+    oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
     polynomial::{galois_inverse, ring_automorphism},
 };
 
@@ -232,8 +232,11 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 /// periodically to the `N` slots of degree `N`. The noise grows with the constants, hence their
 /// flattening.
 ///
-/// The evaluation is a composition of core operations, as the polynomial evaluation is of
-/// GBFV ones, so it has no extension point of its own. Its baby-step cache comes from the arena.
+/// Both operations go through the extension point
+/// [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl), whose reference, composed of core
+/// operations, is selected with
+/// [`impl_gbfv_linear_map_reference_full!`](crate::impl_gbfv_linear_map_reference_full). The
+/// baby-step cache comes from the arena.
 ///
 /// # Errors
 ///
@@ -243,7 +246,7 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.
-pub trait GBFVLinearMapOps<BE: Backend<ZnxWord = i64>> {
+pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
     /// Scratch of [`Self::gbfv_linear_map_prepare_host`] for `map` at `base2k`.
     fn gbfv_linear_map_prepare_host_tmp_bytes(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize;
 
