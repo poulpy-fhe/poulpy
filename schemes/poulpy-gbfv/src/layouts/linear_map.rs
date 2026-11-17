@@ -15,12 +15,10 @@ use super::GBFVPlaintextModulus;
 /// `e = (-1)^i 5^j` with `i = c_1 - r_1` modulo 2 and `j = c_2 - r_2` modulo `dim / 2`, so
 /// `M v = sum_e diag_e * sigma_e(v)`, slot by slot.
 ///
-/// The automorphisms are scheduled by Magma's baby-step giant-step split: the group of the
-/// `(-1)^i 5^j`, `j` modulo `dim / 2`, is a hypercube of the powers `5^(2^k)` and `X -> X^-1`,
-/// whose dimensions the diagonals need are split into baby and giant parts, so about as many
-/// automorphisms of each are needed; a matrix whose diagonals the needed dimensions do not cover
-/// takes the split of the whole group. The automorphisms are core's rotations: `r` is
-/// `X -> X^(sign(r) 5^|r|)`, and `X -> X^-1` is `-n / 2`. See [`Self::transform`].
+/// The automorphisms, `j` modulo `dim / 2`, are scheduled by Magma's baby-step giant-step
+/// split, core's [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule), in
+/// core's rotations ([`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)). See
+/// [`Self::transform`].
 ///
 /// The constant of the diagonal `e`, for baby `b` and giant `g`, is Magma's
 /// `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, computed as

@@ -36,7 +36,6 @@ pub mod api;
 mod delegates;
 pub mod eval_map;
 pub mod layouts;
-mod linear_map_schedule;
 pub mod oep;
 pub mod polynomial;
 pub mod reference;

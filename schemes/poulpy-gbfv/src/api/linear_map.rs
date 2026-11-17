@@ -9,9 +9,10 @@ use dashu_int::{
 };
 use poulpy_core::layouts::{
     Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
-    LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, TorusPrecision,
+    HypercubeCoordinate, HypercubeSchedule, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+    TorusPrecision, hypercube_bsgs_schedule, hypercube_rotation,
 };
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{ScratchArena, galois_element};
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -22,7 +23,6 @@ use crate::{
         coeffs::{download_coeffs, upload_coeffs},
         validation::check_scratch,
     },
-    linear_map_schedule::{Coordinate, Schedule, bsgs_schedule, coordinate_galois, rotation},
     oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
     polynomial::{galois_inverse, ring_automorphism},
 };
@@ -47,9 +47,8 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
     /// dividing `n`, which then multiplies the output of the map), encoded by the batch encoder,
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
     /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
-    /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use (`BSGSSplit`
-    /// of `BSGSDimensions`), or of the whole group when their dimensions do not cover them. See
-    /// [`GBFVLinearMap`].
+    /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use, core's
+    /// [`hypercube_bsgs_schedule`]. See [`GBFVLinearMap`].
     ///
     /// # Errors
     ///
@@ -98,13 +97,13 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
         // The generalized diagonals: `M[r][c]` on `(i, j)`, `i = c_1 - r_1` modulo 2 and
         // `j = c_2 - r_2` modulo `dim / 2`, at position `r`.
         let half: usize = dim / 2;
-        let mut diagonals: BTreeMap<Coordinate, Vec<UBig>> = BTreeMap::new();
+        let mut diagonals: BTreeMap<HypercubeCoordinate, Vec<UBig>> = BTreeMap::new();
         for (r, c, value) in matrix.entries() {
             let i: usize = (c % 2 + 2 - r % 2) % 2;
             let j: usize = (c / 2 + half - r / 2) % half;
             diagonals.entry((i as i64, j as i64)).or_insert_with(|| vec![UBig::ZERO; dim])[r] = value.clone();
         }
-        let schedule: Schedule = bsgs_schedule(&diagonals.keys().copied().collect(), half as i64);
+        let schedule: HypercubeSchedule = hypercube_bsgs_schedule(&diagonals.keys().copied().collect(), half as i64);
 
         let base2k: Base2K = Base2K(STAGE_BASE2K as u32);
         let stage_k = |bits: usize| TorusPrecision(bits.next_multiple_of(STAGE_BASE2K) as u32);
@@ -149,7 +148,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                     .collect();
                 self.gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)?;
                 let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
-                let b: i64 = rotation(baby, n);
+                let b: i64 = hypercube_rotation(baby, n);
                 baby_steps.insert(b);
                 diagonals_of_giant.push(LinearTransformationDiagonal {
                     baby: b,
@@ -157,7 +156,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                 });
             }
             giant_steps.push(LinearTransformationGiantStep {
-                rot: rotation(*giant, n),
+                rot: hypercube_rotation(*giant, n),
                 diagonals: diagonals_of_giant,
             });
         }
@@ -183,15 +182,15 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
 /// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
 fn giant_constant(
     c_e: &[IBig],
-    e: Coordinate,
-    g: Coordinate,
+    e: HypercubeCoordinate,
+    g: HypercubeCoordinate,
     defining_modulus: Option<&GBFVPlaintextModulus>,
     q: &UBig,
 ) -> Result<Vec<IBig>> {
     let n: usize = c_e.len();
     let two_n: i64 = 2 * n as i64;
-    let e: i64 = coordinate_galois(e, n);
-    let g: i64 = coordinate_galois(g, n);
+    let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c, n), two_n).rem_euclid(two_n);
+    let (e, g): (i64, i64) = (galois(e), galois(g));
     let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
     let flat: Vec<IBig> = match defining_modulus {
         Some(dm) => dm.flatten(&u)?,

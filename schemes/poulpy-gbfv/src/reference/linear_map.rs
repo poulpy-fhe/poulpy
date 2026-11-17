@@ -233,16 +233,18 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         const OP: &str = "gbfv_linear_map_apply_into";
         let recorded = check_linear_map_operands(OP, module.n(), &*dst, a, map)?.clone();
         // The keys core looks up: the baby rotations covering `a`, the giant ones covering `dst`.
-        let mut key_layout: Option<GGLWELayout> = None;
+        let mut key_layouts: Vec<GGLWELayout> = Vec::new();
         for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
             for r in rotations.into_iter().filter(|&r| r != 0) {
                 let galois: i64 = galois_element(r, 2 * map.n() as i64);
-                let layout: GGLWELayout = check_automorphism_key(OP, &*dst, keys, galois, k)?.gglwe_layout();
-                key_layout = key_layout.max_by_key_size(layout);
+                key_layouts.push(check_automorphism_key(OP, &*dst, keys, galois, k)?.gglwe_layout());
             }
         }
-        // Without an automorphism, no key is read: a nominal key covering `dst` sizes the query.
-        let key_layout: GGLWELayout = key_layout.unwrap_or_else(|| nominal_key_layout(&*dst));
+        // The widest key sizes the query; without an automorphism, no key is read.
+        let key_layout: GGLWELayout = key_layouts
+            .into_iter()
+            .max_by_key(|layout| (layout.dnum.as_usize(), layout.max_input_k()))
+            .unwrap_or_else(|| GGLWELayout::covering(&*dst));
         let bytes: usize = self.gbfv_linear_map_apply_tmp_bytes_reference(&*dst, a, map, &key_layout);
         check_scratch(OP, bytes, scratch.available())?;
 
@@ -255,38 +257,5 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         dst.set_noise(None);
         dst.set_ptxt_mod(recorded);
         Ok(())
-    }
-}
-
-/// A key layout covering `res_infos` at one digit per limb, of its rank: it sizes the query of
-/// a map without automorphisms, which reads no key.
-fn nominal_key_layout<R: GLWEInfos>(res_infos: &R) -> GGLWELayout {
-    let k_digit: TorusPrecision = TorusPrecision(res_infos.base2k().as_usize() as u32);
-    GGLWELayout {
-        n: res_infos.n(),
-        base2k: res_infos.base2k(),
-        dnum: GGLWELayout::dnum_for_input(res_infos.k(), k_digit),
-        k_aux: TorusPrecision(0),
-        rank_in: res_infos.rank(),
-        rank_out: res_infos.rank(),
-        k_digit,
-        k_offset: TorusPrecision(0),
-        stride: 1,
-    }
-}
-
-/// The wider of two optional key layouts, by the bytes their queries grow with.
-trait MaxByKeySize {
-    fn max_by_key_size(self, other: GGLWELayout) -> Self;
-}
-
-impl MaxByKeySize for Option<GGLWELayout> {
-    fn max_by_key_size(self, other: GGLWELayout) -> Self {
-        Some(match self {
-            Some(layout) if (layout.dnum.as_usize(), layout.max_input_k()) >= (other.dnum.as_usize(), other.max_input_k()) => {
-                layout
-            }
-            _ => other,
-        })
     }
 }

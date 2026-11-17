@@ -27,7 +27,7 @@ use poulpy_core::{
     layouts::{
         Base2K, Degree, Dnum, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos,
         GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared,
-        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision,
+        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision, hypercube_rotation,
     },
 };
 use poulpy_hal::{
@@ -52,7 +52,6 @@ use crate::{
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
-    linear_map_schedule::{coordinate, coordinate_galois},
     oep::{
         GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl,
         GBFVPolynomialImpl,
@@ -4411,6 +4410,16 @@ fn evaluate_linear_map_host(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
     res.iter().map(|c| c % &q).collect()
 }
 
+/// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r` at degree 512, the
+/// inverse of `hypercube_rotation`.
+fn rotation_coordinate(r: i64, order: i64) -> (i64, i64) {
+    match r {
+        -256 => (1, 0),
+        r if r < 0 => (1, (-r).rem_euclid(order)),
+        r => (0, r.rem_euclid(order)),
+    }
+}
+
 /// Whether `map` applies an automorphism `X -> X^(-5^j)`: a negative rotation.
 fn uses_minus(map: &GBFVLinearMap) -> bool {
     map.transform()
@@ -4591,9 +4600,9 @@ where
             }
             // The constant is `sigma_(g^-1 e)` of the flattened `sigma_e^-1(c_e)`, `e = g b`
             // up to the powers `5^order`.
-            let (cb, cg) = (coordinate(dc.baby, 512, order), coordinate(gc.rot, 512, order));
-            let e: i64 = coordinate_galois(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order), 512);
-            let shift: i64 = galois_inverse(e, 512) * coordinate_galois(cg, 512) % 1024;
+            let (cb, cg) = (rotation_coordinate(dc.baby, order), rotation_coordinate(gc.rot, order));
+            let e: i64 = rotation_galois(hypercube_rotation(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order), 512), 512);
+            let shift: i64 = galois_inverse(e, 512) * rotation_galois(gc.rot, 512) % 1024;
             let back: Vec<IBig> = ring_automorphism(&dc.plaintext, shift);
             assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
         }
