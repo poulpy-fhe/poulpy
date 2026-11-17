@@ -52,6 +52,7 @@ use crate::{
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
+    linear_map_schedule::{coordinate, coordinate_galois},
     oep::{GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl},
     polynomial::{galois_inverse, lowest_digit_removal_polynomial},
 };
@@ -4441,14 +4442,7 @@ where
     let (a, b, c) = (plain.transform(), by_p.transform(), by_t.transform());
     assert_eq!(a.baby_steps, b.baby_steps, "one schedule");
     assert_eq!(a.baby_steps, c.baby_steps, "one schedule");
-    let half: i64 = 8;
-    let coordinate = |r: i64| -> (i64, i64) {
-        match r {
-            -256 => (1, 0),
-            r if r < 0 => (1, -r),
-            r => (0, r),
-        }
-    };
+    let order: i64 = 8;
     for ((ga, gb), gc) in a.giant_steps.iter().zip(&b.giant_steps).zip(&c.giant_steps) {
         assert_eq!((ga.rot, gb.rot), (gc.rot, gc.rot));
         for ((da, db), dc) in ga.diagonals.iter().zip(&gb.diagonals).zip(&gc.diagonals) {
@@ -4458,12 +4452,10 @@ where
                 assert!((y.unsigned_abs() << 1) <= UBig::from(LT_P), "flattened modulo p");
             }
             // The constant is `sigma_(g^-1 e)` of the flattened `sigma_e^-1(c_e)`, `e = g b`
-            // up to the powers `5^half`.
-            let (cb, cg) = (coordinate(dc.baby), coordinate(gc.rot));
-            let (i, j) = ((cb.0 + cg.0) % 2, (cb.1 + cg.1) % half);
-            let e: i64 = rotation_galois(if i == 0 { j } else { -j }, 512).rem_euclid(1024);
-            let e: i64 = if (i, j) == (1, 0) { 1023 } else { e };
-            let shift: i64 = galois_inverse(e, 512) * rotation_galois(gc.rot, 512) % 1024;
+            // up to the powers `5^order`.
+            let (cb, cg) = (coordinate(dc.baby, 512, order), coordinate(gc.rot, 512, order));
+            let e: i64 = coordinate_galois(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order), 512);
+            let shift: i64 = galois_inverse(e, 512) * coordinate_galois(cg, 512) % 1024;
             let back: Vec<IBig> = ring_automorphism(&dc.plaintext, shift);
             assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
         }
@@ -4608,8 +4600,9 @@ fn integer_modulus(q: &UBig) -> GBFVPlaintextModulus {
 }
 
 /// A random sparse matrix of size `dim` modulo `q` whose entries all lie on the diagonals of
-/// `+5^j` (`plus`) or all on those of `-5^j`: column and row of the same parity, or not.
-fn one_sign_sparse_matrix(dim: usize, q: &UBig, plus: bool, seed: u64) -> GBFVSparseMatrix {
+/// `+5^j` or, when `negative`, all on those of `-5^j`: column and row of the same parity, or
+/// not.
+fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GBFVSparseMatrix {
     let positions: Vec<IBig> = pseudo_random(2 * dim, seed, 20);
     let values: Vec<IBig> = pseudo_random(2 * dim, seed + 1, 40);
     GBFVSparseMatrix::from_entries(
@@ -4618,7 +4611,7 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, plus: bool, seed: u64) -> GBFVSp
         positions.iter().zip(&values).enumerate().map(|(index, (pos, value))| {
             let row: usize = index / 2;
             let col: usize = usize::try_from(pos.unsigned_abs() % UBig::from(dim)).unwrap();
-            let col: usize = if (col % 2 == row % 2) == plus { col } else { col ^ 1 };
+            let col: usize = if (col % 2 != row % 2) == negative { col } else { col ^ 1 };
             (row, col, value.clone())
         }),
     )
@@ -4648,8 +4641,8 @@ where
         let matrices: [(&str, GBFVSparseMatrix, bool); 4] = [
             ("random, dim 16", random_sparse_matrix(16, 3, &q, 8000 + e as u64), true),
             ("random, dim 32", random_sparse_matrix(32, 3, &q, 8100 + e as u64), true),
-            ("plus only", one_sign_sparse_matrix(16, &q, true, 8200 + e as u64), false),
-            ("minus only", one_sign_sparse_matrix(16, &q, false, 8300 + e as u64), true),
+            ("+5^j only", one_sign_sparse_matrix(16, &q, false, 8200 + e as u64), false),
+            ("-5^j only", one_sign_sparse_matrix(16, &q, true, 8300 + e as u64), true),
         ];
         let folding: Vec<IBig> = pseudo_random(64, 8400 + e as u64, 8);
         let folding_slots: Vec<UBig> = retrieve(module, &encoder, &embedded(&folding, 512), 1).unwrap();

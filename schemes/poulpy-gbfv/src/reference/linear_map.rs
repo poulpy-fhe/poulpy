@@ -21,14 +21,13 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, ModuleN},
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena, galois_element},
 };
 
 use crate::layouts::{
     GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextOwned, SetGBFVInfos,
     coeffs::upload_coeffs,
-    linear_map::rotation_galois_elements,
-    validation::{check_automorphism_key, check_automorphism_operands, check_scratch},
+    validation::{check_automorphism_key, check_linear_map_operands, check_scratch},
 };
 
 /// The width every constant of `map` is stored at for `base2k`: the smallest multiple of
@@ -187,20 +186,12 @@ where
     H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
 {
     const OP: &str = "gbfv_linear_map_apply_into";
-    let recorded = check_automorphism_operands(OP, module.n(), &*dst, a, 1)?.clone();
-    ensure!(map.base2k() == a.base2k(), "{OP}: linear map and ciphertext base2k differ");
-    ensure!(
-        a.n().as_usize() == map.n(),
-        "{OP}: the linear map and the ciphertext are of different degrees"
-    );
-    for galois in map.galois_elements() {
-        check_automorphism_operands(OP, module.n(), &*dst, a, galois)?;
-    }
+    let recorded = check_linear_map_operands(OP, module.n(), &*dst, a, map)?.clone();
     // The keys core looks up: the baby rotations covering `a`, the giant ones covering `dst`.
     let mut key_layout: Option<GGLWELayout> = None;
     for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
         for r in rotations.into_iter().filter(|&r| r != 0) {
-            let galois: i64 = rotation_galois_elements([r], map.n())[0];
+            let galois: i64 = galois_element(r, 2 * map.n() as i64);
             let layout: GGLWELayout = check_automorphism_key(OP, &*dst, keys, galois, k)?.gglwe_layout();
             key_layout = key_layout.max_by_key_size(layout);
         }

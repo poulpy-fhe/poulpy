@@ -7,8 +7,6 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::Backend;
 
-use super::linear_map::rotation_galois_elements;
-
 /// A [`GBFVLinearMap`](super::GBFVLinearMap) prepared on the backend for its evaluation at
 /// ciphertexts of one `base2k` and of its degree, by
 /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapOps::gbfv_linear_map_prepare_host).
@@ -83,6 +81,6 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
     /// increasing: `sign(r) (5^|r| mod 2n)` for its non-zero baby and giant rotations `r`, as core
     /// looks their keys up, so `-1` for `X -> X^-1`. These are the automorphism keys it needs.
     pub fn galois_elements(&self) -> Vec<i64> {
-        rotation_galois_elements(self.baby_steps().into_iter().chain(self.giant_steps()), self.n)
+        self.transform.galois_elements(2 * self.n as i64)
     }
 }

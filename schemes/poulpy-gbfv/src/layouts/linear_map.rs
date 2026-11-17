@@ -2,12 +2,12 @@
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::LinearTransformation;
-use poulpy_hal::layouts::galois_elements_from_rotations;
 
 use super::GBFVPlaintextModulus;
 
 /// A linear map `v -> M v` on the slots of a ring of degree `dim`, precomputed for its
-/// evaluation by automorphisms in a ring of degree `n`.
+/// evaluation by automorphisms at ciphertexts of degree `n`, and only those: its rotations are
+/// automorphisms of the ring of degree `n`.
 ///
 /// The slots are in the natural order of the batch encoder: slot `k` sits at the exponent
 /// `(-1)^(k mod 2) 5^(k div 2)`, its coordinate `(k mod 2, k div 2)`. An entry `M[r][c]` lies
@@ -69,18 +69,6 @@ impl GBFVLinearMap {
     /// increasing: `sign(r) (5^|r| mod 2n)` for its non-zero baby and giant rotations `r`, as core
     /// looks their keys up, so `-1` for `X -> X^-1`. These are the automorphism keys it needs.
     pub fn galois_elements(&self) -> Vec<i64> {
-        rotation_galois_elements(
-            self.transform
-                .giant_steps
-                .iter()
-                .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot])),
-            self.n,
-        )
+        self.transform.galois_elements(2 * self.n as i64)
     }
-}
-
-/// The Galois elements, as core looks their keys up at degree `n`, of the non-zero `rotations`,
-/// increasing and distinct.
-pub(crate) fn rotation_galois_elements(rotations: impl IntoIterator<Item = i64>, n: usize) -> Vec<i64> {
-    galois_elements_from_rotations(rotations, 2 * n as i64)
 }

@@ -11,8 +11,9 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
-    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos,
+    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearMapPrepared, GBFVPlaintextModulus,
+    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled,
+    GBFVPolynomialPrepared, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -507,12 +508,51 @@ where
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    check_galois_fixes(op, recorded, galois)?;
+    Ok(recorded)
+}
+
+/// Refuses an even Galois element, or one whose automorphism does not fix the plaintext modulus
+/// `t`: `galois` must be 1 modulo `2 n_t`, as [`check_automorphism_operands`] documents.
+fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -> Result<()> {
     ensure!(galois.rem_euclid(2) == 1, "{op}: the Galois element must be odd");
-    let index: i64 = 2 * recorded.n() as i64;
+    let index: i64 = 2 * t.n() as i64;
     ensure!(
         galois.rem_euclid(index) == 1,
         "{op}: X -> X^{galois} does not fix the plaintext modulus: the Galois element must be 1 modulo {index}"
     );
+    Ok(())
+}
+
+/// Refuses the operands of the linear map `map` of the ciphertext `a` into `dst`: a ciphertext
+/// and destination that do not match, as [`check_add_operands`] refuses them, a ciphertext
+/// without a plaintext modulus, a map of another `base2k` or degree than the ciphertext, and an
+/// automorphism of the map that does not fix the plaintext modulus, as
+/// [`check_automorphism_operands`] refuses it. Returns the plaintext modulus otherwise.
+pub(crate) fn check_linear_map_operands<'a, BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    map: &GBFVLinearMapPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    ensure!(map.base2k() == a.base2k(), "{op}: linear map and ciphertext base2k differ");
+    ensure!(
+        map.n() == a.n().as_usize(),
+        "{op}: the linear map and the ciphertext are of different degrees"
+    );
+    for galois in map.galois_elements() {
+        check_galois_fixes(op, recorded, galois)?;
+    }
     Ok(recorded)
 }
 
