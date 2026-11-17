@@ -718,12 +718,22 @@ jobs:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.crates), 'poulpy-cpu-arm')
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The optimized test build can exhaust the runner's 16 GB, which kills the runner agent.
+      - name: Add swap
+        run: |
+          sudo fallocate -l 8G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          free -h
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -750,6 +760,9 @@ jobs:
 
       - name: Test NEON backend
         shell: bash
+        env:
+          # Bound peak memory of the opt-level 2 build (see Add swap).
+          CARGO_BUILD_JOBS: 2
         run: cargo test -p poulpy-cpu-arm --profile ci --features "$NEON_FEATURES"
 
   # Optional emulator validation; the required native neon job runs the full suite.
