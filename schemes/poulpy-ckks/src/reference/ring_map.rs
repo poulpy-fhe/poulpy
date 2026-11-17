@@ -47,12 +47,14 @@ pub trait CKKSCIRingMapReference<BE: Backend> {
         Self: ModuleN + GLWECIEmbed<BE> + GLWEKeyswitch<BE>,
         Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
         D: Data,
-        GLWE<D, BE::ZnxWord>: GLWEToBackendRef<BE>,
+        GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendRef<BE, ConjugateInvariant>,
         K: Data,
         GLWECIEmbedKeyPrepared<K, BE>: GGLWEPreparedToBackendRef<BE>,
     {
         const OP: &str = "ckks_ci_embed";
         check_embed(OP, self, dst, src)?;
+        // The key switch rounds plainly.
+        crate::layouts::validation::ensure_full_layout(OP, crate::GLWEPlaintextInfos::slot_layout(src))?;
         check_key(OP, "embed", key, dst.n(), dst.rank(), src.k())?;
         crate::ckks_ensure!(
             scratch.available() >= self.ckks_ci_embed_tmp_bytes_reference(dst, key),
@@ -90,13 +92,15 @@ pub trait CKKSCIRingMapReference<BE: Backend> {
     where
         Self: ModuleN + GLWEBytesOf<BE> + GLWEKeyswitch<BE> + GLWECITrace<BE>,
         D: Data,
-        GLWE<D, BE::ZnxWord>: GLWEToBackendMut<BE>,
+        GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendMut<BE, ConjugateInvariant>,
         Src: GLWEToBackendRef<BE> + CKKSCtBounds,
         K: Data,
         GLWECITraceKeyPrepared<K, BE>: GGLWEPreparedToBackendRef<BE>,
     {
         const OP: &str = "ckks_ci_trace";
         check_trace(OP, self, dst, src)?;
+        // The key switch rounds plainly.
+        crate::layouts::validation::ensure_full_layout(OP, crate::GLWEPlaintextInfos::slot_layout(src))?;
         check_key(OP, "trace", key, src.n(), src.rank(), src.k())?;
         let log_budget = trace_log_budget(OP, src)?;
         crate::ckks_ensure!(
@@ -124,7 +128,7 @@ where
     M: ModuleN + GLWECIEmbed<BE> + ?Sized,
     Dst: GLWEToBackendMut<BE> + GLWEInfos + SetCKKSInfos,
     D: Data,
-    GLWE<D, BE::ZnxWord>: GLWEToBackendRef<BE>,
+    GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendRef<BE, ConjugateInvariant>,
 {
     check_embed(op, module, dst, src)?;
     embed(module, dst, src);
@@ -143,7 +147,7 @@ where
     BE: Backend,
     M: ModuleN + GLWECITrace<BE> + ?Sized,
     D: Data,
-    GLWE<D, BE::ZnxWord>: GLWEToBackendMut<BE>,
+    GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendMut<BE, ConjugateInvariant>,
     Src: GLWEToBackendRef<BE> + GLWEInfos + CKKSInfos,
 {
     check_trace(op, module, dst, src)?;
@@ -162,7 +166,7 @@ where
     M: GLWECIEmbed<BE> + ?Sized,
     Dst: GLWEToBackendMut<BE> + GLWEInfos + SetCKKSInfos,
     D: Data,
-    GLWE<D, BE::ZnxWord>: GLWEToBackendRef<BE>,
+    GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendRef<BE, ConjugateInvariant>,
 {
     dst.set_meta(GLWEPlaintextMeta {
         slots: SlotsKind::Real,
@@ -182,7 +186,7 @@ fn trace<BE, M, D, Src>(
     BE: Backend,
     M: GLWECITrace<BE> + ?Sized,
     D: Data,
-    GLWE<D, BE::ZnxWord>: GLWEToBackendMut<BE>,
+    GLWE<D, BE::ZnxWord, ConjugateInvariant>: GLWEToBackendMut<BE, ConjugateInvariant>,
     Src: GLWEToBackendRef<BE> + GLWEInfos + CKKSInfos,
 {
     dst.set_meta(GLWEPlaintextMeta {

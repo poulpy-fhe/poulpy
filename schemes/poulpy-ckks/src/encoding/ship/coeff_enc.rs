@@ -6,14 +6,13 @@
 //! w^{b_i})` from the body phases, and every rotated `Ecd(pi_k(a))` vector
 //! gathered from the mask phases without further trigonometry.
 
-use crate::CKKSModuleInfos;
 use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{Base2K, GLWE, GLWEInfos, LWEInfos};
 use poulpy_hal::layouts::{Backend, HostDataRef, Module, Standard};
 
 use crate::SlotsKind;
 use crate::{
-    GLWEPlaintextMeta, Scale,
+    GLWEPlaintextMeta, Scale, SlotLayout,
     api::{CKKSEncodingOps, CKKSShipScalar},
     encoding::paco::coeff_enc::glwe_column_residues,
     layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned, ShipCoeffEncodings, ShipPlan},
@@ -51,11 +50,12 @@ where
     values[..re.len()].copy_from_slice(re);
     values[re.len()..].copy_from_slice(im);
     let mut buffer = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&values);
-    let mut pt = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots(), base2k, k_pt.into());
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(re.len(), base2k, k_pt.into());
     pt.set_meta_checked(GLWEPlaintextMeta {
         scale: Scale::Log(log_delta),
         slots: SlotsKind::Complex,
         log_sparsity: 0,
+        slot_layout: SlotLayout::Full,
     })?;
     module.ckks_encode_slots_into(&mut pt, &mut buffer)?;
     Ok(pt)
@@ -79,7 +79,7 @@ where
     // Host reference encoder: recomposes the ciphertext limbs through the i64
     // `decode_vec_i64` path, so it applies only to an i64-word backend. Device
     // backends bypass it via the OEP impl.
-    BE: Backend<ZnxWord = i64, Ring = Standard>,
+    BE: Backend<ZnxWord = i64>,
     Module<BE>: CKKSEncodingOps<BE, F>,
     D: HostDataRef,
     F: CKKSShipScalar,

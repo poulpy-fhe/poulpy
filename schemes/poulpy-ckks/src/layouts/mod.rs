@@ -25,27 +25,38 @@
 #[macro_export]
 macro_rules! impl_ckks_infos {
     (ckks_inner $name:ident) => {
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::GLWEPlaintextInfos for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring>
+            ::poulpy_core::layouts::GLWEPlaintextInfos for $name<'a, BE, Rg>
+        {
             fn plaintext_meta(&self) -> Option<::poulpy_core::layouts::GLWEPlaintextMeta> {
                 ::poulpy_core::layouts::GLWEPlaintextInfos::plaintext_meta(&self.inner)
             }
         }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::SetGLWEPlaintextInfos for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring>
+            ::poulpy_core::layouts::SetGLWEPlaintextInfos for $name<'a, BE, Rg>
+        {
             fn set_plaintext_meta(&mut self, meta: Option<::poulpy_core::layouts::GLWEPlaintextMeta>) {
                 ::poulpy_core::layouts::SetGLWEPlaintextInfos::set_plaintext_meta(&mut self.inner, meta)
             }
         }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> $crate::CKKSInfos for $name<'a, BE> {}
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> $crate::CKKSInfos
+            for $name<'a, BE, Rg>
+        {
+        }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::SetK for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> ::poulpy_core::layouts::SetK
+            for $name<'a, BE, Rg>
+        {
             fn set_k(&mut self, k: ::poulpy_core::layouts::TorusPrecision) {
                 ::poulpy_core::layouts::SetK::set_k(&mut self.inner, k);
             }
         }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::BSGSMeta for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> ::poulpy_core::layouts::BSGSMeta
+            for $name<'a, BE, Rg>
+        {
             fn bsgs_log_budget(&self) -> usize {
                 $crate::CKKSInfos::log_budget(self)
             }
@@ -55,7 +66,9 @@ macro_rules! impl_ckks_infos {
             }
         }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::SetBSGSMeta for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> ::poulpy_core::layouts::SetBSGSMeta
+            for $name<'a, BE, Rg>
+        {
             fn set_bsgs_log_budget(&mut self, log_budget: usize) {
                 $crate::SetCKKSInfos::set_log_budget(self, log_budget);
             }
@@ -66,7 +79,9 @@ macro_rules! impl_ckks_infos {
         }
     };
     (glwe_inner $name:ident) => {
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::LWEInfos for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> ::poulpy_core::layouts::LWEInfos
+            for $name<'a, BE, Rg>
+        {
             fn noise(&self) -> Option<::poulpy_core::ComponentNoise> {
                 ::poulpy_core::layouts::LWEInfos::noise(&self.inner)
             }
@@ -88,7 +103,9 @@ macro_rules! impl_ckks_infos {
             }
         }
 
-        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a> ::poulpy_core::layouts::GLWEInfos for $name<'a, BE> {
+        impl<'a, BE: ::poulpy_hal::layouts::Backend + 'a, Rg: ::poulpy_hal::layouts::Ring> ::poulpy_core::layouts::GLWEInfos
+            for $name<'a, BE, Rg>
+        {
             fn rank(&self) -> ::poulpy_core::layouts::Rank {
                 ::poulpy_core::layouts::GLWEInfos::rank(&self.inner)
             }
@@ -109,6 +126,8 @@ pub(crate) mod dft_matrices;
 mod encoding_buffer;
 pub mod eval_mod;
 pub mod functional_bootstrapping;
+pub mod masked;
+pub mod mod_raise;
 pub mod mul;
 pub mod paco;
 pub mod plaintext;
@@ -122,22 +141,24 @@ pub use approximation::PolynomialApproximation;
 pub use bootstrapping::BootstrappingContextUnprepared;
 pub use bootstrapping::{
     BootstrappingContext, BootstrappingContextPrepared, BootstrappingKeyWidths, BootstrappingPipeline, BootstrappingPlan,
-    BootstrappingTechniques, CIConversion, CIPrePrepared, EvalModCIPrepared, EvalModRing, EvalRoundPlus,
-    SparseSecretEncapsulation,
+    BootstrappingRun, BootstrappingTechniques, CIConversion, CIPrePrepared, CoeffsMaskPrepared, EvalModCIPrepared, EvalModRing,
+    EvalRoundPlus, MaskedFactors, MergedS2CFactorPrepared, SparseSecretEncapsulation,
 };
 pub use bootstrapping_keys::{
-    BootstrappingCIKeys, BootstrappingKeySet, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingKeysPrepared,
-    BootstrappingLinearKeys, CKKSFoldKeysLayout, EncapsulationKeys, EncapsulationKeysLayout, RingSwitchKeySet, RingSwitchKeys,
-    RingSwitchKeysLayout, RingSwitchKeysPrepared,
+    BootstrappingKeySet, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingKeysPrepared, BootstrappingLinearKeys,
+    CKKSFoldKeysLayout, EncapsulationKeys, EncapsulationKeysLayout, RingSwitchKeySet, RingSwitchKeys, RingSwitchKeysLayout,
+    RingSwitchKeysPrepared,
 };
+#[allow(deprecated)]
+pub use ciphertext::CKKSRingCiphertext;
 pub use ciphertext::{
-    CKKSCiphertext, CKKSCiphertextOwned, CKKSCiphertextViewMut, CKKSCiphertextViewRef, CKKSRingCiphertext,
-    ScratchArenaTakeCKKSCiphertext, ScratchArenaTakeCKKSEncodingBuffer, ScratchArenaTakeCKKSPlaintext,
+    CKKSCiphertext, CKKSCiphertextOwned, CKKSCiphertextViewMut, CKKSCiphertextViewRef, ScratchArenaTakeCKKSCiphertext,
+    ScratchArenaTakeCKKSEncodingBuffer, ScratchArenaTakeCKKSPlaintext,
 };
 pub use complex_diagonals::ComplexDiagonals;
 pub use dft::{
-    DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, DftDirection, DftFormat,
-    DftScalar, Encode, Repack, Split, Standard,
+    CKKSDFTFactors, DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, DftDirection,
+    DftFormat, DftScalar, Encode, HeadFactors, Repack, Split, Standard,
 };
 pub use encoding_buffer::{
     CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferInfos,
@@ -145,11 +166,16 @@ pub use encoding_buffer::{
 };
 pub(crate) use encoding_buffer::{
     copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host, copy_host_into_encoding_buffer,
-    copy_reim_host_into_encoding_buffer, slot_coeff_count,
+    copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, slot_coeff_count, upload_into_encoding_buffer,
 };
-pub use eval_mod::{EvalMod, EvalModBsgs, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile};
+pub use eval_mod::{
+    CKKSEvalModInfos, EvalMod, EvalModBsgs, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile,
+    ckks_eval_mod_replicated_compile, ckks_eval_mod_replicated_packed_compile,
+};
 pub use functional_bootstrapping::EncodedLut;
 pub(crate) use functional_bootstrapping::EncodedLutKind;
+pub use masked::{CKKSMaskedConstants, MaskedCoeffs, encode_bsgs_replicated, encode_complex_bsgs_replicated};
+pub use mod_raise::{CKKSModRaiseInfos, ModRaisePlan, ModRaisePrepared};
 #[allow(deprecated)]
 pub use mul::CKKSPreparedRight;
 pub use mul::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared};

@@ -1,7 +1,8 @@
 use crate::Scale;
-use crate::api::CKKSEncodingOps;
+use crate::api::{CKKSCopyOps, CKKSEncodingOps};
 use poulpy_core::layouts::{
-    GGLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
+    GGLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetK,
+    prepared::GLWETensorKeyPreparedToBackendRef,
 };
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -10,7 +11,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos,
+    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::{CKKSAllOpsTmpBytes, CKKSEncodingHostOps, CKKSEvalModOps},
     layouts::{
         CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextOwned,
@@ -30,13 +31,13 @@ use crate::SlotsKind;
 
 fn alloc_scratch_eval_mod<BE>(params: &super::CKKSTestParams, module: &Module<BE>, res_k: usize) -> ScratchOwned<BE>
 where
-    BE: TestContextBackend<Ring = Standard>,
+    BE: TestContextBackend,
     Module<BE>: TestContextModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE>,
 {
-    let mut ct = module.ckks_ciphertext_alloc(params.base2k.into(), params.k.into());
+    let mut ct = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
     ct.set_meta(params.prec().meta);
-    let mut res = module.ckks_ciphertext_alloc(params.base2k.into(), res_k.into());
+    let mut res = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), res_k.into());
     res.set_meta(params.prec().meta);
     let pt_prec = ckks_spec(params.n, params.base2k, 8, 10);
     let tsk_layout = super::CKKSTestParams { k: res_k, ..*params }.tsk_layout();
@@ -130,7 +131,7 @@ fn run_eval_mod_case<BE, F, E>(
     lit: EvalModPlan,
     required_log2_prec: f64,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
+    BE: TestContextBackend,
     Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
@@ -141,9 +142,9 @@ fn run_eval_mod_case<BE, F, E>(
     // Coefficients are encoded at the scale EvalMod runs at (`f_mod_log_delta`).
     let mut lit = lit;
     lit.coeffs_meta = CoeffsMeta::from_delta_budget(lit.f_mod_log_delta, params.base2k);
-    let compile_bytes = CKKSEncodingHostOps::<BE, F>::ckks_encoding_host_tmp_bytes(module, module.n() / 2);
+    let compile_bytes = CKKSEncodingHostOps::<BE, F>::ckks_encoding_host_tmp_bytes(module, params.n / 2);
     let params_be = with_scratch::<BE, _>(compile_bytes, |s| {
-        ckks_eval_mod_compile::<BE, F>(params.base2k.into(), lit, module, s)
+        ckks_eval_mod_compile::<BE, F, Standard>(params.base2k.into(), lit, module, s)
     })
     .expect("ckks_eval_mod_compile");
     assert_eq!(lit.consumed_bits(), params_be.consumed_bits(), "{label}: consumed bits");
@@ -164,6 +165,7 @@ fn run_eval_mod_case<BE, F, E>(
             scale: Scale::Log(input_log_delta),
             slots: SlotsKind::Complex,
             log_sparsity: 0,
+            slot_layout: SlotLayout::Full,
         },
         prec_log_budget: 10,
         dsize,
@@ -224,7 +226,7 @@ fn run_eval_mod_case<BE, F, E>(
     let mut rank2 = test_params.prec();
     rank2.glwe_layout.rank = 2usize.into();
     let short = ckks_spec(test_params.n, test_params.base2k, input_log_delta, consumed - 1);
-    for (case, input, want) in [
+    for (case, mut input, want) in [
         (
             "rank 2",
             fixture_ciphertext(module, &rank2, 71),
@@ -243,16 +245,97 @@ fn run_eval_mod_case<BE, F, E>(
             },
         ),
     ] {
-        let before = snapshot::<BE, _>(&res);
-        let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &input, &params_be, &tsk, s)).unwrap_err();
+        let before = (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input));
+        let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &mut input, &params_be, &tsk, s)).unwrap_err();
         assert_ckks_error(&format!("{label}: {case}"), &err, want);
         assert_eq!(
-            snapshot::<BE, _>(&res),
+            (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input)),
             before,
-            "{label}: {case}: a refused EvalMod wrote res"
+            "{label}: {case}: a refused EvalMod wrote an operand"
         );
     }
-    with_scratch::<BE, _>(eval_bytes, |s| module.ckks_eval_mod(&mut res, &ct_input, &params_be, &tsk, s)).expect("ckks_eval_mod");
+    // A tensor key of one digit, narrower than the width EvalMod relinearizes at, is refused before `ct` or `res` is
+    // written.
+    let narrow_tsk = gen_tsk(
+        &CKKSTestParams {
+            k: test_params.dsize * test_params.base2k,
+            ..test_params
+        },
+        module,
+        &sk_raw,
+        &mut scratch.borrow(),
+    );
+    let mut input = fixture_ciphertext(
+        module,
+        &ckks_spec(
+            test_params.n,
+            test_params.base2k,
+            input_log_delta,
+            test_params.k - input_log_delta,
+        ),
+        73,
+    );
+    let before = (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input));
+    let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &mut input, &params_be, &narrow_tsk, s)).unwrap_err();
+    assert!(
+        matches!(
+            err.composition(),
+            Some(CKKSCompositionError::MissingRelinearizationKey { op: "ckks_eval_mod", .. })
+        ),
+        "{label}: a narrow tensor key: {err}"
+    );
+    assert_eq!(
+        (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input)),
+        before,
+        "{label}: a narrow tensor key: a refused EvalMod wrote an operand"
+    );
+    with_scratch::<BE, _>(eval_bytes, |s| {
+        module.ckks_eval_mod(&mut res, &mut ct_input.clone(), &params_be, &tsk, s)
+    })
+    .expect("ckks_eval_mod");
+
+    // `ct` is working storage in place when its allocation holds the working width, and a carved copy stands in for it
+    // otherwise: the same output on either side of that width.
+    let plan_scale = params_be.plan.f_mod_log_delta;
+    let past_allocation = plan_scale + ct_input.k().as_usize() - ct_input.max_k().as_usize() - 1;
+    for scale in [past_allocation, plan_scale + 1] {
+        let mut narrow = ct_input.clone();
+        narrow.set_meta(GLWEPlaintextMeta {
+            scale: Scale::Log(scale),
+            ..narrow.meta()
+        });
+        let width = narrow.log_budget() + plan_scale;
+        assert_eq!(
+            width > narrow.max_k().as_usize(),
+            scale == past_allocation,
+            "{label}: the case at scale {scale}"
+        );
+        let mut wide = module.ckks_ciphertext_alloc(test_params.base2k.into(), width.max(narrow.k().as_usize()).into());
+        wide.set_meta(narrow.meta());
+        wide.set_k(narrow.k());
+        with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&wide, &narrow), |s| {
+            module.ckks_copy(&mut wide, &narrow, s)
+        })
+        .unwrap();
+        let res_layout = ckks_spec(test_params.n, test_params.base2k, input_log_delta, res_k - input_log_delta);
+        let mut copied = fixture_ciphertext(module, &res_layout, 74);
+        let mut in_place = fixture_ciphertext(module, &res_layout, 75);
+        let copy_bytes = module.ckks_eval_mod_tmp_bytes(&copied, &narrow, &params_be, &tsk);
+        let in_place_bytes = module.ckks_eval_mod_tmp_bytes(&in_place, &wide, &params_be, &tsk);
+        with_scratch::<BE, _>(copy_bytes, |s| {
+            module.ckks_eval_mod(&mut copied, &mut narrow, &params_be, &tsk, s)
+        })
+        .unwrap();
+        with_scratch::<BE, _>(in_place_bytes, |s| {
+            module.ckks_eval_mod(&mut in_place, &mut wide, &params_be, &tsk, s)
+        })
+        .unwrap();
+        assert_eq!(
+            snapshot::<BE, _, Standard>(&in_place),
+            snapshot::<BE, _, Standard>(&copied),
+            "{label}: EvalMod at scale {scale}"
+        );
+    }
 
     // Exact externally visible bit-consumption: EvalMod arithmetic is charged at
     // the plan scale. Returning from that raised scale to the input scale
@@ -264,7 +347,8 @@ fn run_eval_mod_case<BE, F, E>(
         "{label}: eval_mod consumed bits mismatch"
     );
 
-    let (re_out, im_out) = ckks_decrypt_decode::<BE, F, E>(&test_params, module, &encoder, &res, &sk, &mut scratch.borrow());
+    let (re_out, im_out) =
+        ckks_decrypt_decode::<BE, F, E, Standard>(&test_params, module, &encoder, &res, &sk, &mut scratch.borrow());
 
     // The eval_mod output recovers the message scaled by 1/message_ratio (the
     // amplitude folds in `scaling`, which is 1 here). Scale the output and the
@@ -318,11 +402,12 @@ pub fn test_eval_mod_sin_continuous_minimal<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -346,11 +431,12 @@ pub fn test_eval_mod_sin_continuous_with_arcsine<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -374,11 +460,12 @@ pub fn test_eval_mod_cos_discrete<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -402,11 +489,12 @@ pub fn test_eval_mod_cos_continuous<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -427,11 +515,12 @@ pub fn test_eval_mod_cos_continuous<BE, F, E>(
 
 pub fn test_eval_mod_exp<BE, F, E>(params: super::CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -455,11 +544,12 @@ pub fn test_eval_mod_cos_discrete_even<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend<Ring = Standard>,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSEvalModOps<BE>,
-    CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
-    GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {

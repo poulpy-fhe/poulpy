@@ -51,25 +51,22 @@
 //! applies to its precision `k`. Building a preset checks every key layout against
 //! the bounds of its secrets.
 
-use std::collections::BTreeMap;
-
 use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{
-    Base2K, BsgsRotations, Degree, GGLWEInfos, GGLWELayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESwitchingKeyLayout,
-    LWEInfos, LinearTransformationLayout, Rank, TorusPrecision,
+    Base2K, BsgsRotations, Degree, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWELayout, LWEInfos, LinearTransformationLayout, Rank,
+    TorusPrecision,
 };
-use poulpy_hal::layouts::{MaxBase2k, Module};
+use poulpy_hal::layouts::{ConjugateInvariant, MaxBase2k, Module, Standard};
 
 use crate::numerics::CKKSFloat;
 use crate::{
-    CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, Scale, SlotsKind,
+    CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind,
     layouts::{
         BootstrappingKeysLayout, BootstrappingPipeline, BootstrappingPlan, BootstrappingTechniques, CIConversion,
-        DFTOutputFormat, DFTPlan, DFTType, EncapsulationKeysLayout, EvalModPlan, EvalModRing, EvalModType, EvalRoundPlus,
-        SparseSecretEncapsulation,
+        DFTOutputFormat, DFTPlan, DFTType, EvalModPlan, EvalModRing, EvalModType, EvalRoundPlus, SparseSecretEncapsulation,
     },
     polynomial::SplitStrategy,
-    presets::first_factor::{first_factor_diagonal_growth, first_factor_small_bits, first_factor_work},
+    presets::key_policy::BootstrappingKeyPolicy,
 };
 
 /// Three factors of five layers for the logN16 presets, with the giant steps that
@@ -130,6 +127,8 @@ struct PresetSpec {
     log_delta: usize,
     output_k: usize,
     log2_precision: usize,
+    /// Re-derived with other widths or precision than were measured: no name, no advertised precision.
+    derived: bool,
     dense_secret: SecretBound,
     sparse_secret: SecretBound,
     /// Widest digit, in limbs, of the high-modulus keys, each of which takes the
@@ -153,7 +152,45 @@ struct PresetSpec {
     s2c_schedule: &'static [(usize, usize)],
     s2c_log_delta: usize,
     s2c_log_budget: usize,
+    /// Bits a circuit between SlotsToCoeffs and the raise spends, on top of the input width.
+    input_headroom: usize,
+    /// `log2` of the gap of the plaintexts, see [`BootstrappingPlan::with_log_gap`].
+    log_gap: usize,
     eval_mod: EvalModSpec,
+}
+
+impl PresetSpec {
+    fn key_policy(&self) -> BootstrappingKeyPolicy {
+        BootstrappingKeyPolicy {
+            log_n: self.log_n,
+            base2k: self.base2k,
+            rank: self.rank,
+            dense_log_modulus: self.dense_secret.max_log_modulus,
+            sparse_log_modulus: self.sparse_secret.max_log_modulus,
+            max_dsize: self.max_dsize,
+            dense_to_sparse_dsize: self.dense_to_sparse_dsize,
+        }
+    }
+}
+
+/// The scales a preset spends its modulus on, each in bits. Every width and key of the preset follows from them, so a
+/// circuit that needs less precision than a preset offers can spend less at each stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresetScales {
+    /// Scale of the ciphertexts.
+    pub log_delta: usize,
+    /// Bits between the message and the modulus at the raise, which EvalMod's approximation rests on.
+    pub log_msg_ratio: usize,
+    /// Extra bits CoeffsToSlots carries for EvalMod.
+    pub c2s_guard_bits: usize,
+    /// Scale of a CoeffsToSlots factor.
+    pub c2s_log_delta: usize,
+    /// Scale of a SlotsToCoeffs factor.
+    pub s2c_log_delta: usize,
+    /// Scale of a level of EvalMod.
+    pub eval_mod_log_delta: usize,
+    /// Scale of EvalMod's polynomial coefficients.
+    pub eval_mod_coeffs_log_delta: usize,
 }
 
 /// A complete CKKS bootstrapping parameter set.
@@ -177,9 +214,10 @@ pub struct BootstrappingPreset {
 }
 
 impl BootstrappingPreset {
-    /// Stable descriptive name of the preset.
-    pub fn name(&self) -> &'static str {
-        self.spec.name
+    /// Stable descriptive name of the preset, `None` once re-derived with other widths or precision: a name states the
+    /// output width and the precision measured.
+    pub fn name(&self) -> Option<&'static str> {
+        (!self.spec.derived).then_some(self.spec.name)
     }
 
     /// Ring-degree exponent (`N = 2^log_n`).
@@ -215,9 +253,10 @@ impl BootstrappingPreset {
     /// Advertised output precision in bits: the minimum slot-wise precision
     /// measured on the reference vector at the nominal shape with `f64` DFT
     /// matrices, rounded down. Pinned by
-    /// `test_suite::presets::bootstrapping_presets_meet_precision`.
-    pub fn log2_precision(&self) -> usize {
-        self.spec.log2_precision
+    /// `test_suite::presets::bootstrapping_presets_meet_precision`. `None` once re-derived with other widths or
+    /// precision, which the caller measures.
+    pub fn log2_precision(&self) -> Option<usize> {
+        (!self.spec.derived).then_some(self.spec.log2_precision)
     }
 
     /// Hamming weight of the dense application secret.
@@ -261,6 +300,12 @@ impl BootstrappingPreset {
             .values()
             .max_by_key(|key| key.gglwe_layout().max_input_k())
             .expect("a bootstrapping preset has rotation keys")
+    }
+
+    /// How this preset shapes its keys: a caller adjusts it and derives other layouts for the plan with
+    /// [`BootstrappingKeyPolicy::keys_layout`].
+    pub fn key_policy(&self) -> BootstrappingKeyPolicy {
+        self.spec.key_policy()
     }
 
     /// Gadget digit size (in limbs) of the dense-to-sparse key.
@@ -325,6 +370,165 @@ impl BootstrappingPreset {
         })
     }
 
+    /// The scales of the preset.
+    pub fn scales(&self) -> PresetScales {
+        PresetScales {
+            log_delta: self.spec.log_delta,
+            log_msg_ratio: self.spec.log_msg_ratio,
+            c2s_guard_bits: self.spec.c2s_guard_bits,
+            c2s_log_delta: self.spec.c2s_log_delta,
+            s2c_log_delta: self.spec.s2c_log_delta,
+            eval_mod_log_delta: self.spec.eval_mod.log_delta,
+            eval_mod_coeffs_log_delta: self.spec.eval_mod.coeffs_log_delta,
+        }
+    }
+
+    /// Re-derives the preset with the scales `scales`, without a name or an advertised precision: a caller that lowers
+    /// a scale measures what it gets.
+    pub fn with_scales(&self, scales: PresetScales) -> Result<Self> {
+        build(PresetSpec {
+            derived: true,
+            log_delta: scales.log_delta,
+            log_msg_ratio: scales.log_msg_ratio,
+            c2s_guard_bits: scales.c2s_guard_bits,
+            c2s_log_delta: scales.c2s_log_delta,
+            s2c_log_delta: scales.s2c_log_delta,
+            eval_mod: EvalModSpec {
+                log_delta: scales.eval_mod_log_delta,
+                coeffs_log_delta: scales.eval_mod_coeffs_log_delta,
+                ..self.spec.eval_mod
+            },
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset with EvalMod's polynomial: the Han–Ki fit of degree `degree` on `interval` integers on
+    /// each side of zero, followed by `log_interval_reduction` squarings.
+    ///
+    /// `interval` must bound the integer the raise adds: a coefficient past it leaves EvalMod's range and comes out
+    /// wrong. That integer has a standard deviation of about `sqrt((h + 1) / 12)` for a sparse secret of Hamming weight
+    /// `h`, and the bound is the caller's to size to the coefficients it raises.
+    pub fn with_eval_mod_polynomial(&self, interval: usize, degree: usize, log_interval_reduction: usize) -> Result<Self> {
+        build(PresetSpec {
+            derived: true,
+            eval_mod: EvalModSpec {
+                eval_mod_type: EvalModType::CosHKEven,
+                interval,
+                degree,
+                log_interval_reduction,
+                ..self.spec.eval_mod
+            },
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset with EvalMod's polynomial as the complex exponential: the continuous fit of degree `degree`
+    /// on `interval` integers on each side of zero, followed by `log_interval_reduction` squarings.
+    ///
+    /// The fit holds on the whole interval, so the message may fill the modulus, down to a message ratio of 1 bit; the
+    /// bound on `interval` is that of [`Self::with_eval_mod_polynomial`], on the whole raised coefficient. The plan
+    /// states what EvalMod then leaves and which bootstrap refuses it: see [`BootstrappingPlan`].
+    ///
+    /// Fails on a C2S-first preset or one with EvalRound+.
+    pub fn with_eval_mod_exponential(&self, interval: usize, degree: usize, log_interval_reduction: usize) -> Result<Self> {
+        build(PresetSpec {
+            derived: true,
+            eval_mod: EvalModSpec {
+                eval_mod_type: EvalModType::ExpCmplx,
+                interval,
+                degree,
+                log_interval_reduction,
+                ..self.spec.eval_mod
+            },
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset to leave `output_k` bits, for a circuit that spends fewer than the preset offers: the
+    /// raised width and every key follow.
+    pub fn with_output_k(&self, output_k: usize) -> Result<Self> {
+        build(PresetSpec {
+            output_k,
+            derived: true,
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset with the SlotsToCoeffs schedule `s2c_schedule` (`(layers, giant step)` pairs, in evaluation
+    /// order): each factor spends one SlotsToCoeffs scale from the input width.
+    pub fn with_slots_to_coeffs(&self, s2c_schedule: &'static [(usize, usize)]) -> Result<Self> {
+        build(PresetSpec {
+            s2c_schedule,
+            derived: true,
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset with an input `bits` wider, for a circuit between SlotsToCoeffs and the raise that spends
+    /// them: SlotsToCoeffs and the keys of its rotations take the wider input, and hand that circuit `bits` above the
+    /// raise's input.
+    ///
+    /// Fails on a C2S-first preset, which has no such place.
+    pub fn with_input_headroom(&self, bits: usize) -> Result<Self> {
+        ensure!(
+            self.spec.pipeline == BootstrappingPipeline::S2CFirst,
+            "only an S2C-first bootstrap runs a circuit between SlotsToCoeffs and the raise"
+        );
+        build(PresetSpec {
+            input_headroom: bits,
+            derived: true,
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset for plaintexts in `Z[X^(2^log_gap)]`, on the schedules of that many fewer layers: see
+    /// [`BootstrappingPlan::with_log_gap`]. A key under the sparse secret of the subring splits into `2^log_gap` RLWE
+    /// samples of the subring's degree, so its modulus is bounded at that degree.
+    ///
+    /// A gap moves the first CoeffsToSlots factor onto the raise, which requires the preset's sparse encapsulation.
+    ///
+    /// Fails without a bound for the sparse secret at that degree.
+    pub fn with_log_gap(
+        &self,
+        log_gap: usize,
+        c2s_schedule: &'static [(usize, usize)],
+        s2c_schedule: &'static [(usize, usize)],
+    ) -> Result<Self> {
+        let (_, sparse_secret) = self.secret_bounds(self.spec.log_n.saturating_sub(log_gap))?;
+        build(PresetSpec {
+            log_gap,
+            derived: true,
+            sparse_secret,
+            c2s_schedule,
+            c2s_first_factor_on_raise: true,
+            s2c_schedule,
+            ..self.spec
+        })
+    }
+
+    /// Re-derives the preset at degree `2^log_n`, with the transforms `c2s_schedule` and `s2c_schedule` for its slots, the
+    /// dense secret of that degree and the sparse secret of the subring of its gap, to whose modulus bounds every key is
+    /// re-fitted. Fails at a degree without bounds, or when the preset's widths exceed them, so a preset this narrows
+    /// must be narrow by then.
+    pub fn with_log_n(
+        &self,
+        log_n: usize,
+        c2s_schedule: &'static [(usize, usize)],
+        s2c_schedule: &'static [(usize, usize)],
+    ) -> Result<Self> {
+        let (dense_secret, _) = self.secret_bounds(log_n)?;
+        let (_, sparse_secret) = self.secret_bounds(log_n.saturating_sub(self.spec.log_gap))?;
+        build(PresetSpec {
+            log_n,
+            derived: true,
+            dense_secret,
+            sparse_secret,
+            c2s_schedule,
+            s2c_schedule,
+            ..self.spec
+        })
+    }
+
     /// Re-derives the preset with the gadget digits of the high-modulus keys
     /// capped at `max_dsize` whole limbs, each key taking the digit of fewest rows
     /// its use admits under the cap, and a digit of `dense_to_sparse_dsize` limbs
@@ -339,8 +543,8 @@ impl BootstrappingPreset {
     }
 
     /// Largest limb radix at which every accumulation of the bootstrap stays
-    /// within the extended precision of backend `BE`, and of `BCI` for EvalMod on
-    /// the conjugate-invariant ring, with a failure probability of at most
+    /// within the extended precision of backend `BE`, on the conjugate-invariant ring
+    /// for EvalMod there, with a failure probability of at most
     /// `2^-failure_bits` over the whole bootstrap, by the model of
     /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k); zero when
     /// no radix fits.
@@ -354,11 +558,11 @@ impl BootstrappingPreset {
     /// pass of its cancellation.
     /// An output limb of each of EvalMod's ciphertext products, as many as
     /// [`EvalModPlan::max_ciphertext_products`] bounds, sums a product per limb,
-    /// one of them a square. On the CI ring EvalMod runs on `BCI`, and the two
-    /// conversions of degree `2N` sum a key-switch product per operand limb on `BE`.
+    /// one of them a square. On the CI ring EvalMod runs on that ring, and the two
+    /// conversions of degree `2N` sum a key-switch product per operand limb on the standard ring.
     /// The failure budget is split over the outputs of every pass, and the radix
     /// ignores the security bounds, which [`Self::with_backend_base2k`] applies.
-    pub fn max_backend_base2k<BE: MaxBase2k, BCI: MaxBase2k>(&self, failure_bits: usize) -> usize {
+    pub fn max_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> usize {
         let n = self.n;
         let ci = self.plan.eval_mod_ring() != EvalModRing::Standard;
         for base2k in (1..=62).rev() {
@@ -367,17 +571,14 @@ impl BootstrappingPreset {
             let passes = transform_passes + self.plan.eval_mod().max_ciphertext_products() + if ci { 2 } else { 0 };
             // Each accumulation's output polynomials: two columns, every limb.
             let failure_bits = failure_bits + (passes * 2 * limbs).next_power_of_two().ilog2() as usize;
-            let transforms = Module::<BE>::max_base2k(n, products, failure_bits, false);
-            let eval_mod = if ci {
-                Module::<BCI>::max_base2k_squares(n, limbs, 1, failure_bits).min(Module::<BE>::max_base2k(
-                    2 * n,
-                    limbs,
-                    failure_bits,
-                    false,
-                ))
-            } else {
-                Module::<BE>::max_base2k_squares(n, limbs, 1, failure_bits)
-            };
+            let transforms = Module::<BE>::max_base2k::<Standard>(n, products, failure_bits, false);
+            let eval_mod =
+                if ci {
+                    Module::<BE>::max_base2k_squares::<ConjugateInvariant>(n, limbs, 1, failure_bits)
+                        .min(Module::<BE>::max_base2k::<Standard>(2 * n, limbs, failure_bits, false))
+                } else {
+                    Module::<BE>::max_base2k_squares::<Standard>(n, limbs, 1, failure_bits)
+                };
             if transforms.min(eval_mod) >= base2k {
                 return base2k;
             }
@@ -386,14 +587,28 @@ impl BootstrappingPreset {
     }
 
     /// Re-derives the preset at the largest radix [`Self::max_backend_base2k`]
-    /// allows on backends `BE` and `BCI` and the modulus bounds admit (see
+    /// allows on backend `BE` and the modulus bounds admit (see
     /// [`Self::with_base2k`]).
-    pub fn with_backend_base2k<BE: MaxBase2k, BCI: MaxBase2k>(&self, failure_bits: usize) -> Result<Self> {
-        let max = self.max_backend_base2k::<BE, BCI>(failure_bits);
+    pub fn with_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> Result<Self> {
+        let max = self.max_backend_base2k::<BE>(failure_bits);
         (1..=max)
             .rev()
             .find_map(|base2k| self.with_base2k(base2k).ok())
-            .with_context(|| format!("no radix up to {max} fits the modulus bounds of {}", self.name()))
+            .with_context(|| format!("no radix up to {max} fits the modulus bounds of {}", self.spec.name))
+    }
+
+    /// The bounds of the dense and the sparse secret at degree `2^log_n`.
+    fn secret_bounds(&self, log_n: usize) -> Result<(SecretBound, SecretBound)> {
+        match log_n {
+            16 => Ok((N16_DENSE_SECRET, N16_SPARSE_SECRET)),
+            15 => Ok((N15_DENSE_SECRET, N15_SPARSE_SECRET)),
+            // The placeholder bounds of the insecure test presets, at every degree.
+            #[cfg(feature = "test-utils")]
+            _ if self.spec.dense_secret.max_log_modulus == TEST_SECRET.max_log_modulus => {
+                Ok((self.spec.dense_secret, self.spec.sparse_secret))
+            }
+            _ => anyhow::bail!("no bound for the secrets at degree 2^{log_n}"),
+        }
     }
 
     /// Worst count of degree-`N` products an output limb of a transform pass
@@ -504,6 +719,7 @@ impl BootstrappingPreset {
                 scale: Scale::Log(self.spec.log_delta),
                 slots: SlotsKind::Complex,
                 log_sparsity: 0,
+                slot_layout: SlotLayout::Full,
             },
         }
     }
@@ -525,6 +741,7 @@ pub fn n16_d35_k636_p20_c2s() -> Result<BootstrappingPreset> {
         log_delta: 35,
         output_k: 636,
         log2_precision: 20,
+        derived: false,
         dense_secret: N16_DENSE_SECRET,
         sparse_secret: N16_SPARSE_SECRET,
         max_dsize: None,
@@ -542,6 +759,8 @@ pub fn n16_d35_k636_p20_c2s() -> Result<BootstrappingPreset> {
         s2c_schedule: &S2C_SCHEDULE,
         s2c_log_delta: 35,
         s2c_log_budget: 2,
+        input_headroom: 0,
+        log_gap: 0,
         eval_mod: optimized_han_ki(),
     })
 }
@@ -564,6 +783,7 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
         log_delta: 35,
         output_k: 733,
         log2_precision: 20,
+        derived: false,
         dense_secret: N16_DENSE_SECRET,
         sparse_secret: N16_SPARSE_SECRET,
         max_dsize: None,
@@ -581,6 +801,8 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
         s2c_schedule: &S2C_SCHEDULE,
         s2c_log_delta: 30,
         s2c_log_budget: 2,
+        input_headroom: 0,
+        log_gap: 0,
         eval_mod: optimized_han_ki(),
     })
 }
@@ -600,6 +822,7 @@ pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
         log_delta: 35,
         output_k: 180,
         log2_precision: 18,
+        derived: false,
         dense_secret: N15_DENSE_SECRET,
         sparse_secret: N15_SPARSE_SECRET,
         max_dsize: None,
@@ -617,6 +840,8 @@ pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
         s2c_schedule: &[(7, 16), (7, 2048)],
         s2c_log_delta: 29,
         s2c_log_budget: 2,
+        input_headroom: 0,
+        log_gap: 0,
         eval_mod: EvalModSpec {
             log_delta: 53,
             ..optimized_han_ki()
@@ -646,6 +871,7 @@ pub(crate) fn insecure_n11_d35_k180_p20_s2c() -> Result<BootstrappingPreset> {
         log_delta: 35,
         output_k: 180,
         log2_precision: 20,
+        derived: false,
         dense_secret: TEST_SECRET,
         sparse_secret: SecretBound {
             hamming_weight: 32,
@@ -666,6 +892,8 @@ pub(crate) fn insecure_n11_d35_k180_p20_s2c() -> Result<BootstrappingPreset> {
         s2c_schedule: &[(2, 4), (4, 4), (4, 4)],
         s2c_log_delta: 30,
         s2c_log_budget: 2,
+        input_headroom: 0,
+        log_gap: 0,
         eval_mod: optimized_han_ki(),
     })
 }
@@ -682,6 +910,7 @@ pub(crate) fn insecure_n11_d35_k100_p17_c2s() -> Result<BootstrappingPreset> {
         log_n: s2c.log_n,
         output_k: 100,
         log2_precision: 17,
+        derived: false,
         dense_secret: s2c.dense_secret,
         sparse_secret: s2c.sparse_secret,
         c2s_schedule: s2c.c2s_schedule,
@@ -700,6 +929,7 @@ pub fn n16_d35_k685_p19_s2c_ffr_ci() -> Result<BootstrappingPreset> {
         name: "n16_d35_k685_p19_s2c_ffr_ci",
         output_k: 685,
         log2_precision: 19,
+        derived: false,
         c2s_schedule: &[(3, 1), (3, 2048), (3, 256), (3, 32), (3, 4)],
         c2s_first_factor_on_raise: true,
         power_of_two_keys: false,
@@ -808,7 +1038,11 @@ fn build(spec: PresetSpec) -> Result<BootstrappingPreset> {
             f_mod_interval: spec.eval_mod.interval,
             f_mod_log_interval_reduction: spec.eval_mod.log_interval_reduction,
             f_mod_inv_degree: spec.eval_mod.inverse_degree,
-            scaling: spec.eval_mod.scaling,
+            scaling: match spec.eval_mod.eval_mod_type {
+                // The relabel by the message ratio that ends the raise lands on the unit circle.
+                EvalModType::ExpCmplx => Some(std::f64::consts::TAU / (spec.log_msg_ratio as f64).ckks_exp2()),
+                _ => spec.eval_mod.scaling,
+            },
             split_strategy: spec.eval_mod.split_strategy,
             coeffs_meta: CoeffsMeta::from_delta_budget(spec.eval_mod.coeffs_log_delta, spec.eval_mod.coeffs_log_budget),
             f_mod_log_delta: spec.eval_mod.log_delta,
@@ -820,11 +1054,11 @@ fn build(spec: PresetSpec) -> Result<BootstrappingPreset> {
     } else {
         plan.with_c2s_guard_bits(spec.c2s_guard_bits)?
     };
-    let plan = plan.with_eval_mod_ring(spec.eval_mod_ring)?;
+    let plan = plan.with_eval_mod_ring(spec.eval_mod_ring)?.with_log_gap(spec.log_gap)?;
     let log_slots = spec
         .log_n
-        .checked_sub(1)
-        .context("bootstrapping preset log_n must be positive")?;
+        .checked_sub(1 + spec.log_gap)
+        .context("bootstrapping preset log_n must exceed its gap")?;
     ensure!(
         plan.coeffs_to_slots().log_slots() == log_slots && plan.slots_to_coeffs().log_slots() == log_slots,
         "bootstrapping preset DFT schedules must cover {log_slots} slot layers"
@@ -834,14 +1068,14 @@ fn build(spec: PresetSpec) -> Result<BootstrappingPreset> {
         .log_delta
         .checked_add(spec.log_msg_ratio)
         .context("bootstrapping preset input modulus overflow")?;
-    let input_k = plan.input_k(log_modulus);
+    let input_k = plan.input_k(log_modulus) + spec.input_headroom;
     let output_k = spec.output_k;
     ensure!(
         output_k >= input_k,
         "bootstrapping preset output width {output_k} is below its input width {input_k}"
     );
     let bootstrap_k = plan.bootstrap_k(output_k, spec.log_delta);
-    let keys_layout = keys_layout(&spec, &plan, bootstrap_k, input_k)?;
+    let keys_layout = spec.key_policy().keys_layout(&plan, bootstrap_k, input_k, spec.log_delta)?;
 
     validate_modulus_bounds(&spec, bootstrap_k, &keys_layout)?;
     Ok(BootstrappingPreset {
@@ -852,195 +1086,6 @@ fn build(spec: PresetSpec) -> Result<BootstrappingPreset> {
         input_k,
         output_k,
         bootstrap_k,
-    })
-}
-
-fn keys_layout(
-    spec: &PresetSpec,
-    plan: &BootstrappingPlan,
-    bootstrap_k: usize,
-    input_k: usize,
-) -> Result<BootstrappingKeysLayout> {
-    let (dense, sparse) = (spec.dense_secret.max_log_modulus, spec.sparse_secret.max_log_modulus);
-    let dense_to_sparse = key_layout(
-        spec,
-        "dense-to-sparse",
-        spec.log_delta + spec.log_msg_ratio,
-        spec.dense_to_sparse_dsize * spec.base2k,
-        sparse,
-    )?;
-    let sparse_to_dense = sparse_to_dense_layout(
-        spec,
-        plan.raised_window(spec.log_delta + spec.log_msg_ratio),
-        bootstrap_k,
-        dense,
-    )?;
-
-    // A key only used on narrower ciphertexts takes the digit of fewest rows those admit.
-    let widths = plan.key_widths(spec.log_n, bootstrap_k, input_k, spec.log_delta);
-    let shape = |name, k| key_layout(spec, name, k, fewest_rows_k_digit(spec, k, dense), dense);
-    let rotation_keys = widths
-        .rotation_keys
-        .iter()
-        .map(|(&p, &k)| Ok((p, shape("rotation", k)?.into())))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let tensor_key = shape("tensor", widths.tensor_key)?;
-    // The conversion keys are of degree 2N, under secrets of degree-N subrings
-    // (`s(X²)`, the embedded CI secret), so the bounds of degree N apply.
-    let wide_spec = PresetSpec {
-        log_n: spec.log_n + 1,
-        ..*spec
-    };
-    let conversion_key = |k| key_layout(&wide_spec, "conversion", k, fewest_rows_k_digit(&wide_spec, k, dense), dense);
-
-    Ok(BootstrappingKeysLayout {
-        rotation_keys,
-        tensor_key: tensor_key.into(),
-        encapsulation: Some(EncapsulationKeysLayout {
-            dense_to_sparse: dense_to_sparse.into(),
-            sparse_to_dense: (!spec.c2s_first_factor_on_raise).then(|| sparse_to_dense.into()),
-        }),
-        first_factor_key: spec
-            .c2s_first_factor_on_raise
-            .then(|| first_factor_key_layout(spec, plan, bootstrap_k, dense))
-            .transpose()?,
-        conversion_keys: match widths.conversion_keys {
-            Some((traced, embedded)) => Some((conversion_key(traced)?.into(), conversion_key(embedded)?.into())),
-            None => None,
-        },
-    })
-}
-
-/// Layout of the sparse-to-dense key, whose switch is the raise: its rows sit
-/// under the raised ciphertext, `window` bits at the bottom of the raised
-/// width ([`BootstrappingPlan::raised_window`]), and end exactly at that width,
-/// so the key's modulus is the one a key covering the whole width would have.
-/// The digits are whole limbs, the fewest rows first; the bits their gadget
-/// adds over the window are a shift of the input inside it.
-fn sparse_to_dense_layout(spec: &PresetSpec, window: usize, bootstrap_k: usize, limit: usize) -> Result<GGLWELayout> {
-    let shape = |k_digit: usize| {
-        let gadget = window.div_ceil(k_digit) * k_digit;
-        bootstrap_k.checked_sub(gadget).map(|k_offset| (gadget, k_offset))
-    };
-    let fits = |k_digit: usize| {
-        shape(k_digit).is_some_and(|(gadget, k_offset)| key_fits(spec, gadget, k_digit, limit.saturating_sub(k_offset)))
-    };
-    let k_digit = (1..=max_limbs(spec, window))
-        .map(|limbs| limbs * spec.base2k)
-        .filter(|&k_digit| fits(k_digit))
-        .min_by_key(|&k_digit| (window.div_ceil(k_digit), k_digit))
-        .unwrap_or(spec.base2k);
-    let (gadget, k_offset) = shape(k_digit).context("sparse-to-dense key: its digits overshoot the raised width")?;
-    Ok(GGLWELayout {
-        k_offset: TorusPrecision(k_offset as u32),
-        ..key_layout(spec, "sparse-to-dense", gadget, k_digit, limit.saturating_sub(k_offset))?
-    })
-}
-
-/// Layout of the keys of a first CoeffsToSlots factor applied by the raise:
-/// each switches a diagonal's term, the raised ciphertext with the guard of
-/// the working width ([`first_factor_work`]) below it and the growth of a
-/// product above it ([`first_factor_small_bits`]), so its rows sit under that
-/// many whole limbs and end at the working width. The digits are those of the
-/// key of fewest rows for that input, under the modulus bound less the offset.
-fn first_factor_key_layout(
-    spec: &PresetSpec,
-    plan: &BootstrappingPlan,
-    bootstrap_k: usize,
-    limit: usize,
-) -> Result<GLWESwitchingKeyLayout> {
-    let (work, _) = first_factor_work(spec.base2k, bootstrap_k);
-    let raised = plan.raised_window(spec.log_delta + spec.log_msg_ratio);
-    let growth = first_factor_diagonal_growth(spec.base2k, &plan.coeffs_to_slots().coeffs_meta());
-    let bits = first_factor_small_bits(spec.base2k, spec.log_n, bootstrap_k, raised, growth);
-    let small = bits.div_ceil(spec.base2k);
-    ensure!(
-        small < work,
-        "first-factor key: a term of {small} limbs does not fit the {work} limbs the raise works at"
-    );
-    let k_offset = (work - small) * spec.base2k;
-    let below = limit.saturating_sub(k_offset);
-    let input_k = small * spec.base2k;
-    let k_digit = fewest_rows_k_digit(spec, input_k, below);
-    Ok(GGLWELayout {
-        k_offset: TorusPrecision(k_offset as u32),
-        ..key_layout(spec, "first-factor", input_k, k_digit, below)?
-    }
-    .into())
-}
-
-/// Bits a key keeps between its modulus and the input plus one digit.
-///
-/// At that point the key noise is `sigma * sqrt(n * digits / 12)` units of the
-/// input's last bit (see [`poulpy_core::layouts::key_k`]): about `2^9` at
-/// `N = 2^16`, `2^7` with this margin. A bootstrapped ciphertext shows it only
-/// past its own error, `log_delta - log2_precision` bits above its last bit:
-/// 15 or more in the presets, which leaves 8. Measured on the S2C-first preset,
-/// the precision starts to drop about 10 bits below this margin. A preset with a
-/// narrower gap between scale and precision needs more.
-const KEY_NOISE_MARGIN: usize = 2;
-
-/// Guard behind the digits of a key: a digit and `log_n` bits, or what the
-/// bound leaves when that is less.
-fn key_guard(spec: &PresetSpec, k_digit: usize, gadget: usize, limit: usize) -> usize {
-    (k_digit + spec.log_n).min(limit.saturating_sub(gadget))
-}
-
-/// Whether a key of `k_digit`-bit digits switching an input of `input_k` bits
-/// fits a modulus bound of `limit` bits: a guard of at least one digit (see
-/// [`poulpy_core::layouts::key_k`]) and [`KEY_NOISE_MARGIN`] past the input
-/// and one digit.
-fn key_fits(spec: &PresetSpec, input_k: usize, k_digit: usize, limit: usize) -> bool {
-    let gadget = input_k.div_ceil(k_digit) * k_digit;
-    let guard = key_guard(spec, k_digit, gadget, limit);
-    guard >= k_digit && gadget + guard >= input_k + k_digit + KEY_NOISE_MARGIN
-}
-
-/// Digit width, in bits, of the key of fewest rows that switches an input of
-/// `input_k` bits under a modulus bound of `limit` bits with digits of at most
-/// [`max_limbs`] limbs, and at that row count the narrowest, so the fewest
-/// operand limbs. Digits are whole limbs: a digit off a limb boundary costs the
-/// products the digit layout of their input.
-fn fewest_rows_k_digit(spec: &PresetSpec, input_k: usize, limit: usize) -> usize {
-    let input_k = input_k.max(1);
-    (1..=max_limbs(spec, input_k))
-        .map(|limbs| limbs * spec.base2k)
-        .filter(|&k_digit| key_fits(spec, input_k, k_digit, limit))
-        .min_by_key(|&k_digit| (input_k.div_ceil(k_digit), k_digit))
-        .unwrap_or(spec.base2k)
-}
-
-/// Widest digit, in limbs, of a key switching an input of `input_k` bits: one
-/// digit over the whole input, or the cap of [`BootstrappingPreset::with_dsizes`].
-fn max_limbs(spec: &PresetSpec, input_k: usize) -> usize {
-    let limbs = input_k.div_ceil(spec.base2k);
-    spec.max_dsize.map_or(limbs, |cap| cap.min(limbs))
-}
-
-/// Layout of a rank-preserving key of `k_digit`-bit digits covering an input
-/// of `input_k` bits under a modulus bound of `limit` bits: the digit count
-/// from [`GGLWELayout::dnum_for_input`], and behind it the guard of
-/// [`key_guard`], at least one digit.
-fn key_layout(spec: &PresetSpec, name: &str, input_k: usize, k_digit: usize, limit: usize) -> Result<GGLWELayout> {
-    let base2k = Base2K(spec.base2k as u32);
-    let dnum = GGLWELayout::dnum_for_input(TorusPrecision(input_k as u32), TorusPrecision(k_digit as u32));
-    let gadget = dnum.as_usize() * k_digit;
-    let k_aux = key_guard(spec, k_digit, gadget, limit);
-    ensure!(
-        key_fits(spec, input_k, k_digit, limit),
-        "{name} key: a digit of {k_digit} bits on a {input_k}-bit input needs a modulus of {} bits, above {limit}",
-        (input_k + k_digit + KEY_NOISE_MARGIN).max(gadget + k_digit)
-    );
-    Ok(GGLWELayout {
-        n: Degree(1 << spec.log_n),
-        base2k,
-        dnum,
-        k_aux: TorusPrecision(k_aux as u32),
-        rank_in: Rank(spec.rank as u32),
-        rank_out: Rank(spec.rank as u32),
-        k_digit: TorusPrecision(k_digit as u32),
-        k_offset: TorusPrecision(0),
-        stride: 1,
     })
 }
 
@@ -1056,7 +1101,7 @@ fn validate_modulus_bounds(spec: &PresetSpec, bootstrap_k: usize, keys: &Bootstr
         "bootstrap modulus {bootstrap_k} exceeds dense-secret limit {dense}"
     );
     for key in keys.rotation_key_layouts() {
-        validate_key("automorphism", &key, dense)?;
+        validate_key("automorphism", key, dense)?;
     }
     validate_key("tensor", &keys.tensor_key, dense)?;
     if let Some(key) = &keys.first_factor_key {
@@ -1106,7 +1151,7 @@ mod tests {
         assert_eq!(preset.plan().coeffs_to_slots().consumed_bits(), 100);
         assert_eq!(preset.plan().slots_to_coeffs().consumed_bits(), 58);
         assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (40, 180, 780));
-        assert_eq!(preset.log2_precision(), 18);
+        assert_eq!(preset.log2_precision(), Some(18));
         assert_eq!(preset.output_layout().log_delta(), 35);
         assert_eq!(preset.input_layout().meta(), preset.output_layout().meta());
         assert_eq!(
@@ -1142,7 +1187,6 @@ mod tests {
             capped
                 .keys_layout()
                 .rotation_key_layouts()
-                .iter()
                 .all(|key| key.dsize().as_usize() == 1)
         );
         assert!(preset.with_dsizes(1, 2).is_err());
@@ -1158,7 +1202,7 @@ mod tests {
         assert_eq!(preset.plan().coeffs_to_slots().consumed_bits(), 153);
         assert_eq!(preset.plan().slots_to_coeffs().consumed_bits(), 105);
         assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (41, 636, 1381));
-        assert_eq!(preset.log2_precision(), 20);
+        assert_eq!(preset.log2_precision(), Some(20));
         assert_eq!(preset.output_layout().log_delta(), 35);
         assert_eq!(preset.input_layout().meta(), preset.output_layout().meta());
         // 17 rescales at the input scale before the next bootstrap.
@@ -1173,7 +1217,7 @@ mod tests {
         // conjugation below them, and SlotsToCoeffs after EvalMod.
         let keys = preset.keys_layout();
         assert_eq!(
-            key_shapes(&keys.rotation_key_layouts()),
+            key_shapes(keys.rotation_key_layouts()),
             [(208, 7), (260, 5), (416, 3), (780, 1), (728, 1)]
         );
         assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
@@ -1190,7 +1234,7 @@ mod tests {
         assert_eq!(preset.plan().c2s_guard_bits(), 6);
         assert_eq!(preset.plan().slots_to_coeffs().consumed_bits(), 90);
         assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (138, 733, 1353));
-        assert_eq!(preset.log2_precision(), 20);
+        assert_eq!(preset.log2_precision(), Some(20));
         assert_eq!(
             preset.output_layout().log_budget() - preset.input_layout().log_budget(),
             17 * preset.log_delta()
@@ -1203,7 +1247,7 @@ mod tests {
         // on the 138-bit input.
         let keys = preset.keys_layout();
         assert_eq!(
-            key_shapes(&keys.rotation_key_layouts()),
+            key_shapes(keys.rotation_key_layouts()),
             [(208, 7), (260, 5), (416, 3), (156, 1), (104, 1)]
         );
         assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
@@ -1213,10 +1257,78 @@ mod tests {
         // A cap of four limbs keeps the keys of the raised width and narrows the digits of the others.
         let capped = preset.with_dsizes(4, 1).unwrap();
         assert_eq!(
-            key_shapes(&capped.keys_layout().rotation_key_layouts()),
+            key_shapes(capped.keys_layout().rotation_key_layouts()),
             [(208, 7), (208, 6), (156, 1), (104, 1)]
         );
         assert_eq!(key_shapes([&capped.keys_layout().tensor_key]), [(208, 6)]);
+    }
+
+    #[test]
+    fn with_log_n_takes_the_bounds_of_its_degree() {
+        const C2S: &[(usize, usize)] = &[(3, 1), (3, 1024), (3, 128), (3, 16), (2, 2)];
+        const S2C: &[(usize, usize)] = &[(4, 4), (4, 64), (6, 2048)];
+        let wide = n16_d35_k685_p19_s2c_ffr_ci()
+            .unwrap()
+            .with_slots_to_coeffs(&S2C_SCHEDULE)
+            .unwrap()
+            .with_eval_mod_ring(EvalModRing::Standard)
+            .unwrap();
+        let Err(err) = wide.with_log_n(15, C2S, S2C) else {
+            panic!("the widths of a logN16 preset exceed the logN15 bound");
+        };
+        assert_eq!(
+            err.to_string(),
+            "rotation key: a digit of 52 bits on a 1155-bit input needs a modulus of 1248 bits, above 851"
+        );
+        let Err(err) = wide.with_log_n(14, C2S, S2C) else {
+            panic!("no bound at degree 2^14");
+        };
+        assert_eq!(err.to_string(), "no bound for the secrets at degree 2^14");
+
+        let scales = PresetScales {
+            log_delta: 28,
+            log_msg_ratio: 1,
+            c2s_guard_bits: 4,
+            c2s_log_delta: 34,
+            s2c_log_delta: 16,
+            eval_mod_log_delta: 36,
+            eval_mod_coeffs_log_delta: 30,
+        };
+        let narrow = wide
+            .with_eval_mod_exponential(14, 15, 4)
+            .unwrap()
+            .with_scales(scales)
+            .unwrap();
+        let narrow = narrow.with_output_k(narrow.input_k() + 5 * narrow.log_delta()).unwrap();
+        let halved = narrow.with_log_n(15, C2S, S2C).unwrap();
+        assert_eq!(halved.n(), 1 << 15);
+        assert_eq!((halved.max_dense_modulus(), halved.max_sparse_modulus()), (851, 162));
+        assert_eq!(
+            (halved.input_k(), halved.output_k(), halved.bootstrap_k()),
+            (narrow.input_k(), narrow.output_k(), narrow.bootstrap_k())
+        );
+    }
+
+    #[test]
+    fn exponential_eval_mod_lands_on_the_unit_circle() {
+        let preset = n16_d35_k733_p20_s2c().unwrap();
+        let scales = PresetScales {
+            log_msg_ratio: 1,
+            ..preset.scales()
+        };
+        let preset = preset
+            .with_scales(scales)
+            .unwrap()
+            .with_eval_mod_exponential(14, 15, 4)
+            .unwrap();
+        let eval_mod = preset.plan().eval_mod();
+        assert_eq!(eval_mod.eval_mod_type, EvalModType::ExpCmplx);
+        assert_eq!(eval_mod.scaling, Some(std::f64::consts::PI));
+        assert_eq!(eval_mod.eval_depth(), 8);
+
+        let han_ki = preset.with_eval_mod_polynomial(14, 26, 3).unwrap();
+        assert_eq!(han_ki.plan().eval_mod().eval_mod_type, EvalModType::CosHKEven);
+        assert_eq!(han_ki.plan().eval_mod().scaling, None);
     }
 
     #[test]
@@ -1231,7 +1343,7 @@ mod tests {
         assert_eq!(preset.plan().c2s_guard_bits(), 6);
         assert_eq!(preset.plan().slots_to_coeffs().consumed_bits(), 112);
         assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (160, 685, 1431));
-        assert_eq!(preset.log2_precision(), 19);
+        assert_eq!(preset.log2_precision(), Some(19));
         assert_eq!(
             preset.output_layout().log_budget() - preset.input_layout().log_budget(),
             15 * preset.log_delta()
@@ -1252,8 +1364,8 @@ mod tests {
         );
         assert!(wide.k_aux >= wide.k_digit && wide.k().as_usize() <= preset.max_dense_modulus());
         assert_eq!(
-            key_shapes(&keys.rotation_key_layouts()),
-            [(208, 7), (260, 5), (156, 1), (104, 1)]
+            key_shapes(keys.rotation_key_layouts()),
+            [(208, 7), (260, 5), (416, 3), (104, 1), (52, 1)]
         );
         assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
         assert!(keys.tensor_key.gglwe_layout().max_input_k().as_usize() >= 1248);
@@ -1325,7 +1437,6 @@ mod tests {
             capped
                 .keys_layout()
                 .rotation_key_layouts()
-                .iter()
                 .all(|other| other.dsize() <= key.dsize())
         );
 
@@ -1409,12 +1520,57 @@ mod tests {
         let preset = base.with_first_factor_on_raise(&[(3, 1), (6, 512), (6, 8)]).unwrap();
         assert_eq!(preset.bootstrap_k() + 51, base.bootstrap_k());
         assert_eq!((preset.input_k(), preset.output_k()), (base.input_k(), base.output_k()));
-        // 51 rotation keys, the tensor key and the encapsulation keys: 8310 MiB.
-        assert_eq!(key_set_bytes(&base).map(mib), [8179, 99, 32, 0, 0]);
+        // 51 rotation keys, the tensor key and the encapsulation keys: 7380 MiB.
+        assert_eq!(key_set_bytes(&base).map(mib), [7249, 99, 32, 0, 0]);
         // The two remaining factors of six layers take 60 rotation keys, and the eight
         // diagonals of the first one a key of 30 MiB each in place of the
-        // sparse-to-dense key of 29: 9386 MiB.
-        assert_eq!(key_set_bytes(&preset).map(mib), [9044, 99, 3, 240, 0]);
+        // sparse-to-dense key of 29: 7388 MiB.
+        assert_eq!(key_set_bytes(&preset).map(mib), [7046, 99, 3, 240, 0]);
+    }
+
+    #[test]
+    fn a_gap_without_a_bound_at_its_degree_is_refused() {
+        const C2S: &[(usize, usize)] = &[(3, 1), (3, 512), (3, 64), (2, 8), (2, 2)];
+        const S2C: &[(usize, usize)] = &[(3, 4), (4, 32), (6, 1024)];
+        let Err(err) = n16_d35_k685_p19_s2c_ffr_ci().unwrap().with_log_gap(2, C2S, S2C) else {
+            panic!("no bound at degree 2^14");
+        };
+        assert_eq!(err.to_string(), "no bound for the secrets at degree 2^14");
+    }
+
+    #[test]
+    fn a_circuit_trims_n16_d35_k685_p19_s2c_ffr_ci_to_what_it_spends() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci()
+            .unwrap()
+            .with_slots_to_coeffs(&S2C_SCHEDULE)
+            .unwrap()
+            .with_input_headroom(20)
+            .unwrap()
+            .with_output_k(467)
+            .unwrap();
+        // Three factors of 28 bits below the input, 20 for the circuit, 48 at the raise.
+        assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (152, 467, 1213));
+        // Every rotation of SlotsToCoeffs alone reads one digit at its width.
+        let keys = preset.keys_layout();
+        assert!(keys.rotation_keys.values().all(|key| key.dnum.as_usize() <= 3));
+        // The giant steps of CoeffsToSlots, one factor scale below their baby steps, fit two digits.
+        assert_eq!(keys.rotation_keys.values().filter(|key| key.dnum.as_usize() == 2).count(), 3);
+        let Err(err) = n16_d35_k636_p20_c2s().unwrap().with_input_headroom(20) else {
+            panic!("a C2S-first preset takes no headroom");
+        };
+        assert_eq!(
+            err.to_string(),
+            "only an S2C-first bootstrap runs a circuit between SlotsToCoeffs and the raise"
+        );
+        // Four factors of 34 bits for four of 48, then one squaring, one level of 58 bits, fewer.
+        let scales = PresetScales {
+            c2s_log_delta: 34,
+            ..preset.scales()
+        };
+        let narrower = preset.with_scales(scales).unwrap();
+        assert_eq!(narrower.bootstrap_k(), 1213 - 4 * 14);
+        let shallower = narrower.with_eval_mod_polynomial(14, 26, 2).unwrap();
+        assert_eq!(shallower.bootstrap_k(), 1213 - 4 * 14 - 58);
     }
 
     #[test]
@@ -1443,8 +1599,8 @@ mod tests {
         // The product by `u` no longer takes its 46 bits.
         assert_eq!((folded.input_k(), folded.output_k(), folded.bootstrap_k()), (160, 685, 1385));
         assert_eq!(folded.plan().eval_mod_ring().consumed_bits(), 38);
-        // The rotation keys follow the narrower raised width: 4959 MiB against 5759.
-        assert_eq!(key_set_bytes(&folded).map(|bytes| bytes >> 20), [4357, 99, 3, 240, 260]);
+        // The rotation keys follow the narrower raised width: 4551 MiB against 5351.
+        assert_eq!(key_set_bytes(&folded).map(|bytes| bytes >> 20), [3949, 99, 3, 240, 260]);
     }
 
     #[test]
@@ -1452,10 +1608,10 @@ mod tests {
         let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
         let powers = preset.with_power_of_two_keys().unwrap();
         let count = |p: &BootstrappingPreset| p.plan().galois_elements(p.log_n(), 2 * p.n() as i64).len();
-        // Fewer keys per paid factor: 21 rotation keys against 35, 3419 MiB against 5149,
+        // Fewer keys per paid factor: 21 rotation keys against 35, 3149 MiB against 4741,
         // every width unchanged.
         assert_eq!((count(&preset), count(&powers)), (35, 21));
-        assert_eq!(key_set_bytes(&powers).map(|bytes| bytes >> 20), [3419, 99, 3, 248, 260]);
+        assert_eq!(key_set_bytes(&powers).map(|bytes| bytes >> 20), [3149, 99, 3, 248, 260]);
         assert_eq!((powers.input_k(), powers.output_k(), powers.bootstrap_k()), (160, 685, 1431));
     }
 
@@ -1465,14 +1621,14 @@ mod tests {
             assert!(bytes.is_multiple_of(1 << 20));
             bytes >> 20
         };
-        // Rotation keys with conjugation, the tensor key and the encapsulation keys: 8022 MiB.
-        assert_eq!(key_set_bytes(&n16_d35_k733_p20_s2c().unwrap()).map(mib), [7891, 99, 32, 0, 0]);
+        // Rotation keys with conjugation, the tensor key and the encapsulation keys: 7092 MiB.
+        assert_eq!(key_set_bytes(&n16_d35_k733_p20_s2c().unwrap()).map(mib), [6961, 99, 32, 0, 0]);
         // 35 rotation keys and no conjugation, the CI tensor key, the dense-to-sparse key,
-        // eight first-factor keys and the trace and embed keys of degree 2N: 5759 MiB.
+        // eight first-factor keys and the trace and embed keys of degree 2N: 5351 MiB.
         let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
-        assert_eq!(key_set_bytes(&preset).map(mib), [5149, 99, 3, 248, 260]);
+        assert_eq!(key_set_bytes(&preset).map(mib), [4741, 99, 3, 248, 260]);
         // With the first factor evaluated by the matrix, every paid factor runs 48 bits
-        // wider and the sparse-to-dense key comes back: 8756 MiB.
+        // wider and the sparse-to-dense key comes back: 6506 MiB.
         let without = build(PresetSpec {
             c2s_schedule: &[(3, 8), (3, 2048), (3, 256), (3, 32), (3, 4)],
             c2s_first_factor_on_raise: false,
@@ -1481,12 +1637,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(without.bootstrap_k(), 1479);
-        assert_eq!(key_set_bytes(&without).map(mib), [8363, 99, 34, 0, 260]);
+        assert_eq!(key_set_bytes(&without).map(mib), [6113, 99, 34, 0, 260]);
     }
 
     #[test]
     fn all_lists_every_preset_once() {
-        let names: Vec<&str> = all().unwrap().iter().map(|p| p.name()).collect();
+        let names: Vec<&str> = all().unwrap().iter().map(|p| p.name().unwrap()).collect();
         assert_eq!(
             names,
             [
@@ -1535,13 +1691,14 @@ mod tests {
             let widest = preset
                 .keys_layout()
                 .rotation_key_layouts()
-                .iter()
                 .map(|key| key.dsize().as_usize())
                 .max();
             let uncapped = preset.with_dsizes(widest.unwrap(), 1).unwrap();
-            assert_eq!(
-                uncapped.keys_layout().rotation_key_layouts(),
-                preset.keys_layout().rotation_key_layouts()
+            assert!(
+                uncapped
+                    .keys_layout()
+                    .rotation_key_layouts()
+                    .eq(preset.keys_layout().rotation_key_layouts())
             );
             assert!(preset.with_dsizes(1, 7).is_err());
         }

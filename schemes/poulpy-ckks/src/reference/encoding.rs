@@ -11,11 +11,11 @@ use poulpy_core::layouts::{GLWEInfos, IntPolyInfos, LWEInfos};
 use poulpy_hal::{
     GALOISGENERATOR,
     api::{ReimFFT, ReimIFFT},
-    layouts::{Backend, ConjugateInvariant, HostDataMut, HostDataRef, Module, Ring, Standard},
+    layouts::{Backend, ConjugateInvariant, HostDataMut, HostDataRef, Module, Ring, Standard, ZnxViewMut, encode_i128_by_limb},
 };
 
 use crate::{
-    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, SetCKKSInfos, SlotsKind,
+    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout, SlotsKind,
     api::CKKSEncodingScalar,
     layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef},
 };
@@ -191,13 +191,13 @@ where
     Ok(())
 }
 
-/// Reference bodies of the coefficient codecs of [`CKKSEncodingImpl<F>`](crate::oep::CKKSEncodingImpl), forwarding to
+/// Reference bodies of the coefficient codecs of [`CKKSEncodingImpl<F, Rg>`](crate::oep::CKKSEncodingImpl), forwarding to
 /// [`ckks_quantize_coeffs_into_reference`] and [`ckks_dequantize_coeffs_into_reference`].
-pub trait CKKSEncodingReference<BE: Backend, F: CKKSEncodingScalar> {
+pub trait CKKSEncodingReference<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standard> {
     fn ckks_quantize_coeffs_into_reference<P>(&self, pt: &mut P, coeffs: &CKKSEncodingBufferBackendRef<'_, BE, F>) -> Result<()>
     where
         F: NumCast,
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos;
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos;
 
     fn ckks_dequantize_coeffs_into_reference<P>(
         &self,
@@ -205,13 +205,13 @@ pub trait CKKSEncodingReference<BE: Backend, F: CKKSEncodingScalar> {
         coeffs: &mut CKKSEncodingBufferBackendMut<'_, BE, F>,
     ) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos;
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos;
 }
 
-impl<BE, F> CKKSEncodingReference<BE, F> for Module<BE>
+impl<BE, F, Rg: Ring> CKKSEncodingReference<BE, F, Rg> for Module<BE>
 where
     BE: Backend<ZnxWord = i64>,
-    BE::Ring: CKKSSlotEmbedding,
+    Rg: CKKSSlotEmbedding,
     F: CKKSEncodingScalar,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -219,16 +219,16 @@ where
     fn ckks_quantize_coeffs_into_reference<P>(&self, pt: &mut P, coeffs: &CKKSEncodingBufferBackendRef<'_, BE, F>) -> Result<()>
     where
         F: NumCast,
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
-        ckks_quantize_coeffs_into_reference::<BE, F, P>(pt, coeffs)
+        ckks_quantize_coeffs_into_reference::<BE, F, P, Rg>(pt, coeffs)
     }
 
     fn ckks_dequantize_coeffs_into_reference<P>(&self, pt: &P, coeffs: &mut CKKSEncodingBufferBackendMut<'_, BE, F>) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     {
-        ckks_dequantize_coeffs_into_reference::<BE, F, P>(pt, coeffs)
+        ckks_dequantize_coeffs_into_reference::<BE, F, P, Rg>(pt, coeffs)
     }
 }
 
@@ -241,12 +241,15 @@ where
 /// preserved, except the slot kind, which is narrowed to the ring's
 /// ([`CKKSSlotEmbedding::SLOTS`]). Host-access bounds are specific to this
 /// reference helper, not the resident encoding extension point.
-pub fn ckks_quantize_coeffs_into_reference<BE, F, P>(pt: &mut P, coeffs: &CKKSEncodingBufferBackendRef<'_, BE, F>) -> Result<()>
+pub fn ckks_quantize_coeffs_into_reference<BE, F, P, Rg>(
+    pt: &mut P,
+    coeffs: &CKKSEncodingBufferBackendRef<'_, BE, F>,
+) -> Result<()>
 where
     BE: Backend<ZnxWord = i64>,
-    BE::Ring: CKKSSlotEmbedding,
+    Rg: CKKSSlotEmbedding,
     F: CKKSEncodingScalar + NumCast,
-    P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+    P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
@@ -257,6 +260,38 @@ where
     let narrow = log_delta + log_budget <= 63;
     let base2k = pt.base2k().as_usize();
     let k = pt.encoded_k().as_usize();
+    if let SlotLayout::Replicated(layout) = pt.slot_layout() {
+        {
+            let n = coeffs.len();
+            let mut backend = pt.to_backend_mut();
+            let data = backend.data_mut();
+            let shape = data.shape();
+            let size = k.div_ceil(base2k);
+            assert!(
+                size <= shape.size(),
+                "invalid argument k.div_ceil(base2k)={size} > a.size()={}",
+                shape.size()
+            );
+            let raw = data.raw_mut();
+            let (mut carry, mut limb) = ([0i64; crate::shaping::MAX_COEFFS], [0i64; crate::shaping::MAX_COEFFS]);
+            // `encode_vec_i128` of the column, one class of `Y = X^stride` at a time.
+            crate::shaping::shaped_quantize_by_class::<_, Rg>(coeffs, &layout, log_delta, log_budget, |r, values| {
+                let (m, stride) = (values.len(), n / values.len());
+                encode_i128_by_limb(base2k, k, values, &mut carry[..m], &mut limb[..m], |j, digits| {
+                    let base = shape.scalar_offset(0, j) + r;
+                    for (t, &digit) in digits.iter().enumerate() {
+                        raw[base + stride * t] = digit;
+                    }
+                });
+            })?;
+            for j in size..shape.size() {
+                let base = shape.scalar_offset(0, j);
+                raw[base..base + n].fill(0);
+            }
+        }
+        pt.set_slots(pt.slots().meet(Rg::SLOTS));
+        return Ok(());
+    }
     {
         let mut backend = pt.to_backend_mut();
 
@@ -280,18 +315,21 @@ where
             backend.data_mut().encode_vec_i128(base2k, 0, k, &data);
         }
     }
-    pt.set_slots(pt.slots().meet(BE::Ring::SLOTS));
+    pt.set_slots(pt.slots().meet(Rg::SLOTS));
     Ok(())
 }
 
 /// Host reference dequantization of canonical integer coefficients, rounded
 /// once ([`ckks_dequantize`](crate::numerics::CKKSFloat::ckks_dequantize)), one
 /// per coefficient of the plaintext. The plaintext and its metadata are preserved.
-pub fn ckks_dequantize_coeffs_into_reference<BE, F, P>(pt: &P, coeffs: &mut CKKSEncodingBufferBackendMut<'_, BE, F>) -> Result<()>
+pub fn ckks_dequantize_coeffs_into_reference<BE, F, P, Rg: Ring>(
+    pt: &P,
+    coeffs: &mut CKKSEncodingBufferBackendMut<'_, BE, F>,
+) -> Result<()>
 where
     BE: Backend<ZnxWord = i64>,
     F: CKKSEncodingScalar,
-    P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+    P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {

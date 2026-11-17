@@ -47,7 +47,7 @@ The raised-from modulus `q` becomes an explicit, un-reduced multiple `I(X)·q` i
 The shift stops `scale_up` bits short of the natural magnitude `k_large − k_small`, a lift fused into the raise: the value is multiplied by `2^scale_up` and `log_delta` grows by `scale_up`, so the message lands at the plan's working scale while the encoded value is unchanged.
 The headroom now spans the full raised modulus, so `log_budget = k_large − log_delta`.
 
-`ckks_mod_up_into` then relabels the ciphertext by the message ratio, adding `log_msg_ratio` to `log_delta`: this free division reinterprets `q·I + Δ·m` as `I + m·Δ/q`, separating the integer part `I` from the residue.
+`ckks_mod_raise` then relabels the ciphertext by the message ratio, adding `log_msg_ratio` to `log_delta`: this free division reinterprets `q·I + Δ·m` as `I + m·Δ/q`, separating the integer part `I` from the residue.
 The message ratio is `q/Δ = 2^log_msg_ratio`, the bit gap between the payload and the integer part.
 
 ### Sparse-secret encapsulation
@@ -100,6 +100,59 @@ The evaluation has up to three sub-stages.
 
 EvalMod runs at its own scale.
 `ckks_eval_mod` raises the ciphertext to `f_mod_log_delta` on entry and restores the input scale on exit — a budget-neutral reinterpretation — so its `ct × ct` chain keeps more precision than the message scale alone would allow.
+
+## The steps
+
+`ckks_bootstrap` and `ckks_functional_bootstrap` are compositions of steps, and each step runs alone on the same context and keys. The plan decides how a step runs (real slots, EvalMod on the standard or the conjugate-invariant ring, a bypass); a flavor is never a separate method.
+
+| Step | Call | Notes |
+|---|---|---|
+| SlotsToCoeffs | `ckks_slots_to_coeffs_assign(ct, &run, keys, scratch)` | any `Standard` `CKKSDFTFactors`, `BootstrappingRun` included, which labels the output that ends a C2S-first bootstrap |
+| ModRaise | `ckks_mod_raise(res, a, &run, keys, scratch)` | `a` is clobbered by a C2S-first lift and the dense-to-sparse switch, and only read without them; `ctx`, `ctx.mod_raise()` also serve, and `plan.mod_raise()` on a plan that leaves no CoeffsToSlots factor to the raise |
+| CoeffsToSlots | `ckks_coeffs_to_slots_assign(ct, &run, keys, scratch)` | leaves the slot label Complex; a run or `&bypass` leaves half a `Standard` encode, which the split of the next step or the composer doubles |
+| EvalMod | `ckks_bootstrap_eval_mod(res, a, &run, keys, scratch)` | real slots, split halves, or the conjugate-invariant ring, by the plan and the slots of the message |
+| EvalLut | `ckks_eval_lut(res, a, &run, luts, keys, scratch)` | `res` is a slice, one output per LUT |
+
+`ckks_mod_raise` uses `a` as working storage: a composition does not read it again, so writing it saves a ciphertext of scratch and a copy. After a success its content is unspecified, so pass a copy if you need `a` again. A refusal leaves it unchanged for a retry. EvalMod and EvalLut only read `a`.
+
+Each has its `_tmp_bytes`, and a step refuses a short arena, a wrong operand, a key that does not cover it or a missing budget before it writes `res`. `ckks_bootstrap_eval_mod` and `ckks_eval_lut` remove the guard bits of the plan; only a bypass leaves them to the composer.
+`EvalModCIPrepared` implements no `CKKSEvalModInfos`: EvalMod on the conjugate-invariant ring runs through a run, not through its compiled part alone.
+
+A composition stamps nothing, except the EvalRound+ add-back below, which ends with the run's `stamp_eval_mod_output`. The transforms overwrite the label and the raise relabels the scale, so `ctx.run(meta)` binds the labels of the message to the compiled plan and the steps read them there. It takes the metadata, not a ciphertext: the raise clobbers its input, and a composer may state a message kind the label does not carry. `BootstrappingContextPrepared` itself takes no SlotsToCoeffs, EvalMod or EvalLut, so forgetting the run does not compile.
+
+The S2C-first bootstrap composed by hand:
+
+```rust
+let run = ctx.run(input.meta());
+module.ckks_double_into(&mut coeffs, &input, s)?;
+module.ckks_slots_to_coeffs_assign(&mut coeffs, &run, &keys, s)?;
+module.ckks_mod_raise(&mut raised, &mut coeffs, &run, &keys, s)?;
+module.ckks_coeffs_to_slots_assign(&mut raised, &run, &keys, s)?;
+module.ckks_bootstrap_eval_mod(&mut res, &raised, &run, &keys, s)?;
+```
+
+C2S-first copies `input` into `coeffs`, skips the SlotsToCoeffs above the raise, and ends in `module.ckks_slots_to_coeffs_assign(&mut res, &run, &keys, s)?`.
+
+Under a bypass (EvalRound+), `ckks_bootstrap_eval_mod` returns `EvalMod(x) - K·x`, on every route, with its working label and the guard bits still on. The caller copies the raised ciphertext before CoeffsToSlots, runs the bypass on the copy (`ckks_coeffs_to_slots_assign(&mut z_hp, &bypass, ..)`, `bypass` from `run.bypass()`), doubles it (`ckks_mul_pow2_assign(1, ..)`), adds the step's output, and last calls `run.stamp_eval_mod_output(op, &mut res)?`, `op` naming the composition in its refusal: removing the guard bits earlier lowers `k` and changes the bits of the conjugate-invariant route. `ckks_eval_lut` removes the guard bits itself, before its exponential, runs no bypass and refuses a plan with one, as `with_functional_bootstrap` does: on a real message of an S2C-first plan it reads the real part alone.
+
+A view stands in for a matrix wherever a step takes one, since the transforms read `CKKSDFTFactors`. `ctx.masked(&mask)` holds the CoeffsToSlots factors with the last one times a slot-wise selection, from `BootstrappingContextPrepared::coeffs_mask`, so the coefficients it leaves out are zero before EvalMod, at no level:
+
+```rust
+let run = ctx.run(GLWEPlaintextMeta { slots: SlotsKind::Real, ..input.meta() });
+module.ckks_mod_raise(&mut z, &mut coeffs, &run, &keys, s)?;
+module.ckks_coeffs_to_slots_assign(&mut z, &ctx.masked(&mask)?, &keys, s)?;
+module.ckks_bootstrap_eval_mod(&mut res, &z, &run, &keys, s)?;
+```
+
+Coefficients `p` and `N/2 + p` share a real slot, in its real and imaginary parts: the selection keeps one of them, the second through a factor `-i`, and the slot gives it back as coefficient `p` of the next SlotsToCoeffs.
+
+A mask takes an identity S2C-first context with EvalMod on the standard ring and without EvalRound+: `coeffs_mask` and `masked` refuse any other, as the unmasked bypass of EvalRound+ would add the dropped coefficients back. `masked` also refuses a mask of another CoeffsToSlots plan, even on the same schedule: a mask carries the scaling and the scale of the plan it was built from.
+
+`merged_s2c_factor` folds a product into the last SlotsToCoeffs factor, which runs after `ctx.slots_to_coeffs().head()`, the view of every factor but the last. Before that factor, slot block `B` holds the sub-transform of the coefficients of index `bitrev(B)` modulo the block count, so scaling the columns of block `B` by the slots of a kernel `K_r` multiplies that coset by `K_r`. The factor keeps its diagonals and its rotation keys, and the product costs no level. The block count, `2^depth` of the factor, bounds the cosets (`merged_s2c_cosets`).
+
+A real-slot bootstrap of plaintexts in `Z[X^g]` needs fewer slots than the ring (`with_log_gap`). Its sparse secret lies in that subring, so after the dense-to-sparse switch the coefficients at multiples of `g` decrypt on their own. The raise keeps those only, for free: the overflow then lies in the subring, the first factor still runs on the small ciphertext, and the transforms act on `N/2g` slots with no trace. A key under that secret splits into `g` RLWE samples of degree `N/g`, so its modulus is bounded at that degree, and a preset refuses a gap without a bound.
+
+A plan on fewer slots than the ring needs that gap: with none, no projection and no trace keep the overflow in the subring, and it is not an integer after CoeffsToSlots. `generate_keys` refuses transforms that do not fill `N/2g` slots, and `ckks_bootstrap` and `ckks_functional_bootstrap` an input of another degree. `compile` checks only that they fit its module, whose degree may exceed `N`.
 
 ## Scale and budget chain
 
@@ -160,12 +213,16 @@ Its cosine polynomial is controlled by `degree`, `k_interval`, and `log_interval
 The map from the cosine to `[f0, f1]` is folded into the polynomial and the double-angle steps, so it consumes no scale.
 For now it still uses a `BootstrappingPlan` containing an EvalMod plan because EvalMod is not optional in the compiled context, although those tables are not evaluated by the binary path.
 
+### A trigonometric polynomial on the raise
+
+`BootstrappingPreset::with_eval_mod_exponential` replaces the Han–Ki fit by the complex exponential, fitted on the whole interval, so the message may fill the modulus: at a message ratio of 1 bit, `ckks_bootstrap_eval_mod` leaves `exp(iπ·m)` of a real message in complex slots, on the unit circle, for a trigonometric polynomial of the caller's, real once its conjugate is added. Such a context refreshes nothing, so `ckks_bootstrap` refuses it, and a run labels the output complex. The exponential holds on the real part alone, so the plan refuses it on a C2S-first preset or with EvalRound+, and the step on a complex message. The exponential costs more products than the even Han–Ki base at the same levels; the scales it runs at may be lower, since its output is not amplified by the message ratio.
+
 ### EvalMod on the conjugate-invariant ring
 
 After an unsplit CoeffsToSlots, the `N` coefficients sit in `N/2` complex slots `z_j = c_j + i·c_{j+N/2}`, and EvalMod's real polynomial runs once per half. The conjugate-invariant (CI) ring of degree `N` has `N` real slots, so one EvalMod there reduces them all (`BootstrappingPlan::with_eval_mod_ring(EvalModRing::ConjugateInvariant { .. })`, S2C-first only).
-The ciphertext is embedded in the standard ring of degree `2N` as `z(X²)`, which holds each slot twice, multiplied by `u` (`1` on one copy, `−i` on the other) and traced onto the CI ring with a key switch, which leaves `c_j` and `c_{j+N/2}` in two real slots. After EvalMod on the CI backend, the result is embedded back and multiplied by `v` (`2` and `2i`), and its even coefficients, back at degree `N`, pair the halves again as `r_j + i·r_{j+N/2}`. The two products consume the scales of `u` and `v`; the trace and embedding keys are of degree `2N`.
+The ciphertext is embedded in the standard ring of degree `2N` as `z(X²)`, which holds each slot twice, multiplied by `u` (`1` on one copy, `−i` on the other) and traced onto the CI ring with a key switch, which leaves `c_j` and `c_{j+N/2}` in two real slots. After EvalMod on the CI ring, the result is embedded back and multiplied by `v` (`2` and `2i`), and its even coefficients, back at degree `N`, pair the halves again as `r_j + i·r_{j+N/2}`. The two products consume the scales of `u` and `v`; the trace and embedding keys are of degree `2N`.
 The product by `u` can instead be folded into the last CoeffsToSlots factor (`CIConversion::Folded`). Writing `u = u_e(X²) + X·u_o(X²)`, `u·z(X²) = (u_e·z)(X²) + X·(u_o·z)(X²)`, where `u_e·z` and `u_o·z` are slot-wise products at degree `N`: the last factor runs twice from the same baby steps, scaled by the slots of `u_e`, `(1 − i)/2`, and of `u_o`, `(1 + i)/(2ω_j)` at the root `ω_j` of slot `j`. The fold costs no level, which narrows the raised width and so every key, at the price of the second pass over the factor. `v` does not fold: nothing linear follows EvalMod in the S2C-first pipeline.
-`CKKSBootstrappingCIOps::ckks_bootstrap_ci_into` runs it with one standard module of degree `2N`, which serves the conversions and the stages of degree `N`, and a CI module of degree `N` whose backend shares the buffers of the bootstrap's, on a context of `BootstrappingContextPrepared::compile_ci` and keys of `generate_keys_ci` and `prepare_ci`: no conjugation key, a tensor key of a CI secret, and the conversion keys, all checked at entry, as are both arenas against `ckks_bootstrap_ci_tmp_bytes`. Backends override it through `CKKSBootstrappingCIImpl`, whose `CI` names the twin.
+`ckks_bootstrap` runs it on one module of degree exactly `2N`, which serves both rings: the conversions at degree `2N`, and the stages and EvalMod at degree `N`, on the conjugate-invariant ring for EvalMod. The context comes from `BootstrappingContextPrepared::compile` and the keys from `generate_keys` and `prepare`, on that one module: no conjugation key, a tensor key of a CI secret, and the conversion keys, all checked at entry, as are the module's degree and its one arena against `ckks_bootstrap_tmp_bytes`.
 
 ## Pipeline order and EvalRound+
 
@@ -283,18 +340,18 @@ The S2C-first preset uses six internal guard bits for CoeffsToSlots, log message
 All presets use weight 1024 for the dense secret and weight 32 for sparse-secret encapsulation. Each secret carries its modulus bound for 128 bits of security, an estimate every key must fit: 1707 and 345 bits at logN16, 851 and 162 bits at logN15. The bounds come from the 128-bit table of [sparse-key-estimate](https://github.com/jdumezy/sparse-key-estimate/blob/aa2c40d4eee4551e6fba06c55d7432f6918e1597/Precomputed-Tables/128bits_security.md), which estimates the primal hybrid attack on sparse secrets ([ePrint 2026/279](https://eprint.iacr.org/2026/279)); the module documentation of `presets::bootstrapping` gives the cross-checks against [ePrint 2022/024](https://eprint.iacr.org/2022/024) and the dual attacks.
 Preset construction validates the ciphertext, gadget, auxiliary, and total moduli of every key against these bounds.
 A key's digit count comes from `GGLWELayout::dnum_for_input` (`⌈k / k_digit⌉`), the same rounding the key-switch operations apply. Behind its digits a key keeps a guard `k_aux` of one digit plus `log2(N)` bits, or what the bound leaves when that is less, but never less than one digit (`k_aux >= k_digit`), and its precision exceeds the input and one digit by a 2-bit margin.
-Each high-modulus key takes the whole-limb digit of fewest rows its use admits, and at that row count the narrowest. Digits off a limb boundary would cost the key switches the digit layout of their input. At the nominal radix of 52 bits, the logN16 keys used at the raised width have 7 digits of 208 bits; the rotation keys of the later CoeffsToSlots factors and the conjugation key have wider digits and fewer rows, and EvalMod relinearizes with a tensor key shaped for its widest product. LogN15 keeps 15 digits of 52 bits at the raised width. The dense-to-sparse key keeps one 52-bit digit: 52 gadget bits plus 68 auxiliary bits at logN16.
-`BootstrappingPlan::key_widths` gives, for a working width, the widest ciphertext each key switches, from which the presets shape their keys and against which `ckks_bootstrap` checks them before any work, and `BootstrappingKeysLayout::rotation_keys` holds the layout of each of its rotation keys.
+Each high-modulus key takes the whole-limb digit of fewest rows its use admits, and at that row count the narrowest. Digits off a limb boundary would cost the key switches the digit layout of their input. At the nominal radix of 52 bits, the logN16 keys used at the raised width have 7 digits of 208 bits; the rotation keys of the later CoeffsToSlots factors, the keys only giant steps use and the conjugation key have wider digits and fewer rows, and EvalMod relinearizes with a tensor key shaped for its widest product. LogN15 keeps 15 digits of 52 bits at the raised width. The dense-to-sparse key keeps one 52-bit digit: 52 gadget bits plus 68 auxiliary bits at logN16.
+A plan knows how far below the start of each stage a rotation key is used: factor `i` of a transform starts `i` factor scales down, its baby rotations switch there, and its giant rotations switch the product, one factor scale lower. `BootstrappingPlan::key_widths` applies those offsets to a working width and an input width, giving the widest ciphertext each key switches, against which `ckks_bootstrap` checks the keys before any work. `BootstrappingKeyPolicy::keys_layout` shapes the keys from those widths, under the digit cap and modulus bounds of the policy, and `BootstrappingPreset::key_policy` gives the one of a preset. `BootstrappingKeysLayout::rotation_keys` holds the layout of each rotation key.
 `with_base2k` re-derives a preset at another limb radix, and `with_dsizes` with the digits of the high-modulus keys capped at a number of whole limbs, each key taking the digit of fewest rows its use admits under the cap, keeping the plan and widths and re-running the same validation.
-`BootstrappingPreset::max_backend_base2k` gives the largest radix at which every accumulation of the bootstrap fits the extended precision of a backend, and of its CI backend for EvalMod on that ring, with a failure probability of at most `2^-failure_bits` over the bootstrap, by the model of `Module::max_base2k`, and `with_backend_base2k` re-derives the preset at the largest such radix the modulus bounds admit.
+`BootstrappingPreset::max_backend_base2k` gives the largest radix at which every accumulation of the bootstrap fits the extended precision of a backend, on the conjugate-invariant ring as well for EvalMod on that ring, with a failure probability of at most `2^-failure_bits` over the bootstrap, by the model of `Module::max_base2k`, and `with_backend_base2k` re-derives the preset at the largest such radix the modulus bounds admit.
 The widest accumulations are the giant-step passes of the transforms: an output limb sums the product of every diagonal of a factor with a baby rotation, over the diagonal's limbs, and the key switch of every giant step, over the operand limbs, a few hundred products at logN16 and logN15. A first factor on the raise sums one key switch per diagonal over fewer limbs, which that count covers, a folded `u` runs the last CoeffsToSlots pass twice, and EvalRound+ adds the pass of its cancellation. An output limb of each of EvalMod's ciphertext products, which `EvalModPlan::max_ciphertext_products` bounds from the degrees of its polynomials and its range-extension steps, sums a product per limb, one of them a square, whose mean on the CI ring comes off the threshold once (`Module::max_base2k_squares`); on that ring the two conversions of degree `2N` sum a key-switch product per operand limb. The fast preset takes 52 on NTT4x30: at 53 a CI square's mean alone exceeds half the modulus.
 The test and benchmark runner takes, for a failure probability of `2^-128` per bootstrap, radix 53 on NTT4x30, 56 on NTT3x42 and 17 on FFT64, and for a preset with EvalMod on the CI ring 52 on NTT4x30 and 14 on FFT64. At 56 the logN15 preset's high-modulus keys reach its dense-secret bound exactly. Below the nominal radix it caps the high-modulus digits at 7 limbs: at FFT64's radix the keys of the raised width take digits of 2 limbs for logN15 and 7 for logN16, and the dense-to-sparse key a digit of 1 limb.
 A plan can leave the first CoeffsToSlots factor to the modulus raise (`DFTPlan::with_first_factor_on_raise`, `BootstrappingPreset::with_first_factor_on_raise`). A raised ciphertext is small until its first key switch, so a plaintext product followed by a division keeps it at the same precision: the factor consumes no modulus, and the raised width drops by one CoeffsToSlots scale. Each diagonal's term is rotated with no key and switched to the dense secret by a switching key of its own, from the rotated raise secret, whose rows sit under the term's few limbs and end at the width the raise works at, at least 16 guard bits above the raised width and rounded up to a limb (`k_offset`); the sparse-to-dense switch is not used and its key is not generated (`EncapsulationKeysLayout::sparse_to_dense` is `None`). The switches are summed in the transform domain and rounded once. The technique follows ePrint 2025/1403.
-Applied to `n16_d35_k636_p20_c2s` with the CoeffsToSlots schedule `[(3, 1), (6, 512), (6, 8)]`, it lowers the raised width by 51 bits, from 1381 to 1330, but its eight first-factor keys and the 60 rotation keys of two six-layer factors grow the key set from 8310 to 9386 MiB, and a bootstrap takes about 6% longer on the NEON Rayon backend.
+Applied to `n16_d35_k636_p20_c2s` with the CoeffsToSlots schedule `[(3, 1), (6, 512), (6, 8)]`, it lowers the raised width by 51 bits, from 1381 to 1330, but its eight first-factor keys and the 60 rotation keys of two six-layer factors grow the key set only from 7380 to 7388 MiB, and a bootstrap takes about 6% longer on the NEON Rayon backend.
 `n16_d35_k685_p19_s2c_ffr_ci` combines it with EvalMod on the CI ring: four three-layer CoeffsToSlots factors at scale `2^48` after the one on the raise, `u` and `v` at `2^46` and `2^38`, and four SlotsToCoeffs factors at `2^28`. Three-layer factors take 24 key switches where three four-layer ones take 30, for one more scale of raised width (1431 bits instead of 1383) and fewer rotation keys (35 instead of 43). Against `n16_d35_k733_p20_s2c` it gives up a bit of precision and two levels for about 20% less time per bootstrap on the NEON Rayon backend and a smaller key set: on an Apple M5 Pro, `NTT4x30NeonRayon/ckks/ckks_bootstrapping/n16_d35_k685_p19_s2c_ffr_ci` takes 0.65 s and `NTT4x30NeonRayon/ckks/ckks_bootstrapping/n16_d35_k733_p20_s2c` 0.81 s.
 `with_power_of_two_keys` re-derives a preset with its transforms evaluated with the keys of power-of-two rotations only (`DFTPlan::with_power_of_two_keys`, the `BsgsPowersOfTwo` schedule of [Linear transformations](linear_transformation.md#split-strategies)), at the same widths.
 Each kept key switches the rotations of one pass together, and a product goes through more key switches.
-`n16_d35_k685_p19_s2c_ffr_ci` then takes 21 rotation keys instead of 35, 3419 MiB of them instead of 5149.
+`n16_d35_k685_p19_s2c_ffr_ci` then takes 21 rotation keys instead of 35, 3149 MiB of them instead of 4741.
 Power-of-two keys are usually slower on the CPU backends and faster on the GPU backends: use them on a GPU, and keep the preset's own keys on a CPU.
 The test and benchmark runners run every preset both ways, the power-of-two variant under the preset's name with a `+pow2` suffix.
 The advertised precision is the minimum slot-wise precision measured on the reference vector at the nominal shape with `f64` DFT matrices; `test_suite::presets::bootstrapping_presets_meet_precision` (registered as an ignored test by the backend crates) and the `ckks_bootstrapping` benchmark assert the measurement against it on exact backends.
@@ -323,7 +380,7 @@ The keys are passed directly:
 
 The fold takes the bootstrap degree explicitly, as the degree of the folded ciphertexts: the module only bounds it. `CKKSFoldLayoutOps` gives the allocation-only `GLWELayout` of that degree and sizes the fold from layouts (`ckks_fold_count` gives the number of folded ciphertexts), and the context's slot count must match the folded ciphertexts: merged ones need full-slot transforms (`log_slots = log2(N) − 1`). The fold sets scale, sparsity and slot kind on each folded ciphertext; pairing or merging marks it complex, and merging clears sparsity.
 
-Conjugate-invariant inputs of degree `n` fold on the same standard module: each is embedded into the standard ring of degree `2n`, and the unfold takes the relative trace back, at one bit of budget. Their ring-switch keys and the automorphism keys that split sparse inputs are those of the embedded CI secret (`glwe_secret_ci_embed`); pairs split without keys, since that secret is invariant under conjugation.
+Conjugate-invariant inputs of degree `n` fold on the same module: each is embedded into the standard ring of degree `2n`, and the unfold takes the relative trace back, at one bit of budget. Their ring-switch keys and the automorphism keys that split sparse inputs are those of the embedded CI secret (`glwe_secret_ci_embed`); pairs split without keys, since that secret is invariant under conjugation.
 
 ## Cost and where to look
 

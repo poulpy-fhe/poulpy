@@ -8,13 +8,14 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 
 /// Homomorphic complex conjugation.
 ///
-/// Not implemented on conjugate-invariant backends.
+/// Standard ring only: conjugate-invariant operands have no conjugation.
 ///
 /// Applies the automorphism `X ↦ X^(2n−1)` to the Module-LWE ciphertext, which
 /// maps every complex slot value `z_j` to its conjugate `z̄_j`.
 ///
 /// Conjugation requires one automorphism evaluation key (the key for the
-/// Galois element `2n − 1`).
+/// Galois element `2n − 1`, `-1`), and a conjugation composed with a rotation that
+/// of its Galois element at the operand's order `2n`, `n` the operand's degree.
 ///
 /// Conjugation does not consume homomorphic capacity.
 ///
@@ -30,7 +31,9 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// ```
 ///
 /// For `_assign` variants `offset = 0` and CKKS layout and scale metadata is unchanged.
-/// Component noise metadata is cleared.
+/// Component noise metadata is cleared. Key coverage follows
+/// [`super::CKKSRotateOps`], including the shaping depth for a narrower
+/// replicated destination.
 pub trait CKKSConjugateOps<BE: Backend> {
     /// Scratch bytes for [`Self::ckks_conjugate_into`], [`Self::ckks_conjugate_assign`] and
     /// [`Self::ckks_conjugate_rotate_into`].
@@ -42,6 +45,8 @@ pub trait CKKSConjugateOps<BE: Backend> {
     /// Computes `dst = conj(src)`, the automorphism of Galois element `-1`.
     ///
     /// # Errors
+    /// Returns [`crate::CKKSCompositionError::MissingAutomorphismKey`] for
+    /// missing keys or insufficient coverage, before changing `dst`.
     ///
     /// As [`Self::ckks_conjugate_rotate_into`] with `k = 0`.
     fn ckks_conjugate_into<Dst, Src, H>(
@@ -75,9 +80,8 @@ pub trait CKKSConjugateOps<BE: Backend> {
     ///
     /// # Errors
     ///
-    /// `MissingAutomorphismKey` when `keys` has no key for the conjugate rotation covering
-    /// `min(src.k(), dst.k())`, and `InsufficientHomomorphicCapacity` when `dst` is narrower
-    /// than `src` by more than its budget. `dst` is untouched on `Err`.
+    /// `MissingAutomorphismKey` when `keys` has no key for the conjugate rotation covering `min(src.k(), dst.k())`, and `InsufficientHomomorphicCapacity` when `dst` is
+    /// narrower than `src` by more than its budget. `dst` is untouched on `Err`.
     fn ckks_conjugate_rotate_into<Dst, Src, H>(
         &self,
         k: i64,

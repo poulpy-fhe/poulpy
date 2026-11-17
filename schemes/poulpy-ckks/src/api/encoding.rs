@@ -2,22 +2,25 @@
 //!
 //! The four primitive operations use a backend-resident scalar buffer. Host
 //! slices are convenience ingress/egress only and are staged through the
-//! caller's standard backend arena. This lets a device backend compose its
+//! caller's backend arena. This lets a device backend compose its
 //! native FFT and plaintext codec without a device-to-host round-trip.
 
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
+use anyhow::Context;
 use bytemuck::Pod;
 use num_traits::FloatConst;
 use poulpy_core::layouts::IntPolyInfos;
-use poulpy_hal::layouts::{Backend, ScratchArena};
+use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 
 use crate::{
-    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, SetCKKSInfos,
+    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout,
     layouts::{
         CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSScalar,
         ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host,
-        copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer,
+        copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer,
+        upload_into_encoding_buffer,
     },
+    shaping::conjugate_invariant,
 };
 
 /// Scalar types accepted by CKKS encoding operations.
@@ -29,9 +32,9 @@ pub trait CKKSEncodingScalar: CKKSScalar + FloatConst + Pod + Send + Sync + 'sta
 
 impl<T> CKKSEncodingScalar for T where T: CKKSScalar + FloatConst + Pod + Send + Sync + 'static {}
 
-/// Backend-resident CKKS encoding operations at scalar precision `F`.
+/// Backend-resident CKKS encoding operations at scalar precision `F`, on ring `Rg`.
 ///
-/// A conjugate invariant module packs up to `N` real slots. Encoding discards
+/// On the conjugate-invariant ring, a plaintext of degree `N` packs up to `N` real slots. Encoding discards
 /// imaginary inputs; decoding returns zero imaginary parts. Slot transforms
 /// use `2m` scalars for `m` slots, with the independent invariant coefficients
 /// in the first `m` entries. Every encoding fills its plaintext: `n`
@@ -44,35 +47,35 @@ impl<T> CKKSEncodingScalar for T where T: CKKSScalar + FloatConst + Pod + Send +
 ///
 /// The scalar is a trait parameter so the methods stay free of backend bounds:
 /// the delegating impl on `Module<BE>` requires the
-/// [`CKKSEncodingImpl<F>`](crate::oep::CKKSEncodingImpl) seam at the impl
+/// [`CKKSEncodingImpl<F, Rg>`](crate::oep::CKKSEncodingImpl) seam at the impl
 /// level, and a backend overrides that seam independently of any bounds the
 /// reference implementation carries.
-pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar> {
+pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standard> {
     /// Destructively encodes a planar backend slot buffer `[re | im]` into a
     /// plaintext by composing the slot→coefficient transform and coefficient
     /// mapping.
     fn ckks_encode_slots_into<P, C>(&self, pt: &mut P, slots: &mut C) -> Result<()>
     where
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendMut<BE, F>;
 
     /// Decodes a plaintext into a planar backend slot buffer `[re | im]` by
     /// composing coefficient mapping and the coefficient→slot transform.
     fn ckks_decode_slots_into<P, C>(&self, pt: &P, slots: &mut C) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
         C: CKKSEncodingBufferToBackendMut<BE, F>;
 
     /// Quantizes backend-resident polynomial coefficients without an IFFT.
     fn ckks_encode_coeffs_into<P, C>(&self, pt: &mut P, coeffs: &C) -> Result<()>
     where
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendRef<BE, F>;
 
     /// Dequantizes a plaintext into backend-resident polynomial coefficients.
     fn ckks_decode_coeffs_into<P, C>(&self, pt: &P, coeffs: &mut C) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
         C: CKKSEncodingBufferToBackendMut<BE, F>;
 
     /// In-place planar slots → polynomial coefficients.
@@ -89,9 +92,9 @@ pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar> {
 /// Host-slice adapters over [`CKKSEncodingOps`].
 ///
 /// These methods make the host/backend transfer boundary explicit. They stage
-/// through the caller's standard backend arena and delegate all transforms and
+/// through the caller's backend arena and delegate all transforms and
 /// plaintext mapping to the backend-resident operations above.
-pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingOps<BE, F> {
+pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standard>: CKKSEncodingOps<BE, F, Rg> {
     /// Standard-arena bytes required by a host-slice encode/decode adapter.
     fn ckks_encoding_host_tmp_bytes(&self, slots: usize) -> usize {
         let len = slots.checked_mul(2).expect("CKKS slot count overflow");
@@ -99,9 +102,59 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingO
     }
 
     /// Encodes host complex slots through one backend-native arena buffer.
+    ///
+    /// For a [`SlotLayout::Replicated`] plaintext, `re` and `im` hold the batch
+    /// of `2^log_k` values, repeated on the data slots of the plaintext.
+    /// Scratch covers every plaintext slot.
     fn ckks_encode_slots_host_into<P>(&self, pt: &mut P, re: &[F], im: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
+    {
+        if let SlotLayout::Replicated(layout) = pt.slot_layout() {
+            ckks_ensure_operand!(
+                "ckks_encode_slots_host_into",
+                re.len() == 1 << layout.log_k() && im.len() == re.len(),
+                "a replicated layout encodes {} values, got {} and {}",
+                1usize << layout.log_k(),
+                re.len(),
+                im.len()
+            );
+            let plaintext_slots = crate::slots_of_degree::<Rg>(pt.n().as_usize());
+            ckks_ensure_operand!(
+                "ckks_encode_slots_host_into",
+                (1usize << layout.log_k()) << layout.log_r() <= plaintext_slots,
+                "{} values of period {} need more than the {plaintext_slots} slots of the plaintext",
+                1usize << layout.log_k(),
+                1usize << layout.log_r(),
+            );
+            let (period, slots) = (1usize << layout.log_r(), plaintext_slots);
+            let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(2 * slots);
+            ckks_ensure!(
+                scratch.available() >= required,
+                "CKKS encoding needs {required} scratch bytes, but only {} are available",
+                scratch.available()
+            );
+            return scratch.scope(|arena| -> Result<()> {
+                let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+                upload_into_encoding_buffer::<BE, F, _>(&mut values, |t| {
+                    let (part, s) = if t < slots { (re, t) } else { (im, t - slots) };
+                    if s.is_multiple_of(period) {
+                        part[(s / period) % part.len()]
+                    } else {
+                        F::zero()
+                    }
+                });
+                self.ckks_encode_slots_into(pt, &mut values)
+            });
+        }
+        self.ckks_encode_all_slots_host_into(pt, re, im, scratch)
+    }
+
+    /// Encodes host complex slots through one backend-native arena buffer,
+    /// every slot as given whatever the layout.
+    fn ckks_encode_all_slots_host_into<P>(&self, pt: &mut P, re: &[F], im: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    where
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
         ckks_ensure_operand!(
             "ckks_encode_slots_host_into",
@@ -133,9 +186,69 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingO
 
     /// Decodes a plaintext to host complex slots through one backend-native
     /// arena buffer.
+    ///
+    /// For a [`SlotLayout::Replicated`] plaintext, `re` and `im` receive the
+    /// batch of `2^log_k` values, averaged across all replica data slots.
+    /// Scratch covers every plaintext slot.
     fn ckks_decode_slots_host_into<P>(&self, pt: &P, re: &mut [F], im: &mut [F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
+    {
+        if let SlotLayout::Replicated(layout) = pt.slot_layout() {
+            ckks_ensure_operand!(
+                "ckks_decode_slots_host_into",
+                re.len() == 1 << layout.log_k() && im.len() == re.len(),
+                "a replicated layout decodes {} values, got {} and {}",
+                1usize << layout.log_k(),
+                re.len(),
+                im.len()
+            );
+            let plaintext_slots = crate::slots_of_degree::<Rg>(pt.n().as_usize());
+            ckks_ensure_operand!(
+                "ckks_decode_slots_host_into",
+                (1usize << layout.log_k()) << layout.log_r() <= plaintext_slots,
+                "{} values of period {} need more than the {plaintext_slots} slots of the plaintext",
+                1usize << layout.log_k(),
+                1usize << layout.log_r(),
+            );
+            let (period, slots) = (1usize << layout.log_r(), plaintext_slots);
+            let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(2 * slots);
+            ckks_ensure!(
+                scratch.available() >= required,
+                "CKKS decoding needs {required} scratch bytes, but only {} are available",
+                scratch.available()
+            );
+            return scratch.scope(|arena| -> Result<()> {
+                let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+                self.ckks_decode_slots_into(pt, &mut values)?;
+                let replicas = slots / (re.len() * period);
+                let weight = F::one() / F::from_usize(replicas).expect("replica count fits the encoding scalar");
+                download_from_encoding_buffer::<BE, F, _>(&values, |t, v| {
+                    let (part, s) = if t < slots { (&mut *re, t) } else { (&mut *im, t - slots) };
+                    if s.is_multiple_of(period) {
+                        let data = s / period;
+                        let index = data % part.len();
+                        let value = v * weight;
+                        part[index] = if data < part.len() { value } else { part[index] + value };
+                    }
+                });
+                Ok(())
+            });
+        }
+        self.ckks_decode_all_slots_host_into(pt, re, im, scratch)
+    }
+
+    /// Decodes a plaintext to host complex slots through one backend-native
+    /// arena buffer, every slot whatever the layout.
+    fn ckks_decode_all_slots_host_into<P>(
+        &self,
+        pt: &P,
+        re: &mut [F],
+        im: &mut [F],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     {
         ckks_ensure_operand!(
             "ckks_decode_slots_host_into",
@@ -165,10 +278,76 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingO
         })
     }
 
+    /// Encodes the masked constant `(re + i·im)·π_S` of a
+    /// [`SlotLayout::Replicated`] plaintext: `re + i·im` on every data slot and
+    /// zero on the guards. `π_S`, one on the data class, lies in `R[Y]`,
+    /// `Y = X^(N/(2R))`, with coefficients `cos(π·j/(2R))/R`, and `i·π_S = Y^R·π_S`,
+    /// so the constant has `2R` coefficients, quantized with shaped rounding.
+    /// The mask is invariant, so the conjugate-invariant ring, where
+    /// `Y = X^(N/R)`, holds the real constant by its first `R` coefficients and
+    /// drops `im`, as its slot encoder does.
+    ///
+    /// Scratch: [`CKKSEncodingBuffer::bytes_of`] of the degree of `pt`.
+    ///
+    /// # Errors
+    ///
+    /// Before any write to `pt`: [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a `pt` of another
+    /// slot layout than [`SlotLayout::Replicated`], or of a degree that is not a multiple of the period of `π_S`
+    /// (`2R`, `R` on the conjugate-invariant ring), and `CKKSError::Internal` for an arena below the scratch above.
+    /// Then those of [`CKKSEncodingOps::ckks_encode_coeffs_into`].
+    fn ckks_encode_masked_constant_host_into<P>(&self, pt: &mut P, re: F, im: F, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    where
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
+    {
+        const OP: &str = "ckks_encode_masked_constant_host_into";
+        let SlotLayout::Replicated(layout) = pt.slot_layout() else {
+            return Err(crate::CKKSCompositionError::InvalidOperand {
+                op: OP,
+                reason: "a masked constant needs a replicated slot layout".into(),
+            }
+            .into());
+        };
+        let r = 1usize << layout.log_r();
+        let order = layout.log_r() as u32 + 2;
+        let r_inv = F::from_usize(r)
+            .context("slot period is not representable by the encoding scalar")?
+            .recip();
+        let pi_s = |j: usize| F::ckks_root_of_unity(j as u64, order).0 * r_inv;
+        let n = pt.n().as_usize();
+        let period = if conjugate_invariant::<Rg>() { r } else { 2 * r };
+        ckks_ensure_operand!(
+            OP,
+            n.is_multiple_of(period),
+            "a masked constant of period {r} needs a degree multiple of {period}, got {n}"
+        );
+        let stride = n / period;
+        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(n);
+        ckks_ensure!(
+            scratch.available() >= required,
+            "CKKS coefficient encoding needs {required} scratch bytes, but only {} are available",
+            scratch.available()
+        );
+        scratch.scope(|arena| -> Result<()> {
+            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(n);
+            upload_into_encoding_buffer::<BE, F, _>(&mut values, |t| {
+                if !t.is_multiple_of(stride) {
+                    return F::zero();
+                }
+                let j = t / stride;
+                if period == r {
+                    return re * pi_s(j);
+                }
+                let shifted = if j >= r { pi_s(j - r) } else { -pi_s(j + r) };
+                re * pi_s(j) + im * shifted
+            });
+            self.ckks_encode_coeffs_into(pt, &values)
+        })
+    }
+
     /// Quantizes host polynomial coefficients without applying an IFFT.
     fn ckks_encode_coeffs_host_into<P>(&self, pt: &mut P, coeffs: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        P: CKKSPlaintextToBackendMut<BE> + IntPolyInfos + SetCKKSInfos,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
         let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
         ckks_ensure!(
@@ -186,7 +365,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingO
     /// Dequantizes polynomial coefficients to a host slice without an FFT.
     fn ckks_decode_coeffs_host_into<P>(&self, pt: &P, coeffs: &mut [F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        P: CKKSPlaintextToBackendRef<BE> + IntPolyInfos,
+        P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     {
         let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
         ckks_ensure!(
@@ -202,10 +381,10 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar>: CKKSEncodingO
     }
 }
 
-impl<BE, F, T> CKKSEncodingHostOps<BE, F> for T
+impl<BE, F, T, Rg: Ring> CKKSEncodingHostOps<BE, F, Rg> for T
 where
     BE: Backend,
     F: CKKSEncodingScalar,
-    T: CKKSEncodingOps<BE, F>,
+    T: CKKSEncodingOps<BE, F, Rg>,
 {
 }

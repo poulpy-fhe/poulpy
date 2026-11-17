@@ -12,14 +12,14 @@ use poulpy_hal::{
 
 use crate::{
     NTT4x30Gpu,
-    ntt4x30::Tables,
+    ntt4x30::{RingTables, Tables},
     runtime::{GpuBuf, GpuRuntime},
 };
 
 /// State a module keeps on the device.
 pub struct GpuHandle<RT: GpuRuntime> {
     n: usize,
-    /// Transform tables of every degree the module serves.
+    /// Transform tables of every degree the module serves, on both rings.
     tables: Tables<RT>,
     /// Plans the layers above memoize per module, such as the encoding tables.
     #[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
@@ -64,8 +64,9 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
         &self.plans
     }
 
-    pub(crate) fn tables(&self) -> &Tables<RT> {
-        &self.tables
+    /// The transform tables of ring `R`.
+    pub(crate) fn tables<R: Ring>(&self) -> RingTables<'_, RT> {
+        self.tables.ring::<R>()
     }
 
     /// Runs `f` on an uninitialized device temporary of `len` bytes, the one of
@@ -99,12 +100,12 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
 pub const MAX_CAPACITY_STEP: usize = 64;
 
 /// The device state of `module`.
-pub fn handle<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT, R>>) -> &GpuHandle<RT> {
+pub fn handle<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>) -> &GpuHandle<RT> {
     // SAFETY: the pointer was created by `HalModuleImpl::new` and lives as long as the module.
     unsafe { &*module.ptr() }
 }
 
-unsafe impl<RT: GpuRuntime, R: Ring> HalModuleImpl for NTT4x30Gpu<RT, R> {
+unsafe impl<RT: GpuRuntime> HalModuleImpl for NTT4x30Gpu<RT> {
     fn new(n: u64) -> Module<Self> {
         // The degree is checked before any table is built or uploaded.
         const { assert!(1 << crate::ntt4x30::tables::MIN_LOG_N == <Self as poulpy_hal::layouts::Backend>::MIN_DEGREE) };
@@ -122,7 +123,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalModuleImpl for NTT4x30Gpu<RT, R> {
         RT::client();
         let handle = Box::new(GpuHandle::<RT> {
             n: n as usize,
-            tables: Tables::new(n as usize, R::CYCLOTOMIC_ORDER_FACTOR == 4),
+            tables: Tables::new(n as usize),
             plans: ModulePlanCache::default(),
             capacity_step: AtomicUsize::new(crate::ntt4x30::CAPACITY_STEP),
         });
