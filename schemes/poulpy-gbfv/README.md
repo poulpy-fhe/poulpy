@@ -31,7 +31,8 @@ The crate currently exposes:
   reference implementation in `reference`;
 - `GBFVMulOps`: multiplication of a ciphertext by a plaintext, an integer polynomial,
   reduced modulo `t` once on the backend into a `GBFVPlaintextPrepared` (scaled by the
-  inverse of `t` as encryption does, then by `t` and rounded as decryption does), through
+  inverse of `t` as encryption does, then by `t` and rounded as decryption does, the last
+  step also on its own for a scaled plaintext), through
   the extension point `GBFVMulImpl` and its reference implementation in `reference`, and of
   two ciphertexts, `t` times their tensor reduced modulo 1 and relinearized with a core
   tensor key, also by a ciphertext prepared once with `t` in it (`GBFVCiphertextPrepared`),
@@ -43,7 +44,8 @@ The crate currently exposes:
   diagnostic computed as Magma's `NoiseBudget`;
 - `GBFVPolynomialOps`: homomorphic evaluation of polynomials with integer coefficients,
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
-  through the core BSGS engine with GBFV operations;
+  through the core BSGS engine with GBFV operations, through the extension point
+  `GBFVPolynomialImpl`, whose default bodies compose the GBFV operations;
 - `polynomial`: bootstrapping polynomials precomputed on the host, starting with the lowest
   digit removal polynomial modulo `p^2`;
 - `eval_map`: sparse matrices over `Z / p^e` and Magma's factorized SlotToCoeff and

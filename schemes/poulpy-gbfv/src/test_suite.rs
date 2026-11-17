@@ -53,7 +53,10 @@ use crate::{
         read_residue, reduce, write_residue,
     },
     linear_map_schedule::{coordinate, coordinate_galois},
-    oep::{GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl},
+    oep::{
+        GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl,
+        GBFVPolynomialImpl,
+    },
     polynomial::{galois_inverse, lowest_digit_removal_polynomial},
 };
 
@@ -2712,6 +2715,134 @@ where
     });
 }
 
+/// `pt` prepared from its scaled message through `ptxt_mod`, in an arena of exactly its query.
+fn prepare_scaled_plaintext<BE>(
+    module: &Module<BE>,
+    pt: &GBFVPlaintextScaled<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> Result<GBFVPlaintextPrepared<BE>>
+where
+    BE: GBFVMulImpl,
+    Module<BE>: GBFVPlaintextPreparedFactory<BE>,
+{
+    let mut res: GBFVPlaintextPrepared<BE> = module.gbfv_plaintext_prepared_alloc_from_infos(ptxt_mod);
+    with_scratch::<BE, _>(module.gbfv_plaintext_scaled_prepare_tmp_bytes(ptxt_mod), |scratch| {
+        module.gbfv_plaintext_scaled_prepare(&mut res, pt, ptxt_mod, scratch)
+    })?;
+    Ok(res)
+}
+
+/// Preparing a scaled plaintext is the last step of preparing a plaintext: for every test
+/// modulus and a plaintext at the ciphertext degree and one of a quarter of it, unreduced on 52
+/// bits, scaling it with `gbfv_plaintext_scale` and preparing the scaled plaintext gives the
+/// multiplier `gbfv_plaintext_prepare` gives, digit for digit in the products, and records `t`.
+/// It refuses, before writing: a plaintext modulus not prepared, a plaintext not scaled,
+/// scaled for another ciphertext layout or by another plaintext modulus, a prepared plaintext
+/// allocated for another layout, and an arena below its query.
+pub fn test_gbfv_plaintext_scaled_prepare<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x1E);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
+    let sk = secret(module, &layout, 1);
+    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+        for pt_n in [n, n / 4] {
+            let context: String = format!("t={:?}, pt_n={pt_n}", ptxt_mod.ptxt_mod());
+            let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 700 + index as u64, 52), CT_BASE2K);
+            let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(pt_n, 800 + index as u64, 52), CT_BASE2K);
+            let prepared: GBFVPlaintextModulusPrepared<BE> =
+                prepare(module, ptxt_mod, &layout, pt_a.encoded_k().max(pt_b.encoded_k()));
+            let from_scaled: GBFVPlaintextPrepared<BE> =
+                prepare_scaled_plaintext(module, &scale_plaintext(module, &pt_b, &prepared), &prepared).unwrap();
+            assert_eq!(
+                from_scaled.ptxt_mod(),
+                prepared.ptxt_mod(),
+                "{context}: the prepared plaintext records t"
+            );
+            let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            let mut want: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            mul_pt_into(module, &mut want, &ct_a, &prepare_plaintext(module, &pt_b, &prepared)).unwrap();
+            let mut got: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            mul_pt_into(module, &mut got, &ct_a, &from_scaled).unwrap();
+            assert!(
+                ciphertext_state::<BE>(&got) == ciphertext_state::<BE>(&want),
+                "{context}: the scaled plaintext must prepare to the multiplier of the plaintext"
+            );
+        }
+    }
+
+    // Refusals.
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
+    let narrow: GLWELayout = ct_layout_at(n, 1, 7 * CT_BASE2K);
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
+    let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &narrow, pt.encoded_k());
+    let prepared_seven: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &layout, pt.encoded_k());
+    let scaled: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared);
+    let bytes: usize = module.gbfv_plaintext_scaled_prepare_tmp_bytes(&prepared);
+    let refused = |res: &mut GBFVPlaintextPrepared<BE>,
+                   pt: &GBFVPlaintextScaled<BE>,
+                   ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+                   bytes: usize,
+                   message: &str| {
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_plaintext_scaled_prepare(res, pt, ptxt_mod, scratch)
+        })
+        .expect_err(message);
+        assert_eq!(err.to_string(), message);
+        assert!(res.ptxt_mod().is_none(), "{message}: a refused preparation recorded t");
+    };
+    const OP: &str = "gbfv_plaintext_scaled_prepare";
+    let mut res: GBFVPlaintextPrepared<BE> = module.gbfv_plaintext_prepared_alloc_from_infos(&prepared);
+    let unprepared: GBFVPlaintextModulusPrepared<BE> =
+        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, pt.encoded_k()));
+    refused(
+        &mut res,
+        &scaled,
+        &unprepared,
+        bytes,
+        &format!("{OP}: plaintext modulus not prepared"),
+    );
+    let unscaled: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared);
+    refused(&mut res, &unscaled, &prepared, bytes, &format!("{OP}: plaintext not scaled"));
+    refused(
+        &mut res,
+        &scale_plaintext(module, &pt, &prepared_narrow),
+        &prepared,
+        bytes,
+        &format!("{OP}: plaintext scaled for another ciphertext layout than the plaintext modulus serves"),
+    );
+    refused(
+        &mut res,
+        &scale_plaintext(module, &pt, &prepared_seven),
+        &prepared,
+        bytes,
+        &format!("{OP}: the plaintext is scaled by another plaintext modulus than the one prepared"),
+    );
+    let wide_t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
+    let mut res_wide_t: GBFVPlaintextPrepared<BE> =
+        module.gbfv_plaintext_prepared_alloc_from_infos(&wide_t.prepared_layout(&layout, pt.encoded_k()));
+    refused(
+        &mut res_wide_t,
+        &scaled,
+        &prepared,
+        bytes,
+        &format!("{OP}: prepared plaintext allocated for another layout than the plaintext modulus serves"),
+    );
+    refused(
+        &mut res,
+        &scaled,
+        &prepared,
+        bytes - 1,
+        &format!("{OP}: scratch below its query"),
+    );
+}
+
 /// Plaintext multiplication agrees on two backends, digit for digit and in its metadata, on
 /// ciphertexts encrypted from the same seeds: into a destination of the ciphertext's
 /// precision, in place, and into a narrower one from an unnormalized operand.
@@ -3933,6 +4064,7 @@ fn prepare_polynomial<BE>(
 ) -> Result<GBFVPolynomialPrepared<BE>>
 where
     BE: GBFVMulImpl + GBFVAddImpl,
+    BE: GBFVPolynomialImpl,
     Module<BE>: GBFVPolynomialOps<BE>,
 {
     with_scratch::<BE, _>(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod), |scratch| {
@@ -3951,6 +4083,7 @@ fn evaluate_polynomial<BE>(
 ) -> Result<()>
 where
     BE: GBFVMulImpl + GBFVAddImpl,
+    BE: GBFVPolynomialImpl,
     Module<BE>: GBFVPolynomialOps<BE>,
 {
     with_scratch::<BE, _>(
@@ -4052,6 +4185,7 @@ where
 pub fn test_gbfv_polynomial_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+    BE: GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x18);
@@ -4107,6 +4241,7 @@ where
 pub fn test_gbfv_polynomial_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+    BE: GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x19);
@@ -4200,12 +4335,15 @@ pub fn test_gbfv_polynomial_parity<BR, BT>(module_ref: &Module<BR>, module_test:
 where
     BR: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BT: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+    BR: GBFVPolynomialImpl,
     Module<BR>: GBFVEncryptionTestModule<BR> + GBFVPolynomialOps<BR>,
+    BT: GBFVPolynomialImpl,
     Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialOps<BT>,
 {
     fn evaluated<BE>(module: &Module<BE>) -> GBFVCiphertextOwned<BE>
     where
         BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+        BE: GBFVPolynomialImpl,
         Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
     {
         let [_, (_, t0, t)] = digit_removal_moduli();
@@ -5076,6 +5214,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_mul_pt_rejects_invalid_operands() {
                 test_gbfv_mul_pt_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_plaintext_scaled_prepare() {
+                test_gbfv_plaintext_scaled_prepare(&module());
             }
 
             #[test]

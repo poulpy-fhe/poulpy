@@ -3,8 +3,8 @@ use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBacken
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
-    GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef,
-    SetGBFVInfos,
+    GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
+    GBFVPlaintextToBackendRef, SetGBFVInfos,
 };
 
 /// Backend contract of [`GBFVMulOps`](crate::api::GBFVMulOps).
@@ -37,6 +37,21 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendRef<Self>;
+
+    /// Scratch bound of [`Self::gbfv_plaintext_scaled_prepare`]; may report less than the
+    /// reference, never less than the body takes.
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize;
+
+    /// Reproduces
+    /// [`gbfv_plaintext_scaled_prepare_reference`](crate::reference::mul::GBFVMulReference::gbfv_plaintext_scaled_prepare_reference)
+    /// bit for bit, within [`Self::gbfv_plaintext_scaled_prepare_tmp_bytes`].
+    fn gbfv_plaintext_scaled_prepare(
+        module: &Module<Self>,
+        res: &mut GBFVPlaintextPrepared<Self>,
+        pt: &GBFVPlaintextScaled<Self>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>;
 
     /// Scratch bound of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`]; may
     /// report less than the reference, never less than the body takes.
@@ -261,6 +276,25 @@ macro_rules! impl_gbfv_mul_reference_full {
                 P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_plaintext_prepare_reference(module, res, pt, ptxt_mod, scratch)
+            }
+
+            fn gbfv_plaintext_scaled_prepare_tmp_bytes(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+            ) -> usize {
+                $crate::reference::mul::GBFVMulReference::gbfv_plaintext_scaled_prepare_tmp_bytes_reference(module, ptxt_mod)
+            }
+
+            fn gbfv_plaintext_scaled_prepare(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                res: &mut $crate::layouts::GBFVPlaintextPrepared<Self>,
+                pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+            ) -> $crate::__private::anyhow::Result<()> {
+                $crate::reference::mul::GBFVMulReference::gbfv_plaintext_scaled_prepare_reference(
+                    module, res, pt, ptxt_mod, scratch,
+                )
             }
 
             fn gbfv_mul_pt_tmp_bytes<R, A, P>(

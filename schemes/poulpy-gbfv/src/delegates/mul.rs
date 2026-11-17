@@ -5,8 +5,8 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::GBFVMulOps,
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef,
-        SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
+        GBFVPlaintextToBackendRef, SetGBFVInfos,
     },
     oep::GBFVMulImpl,
 };
@@ -30,6 +30,20 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         P: GBFVPlaintextToBackendRef<BE>,
     {
         BE::gbfv_plaintext_prepare(self, res, pt, ptxt_mod, scratch)
+    }
+
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
+        BE::gbfv_plaintext_scaled_prepare_tmp_bytes(self, ptxt_mod)
+    }
+
+    fn gbfv_plaintext_scaled_prepare(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        BE::gbfv_plaintext_scaled_prepare(self, res, pt, ptxt_mod, scratch)
     }
 
     fn gbfv_mul_pt_tmp_bytes<R, A, P>(&self, res_infos: &R, a_infos: &A, pt_infos: &P) -> usize

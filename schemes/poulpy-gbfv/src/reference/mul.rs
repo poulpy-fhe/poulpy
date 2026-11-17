@@ -32,10 +32,10 @@ use poulpy_hal::{
 use crate::{
     layouts::{
         GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextPrepared, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
         validation::{
             check_ciphertext_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
-            check_plaintext_prepare_operands, check_scratch, check_tensor_key,
+            check_plaintext_prepare_operands, check_plaintext_scaled_prepare_operands, check_scratch, check_tensor_key,
         },
     },
     reference::encryption::{scale, scale_tmp_bytes, times_t, times_t_tmp_bytes},
@@ -102,6 +102,55 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         let (mut y, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
         scale(self, &mut y, pt, ptxt_mod, &mut rest.borrow());
         multiplier_from_message(self, res, &y, ptxt_mod, &mut rest);
+        res.set_ptxt_mod(recorded);
+        Ok(())
+    }
+
+    /// Scratch of [`Self::gbfv_plaintext_scaled_prepare_reference`]: `round(t y)` beside the
+    /// larger of its product and its preparation.
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes_reference(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        Self: GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized,
+    {
+        multiplier_from_message_tmp_bytes(self, &ptxt_mod.scaled_layout(), ptxt_mod)
+    }
+
+    /// Prepares the scaled plaintext `pt`, a message `y` on the torus, into `res` as the
+    /// multiplier of the ciphertexts under the plaintext modulus `t` of `ptxt_mod`: the last
+    /// step of [`Self::gbfv_plaintext_prepare_reference`], `x = round(t y)` prepared as a right
+    /// operand. `res` records `t`. Refuses, before writing, the operands
+    /// [`GBFVMulOps::gbfv_plaintext_scaled_prepare`](crate::api::GBFVMulOps::gbfv_plaintext_scaled_prepare)
+    /// documents.
+    fn gbfv_plaintext_scaled_prepare_reference(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        Self: GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>
+            + Sized,
+    {
+        const OP: &str = "gbfv_plaintext_scaled_prepare";
+        let recorded = check_plaintext_scaled_prepare_operands(OP, &*res, pt, ptxt_mod)?.clone();
+        check_scratch(
+            OP,
+            self.gbfv_plaintext_scaled_prepare_tmp_bytes_reference(ptxt_mod),
+            scratch.available(),
+        )?;
+        multiplier_from_message(self, res, pt, ptxt_mod, scratch);
         res.set_ptxt_mod(recorded);
         Ok(())
     }

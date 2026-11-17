@@ -339,6 +339,38 @@ where
     Ok(prepared)
 }
 
+/// Refuses the operands of the preparation of the scaled plaintext `pt` into `res` through
+/// `ptxt_mod`: a plaintext modulus not prepared, a plaintext not scaled, scaled for another
+/// ciphertext layout than the plaintext modulus serves or by another plaintext modulus, or a
+/// destination of another degree, `base2k` or width than the multipliers it serves. Returns the
+/// plaintext modulus otherwise.
+pub(crate) fn check_plaintext_scaled_prepare_operands<'a, BE: Backend>(
+    op: &'static str,
+    res: &GBFVPlaintextPrepared<BE>,
+    pt: &GBFVPlaintextScaled<BE>,
+    ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+) -> Result<&'a Arc<GBFVPlaintextModulus>> {
+    let prepared = ptxt_mod
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
+    let y = ptxt_mod.scaled_layout();
+    ensure!(
+        pt.n() == y.n && pt.base2k() == y.base2k && pt.k() == y.k,
+        "{op}: plaintext scaled for another ciphertext layout than the plaintext modulus serves"
+    );
+    ensure!(
+        scaled == prepared,
+        "{op}: the plaintext is scaled by another plaintext modulus than the one prepared"
+    );
+    let x = ptxt_mod.t_layout();
+    ensure!(
+        res.n() == x.n && res.base2k() == x.base2k && res.k() == x.k,
+        "{op}: prepared plaintext allocated for another layout than the plaintext modulus serves"
+    );
+    Ok(prepared)
+}
+
 /// Refuses the operands of a multiplication of the ciphertext `a` by the prepared plaintext
 /// `pt` into `dst`: a ciphertext and destination that do not match, as [`check_add_operands`]
 /// refuses them, a ciphertext without a plaintext modulus, a plaintext not prepared, of

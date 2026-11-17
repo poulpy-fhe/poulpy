@@ -7,7 +7,7 @@ use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos},
-    oep::{GBFVAddImpl, GBFVMulImpl},
+    oep::GBFVPolynomialImpl,
 };
 
 /// Homomorphic evaluation of polynomials with integer coefficients.
@@ -26,9 +26,10 @@ use crate::{
 /// `ceil(log2(deg + 1))`. A polynomial of parity [`Parity::Odd`] or [`Parity::Even`] reads
 /// only the powers of its parity in the baby steps.
 ///
-/// The evaluation is a composition of the GBFV operations, each of which a backend
-/// implements, so it has no extension point of its own. Its intermediates, the powers and the
-/// baby steps, are allocated, as in the CKKS evaluation.
+/// Both operations go through the extension point
+/// [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl), whose default bodies compose the
+/// GBFV operations through the selected backend. The intermediates of the evaluation, the
+/// powers and the baby steps, are allocated, as in the CKKS evaluation.
 ///
 /// # Errors
 ///
@@ -43,7 +44,7 @@ use crate::{
 /// records, a polynomial precomputed for another plaintext modulus, and an arena below its
 /// query, and returns the errors of the operations it runs, such as a tensor key that does not
 /// cover a product.
-pub trait GBFVPolynomialOps<BE: GBFVMulImpl + GBFVAddImpl> {
+pub trait GBFVPolynomialOps<BE: GBFVPolynomialImpl> {
     /// Scratch of [`Self::gbfv_polynomial_prepare_host`] through `ptxt_mod`.
     fn gbfv_polynomial_prepare_host_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize;
 

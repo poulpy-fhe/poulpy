@@ -6,8 +6,8 @@ use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextToBackendRef,
-        SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
+        GBFVPlaintextToBackendRef, SetGBFVInfos,
     },
     oep::GBFVMulImpl,
 };
@@ -53,7 +53,10 @@ use crate::{
 /// is not prepared for (wider than its `pt_k`, of another `base2k` than its ciphertext
 /// layout, or of a degree that does not divide its ciphertext degree or lies below the
 /// backend's minimum degree), a prepared plaintext allocated for another layout than it
-/// serves, and an arena below the query. The multiplication refuses, before writing, a
+/// serves, and an arena below the query; the preparation of a scaled plaintext refuses, before
+/// writing, a plaintext modulus not prepared, a plaintext not scaled, scaled for another
+/// ciphertext layout or by another plaintext modulus, a prepared plaintext allocated for
+/// another layout, and an arena below the query. The multiplication refuses, before writing, a
 /// ciphertext without a plaintext modulus, a destination of another degree, `base2k` or rank
 /// than the ciphertext or a degree above the module degree, a plaintext not prepared, of
 /// another degree or `base2k` than the ciphertext or reduced modulo another plaintext modulus
@@ -92,6 +95,22 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendRef<BE>;
+
+    /// Scratch of [`Self::gbfv_plaintext_scaled_prepare`] through `ptxt_mod`.
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize;
+
+    /// Prepares the scaled plaintext `pt`, a message `y` on the torus scaled by the inverse of
+    /// the plaintext modulus `t` of `ptxt_mod`, into `res` as the multiplier of the ciphertexts
+    /// under `t`: the last step of [`Self::gbfv_plaintext_prepare`], `round(t y)` prepared as a
+    /// convolution operand, for a message formed on the torus instead of scaled from a
+    /// plaintext. `res` records `t`.
+    fn gbfv_plaintext_scaled_prepare(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>;
 
     /// Scratch of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the

@@ -18,14 +18,10 @@ use crate::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared,
         GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos,
     },
-    oep::{GBFVAddImpl, GBFVMulImpl},
-    reference::polynomial::{
-        gbfv_polynomial_evaluate_reference, gbfv_polynomial_evaluate_tmp_bytes_reference, gbfv_polynomial_prepare_host_reference,
-        gbfv_polynomial_prepare_host_tmp_bytes_reference,
-    },
+    oep::GBFVPolynomialImpl,
 };
 
-impl<BE: GBFVMulImpl + GBFVAddImpl> GBFVPolynomialOps<BE> for Module<BE>
+impl<BE: GBFVPolynomialImpl> GBFVPolynomialOps<BE> for Module<BE>
 where
     Module<BE>: GBFVCiphertextAlloc<BE>
         + GBFVCiphertextPreparedFactory<BE>
@@ -47,7 +43,7 @@ where
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
     fn gbfv_polynomial_prepare_host_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
-        gbfv_polynomial_prepare_host_tmp_bytes_reference(self, ptxt_mod)
+        BE::gbfv_polynomial_prepare_host_tmp_bytes(self, ptxt_mod)
     }
 
     fn gbfv_polynomial_prepare_host<P>(
@@ -61,7 +57,7 @@ where
     where
         P: GBFVPlaintextToBackendRef<BE>,
     {
-        gbfv_polynomial_prepare_host_reference(self, coeffs, el, parity, ptxt_mod, scratch)
+        BE::gbfv_polynomial_prepare_host(self, coeffs, el, parity, ptxt_mod, scratch)
     }
 
     fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
@@ -76,7 +72,7 @@ where
         A: GLWEInfos,
         T: GGLWEInfos,
     {
-        gbfv_polynomial_evaluate_tmp_bytes_reference(self, res_infos, x_infos, ptxt_mod, tsk)
+        BE::gbfv_polynomial_evaluate_tmp_bytes(self, res_infos, x_infos, ptxt_mod, tsk)
     }
 
     fn gbfv_polynomial_evaluate<D, A, H>(
@@ -93,6 +89,6 @@ where
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
-        gbfv_polynomial_evaluate_reference(self, dst, x, poly, ptxt_mod, tsk, scratch)
+        BE::gbfv_polynomial_evaluate(self, dst, x, poly, ptxt_mod, tsk, scratch)
     }
 }
