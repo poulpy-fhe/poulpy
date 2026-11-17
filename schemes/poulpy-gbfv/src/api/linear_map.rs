@@ -8,17 +8,18 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::layouts::{
-    Base2K, GLWEToBackendMut, GLWEToBackendRef, LinearTransformation, LinearTransformationDiagonal,
-    LinearTransformationGiantStep, LinearTransformationLayout, LinearTransformationStrategy, TorusPrecision,
-    optimal_bsgs_giant_step,
+    Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LinearTransformation,
+    LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationLayout, LinearTransformationStrategy,
+    TorusPrecision, optimal_bsgs_giant_step,
 };
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::{
     api::GBFVEncodingHostOps,
     eval_map::GBFVSparseMatrix,
     layouts::{
-        GBFVBatchEncoder, GBFVLinearMap, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned,
+        GBFVBatchEncoder, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVPlaintextOwned, SetGBFVInfos,
         coeffs::{download_coeffs, upload_coeffs},
         validation::check_scratch,
     },
@@ -210,4 +211,85 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
     } else {
         IBig::from(r)
     }
+}
+
+/// Homomorphic evaluation of precomputed [`GBFVLinearMap`]s.
+///
+/// [`Self::gbfv_linear_map_prepare_host`] uploads the constants of a map once, offline, into a
+/// [`GBFVLinearMapPrepared`] for the ciphertexts of one `base2k`: each an integer polynomial,
+/// stored as `c 2^-k_c` at one width `k_c` that holds them all and prepared as a right operand
+/// of core's BSGS evaluation. [`Self::gbfv_linear_map_apply_into`] then evaluates it at a
+/// ciphertext `a` with core's evaluator: the baby rotations `sigma_(5^b)(a)` are prepared once
+/// and shared by both transforms; each transform sums `c sigma_(5^b)(a)` per giant step at the
+/// offset `k_c`, which multiplies by each `c` exactly, and rotates the giant steps by
+/// `sigma_(5^g)`; the result of [`GBFVLinearMapPrepared::minus`] takes one more automorphism
+/// `X -> X^-1` and is added. So
+///
+/// `dst = sum_g sigma_(5^g)(sum_b c_(b, g) sigma_(5^b)(a)) + sigma_(-1)(sum_g sigma_(5^g)(sum_b c'_(b, g) sigma_(5^b)(a)))`,
+///
+/// with the integer constants `c` and `c'` of the map, `5^r` taken modulo `2N`, `N` the
+/// ciphertext degree. As in [`GBFVMulOps::gbfv_mul_pt_into`](crate::api::GBFVMulOps), an integer
+/// multiplier needs no scaling, so `dst` decrypts to that integer combination of the
+/// automorphic images of the message, modulo the plaintext modulus `t` of `a`, which it
+/// records; each automorphism must fix `t`, so `t` is an integer in practice, the BFV domain the
+/// bootstrapping evaluates its maps in. With `t` the modulus `p^e` of the map, or the defining
+/// modulus its constants were flattened by, that is the matrix applied to the slots, extended
+/// periodically to the `N` slots of degree `N`. The noise grows with the constants, hence their
+/// flattening.
+///
+/// The evaluation is a composition of core operations, as the polynomial evaluation is of
+/// GBFV ones, so it has no extension point of its own. Its baby-step cache and intermediate
+/// come from the arena.
+///
+/// # Errors
+///
+/// The preparation refuses a `base2k` of zero and an arena below its query. The evaluation
+/// refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
+/// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
+/// ciphertext degree, an automorphism of the map that does not fix the plaintext modulus (see
+/// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
+/// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
+/// destination) or with a key of another `base2k` or rank, and an arena below its query.
+pub trait GBFVLinearMapOps<BE: Backend<ZnxWord = i64>> {
+    /// Scratch of [`Self::gbfv_linear_map_prepare_host`] for `map` at `base2k`.
+    fn gbfv_linear_map_prepare_host_tmp_bytes(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize;
+
+    /// Prepares `map` for its evaluation at the ciphertexts of `base2k`: every constant stored as
+    /// `c 2^-k_c`, `k_c` the smallest multiple of `base2k` above the bit length of the widest
+    /// constant plus its sign, and prepared on the backend, offline.
+    fn gbfv_linear_map_prepare_host(
+        &self,
+        map: &GBFVLinearMap,
+        base2k: Base2K,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<GBFVLinearMapPrepared<BE>>;
+
+    /// Scratch of [`Self::gbfv_linear_map_apply_into`] for a destination of the layout of
+    /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
+    /// keys of the layout of `key_infos`, the widest the evaluation switches with.
+    fn gbfv_linear_map_apply_tmp_bytes<R, A, K>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        map: &GBFVLinearMapPrepared<BE>,
+        key_infos: &K,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        K: GGLWEInfos;
+
+    /// Computes `dst = M(a)`, `M` the prepared `map`, with the automorphism keys of `keys`.
+    fn gbfv_linear_map_apply_into<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        map: &GBFVLinearMapPrepared<BE>,
+        keys: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetAutomorphismKey<BE> + GetTensorKey<BE>;
 }

@@ -4,6 +4,7 @@ mod add;
 mod automorphism;
 mod encoding;
 mod encryption;
+mod linear_map;
 mod mul;
 mod noise;
 mod polynomial;

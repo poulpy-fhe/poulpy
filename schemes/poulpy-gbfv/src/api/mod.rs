@@ -14,7 +14,7 @@ pub use add::GBFVAddOps;
 pub use automorphism::GBFVAutomorphismOps;
 pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps};
-pub use linear_map::GBFVLinearMapHostOps;
+pub use linear_map::{GBFVLinearMapHostOps, GBFVLinearMapOps};
 pub use mul::GBFVMulOps;
 pub use noise::GBFVNoiseHostOps;
 pub use polynomial::GBFVPolynomialOps;

@@ -50,6 +50,8 @@ The crate currently exposes:
   CoeffToSlot maps, in the natural slot order, on the host;
 - `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
   an optional folding constant and defining modulus, on core's BSGS schedule;
+- `GBFVLinearMapOps`: homomorphic evaluation of the precomputed linear maps
+  (`GBFVLinearMapPrepared`) with core's BSGS evaluator and one automorphism `X -> X^-1`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
   decryption, addition, multiplication, automorphism, polynomial and linear map tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and

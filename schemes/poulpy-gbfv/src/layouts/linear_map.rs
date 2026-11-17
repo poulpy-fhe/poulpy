@@ -68,30 +68,34 @@ impl GBFVLinearMap {
         self.minus.as_ref()
     }
 
-    /// The Galois elements of the automorphisms the evaluation applies, other than the
-    /// identity, in `[1, 2n)`, increasing: the baby and giant rotations `5^r` of both transforms
-    /// and `-1` when [`Self::minus`] is present.
-    pub fn galois_elements(&self) -> Vec<i64> {
-        let two_n: i64 = 2 * self.n as i64;
-        let five = |r: i64| -> i64 { (0..r).fold(1i64, |acc, _| acc * 5 % two_n) };
+    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree
+    /// `ring_n` applies, other than the identity, in `[1, 2 ring_n)`, increasing: the baby and
+    /// giant rotations `5^r` modulo `2 ring_n` of both transforms and `2 ring_n - 1` when
+    /// [`Self::minus`] is present. These are the automorphism keys it needs.
+    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
         let mut res: Vec<i64> = [&self.plus, &self.minus]
             .into_iter()
             .flatten()
             .flat_map(|lt| {
-                lt.baby_steps
+                lt.giant_steps
                     .iter()
-                    .copied()
-                    .chain(lt.giant_steps.iter().map(|gs| gs.rot))
+                    .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot]))
                     .collect::<Vec<i64>>()
             })
             .filter(|&r| r != 0)
-            .map(five)
+            .map(|r| five_pow(r, ring_n))
             .collect();
         if self.minus.is_some() {
-            res.push(two_n - 1);
+            res.push(2 * ring_n as i64 - 1);
         }
         res.sort_unstable();
         res.dedup();
         res
     }
+}
+
+/// `5^r` modulo `2n`.
+pub(crate) fn five_pow(r: i64, n: usize) -> i64 {
+    let two_n: i64 = 2 * n as i64;
+    (0..r).fold(1i64, |acc, _| acc * 5 % two_n)
 }

@@ -7,6 +7,7 @@
 pub mod add;
 pub mod automorphism;
 pub mod encryption;
+pub(crate) mod linear_map;
 pub mod mul;
 pub(crate) mod polynomial;
 
