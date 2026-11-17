@@ -4412,8 +4412,14 @@ fn rotation_galois(r: i64, n: usize) -> i64 {
 /// clear, as the homomorphic evaluation computes it: `sum_g sigma_g(sum_b c(b, g) sigma_b(v))`
 /// over its giant and baby rotations at degree `n`, its constants embedded, modulo `p^e`.
 fn evaluate_linear_map_host(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
-    let n: usize = v.len();
     let q: IBig = IBig::from(map.modulus().clone());
+    evaluate_linear_map_unreduced(map, v).iter().map(|c| c % &q).collect()
+}
+
+/// [`evaluate_linear_map_host`] before its reduction modulo `p^e`: the integer combination of
+/// automorphic images the map stands for.
+fn evaluate_linear_map_unreduced(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
+    let n: usize = v.len();
     let mut res: Vec<IBig> = vec![IBig::ZERO; n];
     for gs in &map.transform().giant_steps {
         let mut inner: Vec<IBig> = vec![IBig::ZERO; n];
@@ -4423,7 +4429,7 @@ fn evaluate_linear_map_host(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
         }
         res = sum(&res, &ring_automorphism(&inner, rotation_galois(gs.rot, n)));
     }
-    res.iter().map(|c| c % &q).collect()
+    res
 }
 
 /// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r`, the inverse of
@@ -4790,7 +4796,9 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GB
 /// of the map of an encryption is the clear evaluation of the map at the message modulo `t`,
 /// for a message of periodic slots and a random one; for the periodic one, its slots are the
 /// matrix product, multiplied by the slots of the folding constant. The result records `t` and
-/// no noise estimate, and the map needs exactly the keys of its Galois elements.
+/// no noise estimate, and the map needs exactly the keys of its Galois elements. Under the
+/// non-constant `t = 5 + X^(N/2)`, which every automorphism `X -> X^(5^j)` fixes, a map without
+/// `X -> X^(-5^j)` decrypts to its clear evaluation modulo `t` as well.
 pub fn test_gbfv_linear_map_apply<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
@@ -4856,6 +4864,34 @@ where
                     }
                 }
             }
+        }
+    }
+
+    // A non-constant `t`, in the subring of degree 2: every automorphism `X -> X^(5^j)` fixes it,
+    // as `5^j = 1` modulo 4, so a map without `X -> X^(-5^j)` evaluates under it.
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[5, 1]).unwrap();
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let matrix: GBFVSparseMatrix = one_sign_sparse_matrix(16, encoder.modulus(), false, 8700);
+    let folding: Vec<IBig> = pseudo_random(64, 8701, 8);
+    let message: Vec<IBig> = pseudo_random(n, 8702, 40);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
+    let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    for map_n in [n, n / 4] {
+        for fold in [None, Some(folding.as_slice())] {
+            let context: String = format!("t={:?}, map degree {map_n}, folding={}", t.ptxt_mod(), fold.is_some());
+            let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, &matrix, map_n, fold, None).unwrap();
+            let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
+            let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+            let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            dirty::<BE>(&mut res, 0x5A);
+            apply_linear_map(module, &mut res, &ct, &prepared, &keys).unwrap();
+            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+            let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+            // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
+            let want: Vec<IBig> = evaluate_linear_map_unreduced(&map, &message);
+            assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
         }
     }
 }
