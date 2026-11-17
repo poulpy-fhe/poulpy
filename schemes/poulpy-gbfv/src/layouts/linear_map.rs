@@ -59,9 +59,7 @@ impl GBFVLinearMap {
     }
 
     /// The diagonals in core's BSGS form: the baby rotations, and per giant rotation its
-    /// constants, each with its baby rotation; rotation `r` is the automorphism
-    /// `X -> X^(sign(r) 5^|r|)`, as [`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)
-    /// numbers them.
+    /// constants, each with its baby rotation, in the rotations of the schedule (see the type).
     pub fn transform(&self) -> &LinearTransformation<Vec<IBig>> {
         &self.transform
     }

@@ -145,8 +145,6 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         )?;
         let width: TorusPrecision = constant_width(map, base2k);
         let lt: &LinearTransformation<Vec<IBig>> = map.transform();
-        // One staging plaintext, reused: each constant is uploaded into it and prepared into its
-        // slot alone, so one constant is staged at a time.
         let mut staged: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(map.n().into(), base2k, width);
         let mut transform: LinearTransformationPrepared<BE> =
             LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &lt.index(), &staged);
@@ -171,7 +169,6 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         Ok(GBFVLinearMapPrepared {
             n: map.n(),
             dim: map.dim(),
-            modulus: map.modulus().clone(),
             base2k,
             width,
             transform,

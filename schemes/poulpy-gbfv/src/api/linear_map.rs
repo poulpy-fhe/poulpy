@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use dashu_int::{
     IBig, UBig,
     ops::{BitTest, UnsignedAbs},
@@ -93,8 +93,6 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
             scratch.available(),
         )?;
 
-        // The generalized diagonals: `M[r][c]` on `(i, j)`, `i = c_1 - r_1` modulo 2 and
-        // `j = c_2 - r_2` modulo `dim / 2`, at position `r`.
         let half: usize = dim / 2;
         let mut diagonals: BTreeMap<HypercubeCoordinate, Vec<UBig>> = BTreeMap::new();
         for (r, c, value) in matrix.entries() {
@@ -108,7 +106,6 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
         let stage_k = |bits: usize| TorusPrecision(bits.next_multiple_of(STAGE_BASE2K) as u32);
         let width: TorusPrecision = stage_k(encoder.plaintext_min_k().as_usize());
 
-        // The slots of the folding constant at degree `n`.
         let folding_slots: Option<Vec<UBig>> = match folding {
             None => None,
             Some(f) => {
@@ -122,13 +119,12 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                     self.gbfv_plaintext_alloc(n.into(), base2k, stage_k(bits.max(width.as_usize())));
                 upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
                 let mut slots: Vec<UBig> = vec![UBig::ZERO; n];
-                self.gbfv_retrieve_slots_host(encoder, &mut slots, &pt, 1, scratch)?;
+                self.gbfv_retrieve_slots_host(encoder, &mut slots, &pt, 1, scratch)
+                    .map_err(|e| anyhow!("{OP}: {e}"))?;
                 Some(slots)
             }
         };
 
-        // Per giant `g`, each diagonal `e` it covers, with its baby `b`: encoded at degree `n`,
-        // folded, and turned into Magma's constant.
         let mut pt: GBFVPlaintextOwned<BE> = self.gbfv_plaintext_alloc(n.into(), base2k, width);
         let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(schedule.len());
         let mut baby_steps: BTreeSet<i64> = BTreeSet::new();
@@ -145,13 +141,14 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                         IBig::from(value)
                     })
                     .collect();
-                self.gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)?;
+                self.gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)
+                    .map_err(|e| anyhow!("{OP}: {e}"))?;
                 let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
                 let b: i64 = hypercube_rotation(baby);
                 baby_steps.insert(b);
                 diagonals_of_giant.push(LinearTransformationDiagonal {
                     baby: b,
-                    plaintext: giant_constant(&c_e, e, *giant, defining_modulus, q)?,
+                    plaintext: giant_constant(&c_e, e, *giant, defining_modulus, q).map_err(|e| anyhow!("{OP}: {e}"))?,
                 });
             }
             giant_steps.push(LinearTransformationGiantStep {

@@ -1,6 +1,5 @@
 //! A slot-matrix linear map, prepared for its homomorphic evaluation.
 
-use dashu_int::UBig;
 use poulpy_core::{
     LinearTransformationPrepared,
     layouts::{Base2K, LinearTransformationPlan, TorusPrecision},
@@ -20,7 +19,6 @@ use poulpy_hal::layouts::Backend;
 pub struct GBFVLinearMapPrepared<BE: Backend> {
     pub(crate) n: usize,
     pub(crate) dim: usize,
-    pub(crate) modulus: UBig,
     pub(crate) base2k: Base2K,
     pub(crate) width: TorusPrecision,
     pub(crate) transform: LinearTransformationPrepared<BE>,
@@ -37,11 +35,6 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
         self.dim
     }
 
-    /// The modulus `p^e` of the matrix.
-    pub fn modulus(&self) -> &UBig {
-        &self.modulus
-    }
-
     /// The `base2k` of the constants, the ciphertexts' one.
     pub fn base2k(&self) -> Base2K {
         self.base2k
@@ -52,9 +45,8 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
         self.width
     }
 
-    /// The prepared diagonals, in the BSGS schedule of the map: rotation `r` is the automorphism
-    /// `X -> X^(sign(r) 5^|r|)`, as [`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)
-    /// numbers them.
+    /// The prepared diagonals, in the schedule of
+    /// [`GBFVLinearMap::transform`](super::GBFVLinearMap::transform).
     pub fn transform(&self) -> &LinearTransformationPrepared<BE> {
         &self.transform
     }

@@ -345,7 +345,6 @@ where
         upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(staged), &values);
     };
 
-    // The message `y_c = c y_el` of a coefficient multiplied in, reused.
     let mut y_c: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
     let log_split: usize = log_split(degree);
     let base: usize = 1 << log_split;
