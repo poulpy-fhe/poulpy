@@ -558,7 +558,8 @@ fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -
 
 /// Refuses the operands of the linear map `map` of the ciphertext `a` into `dst`: a ciphertext
 /// and destination that do not match, as [`check_add_operands`] refuses them, a ciphertext
-/// without a plaintext modulus, a map of another `base2k` or degree than the ciphertext, and an
+/// without a plaintext modulus, a map of another `base2k` than the ciphertext or of a degree that
+/// does not divide its degree or lies below the backend's minimum degree, and an
 /// automorphism of the map that does not fix the plaintext modulus, as
 /// [`check_automorphism_operands`] refuses it. Returns the plaintext modulus otherwise.
 pub(crate) fn check_linear_map_operands<'a, BE, D, A>(
@@ -578,11 +579,12 @@ where
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(map.base2k() == a.base2k(), "{op}: linear map and ciphertext base2k differ");
+    let (ct_n, map_n): (usize, usize) = (a.n().as_usize(), map.n());
     ensure!(
-        map.n() == a.n().as_usize(),
-        "{op}: the linear map and the ciphertext are of different degrees"
+        ct_n.is_multiple_of(map_n) && (map_n == ct_n || map_n >= BE::MIN_DEGREE),
+        "{op}: linear map degree must divide the ciphertext degree, not below the minimum degree"
     );
-    for galois in map.galois_elements() {
+    for galois in map.galois_elements(ct_n) {
         check_galois_fixes(op, recorded, galois)?;
     }
     Ok(recorded)

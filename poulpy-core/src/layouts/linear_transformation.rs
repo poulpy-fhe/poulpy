@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use poulpy_hal::layouts::galois_elements_from_rotations;
+use poulpy_hal::layouts::{MAX_RING_DEGREE, galois_elements_from_rotations};
 
 // ===================================================================
 // Unprepared transform
@@ -556,13 +556,14 @@ pub type HypercubeCoordinate = (i64, i64);
 /// two coordinates.
 pub type HypercubeSchedule = BTreeMap<HypercubeCoordinate, Vec<(HypercubeCoordinate, HypercubeCoordinate)>>;
 
-/// The rotation of the automorphism at `(i, j)` in the ring of degree `n`, in the convention of
+/// The rotation of the automorphism at `(i, j)`, in the convention of
 /// [`galois_element`](poulpy_hal::layouts::galois_element), `X -> X^(sign(r) 5^|r|)`: `j` or
-/// `-j`, and `-n / 2` for `X -> X^-1`, as `5^(n / 2) = 1` modulo `2n`.
-pub fn hypercube_rotation((i, j): HypercubeCoordinate, n: usize) -> i64 {
+/// `-j`, and `-MAX_RING_DEGREE / 2` for `X -> X^-1`, which is `X -> X^-1` at every degree `N` a
+/// module serves, as `5^(N / 2) = 1` modulo `2N` and `N / 2` divides `MAX_RING_DEGREE / 2`.
+pub fn hypercube_rotation((i, j): HypercubeCoordinate) -> i64 {
     match (i, j) {
         (0, j) => j,
-        (_, 0) => -(n as i64 / 2),
+        (_, 0) => -((MAX_RING_DEGREE / 2) as i64),
         (_, j) => -j,
     }
 }
@@ -749,12 +750,14 @@ mod hypercube_tests {
 
     #[test]
     fn hypercube_rotation_follows_the_galois_convention() {
-        let n: usize = 512;
-        let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c, n), 2 * n as i64).rem_euclid(2 * n as i64);
-        assert_eq!(galois((0, 0)), 1);
-        assert_eq!(galois((0, 3)), 125);
-        assert_eq!(galois((1, 0)), 2 * n as i64 - 1);
-        assert_eq!(galois((1, 2)), 2 * n as i64 - 25);
+        for n in [8usize, 512, 1 << 17] {
+            let two_n: i64 = 2 * n as i64;
+            let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c), two_n).rem_euclid(two_n);
+            assert_eq!(galois((0, 0)), 1);
+            assert_eq!(galois((0, 3)), 125 % two_n);
+            assert_eq!(galois((1, 0)), two_n - 1, "X -> X^-1 at degree {n}");
+            assert_eq!(galois((1, 2)), two_n - 25 % two_n);
+        }
     }
 
     #[test]

@@ -6,8 +6,10 @@ use poulpy_core::layouts::LinearTransformation;
 use super::GBFVPlaintextModulus;
 
 /// A linear map `v -> M v` on the slots of a ring of degree `dim`, precomputed for its
-/// evaluation by automorphisms at ciphertexts of degree `n`, and only those: its rotations are
-/// automorphisms of the ring of degree `n`.
+/// evaluation by automorphisms in a ring of degree `n`, and at the ciphertexts of any degree `N`
+/// it divides through the embedding `X -> X^(N / n)`: its constants are embedded, and its
+/// rotations are the automorphisms of the same name at degree `N`, which restrict to its own on
+/// the subring of degree `n`.
 ///
 /// The slots are in the natural order of the batch encoder: slot `k` sits at the exponent
 /// `(-1)^(k mod 2) 5^(k div 2)`, its coordinate `(k mod 2, k div 2)`. An entry `M[r][c]` lies
@@ -58,15 +60,17 @@ impl GBFVLinearMap {
 
     /// The diagonals in core's BSGS form: the baby rotations, and per giant rotation its
     /// constants, each with its baby rotation; rotation `r` is the automorphism
-    /// `X -> X^(sign(r) 5^|r|)` of degree [`Self::n`], `-n / 2` that of `X -> X^-1`.
+    /// `X -> X^(sign(r) 5^|r|)`, as [`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)
+    /// numbers them.
     pub fn transform(&self) -> &LinearTransformation<Vec<IBig>> {
         &self.transform
     }
 
-    /// The Galois elements of the automorphisms its evaluation applies, other than the identity,
-    /// increasing: `sign(r) (5^|r| mod 2n)` for its non-zero baby and giant rotations `r`, as core
-    /// looks their keys up, so `-1` for `X -> X^-1`. These are the automorphism keys it needs.
-    pub fn galois_elements(&self) -> Vec<i64> {
-        self.transform.galois_elements(2 * self.n as i64)
+    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
+    /// applies, other than the identity, increasing: `sign(r) (5^|r| mod 2 ring_n)` for its
+    /// non-zero baby and giant rotations `r`, as core looks their keys up, so `-1` for
+    /// `X -> X^-1`. These are the automorphism keys it needs.
+    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
+        self.transform.galois_elements(2 * ring_n as i64)
     }
 }

@@ -4382,8 +4382,24 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearMapHostOps<BE>,
 {
-    with_scratch::<BE, _>(module.gbfv_linear_map_precompute_host_tmp_bytes(512, encoder), |scratch| {
-        module.gbfv_linear_map_precompute_host(encoder, matrix, 512, folding, defining_modulus, scratch)
+    precompute_linear_map_at(module, encoder, matrix, 512, folding, defining_modulus)
+}
+
+/// `map` precomputed at degree `n`, in an arena of exactly its query.
+fn precompute_linear_map_at<BE>(
+    module: &Module<BE>,
+    encoder: &GBFVBatchEncoder<BE>,
+    matrix: &GBFVSparseMatrix,
+    n: usize,
+    folding: Option<&[IBig]>,
+    defining_modulus: Option<&GBFVPlaintextModulus>,
+) -> Result<GBFVLinearMap>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    with_scratch::<BE, _>(module.gbfv_linear_map_precompute_host_tmp_bytes(n, encoder), |scratch| {
+        module.gbfv_linear_map_precompute_host(encoder, matrix, n, folding, defining_modulus, scratch)
     })
 }
 
@@ -4392,29 +4408,29 @@ fn rotation_galois(r: i64, n: usize) -> i64 {
     poulpy_hal::layouts::galois_element(r, 2 * n as i64)
 }
 
-/// The evaluation of `map` at the ring element `v` of degree `n` in the clear, as the
-/// homomorphic evaluation computes it: `sum_g sigma_g(sum_b c(b, g) sigma_b(v))` over its giant
-/// and baby rotations, modulo `p^e`.
+/// The evaluation of `map` at the ring element `v` of a degree `n` the map's divides, in the
+/// clear, as the homomorphic evaluation computes it: `sum_g sigma_g(sum_b c(b, g) sigma_b(v))`
+/// over its giant and baby rotations at degree `n`, its constants embedded, modulo `p^e`.
 fn evaluate_linear_map_host(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
-    let n: usize = map.n();
+    let n: usize = v.len();
     let q: IBig = IBig::from(map.modulus().clone());
     let mut res: Vec<IBig> = vec![IBig::ZERO; n];
     for gs in &map.transform().giant_steps {
         let mut inner: Vec<IBig> = vec![IBig::ZERO; n];
         for d in &gs.diagonals {
             let rotated: Vec<IBig> = ring_automorphism(v, rotation_galois(d.baby, n));
-            inner = sum(&inner, &negacyclic_product(&d.plaintext, &rotated));
+            inner = sum(&inner, &negacyclic_product(&embedded(&d.plaintext, n), &rotated));
         }
         res = sum(&res, &ring_automorphism(&inner, rotation_galois(gs.rot, n)));
     }
     res.iter().map(|c| c % &q).collect()
 }
 
-/// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r` at degree 512, the
-/// inverse of `hypercube_rotation`.
+/// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r`, the inverse of
+/// `hypercube_rotation`.
 fn rotation_coordinate(r: i64, order: i64) -> (i64, i64) {
     match r {
-        -256 => (1, 0),
+        r if r == hypercube_rotation((1, 0)) => (1, 0),
         r if r < 0 => (1, (-r).rem_euclid(order)),
         r => (0, r.rem_euclid(order)),
     }
@@ -4601,7 +4617,7 @@ where
             // The constant is `sigma_(g^-1 e)` of the flattened `sigma_e^-1(c_e)`, `e = g b`
             // up to the powers `5^order`.
             let (cb, cg) = (rotation_coordinate(dc.baby, order), rotation_coordinate(gc.rot, order));
-            let e: i64 = rotation_galois(hypercube_rotation(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order), 512), 512);
+            let e: i64 = rotation_galois(hypercube_rotation(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order)), 512);
             let shift: i64 = galois_inverse(e, 512) * rotation_galois(gc.rot, 512) % 1024;
             let back: Vec<IBig> = ring_automorphism(&dc.plaintext, shift);
             assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
@@ -4769,7 +4785,8 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GB
 /// The online evaluation of a precomputed linear map gives the result of its evaluation in
 /// the clear: for `t = p` and `t = p^2`, the encoders' moduli, random sparse matrices of 16 and
 /// 32 slots with diagonals of both signs, and matrices with diagonals of one sign only (no
-/// automorphism `X -> X^(-5^j)`, or only those), with and without a folding constant, the decryption
+/// automorphism `X -> X^(-5^j)`, or only those), each precomputed at the ciphertext degree and
+/// at a quarter of it, acting through the embedding, with and without a folding constant, the decryption
 /// of the map of an encryption is the clear evaluation of the map at the message modulo `t`,
 /// for a message of periodic slots and a random one; for the periodic one, its slots are the
 /// matrix product, multiplied by the slots of the folding constant. The result records `t` and
@@ -4802,13 +4819,16 @@ where
             let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
             let random: Vec<IBig> = pseudo_random(n, 8600 + index as u64, 40);
             let mv: Vec<UBig> = matrix.apply(&v);
-            for fold in [None, Some(folding.as_slice())] {
-                let context: String = format!("t=p^{e}, {name}, folding={}", fold.is_some());
-                let map: GBFVLinearMap = precompute_linear_map(module, &encoder, matrix, fold, None).unwrap();
+            for (map_n, fold) in [n, n / 4]
+                .into_iter()
+                .flat_map(|map_n| [(map_n, None), (map_n, Some(folding.as_slice()))])
+            {
+                let context: String = format!("t=p^{e}, {name}, map degree {map_n}, folding={}", fold.is_some());
+                let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, matrix, map_n, fold, None).unwrap();
                 assert_eq!(uses_minus(&map), *minus, "{context}: automorphisms X -> X^(-5^j)");
                 let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
-                let galois: Vec<i64> = prepared.galois_elements();
-                assert_eq!(galois, map.galois_elements(), "{context}: one set of Galois elements");
+                let galois: Vec<i64> = prepared.galois_elements(n);
+                assert_eq!(galois, map.galois_elements(n), "{context}: one set of Galois elements");
                 let keys = automorphism_keys(module, &layout, 1, &galois);
                 for (message, form) in [(&periodic, "periodic slots"), (&random, "random message")] {
                     let context: String = format!("{context}, {form}");
@@ -4877,7 +4897,7 @@ where
                 let prepared: Vec<GBFVLinearMapPrepared<BE>> = maps.iter().map(|map| prepare_linear_map(module, map)).collect();
                 let galois: Vec<i64> = prepared
                     .iter()
-                    .flat_map(|map| map.galois_elements())
+                    .flat_map(|map| map.galois_elements(n))
                     .collect::<BTreeSet<i64>>()
                     .into_iter()
                     .collect();
@@ -4938,7 +4958,7 @@ where
 
 /// The online evaluation of a linear map refuses, before writing: a ciphertext without a
 /// plaintext modulus, one whose plaintext modulus an automorphism of the map does not fix, a map
-/// prepared for another `base2k`, a ciphertext of another degree than the map's, a key
+/// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a key
 /// store without one of its keys, and an arena below its query; the preparation refuses a
 /// `base2k` of zero.
 pub fn test_gbfv_linear_map_apply_rejects_invalid_operands<BE>(module: &Module<BE>)
@@ -4956,7 +4976,7 @@ where
     let t: GBFVPlaintextModulus = integer_modulus(&q);
     let map: GBFVLinearMap = precompute_linear_map(module, &encoder, &random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
     let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
-    let galois: Vec<i64> = prepared.galois_elements();
+    let galois: Vec<i64> = prepared.galois_elements(n);
     let keys = automorphism_keys(module, &layout, 1, &galois);
     let encrypted = |ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, sources: &mut EncryptionSources| {
         let sk = secret(module, layout, 1);
@@ -5028,7 +5048,7 @@ where
         &prepared,
         &keys,
         bytes,
-        &format!("{OP}: the linear map and the ciphertext are of different degrees"),
+        &format!("{OP}: linear map degree must divide the ciphertext degree, not below the minimum degree"),
     );
 
     let conjugation: i64 = -1;

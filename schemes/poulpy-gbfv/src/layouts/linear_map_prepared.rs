@@ -8,7 +8,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::Backend;
 
 /// A [`GBFVLinearMap`](super::GBFVLinearMap) prepared on the backend for its evaluation at
-/// ciphertexts of one `base2k` and of its degree, by
+/// ciphertexts of one `base2k`, of a degree its own divides, by
 /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapOps::gbfv_linear_map_prepare_host).
 ///
 /// Every constant, an integer polynomial `c` of the degree of the map, is stored on the torus
@@ -27,7 +27,7 @@ pub struct GBFVLinearMapPrepared<BE: Backend> {
 }
 
 impl<BE: Backend> GBFVLinearMapPrepared<BE> {
-    /// The degree of the ring the constants live in, the ciphertexts' one.
+    /// The degree of the ring the constants live in; it divides the ciphertext degree.
     pub fn n(&self) -> usize {
         self.n
     }
@@ -53,7 +53,8 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
     }
 
     /// The prepared diagonals, in the BSGS schedule of the map: rotation `r` is the automorphism
-    /// `X -> X^(sign(r) 5^|r|)`, `-n / 2` that of `X -> X^-1`.
+    /// `X -> X^(sign(r) 5^|r|)`, as [`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)
+    /// numbers them.
     pub fn transform(&self) -> &LinearTransformationPrepared<BE> {
         &self.transform
     }
@@ -77,10 +78,9 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
         plan
     }
 
-    /// The Galois elements of the automorphisms its evaluation applies, other than the identity,
-    /// increasing: `sign(r) (5^|r| mod 2n)` for its non-zero baby and giant rotations `r`, as core
-    /// looks their keys up, so `-1` for `X -> X^-1`. These are the automorphism keys it needs.
-    pub fn galois_elements(&self) -> Vec<i64> {
-        self.transform.galois_elements(2 * self.n as i64)
+    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
+    /// applies: those of [`GBFVLinearMap::galois_elements`](super::GBFVLinearMap::galois_elements).
+    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
+        self.transform.galois_elements(2 * ring_n as i64)
     }
 }

@@ -39,9 +39,8 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
     }
 
     /// Precomputes the linear map of `matrix`, over `Z / p^e` on `dim` slots in the natural
-    /// order, for its evaluation at ciphertexts of degree `n`, `dim <= n <= ` the encoder's
-    /// degree (the evaluation refuses ciphertexts of another degree, as its automorphism
-    /// `X -> X^-1` is the rotation `-n / 2`):
+    /// order, for its evaluation in the ring of degree `n`, `dim <= n <= ` the encoder's degree,
+    /// and through the embedding `X -> X^(N / n)` at the ciphertexts of any degree `N` it divides:
     /// its generalized diagonals, each extended periodically to the `n` slots of degree `n`,
     /// multiplied slot by slot by the slots of `folding` when given (a ring element of a degree
     /// dividing `n`, which then multiplies the output of the map), encoded by the batch encoder,
@@ -148,7 +147,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                     .collect();
                 self.gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)?;
                 let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
-                let b: i64 = hypercube_rotation(baby, n);
+                let b: i64 = hypercube_rotation(baby);
                 baby_steps.insert(b);
                 diagonals_of_giant.push(LinearTransformationDiagonal {
                     baby: b,
@@ -156,7 +155,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
                 });
             }
             giant_steps.push(LinearTransformationGiantStep {
-                rot: hypercube_rotation(*giant, n),
+                rot: hypercube_rotation(*giant),
                 diagonals: diagonals_of_giant,
             });
         }
@@ -189,7 +188,7 @@ fn giant_constant(
 ) -> Result<Vec<IBig>> {
     let n: usize = c_e.len();
     let two_n: i64 = 2 * n as i64;
-    let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c, n), two_n).rem_euclid(two_n);
+    let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c), two_n).rem_euclid(two_n);
     let (e, g): (i64, i64) = (galois(e), galois(g));
     let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
     let flat: Vec<IBig> = match defining_modulus {
@@ -241,7 +240,8 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 ///
 /// The preparation refuses a `base2k` of zero and an arena below its query. The evaluation
 /// refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
-/// degree, `base2k` or rank, a map of another `base2k` or degree, an automorphism of the map that does not fix the plaintext modulus (see
+/// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
+/// ciphertext degree or lies below the backend's minimum degree, an automorphism of the map that does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.

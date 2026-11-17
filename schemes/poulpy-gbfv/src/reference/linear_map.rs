@@ -236,7 +236,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
         for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
             for r in rotations.into_iter().filter(|&r| r != 0) {
-                let galois: i64 = galois_element(r, 2 * map.n() as i64);
+                let galois: i64 = galois_element(r, 2 * a.n().as_usize() as i64);
                 key_layouts.push(check_automorphism_key(OP, &*dst, keys, galois, k)?.gglwe_layout());
             }
         }
