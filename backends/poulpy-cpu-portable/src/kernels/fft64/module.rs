@@ -54,62 +54,16 @@ pub(super) fn plan_half_degree(n: usize) -> usize {
     n >> 1
 }
 
-/// Complete geometric family of FFT plans up to a maximum ring degree.
-pub struct FFT64PlanSet<F, R: Ring = Standard>
-where
-    F: Float + FloatConst + Debug + Zeroable + Send + Sync,
-{
-    plans: Vec<FFT64Plan<F, R>>,
-    max_n: usize,
-}
-
-impl<F, R: Ring> FFT64PlanSet<F, R>
-where
-    F: Float + FloatConst + Debug + Zeroable + Send + Sync,
-{
-    pub fn new(max_n: usize) -> Self
-    where
-        FFT64Plan<F, R>: FFT64PlanNew,
-    {
-        assert!(
-            max_n >= 2 && max_n.is_power_of_two(),
-            "maximum ring degree must be a power of two >= 2, got {max_n}"
-        );
-        let plans = (1..=max_n.ilog2() as usize)
-            .map(|log_n| FFT64Plan::new(1usize << log_n))
-            .collect();
-        Self { plans, max_n }
-    }
-
-    pub fn max_n(&self) -> usize {
-        self.max_n
-    }
-
-    pub fn for_ring(&self, n: usize) -> &FFT64Plan<F, R> {
-        assert!(
-            n >= 2 && n.is_power_of_two() && n <= self.max_n,
-            "unsupported ring degree {n}; maximum is {}",
-            self.max_n
-        );
-        &self.plans[n.ilog2() as usize - 1]
-    }
-
-    pub fn for_slots(&self, slots: usize) -> &FFT64Plan<F, R> {
-        self.for_ring(slots.checked_mul(2).expect("slot count overflow"))
-    }
-}
-
 /// Access to the precomputed FFT/iFFT tables stored inside a `Module<B>` handle.
 ///
 /// Backend crates implement [`FFTHandleProvider`] for their concrete handle type.
 /// `poulpy-hal` then provides this blanket trait on `Module<B>`, which lets family
 /// defaults share the same FFT64 handle contract across scalar and accelerated backends.
-pub trait FFTModuleHandle<F>: poulpy_hal::api::ModuleN
+pub trait FFTModuleHandle<F, Rg: Ring = Standard>: poulpy_hal::api::ModuleN
 where
     F: Float + FloatConst + Debug + Zeroable + Send + Sync,
 {
-    type Ring: Ring;
-    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<F, Self::Ring>;
+    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<F, Rg>;
 
     fn get_fft_table_for(&self, n: usize) -> &ReimFFTTable<F> {
         self.get_fft_plan(n).fft()
@@ -124,14 +78,13 @@ where
 ///
 /// # Safety
 ///
-/// Implementors must return references that stay valid for the lifetime of `&self`.
-/// The handle must be fully initialized before `Module::new()` returns.
-pub unsafe trait FFTHandleProvider<F>
+/// Implementors must return references that stay valid for the lifetime of `&self`, to plans of both rings
+/// fully built before `Module::new()` returns.
+pub unsafe trait FFTHandleProvider<F, Rg: Ring = Standard>
 where
     F: Float + FloatConst + Debug + Zeroable + Send + Sync,
 {
-    type Ring: Ring;
-    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<F, Self::Ring>;
+    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<F, Rg>;
 }
 
 /// Construct FFT64 backend handles for [`Module::new`](crate::api::ModuleNew::new).
@@ -149,13 +102,12 @@ pub unsafe trait FFT64HandleFactory: Sized {
     fn assert_fft64_runtime_support() {}
 }
 
-impl<BE: Backend<ZnxWord = i64>> FFTModuleHandle<BE::DftWord> for Module<BE>
+impl<BE: Backend<ZnxWord = i64>, Rg: Ring> FFTModuleHandle<BE::DftWord, Rg> for Module<BE>
 where
     BE::DftWord: Float + FloatConst + Debug + Send + Sync,
-    BE::Handle: FFTHandleProvider<BE::DftWord>,
+    BE::Handle: FFTHandleProvider<BE::DftWord, Rg>,
 {
-    type Ring = <BE::Handle as FFTHandleProvider<BE::DftWord>>::Ring;
-    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<BE::DftWord, Self::Ring> {
+    fn get_fft_plan(&self, n: usize) -> &FFT64Plan<BE::DftWord, Rg> {
         unsafe { (&*self.ptr()).get_fft_plan(n) }
     }
 }

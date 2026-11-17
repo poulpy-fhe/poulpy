@@ -5,73 +5,37 @@
 //! Core key-switch operation.
 
 use poulpy_core::layouts::{
-    GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LinearTransformation, prepared::GGLWEPreparedBackendRef,
+    GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LinearTransformation, SetBSGSMeta, prepared::GGLWEPreparedBackendRef,
 };
-use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, ScratchArena, Standard};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
     CKKSCtBounds, CKKSResult, SetCKKSInfos,
     layouts::{
-        BootstrappingCIKeys, BootstrappingContextPrepared, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys,
-        CKKSCiphertextOwned, CKKSPlaintextOwned, EncodedLut, EvalModPlan,
+        BootstrappingContextPrepared, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys, CKKSCiphertextOwned,
+        CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, EncodedLut,
+    },
+    oep::{
+        CKKSAddImpl, CKKSCopyImpl, CKKSDFTImpl, CKKSPow2Impl,
+        derived::bootstrapping::{
+            ckks_bootstrap_derived, ckks_bootstrap_tmp_bytes_derived, ckks_functional_bootstrap_derived,
+            ckks_functional_bootstrap_tmp_bytes_derived,
+        },
     },
 };
 
 /// Backend override hook for [`CKKSBootstrappingOps`](crate::api::CKKSBootstrappingOps).
-/// [`impl_ckks_bootstrapping_reference_full`] wires every method to the reference pipeline.
+/// [`impl_ckks_bootstrapping_reference_full`] wires every required method to the reference pipeline; the bootstrap and
+/// the functional bootstrap default to their composition of the selected steps.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSBootstrappingImpl: Backend<Ring = Standard> {
-    /// Scratch bound of [`Self::ckks_mod_up_into`]; may report less than the reference, never less than the body takes.
-    fn ckks_mod_up_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize;
-
-    /// Scratch bound of [`Self::ckks_bootstrap`]; may report less than the reference, never less than the body takes.
+pub unsafe trait CKKSBootstrappingImpl: Backend + CKKSDFTImpl + CKKSCopyImpl + CKKSAddImpl + CKKSPow2Impl {
+    /// Default body: `ckks_bootstrap_tmp_bytes_derived`, the carved ciphertexts of [`Self::ckks_bootstrap`] and the
+    /// largest query of its selected steps; may report less, never less than the body takes.
     fn ckks_bootstrap_tmp_bytes<C1, C2, F>(
-        module: &Module<Self>,
-        ct_out: &C1,
-        ct_in: &C2,
-        ctx: &BootstrappingContextPrepared<Self, F>,
-        keys_layout: &BootstrappingKeysLayout,
-    ) -> usize
-    where
-        C1: CKKSCtBounds,
-        C2: CKKSCtBounds;
-
-    /// Scratch bound of [`Self::ckks_functional_bootstrap`]; may report less than the reference, never less than the
-    /// body takes. It does not grow with the number of LUTs.
-    fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
-        module: &Module<Self>,
-        ct_out: &C1,
-        ct_in: &C2,
-        ctx: &BootstrappingContextPrepared<Self, F>,
-        luts: &[EncodedLut<CKKSPlaintextOwned<Self>>],
-        keys_layout: &BootstrappingKeysLayout,
-    ) -> usize
-    where
-        C1: CKKSCtBounds,
-        C2: CKKSCtBounds;
-
-    /// Reproduces
-    /// [`ckks_mod_up_into_reference`](crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_mod_up_into_reference)
-    /// bit for bit, within [`Self::ckks_mod_up_tmp_bytes`]; free in kernels and scratch use. It honors the metadata,
-    /// ciphertext semantics and key layouts of the reference pipeline.
-    fn ckks_mod_up_into<Dst, Src>(
-        module: &Module<Self>,
-        dst: &mut Dst,
-        src: &Src,
-        eval_mod: &EvalModPlan,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> CKKSResult<()>
-    where
-        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
-        Src: GLWEToBackendRef<Self> + CKKSCtBounds;
-
-    /// Default body: `ckks_bootstrap_mod_up_tmp_bytes_derived`, [`Self::ckks_bootstrap_tmp_bytes`]. Scratch bound of
-    /// [`Self::ckks_bootstrap_mod_up`]; may report less than the reference, never less than the body takes.
-    fn ckks_bootstrap_mod_up_tmp_bytes<C1, C2, F>(
         module: &Module<Self>,
         ct_out: &C1,
         ct_in: &C2,
@@ -82,28 +46,124 @@ pub unsafe trait CKKSBootstrappingImpl: Backend<Ring = Standard> {
         C1: CKKSCtBounds,
         C2: CKKSCtBounds,
     {
-        super::derived::bootstrapping::ckks_bootstrap_mod_up_tmp_bytes_derived(module, ct_out, ct_in, ctx, keys_layout)
+        ckks_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, keys_layout)
     }
 
-    /// Reproduces
-    /// [`ckks_bootstrap_mod_up_reference`](crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_bootstrap_mod_up_reference)
-    /// bit for bit, within [`Self::ckks_bootstrap_mod_up_tmp_bytes`]; free in kernels and scratch use.
-    fn ckks_bootstrap_mod_up<Dst, Src, K>(
+    /// Default body: `ckks_functional_bootstrap_tmp_bytes_derived`, the carved ciphertexts of
+    /// [`Self::ckks_functional_bootstrap`] and the largest query of its selected steps; may report less, never less
+    /// than the body takes. It does not grow with the number of LUTs.
+    fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
         module: &Module<Self>,
-        dst: &mut Dst,
-        src: &Src,
-        eval_mod: &EvalModPlan,
+        ct_out: &C1,
+        ct_in: &C2,
+        ctx: &BootstrappingContextPrepared<Self, F>,
+        luts: &[EncodedLut<CKKSPlaintextOwned<Self>>],
+        keys_layout: &BootstrappingKeysLayout,
+    ) -> usize
+    where
+        C1: CKKSCtBounds,
+        C2: CKKSCtBounds,
+    {
+        ckks_functional_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, luts, keys_layout)
+    }
+
+    /// Scratch bound of [`Self::ckks_mod_raise`]; may report less than the reference, never less than the body takes.
+    fn ckks_mod_raise_tmp_bytes<R, A, P>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        plan: &P,
+        keys_layout: &BootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: CKKSCtBounds,
+        A: CKKSCtBounds,
+        P: CKKSModRaiseInfos<Self>;
+
+    /// Reproduces
+    /// [`ckks_mod_raise_reference`](crate::reference::bootstrapping::CKKSModRaiseReference::ckks_mod_raise_reference)
+    /// bit for bit, within [`Self::ckks_mod_raise_tmp_bytes`]; free in kernels and scratch use.
+    fn ckks_mod_raise<R, A, P, K>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &mut A,
+        plan: &P,
         keys: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()>
     where
-        Dst: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos,
-        Src: GLWEToBackendRef<Self> + CKKSCtBounds,
-        K: BootstrappingKeys<Self>;
+        R: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos,
+        A: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos,
+        P: CKKSModRaiseInfos<Self>,
+        K: BootstrappingLinearKeys<Self>;
+
+    /// Scratch bound of [`Self::ckks_bootstrap_eval_mod`]; may report less than the reference, never less than the body
+    /// takes.
+    fn ckks_bootstrap_eval_mod_tmp_bytes<R, A, P, F>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        plan: &P,
+        keys_layout: &BootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: CKKSCtBounds,
+        A: CKKSCtBounds,
+        P: CKKSEvalModInfos<Self, F>;
 
     /// Reproduces
-    /// [`ckks_bootstrap_reference`](crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_bootstrap_reference)
-    /// bit for bit, within [`Self::ckks_bootstrap_tmp_bytes`]; free in kernels and scratch use.
+    /// [`ckks_bootstrap_eval_mod_reference`](crate::reference::bootstrapping::CKKSBootstrapEvalModReference::ckks_bootstrap_eval_mod_reference)
+    /// bit for bit, within [`Self::ckks_bootstrap_eval_mod_tmp_bytes`]; free in kernels and scratch use.
+    fn ckks_bootstrap_eval_mod<R, A, P, F, K>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &A,
+        plan: &P,
+        keys: &K,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
+    where
+        F: Sync,
+        R: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta + Send,
+        A: GLWEToBackendRef<Self> + CKKSCtBounds,
+        P: CKKSEvalModInfos<Self, F>,
+        K: BootstrappingKeys<Self> + Sync,
+        K::TensorKey: Sync;
+
+    /// Scratch bound of [`Self::ckks_eval_lut`]; may report less than the reference, never less than the body takes.
+    fn ckks_eval_lut_tmp_bytes<R, A, P, F>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        plan: &P,
+        luts: &[EncodedLut<CKKSPlaintextOwned<Self>>],
+        keys_layout: &BootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: CKKSCtBounds,
+        A: CKKSCtBounds,
+        P: CKKSEvalModInfos<Self, F>;
+
+    /// Reproduces
+    /// [`ckks_eval_lut_reference`](crate::reference::bootstrapping::CKKSEvalLutReference::ckks_eval_lut_reference)
+    /// bit for bit, within [`Self::ckks_eval_lut_tmp_bytes`]; free in kernels and scratch use.
+    fn ckks_eval_lut<R, A, P, F, K>(
+        module: &Module<Self>,
+        res: &mut [R],
+        a: &A,
+        plan: &P,
+        luts: &[EncodedLut<CKKSPlaintextOwned<Self>>],
+        keys: &K,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> CKKSResult<()>
+    where
+        R: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
+        A: GLWEToBackendRef<Self> + CKKSCtBounds,
+        P: CKKSEvalModInfos<Self, F>,
+        K: BootstrappingKeys<Self>;
+
+    /// Default body: `ckks_bootstrap_derived`, the selected steps by the plan of `ctx`. It refuses before its first
+    /// step, within [`Self::ckks_bootstrap_tmp_bytes`].
     fn ckks_bootstrap<F, K>(
         module: &Module<Self>,
         ct_out: &mut CKKSCiphertextOwned<Self>,
@@ -115,11 +175,13 @@ pub unsafe trait CKKSBootstrappingImpl: Backend<Ring = Standard> {
     where
         F: Sync,
         K: BootstrappingKeys<Self> + Sync,
-        K::TensorKey: Sync;
+        K::TensorKey: Sync,
+    {
+        ckks_bootstrap_derived(module, ct_out, ct_in, ctx, keys, scratch)
+    }
 
-    /// Reproduces
-    /// [`ckks_functional_bootstrap_reference`](crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_functional_bootstrap_reference)
-    /// bit for bit, within [`Self::ckks_functional_bootstrap_tmp_bytes`]; free in kernels and scratch use.
+    /// Default body: `ckks_functional_bootstrap_derived`, the selected steps by the plan of `ctx`. It refuses before
+    /// its first step, within [`Self::ckks_functional_bootstrap_tmp_bytes`].
     fn ckks_functional_bootstrap<F, K>(
         module: &Module<Self>,
         ct_outs: &mut [CKKSCiphertextOwned<Self>],
@@ -130,59 +192,10 @@ pub unsafe trait CKKSBootstrappingImpl: Backend<Ring = Standard> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()>
     where
-        K: BootstrappingKeys<Self>;
-}
-
-/// Backend override hook for [`CKKSBootstrappingCIOps`](crate::api::CKKSBootstrappingCIOps),
-/// the bootstrap with EvalMod on the conjugate-invariant ring of [`Self::CI`].
-/// [`impl_ckks_bootstrapping_ci_reference_full`] wires it to the reference pipeline.
-///
-/// # Safety
-/// Implementations reproduce the bodies their methods document bit for bit, report for each
-/// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
-/// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSBootstrappingCIImpl: Backend<Ring = Standard> {
-    /// The conjugate-invariant twin that runs EvalMod, sharing the buffers of `Self`.
-    type CI: Backend<Ring = ConjugateInvariant, OwnedBuf = Self::OwnedBuf, ZnxWord = Self::ZnxWord>
-        + for<'a> Backend<BufRef<'a> = Self::BufRef<'a>, BufMut<'a> = Self::BufMut<'a>>
-        + 'static;
-
-    /// Scratch bound of [`Self::ckks_bootstrap_ci_into`], one size per arena as `(scratch, scratch_ci)`; may report
-    /// less than the reference, never less than the body uses.
-    fn ckks_bootstrap_ci_tmp_bytes<C1, C2, F>(
-        module: &Module<Self>,
-        ci: &Module<Self::CI>,
-        ct_out: &C1,
-        ct_in: &C2,
-        ctx: &BootstrappingContextPrepared<Self, F>,
-        keys_layout: &BootstrappingKeysLayout,
-    ) -> (usize, usize)
-    where
-        C1: CKKSCtBounds,
-        C2: CKKSCtBounds;
-
-    /// Reproduces
-    /// [`ckks_bootstrap_ci_reference`](crate::reference::bootstrapping::CKKSBootstrappingCIReference::ckks_bootstrap_ci_reference)
-    /// bit for bit: values, metadata, canonical flag, refusals and their order; free in kernels. It runs within what
-    /// [`Self::ckks_bootstrap_ci_tmp_bytes`] reports for each arena.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the bootstrap takes a module and a scratch arena per ring"
-    )]
-    fn ckks_bootstrap_ci_into<Dst, Src, F, K>(
-        module: &Module<Self>,
-        ci: &Module<Self::CI>,
-        dst: &mut Dst,
-        src: &Src,
-        ctx: &BootstrappingContextPrepared<Self, F>,
-        keys: &K,
-        scratch: &mut ScratchArena<'_, Self>,
-        scratch_ci: &mut ScratchArena<'_, Self::CI>,
-    ) -> CKKSResult<()>
-    where
-        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
-        Src: GLWEToBackendRef<Self> + CKKSCtBounds,
-        K: BootstrappingCIKeys<Self, Self::CI>;
+        K: BootstrappingKeys<Self>,
+    {
+        ckks_functional_bootstrap_derived(module, ct_outs, ct_in, ctx, luts, keys, scratch)
+    }
 }
 
 /// Backend implementation of the modulus raise that applies the first
@@ -193,15 +206,16 @@ pub unsafe trait CKKSBootstrappingCIImpl: Backend<Ring = Standard> {
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSModUpFirstFactorImpl: Backend<Ring = Standard> {
+pub unsafe trait CKKSModUpFirstFactorImpl: Backend {
     /// Scratch bound of [`Self::ckks_mod_up_first_factor`]; may report less than the reference, never less than the
-    /// body takes. `d2s_infos` is the dense-to-sparse key under encapsulation, `key_infos` the layout of the
-    /// first-factor keys.
+    /// body takes, the projection of a nonzero `log_gap` included. `d2s_infos` is the dense-to-sparse key under
+    /// encapsulation, `key_infos` the layout of the first-factor keys.
     fn ckks_mod_up_first_factor_tmp_bytes<Dst, Src, D2S, K>(
         module: &Module<Self>,
+        log_gap: usize,
         dst_infos: &Dst,
         src_infos: &Src,
-        factor: &LinearTransformation<CKKSPlaintextOwned<Self>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<Self>>,
         d2s_infos: Option<&D2S>,
         key_infos: &K,
     ) -> usize
@@ -215,12 +229,21 @@ pub unsafe trait CKKSModUpFirstFactorImpl: Backend<Ring = Standard> {
     /// [`ckks_mod_up_first_factor_reference`](crate::reference::first_factor::CKKSModUpFirstFactorReference::ckks_mod_up_first_factor_reference)
     /// bit for bit, within [`Self::ckks_mod_up_first_factor_tmp_bytes`]; free in kernels and scratch use. It honors the
     /// key layouts of the reference composition.
+    ///
+    /// `log_gap` is that of the plan. Above 0 the sparse secret lies in `Z[X^(2^log_gap)]`: the body refuses keys without
+    /// encapsulation before any write, and after the dense-to-sparse switch it zeroes the coefficients of `src` off the
+    /// multiples of `2^log_gap`, so the overflow of the raise stays in the subring. At 0 `src` keeps every coefficient.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the raise takes its scale, the first factor and the gap beside its operands"
+    )]
     fn ckks_mod_up_first_factor<Dst, Src, K>(
         module: &Module<Self>,
+        scale_up: usize,
+        log_gap: usize,
         dst: &mut Dst,
         src: &mut Src,
-        scale_up: usize,
-        factor: &LinearTransformation<CKKSPlaintextOwned<Self>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<Self>>,
         keys: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()>
@@ -240,7 +263,7 @@ pub unsafe trait CKKSModUpFirstFactorImpl: Backend<Ring = Standard> {
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSEncapsulatedModUpImpl: Backend<Ring = Standard> {
+pub unsafe trait CKKSEncapsulatedModUpImpl: Backend {
     /// Scratch bound of [`Self::ckks_encapsulated_mod_up`]; may report less than the reference, never less than the
     /// body takes.
     fn ckks_encapsulated_mod_up_tmp_bytes<Dst, Src, D2S, S2D>(
@@ -275,181 +298,150 @@ pub unsafe trait CKKSEncapsulatedModUpImpl: Backend<Ring = Standard> {
         Src: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Opts a standard backend into the CKKS reference bootstrapping pipeline. The
+/// Opts a backend into the CKKS reference bootstrapping pipeline, on the standard ring. The
 /// backend also implements [`CKKSEncapsulatedModUpImpl`] and
 /// [`CKKSModUpFirstFactorImpl`], the two raises the pipeline runs.
 #[macro_export]
 macro_rules! impl_ckks_bootstrapping_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::CKKSBootstrappingImpl for $be {
-            fn ckks_mod_up_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>, res_size: usize) -> usize {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_mod_up_tmp_bytes_reference(module, res_size)
-            }
-
-            fn ckks_bootstrap_tmp_bytes<C1, C2, F>(
+            fn ckks_mod_raise_tmp_bytes<R, A, P>(
                 module: &::poulpy_hal::layouts::Module<$be>,
-                ct_out: &C1,
-                ct_in: &C2,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
+                res: &R,
+                a: &A,
+                plan: &P,
                 keys_layout: &$crate::layouts::BootstrappingKeysLayout,
             ) -> usize
             where
-                C1: $crate::CKKSCtBounds,
-                C2: $crate::CKKSCtBounds,
+                R: $crate::CKKSCtBounds,
+                A: $crate::CKKSCtBounds,
+                P: $crate::layouts::CKKSModRaiseInfos<$be>,
             {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_bootstrap_tmp_bytes_reference(
+                $crate::reference::bootstrapping::CKKSModRaiseReference::ckks_mod_raise_tmp_bytes_reference(
                     module,
-                    ct_out,
-                    ct_in,
-                    ctx,
+                    res,
+                    a,
+                    plan,
                     keys_layout,
                 )
             }
 
-            fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
+            fn ckks_mod_raise<R, A, P, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
-                ct_out: &C1,
-                ct_in: &C2,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
-                luts: &[$crate::layouts::EncodedLut<$crate::layouts::CKKSPlaintextOwned<$be>>],
-                keys_layout: &$crate::layouts::BootstrappingKeysLayout,
-            ) -> usize
-            where
-                C1: $crate::CKKSCtBounds,
-                C2: $crate::CKKSCtBounds,
-            {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_functional_bootstrap_tmp_bytes_reference(
-                    module,
-                    ct_out,
-                    ct_in,
-                    ctx,
-                    luts,
-                    keys_layout,
-                )
-            }
-
-            fn ckks_mod_up_into<Dst, Src>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                dst: &mut Dst,
-                src: &Src,
-                eval_mod: &$crate::layouts::EvalModPlan,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-            ) -> $crate::CKKSResult<()>
-            where
-                Dst: ::poulpy_core::layouts::GLWEToBackendMut<$be> + $crate::CKKSCtBounds + $crate::SetCKKSInfos,
-                Src: ::poulpy_core::layouts::GLWEToBackendRef<$be> + $crate::CKKSCtBounds,
-            {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_mod_up_into_reference(
-                    module, dst, src, eval_mod, scratch,
-                )
-            }
-
-            fn ckks_bootstrap_mod_up<Dst, Src, K>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                dst: &mut Dst,
-                src: &Src,
-                eval_mod: &$crate::layouts::EvalModPlan,
+                res: &mut R,
+                a: &mut A,
+                plan: &P,
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) -> $crate::CKKSResult<()>
             where
-                Dst: ::poulpy_core::layouts::GLWEToBackendMut<$be>
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>
                     + ::poulpy_core::layouts::GLWEToBackendRef<$be>
                     + $crate::CKKSCtBounds
                     + $crate::SetCKKSInfos,
-                Src: ::poulpy_core::layouts::GLWEToBackendRef<$be> + $crate::CKKSCtBounds,
-                K: $crate::layouts::BootstrappingKeys<$be>,
+                A: ::poulpy_core::layouts::GLWEToBackendMut<$be>
+                    + ::poulpy_core::layouts::GLWEToBackendRef<$be>
+                    + $crate::CKKSCtBounds
+                    + $crate::SetCKKSInfos,
+                P: $crate::layouts::CKKSModRaiseInfos<$be>,
+                K: $crate::layouts::BootstrappingLinearKeys<$be>,
             {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_bootstrap_mod_up_reference(
-                    module, dst, src, eval_mod, keys, scratch,
+                $crate::reference::bootstrapping::CKKSModRaiseReference::ckks_mod_raise_reference(
+                    module, res, a, plan, keys, scratch,
                 )
             }
 
-            fn ckks_bootstrap<F, K>(
+            fn ckks_bootstrap_eval_mod_tmp_bytes<R, A, P, F>(
                 module: &::poulpy_hal::layouts::Module<$be>,
-                ct_out: &mut $crate::layouts::CKKSCiphertextOwned<$be>,
-                ct_in: &$crate::layouts::CKKSCiphertextOwned<$be>,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
+                res: &R,
+                a: &A,
+                plan: &P,
+                keys_layout: &$crate::layouts::BootstrappingKeysLayout,
+            ) -> usize
+            where
+                R: $crate::CKKSCtBounds,
+                A: $crate::CKKSCtBounds,
+                P: $crate::layouts::CKKSEvalModInfos<$be, F>,
+            {
+                $crate::reference::bootstrapping::CKKSBootstrapEvalModReference::ckks_bootstrap_eval_mod_tmp_bytes_reference(
+                    module,
+                    res,
+                    a,
+                    plan,
+                    keys_layout,
+                )
+            }
+
+            fn ckks_bootstrap_eval_mod<R, A, P, F, K>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &mut R,
+                a: &A,
+                plan: &P,
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) -> $crate::CKKSResult<()>
             where
                 F: Sync,
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>
+                    + ::poulpy_core::layouts::GLWEToBackendRef<$be>
+                    + $crate::CKKSCtBounds
+                    + $crate::SetCKKSInfos
+                    + ::poulpy_core::layouts::SetBSGSMeta
+                    + Send,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<$be> + $crate::CKKSCtBounds,
+                P: $crate::layouts::CKKSEvalModInfos<$be, F>,
                 K: $crate::layouts::BootstrappingKeys<$be> + Sync,
                 K::TensorKey: Sync,
             {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_bootstrap_reference(
-                    module, ct_out, ct_in, ctx, keys, scratch,
+                $crate::reference::bootstrapping::CKKSBootstrapEvalModReference::ckks_bootstrap_eval_mod_reference(
+                    module, res, a, plan, keys, scratch,
                 )
             }
 
-            fn ckks_functional_bootstrap<F, K>(
+            fn ckks_eval_lut_tmp_bytes<R, A, P, F>(
                 module: &::poulpy_hal::layouts::Module<$be>,
-                ct_outs: &mut [$crate::layouts::CKKSCiphertextOwned<$be>],
-                ct_in: &$crate::layouts::CKKSCiphertextOwned<$be>,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
+                res: &R,
+                a: &A,
+                plan: &P,
+                luts: &[$crate::layouts::EncodedLut<$crate::layouts::CKKSPlaintextOwned<$be>>],
+                keys_layout: &$crate::layouts::BootstrappingKeysLayout,
+            ) -> usize
+            where
+                R: $crate::CKKSCtBounds,
+                A: $crate::CKKSCtBounds,
+                P: $crate::layouts::CKKSEvalModInfos<$be, F>,
+            {
+                $crate::reference::bootstrapping::CKKSEvalLutReference::ckks_eval_lut_tmp_bytes_reference(
+                    module,
+                    res,
+                    a,
+                    plan,
+                    luts,
+                    keys_layout,
+                )
+            }
+
+            fn ckks_eval_lut<R, A, P, F, K>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &mut [R],
+                a: &A,
+                plan: &P,
                 luts: &[$crate::layouts::EncodedLut<$crate::layouts::CKKSPlaintextOwned<$be>>],
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) -> $crate::CKKSResult<()>
             where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>
+                    + ::poulpy_core::layouts::GLWEToBackendRef<$be>
+                    + $crate::CKKSCtBounds
+                    + $crate::SetCKKSInfos
+                    + ::poulpy_core::layouts::SetBSGSMeta,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<$be> + $crate::CKKSCtBounds,
+                P: $crate::layouts::CKKSEvalModInfos<$be, F>,
                 K: $crate::layouts::BootstrappingKeys<$be>,
             {
-                $crate::reference::bootstrapping::CKKSBootstrappingReference::ckks_functional_bootstrap_reference(
-                    module, ct_outs, ct_in, ctx, luts, keys, scratch,
-                )
-            }
-        }
-    };
-}
-
-/// Opts a backend into the reference bootstrap with EvalMod on the
-/// conjugate-invariant ring ([`CKKSBootstrappingCIImpl`]), run by its twin `$ci`.
-#[macro_export]
-macro_rules! impl_ckks_bootstrapping_ci_reference_full {
-    ($be:ty, $ci:ty) => {
-        unsafe impl $crate::oep::CKKSBootstrappingCIImpl for $be {
-            type CI = $ci;
-
-            fn ckks_bootstrap_ci_tmp_bytes<C1, C2, F>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                ci: &::poulpy_hal::layouts::Module<$ci>,
-                ct_out: &C1,
-                ct_in: &C2,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
-                keys_layout: &$crate::layouts::BootstrappingKeysLayout,
-            ) -> (usize, usize)
-            where
-                C1: $crate::CKKSCtBounds,
-                C2: $crate::CKKSCtBounds,
-            {
-                $crate::reference::bootstrapping::CKKSBootstrappingCIReference::ckks_bootstrap_ci_tmp_bytes_reference(
-                    module,
-                    ci,
-                    ct_out,
-                    ct_in,
-                    ctx,
-                    keys_layout,
-                )
-            }
-
-            fn ckks_bootstrap_ci_into<Dst, Src, F, K>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                ci: &::poulpy_hal::layouts::Module<$ci>,
-                dst: &mut Dst,
-                src: &Src,
-                ctx: &$crate::layouts::BootstrappingContextPrepared<$be, F>,
-                keys: &K,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-                scratch_ci: &mut ::poulpy_hal::layouts::ScratchArena<'_, $ci>,
-            ) -> $crate::CKKSResult<()>
-            where
-                Dst: ::poulpy_core::layouts::GLWEToBackendMut<$be> + $crate::CKKSCtBounds + $crate::SetCKKSInfos,
-                Src: ::poulpy_core::layouts::GLWEToBackendRef<$be> + $crate::CKKSCtBounds,
-                K: $crate::layouts::BootstrappingCIKeys<$be, $ci>,
-            {
-                $crate::reference::bootstrapping::CKKSBootstrappingCIReference::ckks_bootstrap_ci_reference(
-                    module, ci, dst, src, ctx, keys, scratch, scratch_ci,
+                $crate::reference::bootstrapping::CKKSEvalLutReference::ckks_eval_lut_reference(
+                    module, res, a, plan, luts, keys, scratch,
                 )
             }
         }
@@ -516,16 +508,17 @@ macro_rules! impl_ckks_encapsulated_mod_up_reference_full {
     };
 }
 
-/// Opts a standard backend into the reference raise with the first factor.
+/// Opts a backend into the reference raise with the first factor, on the standard ring.
 #[macro_export]
 macro_rules! impl_ckks_mod_up_first_factor_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::CKKSModUpFirstFactorImpl for $be {
             fn ckks_mod_up_first_factor_tmp_bytes<Dst, Src, D2S, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
+                log_gap: usize,
                 dst_infos: &Dst,
                 src_infos: &Src,
-                factor: &::poulpy_core::layouts::LinearTransformation<$crate::layouts::CKKSPlaintextOwned<$be>>,
+                factor: &::poulpy_core::layouts::LinearTransformation<$crate::layouts::CKKSRightOperandPrepared<$be>>,
                 d2s_infos: Option<&D2S>,
                 key_infos: &K,
             ) -> usize
@@ -536,16 +529,17 @@ macro_rules! impl_ckks_mod_up_first_factor_reference_full {
                 K: ::poulpy_core::layouts::GGLWEInfos,
             {
                 $crate::reference::first_factor::CKKSModUpFirstFactorReference::ckks_mod_up_first_factor_tmp_bytes_reference(
-                    module, dst_infos, src_infos, factor, d2s_infos, key_infos,
+                    module, log_gap, dst_infos, src_infos, factor, d2s_infos, key_infos,
                 )
             }
 
             fn ckks_mod_up_first_factor<Dst, Src, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
+                scale_up: usize,
+                log_gap: usize,
                 dst: &mut Dst,
                 src: &mut Src,
-                scale_up: usize,
-                factor: &::poulpy_core::layouts::LinearTransformation<$crate::layouts::CKKSPlaintextOwned<$be>>,
+                factor: &::poulpy_core::layouts::LinearTransformation<$crate::layouts::CKKSRightOperandPrepared<$be>>,
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) -> $crate::CKKSResult<()>
@@ -561,7 +555,7 @@ macro_rules! impl_ckks_mod_up_first_factor_reference_full {
                 K: $crate::layouts::BootstrappingLinearKeys<$be>,
             {
                 $crate::reference::first_factor::CKKSModUpFirstFactorReference::ckks_mod_up_first_factor_reference(
-                    module, dst, src, scale_up, factor, keys, scratch,
+                    module, scale_up, log_gap, dst, src, factor, keys, scratch,
                 )
             }
         }
@@ -573,5 +567,3 @@ pub use crate::impl_ckks_mod_up_first_factor_reference_full;
 pub use crate::impl_ckks_encapsulated_mod_up_reference_full;
 
 pub use crate::impl_ckks_bootstrapping_reference_full;
-
-pub use crate::impl_ckks_bootstrapping_ci_reference_full;

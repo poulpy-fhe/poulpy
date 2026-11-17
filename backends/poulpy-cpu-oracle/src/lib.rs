@@ -24,6 +24,8 @@ mod ckks;
 mod ckks_fft;
 #[cfg(feature = "enable-ckks")]
 mod ckks_roots;
+#[cfg(feature = "enable-ckks")]
+mod ckks_round;
 #[cfg(feature = "enable-core")]
 mod core_impl;
 mod embed;
@@ -50,7 +52,7 @@ pub mod test_suite;
 #[cfg(test)]
 mod tests;
 
-pub use backend::{FFT64CIOracle, FFT64Oracle, Handle, NTT4x30CIOracle, NTT4x30Oracle, Oracle};
+pub use backend::{FFT64Oracle, Handle, NTT4x30Oracle, Oracle};
 pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};

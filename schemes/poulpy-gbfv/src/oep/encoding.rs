@@ -1,7 +1,7 @@
 use anyhow::Result;
 use dashu_int::UBig;
 use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef};
-use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
     layouts::{
@@ -29,7 +29,7 @@ use crate::{
 /// [`Self::gbfv_encoding_with_plan_tmp_bytes`] a bound that covers their carve, and write
 /// nothing outside `res` and `scratch`. The memory, layout, synchrony and aliasing rules
 /// of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GBFVEncodingImpl: Backend<Ring = Standard> {
+pub unsafe trait GBFVEncodingImpl: Backend {
     /// Opaque backend-specific plans of one encoder, for every degree up to its own.
     type Plans: Send + Sync + 'static;
 

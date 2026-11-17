@@ -16,60 +16,33 @@
 //! sparse one, and these switches replace the sparse-to-dense one.
 
 use poulpy_core::{
-    GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, ScratchArenaTakeGLWE,
-    gglwe_product_accumulation_output_size, glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes,
-    glwe_right_operand_prepare, glwe_right_operand_prepare_tmp_bytes,
+    GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
+    ScratchArenaTakeGLWE, gglwe_product_accumulation_output_size, glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes,
     layouts::{
-        GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos,
-        LinearTransformation, Rank, prepared::GGLWEPreparedToBackendRef,
+        GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, LinearTransformation,
+        Rank, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{
-        CnvOps, CnvPVecBytesOf, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnx,
-        ScratchArenaTakeVecZnxDft, VecZnxAddAssign, VecZnxAutomorphism, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftBytesOf,
-        VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes,
+        CnvOps, CnvPVecBytesOf, ScratchArenaTakeCnvPVecL, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxAddAssign,
+        VecZnxAutomorphism, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftBytesOf, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        VecZnxNormalize, VecZnxNormalizeTmpBytes,
     },
     layouts::{
-        Backend, CyclotomicOrder, Module, PrepareHint, ScratchArena, VecZnxDftToBackendMut, VecZnxToBackendRef, galois_element,
+        Backend, CyclotomicOrder, Module, PrepareHint, ScratchArena, Standard, VecZnxDftToBackendMut, VecZnxToBackendRef,
+        galois_element,
     },
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSResult as Result, GLWEPlaintextMeta, Scale, SetCKKSInfos, ckks_bail,
-    ckks_ensure, ckks_ensure_operand,
-    layouts::{BootstrappingLinearKeys, CKKSPlaintextOwned},
-    presets::first_factor::{first_factor_small_bits, first_factor_work},
+    CKKSCtBounds, CKKSResult as Result, GLWEPlaintextMeta, Scale, SetCKKSInfos, ckks_ensure_operand,
+    layouts::{
+        BootstrappingLinearKeys, CKKSRightOperandPrepared,
+        validation::{FirstFactorRaise, check_first_factor_raise, first_factor_key, small_limbs},
+    },
+    presets::first_factor::first_factor_work,
 };
-
-/// Bits a diagonal's product adds once divided by its scale: its encoded width
-/// past its scale.
-fn diagonal_growth<P: IntPolyInfos + CKKSInfos>(diagonal: &P) -> usize {
-    diagonal.encoded_k().as_usize() - diagonal.log_delta()
-}
-
-/// Limbs of the small ciphertext a first-factor key switches: its rows sit
-/// under it and end at the working width.
-fn small_limbs<K: GGLWEInfos>(op: &'static str, base2k: usize, k_large: usize, key: &K) -> Result<usize> {
-    let (work, _) = first_factor_work(base2k, k_large);
-    let k_offset = key.k_offset().as_usize();
-    ckks_ensure_operand!(
-        op,
-        key.base2k().as_usize() == base2k && k_offset.is_multiple_of(base2k) && k_offset < work * base2k,
-        "a first-factor key lowers its input by {k_offset} bits, not a whole number of {base2k}-bit limbs below the raise's {work} limbs"
-    );
-    let small = work - k_offset / base2k;
-    let layout = key.gglwe_layout();
-    let reach = k_offset + layout.gadget_k().as_usize();
-    ckks_ensure_operand!(
-        op,
-        layout.max_input_k().as_usize() >= small * base2k && reach >= k_large,
-        "a first-factor key takes {} bits of input and reaches bit {reach}; the raise switches {} bits up to bit {k_large}",
-        layout.max_input_k(),
-        small * base2k
-    );
-    Ok(small)
-}
 
 fn layout<A: GLWEInfos>(infos: &A, size: usize) -> GLWELayout {
     GLWELayout {
@@ -77,6 +50,16 @@ fn layout<A: GLWEInfos>(infos: &A, size: usize) -> GLWELayout {
         base2k: infos.base2k(),
         k: ((size * infos.base2k().as_usize()) as u32).into(),
         rank: Rank(1),
+    }
+}
+
+/// The layout of `infos` at the degree of the subring of gap `2^log_gap`.
+fn subring_layout<A: GLWEInfos>(infos: &A, log_gap: usize) -> GLWELayout {
+    GLWELayout {
+        n: (infos.n().as_usize() >> log_gap).into(),
+        base2k: infos.base2k(),
+        k: infos.k(),
+        rank: infos.rank(),
     }
 }
 
@@ -102,98 +85,15 @@ fn diagonal_limbs<P: IntPolyInfos>(diagonal: &P, base2k: usize) -> usize {
     diagonal.encoded_k().as_usize().div_ceil(base2k)
 }
 
-/// The first-factor key of the rotation `rotation`, `InvalidOperand` for `op` when `keys` has none.
-fn first_factor_key<'k, BE: Backend, K: BootstrappingLinearKeys<BE>>(
-    op: &'static str,
-    keys: &'k K,
-    rotation: i64,
-) -> Result<&'k K::SwitchingKey> {
-    let Some(key) = keys.first_factor_key(rotation) else {
-        return Err(CKKSCompositionError::InvalidOperand {
-            op,
-            reason: format!("no first-factor key for the rotation {rotation}"),
-        }
-        .into());
-    };
-    Ok(key)
-}
-
-/// What [`check_first_factor_raise`] finds a raise with the first factor to
-/// work with.
-pub(crate) struct FirstFactorRaise {
-    /// Layout of every first-factor key.
-    pub(crate) key_layout: GGLWELayout,
-    /// Limbs of the terms the keys switch.
-    pub(crate) small: usize,
-    /// Bits a product by any diagonal adds once divided by its scale.
-    pub(crate) growth: usize,
-}
-
-/// Checks that `factor` and the first-factor keys of `keys` serve a raise into
-/// `k_large` bits at radix `base2k` of a ciphertext that fills `raised` bits
-/// once lifted: one diagonal per giant step and no baby step, all diagonals of
-/// one scale and width, and one key per rotation, all of one layout that fits
-/// the raise. The factor's shape is the compiled context's invariant; the keys' presence, layouts and coverage are
-/// `InvalidOperand` for `op`.
-pub(crate) fn check_first_factor_raise<BE, K>(
-    op: &'static str,
-    base2k: usize,
-    log_n: usize,
-    k_large: usize,
-    raised: usize,
-    factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
-    keys: &K,
-) -> Result<FirstFactorRaise>
-where
-    BE: Backend,
-    K: BootstrappingLinearKeys<BE>,
-    CKKSPlaintextOwned<BE>: IntPolyInfos + CKKSInfos,
-{
-    let Some(diagonal) = factor.first_diagonal_plaintext() else {
-        ckks_bail!("{op}: the first factor has no diagonal");
-    };
-    let (growth, width) = (diagonal_growth(diagonal), diagonal.encoded_k());
-    let key_layout = first_factor_key(op, keys, factor.giant_steps[0].rot)?.gglwe_layout();
-    for giant in &factor.giant_steps {
-        ckks_ensure!(
-            giant.diagonals.len() == 1 && giant.diagonals[0].baby == 0,
-            "{op}: a first factor on the raise has one diagonal per rotation and no baby step"
-        );
-        let diagonal = &giant.diagonals[0].plaintext;
-        ckks_ensure!(
-            diagonal_growth(diagonal) == growth && diagonal.encoded_k() == width,
-            "{op}: the diagonals of the first factor differ in scale or width"
-        );
-        ckks_ensure_operand!(
-            op,
-            first_factor_key(op, keys, giant.rot)?.gglwe_layout() == key_layout,
-            "the first-factor key of the rotation {} differs in layout from the others",
-            giant.rot
-        );
-    }
-    let small = small_limbs(op, base2k, k_large, &key_layout)?;
-    let needed = first_factor_small_bits(base2k, log_n, k_large, raised, growth);
-    ckks_ensure_operand!(
-        op,
-        needed <= small * base2k,
-        "the first-factor keys switch {} bits, the raise of a ciphertext filling {raised} bits needs {needed}",
-        small * base2k
-    );
-    Ok(FirstFactorRaise {
-        key_layout,
-        small,
-        growth,
-    })
-}
-
 /// Reference bodies of the required [`CKKSModUpFirstFactorImpl`](crate::oep::CKKSModUpFirstFactorImpl) methods, which
 /// [`impl_ckks_mod_up_first_factor_reference_full!`](crate::impl_ckks_mod_up_first_factor_reference_full) forwards to.
 pub trait CKKSModUpFirstFactorReference<BE: Backend> {
     fn ckks_mod_up_first_factor_tmp_bytes_reference<Dst, Src, D2S, K>(
         &self,
+        log_gap: usize,
         dst_infos: &Dst,
         src_infos: &Src,
-        factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
         d2s_infos: Option<&D2S>,
         key_infos: &K,
     ) -> usize
@@ -211,15 +111,19 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
         Dst: CKKSCtBounds,
         Src: CKKSCtBounds,
         D2S: GGLWEInfos,
-        K: GGLWEInfos,
-        CKKSPlaintextOwned<BE>: IntPolyInfos + CKKSInfos;
+        K: GGLWEInfos;
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the raise takes its scale, the first factor and the gap beside its operands"
+    )]
     fn ckks_mod_up_first_factor_reference<Dst, Src, K>(
         &self,
+        scale_up: usize,
+        log_gap: usize,
         dst: &mut Dst,
         src: &mut Src,
-        scale_up: usize,
-        factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
         keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -227,6 +131,7 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
         Module<BE>: GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
+            + GLWESwitchDegree<BE>
             + VecZnxAutomorphism<BE>
             + VecZnxCopy<BE>
             + VecZnxAddAssign<BE>
@@ -239,16 +144,16 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
             + CyclotomicOrder,
         K: BootstrappingLinearKeys<BE>,
         Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-        Src: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-        CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + IntPolyInfos + CKKSCtBounds;
+        Src: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos;
 }
 
 impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
     fn ckks_mod_up_first_factor_tmp_bytes_reference<Dst, Src, D2S, K>(
         &self,
+        log_gap: usize,
         dst_infos: &Dst,
         src_infos: &Src,
-        factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
         d2s_infos: Option<&D2S>,
         key_infos: &K,
     ) -> usize
@@ -267,17 +172,17 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         Src: CKKSCtBounds,
         D2S: GGLWEInfos,
         K: GGLWEInfos,
-        CKKSPlaintextOwned<BE>: IntPolyInfos + CKKSInfos,
     {
-        ckks_mod_up_first_factor_tmp_bytes_reference(self, dst_infos, src_infos, factor, d2s_infos, key_infos)
+        ckks_mod_up_first_factor_tmp_bytes_reference(self, log_gap, dst_infos, src_infos, factor, d2s_infos, key_infos)
     }
 
     fn ckks_mod_up_first_factor_reference<Dst, Src, K>(
         &self,
+        scale_up: usize,
+        log_gap: usize,
         dst: &mut Dst,
         src: &mut Src,
-        scale_up: usize,
-        factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
         keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -285,6 +190,7 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         Module<BE>: GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
+            + GLWESwitchDegree<BE>
             + VecZnxAutomorphism<BE>
             + VecZnxCopy<BE>
             + VecZnxAddAssign<BE>
@@ -298,9 +204,8 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         K: BootstrappingLinearKeys<BE>,
         Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
         Src: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-        CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + IntPolyInfos + CKKSCtBounds,
     {
-        ckks_mod_up_first_factor_reference(self, dst, src, scale_up, factor, keys, scratch)
+        ckks_mod_up_first_factor_reference(self, scale_up, log_gap, dst, src, factor, keys, scratch)
     }
 }
 
@@ -309,9 +214,10 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
 /// first-factor keys.
 pub fn ckks_mod_up_first_factor_tmp_bytes_reference<BE, Dst, Src, D2S, K>(
     module: &Module<BE>,
+    log_gap: usize,
     dst_infos: &Dst,
     src_infos: &Src,
-    factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+    factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
     d2s_infos: Option<&D2S>,
     key_infos: &K,
 ) -> usize
@@ -331,16 +237,21 @@ where
     Src: CKKSCtBounds,
     D2S: GGLWEInfos,
     K: GGLWEInfos,
-    CKKSPlaintextOwned<BE>: IntPolyInfos + CKKSInfos,
 {
     let Some(diagonal) = factor.first_diagonal_plaintext() else {
         return 0;
     };
     let base2k = dst_infos.base2k().as_usize();
     let k_large = dst_infos.k().as_usize();
-    let d2s = d2s_infos.map_or(0, |key| module.glwe_keyswitch_tmp_bytes(src_infos, src_infos, key));
+    let d2s = d2s_infos
+        .map_or(0, |key| module.glwe_keyswitch_tmp_bytes(src_infos, src_infos, key))
+        .max(if log_gap == 0 {
+            0
+        } else {
+            BE::scratch_aligned(module.glwe_bytes_of_from_infos(&subring_layout(src_infos, log_gap)))
+        });
     // A key that does not fit the raise makes it fail before it takes more.
-    let Ok(small) = small_limbs("ckks_bootstrap_mod_up", base2k, k_large, key_infos) else {
+    let Ok(small) = small_limbs("ckks_mod_raise", base2k, k_large, key_infos) else {
         return d2s;
     };
     let small_layout = layout(dst_infos, small);
@@ -356,12 +267,8 @@ where
         + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, small))
         + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, acc_size))
         + module.vec_znx_dft_bytes_of(n, 2, acc_size);
-    // Each diagonal is prepared beside the raised ciphertext, then multiplied by it.
     let diagonal_size = diagonal_limbs(diagonal, base2k);
-    let product =
-        BE::scratch_aligned(module.cnv_pvec_right_bytes_of(diagonal.n().into(), 1, diagonal_size, PrepareHint::OneShot))
-            + glwe_right_operand_prepare_tmp_bytes(module, diagonal_size, diagonal)
-                .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&small_layout, small, diagonal_size));
+    let product = module.glwe_mul_prepared_plain_sum_tmp_bytes(&small_layout, small, diagonal_size);
     let ops = glwe_left_operand_prepare_tmp_bytes(module, small, &small_layout)
         .max(product)
         .max(module.glwe_keyswitch_dft_add_tmp_bytes(acc_size, &small_layout, key_infos))
@@ -378,12 +285,18 @@ where
 /// `factor` holds one giant step per diagonal, the diagonal rotated back by
 /// its own index and no baby step. `keys` gives the dense-to-sparse key under
 /// encapsulation and one first-factor key per rotation, all of one layout.
+/// `log_gap` is that of the plan: the sparse secret lies in the subring and the raise reads that subring only.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the raise takes its scale, the first factor and the gap beside its operands"
+)]
 pub fn ckks_mod_up_first_factor_reference<BE, Dst, Src, K>(
     module: &Module<BE>,
+    scale_up: usize,
+    log_gap: usize,
     dst: &mut Dst,
     src: &mut Src,
-    scale_up: usize,
-    factor: &LinearTransformation<CKKSPlaintextOwned<BE>>,
+    factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
     keys: &K,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
@@ -392,6 +305,7 @@ where
     Module<BE>: GLWECopy<BE>
         + GLWEShift<BE>
         + GLWEKeyswitch<BE>
+        + GLWESwitchDegree<BE>
         + VecZnxAutomorphism<BE>
         + VecZnxCopy<BE>
         + VecZnxAddAssign<BE>
@@ -405,15 +319,20 @@ where
     K: BootstrappingLinearKeys<BE>,
     Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     Src: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + IntPolyInfos + CKKSCtBounds,
 {
-    const OP: &str = "ckks_bootstrap_mod_up";
+    const OP: &str = "ckks_mod_raise";
+    crate::ensure_operand_degrees(OP, module, [dst.n(), src.n()])?;
     let base2k: usize = dst.base2k().as_usize();
     let k_large: usize = dst.k().as_usize();
     ckks_ensure_operand!(
         OP,
         dst.rank().as_usize() == 1 && src.rank().as_usize() == 1,
         "the first factor is applied on a raise of rank-1 ciphertexts only"
+    );
+    ckks_ensure_operand!(
+        OP,
+        log_gap == 0 || keys.encapsulation_keys().is_some(),
+        "a gap needs the sparse secret of the subring"
     );
     // The dense-to-sparse switch leaves `src.k()` as it is: every check runs
     // before any work.
@@ -442,15 +361,23 @@ where
     if let Some((dense_to_sparse, _)) = keys.encapsulation_keys() {
         module.glwe_keyswitch_assign(src, &dense_to_sparse.to_backend_ref(), scratch);
     }
+    // A secret of `Z[X^g]` decrypts the multiples of `g` on their own: dropping the rest keeps the overflow in the subring.
+    if log_gap > 0 {
+        let scratch = scratch.borrow();
+        let (mut subring, _) = scratch.take_glwe_scratch(&subring_layout(&*src, log_gap));
+        module.glwe_switch_degree(&mut subring, &*src);
+        module.glwe_switch_degree(src, &subring);
+    }
     let k_offset = key_layout.k_offset.as_usize();
     let (_, guard) = first_factor_work(base2k, k_large);
     let small_layout = layout(dst, small);
     // The cyclotomic order of the bootstrap's degree, which the module may exceed.
-    let order = crate::operand_cyclotomic_order(OP, module, dst.n().as_usize())?;
+    let order = crate::operand_cyclotomic_order::<_, Standard>(OP, module, dst.n().as_usize())?;
     let meta = GLWEPlaintextMeta {
         scale: Scale::Log(src.log_delta() + scale_up),
         slots: src.slots(),
         log_sparsity: src.log_sparsity(),
+        slot_layout: src.slot_layout(),
     };
     let acc_size = gglwe_product_accumulation_output_size::<BE, _, _, _>(
         &layout(dst, k_large.div_ceil(base2k)),
@@ -484,32 +411,18 @@ where
 
         for (index, giant) in factor.giant_steps.iter().enumerate() {
             // Product and division by the diagonal's scale, at the same width.
-            {
-                let diagonal = &giant.diagonals[0].plaintext;
-                let diagonal_size = diagonal_limbs(diagonal, base2k);
-                let (mut diagonal_prepared, mut scratch) =
-                    scratch
-                        .borrow()
-                        .take_cnv_pvec_right_scratch(diagonal.n().into(), 1, diagonal_size, PrepareHint::OneShot);
-                glwe_right_operand_prepare(
-                    module,
-                    &mut diagonal_prepared,
-                    diagonal,
-                    diagonal.encoded_k().as_usize(),
-                    &mut scratch.borrow(),
-                );
-                module.glwe_mul_prepared_plain_sum(
-                    growth,
-                    &mut product,
-                    &[&raised_prepared],
-                    small,
-                    &[&diagonal_prepared],
-                    diagonal_size,
-                    &[1],
-                    base2k.into(),
-                    &mut scratch.borrow(),
-                );
-            }
+            let diagonal = &giant.diagonals[0].plaintext;
+            module.glwe_mul_prepared_plain_sum(
+                growth,
+                &mut product,
+                &[&raised_prepared],
+                small,
+                &[diagonal],
+                diagonal_limbs(diagonal, base2k),
+                &[1],
+                base2k.into(),
+                &mut scratch.borrow(),
+            );
 
             // The rotation needs no key before the switch.
             let term = if giant.rot == 0 {

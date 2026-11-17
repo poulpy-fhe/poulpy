@@ -71,6 +71,11 @@ mod bootstrapping_presets {
     }
 
     #[test]
+    fn ntt4x30_ckks_bootstrap_eval_mod() {
+        poulpy_ckks::test_suite::bootstrapping::test_ckks_bootstrap_eval_mod::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
     fn ntt4x30_small_c2s_preset_meets_precision() {
         small_c2s_preset_meets_precision::<crate::NTT4x30Portable>();
     }
@@ -78,6 +83,31 @@ mod bootstrapping_presets {
     #[test]
     fn ntt4x30_ci_bootstrap_refuses_invalid_inputs() {
         ci_bootstrap_refuses_invalid_inputs::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
+    fn ntt4x30_ckks_coeffs_mask() {
+        poulpy_ckks::test_suite::presets::test_ckks_coeffs_mask::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
+    fn ntt4x30_ckks_bootstrap_eval_mod_exponential() {
+        poulpy_ckks::test_suite::presets::test_ckks_bootstrap_eval_mod_exponential::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
+    fn ntt4x30_ckks_coeffs_mask_rejects_invalid_inputs() {
+        poulpy_ckks::test_suite::presets::test_ckks_coeffs_mask_rejects_invalid_inputs::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
+    fn ntt4x30_ckks_coeffs_mask_subring() {
+        poulpy_ckks::test_suite::presets::test_ckks_coeffs_mask_subring::<crate::NTT4x30Portable>();
+    }
+
+    #[test]
+    fn ntt4x30_merged_s2c_factor() {
+        poulpy_ckks::test_suite::presets::test_merged_s2c_factor::<crate::NTT4x30Portable>();
     }
 
     #[test]
@@ -102,17 +132,20 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
-        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         plaintext => poulpy_ckks::test_suite::parity::test_plaintext_parity,
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
+        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         paco_encoding => poulpy_ckks::test_suite::parity::test_paco_encoding_parity,
         ship_encoding => poulpy_ckks::test_suite::parity::test_ship_encoding_parity,
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
-        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
         polynomial_eval_mod => poulpy_ckks::test_suite::parity::test_polynomial_eval_mod_parity,
         encapsulated_mod_up => poulpy_ckks::test_suite::parity::test_encapsulated_mod_up_parity,
         bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
@@ -128,17 +161,20 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_QUAD },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
-        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         plaintext => poulpy_ckks::test_suite::parity::test_plaintext_parity,
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
+        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         paco_encoding => poulpy_ckks::test_suite::parity::test_paco_encoding_parity,
         ship_encoding => poulpy_ckks::test_suite::parity::test_ship_encoding_parity,
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
-        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
         polynomial_eval_mod => poulpy_ckks::test_suite::parity::test_polynomial_eval_mod_parity,
         encapsulated_mod_up => poulpy_ckks::test_suite::parity::test_encapsulated_mod_up_parity,
         bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
@@ -161,17 +197,20 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
-        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         plaintext => poulpy_ckks::test_suite::parity::test_plaintext_parity,
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
+        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         paco_encoding => poulpy_ckks::test_suite::parity::test_paco_encoding_parity,
         ship_encoding => poulpy_ckks::test_suite::parity::test_ship_encoding_parity,
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
-        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
         polynomial_eval_mod => poulpy_ckks::test_suite::parity::test_polynomial_eval_mod_parity,
         encapsulated_mod_up => poulpy_ckks::test_suite::parity::test_encapsulated_mod_up_parity,
         bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
@@ -187,17 +226,20 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_QUAD },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
-        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         plaintext => poulpy_ckks::test_suite::parity::test_plaintext_parity,
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
+        conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
         paco_encoding => poulpy_ckks::test_suite::parity::test_paco_encoding_parity,
         ship_encoding => poulpy_ckks::test_suite::parity::test_ship_encoding_parity,
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
-        real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
         polynomial_eval_mod => poulpy_ckks::test_suite::parity::test_polynomial_eval_mod_parity,
         encapsulated_mod_up => poulpy_ckks::test_suite::parity::test_encapsulated_mod_up_parity,
         bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
@@ -221,6 +263,9 @@ poulpy_ckks::ckks_parity_test_suite! {
     tests = {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
     }
 }
@@ -234,6 +279,9 @@ poulpy_ckks::ckks_parity_test_suite! {
     tests = {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
         dft => poulpy_ckks::test_suite::parity::test_dft_parity,
     }
 }
@@ -247,9 +295,12 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
     }
 }
@@ -269,9 +320,12 @@ poulpy_ckks::ckks_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
-        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
+    },
+    ring_free_tests = {
+        imag => poulpy_ckks::test_suite::parity::test_imag_parity,
         conjugate => poulpy_ckks::test_suite::parity::test_conjugate_parity,
     }
 }
@@ -283,11 +337,12 @@ poulpy_ckks::ckks_encryption_parity_test_suite! {
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
 
-// Conjugate-invariant backends run the ring-generic suites against the same pairs.
+// The same pairs run the ring-generic suites on the conjugate-invariant ring.
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_fft64portable_f64,
-    backend_ref = poulpy_cpu_oracle::FFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f64,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
@@ -298,13 +353,15 @@ poulpy_ckks::ckks_parity_test_suite! {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
         real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_fft64portable_quad,
-    backend_ref = poulpy_cpu_oracle::FFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = poulpy_ckks::Quad,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_QUAD },
     tests = {
@@ -315,20 +372,23 @@ poulpy_ckks::ckks_parity_test_suite! {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
         real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_fft64portable_encryption,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30portable_f64,
-    backend_ref = poulpy_cpu_oracle::NTT4x30CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::NTT4x30Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f64,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_F64 },
     tests = {
@@ -339,13 +399,15 @@ poulpy_ckks::ckks_parity_test_suite! {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
         real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30portable_quad,
-    backend_ref = poulpy_cpu_oracle::NTT4x30CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::NTT4x30Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = poulpy_ckks::Quad,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE52_PARAMS_QUAD },
     tests = {
@@ -356,76 +418,88 @@ poulpy_ckks::ckks_parity_test_suite! {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
         real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30portable_encryption,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_f32_encoding_fft64,
-    backend_ref = poulpy_cpu_oracle::FFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f32,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_f32_encoding_ntt4x30,
-    backend_ref = poulpy_cpu_oracle::NTT4x30CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::NTT4x30Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f32,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
         slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_fft64portable_rank2,
-    backend_ref = poulpy_cpu_oracle::FFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f64,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_fft64portable_encryption_rank2,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64CIOracle,
-    backend_test = crate::FFT64CIPortable,
+    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
 
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30portable_rank2,
-    backend_ref = poulpy_cpu_oracle::NTT4x30CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::NTT4x30Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     scalar = f64,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     tests = {
         arithmetic => poulpy_ckks::test_suite::parity::test_arithmetic_parity,
         multiplication => poulpy_ckks::test_suite::parity::test_multiplication_parity,
         rotate => poulpy_ckks::test_suite::parity::test_rotate_parity,
+        replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
     }
 }
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30portable_encryption_rank2,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64CIOracle,
-    backend_test = crate::NTT4x30CIPortable,
+    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_test = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }

@@ -1,6 +1,6 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef};
-use poulpy_hal::layouts::{Backend, ScratchArena};
+use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 
 use crate::{CKKSCtBounds, SetCKKSInfos};
 
@@ -56,7 +56,14 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// Adds a single quantized constant (one ZNX coefficient of a plaintext) to
 /// one coefficient slot of the ciphertext.  Metadata follows the same rule as
 /// the `pt_vec` variants above.
-pub trait CKKSAddOps<BE: Backend> {
+///
+/// ## Slot layouts
+///
+/// Ciphertext operands, and a plaintext vector operand, must share one slot
+/// layout, which the sum carries. A constant reaches every slot, so it is
+/// rejected on a [`SlotLayout::Replicated`](crate::SlotLayout::Replicated)
+/// layout, whose guards it would shift.
+pub trait CKKSAddOps<BE: Backend, Rg: Ring = Standard> {
     fn ckks_add_tmp_bytes(&self, res_size: usize) -> usize;
 
     /// Computes `dst = a + b`.
@@ -65,17 +72,17 @@ pub trait CKKSAddOps<BE: Backend> {
     /// See the trait-level documentation for the full metadata rule.
     fn ckks_add_into<Dst, A, B>(&self, dst: &mut Dst, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        A: GLWEToBackendRef<BE> + CKKSCtBounds,
-        B: GLWEToBackendRef<BE> + CKKSCtBounds;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+        B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds;
 
     /// Computes `dst += a` in-place.
     ///
     /// `dst` and `a` are aligned automatically if their `log_budget` differs.
     fn ckks_add_assign<Dst, A>(&self, dst: &mut Dst, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        A: GLWEToBackendRef<BE> + CKKSCtBounds;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds;
 
     /// Scratch bytes for [`Self::ckks_add_one_assign`].
     fn ckks_add_one_tmp_bytes(&self, res_size: usize) -> usize;
@@ -83,11 +90,12 @@ pub trait CKKSAddOps<BE: Backend> {
     /// Computes `dst += 1` in-place.
     ///
     /// The exact integer constant is added to coefficient slot `0`.
+    /// On a replicated slot layout, the masked one `π_S` is added instead, so the guard slots stay zero.
     /// CKKS layout and scale metadata is preserved; component noise metadata is cleared.
     /// Size scratch with [`Self::ckks_add_one_tmp_bytes`].
     fn ckks_add_one_assign<Dst>(&self, dst: &mut Dst, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos;
 
     fn ckks_add_pt_vec_tmp_bytes(&self, res_size: usize) -> usize;
 
@@ -96,17 +104,22 @@ pub trait CKKSAddOps<BE: Backend> {
     /// `pt` is added coefficient-wise after being aligned to the ciphertext's
     /// torus level. CKKS layout and scale metadata is inherited from `a` with the
     /// capacity offset applied (see trait-level doc). Component noise metadata is cleared.
+    ///
+    /// # Errors
+    /// Returns [`crate::CKKSCompositionError::InvalidOperand`] before changing
+    /// `dst` when slot layouts differ or a replicated plaintext has a finer
+    /// scale than the ciphertext.
     fn ckks_add_pt_vec_into<Dst, A, P>(&self, dst: &mut Dst, a: &A, pt: &P, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        A: GLWEToBackendRef<BE> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
 
     /// Computes `dst += pt` in-place, where `pt` is a full plaintext polynomial.
     fn ckks_add_pt_vec_assign<Dst, P>(&self, dst: &mut Dst, pt: &P, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        P: GLWEToBackendRef<BE> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
 
     fn ckks_add_pt_const_tmp_bytes(&self, res_size: usize) -> usize;
 
@@ -130,9 +143,9 @@ pub trait CKKSAddOps<BE: Backend> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        A: GLWEToBackendRef<BE> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
 
     /// Computes `dst += pt[pt_coeff]` in-place.
     ///
@@ -148,6 +161,6 @@ pub trait CKKSAddOps<BE: Backend> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
-        P: GLWEToBackendRef<BE> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
+        Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + ::poulpy_core::layouts::IntPolyInfos;
 }
