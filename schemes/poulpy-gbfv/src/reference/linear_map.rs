@@ -64,8 +64,9 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>> {
     where
         Module<BE>: GLWELinearTransformationOps<BE>;
 
-    /// Uploads every constant of `map` at the width of the widest constant and prepares the
-    /// transform with core's `glwe_linear_transformation_rhs_prepare`, on its schedule.
+    /// Uploads every constant of `map` at the width of the widest constant, one at a time into one
+    /// staging plaintext, and prepares it into its slot of the transform, allocated once on the
+    /// schedule of `map`, with core's `glwe_linear_transformation_rhs_prepare`.
     fn gbfv_linear_map_prepare_host_reference(
         &self,
         map: &GBFVLinearMap,
@@ -144,38 +145,29 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         )?;
         let width: TorusPrecision = constant_width(map, base2k);
         let lt: &LinearTransformation<Vec<IBig>> = map.transform();
-        let transform: LinearTransformationPrepared<BE> = {
-            let staged: LinearTransformation<GBFVPlaintextOwned<BE>> = LinearTransformation {
-                baby_steps: lt.baby_steps.clone(),
-                giant_steps: lt
-                    .giant_steps
-                    .iter()
-                    .map(|gs| LinearTransformationGiantStep {
+        // One staging plaintext, reused: each constant is uploaded into it and prepared into its
+        // slot alone, so one constant is staged at a time.
+        let mut staged: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(map.n().into(), base2k, width);
+        let mut transform: LinearTransformationPrepared<BE> =
+            LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &lt.index(), &staged);
+        for gs in &lt.giant_steps {
+            for d in &gs.diagonals {
+                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &d.plaintext);
+                let mut one: LinearTransformation<GBFVPlaintextOwned<BE>> = LinearTransformation {
+                    baby_steps: if d.baby == 0 { vec![0] } else { vec![0, d.baby] },
+                    giant_steps: vec![LinearTransformationGiantStep {
                         rot: gs.rot,
-                        diagonals: gs
-                            .diagonals
-                            .iter()
-                            .map(|d| {
-                                let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(map.n().into(), base2k, width);
-                                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &d.plaintext);
-                                LinearTransformationDiagonal {
-                                    baby: d.baby,
-                                    plaintext: pt,
-                                }
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-                rotations: lt.rotations,
-            };
-            let first: &GBFVPlaintextOwned<BE> = staged
-                .first_diagonal_plaintext()
-                .expect("a precomputed transform holds a diagonal");
-            let mut prepared: LinearTransformationPrepared<BE> =
-                LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &staged.index(), first);
-            module.glwe_linear_transformation_rhs_prepare(&mut prepared, &staged, scratch);
-            prepared
-        };
+                        diagonals: vec![LinearTransformationDiagonal {
+                            baby: d.baby,
+                            plaintext: staged,
+                        }],
+                    }],
+                    rotations: lt.rotations,
+                };
+                module.glwe_linear_transformation_rhs_prepare(&mut transform, &one, &mut scratch.borrow());
+                staged = one.giant_steps.remove(0).diagonals.remove(0).plaintext;
+            }
+        }
         Ok(GBFVLinearMapPrepared {
             n: map.n(),
             dim: map.dim(),
