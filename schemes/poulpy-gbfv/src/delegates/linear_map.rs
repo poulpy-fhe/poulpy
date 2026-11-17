@@ -1,7 +1,7 @@
 use anyhow::Result;
 use poulpy_core::{
-    GLWEAdd, GLWEAutomorphism, GLWELinearTransformationOps, GLWENormalize,
-    api::{GLWEBytesOf, GLWELinearTransformationBabyStepsBytesOf},
+    GLWELinearTransformationOps,
+    api::GLWELinearTransformationBabyStepsBytesOf,
     layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey},
 };
 use poulpy_hal::{
@@ -22,10 +22,6 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapOps<BE> for Module<BE>
 where
     Module<BE>: GLWELinearTransformationOps<BE>
         + GLWELinearTransformationBabyStepsBytesOf<BE>
-        + GLWEAutomorphism<BE>
-        + GLWEAdd<BE>
-        + GLWENormalize<BE>
-        + GLWEBytesOf<BE>
         + GBFVPlaintextAlloc<BE>
         + CnvPVecAlloc<BE>,
     GBFVPlaintextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,

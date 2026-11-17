@@ -8,11 +8,10 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::layouts::{
-    Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LinearTransformation,
-    LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationLayout, LinearTransformationStrategy,
-    TorusPrecision, optimal_bsgs_giant_step,
+    Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+    LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, ScratchArena};
+use poulpy_hal::layouts::{Backend, ScratchArena, galois_element};
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -44,8 +43,9 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
     /// multiplied slot by slot by the slots of `folding` when given (a ring element of a degree
     /// dividing `n`, which then multiplies the output of the map), encoded by the batch encoder,
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
-    /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is core's BSGS
-    /// layout of the powers of 5 the diagonals use, at the cost-optimal giant step. See
+    /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
+    /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use (`BSGSSplit`
+    /// of `BSGSDimensions`), or of the whole group when their dimensions do not cover them. See
     /// [`GBFVLinearMap`].
     ///
     /// # Errors
@@ -151,56 +151,208 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
             flattened.insert((i, j), f);
         }
 
-        // Core's BSGS schedule of the powers of 5, shared by both transforms.
-        let indexes: Vec<i64> = flattened
-            .keys()
-            .map(|&(_, j)| j as i64)
-            .collect::<BTreeSet<i64>>()
-            .into_iter()
-            .collect();
-        let giant_step: usize = optimal_bsgs_giant_step(indexes.iter().copied(), half);
-        let plan = LinearTransformationLayout {
-            indexes,
-            slots: half,
-            strategy: LinearTransformationStrategy::Bsgs { giant_step },
+        // Magma's BSGS split of the automorphisms `(-1)^i 5^j`, as coordinates `(i, j)`, and the
+        // baby and giant automorphism of each diagonal, the first pair that covers it.
+        let coordinates: BTreeSet<(i64, i64)> = flattened.keys().map(|&(i, j)| (i as i64, j as i64)).collect();
+        let order: i64 = half as i64;
+        let (babies, giants) = bsgs_split(&coordinates, order);
+        let mut by_giant: BTreeMap<Coordinate, Vec<(Coordinate, Coordinate)>> = BTreeMap::new();
+        let mut uncovered: BTreeSet<(i64, i64)> = coordinates.clone();
+        for &baby in &babies {
+            for &giant in &giants {
+                let e: (i64, i64) = ((baby.0 + giant.0) % 2, (baby.1 + giant.1) % order);
+                if uncovered.remove(&e) {
+                    by_giant.entry(giant).or_default().push((baby, e));
+                }
+            }
         }
-        .index();
-        let mut parts: [Vec<LinearTransformationGiantStep<Vec<IBig>>>; 2] = [Vec::new(), Vec::new()];
-        for (giant, babies) in plan.giant_steps.iter().zip(&plan.index) {
-            let mut steps: [Vec<LinearTransformationDiagonal<Vec<IBig>>>; 2] = [Vec::new(), Vec::new()];
-            for &baby in babies {
-                let d: usize = (giant + baby).rem_euclid(half as i64) as usize;
-                for (i, step) in steps.iter_mut().enumerate() {
-                    if let Some(f) = flattened.get(&(i, d)) {
-                        step.push(LinearTransformationDiagonal {
-                            baby,
-                            plaintext: ring_automorphism(f, five(baby as usize)),
-                        });
+        debug_assert!(uncovered.is_empty(), "the split covers every diagonal");
+
+        // Core's rotation `r` is the automorphism `X -> X^(sign(r) 5^|r|)`; `X -> X^-1` is
+        // `-n / 2`, as `5^(n / 2) = 1` modulo `2n`.
+        let rotation = |(i, j): (i64, i64)| -> i64 {
+            match (i, j) {
+                (0, j) => j,
+                (_, 0) => -(n as i64 / 2),
+                (_, j) => -j,
+            }
+        };
+        let galois = |r: i64| -> i64 { galois_element(r, two_n).rem_euclid(two_n) };
+        let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(by_giant.len());
+        let mut baby_steps: BTreeSet<i64> = BTreeSet::from([0]);
+        for (giant, covered) in by_giant {
+            let g: i64 = rotation(giant);
+            let g_inverse: i64 = galois_inverse(galois(g), n);
+            let diagonals: Vec<LinearTransformationDiagonal<Vec<IBig>>> = covered
+                .into_iter()
+                .map(|(baby, (i, j))| {
+                    // `sigma_g^-1(Flatten(c_e, sigma_e(dm))) = sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
+                    let e: i64 = if i == 0 { five(j as usize) } else { two_n - five(j as usize) };
+                    let f: &Vec<IBig> = &flattened[&(i as usize, j as usize)];
+                    let b: i64 = rotation(baby);
+                    baby_steps.insert(b);
+                    LinearTransformationDiagonal {
+                        baby: b,
+                        plaintext: ring_automorphism(f, g_inverse * e % two_n),
                     }
-                }
-            }
-            for (part, diagonals) in parts.iter_mut().zip(steps) {
-                if !diagonals.is_empty() {
-                    part.push(LinearTransformationGiantStep { rot: *giant, diagonals });
-                }
-            }
+                })
+                .collect();
+            giant_steps.push(LinearTransformationGiantStep { rot: g, diagonals });
         }
-        let [plus, minus] = parts.map(|giant_steps| {
-            (!giant_steps.is_empty()).then(|| LinearTransformation {
-                baby_steps: plan.baby_steps.clone(),
-                giant_steps,
-                rotations: plan.rotations,
-            })
-        });
         Ok(GBFVLinearMap {
             n,
             dim,
             modulus: q.clone(),
             defining_modulus: defining_modulus.cloned(),
-            plus,
-            minus,
+            transform: LinearTransformation {
+                // Core wants the identity first.
+                baby_steps: [0].into_iter().chain(baby_steps.into_iter().filter(|&b| b != 0)).collect(),
+                giant_steps,
+                rotations: BsgsRotations::PerRotation,
+            },
         })
     }
+}
+
+/// The coordinate `(i, j)` of the automorphism `X -> X^((-1)^i 5^j)`.
+type Coordinate = (i64, i64);
+
+/// The baby and the giant automorphisms of a split, as coordinates.
+type Split = (BTreeSet<Coordinate>, BTreeSet<Coordinate>);
+
+/// A dimension of Magma's hypercube of automorphisms: the powers of its generator, `5^exp` or,
+/// for `exp = -1`, `X -> X^-1`, of which `size` are needed, forward (`5^(k exp)`), backward
+/// (`5^(-k exp)`) or both, a bad dimension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BsgsDimension {
+    exp: i64,
+    size: i64,
+    forward: bool,
+    backward: bool,
+}
+
+impl BsgsDimension {
+    fn is_bad(&self) -> bool {
+        self.forward && self.backward
+    }
+}
+
+/// Magma's `BSGSDimensions`: the dimensions the automorphisms `(-1)^i 5^j` at `coordinates`
+/// `(i, j)`, `j` modulo `order`, need: for every power of two `2^k < order`, whether `5^(2^k)`
+/// and `5^(-2^k)` are among them, adjacent bad dimensions merged, the last two merged into a
+/// good one when they fill the group, and `X -> X^-1` when it is among them.
+fn bsgs_dimensions(coordinates: &BTreeSet<(i64, i64)>, order: i64) -> Vec<BsgsDimension> {
+    let exps: BTreeSet<i64> = coordinates.iter().filter(|c| c.0 == 0).map(|c| c.1).collect();
+    let exps_five: Vec<i64> = (0..order.max(1).ilog2()).map(|k| 1i64 << k).collect();
+    let last: usize = exps_five.len().saturating_sub(1);
+    let mut dims: Vec<BsgsDimension> = Vec::new();
+    for (index, &exp) in exps_five.iter().enumerate() {
+        let forward: bool = exps.contains(&exp);
+        let backward: bool = index < last && exps.contains(&(-exp).rem_euclid(order));
+        match dims.last_mut() {
+            _ if !(forward || backward) => continue,
+            Some(prev) if forward && backward && prev.is_bad() && prev.exp * prev.size == exp => prev.size *= 2,
+            _ => dims.push(BsgsDimension {
+                exp,
+                size: 2,
+                forward,
+                backward,
+            }),
+        }
+    }
+    if let [.., second, last] = dims[..]
+        && 2 * last.exp == order
+        && 2 * second.exp * second.size == order
+    {
+        dims.pop();
+        *dims.last_mut().unwrap() = BsgsDimension {
+            exp: second.exp,
+            size: 2 * second.size,
+            forward: true,
+            backward: false,
+        };
+    }
+    if coordinates.contains(&(1, 0)) {
+        dims.push(BsgsDimension {
+            exp: -1,
+            size: 2,
+            forward: true,
+            backward: false,
+        });
+    }
+    dims
+}
+
+/// Magma's `BSGSSplit`: the baby and giant automorphisms, as coordinates, of the dimensions
+/// `dims`, every one split into a baby and a giant part, cheapest first, so the babies stay at
+/// the square root of the product of their costs; a bad dimension also steps back, by giants.
+fn bsgs_split_dimensions(dims: &[BsgsDimension], order: i64) -> Split {
+    let cost = |d: &BsgsDimension| -> i64 { if d.is_bad() { 2 * d.size } else { d.size } };
+    let target: f64 = (dims.iter().map(cost).product::<i64>() as f64).sqrt();
+    let mut sorted: Vec<&BsgsDimension> = dims.iter().collect();
+    sorted.sort_by_key(|d| cost(d));
+    let mut babies: BTreeSet<(i64, i64)> = BTreeSet::from([(0, 0)]);
+    let mut giants: BTreeSet<(i64, i64)> = BTreeSet::from([(0, 0)]);
+    for dim in sorted {
+        let mut baby_size: i64 = dim.size;
+        while baby_size > 1 && (babies.len() as i64 * baby_size) as f64 > target {
+            baby_size /= 2;
+        }
+        let start_giant: i64 = if dim.is_bad() { -(dim.size / baby_size) } else { 0 };
+        let direction: i64 = if dim.backward && !dim.forward { -1 } else { 1 };
+        let step: (i64, i64) = if dim.exp == -1 { (1, 0) } else { (0, dim.exp) };
+        let add = |c: &(i64, i64), power: i64| -> (i64, i64) {
+            (
+                (c.0 + power * step.0).rem_euclid(2),
+                (c.1 + direction * power * step.1).rem_euclid(order),
+            )
+        };
+        babies = babies
+            .iter()
+            .flat_map(|c| (0..baby_size).map(move |power| add(c, power)))
+            .collect();
+        giants = giants
+            .iter()
+            .flat_map(|c| (start_giant..dim.size / baby_size).map(move |power| add(c, baby_size * power)))
+            .collect();
+    }
+    (babies, giants)
+}
+
+/// The baby and giant automorphisms, as coordinates `(i, j)` of `(-1)^i 5^j`, `j` modulo
+/// `order`, of the BSGS evaluation of the automorphisms at `coordinates`: Magma's split of its
+/// dimensions. Those cover the FFT-like maps Magma's split is made for; for the others, the
+/// split of the whole group, one good dimension of the powers of 5 and `X -> X^-1` when needed.
+fn bsgs_split(coordinates: &BTreeSet<(i64, i64)>, order: i64) -> Split {
+    let covers = |(babies, giants): &Split| -> bool {
+        coordinates.iter().all(|&(i, j)| {
+            babies
+                .iter()
+                .any(|b| giants.contains(&((i - b.0).rem_euclid(2), (j - b.1).rem_euclid(order))))
+        })
+    };
+    let split = bsgs_split_dimensions(&bsgs_dimensions(coordinates, order), order);
+    if covers(&split) {
+        return split;
+    }
+    let mut dims: Vec<BsgsDimension> = Vec::new();
+    if order > 1 {
+        dims.push(BsgsDimension {
+            exp: 1,
+            size: order,
+            forward: true,
+            backward: false,
+        });
+    }
+    if coordinates.iter().any(|c| c.0 == 1) {
+        dims.push(BsgsDimension {
+            exp: -1,
+            size: 2,
+            forward: true,
+            backward: false,
+        });
+    }
+    bsgs_split_dimensions(&dims, order)
 }
 
 /// The centered residue of `x` modulo the odd `q`, in `(-q / 2, q / 2)`.
@@ -219,16 +371,14 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 /// [`GBFVLinearMapPrepared`] for the ciphertexts of one `base2k`: each an integer polynomial,
 /// stored as `c 2^-k_c` at one width `k_c` that holds them all and prepared as a right operand
 /// of core's BSGS evaluation. [`Self::gbfv_linear_map_apply_into`] then evaluates it at a
-/// ciphertext `a` with core's evaluator: the baby rotations `sigma_(5^b)(a)` are prepared once
-/// and shared by both transforms; each transform sums `c sigma_(5^b)(a)` per giant step at the
-/// offset `k_c`, which multiplies by each `c` exactly, and rotates the giant steps by
-/// `sigma_(5^g)`; the result of [`GBFVLinearMapPrepared::minus`] takes one more automorphism
-/// `X -> X^-1` and is added. So
+/// ciphertext `a` of its degree `N` with core's evaluator: the baby automorphisms `sigma_b(a)`
+/// are prepared once, `c sigma_b(a)` is summed per giant step at the offset `k_c`, which
+/// multiplies by each `c` exactly, and each sum is mapped by its giant automorphism `sigma_g`. So
 ///
-/// `dst = sum_g sigma_(5^g)(sum_b c_(b, g) sigma_(5^b)(a)) + sigma_(-1)(sum_g sigma_(5^g)(sum_b c'_(b, g) sigma_(5^b)(a)))`,
+/// `dst = sum_g sigma_g(sum_b c_(b, g) sigma_b(a))`,
 ///
-/// with the integer constants `c` and `c'` of the map, `5^r` taken modulo `2N`, `N` the
-/// ciphertext degree. As in [`GBFVMulOps::gbfv_mul_pt_into`](crate::api::GBFVMulOps), an integer
+/// with the integer constants `c` of the map and the automorphisms `+-5^j` and `X -> X^-1` of
+/// its schedule, Magma's. As in [`GBFVMulOps::gbfv_mul_pt_into`](crate::api::GBFVMulOps), an integer
 /// multiplier needs no scaling, so `dst` decrypts to that integer combination of the
 /// automorphic images of the message, modulo the plaintext modulus `t` of `a`, which it
 /// records; each automorphism must fix `t`, so `t` is an integer in practice, the BFV domain the
@@ -238,15 +388,13 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 /// flattening.
 ///
 /// The evaluation is a composition of core operations, as the polynomial evaluation is of
-/// GBFV ones, so it has no extension point of its own. Its baby-step cache and intermediate
-/// come from the arena.
+/// GBFV ones, so it has no extension point of its own. Its baby-step cache comes from the arena.
 ///
 /// # Errors
 ///
 /// The preparation refuses a `base2k` of zero and an arena below its query. The evaluation
 /// refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
-/// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
-/// ciphertext degree, an automorphism of the map that does not fix the plaintext modulus (see
+/// degree, `base2k` or rank, a map of another `base2k` or degree, an automorphism of the map that does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.

@@ -2,6 +2,7 @@
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::LinearTransformation;
+use poulpy_hal::layouts::galois_elements_from_rotations;
 
 use super::GBFVPlaintextModulus;
 
@@ -14,26 +15,26 @@ use super::GBFVPlaintextModulus;
 /// `e = (-1)^i 5^j` with `i = c_1 - r_1` modulo 2 and `j = c_2 - r_2` modulo `dim / 2`, so
 /// `M v = sum_e diag_e * sigma_e(v)`, slot by slot.
 ///
-/// The automorphisms by powers of 5 are cyclic, and core's BSGS schedule covers them: rotation
-/// `r` is the automorphism `X -> X^(5^r)`. The diagonals with `i = 0` form the
-/// [`Self::plus`] transform; those with `i = 1`, as `sigma_(-5^j) = sigma_(-1) sigma_(5^j)` and
-/// automorphisms commute, contribute `sigma_(-1)(sum_j sigma_(-1)(diag) * sigma_(5^j)(v))`: the
-/// [`Self::minus`] transform, whose result takes one more automorphism `X -> X^-1`. Both share
-/// one schedule, so they read the same baby rotations.
+/// The automorphisms are scheduled by Magma's baby-step giant-step split: the group of the
+/// `(-1)^i 5^j`, `j` modulo `dim / 2`, is a hypercube of the powers `5^(2^k)` and `X -> X^-1`,
+/// whose dimensions the diagonals need are split into baby and giant parts, so about as many
+/// automorphisms of each are needed; a matrix whose diagonals the needed dimensions do not cover
+/// takes the split of the whole group. The automorphisms are core's rotations: `r` is
+/// `X -> X^(sign(r) 5^|r|)`, and `X -> X^-1` is `-n / 2`. See [`Self::transform`].
 ///
-/// Each constant, for baby rotation `b` and giant rotation `g` of a diagonal `e = +-5^(b + g)`,
-/// is Magma's `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, computed as
-/// `sigma_(5^b)(Flatten(sigma_e^-1(c_e), dm))`: `c_e` the diagonal encoded at degree `n` and
+/// The constant of the diagonal `e`, for baby `b` and giant `g`, is Magma's
+/// `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, computed as
+/// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`: `c_e` the diagonal encoded at degree `n` and
 /// multiplied by the folding constant, `dm` the defining modulus, or the centered residue
 /// modulo `p^e` without one. Its coefficients are the integer polynomial a giant step
-/// multiplies by.
+/// multiplies by, so the evaluation computes `sum_e c_e sigma_(g b)(v)`, `g b = e` up to the
+/// powers `5^(dim / 2)`, which fix the periodic slots.
 pub struct GBFVLinearMap {
     pub(crate) n: usize,
     pub(crate) dim: usize,
     pub(crate) modulus: UBig,
     pub(crate) defining_modulus: Option<GBFVPlaintextModulus>,
-    pub(crate) plus: Option<LinearTransformation<Vec<IBig>>>,
-    pub(crate) minus: Option<LinearTransformation<Vec<IBig>>>,
+    pub(crate) transform: LinearTransformation<Vec<IBig>>,
 }
 
 impl GBFVLinearMap {
@@ -57,45 +58,29 @@ impl GBFVLinearMap {
         self.defining_modulus.as_ref()
     }
 
-    /// The diagonals of the automorphisms `X -> X^(5^j)`, if any.
-    pub fn plus(&self) -> Option<&LinearTransformation<Vec<IBig>>> {
-        self.plus.as_ref()
+    /// The diagonals in core's BSGS form: the baby rotations, and per giant rotation its
+    /// constants, each with its baby rotation; rotation `r` is the automorphism
+    /// `X -> X^(sign(r) 5^|r|)` of degree [`Self::n`], `-n / 2` that of `X -> X^-1`.
+    pub fn transform(&self) -> &LinearTransformation<Vec<IBig>> {
+        &self.transform
     }
 
-    /// The diagonals of the automorphisms `X -> X^(-5^j)`, conjugated by `X -> X^-1`, if any:
-    /// its result takes the automorphism `X -> X^-1`.
-    pub fn minus(&self) -> Option<&LinearTransformation<Vec<IBig>>> {
-        self.minus.as_ref()
-    }
-
-    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree
-    /// `ring_n` applies, other than the identity, in `[1, 2 ring_n)`, increasing: the baby and
-    /// giant rotations `5^r` modulo `2 ring_n` of both transforms and `2 ring_n - 1` when
-    /// [`Self::minus`] is present. These are the automorphism keys it needs.
-    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
-        let mut res: Vec<i64> = [&self.plus, &self.minus]
-            .into_iter()
-            .flatten()
-            .flat_map(|lt| {
-                lt.giant_steps
-                    .iter()
-                    .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot]))
-                    .collect::<Vec<i64>>()
-            })
-            .filter(|&r| r != 0)
-            .map(|r| five_pow(r, ring_n))
-            .collect();
-        if self.minus.is_some() {
-            res.push(2 * ring_n as i64 - 1);
-        }
-        res.sort_unstable();
-        res.dedup();
-        res
+    /// The Galois elements of the automorphisms its evaluation applies, other than the identity,
+    /// increasing: `sign(r) (5^|r| mod 2n)` for its non-zero baby and giant rotations `r`, as core
+    /// looks their keys up, so `-1` for `X -> X^-1`. These are the automorphism keys it needs.
+    pub fn galois_elements(&self) -> Vec<i64> {
+        rotation_galois_elements(
+            self.transform
+                .giant_steps
+                .iter()
+                .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot])),
+            self.n,
+        )
     }
 }
 
-/// `5^r` modulo `2n`.
-pub(crate) fn five_pow(r: i64, n: usize) -> i64 {
-    let two_n: i64 = 2 * n as i64;
-    (0..r).fold(1i64, |acc, _| acc * 5 % two_n)
+/// The Galois elements, as core looks their keys up at degree `n`, of the non-zero `rotations`,
+/// increasing and distinct.
+pub(crate) fn rotation_galois_elements(rotations: impl IntoIterator<Item = i64>, n: usize) -> Vec<i64> {
+    galois_elements_from_rotations(rotations, 2 * n as i64)
 }
