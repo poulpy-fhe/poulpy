@@ -19,7 +19,7 @@
 //! | [`layouts`] | The plaintext modulus, the batch encoder, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear maps |
 //! | [`eval_map`] | Sparse matrices over `Z / p^e` and the factorized SlotToCoeff and CoeffToSlot maps, on the host |
 //! | [`oep`] | The backend extension points |
-//! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial |
+//! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial and the lookup table polynomial |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
 //! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
 //!

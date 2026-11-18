@@ -1,7 +1,15 @@
-//! Precomputed polynomials for GBFV bootstrapping, computed on the host.
+//! Precomputed polynomials for GBFV bootstrapping, computed on the host: the lowest digit
+//! removal polynomial of ring bootstrapping and the lookup table polynomial of field
+//! bootstrapping.
+
+use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, ops::BitTest};
+use dashu_int::{
+    IBig, UBig,
+    fast_div::ConstDivisor,
+    ops::{BitTest, RemEuclid},
+};
 
 use crate::layouts::is_prime;
 
@@ -83,6 +91,149 @@ pub fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<UBig>> 
         f.pop();
     }
     Ok(f)
+}
+
+/// Symmetry of a lookup table that [`lut_polynomial`] also imposes on the negated inputs,
+/// Magma's `is_structured_lut`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LutSymmetry {
+    /// No structure (`0`): only the inputs around the scaled messages are interpolated.
+    None,
+    /// An odd table (`1`): `f(-x) = -f(x)` on every interpolated input.
+    Odd,
+    /// An even table (`2`): `f(-x) = f(x)` on every interpolated input.
+    Even,
+}
+
+/// The noise removal polynomial modulo `p` with a folded lookup table, for inputs with noise in
+/// `[-B, B]`: an integer polynomial `f` with `f(scale m + e) = lut[m]` modulo `p` for every
+/// message `m` in `[0, lut.len())` and every `e` in `[-B, B]`, Magma's
+/// `GetLutPolynomialOverField`. Its coefficients, lowest degree first, lie in `[0, p)`, without
+/// trailing zeros.
+///
+/// The auxiliary modulus is `lut.len()`. Magma's defaults are `scale = floor(p / lut.len())` and
+/// the identity table `lut[m] = m`, which removes the noise only; the table entries are taken
+/// modulo `p`.
+///
+/// With [`LutSymmetry::Odd`] or [`LutSymmetry::Even`], every input `x` also fixes
+/// `f(-x) = -lut[m]` or `lut[m]`, so the point set is symmetric and `f` is odd or even.
+///
+/// `f` is the interpolation polynomial of smallest degree through the inputs modulo `p`, of
+/// degree below their number, by Lagrange's formula over the master polynomial
+/// `M(x) = prod_i (x - x_i)`: `f = sum_i y_i M(x) / ((x - x_i) M'(x_i))`.
+///
+/// # Errors
+///
+/// When `p` is not an odd prime, `B` is zero, the table has fewer than two entries, `scale` is
+/// zero, or two inputs are congruent modulo `p` with different outputs, so that the noise
+/// intervals of different messages overlap (Magma's field bootstrapping asks for
+/// `2B + 1 <= scale`) or, under a symmetry, an input is its own negation with a non-zero odd
+/// output or meets the negation of another message's interval.
+pub fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
+    ensure!(*p != UBig::from(2u8) && is_prime(p), "lut polynomial: p must be an odd prime");
+    ensure!(b >= 1, "lut polynomial: the noise bound must be positive");
+    ensure!(lut.len() >= 2, "lut polynomial: the table must have at least two entries");
+    ensure!(*scale != UBig::ZERO, "lut polynomial: the scale must be positive");
+
+    let modulus: IBig = IBig::from(p.clone());
+    let reduce = |x: IBig| -> UBig { x.rem_euclid(&modulus) };
+    let negate = |y: &UBig| -> UBig { if *y == UBig::ZERO { UBig::ZERO } else { p - y } };
+
+    // Interpolation points modulo `p`, each input once.
+    let mut points: BTreeMap<UBig, UBig> = BTreeMap::new();
+    let mut add = |x: UBig, y: UBig| -> Result<()> {
+        match points.get(&x) {
+            Some(existing) => ensure!(
+                *existing == y,
+                "lut polynomial: two inputs congruent modulo p have different outputs"
+            ),
+            None => {
+                points.insert(x, y);
+            }
+        }
+        Ok(())
+    };
+    let bound: IBig = IBig::from(b);
+    for (m, entry) in lut.iter().enumerate() {
+        let y: UBig = entry % p;
+        let center: IBig = IBig::from(scale * UBig::from(m));
+        let mut input: IBig = &center - &bound;
+        while input <= &center + &bound {
+            add(reduce(input.clone()), y.clone())?;
+            match symmetry {
+                LutSymmetry::None => {}
+                LutSymmetry::Odd => add(reduce(-&input), negate(&y))?,
+                LutSymmetry::Even => add(reduce(-&input), y.clone())?,
+            }
+            input += IBig::ONE;
+        }
+    }
+
+    let (xs, ys): (Vec<UBig>, Vec<UBig>) = points.into_iter().unzip();
+    let mut f: Vec<UBig> = interpolate(&xs, &ys, p);
+    while f.len() > 1 && f.last() == Some(&UBig::ZERO) {
+        f.pop();
+    }
+    Ok(f)
+}
+
+/// The polynomial of degree below `xs.len()` through the points `(xs[i], ys[i])` modulo the
+/// prime `p`, the `xs` distinct and reduced, on `xs.len()` coefficients.
+///
+/// Lagrange's formula over `M(x) = prod_i (x - x_i)`: the weights `1 / M'(x_i)`, with
+/// `M'(x_i) = prod_{j != i} (x_i - x_j)`, are inverted together by Montgomery's trick, and each
+/// `M(x) / (x - x_i)` comes from `M` by synthetic division: `O(k^2)` products and one inversion.
+fn interpolate(xs: &[UBig], ys: &[UBig], p: &UBig) -> Vec<UBig> {
+    let k: usize = xs.len();
+    let sub = |a: &UBig, b: &UBig| -> UBig { if a >= b { a - b } else { a + p - b } };
+
+    // `M(x)`, monic of degree `k`.
+    let mut master: Vec<UBig> = vec![UBig::ONE];
+    for x in xs {
+        master = poly_mul(&master, &[sub(&UBig::ZERO, x), UBig::ONE], p);
+    }
+
+    // `M'(x_i)`, then their inverses: prefix products, one inversion, then back.
+    let derivatives: Vec<UBig> = (0..k)
+        .map(|i| {
+            (0..k)
+                .filter(|&j| j != i)
+                .fold(UBig::ONE, |acc, j| acc * sub(&xs[i], &xs[j]) % p)
+        })
+        .collect();
+    let mut prefix: Vec<UBig> = Vec::with_capacity(k + 1);
+    prefix.push(UBig::ONE);
+    for d in &derivatives {
+        let last: UBig = prefix[prefix.len() - 1].clone();
+        prefix.push(last * d % p);
+    }
+    let mut inverse: UBig = pow_mod(&prefix[k], &(p - UBig::from(2u8)), p);
+    let mut weights: Vec<UBig> = vec![UBig::ZERO; k];
+    for i in (0..k).rev() {
+        weights[i] = &inverse * &prefix[i] % p;
+        inverse = inverse * &derivatives[i] % p;
+    }
+
+    // `sum_i y_i w_i M(x) / (x - x_i)`.
+    let mut f: Vec<UBig> = vec![UBig::ZERO; k];
+    for i in 0..k {
+        let c: UBig = &ys[i] * &weights[i] % p;
+        if c == UBig::ZERO {
+            continue;
+        }
+        // Synthetic division of `M` by `x - x_i`: `q_{k-1} = 1`, `q_{j-1} = m_j + x_i q_j`.
+        let mut q: UBig = UBig::ZERO;
+        for j in (1..=k).rev() {
+            q = (&master[j] + &xs[i] * q) % p;
+            f[j - 1] = (&f[j - 1] + &c * &q) % p;
+        }
+    }
+    f
+}
+
+/// `base^exponent` modulo `m`.
+fn pow_mod(base: &UBig, exponent: &UBig, m: &UBig) -> UBig {
+    ConstDivisor::new(m.clone()).reduce(base.clone()).pow(exponent).residue()
 }
 
 /// `a b` with coefficients modulo `q`.
@@ -239,6 +390,128 @@ mod tests {
             let messages = (0..64u64).map(move |i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15) % p);
             assert_removes_lowest_digit(p, b, messages);
         }
+    }
+
+    /// Deterministic values in `[0, bound)`.
+    fn pseudo_random(len: usize, seed: u64, bound: &UBig) -> Vec<UBig> {
+        let mut state: u64 = seed;
+        (0..len)
+            .map(|_| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                UBig::from(state) * UBig::from(state.rotate_left(29)) % bound
+            })
+            .collect()
+    }
+
+    /// Checks `f(scale m + e) = lut[m]` modulo `p` for every message and every `e` in `[-B, B]`,
+    /// and under a symmetry `f(-x) = -+lut[m]` there too; returns `f`.
+    fn assert_lut(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Vec<UBig> {
+        let f: Vec<UBig> = lut_polynomial(p, b, scale, lut, symmetry).unwrap();
+        assert!(f.iter().all(|c| c < p), "p={p}: a coefficient is not reduced modulo p");
+        let points: usize = lut.len() * (2 * b + 1) * if symmetry == LutSymmetry::None { 1 } else { 2 };
+        assert!(f.len() <= points, "p={p}, B={b}: degree {} not below {points}", f.len() - 1);
+        for (m, entry) in lut.iter().enumerate() {
+            let y: UBig = entry % p;
+            for e in -(b as i64)..=(b as i64) {
+                let x: IBig = IBig::from(scale * UBig::from(m)) + IBig::from(e);
+                assert_eq!(evaluate(&f, &x, p), y, "p={p}, B={b}, m={m}, e={e}");
+                let negated: UBig = match symmetry {
+                    LutSymmetry::None => continue,
+                    LutSymmetry::Odd => (p - &y) % p,
+                    LutSymmetry::Even => y.clone(),
+                };
+                assert_eq!(evaluate(&f, &-x, p), negated, "p={p}, B={b}, m={m}, e={e}, negated");
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn lut_polynomial_evaluates_random_tables() {
+        // Magma's test: random tables of 2 to 5 entries, at Magma's default scale.
+        let primes: [u64; 4] = [65_537, 1_000_003, 4_294_967_311, 4_179_340_454_199_820_289];
+        for (seed, p) in primes.into_iter().enumerate() {
+            let p: UBig = UBig::from(p);
+            for (aux, b) in [(2, 1), (3, 7), (5, 32)] {
+                let lut: Vec<UBig> = pseudo_random(aux, seed as u64 * 31 + aux as u64, &p);
+                assert_lut(&p, b, &(&p / UBig::from(aux)), &lut, LutSymmetry::None);
+            }
+        }
+    }
+
+    #[test]
+    fn lut_polynomial_identity_removes_noise() {
+        // The default table `lut[m] = m` maps `scale m + e` to `m`.
+        let p: UBig = UBig::from(65_537u32);
+        let lut: Vec<UBig> = (0..4u8).map(UBig::from).collect();
+        assert_lut(&p, 10, &(&p / UBig::from(4u8)), &lut, LutSymmetry::None);
+        // Table entries are taken modulo `p`.
+        let wrapped: Vec<UBig> = lut.iter().map(|y| y + &p).collect();
+        assert_eq!(
+            lut_polynomial(&p, 10, &UBig::from(1000u16), &wrapped, LutSymmetry::None).unwrap(),
+            lut_polynomial(&p, 10, &UBig::from(1000u16), &lut, LutSymmetry::None).unwrap()
+        );
+    }
+
+    #[test]
+    fn lut_polynomial_symmetric_tables_give_odd_and_even_polynomials() {
+        let p: UBig = UBig::from(1_000_003u32);
+        let scale: UBig = &p / UBig::from(8u8);
+        // An odd table vanishes at `0`, around which the first interval is centered.
+        let mut odd: Vec<UBig> = pseudo_random(4, 5, &p);
+        odd[0] = UBig::ZERO;
+        let f: Vec<UBig> = assert_lut(&p, 6, &scale, &odd, LutSymmetry::Odd);
+        assert!(f.iter().step_by(2).all(|c| *c == UBig::ZERO), "the polynomial is not odd");
+
+        let even: Vec<UBig> = pseudo_random(4, 6, &p);
+        let f: Vec<UBig> = assert_lut(&p, 6, &scale, &even, LutSymmetry::Even);
+        assert!(
+            f.iter().skip(1).step_by(2).all(|c| *c == UBig::ZERO),
+            "the polynomial is not even"
+        );
+    }
+
+    #[test]
+    fn lut_polynomial_rejects_invalid_parameters() {
+        let p: UBig = UBig::from(65_537u32);
+        let lut: Vec<UBig> = vec![UBig::ONE, UBig::from(2u8)];
+        let scale: UBig = UBig::from(100u8);
+        let error = |p: u64, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry| -> String {
+            lut_polynomial(&UBig::from(p), b, scale, lut, symmetry)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            error(2, 1, &scale, &lut, LutSymmetry::None),
+            "lut polynomial: p must be an odd prime"
+        );
+        assert_eq!(
+            error(9, 1, &scale, &lut, LutSymmetry::None),
+            "lut polynomial: p must be an odd prime"
+        );
+        assert_eq!(
+            error(65_537, 0, &scale, &lut, LutSymmetry::None),
+            "lut polynomial: the noise bound must be positive"
+        );
+        assert_eq!(
+            error(65_537, 1, &scale, &lut[..1], LutSymmetry::None),
+            "lut polynomial: the table must have at least two entries"
+        );
+        assert_eq!(
+            error(65_537, 1, &UBig::ZERO, &lut, LutSymmetry::None),
+            "lut polynomial: the scale must be positive"
+        );
+        let conflict: &str = "lut polynomial: two inputs congruent modulo p have different outputs";
+        // Intervals of different messages overlap: `2B + 1 > scale`.
+        assert_eq!(error(65_537, 50, &scale, &lut, LutSymmetry::None), conflict);
+        // An odd table with a non-zero output at `0`.
+        assert_eq!(error(65_537, 1, &scale, &lut, LutSymmetry::Odd), conflict);
+        // Equal outputs on overlapping intervals are no conflict.
+        let constant: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
+        assert_eq!(
+            lut_polynomial(&p, 50, &scale, &constant, LutSymmetry::None).unwrap(),
+            vec![UBig::ONE]
+        );
     }
 
     #[test]

@@ -46,8 +46,9 @@ The crate currently exposes:
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
   through the core BSGS engine with GBFV operations, through the extension point
   `GBFVPolynomialImpl`, whose default bodies compose the GBFV operations;
-- `polynomial`: bootstrapping polynomials precomputed on the host, starting with the lowest
-  digit removal polynomial modulo `p^2`;
+- `polynomial`: bootstrapping polynomials precomputed on the host: the lowest digit removal
+  polynomial modulo `p^2` (ring bootstrapping) and the lookup table polynomial modulo `p`
+  (field bootstrapping);
 - `eval_map`: sparse matrices over `Z / p^e` and Magma's factorized SlotToCoeff and
   CoeffToSlot maps, in the natural slot order, on the host;
 - `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
