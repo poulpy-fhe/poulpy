@@ -25,7 +25,7 @@ use poulpy_core::layouts::TorusPrecision;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVPlaintextModulus {
     /// Coefficients of `t` in its smallest subring, lowest degree first.
-    ptxt_mod: Vec<i64>,
+    ptxt_mod: Vec<IBig>,
     /// Coefficients of the numerator of `1/t`, in the same subring.
     numerator: Vec<IBig>,
     /// Denominator of `1/t`.
@@ -47,25 +47,33 @@ impl GBFVPlaintextModulus {
     ///
     /// Errors when `n` is not a power of two, or when `t` is zero or a unit.
     pub fn new(ptxt_mod: &[i64]) -> Result<Self> {
+        Self::from_coeffs(ptxt_mod.iter().map(|&c| IBig::from(c)).collect())
+    }
+
+    /// [`Self::new`] on coefficients of any size.
+    pub(crate) fn from_coeffs(ptxt_mod: Vec<IBig>) -> Result<Self> {
         ensure!(
             ptxt_mod.len().is_power_of_two(),
             "plaintext modulus: degree must be a power of two"
         );
-        ensure!(ptxt_mod.iter().any(|&c| c != 0), "plaintext modulus: must be non-zero");
+        ensure!(
+            ptxt_mod.iter().any(|c| *c != IBig::ZERO),
+            "plaintext modulus: must be non-zero"
+        );
 
         // `t` lies in `Z[X^g]`, `g` the largest power of two dividing `n` and every
         // exponent of a non-zero coefficient.
         let step: usize = ptxt_mod
             .iter()
             .enumerate()
-            .filter(|&(_, &c)| c != 0)
+            .filter(|(_, c)| **c != IBig::ZERO)
             .fold(
                 ptxt_mod.len(),
                 |g, (i, _)| {
                     if i == 0 { g } else { g.min(1 << i.trailing_zeros()) }
                 },
             );
-        let ptxt_mod: Vec<i64> = ptxt_mod.iter().step_by(step).copied().collect();
+        let ptxt_mod: Vec<IBig> = ptxt_mod.into_iter().step_by(step).collect();
 
         let (norm, adjugate): (IBig, Vec<IBig>) = norm_and_adjugate(&ptxt_mod);
 
@@ -91,8 +99,19 @@ impl GBFVPlaintextModulus {
     }
 
     /// Coefficients of `t` in its smallest subring, lowest degree first.
-    pub fn ptxt_mod(&self) -> &[i64] {
+    pub fn ptxt_mod(&self) -> &[IBig] {
         &self.ptxt_mod
+    }
+
+    /// The square `t^2` of the plaintext modulus, with its inverse, in the smallest subring
+    /// that holds it.
+    ///
+    /// When `t` is a prime of degree one of characteristic `p`, as a batch encoder requires,
+    /// `t^2` has characteristic `p^2` and vanishes at the roots of `t` modulo `p^2`, so it
+    /// encodes with the same encoder (see
+    /// [`GBFVBatchEncoder::supports`](super::GBFVBatchEncoder::supports)).
+    pub fn square(&self) -> Result<Self> {
+        Self::from_coeffs(negacyclic_mul(&self.ptxt_mod, &self.ptxt_mod))
     }
 
     /// Coefficients of the numerator of `1/t`, in the subring of `t`, lowest degree first.
@@ -126,7 +145,7 @@ impl GBFVPlaintextModulus {
     /// `|t|_1 (1/2 + 2^-base2k) + 1/2` for `round(t y)` with `y` in centered digits, both
     /// below `2^bits(|t|_1)` in absolute value, the range balanced digits of that width hold.
     pub fn plaintext_min_k(&self) -> TorusPrecision {
-        let norm: UBig = self.ptxt_mod.iter().map(|&c| UBig::from(c.unsigned_abs())).sum();
+        let norm: UBig = self.ptxt_mod.iter().map(|c| c.unsigned_abs()).sum();
         TorusPrecision((norm.bit_len() + 1) as u32)
     }
 
@@ -150,15 +169,14 @@ impl GBFVPlaintextModulus {
             "noise budget: phase degree must be a power of two at least that of t"
         );
         ensure!(k > 0 && k <= width, "noise budget: precision must be in 1..=width");
-        let t: Vec<IBig> = self.ptxt_mod.iter().map(|&c| IBig::from(c)).collect();
         let modulus: IBig = IBig::ONE << width;
         let half: IBig = IBig::ONE << (width - 1);
-        let noise: UBig = negacyclic_mul(y, &t)
+        let noise: UBig = negacyclic_mul(y, &self.ptxt_mod)
             .into_iter()
             .map(|z| (IBig::from((z + &half).rem_euclid(&modulus)) - &half).unsigned_abs() << 1)
             .max()
             .unwrap_or(UBig::ZERO);
-        let cap: UBig = UBig::from(self.ptxt_mod.iter().map(|c| c.unsigned_abs()).max().unwrap_or(0)) << (width - k);
+        let cap: UBig = self.ptxt_mod.iter().map(|c| c.unsigned_abs()).max().unwrap_or(UBig::ZERO) << (width - k);
         Ok(width as f64 - log2(&noise.max(cap)))
     }
 
@@ -180,8 +198,7 @@ impl GBFVPlaintextModulus {
             .into_iter()
             .map(|c| centered_rem(c, &characteristic))
             .collect();
-        let ptxt_mod: Vec<IBig> = self.ptxt_mod.iter().map(|&c| IBig::from(c)).collect();
-        Ok(negacyclic_mul(&reduced, &ptxt_mod)
+        Ok(negacyclic_mul(&reduced, &self.ptxt_mod)
             .into_iter()
             .map(|c| c / &characteristic)
             .collect())
@@ -206,8 +223,8 @@ fn centered_rem(x: IBig, m: &IBig) -> IBig {
 /// Descends the tower of subrings: the relative norm of `t` to the subring of half the
 /// degree is `t(X) t(-X) = e(Y)^2 - Y o(Y)^2`, with `Y = X^2` and `t = e(X^2) + X o(X^2)`.
 /// Climbing back, `adj(t)(X) = t(-X) adj(t(X) t(-X))(X^2)`. Quadratic in `n`.
-fn norm_and_adjugate(t: &[i64]) -> (IBig, Vec<IBig>) {
-    let mut level: Vec<IBig> = t.iter().map(|&c| IBig::from(c)).collect();
+fn norm_and_adjugate(t: &[IBig]) -> (IBig, Vec<IBig>) {
+    let mut level: Vec<IBig> = t.to_vec();
     // `t_i(-X)` at each level `i` of the descent.
     let mut conjugates: Vec<Vec<IBig>> = Vec::new();
     while level.len() > 1 {
@@ -277,7 +294,7 @@ mod tests {
 
     /// Checks `t * numerator = characteristic` and that the fraction is irreducible.
     fn assert_inverse(t: &GBFVPlaintextModulus) {
-        let product: Vec<IBig> = negacyclic_mul(t.numerator(), &ints(t.ptxt_mod()));
+        let product: Vec<IBig> = negacyclic_mul(t.numerator(), t.ptxt_mod());
         assert_eq!(product[0], IBig::from(t.characteristic().clone()));
         assert!(product[1..].iter().all(|c| *c == IBig::ZERO));
         let gcd: UBig = t
@@ -303,7 +320,7 @@ mod tests {
         let mut expected: Vec<i64> = vec![0; 16];
         expected[0] = -2;
         expected[1] = 1;
-        assert_eq!(t.ptxt_mod(), expected.as_slice());
+        assert_eq!(t.ptxt_mod(), ints(&expected).as_slice());
         assert_eq!(*t.characteristic(), UBig::from(65537u32));
         assert_inverse(&t);
     }
@@ -311,7 +328,7 @@ mod tests {
     #[test]
     fn constant_modulus() {
         let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[7, 0, 0, 0]).unwrap();
-        assert_eq!(t.ptxt_mod(), &[7]);
+        assert_eq!(t.ptxt_mod(), ints(&[7]).as_slice());
         assert_eq!(*t.characteristic(), UBig::from(7u32));
         assert_eq!(t.numerator(), ints(&[1]).as_slice());
 
@@ -349,6 +366,55 @@ mod tests {
         for coeffs in cases {
             assert_inverse(&GBFVPlaintextModulus::new(coeffs).unwrap());
         }
+    }
+
+    #[test]
+    fn square_of_magma_modulus() {
+        // `(X - 2)^2 = X^2 - 4X + 4` stays at degree 16, of characteristic `p^2`.
+        let t: GBFVPlaintextModulus = magma_modulus();
+        let square: GBFVPlaintextModulus = t.square().unwrap();
+        assert_eq!(square.n(), 16);
+        let mut expected: Vec<i64> = vec![0; 16];
+        expected[0] = 4;
+        expected[1] = -4;
+        expected[2] = 1;
+        assert_eq!(square.ptxt_mod(), ints(&expected).as_slice());
+        assert_eq!(*square.characteristic(), UBig::from(65537u32).pow(2));
+        assert_inverse(&square);
+    }
+
+    #[test]
+    fn square_of_integer_modulus_exceeds_a_word() {
+        // `p = 29 * 2^57 + 1`: `p^2` does not fit in 64 bits.
+        let p: u64 = 4_179_340_454_199_820_289;
+        let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p as i64]).unwrap().square().unwrap();
+        let p2: UBig = UBig::from(p).pow(2);
+        assert_eq!(square.ptxt_mod(), &[IBig::from(p2.clone())]);
+        assert_eq!(*square.characteristic(), p2);
+        assert_eq!(square.numerator(), ints(&[1]).as_slice());
+    }
+
+    #[test]
+    fn square_of_dense_moduli() {
+        // `3 - 2i` and `-2 - X - X^2 + X^3`, primes of degree one of norms 13 and 17.
+        for (coeffs, p) in [(&[3, -2][..], 13u32), (&[-2, -1, -1, 1][..], 17)] {
+            let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(coeffs).unwrap().square().unwrap();
+            assert_eq!(*square.characteristic(), UBig::from(p).pow(2));
+            assert_inverse(&square);
+        }
+        // `2 + 2i` squares to `8i`, a constant times a unit: `1/(8i) = -i/8`, at degree 2.
+        let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[2, 2]).unwrap().square().unwrap();
+        assert_eq!(square.ptxt_mod(), ints(&[0, 8]).as_slice());
+        assert_eq!(*square.characteristic(), UBig::from(8u8));
+        assert_inverse(&square);
+    }
+
+    #[test]
+    fn square_can_move_to_a_smaller_subring() {
+        // `3X` lies in degree 2, its square `-9` in degree 1.
+        let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[0, 3]).unwrap().square().unwrap();
+        assert_eq!(square.ptxt_mod(), ints(&[-9]).as_slice());
+        assert_eq!(*square.characteristic(), UBig::from(9u8));
     }
 
     #[test]
@@ -424,7 +490,7 @@ mod tests {
             .into_iter()
             .map(|c| centered_rem(c, &norm))
             .collect();
-        negacyclic_mul(&reduced, &ints(t.ptxt_mod()))
+        negacyclic_mul(&reduced, t.ptxt_mod())
             .into_iter()
             .map(|c| c / &norm)
             .collect()
@@ -474,11 +540,7 @@ mod tests {
         // `r` is its own representative, and so is any other element of `a + (t)`.
         assert_eq!(t.flatten(&r).unwrap(), r);
         let b: Vec<IBig> = pseudo_random(512, 2, 1 << 20);
-        let shifted: Vec<IBig> = a
-            .iter()
-            .zip(negacyclic_mul(&b, &ints(t.ptxt_mod())))
-            .map(|(x, y)| x + y)
-            .collect();
+        let shifted: Vec<IBig> = a.iter().zip(negacyclic_mul(&b, t.ptxt_mod())).map(|(x, y)| x + y).collect();
         assert_eq!(t.flatten(&shifted).unwrap(), r);
     }
 

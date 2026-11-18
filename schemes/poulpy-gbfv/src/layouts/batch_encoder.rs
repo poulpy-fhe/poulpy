@@ -1,7 +1,11 @@
 //! The GBFV batch encoder.
 
 use anyhow::{Result, ensure};
-use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
+use dashu_int::{
+    IBig, UBig,
+    fast_div::ConstDivisor,
+    ops::{BitTest, RemEuclid},
+};
 use poulpy_core::layouts::TorusPrecision;
 use poulpy_hal::layouts::Module;
 
@@ -14,8 +18,8 @@ use crate::oep::GBFVEncodingImpl;
 /// Holds one primitive `2n`-th root of unity `w` modulo `p^e`, for the maximum ring
 /// degree `n` and the maximum Hensel lifting exponent `e`, that is also a root of the
 /// plaintext modulus `t`, embedded in degree `n` as `t(X^(n/n_t))`. Plaintext moduli of
-/// characteristic `p^k`, `k <= e`, that vanish at this root, such as the powers of `t`
-/// and `p`, encode with it, so their slots line up. It also holds the backend's plans for
+/// characteristic `p^k`, `k <= e`, that vanish at this root modulo `p^k`, such as the powers
+/// of `t` and `p`, encode with it, so their slots line up: see [`Self::supports`]. It also holds the backend's plans for
 /// every degree `n' <= n` and the root `w^(n/n')`, built once.
 ///
 /// The slots of degree `n'` are the values at the roots `w'^(e(pos))` of `X^n' + 1`,
@@ -131,9 +135,65 @@ impl<BE: GBFVEncodingImpl> GBFVBatchEncoder<BE> {
         TorusPrecision((self.modulus.bit_len() + 2) as u32)
     }
 
+    /// The power `p^k` of the characteristic as a plaintext modulus, of degree one: the
+    /// BFV modulus `p` (`k = 1`) or `p^2` (`k = 2`) that bootstrapping works with, which
+    /// this encoder [supports](Self::supports).
+    ///
+    /// Errors when `k` is not in `1..=e`.
+    pub fn characteristic_modulus(&self, k: usize) -> Result<GBFVPlaintextModulus> {
+        characteristic_modulus(&self.characteristic, self.max_hensel_exponent, k)
+    }
+
+    /// Whether the plaintext modulus `ptxt_mod` encodes with this encoder: it lives in the
+    /// ring of degree `n`, its characteristic is `p^k` with `1 <= k <= e`, and it vanishes at
+    /// the root of unity modulo `p^k`, embedded as `ptxt_mod(X^(n/n_t))`.
+    ///
+    /// The plaintext modulus `t` the encoder was built from, its square
+    /// ([`GBFVPlaintextModulus::square`]) and the powers of the characteristic up to `p^e`
+    /// ([`Self::characteristic_modulus`]) are supported.
+    pub fn supports(&self, ptxt_mod: &GBFVPlaintextModulus) -> bool {
+        supports(
+            &self.characteristic,
+            self.max_hensel_exponent,
+            self.log_n,
+            &self.root_of_unity,
+            ptxt_mod,
+        )
+    }
+
     pub(crate) fn plans(&self) -> &BE::Plans {
         &self.plans
     }
+}
+
+/// `p^k` as a plaintext modulus, for `1 <= k <= e`.
+fn characteristic_modulus(p: &UBig, e: usize, k: usize) -> Result<GBFVPlaintextModulus> {
+    ensure!(
+        (1..=e).contains(&k),
+        "batch encoder: the power of the characteristic must be in 1..={e}"
+    );
+    GBFVPlaintextModulus::from_coeffs(vec![IBig::from(p.pow(k))])
+}
+
+/// Whether `t` has characteristic `p^k`, `1 <= k <= e`, lives in the ring of degree
+/// `n = 2^log_n` and vanishes at `root^(n/n_t)` modulo `p^k`, `root` modulo `p^e`.
+fn supports(p: &UBig, e: usize, log_n: usize, root: &UBig, t: &GBFVPlaintextModulus) -> bool {
+    if t.n() > 1 << log_n {
+        return false;
+    }
+    let Some(k) = (1..=e).find(|&k| p.pow(k) == *t.characteristic()) else {
+        return false;
+    };
+    let modulus: IBig = IBig::from(p.pow(k));
+    let ring: ConstDivisor = ConstDivisor::new(p.pow(k));
+    let x = ring.reduce(root.clone()).pow(&UBig::from((1usize << log_n) / t.n()));
+    let zero = ring.reduce(0u8);
+    let value = t
+        .ptxt_mod()
+        .iter()
+        .rev()
+        .fold(zero.clone(), |acc, c| acc * &x + ring.reduce(c.rem_euclid(&modulus)));
+    value == zero
 }
 
 /// Validates the batch encoder parameters and returns the characteristic `p` and the root
@@ -175,7 +235,7 @@ fn batch_root(ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n
 /// non-residue is below `2 ln(p)^2`. The exponent `k` is searched among the odd powers
 /// of the primitive `2 n_t`-th root `w_0^(n/n_t)`, by Horner evaluation of `t`: at most
 /// `n_t` evaluations of `n_t` steps.
-fn root_of_unity(p: &UBig, log_n: usize, t: &[i64]) -> Result<UBig> {
+fn root_of_unity(p: &UBig, log_n: usize, t: &[IBig]) -> Result<UBig> {
     let ring: ConstDivisor = ConstDivisor::new(p.clone());
     let p_minus_one: UBig = p - UBig::ONE;
     let exponent: UBig = &p_minus_one >> (log_n + 1);
@@ -187,12 +247,16 @@ fn root_of_unity(p: &UBig, log_n: usize, t: &[i64]) -> Result<UBig> {
         .find(|w| w.pow(&UBig::from(n)) == minus_one)
         .ok_or_else(|| anyhow::anyhow!("batch encoder: no quadratic non-residue found"))?;
 
+    let modulus: IBig = IBig::from(p.clone());
     let zero = ring.reduce(0u8);
     let zeta = generator.pow(&UBig::from(n / t.len()));
     let zeta_squared = &zeta * &zeta;
     let mut candidate = zeta;
     for k in (1..2 * t.len()).step_by(2) {
-        let value = t.iter().rev().fold(zero.clone(), |acc, &c| acc * &candidate + ring.reduce(c));
+        let value = t
+            .iter()
+            .rev()
+            .fold(zero.clone(), |acc, c| acc * &candidate + ring.reduce(c.rem_euclid(&modulus)));
         if value == zero {
             return Ok(generator.pow(&UBig::from(k)).residue());
         }
@@ -253,7 +317,7 @@ mod tests {
             .ptxt_mod()
             .iter()
             .enumerate()
-            .map(|(i, &c)| IBig::from(c) * IBig::from(pow_mod(&x, &UBig::from(i), p)))
+            .map(|(i, c)| c * IBig::from(pow_mod(&x, &UBig::from(i), p)))
             .sum();
         assert_eq!(value % IBig::from(p.clone()), IBig::ZERO);
     }
@@ -355,6 +419,60 @@ mod tests {
             assert_eq!(pow_mod(&w, &UBig::from(e * 512 / t.n()), &p), UBig::from(2u8));
             e = e * step % 1024;
         }
+    }
+
+    /// Whether the encoder of `base` with exponent `e` and degree `2^log_n` supports `t`.
+    fn encoder_supports(base: &GBFVPlaintextModulus, e: usize, log_n: usize, t: &GBFVPlaintextModulus) -> bool {
+        let (p, w) = batch_root(base, e, log_n).unwrap();
+        supports(&p, e, log_n, &w, t)
+    }
+
+    #[test]
+    fn supports_the_bootstrapping_moduli() {
+        let bfv: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
+        let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap();
+        for (t, log_n) in [(magma_modulus(), 9), (bfv, 16), (dense, 3)] {
+            let p: UBig = t.characteristic().clone();
+            for e in 2..=3 {
+                let square: GBFVPlaintextModulus = t.square().unwrap();
+                let p1: GBFVPlaintextModulus = characteristic_modulus(&p, e, 1).unwrap();
+                let p2: GBFVPlaintextModulus = characteristic_modulus(&p, e, 2).unwrap();
+                assert_eq!(*p1.characteristic(), p);
+                assert_eq!(*p2.characteristic(), p.pow(2));
+                for modulus in [&t, &square, &p1, &p2] {
+                    assert!(encoder_supports(&t, e, log_n, modulus), "t={:?}, e={e}", modulus.ptxt_mod());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn supports_refuses_incompatible_moduli() {
+        let t: GBFVPlaintextModulus = magma_modulus();
+        let p: UBig = UBig::from(65537u32);
+        // Characteristic `p^2` above the exponent `e = 1`.
+        assert!(!encoder_supports(&t, 1, 9, &t.square().unwrap()));
+        assert!(characteristic_modulus(&p, 1, 2).is_err());
+        assert!(characteristic_modulus(&p, 2, 0).is_err());
+        // `X + 2`, of norm `p`, vanishes at another root modulo `p`.
+        let mut other: Vec<i64> = vec![0; 16];
+        other[0] = 2;
+        other[1] = 1;
+        assert!(!encoder_supports(&t, 2, 9, &GBFVPlaintextModulus::new(&other).unwrap()));
+        // Another characteristic, and a degree above the ring.
+        assert!(!encoder_supports(&t, 2, 9, &GBFVPlaintextModulus::new(&[17]).unwrap()));
+        assert!(!encoder_supports(&t, 2, 4, &{
+            let mut coeffs: Vec<i64> = vec![0; 32];
+            coeffs[0] = -2;
+            coeffs[1] = 1;
+            GBFVPlaintextModulus::new(&coeffs).unwrap()
+        }));
+        // Support depends on the ideal, not on the form: `p (X - 2)`, of characteristic `p^2`,
+        // vanishes modulo `p^2` where `X - 2` vanishes modulo `p`.
+        let mut scaled: Vec<i64> = vec![0; 16];
+        scaled[0] = -2 * 65537;
+        scaled[1] = 65537;
+        assert!(encoder_supports(&t, 2, 9, &GBFVPlaintextModulus::new(&scaled).unwrap()));
     }
 
     #[test]

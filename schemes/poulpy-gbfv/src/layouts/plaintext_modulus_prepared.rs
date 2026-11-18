@@ -238,8 +238,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
         }
 
         let mut t_values: Vec<IBig> = vec![IBig::ZERO; n];
-        for (index, &coeff) in ptxt_mod.ptxt_mod().iter().enumerate() {
-            t_values[index * stride] = IBig::from(coeff);
+        for (index, coeff) in ptxt_mod.ptxt_mod().iter().enumerate() {
+            t_values[index * stride] = coeff.clone();
         }
         {
             let (mut staged, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&self.layout.t_layout());

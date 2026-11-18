@@ -1099,7 +1099,7 @@ fn assert_decrypts_to(ptxt_mod: &GBFVPlaintextModulus, decrypted: &[IBig], flat:
         flat,
         "{context}: not the message modulo t"
     );
-    let norm_1: UBig = ptxt_mod.ptxt_mod().iter().map(|&c| UBig::from(c.unsigned_abs())).sum();
+    let norm_1: UBig = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs()).sum();
     let bound: UBig = &norm_1 * ((UBig::ONE << CT_BASE2K) + UBig::from(2u8)) + (UBig::ONE << CT_BASE2K);
     assert!(
         decrypted
@@ -1652,11 +1652,11 @@ where
     let n: usize = module.n();
     let sk = secret(module, &ct_layout(n, 1), 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs() as f64).sum();
+        let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs().to_f64().value()).sum();
         let norm_inf: f64 = ptxt_mod
             .ptxt_mod()
             .iter()
-            .map(|c| c.unsigned_abs() as f64)
+            .map(|c| c.unsigned_abs().to_f64().value())
             .fold(0.0, f64::max);
         let (pt, _) = flattened_plaintext(module, ptxt_mod, &pseudo_random(n, index as u64, 52));
         for k in [CT_K, 5 * CT_BASE2K] {
@@ -2487,7 +2487,7 @@ where
     let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout_at(n, 1, MUL_K), ct_layout_at(n, 1, 7 * CT_BASE2K));
     let sk = secret(module, &layout, 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs() as f64).sum();
+        let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs().to_f64().value()).sum();
         for pt_n in [n, n / 4] {
             let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (
                 pseudo_random(n, index as u64, 52),
@@ -3587,7 +3587,7 @@ where
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
         let stride: usize = n / ptxt_mod.n();
         let terms: Vec<usize> = (0..ptxt_mod.n())
-            .filter(|&i| ptxt_mod.ptxt_mod()[i] != 0)
+            .filter(|&i| ptxt_mod.ptxt_mod()[i] != IBig::ZERO)
             .map(|i| i * stride)
             .collect();
         assert_eq!(prepared.t_terms(), terms.as_slice(), "t={:?}: terms", ptxt_mod.ptxt_mod());
