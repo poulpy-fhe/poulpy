@@ -632,6 +632,36 @@ where
     Ok(())
 }
 
+/// Refuses the operands of the inner product of the ciphertext `a` into `dst` on the grid of
+/// `modulus`: a ciphertext and destination that do not match, as [`check_add_operands`] refuses
+/// them, a ciphertext without a plaintext modulus or with one that is not an integer `p` whose
+/// first or second power is the grid's modulus `M`, and a zero sparse precision.
+pub(crate) fn check_inner_product_operands<D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &A,
+    modulus: &GBFVPlaintextModulus,
+    sparse_k: TorusPrecision,
+) -> Result<()>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let p = recorded.characteristic();
+    let m = modulus.characteristic();
+    ensure!(
+        recorded.n() == 1 && (m == p || *m == p * p),
+        "{op}: the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
+    );
+    ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
+    Ok(())
+}
+
 /// Refuses the operands of a key switch of the ciphertext `a` into `dst`: a ciphertext and
 /// destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext without
 /// a plaintext modulus. Returns the plaintext modulus otherwise.

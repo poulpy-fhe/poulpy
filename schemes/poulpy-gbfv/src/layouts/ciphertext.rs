@@ -7,13 +7,13 @@ use std::{
 };
 
 use poulpy_core::{
-    ComponentNoise,
+    ComponentNoise, ScratchArenaTakeGLWE,
     layouts::{
-        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc,
-        Rank, SetBSGSMeta, TorusPrecision,
+        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut, LWEInfos,
+        ModuleCoreAlloc, Rank, SetBSGSMeta, TorusPrecision,
     },
 };
-use poulpy_hal::layouts::{Backend, Data, Module, ZnxWord};
+use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, ZnxWord};
 
 use super::GBFVPlaintextModulus;
 
@@ -158,6 +158,89 @@ pub trait GBFVCiphertextAlloc<BE: Backend>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf
 impl<BE: Backend> GBFVCiphertextAlloc<BE> for Module<BE> where
     Module<BE>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
 {
+}
+
+/// A GBFV ciphertext carved from a [`ScratchArena`]: core's scratch view of a GLWE ciphertext and
+/// the plaintext modulus it records.
+pub struct GBFVCiphertextViewMut<'a, BE: Backend> {
+    inner: GLWEViewMut<'a, BE>,
+    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+}
+
+impl<BE: Backend> GBFVInfos for GBFVCiphertextViewMut<'_, BE> {
+    fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
+        self.ptxt_mod.as_ref()
+    }
+}
+
+impl<BE: Backend> SetGBFVInfos for GBFVCiphertextViewMut<'_, BE> {
+    fn set_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>) {
+        self.ptxt_mod = Some(ptxt_mod);
+    }
+}
+
+impl<BE: Backend> LWEInfos for GBFVCiphertextViewMut<'_, BE> {
+    fn noise(&self) -> Option<ComponentNoise> {
+        self.inner.noise()
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.inner.base2k()
+    }
+
+    fn max_size(&self) -> usize {
+        self.inner.max_size()
+    }
+
+    fn n(&self) -> Degree {
+        self.inner.n()
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.inner.k()
+    }
+}
+
+impl<BE: Backend> GLWEInfos for GBFVCiphertextViewMut<'_, BE> {
+    fn rank(&self) -> Rank {
+        self.inner.rank()
+    }
+}
+
+impl<'a, BE: Backend + 'a> GLWEToBackendRef<BE> for GBFVCiphertextViewMut<'a, BE> {
+    fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord> {
+        GLWEToBackendRef::to_backend_ref(&self.inner)
+    }
+}
+
+impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVCiphertextViewMut<'a, BE> {
+    fn to_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord> {
+        GLWEToBackendMut::to_backend_mut(&mut self.inner)
+    }
+
+    fn set_canonical(&mut self, canonical: bool) {
+        GLWEToBackendMut::<BE>::set_canonical(&mut self.inner, canonical);
+    }
+
+    fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
+        GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
+    }
+}
+
+/// Carves [`GBFVCiphertextViewMut`] workspaces from a [`ScratchArena`].
+pub trait ScratchArenaTakeGBFVCiphertext<'a, BE: Backend>: Sized {
+    /// Carves a ciphertext of the layout of `infos`, of arbitrary digits, not canonical and
+    /// without a plaintext modulus.
+    fn take_gbfv_ciphertext_scratch<A: GLWEInfos>(self, infos: &A) -> (GBFVCiphertextViewMut<'a, BE>, Self)
+    where
+        BE: 'a;
+}
+
+impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVCiphertext<'a, BE> for ScratchArena<'a, BE> {
+    fn take_gbfv_ciphertext_scratch<A: GLWEInfos>(self, infos: &A) -> (GBFVCiphertextViewMut<'a, BE>, Self) {
+        let (inner, scratch) = self.take_glwe_scratch(infos);
+        (GBFVCiphertextViewMut { inner, ptxt_mod: None }, scratch)
+    }
 }
 
 // The core BSGS engine bounds its values by the CKKS precision metadata but neither reads nor

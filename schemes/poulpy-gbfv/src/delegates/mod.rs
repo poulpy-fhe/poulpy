@@ -5,6 +5,7 @@ mod automorphism;
 mod encoding;
 mod encryption;
 mod grid;
+mod inner_product;
 mod keyswitch;
 mod linear_map;
 mod mul;
