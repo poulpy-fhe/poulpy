@@ -1,11 +1,11 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
-//! automorphism, key switch and plaintext modulus switch operations.
+//! automorphism, key switch, scaled trace and plaintext modulus switch operations.
 
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use poulpy_core::layouts::{
-    GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
+    Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
     prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
 };
 use poulpy_hal::layouts::{Backend, Module};
@@ -660,6 +660,46 @@ where
     );
     ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
     Ok(())
+}
+
+/// The core trace levels of the scaled trace of a degree-`n` ciphertext onto the subring of
+/// degree `subring_n`: `log2(subring_n)..log2(n)`. Refuses a `subring_n` that is not a power of
+/// two at most `n`.
+pub(crate) fn scaled_trace_levels(n: usize, subring_n: usize) -> Result<std::ops::Range<usize>> {
+    ensure!(
+        subring_n.is_power_of_two() && subring_n <= n,
+        "the subring degree must be a power of two at most the ciphertext degree"
+    );
+    Ok(subring_n.trailing_zeros() as usize..n.trailing_zeros() as usize)
+}
+
+/// Refuses the operands of the scaled trace of the ciphertext `a` into `dst` onto the subring of
+/// degree `subring_n`: a ciphertext and destination that do not match, as [`check_add_operands`]
+/// refuses them, a ciphertext without a plaintext modulus, a subring degree that is not a power
+/// of two at most the degree, and a subring that does not hold the plaintext modulus `t`, which
+/// the automorphisms would then not fix. Returns the plaintext modulus and the core trace levels
+/// otherwise.
+pub(crate) fn check_scaled_trace_operands<'a, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+    subring_n: Degree,
+) -> Result<(&'a Arc<GBFVPlaintextModulus>, std::ops::Range<usize>)>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    let recorded = a
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let levels = scaled_trace_levels(dst.n().as_usize(), subring_n.as_usize()).map_err(|e| anyhow::anyhow!("{op}: {e}"))?;
+    ensure!(
+        recorded.n() <= subring_n.as_usize(),
+        "{op}: the subring must hold the plaintext modulus"
+    );
+    Ok((recorded, levels))
 }
 
 /// Refuses the operands of a key switch of the ciphertext `a` into `dst`: a ciphertext and

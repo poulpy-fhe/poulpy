@@ -11,6 +11,7 @@ pub mod keyswitch;
 pub mod linear_map;
 pub mod mul;
 pub mod ptxt_mod_switch;
+pub mod scaled_trace;
 
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;
@@ -19,3 +20,4 @@ pub use keyswitch::GBFVKeyswitchReference;
 pub use linear_map::GBFVLinearMapReference;
 pub use mul::GBFVMulReference;
 pub use ptxt_mod_switch::GBFVPtxtModSwitchReference;
+pub use scaled_trace::GBFVScaledTraceReference;
