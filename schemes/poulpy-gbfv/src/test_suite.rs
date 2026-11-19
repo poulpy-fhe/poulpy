@@ -44,8 +44,8 @@ use crate::{
     },
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
     layouts::{
-        GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearMap,
-        GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos,
+        GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled,
         GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut, GBFVResiduesToBackendRef,
         GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
@@ -455,6 +455,62 @@ pub fn test_gbfv_encoder_new_rejects_degree_above_module<BE: GBFVEncodingImpl>(m
     let log_n: usize = module.log_n() + 1;
     assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, log_n).is_err());
     assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, 1000).is_err());
+}
+
+/// The bootstrapping moduli `t`, `t^2`, `p` and `p^2` share the encoder of `t`: its root is
+/// that of the encoder built from `t` alone, and each modulus has the expected characteristic
+/// and is supported by it. Exponents below `2`, and the parameters the encoder refuses, are
+/// refused.
+pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>) {
+    let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
+    let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
+    for (t, e, log_n) in [(magma_modulus(), 2, 9), (magma_modulus(), 3, 9), (wide, 3, 6), (dense, 2, 3)] {
+        let context: String = format!("t={:?}, e={e}, log_n={log_n}", t.ptxt_mod());
+        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
+        let alone: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &t, e, log_n).unwrap();
+        let encoder: &GBFVBatchEncoder<BE> = moduli.encoder();
+        assert_eq!(encoder.root_of_unity(), alone.root_of_unity(), "{context}: root");
+        assert_eq!(encoder.modulus(), alone.modulus(), "{context}: p^e");
+        assert_eq!(encoder.log_n(), log_n, "{context}: degree");
+
+        let p: UBig = t.characteristic().clone();
+        assert_eq!(**moduli.t(), t, "{context}: t");
+        assert_eq!(**moduli.t_square(), t.square().unwrap(), "{context}: t^2");
+        let expected: [(&GBFVPlaintextModulus, UBig); 4] = [
+            (moduli.t(), p.clone()),
+            (moduli.t_square(), p.pow(2)),
+            (moduli.p(), p.clone()),
+            (moduli.p_square(), p.pow(2)),
+        ];
+        for (modulus, characteristic) in expected {
+            assert_eq!(*modulus.characteristic(), characteristic, "{context}: characteristic");
+            assert!(encoder.supports(modulus), "{context}: {:?} not supported", modulus.ptxt_mod());
+        }
+        assert_eq!(moduli.p().ptxt_mod(), &[IBig::from(p.clone())], "{context}: p");
+        assert_eq!(moduli.p_square().ptxt_mod(), &[IBig::from(p.pow(2))], "{context}: p^2");
+    }
+
+    let refused = |t: &GBFVPlaintextModulus, e: usize, log_n: usize| -> String {
+        GBFVBootstrappingModuli::<BE>::new(module, t, e, log_n)
+            .err()
+            .expect("refused")
+            .to_string()
+    };
+    assert_eq!(
+        refused(&magma_modulus(), 1, 9),
+        "bootstrapping moduli: the hensel lifting exponent must be at least 2"
+    );
+    // `7` is not 1 modulo 4.
+    assert_eq!(
+        refused(&GBFVPlaintextModulus::new(&[7]).unwrap(), 2, 1),
+        "batch encoder: characteristic must be 1 modulo 2n"
+    );
+    // `3 - 2X - 2X^3` has characteristic 17 but norm `17^2`: not a prime of degree one.
+    assert_eq!(
+        refused(&GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap(), 2, 2),
+        "batch encoder: norm of the plaintext modulus must equal its characteristic"
+    );
+    assert!(GBFVBootstrappingModuli::<BE>::new(module, &magma_modulus(), 2, module.log_n() + 1).is_err());
 }
 
 /// `gbfv_encode_slots` takes the slot values at the roots of `X^n + 1`, at both widths and
@@ -5185,6 +5241,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_encoder_new_rejects_degree_above_module() {
                 test_gbfv_encoder_new_rejects_degree_above_module(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_moduli() {
+                test_gbfv_bootstrapping_moduli(&module());
             }
 
             #[test]

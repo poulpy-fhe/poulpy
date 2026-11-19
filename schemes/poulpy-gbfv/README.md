@@ -9,6 +9,8 @@ The crate currently exposes:
   together with its inverse `numerator / characteristic` in lowest terms;
 - `GBFVBatchEncoder<BE>`: the root of unity modulo `p^e` shared by the plaintext
   moduli over one prime `p`, and the backend's plans for every degree;
+- `GBFVBootstrappingModuli<BE>`: the moduli `t`, `t^2`, `p` and `p^2` that bootstrapping
+  switches between, with the one batch encoder of `t` they share;
 - `GBFVPlaintext`: an integer polynomial over core's `GLWEPlaintext`, in canonical
   digits, which encoding writes modulo `p^e` without reducing it modulo `t`;
 - `GBFVResidues`: slot values in a fixed format, in backend storage;
