@@ -496,8 +496,7 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
 
     let refused = |t: &GBFVPlaintextModulus, e: usize, log_n: usize| -> String {
         GBFVBootstrappingModuli::<BE>::new(module, t, e, log_n)
-            .err()
-            .expect("refused")
+            .expect_err("refused")
             .to_string()
     };
     assert_eq!(
@@ -988,21 +987,14 @@ fn ct_layout_at(n: usize, rank: u32, k: usize) -> GLWELayout {
     }
 }
 
-/// A prepared ternary secret of the degree and rank of `layout`, sampled from `seed`.
+/// A prepared ternary secret of the degree and rank of `layout`, sampled from `seed`: the
+/// prepared half of [`secret_pair`].
 fn secret<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8) -> GLWESecretPrepared<BE::OwnedBuf, BE>
 where
     BE: Backend<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut raw = module.glwe_secret_alloc_from_infos(layout);
-    module.glwe_secret_fill_ternary_hw(
-        &mut raw,
-        HAMMING_WEIGHT.min(layout.n.as_usize()),
-        &mut Source::new([seed; 32]),
-    );
-    let mut sk = module.glwe_secret_prepared_alloc_from_infos(layout);
-    module.glwe_secret_prepare(&mut sk, &raw);
-    sk
+    secret_pair(module, layout, seed).1
 }
 
 /// `t` prepared for the ciphertexts of `layout` and plaintexts at most `pt_k` bits wide.
@@ -6237,7 +6229,7 @@ fn switch_ptxt_mod<BE>(
     target: GBFVBootstrappingModulus,
 ) -> Result<()>
 where
-    BE: GBFVPtxtModSwitchImpl,
+    BE: GBFVPtxtModSwitchImpl + GBFVEncodingImpl,
 {
     module.gbfv_switch_ptxt_mod_assign(ct, moduli, target)
 }
@@ -6251,7 +6243,7 @@ where
 /// decrypts to `m` again.
 pub fn test_gbfv_switch_ptxt_mod<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVPtxtModSwitchImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVPtxtModSwitchImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     use GBFVBootstrappingModulus::{P, PSquare, T, TSquare};
@@ -6324,7 +6316,7 @@ where
 /// even the `t` of other moduli, and one above the module degree.
 pub fn test_gbfv_switch_ptxt_mod_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVPtxtModSwitchImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVPtxtModSwitchImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     const OP: &str = "gbfv_switch_ptxt_mod_assign";

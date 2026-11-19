@@ -1,7 +1,7 @@
 //! CPU implementation of the GBFV grid rounding hook.
 //!
-//! The rounding reads each coefficient as a signed integer, rounds it with `IBig` arithmetic
-//! and writes it back in balanced digits, carving nothing from the arena. A backend
+//! The rounding reads each column as signed integers, one limb slice at a time, rounds them with
+//! `IBig` arithmetic and writes them back in balanced digits, carving nothing from the arena. A backend
 //! instantiates it with [`impl_gbfv_grid!`](crate::impl_gbfv_grid).
 
 use dashu_int::{
@@ -10,7 +10,7 @@ use dashu_int::{
 };
 use poulpy_hal::layouts::{HostDataMut, HostDataRef, VecZnx};
 
-use crate::gbfv_encoding::{read_coeff, write_coeff};
+use crate::gbfv_encoding::{read_column, write_column};
 
 /// The plan of a grid `(1 / M) Z`: the modulus `M`.
 pub struct GBFVGridPlan {
@@ -43,14 +43,14 @@ impl GBFVGridPlan {
         let two_m: IBig = m << 1;
         let low_bits: usize = res_base2k * res.size() - res_k;
         for col in 0..a.cols() {
-            for index in 0..a.n() {
-                let x: IBig = read_coeff(a, col, a_base2k, index);
-                let rounded: IBig = (m * x + &in_half).div_euclid(&in_scale);
+            let mut values: Vec<IBig> = read_column(a, col, a_base2k);
+            for value in values.iter_mut() {
+                let rounded: IBig = (m * &*value + &in_half).div_euclid(&in_scale);
                 let residue: IBig = IBig::from(rounded.rem_euclid(m));
                 let y: IBig = if (&residue << 1) >= *m { residue - m } else { residue };
-                let scaled: IBig = ((y << (res_k + 1)) + m).div_euclid(&two_m);
-                write_coeff(res, col, res_base2k, index, scaled << low_bits);
+                *value = ((y << (res_k + 1)) + m).div_euclid(&two_m) << low_bits;
             }
+            write_column(res, col, res_base2k, &mut values);
         }
     }
 }
@@ -117,7 +117,7 @@ mod tests {
         a.at_mut(0, 0)[0] = 3;
         let mut res = host(1, 1, 2);
         GBFVGridPlan::new(&UBig::from(5u8)).round_to_grid(&mut res, 5, 10, &a, 3);
-        assert_eq!(read_coeff(&res, 0, 5, 0), IBig::from(410));
+        assert_eq!(read_column(&res, 0, 5), vec![IBig::from(410)]);
         assert_eq!((res.at(0, 0)[0], res.at(0, 1)[0]), (13, -6));
     }
 }

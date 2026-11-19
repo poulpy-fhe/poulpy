@@ -1,6 +1,6 @@
 //! The four plaintext moduli of GBFV bootstrapping and their shared batch encoder.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use anyhow::{Result, ensure};
 use poulpy_hal::layouts::Module;
@@ -43,6 +43,17 @@ pub struct GBFVBootstrappingModuli<BE: GBFVEncodingImpl> {
     t_square: Arc<GBFVPlaintextModulus>,
     p: Arc<GBFVPlaintextModulus>,
     p_square: Arc<GBFVPlaintextModulus>,
+}
+
+impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingModuli<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBootstrappingModuli")
+            .field("t", &self.t.ptxt_mod())
+            .field("p", self.encoder.characteristic())
+            .field("max_hensel_exponent", &self.encoder.max_hensel_exponent())
+            .field("log_n", &self.encoder.log_n())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {

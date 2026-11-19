@@ -1,6 +1,6 @@
 //! The grid `(1 / M) Z` of an integer plaintext modulus `M`, with the backend's plan.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use anyhow::{Result, ensure};
 use poulpy_hal::layouts::Module;
@@ -17,6 +17,14 @@ use crate::oep::GBFVGridImpl;
 pub struct GBFVGrid<BE: GBFVGridImpl> {
     modulus: Arc<GBFVPlaintextModulus>,
     plan: BE::GridPlan,
+}
+
+impl<BE: GBFVGridImpl> fmt::Debug for GBFVGrid<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVGrid")
+            .field("modulus", self.modulus.characteristic())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<BE: GBFVGridImpl> GBFVGrid<BE> {

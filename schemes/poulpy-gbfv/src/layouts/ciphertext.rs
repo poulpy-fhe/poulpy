@@ -167,6 +167,18 @@ pub struct GBFVCiphertextViewMut<'a, BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
 }
 
+impl<BE: Backend> fmt::Debug for GBFVCiphertextViewMut<'_, BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVCiphertextViewMut")
+            .field("n", &self.n().as_usize())
+            .field("base2k", &self.base2k().as_usize())
+            .field("k", &self.k().as_usize())
+            .field("rank", &self.rank().as_usize())
+            .field("ptxt_mod", &self.ptxt_mod.as_deref().map(GBFVPlaintextModulus::ptxt_mod))
+            .finish()
+    }
+}
+
 impl<BE: Backend> GBFVInfos for GBFVCiphertextViewMut<'_, BE> {
     fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
         self.ptxt_mod.as_ref()

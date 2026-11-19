@@ -5,7 +5,7 @@ use poulpy_hal::layouts::Module;
 use crate::{
     api::GBFVPtxtModSwitchOps,
     layouts::{GBFVBootstrappingModuli, GBFVBootstrappingModulus, SetGBFVInfos},
-    oep::GBFVPtxtModSwitchImpl,
+    oep::{GBFVEncodingImpl, GBFVPtxtModSwitchImpl},
 };
 
 impl<BE: GBFVPtxtModSwitchImpl> GBFVPtxtModSwitchOps<BE> for Module<BE> {
@@ -17,6 +17,7 @@ impl<BE: GBFVPtxtModSwitchImpl> GBFVPtxtModSwitchOps<BE> for Module<BE> {
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        BE: GBFVEncodingImpl,
     {
         BE::gbfv_switch_ptxt_mod_assign(self, dst, moduli, target)
     }

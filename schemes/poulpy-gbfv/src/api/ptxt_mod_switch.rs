@@ -5,7 +5,7 @@ use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut};
 
 use crate::{
     layouts::{GBFVBootstrappingModuli, GBFVBootstrappingModulus, SetGBFVInfos},
-    oep::GBFVPtxtModSwitchImpl,
+    oep::{GBFVEncodingImpl, GBFVPtxtModSwitchImpl},
 };
 
 /// Switches of a GBFV ciphertext between the plaintext moduli of bootstrapping, Magma's
@@ -36,5 +36,6 @@ pub trait GBFVPtxtModSwitchOps<BE: GBFVPtxtModSwitchImpl> {
         target: GBFVBootstrappingModulus,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        BE: GBFVEncodingImpl;
 }
