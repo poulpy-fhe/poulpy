@@ -3,6 +3,9 @@
 //! The scaled trace onto the subring of degree `d` is the core normalized trace over the levels
 //! `log2(d)..log2(N)`, forward: each level divides the ciphertext by 2 on the torus, then adds
 //! its Galois conjugate, Magma's `RevScaledTrace`.
+//!
+//! It uses automorphisms that naturally also occur in S2C / C2S to enable overlap: level `i`
+//! applies `X -> X^(5^(2^(i - 1)))` (and level 0, for `d = 1`, the conjugation `X -> X^-1`).
 
 use std::ops::Range;
 
