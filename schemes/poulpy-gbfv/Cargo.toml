@@ -17,5 +17,6 @@ test-utils = []
 [dependencies]
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
+poulpy-ckks = {workspace = true}
 anyhow = {workspace = true}
 dashu-int = {workspace = true}

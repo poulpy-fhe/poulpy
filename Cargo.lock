@@ -3534,6 +3534,7 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "dashu-int",
+ "poulpy-ckks",
  "poulpy-core",
  "poulpy-hal",
 ]

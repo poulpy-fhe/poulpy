@@ -197,6 +197,7 @@ macro_rules! impl_oracle_gbfv {
         ::poulpy_gbfv::impl_gbfv_linear_map_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_polynomial_derived_full!($be);
         ::poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!($be);
+        ::poulpy_gbfv::impl_gbfv_keyswitch_reference_full!($be);
     };
 }
 

@@ -1,5 +1,5 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
-//! automorphism and plaintext modulus switch operations.
+//! automorphism, key switch and plaintext modulus switch operations.
 
 use std::sync::Arc;
 
@@ -617,6 +617,47 @@ where
         check_galois_fixes(op, recorded, galois)?;
     }
     Ok(recorded)
+}
+
+/// Refuses the operands of a key switch of the ciphertext `a` into `dst`: a ciphertext and
+/// destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext without
+/// a plaintext modulus. Returns the plaintext modulus otherwise.
+pub(crate) fn check_keyswitch_operands<'a, D, A>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    a: &'a A,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    a.ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))
+}
+
+/// Refuses a switching key that does not cover an input of width `k`, or of another degree,
+/// `base2k` or rank than the ciphertext `dst`.
+pub(crate) fn check_keyswitch_key<D, K>(op: &'static str, dst: &D, key: &K, k: TorusPrecision) -> Result<()>
+where
+    D: GLWEInfos,
+    K: GGLWEInfos,
+{
+    ensure!(key.n() == dst.n(), "{op}: switching key and ciphertext degrees differ");
+    ensure!(
+        key.base2k() == dst.base2k(),
+        "{op}: switching key and ciphertext base2k differ"
+    );
+    ensure!(
+        key.rank_in() == dst.rank() && key.rank_out() == dst.rank(),
+        "{op}: switching key and ciphertext ranks differ"
+    );
+    ensure!(
+        k <= key.gglwe_layout().max_input_k(),
+        "{op}: the switching key does not cover the input"
+    );
+    Ok(())
 }
 
 /// Refuses an automorphism key store without a key for `galois` covering an input of width

@@ -15,7 +15,7 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, polynomial evaluation and plaintext modulus switch operations on `Module`, and the precomputation and evaluation of linear maps |
+//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, key switch, polynomial evaluation and plaintext modulus switch operations on `Module`, and the precomputation and evaluation of linear maps |
 //! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear maps |
 //! | [`eval_map`] | Sparse matrices over `Z / p^e`, the factorized SlotToCoeff and CoeffToSlot maps and the defining moduli of their stages, on the host |
 //! | [`oep`] | The backend extension points |

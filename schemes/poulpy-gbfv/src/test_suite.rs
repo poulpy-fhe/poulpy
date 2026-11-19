@@ -17,21 +17,24 @@ use dashu_int::{
     fast_div::ConstDivisor,
     ops::{BitTest, UnsignedAbs},
 };
+use poulpy_ckks::layouts::EncapsulationKeysLayout;
 use poulpy_core::{
     ComponentNoise, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst, GLWEMulPreparedPlainSum,
-    GLWENormalize, GLWERotate, GLWETensorKeyEncryptSk,
+    GLWENormalize, GLWERotate, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
-        GLWETensorKeyPreparedFactory,
+        GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        Base2K, Degree, Dnum, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos,
-        GLWELayout, GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared,
-        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision, hypercube_rotation,
+        Base2K, Degree, Dnum, GGLWEPreparedToBackendRef, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
+        GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWESecret, GLWESecretAlloc, GLWESecretPrepared, GLWESwitchingKey,
+        GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKeyAlloc, GLWETensorKeyLayout,
+        GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision,
+        hypercube_rotation,
     },
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecBytesOf},
+    api::{CnvOps, CnvPVecBytesOf, VecZnxSwitchRing},
     layouts::{Backend, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView},
     source::Source,
 };
@@ -39,7 +42,7 @@ use poulpy_hal::{
 use crate::{
     api::{
         GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
-        GBFVEncryptOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVNoiseHostOps,
+        GBFVEncryptOps, GBFVKeyswitchOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVNoiseHostOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps,
         GBFVPtxtModSwitchOps,
     },
@@ -54,8 +57,8 @@ use crate::{
         read_residue, reduce, write_residue,
     },
     oep::{
-        GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl,
-        GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
+        GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVKeyswitchImpl, GBFVLinearMapImpl,
+        GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
     },
     polynomial::{galois_inverse, lowest_digit_removal_polynomial},
 };
@@ -912,6 +915,10 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GLWEAutomorphismKeyAlloc
     + GLWEAutomorphismKeyEncryptSk<BE>
     + GLWEAutomorphismKeyPreparedFactory<BE>
+    + GLWESwitchingKeyAlloc
+    + GLWESwitchingKeyEncryptSk<BE>
+    + GLWESwitchingKeyPreparedFactory<BE>
+    + VecZnxSwitchRing<BE>
 {
 }
 
@@ -931,6 +938,10 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GLWEAutomorphismKeyAlloc
         + GLWEAutomorphismKeyEncryptSk<BE>
         + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWESwitchingKeyAlloc
+        + GLWESwitchingKeyEncryptSk<BE>
+        + GLWESwitchingKeyPreparedFactory<BE>
+        + VecZnxSwitchRing<BE>
 {
 }
 
@@ -5202,6 +5213,329 @@ where
     let _ = sk;
 }
 
+/// A backend's unprepared secret.
+type RawSecret<BE> = GLWESecret<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
+/// A backend's prepared secret.
+type PreparedSecret<BE> = GLWESecretPrepared<<BE as Backend>::OwnedBuf, BE>;
+/// A backend's prepared switching key.
+type PreparedSwitchingKey<BE> = GLWESwitchingKeyPrepared<<BE as Backend>::OwnedBuf, BE>;
+
+/// A ternary secret of the degree and rank of `layout`, sampled from `seed`, and its preparation.
+fn secret_pair<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8) -> (RawSecret<BE>, PreparedSecret<BE>)
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut raw = module.glwe_secret_alloc_from_infos(layout);
+    module.glwe_secret_fill_ternary_hw(
+        &mut raw,
+        HAMMING_WEIGHT.min(layout.n.as_usize()),
+        &mut Source::new([seed; 32]),
+    );
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(layout);
+    module.glwe_secret_prepare(&mut sk, &raw);
+    (raw, sk)
+}
+
+/// A switching key for the ciphertexts of `layout`, one digit per limb, covering their
+/// precision, at the digit width `base2k`.
+fn switching_key_layout(layout: &GLWELayout, base2k: usize) -> GLWESwitchingKeyLayout {
+    GLWESwitchingKeyLayout {
+        n: layout.n,
+        base2k: Base2K(base2k as u32),
+        dnum: Dnum(layout.k.as_usize().div_ceil(base2k) as u32),
+        k_aux: TorusPrecision((base2k + layout.n.log2()) as u32),
+        k_digit: TorusPrecision(base2k as u32),
+        k_offset: TorusPrecision(0),
+        rank_in: layout.rank,
+        rank_out: layout.rank,
+    }
+}
+
+/// `key` prepared, in an arena of exactly its query.
+fn prepare_switching_key<BE>(module: &Module<BE>, key: &GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord>) -> PreparedSwitchingKey<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(key);
+    with_scratch::<BE, _>(module.glwe_switching_key_prepare_tmp_bytes(key), |scratch| {
+        module.glwe_switching_key_prepare(&mut prepared, key, scratch)
+    });
+    prepared
+}
+
+/// The prepared switching key of `key_layout` from `sk_in` to `sk_out`.
+fn switching_key<BE>(
+    module: &Module<BE>,
+    key_layout: &GLWESwitchingKeyLayout,
+    sk_in: &RawSecret<BE>,
+    sk_out: &RawSecret<BE>,
+    seed: u8,
+) -> PreparedSwitchingKey<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut key = module.glwe_switching_key_alloc_from_infos(key_layout);
+    with_scratch::<BE, _>(module.glwe_switching_key_encrypt_sk_tmp_bytes(key_layout), |scratch| {
+        module.glwe_switching_key_encrypt_sk(
+            &mut key,
+            sk_in,
+            sk_out,
+            &mut Source::new([seed; 32]),
+            &mut Source::new([!seed; 32]),
+            scratch,
+        )
+    });
+    prepare_switching_key(module, &key)
+}
+
+/// The prepared sparse-secret encapsulation keys `(dense_to_sparse, sparse_to_dense)` of the
+/// dense secret `sk`, both of `key_layout`, generated by CKKS
+/// ([`EncapsulationKeysLayout::generate_keys`]) with a sparse secret of `hamming_weight`
+/// non-zero coefficients.
+fn encapsulation_keys<BE>(
+    module: &Module<BE>,
+    key_layout: &GLWESwitchingKeyLayout,
+    sk: &RawSecret<BE>,
+    hamming_weight: usize,
+    seed: u8,
+) -> (PreparedSwitchingKey<BE>, PreparedSwitchingKey<BE>)
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let layout: EncapsulationKeysLayout = EncapsulationKeysLayout {
+        dense_to_sparse: *key_layout,
+        sparse_to_dense: Some(*key_layout),
+    };
+    let ((dense_to_sparse, sparse_to_dense), ()) = with_scratch::<BE, _>(layout.generate_tmp_bytes(module, 0), |scratch| {
+        layout.generate_keys(
+            module,
+            sk,
+            hamming_weight,
+            0,
+            &mut Source::new([seed; 32]),
+            &mut Source::new([seed ^ 0x5A; 32]),
+            &mut Source::new([!seed; 32]),
+            scratch,
+            |_, _, _, _| (),
+        )
+    });
+    let sparse_to_dense = sparse_to_dense.expect("the layout has a sparse-to-dense key");
+    (
+        prepare_switching_key(module, &dense_to_sparse),
+        prepare_switching_key(module, &sparse_to_dense),
+    )
+}
+
+/// Switches `a` into `dst` with `key`, in an arena of exactly its query.
+fn keyswitch_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    key: &PreparedSwitchingKey<BE>,
+) -> Result<()>
+where
+    BE: GBFVKeyswitchImpl,
+{
+    let bytes: usize = module.gbfv_keyswitch_tmp_bytes(&*dst, a, key);
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_keyswitch_into(dst, a, &key.to_backend_ref(), scratch)
+    })
+}
+
+/// Switches `dst` in place with `key`, in an arena of exactly its query.
+fn keyswitch_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, key: &PreparedSwitchingKey<BE>) -> Result<()>
+where
+    BE: GBFVKeyswitchImpl,
+{
+    let bytes: usize = module.gbfv_keyswitch_tmp_bytes(&*dst, &*dst, key);
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_keyswitch_assign(dst, &key.to_backend_ref(), scratch)
+    })
+}
+
+/// `gbfv_keyswitch_into` and `gbfv_keyswitch_assign` move a ciphertext of `m` under `t` from one
+/// secret to another, into a destination of the same and of a lower precision, for the Magma
+/// binomial and an integer `t`; with the sparse-secret encapsulation keys of CKKS, a ciphertext
+/// switched to the sparse secret at a small precision and back decrypts to `m` under the dense
+/// secret. The result records `t`.
+pub fn test_gbfv_keyswitch<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVKeyswitchImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x71);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout(n, 1);
+    let narrow: GLWELayout = ct_layout_at(n, 1, 4 * CT_BASE2K);
+    let (raw_in, sk_in) = secret_pair(module, &layout, 1);
+    let (raw_out, sk_out) = secret_pair(module, &layout, 2);
+    let key = switching_key(module, &switching_key_layout(&layout, CT_BASE2K), &raw_in, &raw_out, 3);
+    let (dense_to_sparse, sparse_to_dense) =
+        encapsulation_keys(module, &switching_key_layout(&narrow, CT_BASE2K), &raw_in, 32.min(n / 4), 4);
+
+    let moduli: [GBFVPlaintextModulus; 2] = [magma_modulus(), GBFVPlaintextModulus::new(&[-7]).unwrap()];
+    for (index, t) in moduli.iter().enumerate() {
+        let context: String = format!("t={:?}", t.ptxt_mod());
+        let (pt, flat) = flattened_plaintext(module, t, &pseudo_random(n, index as u64, 52));
+        let prepared = prepare(module, t, &layout, pt.encoded_k());
+        let prepared_narrow = prepare(module, t, &narrow, pt.encoded_k());
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk_in, &mut sources).unwrap();
+        let expected: Vec<IBig> = embedded(&flat, n);
+
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        dirty::<BE>(&mut dst, 0x3C);
+        keyswitch_into(module, &mut dst, &ct, &key).unwrap();
+        assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+        let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk_out, CT_BASE2K).unwrap();
+        assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: into"));
+
+        let mut low: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+        keyswitch_into(module, &mut low, &ct, &key).unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, &low, &prepared_narrow, &sk_out, CT_BASE2K).unwrap();
+        assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: into a lower precision"));
+
+        let mut in_place: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut in_place, &pt, &prepared, &sk_in, &mut sources).unwrap();
+        keyswitch_assign(module, &mut in_place, &key).unwrap();
+        assert_eq!(in_place.ptxt_mod().map(|t| &**t), Some(t), "{context}: must keep t");
+        let decrypted: Vec<IBig> = decrypt(module, &in_place, &prepared, &sk_out, CT_BASE2K).unwrap();
+        assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: assign"));
+
+        // Encapsulation: to the sparse secret at the small precision, then back to the dense one.
+        let mut sparse: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+        keyswitch_into(module, &mut sparse, &ct, &dense_to_sparse).unwrap();
+        keyswitch_assign(module, &mut sparse, &sparse_to_dense).unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, &sparse, &prepared_narrow, &sk_in, CT_BASE2K).unwrap();
+        assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: encapsulation round trip"));
+    }
+}
+
+/// `gbfv_keyswitch_into` and `gbfv_keyswitch_assign` refuse, leaving the destination unchanged, a
+/// ciphertext that records no plaintext modulus, a destination of another rank, a key that does
+/// not cover the input or of another `base2k`, and an arena below the query.
+pub fn test_gbfv_keyswitch_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVKeyswitchImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x72);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout(n, 1);
+    let (raw_in, sk_in) = secret_pair(module, &layout, 1);
+    let (raw_out, _) = secret_pair(module, &layout, 2);
+    let key = switching_key(module, &switching_key_layout(&layout, CT_BASE2K), &raw_in, &raw_out, 3);
+    let t: GBFVPlaintextModulus = magma_modulus();
+    let (pt, _) = flattened_plaintext(module, &t, &pseudo_random(n, 1, 52));
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(
+        module,
+        &mut ct,
+        &pt,
+        &prepare(module, &t, &layout, pt.encoded_k()),
+        &sk_in,
+        &mut sources,
+    )
+    .unwrap();
+
+    let refused = |dst: &mut GBFVCiphertextOwned<BE>,
+                   a: Option<&GBFVCiphertextOwned<BE>>,
+                   key: &PreparedSwitchingKey<BE>,
+                   bytes: Option<usize>,
+                   message: &str| {
+        dirty::<BE>(dst, 0x3C);
+        let before = ciphertext_state::<BE>(dst);
+        let err = match a {
+            Some(a) => {
+                let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_keyswitch_tmp_bytes(&*dst, a, key));
+                with_scratch::<BE, _>(bytes, |scratch| {
+                    module.gbfv_keyswitch_into(dst, a, &key.to_backend_ref(), scratch)
+                })
+            }
+            None => {
+                let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_keyswitch_tmp_bytes(&*dst, &*dst, key));
+                with_scratch::<BE, _>(bytes, |scratch| {
+                    module.gbfv_keyswitch_assign(dst, &key.to_backend_ref(), scratch)
+                })
+            }
+        }
+        .unwrap_err();
+        assert_eq!(err.to_string(), message);
+        assert!(
+            ciphertext_state::<BE>(dst) == before,
+            "{message}: a refused call wrote the destination"
+        );
+    };
+
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    refused(
+        &mut dst,
+        Some(&fresh),
+        &key,
+        None,
+        "gbfv_keyswitch_into: the ciphertext records no plaintext modulus",
+    );
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
+    refused(
+        &mut rank2,
+        Some(&ct),
+        &key,
+        None,
+        "gbfv_keyswitch_into: ciphertext operand and destination ranks differ",
+    );
+    let short = switching_key(
+        module,
+        &switching_key_layout(&ct_layout_at(n, 1, 2 * CT_BASE2K), CT_BASE2K),
+        &raw_in,
+        &raw_out,
+        5,
+    );
+    refused(
+        &mut dst,
+        Some(&ct),
+        &short,
+        None,
+        "gbfv_keyswitch_into: the switching key does not cover the input",
+    );
+    let other_base2k = switching_key(module, &switching_key_layout(&layout, CT_BASE2K - 1), &raw_in, &raw_out, 6);
+    refused(
+        &mut dst,
+        Some(&ct),
+        &other_base2k,
+        None,
+        "gbfv_keyswitch_into: switching key and ciphertext base2k differ",
+    );
+    let bytes: usize = module.gbfv_keyswitch_tmp_bytes(&dst, &ct, &key);
+    refused(
+        &mut dst,
+        Some(&ct),
+        &key,
+        Some(bytes - 1),
+        "gbfv_keyswitch_into: scratch below its query",
+    );
+    let mut unrecorded: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let err = with_scratch::<BE, _>(module.gbfv_keyswitch_tmp_bytes(&unrecorded, &unrecorded, &key), |scratch| {
+        module.gbfv_keyswitch_assign(&mut unrecorded, &key.to_backend_ref(), scratch)
+    })
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "gbfv_keyswitch_assign: the ciphertext records no plaintext modulus"
+    );
+    refused(
+        &mut dst,
+        None,
+        &short,
+        None,
+        "gbfv_keyswitch_assign: the switching key does not cover the input",
+    );
+}
+
 /// Switches `ct` to the modulus `target` of `moduli`.
 fn switch_ptxt_mod<BE>(
     module: &Module<BE>,
@@ -5377,6 +5711,16 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_moduli() {
                 test_gbfv_bootstrapping_moduli(&module());
+            }
+
+            #[test]
+            fn gbfv_keyswitch() {
+                test_gbfv_keyswitch(&module());
+            }
+
+            #[test]
+            fn gbfv_keyswitch_rejects_invalid_operands() {
+                test_gbfv_keyswitch_rejects_invalid_operands(&module());
             }
 
             #[test]
