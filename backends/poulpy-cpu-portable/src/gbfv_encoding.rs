@@ -14,9 +14,9 @@ use poulpy_hal::{
 
 use crate::kernels::zq::ZqPlan;
 
-/// Writes `value` as coefficient `index` of column 0 of `res`, in the balanced digits of a
-/// GBFV plaintext, on every limb.
-fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: IBig) {
+/// Writes `value` as coefficient `index` of column `col` of `res`, in balanced digits, on every
+/// limb.
+pub(crate) fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, col: usize, base2k: usize, index: usize, value: IBig) {
     let size: usize = res.size();
     // Balanced digits are unique modulo `2^(base2k * size)`, the encoded width.
     let mut rest: UBig = reduce(&value, &(UBig::ONE << (base2k * size)));
@@ -28,14 +28,16 @@ fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: u
         rest >>= base2k;
         let sum: u64 = low + carry;
         carry = u64::from(sum >= half);
-        res.at_mut(0, limb)[index] = (i128::from(sum) - (i128::from(carry) << base2k)) as i64;
+        res.at_mut(col, limb)[index] = (i128::from(sum) - (i128::from(carry) << base2k)) as i64;
     }
 }
 
-/// Reads coefficient `index` of column 0 of `a` as a signed integer. The digits need not
+/// Reads coefficient `index` of column `col` of `a` as a signed integer. The digits need not
 /// be canonical.
-fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
-    (0..a.size()).fold(IBig::ZERO, |value, limb| (value << base2k) + IBig::from(a.at(0, limb)[index]))
+pub(crate) fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, col: usize, base2k: usize, index: usize) -> IBig {
+    (0..a.size()).fold(IBig::ZERO, |value, limb| {
+        (value << base2k) + IBig::from(a.at(col, limb)[index])
+    })
 }
 
 /// For every slot position `pos < n = 2^log_n`, the index in the output of [`ZqNTT`], which
@@ -90,7 +92,7 @@ impl GBFVEncodingPlans {
         }
         self.transforms[log_n].zq_intt(&mut work);
         for (index, value) in work.into_iter().enumerate() {
-            write_coeff(res, base2k, index, IBig::from(value));
+            write_coeff(res, 0, base2k, index, IBig::from(value));
         }
     }
 
@@ -99,7 +101,7 @@ impl GBFVEncodingPlans {
         let n: usize = a.n();
         let log_n: usize = n.trailing_zeros() as usize;
         let mut work: Vec<UBig> = (0..n)
-            .map(|index| reduce(&read_coeff(a, base2k, index), &self.modulus))
+            .map(|index| reduce(&read_coeff(a, 0, base2k, index), &self.modulus))
             .collect();
         self.transforms[log_n].zq_ntt(&mut work);
         for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
@@ -194,7 +196,7 @@ mod tests {
             expected.encode_vec_i128(base2k, 0, base2k * size, &VALUES);
             let mut got = host_poly(VALUES.len(), size);
             for (index, &value) in VALUES.iter().enumerate() {
-                write_coeff(&mut got, base2k, index, IBig::from(value));
+                write_coeff(&mut got, 0, base2k, index, IBig::from(value));
             }
             for limb in 0..size {
                 assert_eq!(got.at(0, limb), expected.at(0, limb), "base2k={base2k}, limb={limb}");
@@ -210,7 +212,7 @@ mod tests {
             let mut expected = vec![0i128; VALUES.len()];
             poly.decode_vec_i128(base2k, 0, base2k * size, &mut expected);
             for (index, value) in expected.iter().enumerate() {
-                assert_eq!(read_coeff(&poly, base2k, index), IBig::from(*value), "base2k={base2k}");
+                assert_eq!(read_coeff(&poly, 0, base2k, index), IBig::from(*value), "base2k={base2k}");
             }
         }
     }
@@ -220,8 +222,8 @@ mod tests {
         let wide: IBig = (IBig::ONE << 186) - IBig::ONE;
         for value in [wide.clone(), -wide] {
             let mut poly = host_poly(1, 4);
-            write_coeff(&mut poly, 50, 0, value.clone());
-            assert_eq!(read_coeff(&poly, 50, 0), value);
+            write_coeff(&mut poly, 0, 50, 0, value.clone());
+            assert_eq!(read_coeff(&poly, 0, 50, 0), value);
         }
     }
 
@@ -231,8 +233,8 @@ mod tests {
             let width: usize = base2k * size;
             let round_trip = |value: IBig| {
                 let mut poly = host_poly(1, size);
-                write_coeff(&mut poly, base2k, 0, value);
-                read_coeff(&poly, base2k, 0)
+                write_coeff(&mut poly, 0, base2k, 0, value);
+                read_coeff(&poly, 0, base2k, 0)
             };
             // The largest and smallest values of `size` balanced digits: every digit at
             // its bound.
@@ -257,8 +259,8 @@ mod tests {
         let top: IBig = (IBig::ONE << 186) - IBig::from(2);
         let round_trip = |base2k: usize, size: usize| {
             let mut poly = host_poly(1, size);
-            write_coeff(&mut poly, base2k, 0, top.clone());
-            read_coeff(&poly, base2k, 0)
+            write_coeff(&mut poly, 0, base2k, 0, top.clone());
+            read_coeff(&poly, 0, base2k, 0)
         };
         assert_ne!(round_trip(17, 11), top, "187 bits");
         assert_eq!(round_trip(47, 4), top, "188 bits");
@@ -272,7 +274,7 @@ mod tests {
         poly.at_mut(0, 0)[0] = 3;
         poly.at_mut(0, 1)[0] = 1 << 40;
         let expected: IBig = (IBig::from(3) << base2k) + (IBig::ONE << 40);
-        assert_eq!(read_coeff(&poly, base2k, 0), expected);
+        assert_eq!(read_coeff(&poly, 0, base2k, 0), expected);
     }
 
     #[test]
@@ -282,8 +284,8 @@ mod tests {
         for limb in 0..size {
             poly.at_mut(0, limb).fill(0x5A5A);
         }
-        write_coeff(&mut poly, base2k, 0, IBig::ONE);
-        assert_eq!(read_coeff(&poly, base2k, 0), IBig::ONE);
+        write_coeff(&mut poly, 0, base2k, 0, IBig::ONE);
+        assert_eq!(read_coeff(&poly, 0, base2k, 0), IBig::ONE);
         assert!((0..size).all(|limb| poly.at(0, limb)[1] == 0x5A5A));
     }
 }

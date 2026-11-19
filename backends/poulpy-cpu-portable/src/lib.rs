@@ -104,6 +104,8 @@ pub mod fft64;
 #[cfg(feature = "enable-gbfv")]
 pub mod gbfv_encoding;
 #[cfg(feature = "enable-gbfv")]
+pub mod gbfv_grid;
+#[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 pub mod hal_defaults;
 mod hal_impl;

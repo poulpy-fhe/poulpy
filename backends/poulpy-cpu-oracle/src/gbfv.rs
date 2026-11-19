@@ -5,7 +5,10 @@
 //! residue `i` sits at byte `(l * n + i) * 8`. It differs from the fixed residue format on
 //! purpose, so the hooks exercise a nonzero query and the arena path.
 
-use dashu_int::{IBig, UBig};
+use dashu_int::{
+    IBig, UBig,
+    ops::{DivEuclid, RemEuclid},
+};
 use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos};
 use poulpy_gbfv::{
     layouts::{
@@ -24,24 +27,24 @@ use crate::{FFT64Oracle, NTT4x30Oracle, ZqOracle};
 /// Bytes of one 64-bit word of a residue.
 const WORD_BYTES: usize = 8;
 
-/// Writes `value` modulo `2^(base2k * size)` as coefficient `index` of column 0 of `res`, in
+/// Writes `value` modulo `2^(base2k * size)` as coefficient `index` of column `col` of `res`, in
 /// balanced digits, dividing out one digit per limb from the least significant.
-fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, index: usize, value: &IBig) {
+fn write_coeff<D: HostDataMut>(res: &mut VecZnx<D, i64>, col: usize, base2k: usize, index: usize, value: &IBig) {
     let half: IBig = IBig::ONE << (base2k - 1);
     let base: UBig = UBig::ONE << base2k;
     let mut rest: IBig = value.clone();
     for limb in (0..res.size()).rev() {
         let digit: IBig = IBig::from(reduce(&(&rest + &half), &base)) - &half;
         rest = (rest - &digit) / IBig::from(base.clone());
-        res.at_mut(0, limb)[index] = i64::try_from(digit).expect("a digit fits a word");
+        res.at_mut(col, limb)[index] = i64::try_from(digit).expect("a digit fits a word");
     }
 }
 
-/// The integer `sum_l a[l] 2^(base2k (size - 1 - l))` at coefficient `index` of column 0.
-fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, base2k: usize, index: usize) -> IBig {
+/// The integer `sum_l a[l] 2^(base2k (size - 1 - l))` at coefficient `index` of column `col`.
+fn read_coeff<D: HostDataRef>(a: &VecZnx<D, i64>, col: usize, base2k: usize, index: usize) -> IBig {
     let size: usize = a.size();
     (0..size).fold(IBig::ZERO, |sum, limb| {
-        sum + (IBig::from(a.at(0, limb)[index]) << (base2k * (size - 1 - limb)))
+        sum + (IBig::from(a.at(col, limb)[index]) << (base2k * (size - 1 - limb)))
     })
 }
 
@@ -121,7 +124,7 @@ impl GBFVEncodingPlans {
         }
         self.transforms[log_n].zq_intt(&mut work);
         for (index, value) in work.into_iter().enumerate() {
-            write_coeff(res, base2k, index, &IBig::from(value));
+            write_coeff(res, 0, base2k, index, &IBig::from(value));
         }
     }
 
@@ -129,7 +132,7 @@ impl GBFVEncodingPlans {
         let n: usize = a.n();
         let log_n: usize = n.trailing_zeros() as usize;
         let mut work: Vec<UBig> = (0..n)
-            .map(|index| reduce(&read_coeff(a, base2k, index), &self.modulus))
+            .map(|index| reduce(&read_coeff(a, 0, base2k, index), &self.modulus))
             .collect();
         self.transforms[log_n].zq_ntt(&mut work);
         for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
@@ -185,11 +188,91 @@ macro_rules! impl_oracle_gbfv_encoding {
     };
 }
 
-/// The GBFV families of an oracle type: the encoding hooks and the encryption, addition,
-/// multiplication and automorphism references.
+/// `round(num / den)` for `den > 0`, `round(z) = floor(z + 1/2)`: the floor quotient, plus one
+/// when twice the remainder reaches the divisor.
+fn round_div(num: &IBig, den: &IBig) -> IBig {
+    let (quotient, remainder) = (num.div_euclid(den), IBig::from(num.rem_euclid(den)));
+    if (remainder << 1) >= *den {
+        quotient + IBig::ONE
+    } else {
+        quotient
+    }
+}
+
+/// The plan of a grid `(1 / M) Z`: the modulus `M`.
+pub struct GBFVGridPlan {
+    modulus: IBig,
+}
+
+impl GBFVGridPlan {
+    /// Rounds every coefficient of `a` to the grid into `res` at the precision `res_k`, as the
+    /// contract of `gbfv_round_to_grid_with_plan` defines: the multiple `y` of `1 / M` nearest
+    /// to `X / 2^W`, moved into `[-M/2, M/2)` by whole multiples of `M`, then `y / M` at `res_k`
+    /// bits, below the unused low bits of `res`.
+    fn round_to_grid<D: HostDataMut, E: HostDataRef>(
+        &self,
+        res: &mut VecZnx<D, i64>,
+        res_base2k: usize,
+        res_k: usize,
+        a: &VecZnx<E, i64>,
+        a_base2k: usize,
+    ) {
+        let m: &IBig = &self.modulus;
+        let in_scale: IBig = IBig::ONE << (a_base2k * a.size());
+        let out_scale: IBig = IBig::ONE << res_k;
+        let low: IBig = IBig::ONE << (res_base2k * res.size() - res_k);
+        for col in 0..a.cols() {
+            for index in 0..a.n() {
+                let mut y: IBig = round_div(&(m * read_coeff(a, col, a_base2k, index)), &in_scale);
+                y -= m * (&y).div_euclid(m);
+                if IBig::from(2) * &y >= *m {
+                    y -= m;
+                }
+                let value: IBig = round_div(&(y * &out_scale), m) * &low;
+                write_coeff(res, col, res_base2k, index, &value);
+            }
+        }
+    }
+}
+
+/// The grid rounding hook of an oracle type, on [`GBFVGridPlan`].
+macro_rules! impl_oracle_gbfv_grid {
+    ($be:ty) => {
+        unsafe impl ::poulpy_gbfv::oep::GBFVGridImpl for $be {
+            type GridPlan = GBFVGridPlan;
+
+            fn gbfv_grid_plan_create(_module: &Module<$be>, m: &UBig) -> Self::GridPlan {
+                GBFVGridPlan {
+                    modulus: IBig::from(m.clone()),
+                }
+            }
+
+            fn gbfv_round_to_grid_with_plan_tmp_bytes(_module: &Module<$be>, _n: usize, _plan: &Self::GridPlan) -> usize {
+                0
+            }
+
+            fn gbfv_round_to_grid_with_plan(
+                _module: &Module<$be>,
+                plan: &Self::GridPlan,
+                res: &mut GLWEBackendMut<'_, $be>,
+                a: &GLWEBackendRef<'_, $be>,
+                _scratch: &mut ScratchArena<'_, $be>,
+            ) {
+                let res_base2k: usize = res.base2k().as_usize();
+                let res_k: usize = res.k().as_usize();
+                let a_base2k: usize = a.base2k().as_usize();
+                plan.round_to_grid(res.data_mut(), res_base2k, res_k, a.data(), a_base2k);
+            }
+        }
+    };
+}
+
+/// The GBFV families of an oracle type: the encoding and grid rounding hooks and the
+/// encryption, addition, multiplication and automorphism references.
 macro_rules! impl_oracle_gbfv {
     ($be:ty) => {
         impl_oracle_gbfv_encoding!($be);
+        impl_oracle_gbfv_grid!($be);
         ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_add_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_mul_reference_full!($be);

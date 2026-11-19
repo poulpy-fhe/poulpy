@@ -619,6 +619,19 @@ where
     Ok(recorded)
 }
 
+/// Refuses the operands of the rounding of the ciphertext `a` to a grid into `dst`: a ciphertext
+/// and destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext
+/// without a plaintext modulus.
+pub(crate) fn check_grid_operands<D, A>(op: &'static str, module_n: usize, dst: &D, a: &A) -> Result<()>
+where
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, dst, a)?;
+    ensure!(a.ptxt_mod().is_some(), "{op}: the ciphertext records no plaintext modulus");
+    Ok(())
+}
+
 /// Refuses the operands of a key switch of the ciphertext `a` into `dst`: a ciphertext and
 /// destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext without
 /// a plaintext modulus. Returns the plaintext modulus otherwise.
