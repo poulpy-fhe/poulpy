@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::GLWEInfos;
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -16,7 +16,7 @@ impl<BE: GBFVPtxtModSwitchImpl> GBFVPtxtModSwitchOps<BE> for Module<BE> {
         target: GBFVBootstrappingModulus,
     ) -> Result<()>
     where
-        D: GLWEInfos + SetGBFVInfos,
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
     {
         BE::gbfv_switch_ptxt_mod_assign(self, dst, moduli, target)
     }

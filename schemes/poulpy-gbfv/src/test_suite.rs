@@ -5311,7 +5311,7 @@ where
         dense_to_sparse: *dense_to_sparse_layout,
         sparse_to_dense: Some(*sparse_to_dense_layout),
     };
-    let ((dense_to_sparse, sparse_to_dense), ()) = with_scratch::<BE, _>(layout.generate_tmp_bytes(module, 0), |scratch| {
+    let (dense_to_sparse, sparse_to_dense) = with_scratch::<BE, _>(layout.generate_tmp_bytes(module, 0), |scratch| {
         layout.generate_keys(
             module,
             sk,
@@ -5321,9 +5321,9 @@ where
             &mut Source::new([seed ^ 0x5A; 32]),
             &mut Source::new([!seed; 32]),
             scratch,
-            |_, _, _, _| (),
         )
-    });
+    })
+    .expect("valid encapsulation key parameters");
     let sparse_to_dense = sparse_to_dense.expect("the layout has a sparse-to-dense key");
     (
         prepare_switching_key(module, &dense_to_sparse),
@@ -6082,9 +6082,10 @@ where
 /// `gbfv_switch_ptxt_mod_assign` reinterprets a ciphertext of `m` under `t` as one of
 /// `(M / t) m` under each target `M`: `beta m` under `p`, `beta = p / t` the numerator of
 /// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the Magma binomial, a dense `t`
-/// and an integer `t` whose square exceeds a word. The data, the canonical flag and the noise
-/// estimate are unchanged, the ciphertext records the instance of `moduli`, a chain of switches
-/// equals the direct one, and switching back to `t` decrypts to `m` again.
+/// and an integer `t` whose square exceeds a word. The data and the canonical flag are
+/// unchanged, the noise estimate of the encryption is cleared, the ciphertext records the
+/// instance of `moduli`, a chain of switches equals the direct one, and switching back to `t`
+/// decrypts to `m` again.
 pub fn test_gbfv_switch_ptxt_mod<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVPtxtModSwitchImpl,
@@ -6108,11 +6109,8 @@ where
         let prepared = |which: GBFVBootstrappingModulus| prepare(module, moduli.get(which), &layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         encrypt(module, &mut ct, &pt, &prepared(T), &sk, &mut sources).unwrap();
-        let before = (
-            ciphertext_digits::<BE>(&ct),
-            ct.noise(),
-            GLWEToBackendRef::<BE>::is_canonical(&ct),
-        );
+        assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
+        let before = (ciphertext_digits::<BE>(&ct), GLWEToBackendRef::<BE>::is_canonical(&ct));
 
         // `M / t` for each target `M`.
         let p: IBig = IBig::from(t.characteristic().clone());
@@ -6132,13 +6130,10 @@ where
                 "{context}: must record the instance of the target"
             );
             assert!(
-                (
-                    ciphertext_digits::<BE>(ct),
-                    ct.noise(),
-                    GLWEToBackendRef::<BE>::is_canonical(ct)
-                ) == before,
-                "{context}: the switch changed the data, the noise estimate or the canonical flag"
+                (ciphertext_digits::<BE>(ct), GLWEToBackendRef::<BE>::is_canonical(ct)) == before,
+                "{context}: the switch changed the data or the canonical flag"
             );
+            assert!(ct.noise().is_none(), "{context}: the switch keeps no noise estimate");
             let message: Vec<IBig> = negacyclic_product(&flat, &embedded(&ratio(which), n));
             let expected: Vec<IBig> = target.flatten(&message).unwrap();
             let decrypted: Vec<IBig> = decrypt(module, ct, &prepared(which), &sk, CT_BASE2K).unwrap();

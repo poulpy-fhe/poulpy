@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::GLWEInfos;
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -24,7 +24,7 @@ pub unsafe trait GBFVPtxtModSwitchImpl: GBFVEncodingImpl {
         target: GBFVBootstrappingModulus,
     ) -> Result<()>
     where
-        D: GLWEInfos + SetGBFVInfos;
+        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos;
 }
 
 /// Selects the reference implementation of `GBFVPtxtModSwitchImpl` for `$be`.
@@ -39,7 +39,9 @@ macro_rules! impl_gbfv_ptxt_mod_switch_reference_full {
                 target: $crate::layouts::GBFVBootstrappingModulus,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEInfos + $crate::layouts::SetGBFVInfos,
+                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
+                    + ::poulpy_core::layouts::GLWEInfos
+                    + $crate::layouts::SetGBFVInfos,
             {
                 $crate::reference::ptxt_mod_switch::GBFVPtxtModSwitchReference::gbfv_switch_ptxt_mod_assign_reference(
                     module, dst, moduli, target,

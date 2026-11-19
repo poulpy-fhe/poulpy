@@ -1,7 +1,7 @@
 //! Public GBFV plaintext modulus switches.
 
 use anyhow::Result;
-use poulpy_core::layouts::GLWEInfos;
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut};
 
 use crate::{
     layouts::{GBFVBootstrappingModuli, GBFVBootstrappingModulus, SetGBFVInfos},
@@ -12,8 +12,9 @@ use crate::{
 /// `SetPlaintextModulus`.
 ///
 /// The switch reinterprets the ciphertext under another of the four moduli of
-/// [`GBFVBootstrappingModuli`] (`t`, `t^2`, `p`, `p^2`): its phase, data and noise estimate are
-/// unchanged, and only the plaintext modulus it records changes. A ciphertext of `m / M` under
+/// [`GBFVBootstrappingModuli`] (`t`, `t^2`, `p`, `p^2`): its phase, data and canonical flag are
+/// unchanged, it records the new plaintext modulus and, as an evaluation output, no noise
+/// estimate. A ciphertext of `m / M` under
 /// the modulus `M` is then one of `(M' / M) m / M'` under the target `M'`: from `t` to `p` the
 /// message becomes `beta m`, `beta = p / t` a ring element, and from `p` back to `t` a message
 /// `beta m` becomes `m`. The message stays exact only when `(M' / M) m` is a ring element; the
@@ -35,5 +36,5 @@ pub trait GBFVPtxtModSwitchOps<BE: GBFVPtxtModSwitchImpl> {
         target: GBFVBootstrappingModulus,
     ) -> Result<()>
     where
-        D: GLWEInfos + SetGBFVInfos;
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
 }
