@@ -4,7 +4,8 @@
 //! The matrices act on slot vectors in the natural order of the batch encoder: slot `k` of a
 //! ring of degree `d` is the value at `zeta^((-1)^(k mod 2) 5^(k div 2))`, `zeta` a primitive
 //! `2d`-th root of unity. Every matrix of a factorization is applied from right to left, as in
-//! Magma; [`group_factors`] multiplies consecutive factors into the matrices of the stages.
+//! Magma; [`group_factors`] multiplies consecutive factors into the matrices of the stages,
+//! and [`defining_moduli`] gives the modulus each stage's input is defined modulo.
 //!
 //! The SlotToCoeff product of [`GBFVEvalMapRoots::gbfv_factors`] on `dim` slots, with
 //! `nb_slots` of them used at the positions `sp k`, `sp = dim / nb_slots`, maps a slot vector
@@ -15,13 +16,19 @@
 //! multiples of `sp` back: slot `sp k` holds the coefficient at `sp j(k)`, the other slots are
 //! zero. For BFV, `nb_slots = dim`, `j` is the bit reversal.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
 
-use crate::layouts::{GBFVBatchEncoder, reduce};
-use crate::oep::GBFVEncodingImpl;
+use crate::{
+    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, negacyclic_mul, reduce},
+    oep::GBFVEncodingImpl,
+    polynomial::{galois_inverse, ring_automorphism},
+};
 
 /// A square sparse matrix over `Z / q`, its entries `(row, column) -> value` in `[1, q)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +277,106 @@ pub fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize]) -> R
         end -= size;
     }
     Ok(groups)
+}
+
+/// The defining modulus of each stage of a SlotToCoeff (`stc`) or CoeffToSlot map on `dim`
+/// slots, `nb_slots` of them used, grouped by `decomposition` in evaluation order as
+/// [`group_factors`] groups its factors: Magma's `ComputeDefiningModuli`. The input of a stage
+/// carries information only in the slots where its defining modulus vanishes and is defined
+/// only modulo it, so [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
+/// can flatten the constants of the stage modulo it, which keeps their coefficients, and the
+/// noise they add, small.
+///
+/// `base` is the modulus of the input of the first factor, `t`, or `t^2` for the lifted maps of
+/// ring bootstrapping, and `all_slots` the modulus once the information fills every slot, `p`,
+/// or `p^2` when lifting. With `F` factors, of which the first `log2(nb_slots)` (in SlotToCoeff
+/// order) keep the information in place and the other `nb_perm` are permutation factors that
+/// each spread it to twice as many slots, the modulus of the input of factor `i` is:
+/// - `base` for `i <= log2(nb_slots)`;
+/// - `d_(log2(nb_slots) + j) = d sigma_r(d)`, `d` the previous entry, for `1 <= j < nb_perm`, `r`
+///   the inverse of `5^(2^(nb_perm - 1 - j))` modulo `2 dim`, the rotation of the permutation,
+///   from larger to smaller offset;
+/// - `all_slots` after the last permutation factor, when there is one.
+///
+/// A SlotToCoeff stage takes the modulus of the input of its first factor, entry `b`, `b` the
+/// number of factors before it, and CoeffToSlot, its inverse, reads the sequence from the end,
+/// entry `F - b`. The products are computed at degree `dim`, which the automorphisms of the
+/// subring of degree `dim` act on as on the whole ring, and only the moduli of the stages are
+/// built, with their inverses; `base` and `all_slots` are returned as the same instances.
+///
+/// # Errors
+///
+/// When `dim` and `nb_slots` are not powers of two with `nb_slots <= dim`, `base` lives in a
+/// ring of degree above `dim`, or the sizes of `decomposition` are not positive or do not add
+/// up to the number of factors of [`GBFVEvalMapRoots::gbfv_factors`],
+/// `log2(nb_slots) + log2(min(nb_slots, dim / nb_slots))`.
+pub fn defining_moduli(
+    base: &Arc<GBFVPlaintextModulus>,
+    all_slots: &Arc<GBFVPlaintextModulus>,
+    dim: usize,
+    nb_slots: usize,
+    decomposition: &[usize],
+    stc: bool,
+) -> Result<Vec<Arc<GBFVPlaintextModulus>>> {
+    ensure!(
+        dim.is_power_of_two() && nb_slots.is_power_of_two() && nb_slots <= dim,
+        "defining moduli: the dimension and the number of slots must be powers of two, the slots at most the dimension"
+    );
+    ensure!(
+        base.n() <= dim,
+        "defining moduli: the base modulus must live in the ring of degree dim"
+    );
+    let log_nb_slots: usize = nb_slots.trailing_zeros() as usize;
+    let nb_perm: usize = if nb_slots == 1 {
+        0
+    } else {
+        nb_slots.min(dim / nb_slots).trailing_zeros() as usize
+    };
+    let factors: usize = log_nb_slots + nb_perm;
+    ensure!(
+        decomposition.iter().sum::<usize>() == factors && decomposition.iter().all(|&size| size > 0),
+        "defining moduli: the group sizes must be positive and add up to the number of factors"
+    );
+
+    // Entry `i` of the sequence, `0 <= i <= F`, for the stages; the products only up to the
+    // last entry a stage reads.
+    let entries: Vec<usize> = decomposition
+        .iter()
+        .scan(0usize, |before, &size| {
+            let entry: usize = if stc { *before } else { factors - *before };
+            *before += size;
+            Some(entry)
+        })
+        .collect();
+    let two_dim: i64 = 2 * dim as i64;
+    let mut products: Vec<Vec<IBig>> = Vec::new();
+    let last: usize = entries.iter().copied().filter(|&entry| entry < factors).max().unwrap_or(0);
+    if last > log_nb_slots {
+        let mut current: Vec<IBig> = vec![IBig::ZERO; dim];
+        for (index, c) in base.ptxt_mod().iter().enumerate() {
+            current[index * (dim / base.n())] = c.clone();
+        }
+        for index in 1..=last - log_nb_slots {
+            let rotation: i64 = (0..nb_perm - 1 - index).fold(5i64, |g, _| g * g % two_dim);
+            let conjugate: Vec<IBig> = ring_automorphism(&current, galois_inverse(rotation, dim));
+            current = negacyclic_mul(&current, &conjugate);
+            products.push(current.clone());
+        }
+    }
+
+    entries
+        .into_iter()
+        .map(|entry| {
+            if entry <= log_nb_slots {
+                Ok(base.clone())
+            } else if entry == factors {
+                Ok(all_slots.clone())
+            } else {
+                let coeffs: Vec<IBig> = products[entry - log_nb_slots - 1].clone();
+                Ok(Arc::new(GBFVPlaintextModulus::from_coeffs(coeffs)?))
+            }
+        })
+        .collect()
 }
 
 /// The roots of unity the eval map matrices are built from: a primitive root of order `order`
@@ -673,5 +780,147 @@ mod tests {
         assert!(group_factors(&factors, &[n]).is_ok());
         assert!(group_factors(&factors, &[n - 1]).is_err());
         assert!(group_factors(&factors, &[0, n]).is_err());
+    }
+
+    /// `a` at `zeta^e` modulo `p`, `a` of degree `n_a` dividing `dim`, `zeta` of order `2 dim`.
+    fn evaluate_mod_p(a: &GBFVPlaintextModulus, zeta: &UBig, e: i64, dim: usize, p: &UBig) -> UBig {
+        let ring: ConstDivisor = ConstDivisor::new(p.clone());
+        let step: i64 = e * (dim / a.n()) as i64;
+        let x = ring
+            .reduce(zeta.clone())
+            .pow(&UBig::from(step.rem_euclid(2 * dim as i64) as u64));
+        let zero = ring.reduce(0u8);
+        let value = a
+            .ptxt_mod()
+            .iter()
+            .rev()
+            .fold(zero.clone(), |acc, c| acc * &x + ring.reduce(reduce(c, p)));
+        value.residue()
+    }
+
+    /// The slots of degree `dim`, by their exponent, at which `a` vanishes modulo `p`.
+    fn zero_slots(a: &GBFVPlaintextModulus, eval: &Eval, zeta: &UBig, p: &UBig) -> BTreeSet<usize> {
+        (0..eval.dim)
+            .filter(|&k| evaluate_mod_p(a, zeta, eval.exps[k], eval.dim, p) == UBig::ZERO)
+            .collect()
+    }
+
+    /// For each map, the defining modulus of the input of every factor, one factor per stage,
+    /// vanishes modulo `p` on every slot that carries information into the factor, followed
+    /// from the used slots (all slots for CoeffToSlot) through the entries of the factors, and
+    /// the permutation factors double its zeros: `t` vanishes on the `nb_slots` used slots,
+    /// `d_j` on `nb_slots 2^j`, and `p` on all of them.
+    #[test]
+    fn defining_moduli_vanish_where_the_factors_read() {
+        let p: UBig = UBig::from(FERMAT_P);
+        for (dim, nb_slots) in [(64, 4), (64, 16), (32, 8), (128, 8), (16, 16)] {
+            let sparsity: usize = dim / nb_slots;
+            let (q, lifted) = root(FERMAT_P, 2 * dim as u64);
+            let zeta: UBig = &lifted % &p;
+            let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::new(&q, &lifted, 2 * dim).unwrap();
+            let eval: Eval = Eval::new(roots.clone(), dim);
+            // `t = X - zeta^(dim / sparsity)` in degree `sparsity` vanishes exactly at the used
+            // slots `sparsity k`; for BFV, `t = p`.
+            let t: GBFVPlaintextModulus = if sparsity == 1 {
+                GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap()
+            } else {
+                let a: UBig = ConstDivisor::new(p.clone())
+                    .reduce(zeta.clone())
+                    .pow(&UBig::from(dim / sparsity))
+                    .residue();
+                let mut coeffs: Vec<IBig> = vec![IBig::ZERO; sparsity];
+                coeffs[0] = -IBig::from(a);
+                coeffs[1] = IBig::ONE;
+                GBFVPlaintextModulus::from_coeffs(coeffs).unwrap()
+            };
+            let used: BTreeSet<usize> = (0..nb_slots).map(|k| sparsity * k).collect();
+            assert_eq!(
+                zero_slots(&t, &eval, &zeta, &p),
+                used,
+                "dim={dim}, nb_slots={nb_slots}: zeros of t"
+            );
+
+            let base: Arc<GBFVPlaintextModulus> = Arc::new(t);
+            let all: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
+            let log_nb_slots: usize = nb_slots.trailing_zeros() as usize;
+            for stc in [true, false] {
+                let context: String = format!("dim={dim}, nb_slots={nb_slots}, stc={stc}");
+                let factors: Vec<GBFVSparseMatrix> = roots.gbfv_factors(dim, nb_slots, stc).unwrap();
+                let count: usize = factors.len();
+                let moduli: Vec<Arc<GBFVPlaintextModulus>> =
+                    defining_moduli(&base, &all, dim, nb_slots, &vec![1; count], stc).unwrap();
+                assert_eq!(moduli.len(), count, "{context}: one modulus per stage");
+                // The slots that carry information into the next factor: the used slots into
+                // SlotToCoeff, all slots into CoeffToSlot.
+                let mut info: BTreeSet<usize> = if stc { used.clone() } else { (0..dim).collect() };
+                for (step, modulus) in moduli.iter().enumerate() {
+                    let zeros: BTreeSet<usize> = zero_slots(modulus, &eval, &zeta, &p);
+                    assert!(
+                        info.is_subset(&zeros),
+                        "{context}: the input of factor {step} carries information where its defining modulus does not vanish"
+                    );
+                    let entry: usize = if stc { step } else { count - step };
+                    let expected: usize = if entry <= log_nb_slots {
+                        nb_slots
+                    } else if entry == count {
+                        dim
+                    } else {
+                        nb_slots << (entry - log_nb_slots)
+                    };
+                    assert_eq!(zeros.len(), expected, "{context}: zeros of the modulus of factor {step}");
+                    // The factors apply from right to left: the last one first.
+                    info = factors[count - 1 - step]
+                        .entries()
+                        .filter(|(_, col, _)| info.contains(col))
+                        .map(|(row, _, _)| row)
+                        .collect();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn defining_moduli_of_grouped_stages() {
+        // `dim = 64`, `nb_slots = 16`: four CRT factors, then two permutation factors, so the
+        // sequence is `t` five times, `t sigma(t)` and `p`.
+        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap());
+        let p: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
+        let product: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[5, 1], true).unwrap();
+        // `sigma_r` with `r = 5^-1 = 77` modulo 128 maps `X - 2` at degree 4, `X^16 - 2` at degree
+        // 64, to `X^(16 * 77) - 2 = X^80 - 2 = -X^16 - 2`; the product `(X^16 - 2)(-X^16 - 2)` is
+        // `4 - X^32`, stored at degree 2 as `4 - X`.
+        assert_eq!(product[1].ptxt_mod(), &[4, -1].map(IBig::from));
+
+        let stc: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], true).unwrap();
+        assert!(Arc::ptr_eq(&stc[0], &t) && Arc::ptr_eq(&stc[1], &t), "the base is shared");
+        assert_eq!(stc[2].ptxt_mod(), product[1].ptxt_mod());
+        let cts: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], false).unwrap();
+        assert!(Arc::ptr_eq(&cts[0], &p), "CoeffToSlot starts from all slots");
+        assert!(Arc::ptr_eq(&cts[1], &t) && Arc::ptr_eq(&cts[2], &t));
+        // One slot: no factor and no stage.
+        assert!(defining_moduli(&t, &p, 4, 1, &[], true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn defining_moduli_rejects_invalid_parameters() {
+        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap());
+        let p: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
+        let error = |dim: usize, nb_slots: usize, decomposition: &[usize]| -> String {
+            defining_moduli(&t, &p, dim, nb_slots, decomposition, true)
+                .unwrap_err()
+                .to_string()
+        };
+        let shape: &str =
+            "defining moduli: the dimension and the number of slots must be powers of two, the slots at most the dimension";
+        assert_eq!(error(48, 16, &[6]), shape);
+        assert_eq!(error(64, 128, &[6]), shape);
+        assert_eq!(
+            error(2, 2, &[1]),
+            "defining moduli: the base modulus must live in the ring of degree dim"
+        );
+        let sizes: &str = "defining moduli: the group sizes must be positive and add up to the number of factors";
+        assert_eq!(error(64, 16, &[5]), sizes);
+        assert_eq!(error(64, 16, &[7]), sizes);
+        assert_eq!(error(64, 16, &[0, 6]), sizes);
     }
 }

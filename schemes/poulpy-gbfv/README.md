@@ -51,8 +51,9 @@ The crate currently exposes:
 - `polynomial`: bootstrapping polynomials precomputed on the host: the lowest digit removal
   polynomial modulo `p^2` (ring bootstrapping) and the lookup table polynomial modulo `p`
   (field bootstrapping);
-- `eval_map`: sparse matrices over `Z / p^e` and Magma's factorized SlotToCoeff and
-  CoeffToSlot maps, in the natural slot order, on the host;
+- `eval_map`: sparse matrices over `Z / p^e`, Magma's factorized SlotToCoeff and
+  CoeffToSlot maps, in the natural slot order, and the defining moduli of their stages, on
+  the host;
 - `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
   an optional folding constant and defining modulus, on Magma's baby-step giant-step schedule;
 - `GBFVLinearMapOps`: homomorphic evaluation of the precomputed linear maps

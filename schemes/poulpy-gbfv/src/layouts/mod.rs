@@ -25,6 +25,7 @@ pub use linear_map::GBFVLinearMap;
 pub use linear_map_prepared::GBFVLinearMapPrepared;
 pub use plaintext::*;
 pub use plaintext_modulus::GBFVPlaintextModulus;
+pub(crate) use plaintext_modulus::negacyclic_mul;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
