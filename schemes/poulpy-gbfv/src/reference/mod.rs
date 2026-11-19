@@ -9,9 +9,11 @@ pub mod automorphism;
 pub mod encryption;
 pub mod linear_map;
 pub mod mul;
+pub mod ptxt_mod_switch;
 
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;
 pub use encryption::GBFVEncryptionReference;
 pub use linear_map::GBFVLinearMapReference;
 pub use mul::GBFVMulReference;
+pub use ptxt_mod_switch::GBFVPtxtModSwitchReference;

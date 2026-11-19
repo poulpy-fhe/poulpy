@@ -58,8 +58,11 @@ The crate currently exposes:
 - `GBFVLinearMapOps`: homomorphic evaluation of the precomputed linear maps
   (`GBFVLinearMapPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearMapImpl` and its reference implementation in `reference`;
+- `GBFVPtxtModSwitchOps`: the switch of a ciphertext between the bootstrapping moduli
+  (`GBFVBootstrappingModulus`), which only changes the plaintext modulus it records, through
+  the extension point `GBFVPtxtModSwitchImpl` and its reference implementation in `reference`;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
-  decryption, addition, multiplication, automorphism, polynomial and linear map tests, generic over the backend, registered with
+  decryption, addition, multiplication, automorphism, polynomial, linear map and plaintext modulus switch tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
   `gbfv_encryption_parity_test_suite!`.
 

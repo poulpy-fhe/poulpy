@@ -14,3 +14,5 @@ poulpy_gbfv::impl_gbfv_linear_map_reference_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_linear_map_reference_full!(crate::NTT4x30Portable);
 poulpy_gbfv::impl_gbfv_polynomial_derived_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_polynomial_derived_full!(crate::NTT4x30Portable);
+poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!(crate::FFT64Portable);
+poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!(crate::NTT4x30Portable);

@@ -9,6 +9,7 @@ mod mul;
 mod noise;
 mod polynomial;
 mod preparation;
+mod ptxt_mod_switch;
 
 pub use add::GBFVAddOps;
 pub use automorphism::GBFVAutomorphismOps;
@@ -21,3 +22,4 @@ pub use polynomial::GBFVPolynomialOps;
 pub use preparation::{
     GBFVCiphertextPreparedFactory, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
 };
+pub use ptxt_mod_switch::GBFVPtxtModSwitchOps;

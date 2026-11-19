@@ -41,20 +41,21 @@ use crate::{
         GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
         GBFVEncryptOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVNoiseHostOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps,
+        GBFVPtxtModSwitchOps,
     },
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
     layouts::{
-        GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos,
-        GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled,
-        GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut, GBFVResiduesToBackendRef,
-        GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
+        GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVCiphertextAlloc, GBFVCiphertextOwned,
+        GBFVCiphertextPrepared, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared,
+        GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
+        GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
     oep::{
         GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl, GBFVMulImpl,
-        GBFVPolynomialImpl,
+        GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
     },
     polynomial::{galois_inverse, lowest_digit_removal_polynomial},
 };
@@ -5201,6 +5202,136 @@ where
     let _ = sk;
 }
 
+/// Switches `ct` to the modulus `target` of `moduli`.
+fn switch_ptxt_mod<BE>(
+    module: &Module<BE>,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    moduli: &GBFVBootstrappingModuli<BE>,
+    target: GBFVBootstrappingModulus,
+) -> Result<()>
+where
+    BE: GBFVPtxtModSwitchImpl,
+{
+    module.gbfv_switch_ptxt_mod_assign(ct, moduli, target)
+}
+
+/// `gbfv_switch_ptxt_mod_assign` reinterprets a ciphertext of `m` under `t` as one of
+/// `(M / t) m` under each target `M`: `beta m` under `p`, `beta = p / t` the numerator of
+/// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the Magma binomial, a dense `t`
+/// and an integer `t` whose square exceeds a word. The data, the canonical flag and the noise
+/// estimate are unchanged, the ciphertext records the instance of `moduli`, a chain of switches
+/// equals the direct one, and switching back to `t` decrypts to `m` again.
+pub fn test_gbfv_switch_ptxt_mod<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVPtxtModSwitchImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    use GBFVBootstrappingModulus::{P, PSquare, T, TSquare};
+    let mut sources: EncryptionSources = EncryptionSources::new(0x61);
+    let n: usize = module.n();
+    let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
+    let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
+    let cases = [
+        (magma_modulus(), 2, 9, CT_K),
+        (dense, 2, 3, CT_K),
+        (wide, 3, 6, 12 * CT_BASE2K),
+    ];
+    for (index, (t, e, log_n, k)) in cases.into_iter().enumerate() {
+        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
+        let layout: GLWELayout = ct_layout_at(n, 1, k);
+        let sk = secret(module, &layout, 1);
+        let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, index as u64, 52));
+        let prepared = |which: GBFVBootstrappingModulus| prepare(module, moduli.get(which), &layout, pt.encoded_k());
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &prepared(T), &sk, &mut sources).unwrap();
+        let before = (
+            ciphertext_digits::<BE>(&ct),
+            ct.noise(),
+            GLWEToBackendRef::<BE>::is_canonical(&ct),
+        );
+
+        // `M / t` for each target `M`.
+        let p: IBig = IBig::from(t.characteristic().clone());
+        let beta: Vec<IBig> = t.numerator().to_vec();
+        let ratio = |which: GBFVBootstrappingModulus| -> Vec<IBig> {
+            match which {
+                T => vec![IBig::ONE],
+                P => beta.clone(),
+                TSquare => t.ptxt_mod().to_vec(),
+                PSquare => beta.iter().map(|c| c * &p).collect(),
+            }
+        };
+        let check = |ct: &GBFVCiphertextOwned<BE>, which: GBFVBootstrappingModulus, context: &str| {
+            let target: &GBFVPlaintextModulus = moduli.get(which);
+            assert!(
+                ct.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, moduli.get(which))),
+                "{context}: must record the instance of the target"
+            );
+            assert!(
+                (
+                    ciphertext_digits::<BE>(ct),
+                    ct.noise(),
+                    GLWEToBackendRef::<BE>::is_canonical(ct)
+                ) == before,
+                "{context}: the switch changed the data, the noise estimate or the canonical flag"
+            );
+            let message: Vec<IBig> = negacyclic_product(&flat, &embedded(&ratio(which), n));
+            let expected: Vec<IBig> = target.flatten(&message).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, ct, &prepared(which), &sk, CT_BASE2K).unwrap();
+            assert_decrypts_to(target, &decrypted, &expected, context);
+        };
+
+        let context: String = format!("t={:?}", t.ptxt_mod());
+        for target in [P, TSquare, PSquare, T] {
+            switch_ptxt_mod(module, &mut ct, &moduli, target).unwrap();
+            check(&ct, target, &format!("{context}: t -> {target:?}"));
+            switch_ptxt_mod(module, &mut ct, &moduli, T).unwrap();
+            check(&ct, T, &format!("{context}: {target:?} -> t"));
+        }
+        for path in [[P, PSquare], [TSquare, P], [PSquare, TSquare]] {
+            for &target in &path {
+                switch_ptxt_mod(module, &mut ct, &moduli, target).unwrap();
+            }
+            check(&ct, path[1], &format!("{context}: t -> {path:?}"));
+        }
+    }
+}
+
+/// `gbfv_switch_ptxt_mod_assign` refuses, leaving the ciphertext unchanged, a ciphertext that
+/// records no plaintext modulus, one that records a modulus outside the bootstrapping moduli,
+/// even the `t` of other moduli, and one above the module degree.
+pub fn test_gbfv_switch_ptxt_mod_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVPtxtModSwitchImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    const OP: &str = "gbfv_switch_ptxt_mod_assign";
+    let n: usize = module.n();
+    let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &magma_modulus(), 2, 9).unwrap();
+    let refused = |ct: &mut GBFVCiphertextOwned<BE>, message: &str| {
+        let before = ciphertext_state::<BE>(ct);
+        let err = switch_ptxt_mod(module, ct, &moduli, GBFVBootstrappingModulus::P).unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        assert!(
+            ciphertext_state::<BE>(ct) == before,
+            "{message}: a refused call wrote the ciphertext"
+        );
+    };
+
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    refused(&mut ct, "the ciphertext records no plaintext modulus");
+    dirty::<BE>(&mut ct, 0x3C);
+    refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
+    let other: GBFVBootstrappingModuli<BE> =
+        GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), 2, 3).unwrap();
+    ct.set_ptxt_mod(other.t().clone());
+    refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
+
+    let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(2 * n, 1));
+    above.set_ptxt_mod(moduli.t().clone());
+    refused(&mut above, "the ciphertext degree exceeds the module degree");
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -5246,6 +5377,16 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_moduli() {
                 test_gbfv_bootstrapping_moduli(&module());
+            }
+
+            #[test]
+            fn gbfv_switch_ptxt_mod() {
+                test_gbfv_switch_ptxt_mod(&module());
+            }
+
+            #[test]
+            fn gbfv_switch_ptxt_mod_rejects_invalid_operands() {
+                test_gbfv_switch_ptxt_mod_rejects_invalid_operands(&module());
             }
 
             #[test]

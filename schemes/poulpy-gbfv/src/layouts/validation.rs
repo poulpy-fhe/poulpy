@@ -1,5 +1,5 @@
-//! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication and
-//! automorphism operations.
+//! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
+//! automorphism and plaintext modulus switch operations.
 
 use std::sync::Arc;
 
@@ -11,9 +11,9 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
-    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearMapPrepared, GBFVPlaintextModulus,
-    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled,
-    GBFVPolynomialPrepared, GBFVResiduesInfos,
+    GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVCiphertextPrepared, GBFVInfos,
+    GBFVLinearMapPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -546,6 +546,35 @@ where
 
 /// Refuses an even Galois element, or one whose automorphism does not fix the plaintext modulus
 /// `t`: `galois` must be 1 modulo `2 n_t`, as [`check_automorphism_operands`] documents.
+/// Refuses the ciphertext `dst` of a switch to another modulus of `moduli`: a degree above
+/// `module_n`, no recorded plaintext modulus, or one that is not one of the four moduli of
+/// `moduli`, so that the switch stays among the moduli of one encoder.
+pub(crate) fn check_ptxt_mod_switch_operands<BE, D>(
+    op: &'static str,
+    module_n: usize,
+    dst: &D,
+    moduli: &GBFVBootstrappingModuli<BE>,
+) -> Result<()>
+where
+    BE: GBFVEncodingImpl,
+    D: GLWEInfos + GBFVInfos,
+{
+    ensure!(
+        dst.n().as_usize() <= module_n,
+        "{op}: the ciphertext degree exceeds the module degree"
+    );
+    let recorded = dst
+        .ptxt_mod()
+        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    ensure!(
+        GBFVBootstrappingModulus::ALL
+            .iter()
+            .any(|&which| moduli.get(which) == recorded),
+        "{op}: the ciphertext records none of the bootstrapping moduli"
+    );
+    Ok(())
+}
+
 fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -> Result<()> {
     ensure!(galois.rem_euclid(2) == 1, "{op}: the Galois element must be odd");
     let index: i64 = 2 * t.n() as i64;

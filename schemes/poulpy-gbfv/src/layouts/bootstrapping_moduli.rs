@@ -8,6 +8,24 @@ use poulpy_hal::layouts::Module;
 use super::{GBFVBatchEncoder, GBFVPlaintextModulus};
 use crate::oep::GBFVEncodingImpl;
 
+/// One of the four plaintext moduli of [`GBFVBootstrappingModuli`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GBFVBootstrappingModulus {
+    /// The GBFV modulus `t`.
+    T,
+    /// Its square `t^2`.
+    TSquare,
+    /// The BFV modulus `p`, the characteristic of `t`.
+    P,
+    /// Its square `p^2`.
+    PSquare,
+}
+
+impl GBFVBootstrappingModulus {
+    /// The four moduli, in the order `t`, `t^2`, `p`, `p^2`.
+    pub const ALL: [Self; 4] = [Self::T, Self::TSquare, Self::P, Self::PSquare];
+}
+
 /// The plaintext moduli bootstrapping switches between, with the one batch encoder they share:
 /// the GBFV modulus `t`, its square `t^2`, and the BFV moduli `p` and `p^2`, `p` the prime
 /// characteristic of `t`. Ring bootstrapping uses all four, field bootstrapping `t` and `p`.
@@ -86,5 +104,15 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     /// The BFV plaintext modulus `p^2`.
     pub fn p_square(&self) -> &Arc<GBFVPlaintextModulus> {
         &self.p_square
+    }
+
+    /// The modulus `which`.
+    pub fn get(&self, which: GBFVBootstrappingModulus) -> &Arc<GBFVPlaintextModulus> {
+        match which {
+            GBFVBootstrappingModulus::T => &self.t,
+            GBFVBootstrappingModulus::TSquare => &self.t_square,
+            GBFVBootstrappingModulus::P => &self.p,
+            GBFVBootstrappingModulus::PSquare => &self.p_square,
+        }
     }
 }
