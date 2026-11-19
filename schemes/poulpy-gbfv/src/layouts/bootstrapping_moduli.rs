@@ -41,6 +41,11 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
             max_hensel_exponent >= 2,
             "bootstrapping moduli: the hensel lifting exponent must be at least 2"
         );
+        // One encoder, built from `t`, serves all four moduli, so that they keep reusing the same
+        // root of unity and their slots line up. The root is determined deterministically, but
+        // from the modulus the encoder is built from: a separate encoder per modulus is not
+        // guaranteed to pick the same root (one built from `p`, at which every root vanishes,
+        // would take `w_0` itself instead of the root of `t`).
         let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, ptxt_mod, max_hensel_exponent, log_n)?;
         let t_square: GBFVPlaintextModulus = ptxt_mod.square()?;
         let p: GBFVPlaintextModulus = encoder.characteristic_modulus(1)?;
