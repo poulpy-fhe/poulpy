@@ -51,6 +51,8 @@ The crate currently exposes:
 - `polynomial`: bootstrapping polynomials precomputed on the host: the lowest digit removal
   polynomial modulo `p^2` (ring bootstrapping) and the lookup table polynomial modulo `p`
   (field bootstrapping);
+- `bootstrapping_constants`: the constants of bootstrapping on the host: `beta = p / t`, its
+  square and the multipliers folded into the linear maps and polynomials;
 - `eval_map`: sparse matrices over `Z / p^e`, Magma's factorized SlotToCoeff and
   CoeffToSlot maps, in the natural slot order, and the defining moduli of their stages, on
   the host;
