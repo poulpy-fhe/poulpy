@@ -1,0 +1,659 @@
+//! The setup of GBFV bootstrapping: the material Magma's `RingBootstrappingSetup` and
+//! `FieldBootstrappingSetup` precompute, without the keys.
+
+use std::{collections::BTreeSet, fmt, sync::Arc};
+
+use anyhow::{Result, ensure};
+use dashu_int::{
+    IBig, UBig,
+    ops::{BitTest, UnsignedAbs},
+};
+use poulpy_core::layouts::{Degree, GLWEInfos, GLWEToBackendMut, Parity, TorusPrecision};
+use poulpy_hal::{
+    api::ModuleN,
+    layouts::{Module, ScratchArena},
+};
+
+use super::{
+    GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
+    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
+    GBFVPolynomialPrepared, coeffs::upload_coeffs, negacyclic_mul, validation::check_scratch,
+};
+use crate::{
+    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVScaledTraceOps},
+    bootstrapping_constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
+    eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
+    polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
+};
+
+/// The variant of GBFV bootstrapping, with the parameters only it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GBFVBootstrappingVariant {
+    /// Ring bootstrapping, eprint 2025/1104: digit extraction modulo `p^2` with the lowest digit
+    /// removal polynomial, evaluated under `t^2`.
+    Ring {
+        /// Whether every SlotToCoeff stage runs at the start, Magma's `stc_first`. Otherwise
+        /// the leading stages that keep the information in place (their factors together at
+        /// most `log2(nb_slots)`) run at the end, after the digit extraction.
+        stc_first: bool,
+    },
+    /// Field bootstrapping: digit extraction modulo `p` with a lookup table folded into the
+    /// noise removal polynomial, evaluated under `t`. The slots of the message lie in
+    /// `[0, lut.len())`, `lut.len()` the auxiliary modulus, and the bootstrapping maps `m` to
+    /// `lut[m]`; the identity table removes the noise only.
+    Field {
+        /// The lookup table, Magma's `lut`, its length the auxiliary modulus.
+        lut: Vec<UBig>,
+        /// The symmetry of the table, Magma's `is_structured_lut`.
+        symmetry: LutSymmetry,
+    },
+}
+
+/// The parameters of [`GBFVBootstrappingSetup`], Magma's arguments of `RingBootstrappingSetup`
+/// and `FieldBootstrappingSetup` other than the secret and `t`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GBFVBootstrappingParams {
+    /// The degree of the subring bootstrapping works in, Magma's `conductor / 2`: a power of two
+    /// at least the degree of `t` and at most the encoder's. It has `dim / t.n()` slots.
+    pub dim: usize,
+    /// The SlotToCoeff group sizes, in evaluation order (see
+    /// [`group_factors`](crate::eval_map::group_factors)).
+    pub stc_decomposition: Vec<usize>,
+    /// The CoeffToSlot group sizes, in evaluation order.
+    pub cts_decomposition: Vec<usize>,
+    /// The bound `B` of the noise the digit extraction removes, `[-B, B]`, Magma's `K`.
+    pub noise_bound: usize,
+    /// The variant and its own parameters.
+    pub variant: GBFVBootstrappingVariant,
+}
+
+/// The polynomial of the digit extraction, on the host: `el f(x)`, `f` of integer coefficients,
+/// evaluated under one of the bootstrapping moduli.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GBFVBootstrappingPolynomial {
+    coeffs: Vec<IBig>,
+    el: Option<Vec<IBig>>,
+    parity: Parity,
+    modulus: GBFVBootstrappingModulus,
+}
+
+impl GBFVBootstrappingPolynomial {
+    /// The coefficients of `f`, lowest degree first, centered modulo the characteristic of the
+    /// modulus: they stand for the same plaintexts under it.
+    pub fn coeffs(&self) -> &[IBig] {
+        &self.coeffs
+    }
+
+    /// The ring element `el` multiplying `f`, in the subring of `t`, or `None` for `1`.
+    pub fn el(&self) -> Option<&[IBig]> {
+        self.el.as_deref()
+    }
+
+    /// The parity of `f`.
+    pub fn parity(&self) -> Parity {
+        self.parity
+    }
+
+    /// The modulus `f` is evaluated under: `t^2` for ring bootstrapping, `t` for field
+    /// bootstrapping.
+    pub fn modulus(&self) -> GBFVBootstrappingModulus {
+        self.modulus
+    }
+
+    /// The width of the plaintexts the preparation takes: the coefficients of `f` and of `el`
+    /// fit in `pt_k - 2` bits.
+    pub fn pt_k(&self) -> TorusPrecision {
+        let bits: usize = self
+            .coeffs
+            .iter()
+            .chain(self.el.iter().flatten())
+            .map(|c| c.unsigned_abs().bit_len())
+            .max()
+            .unwrap_or(0);
+        TorusPrecision((bits + 2) as u32)
+    }
+}
+
+/// The precomputed material of GBFV bootstrapping, on the host, without the keys: Magma's
+/// `RingBootstrappingSetup` and `FieldBootstrappingSetup` up to the key generation.
+///
+/// With `t` of degree `n_t` and the `nb_slots = dim / n_t` slots of the subring of degree
+/// `dim`, it holds:
+/// - the SlotToCoeff and CoeffToSlot stages, in evaluation order: the factors of
+///   [`GBFVEvalMapRoots::gbfv_factors`] grouped by the decompositions, each precomputed by
+///   [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
+///   at degree `dim` and flattened modulo its [defining modulus](crate::eval_map::defining_moduli):
+///   from `t` and `p`, and for the CoeffToSlot stages of ring bootstrapping, which run under
+///   `p^2`, from `t^2` and `p^2`;
+/// - the constants of [`bootstrapping_constants`](crate::bootstrapping_constants) folded into
+///   the stages: field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage
+///   and [`beta`] into the last CoeffToSlot stage, ring bootstrapping [`beta_square`] into the
+///   last CoeffToSlot stage. Without a stage to fold into (one slot, no factors), a constant is
+///   left to the bootstrapping as [`Self::stc_multiplier`] or [`Self::cts_multiplier`];
+/// - the polynomial of the digit extraction: for ring bootstrapping the lowest digit removal
+///   polynomial of [`lowest_digit_removal_polynomial`] times [`ring_post_multiplier`], evaluated
+///   under `t^2`; for field bootstrapping the lookup table polynomial of [`lut_polynomial`] at
+///   the scale [`field_scale`], evaluated under `t`;
+/// - for ring bootstrapping without `stc_first`, the number of leading SlotToCoeff stages that
+///   run at the end, [`Self::stc_deferred`].
+///
+/// [`Self::prepare`] uploads it for the ciphertexts of one layout into a
+/// [`GBFVBootstrappingSetupPrepared`], and [`Self::galois_elements`] lists the automorphism
+/// keys the bootstrapping needs.
+pub struct GBFVBootstrappingSetup<BE: GBFVEncodingImpl> {
+    moduli: Arc<GBFVBootstrappingModuli<BE>>,
+    params: GBFVBootstrappingParams,
+    nb_slots: usize,
+    stc_maps: Vec<GBFVLinearMap>,
+    cts_maps: Vec<GBFVLinearMap>,
+    stc_deferred: usize,
+    stc_multiplier: Option<Vec<IBig>>,
+    cts_multiplier: Option<Vec<IBig>>,
+    polynomial: GBFVBootstrappingPolynomial,
+}
+
+impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingSetup<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBootstrappingSetup")
+            .field("moduli", &self.moduli)
+            .field("params", &self.params)
+            .field("nb_slots", &self.nb_slots)
+            .field("stc_stages", &self.stc_maps.len())
+            .field("cts_stages", &self.cts_maps.len())
+            .field("stc_deferred", &self.stc_deferred)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
+    /// Standard-arena bytes of [`Self::new`]: the precomputation of a stage at degree
+    /// `params.dim`.
+    pub fn tmp_bytes(module: &Module<BE>, moduli: &GBFVBootstrappingModuli<BE>, params: &GBFVBootstrappingParams) -> usize
+    where
+        Module<BE>: GBFVLinearMapHostOps<BE>,
+    {
+        module.gbfv_linear_map_precompute_host_tmp_bytes(params.dim, moduli.encoder())
+    }
+
+    /// Precomputes the bootstrapping material of the moduli `moduli`, built from `t`, for the
+    /// parameters `params` (see the type).
+    ///
+    /// # Errors
+    ///
+    /// When `params.dim` is not a power of two between the degree of `t` and the encoder's
+    /// degree; when `t` is not a prime of degree one; when a decomposition has a zero size or
+    /// sizes that do not add up to the number of factors, `log2(nb_slots) +
+    /// log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one slot; when the
+    /// noise intervals overlap, `2B >= p` for ring bootstrapping or `2B + 1 > floor(p /
+    /// lut.len())` for field bootstrapping (see [`lut_polynomial`]); when the lookup table has
+    /// fewer than two or more than `p` entries; and when `scratch` is below [`Self::tmp_bytes`].
+    pub fn new(
+        module: &Module<BE>,
+        moduli: Arc<GBFVBootstrappingModuli<BE>>,
+        params: GBFVBootstrappingParams,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<Self>
+    where
+        Module<BE>: GBFVLinearMapHostOps<BE>,
+    {
+        const OP: &str = "gbfv bootstrapping setup";
+        let encoder = moduli.encoder();
+        let t: &Arc<GBFVPlaintextModulus> = moduli.t();
+        let dim: usize = params.dim;
+        ensure!(
+            dim.is_power_of_two() && t.n() <= dim && dim <= encoder.n(),
+            "{OP}: the dimension must be a power of two between the degree of t and the encoder's degree"
+        );
+        let nb_slots: usize = dim / t.n();
+        let p: &UBig = encoder.characteristic();
+
+        // The constants folded into the stages, first SlotToCoeff and last CoeffToSlot, and the
+        // polynomial of the digit extraction.
+        let (stc_folding, cts_folding, polynomial) = match &params.variant {
+            GBFVBootstrappingVariant::Ring { .. } => {
+                let p_square: UBig = p * p;
+                let f: Vec<UBig> = lowest_digit_removal_polynomial(p, params.noise_bound)?;
+                let polynomial = GBFVBootstrappingPolynomial {
+                    coeffs: centered(&f, &p_square),
+                    el: Some(ring_post_multiplier(t, dim, nb_slots)?),
+                    parity: Parity::Full,
+                    modulus: GBFVBootstrappingModulus::TSquare,
+                };
+                (None, Some(beta_square(t)?), polynomial)
+            }
+            GBFVBootstrappingVariant::Field { lut, symmetry } => {
+                let auxiliary_modulus: UBig = UBig::from(lut.len());
+                let scale: UBig = field_scale(t, &auxiliary_modulus)?;
+                let f: Vec<UBig> = lut_polynomial(p, params.noise_bound, &scale, lut, *symmetry)?;
+                let polynomial = GBFVBootstrappingPolynomial {
+                    coeffs: centered(&f, p),
+                    el: None,
+                    parity: match symmetry {
+                        LutSymmetry::None => Parity::Full,
+                        LutSymmetry::Odd => Parity::Odd,
+                        LutSymmetry::Even => Parity::Even,
+                    },
+                    modulus: GBFVBootstrappingModulus::T,
+                };
+                let multiplier: Vec<IBig> = field_multiplier(t, dim, nb_slots, &auxiliary_modulus)?;
+                (Some(multiplier), Some(beta(t)?), polynomial)
+            }
+        };
+
+        // The stages and their defining moduli; the CoeffToSlot stages of ring bootstrapping
+        // run under `p^2`, so theirs start from `t^2` and end at `p^2`.
+        let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(encoder);
+        let stc_groups: Vec<GBFVSparseMatrix> =
+            group_factors(&roots.gbfv_factors(dim, nb_slots, true)?, &params.stc_decomposition)?;
+        let cts_groups: Vec<GBFVSparseMatrix> =
+            group_factors(&roots.gbfv_factors(dim, nb_slots, false)?, &params.cts_decomposition)?;
+        let stc_moduli = defining_moduli(t, moduli.p(), dim, nb_slots, &params.stc_decomposition, true)?;
+        let (cts_base, cts_all_slots) = match params.variant {
+            GBFVBootstrappingVariant::Ring { .. } => (moduli.t_square(), moduli.p_square()),
+            GBFVBootstrappingVariant::Field { .. } => (moduli.t(), moduli.p()),
+        };
+        let cts_moduli = defining_moduli(cts_base, cts_all_slots, dim, nb_slots, &params.cts_decomposition, false)?;
+        check_scratch(OP, Self::tmp_bytes(module, &moduli, &params), scratch.available())?;
+
+        let stc_maps: Vec<GBFVLinearMap> = precompute_stages(
+            module,
+            &moduli,
+            &stc_groups,
+            &stc_moduli,
+            dim,
+            stc_folding.as_deref(),
+            None,
+            scratch,
+        )?;
+        let cts_maps: Vec<GBFVLinearMap> = precompute_stages(
+            module,
+            &moduli,
+            &cts_groups,
+            &cts_moduli,
+            dim,
+            None,
+            cts_folding.as_deref(),
+            scratch,
+        )?;
+
+        // Without `stc_first`, the leading SlotToCoeff stages whose factors together keep the
+        // information in place run at the end: Magma's `stc_first_index - 1`.
+        let log_nb_slots: usize = nb_slots.trailing_zeros() as usize;
+        let stc_deferred: usize = match params.variant {
+            GBFVBootstrappingVariant::Ring { stc_first: false } => params
+                .stc_decomposition
+                .iter()
+                .scan(0usize, |sum, &size| {
+                    *sum += size;
+                    Some(*sum)
+                })
+                .take_while(|&sum| sum <= log_nb_slots)
+                .count(),
+            _ => 0,
+        };
+
+        Ok(Self {
+            stc_multiplier: stc_folding.filter(|_| stc_maps.is_empty()),
+            cts_multiplier: cts_folding.filter(|_| cts_maps.is_empty()),
+            moduli,
+            params,
+            nb_slots,
+            stc_maps,
+            cts_maps,
+            stc_deferred,
+            polynomial,
+        })
+    }
+}
+
+impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
+    /// The plaintext moduli and their batch encoder.
+    pub fn moduli(&self) -> &Arc<GBFVBootstrappingModuli<BE>> {
+        &self.moduli
+    }
+
+    /// The parameters.
+    pub fn params(&self) -> &GBFVBootstrappingParams {
+        &self.params
+    }
+
+    /// The number of slots, `dim / t.n()`.
+    pub fn nb_slots(&self) -> usize {
+        self.nb_slots
+    }
+
+    /// The SlotToCoeff stages, in evaluation order.
+    pub fn stc_maps(&self) -> &[GBFVLinearMap] {
+        &self.stc_maps
+    }
+
+    /// The CoeffToSlot stages, in evaluation order.
+    pub fn cts_maps(&self) -> &[GBFVLinearMap] {
+        &self.cts_maps
+    }
+
+    /// The number of leading SlotToCoeff stages, in evaluation order, that run at the end,
+    /// after the digit extraction: zero but for ring bootstrapping without `stc_first`.
+    pub fn stc_deferred(&self) -> usize {
+        self.stc_deferred
+    }
+
+    /// The constant multiplying the output of SlotToCoeff, when there is no stage to fold it
+    /// into: the [`field_multiplier`] of field bootstrapping with one slot.
+    pub fn stc_multiplier(&self) -> Option<&[IBig]> {
+        self.stc_multiplier.as_deref()
+    }
+
+    /// The constant multiplying the output of CoeffToSlot, when there is no stage to fold it
+    /// into: [`beta`] or [`beta_square`] with one slot.
+    pub fn cts_multiplier(&self) -> Option<&[IBig]> {
+        self.cts_multiplier.as_deref()
+    }
+
+    /// The polynomial of the digit extraction.
+    pub fn polynomial(&self) -> &GBFVBootstrappingPolynomial {
+        &self.polynomial
+    }
+
+    /// The Galois elements of the automorphism keys the bootstrapping of a degree-`n` ciphertext
+    /// needs, increasing and without the identity: those of every stage and those of the scaled
+    /// trace onto the subring of degree `nb_slots`.
+    ///
+    /// # Panics
+    ///
+    /// When `n` is not a power of two between `dim` and the module degree.
+    pub fn galois_elements(&self, module: &Module<BE>, n: Degree) -> Vec<i64>
+    where
+        BE: GBFVScaledTraceImpl,
+        Module<BE>: GBFVScaledTraceOps<BE>,
+    {
+        let mut elements: BTreeSet<i64> = self
+            .stc_maps
+            .iter()
+            .chain(&self.cts_maps)
+            .flat_map(|map| map.galois_elements(n.as_usize()))
+            .collect();
+        elements.extend(module.gbfv_scaled_trace_galois_elements(n, Degree(self.nb_slots as u32)));
+        elements.into_iter().collect()
+    }
+
+    /// The layout the plaintext modulus of the polynomial is prepared at for the ciphertexts of
+    /// the layout of `ct_infos`: for the plaintexts of [`GBFVBootstrappingPolynomial::pt_k`]
+    /// bits in whole digits of `base2k`, the width `el` is encoded at.
+    fn polynomial_ptxt_mod_layout<A: GLWEInfos>(&self, ct_infos: &A) -> GBFVPlaintextModulusPreparedLayout {
+        let base2k: usize = ct_infos.base2k().as_usize().max(1);
+        let pt_k: TorusPrecision = TorusPrecision(self.polynomial.pt_k().as_usize().next_multiple_of(base2k) as u32);
+        self.moduli.get(self.polynomial.modulus).prepared_layout(ct_infos, pt_k)
+    }
+}
+
+impl<BE> GBFVBootstrappingSetup<BE>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVPlaintextModulusPreparedFactory<BE>
+        + GBFVPlaintextAlloc<BE>
+        + GBFVScaledTraceOps<BE>
+        + ModuleN,
+{
+    /// Scratch of [`Self::prepare`] for the ciphertexts of the layout of `ct_infos`: the largest
+    /// of the preparations of the stages, of the plaintext modulus of the polynomial and of the
+    /// polynomial. The query of the last takes a prepared plaintext modulus, so this allocates
+    /// one, unprepared, at that layout.
+    pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
+        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(ct_infos);
+        let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
+        self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
+    }
+
+    fn prepare_query<A: GLWEInfos>(
+        &self,
+        module: &Module<BE>,
+        ct_infos: &A,
+        layout: &GBFVPlaintextModulusPreparedLayout,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    ) -> usize {
+        self.stc_maps
+            .iter()
+            .chain(&self.cts_maps)
+            .map(|map| module.gbfv_linear_map_prepare_host_tmp_bytes(map, ct_infos.base2k()))
+            .fold(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(layout), usize::max)
+            .max(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod))
+    }
+
+    /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
+    /// and `base2k`: the stages with
+    /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapOps::gbfv_linear_map_prepare_host),
+    /// the modulus of the polynomial (`t^2` or `t`) for that layout and plaintexts of the width
+    /// [`GBFVBootstrappingPolynomial::pt_k`] rounded up to whole digits, the polynomial with
+    /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialOps::gbfv_polynomial_prepare_host),
+    /// `el` embedded at the larger of its degree and the backend's minimum degree, at most `N`,
+    /// the grid of the inner product (`p^2` for ring bootstrapping, `p` for field bootstrapping)
+    /// and the Galois elements of [`Self::galois_elements`].
+    ///
+    /// # Errors
+    ///
+    /// When `N` is not a power of two between `dim` and the module degree, `dim` lies below
+    /// the backend's minimum degree without being `N`, `base2k` is zero, or `scratch` is below
+    /// [`Self::prepare_tmp_bytes`].
+    pub fn prepare<A: GLWEInfos>(
+        &self,
+        module: &Module<BE>,
+        ct_infos: &A,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
+        const OP: &str = "gbfv bootstrapping setup preparation";
+        let (n, dim): (usize, usize) = (ct_infos.n().as_usize(), self.params.dim);
+        ensure!(
+            n.is_power_of_two() && dim <= n && n <= module.n(),
+            "{OP}: the ciphertext degree must be a power of two between the dimension and the module degree"
+        );
+        ensure!(
+            dim == n || dim >= BE::MIN_DEGREE,
+            "{OP}: the dimension lies below the backend's minimum degree"
+        );
+        ensure!(ct_infos.base2k().as_usize() > 0, "{OP}: the base2k must be positive");
+        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(ct_infos);
+        let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
+        check_scratch(
+            OP,
+            self.prepare_query(module, ct_infos, &layout, &ptxt_mod),
+            scratch.available(),
+        )?;
+
+        module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(self.polynomial.modulus), scratch)?;
+        let el: Option<GBFVPlaintextOwned<BE>> = self.polynomial.el.as_deref().map(|el| {
+            let degree: usize = el.len().max(BE::MIN_DEGREE).min(n);
+            let stride: usize = degree / el.len();
+            let mut values: Vec<IBig> = vec![IBig::ZERO; degree];
+            for (index, c) in el.iter().enumerate() {
+                values[index * stride] = c.clone();
+            }
+            let mut pt: GBFVPlaintextOwned<BE> =
+                module.gbfv_plaintext_alloc(Degree(degree as u32), ct_infos.base2k(), self.polynomial.pt_k());
+            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
+            pt
+        });
+        let polynomial: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepare_host(
+            &self.polynomial.coeffs,
+            el.as_ref(),
+            self.polynomial.parity,
+            &ptxt_mod,
+            scratch,
+        )?;
+        let mut prepare_stages = |maps: &[GBFVLinearMap]| -> Result<Vec<GBFVLinearMapPrepared<BE>>> {
+            maps.iter()
+                .map(|map| module.gbfv_linear_map_prepare_host(map, ct_infos.base2k(), scratch))
+                .collect()
+        };
+        let stc_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.stc_maps)?;
+        let cts_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.cts_maps)?;
+        let grid_modulus: &Arc<GBFVPlaintextModulus> = match self.params.variant {
+            GBFVBootstrappingVariant::Ring { .. } => self.moduli.p_square(),
+            GBFVBootstrappingVariant::Field { .. } => self.moduli.p(),
+        };
+
+        Ok(GBFVBootstrappingSetupPrepared {
+            moduli: self.moduli.clone(),
+            params: self.params.clone(),
+            nb_slots: self.nb_slots,
+            grid: GBFVGrid::new(module, grid_modulus)?,
+            stc_maps,
+            cts_maps,
+            stc_deferred: self.stc_deferred,
+            stc_multiplier: self.stc_multiplier.clone(),
+            cts_multiplier: self.cts_multiplier.clone(),
+            polynomial,
+            polynomial_ptxt_mod: ptxt_mod,
+            galois_elements: self.galois_elements(module, ct_infos.n()),
+        })
+    }
+}
+
+/// A [`GBFVBootstrappingSetup`] prepared for the ciphertexts of one layout: the stages, the
+/// polynomial and its plaintext modulus on the backend, and the grid of the inner product,
+/// with the moduli, shared with the setup, and the Galois elements of the automorphism keys
+/// the bootstrapping needs at that degree.
+pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
+    moduli: Arc<GBFVBootstrappingModuli<BE>>,
+    params: GBFVBootstrappingParams,
+    nb_slots: usize,
+    grid: GBFVGrid<BE>,
+    stc_maps: Vec<GBFVLinearMapPrepared<BE>>,
+    cts_maps: Vec<GBFVLinearMapPrepared<BE>>,
+    stc_deferred: usize,
+    stc_multiplier: Option<Vec<IBig>>,
+    cts_multiplier: Option<Vec<IBig>>,
+    polynomial: GBFVPolynomialPrepared<BE>,
+    polynomial_ptxt_mod: GBFVPlaintextModulusPrepared<BE>,
+    galois_elements: Vec<i64>,
+}
+
+impl<BE: GBFVEncodingImpl + GBFVGridImpl> fmt::Debug for GBFVBootstrappingSetupPrepared<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBootstrappingSetupPrepared")
+            .field("moduli", &self.moduli)
+            .field("params", &self.params)
+            .field("nb_slots", &self.nb_slots)
+            .field("grid", &self.grid)
+            .field("stc_stages", &self.stc_maps.len())
+            .field("cts_stages", &self.cts_maps.len())
+            .field("stc_deferred", &self.stc_deferred)
+            .field("galois_elements", &self.galois_elements)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
+    /// The plaintext moduli and their batch encoder.
+    pub fn moduli(&self) -> &Arc<GBFVBootstrappingModuli<BE>> {
+        &self.moduli
+    }
+
+    /// The parameters.
+    pub fn params(&self) -> &GBFVBootstrappingParams {
+        &self.params
+    }
+
+    /// The number of slots, `dim / t.n()`.
+    pub fn nb_slots(&self) -> usize {
+        self.nb_slots
+    }
+
+    /// The grid of the inner product: `p^2` for ring bootstrapping, `p` for field
+    /// bootstrapping.
+    pub fn grid(&self) -> &GBFVGrid<BE> {
+        &self.grid
+    }
+
+    /// The prepared SlotToCoeff stages, in evaluation order.
+    pub fn stc_maps(&self) -> &[GBFVLinearMapPrepared<BE>] {
+        &self.stc_maps
+    }
+
+    /// The prepared CoeffToSlot stages, in evaluation order.
+    pub fn cts_maps(&self) -> &[GBFVLinearMapPrepared<BE>] {
+        &self.cts_maps
+    }
+
+    /// See [`GBFVBootstrappingSetup::stc_deferred`].
+    pub fn stc_deferred(&self) -> usize {
+        self.stc_deferred
+    }
+
+    /// See [`GBFVBootstrappingSetup::stc_multiplier`].
+    pub fn stc_multiplier(&self) -> Option<&[IBig]> {
+        self.stc_multiplier.as_deref()
+    }
+
+    /// See [`GBFVBootstrappingSetup::cts_multiplier`].
+    pub fn cts_multiplier(&self) -> Option<&[IBig]> {
+        self.cts_multiplier.as_deref()
+    }
+
+    /// The prepared polynomial of the digit extraction.
+    pub fn polynomial(&self) -> &GBFVPolynomialPrepared<BE> {
+        &self.polynomial
+    }
+
+    /// The plaintext modulus the polynomial is evaluated under, `t^2` or `t`, prepared for the
+    /// layout of the setup.
+    pub fn polynomial_ptxt_mod(&self) -> &GBFVPlaintextModulusPrepared<BE> {
+        &self.polynomial_ptxt_mod
+    }
+
+    /// The Galois elements of the automorphism keys the bootstrapping needs, increasing and
+    /// without the identity (see [`GBFVBootstrappingSetup::galois_elements`]).
+    pub fn galois_elements(&self) -> &[i64] {
+        &self.galois_elements
+    }
+}
+
+/// Precomputes the stages `groups` at degree `dim`, each flattened modulo its defining modulus,
+/// `first` folded into the first and `last` into the last (their product into a single one),
+/// as Magma's `AddLinearTransformations` folds `first_folding_const` and `last_folding_const`.
+#[allow(clippy::too_many_arguments)]
+fn precompute_stages<BE>(
+    module: &Module<BE>,
+    moduli: &GBFVBootstrappingModuli<BE>,
+    groups: &[GBFVSparseMatrix],
+    defining: &[Arc<GBFVPlaintextModulus>],
+    dim: usize,
+    first: Option<&[IBig]>,
+    last: Option<&[IBig]>,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<Vec<GBFVLinearMap>>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    let stages: usize = groups.len();
+    groups
+        .iter()
+        .zip(defining)
+        .enumerate()
+        .map(|(index, (matrix, modulus))| {
+            let folding: Option<Vec<IBig>> = match (first.filter(|_| index == 0), last.filter(|_| index + 1 == stages)) {
+                (Some(a), Some(b)) => Some(negacyclic_mul(a, b)),
+                (Some(a), None) | (None, Some(a)) => Some(a.to_vec()),
+                (None, None) => None,
+            };
+            module.gbfv_linear_map_precompute_host(moduli.encoder(), matrix, dim, folding.as_deref(), Some(modulus), scratch)
+        })
+        .collect()
+}
+
+/// The coefficients of `f`, in `[0, q)`, as their centered representatives modulo `q`.
+fn centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
+    f.iter()
+        .map(|c| {
+            if c << 1 > *q {
+                IBig::from(c.clone()) - IBig::from(q.clone())
+            } else {
+                IBig::from(c.clone())
+            }
+        })
+        .collect()
+}

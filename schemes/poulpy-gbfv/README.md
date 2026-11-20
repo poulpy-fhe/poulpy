@@ -11,6 +11,10 @@ The crate currently exposes:
   moduli over one prime `p`, and the backend's plans for every degree;
 - `GBFVBootstrappingModuli<BE>`: the moduli `t`, `t^2`, `p` and `p^2` that bootstrapping
   switches between, with the one batch encoder of `t` they share;
+- `GBFVBootstrappingSetup<BE>`: the precomputed material of ring or field bootstrapping
+  without the keys (the SlotToCoeff and CoeffToSlot stages with their constants folded in,
+  the polynomial of the digit extraction, the Galois elements of the keys), and
+  `GBFVBootstrappingSetupPrepared<BE>`, the same uploaded for one ciphertext layout;
 - `GBFVPlaintext`: an integer polynomial over core's `GLWEPlaintext`, in canonical
   digits, which encoding writes modulo `p^e` without reducing it modulo `t`;
 - `GBFVResidues`: slot values in a fixed format, in backend storage;
