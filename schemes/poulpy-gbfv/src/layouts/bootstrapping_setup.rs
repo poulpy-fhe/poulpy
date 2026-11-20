@@ -64,6 +64,9 @@ pub struct GBFVBootstrappingParams {
     pub cts_decomposition: Vec<usize>,
     /// The bound `B` of the noise the digit extraction removes, `[-B, B]`, Magma's `K`.
     pub noise_bound: usize,
+    /// The Hamming weight of the sparse secret of the encapsulation keys, Magma's `sparse_h`:
+    /// [`generate_keys`](GBFVBootstrappingSetup::generate_keys) samples it at this weight.
+    pub sparse_hamming_weight: usize,
     /// The variant and its own parameters.
     pub variant: GBFVBootstrappingVariant,
 }
