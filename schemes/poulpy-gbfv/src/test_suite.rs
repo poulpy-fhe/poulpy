@@ -7414,6 +7414,69 @@ where
     );
 }
 
+/// The keys of the bootstrapping tests at `N = 2^14`, for the setup and the ciphertexts of
+/// `layout`: the automorphism keys of the setup's Galois elements and the sparse-to-dense key of
+/// 5 digits of 68 bits and a guard digit under the dense secret, the tensor key of as many such
+/// digits as the products need, and the dense-to-sparse key of 3 digits of 17 bits and a guard
+/// digit.
+fn n14_keys_layout<BE>(
+    module: &Module<BE>,
+    setup: &GBFVBootstrappingSetup<BE>,
+    prepared: &GBFVBootstrappingSetupPrepared<BE>,
+    layout: &GLWELayout,
+) -> GBFVBootstrappingKeysLayout
+where
+    BE: GBFVEncodingImpl + GBFVGridImpl + GBFVLinearMapImpl + GBFVScaledTraceImpl,
+{
+    let galois: Vec<i64> = setup.galois_elements(module, layout.n);
+    let dense_key = |dnum: usize| GLWESwitchingKeyLayout {
+        n: layout.n,
+        base2k: layout.base2k,
+        dnum: Dnum(dnum as u32),
+        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        k_offset: TorusPrecision(0),
+        rank_in: layout.rank,
+        rank_out: layout.rank,
+    };
+    let tensor_k: usize = BOOT_K + prepared.polynomial_ptxt_mod().t_k().as_usize();
+    GBFVBootstrappingKeysLayout {
+        automorphism_keys: galois
+            .iter()
+            .map(|&g| {
+                (
+                    g,
+                    GLWEAutomorphismKeyLayout {
+                        n: layout.n,
+                        base2k: layout.base2k,
+                        dnum: Dnum(BOOT_DNUM as u32),
+                        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                        rank: layout.rank,
+                        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                    },
+                )
+            })
+            .collect(),
+        tensor_key: GLWETensorKeyLayout {
+            n: layout.n,
+            base2k: layout.base2k,
+            dnum: Dnum(tensor_k.div_ceil(BOOT_KEY_DIGIT) as u32),
+            k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+            rank: layout.rank,
+            k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        },
+        encapsulation: EncapsulationKeysLayout {
+            dense_to_sparse: GLWESwitchingKeyLayout {
+                dnum: Dnum((BOOT_SPARSE_K / BOOT_BASE2K) as u32),
+                k_aux: TorusPrecision(BOOT_BASE2K as u32),
+                k_digit: TorusPrecision(BOOT_BASE2K as u32),
+                ..dense_key(1)
+            },
+            sparse_to_dense: Some(dense_key(BOOT_DNUM)),
+        },
+    }
+}
+
 /// Bootstrapping with Magma's parameters and its tests (`Ring_bootstrapping_test.m`,
 /// `Field_bootstrapping_test.m`): the whole ring of degree `2^14` (conductor `2^15`),
 /// `p = 2^16 + 1`, `t = X^2048 - 4`, so 2048 slots, the SlotToCoeff and CoeffToSlot
@@ -7436,10 +7499,9 @@ where
 /// records `t` and decrypts to the expected slots. It prints the
 /// noise budget before and after.
 ///
-/// It then bootstraps again on the precision schedule measured at these parameters
-/// ([`GBFVBootstrappingLevels`]: each step a few bits above its noise, the polynomial dropping
-/// 12 bits per product), into a destination at the precision of the last step, prints both
-/// timings and asserts the same slots and a noise budget within 2 bits.
+/// It then bootstraps again on the calibrated precision schedule preset of these parameters
+/// (that of [`test_gbfv_bootstrapping_calibration_n14`]), into a destination at the precision of the last step, prints both timings
+/// and asserts the same slots and a noise budget within 2 bits.
 ///
 /// It then measures the computational budget a bootstrapped ciphertext leaves: the smallest
 /// input budget that still bootstraps, found by adding to the body of the input noise of
@@ -7499,55 +7561,8 @@ where
     let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
     module.glwe_secret_prepare(&mut sk, &raw);
 
-    // The keys: 5 digits of 68 bits under the dense secret, the sparse ciphertext's key of 3
-    // digits of 17 bits.
-    let dense_key = |dnum: usize| GLWESwitchingKeyLayout {
-        n: layout.n,
-        base2k: layout.base2k,
-        dnum: Dnum(dnum as u32),
-        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
-        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
-        k_offset: TorusPrecision(0),
-        rank_in: layout.rank,
-        rank_out: layout.rank,
-    };
-    let tensor_k: usize = BOOT_K + prepared.polynomial_ptxt_mod().t_k().as_usize();
     let galois: Vec<i64> = setup.galois_elements(module, layout.n);
-    let keys_layout = GBFVBootstrappingKeysLayout {
-        automorphism_keys: galois
-            .iter()
-            .map(|&g| {
-                (
-                    g,
-                    GLWEAutomorphismKeyLayout {
-                        n: layout.n,
-                        base2k: layout.base2k,
-                        dnum: Dnum(BOOT_DNUM as u32),
-                        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
-                        rank: layout.rank,
-                        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
-                    },
-                )
-            })
-            .collect(),
-        tensor_key: GLWETensorKeyLayout {
-            n: layout.n,
-            base2k: layout.base2k,
-            dnum: Dnum(tensor_k.div_ceil(BOOT_KEY_DIGIT) as u32),
-            k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
-            rank: layout.rank,
-            k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
-        },
-        encapsulation: EncapsulationKeysLayout {
-            dense_to_sparse: GLWESwitchingKeyLayout {
-                dnum: Dnum((BOOT_SPARSE_K / BOOT_BASE2K) as u32),
-                k_aux: TorusPrecision(BOOT_BASE2K as u32),
-                k_digit: TorusPrecision(BOOT_BASE2K as u32),
-                ..dense_key(1)
-            },
-            sparse_to_dense: Some(dense_key(BOOT_DNUM)),
-        },
-    };
+    let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout);
     // 128 bits of security against core's table, as the CKKS presets validate: the ciphertexts
     // and every key under the dense secret, the dense-to-sparse key under the sparse one.
     let dense = SecretSpec::of(&raw);
@@ -7697,26 +7712,8 @@ where
         "the bootstrapped ciphertext decrypts to the expected slots"
     );
 
-    // The same bootstrapping on the precision schedule measured at these parameters: each step
-    // a few bits above the noise of its result, the polynomial dropping 12 bits per product.
-    let limbs = |l: usize| TorusPrecision((l * BOOT_BASE2K) as u32);
-    let levels: GBFVBootstrappingLevels = if ring {
-        GBFVBootstrappingLevels {
-            leading_k: limbs(4),
-            cts_k: [17, 17, 16].map(limbs).to_vec(),
-            poly_k: limbs(16),
-            poly_level_drop: TorusPrecision(12),
-            deferred_k: [10, 10].map(limbs).to_vec(),
-        }
-    } else {
-        GBFVBootstrappingLevels {
-            leading_k: limbs(5),
-            cts_k: [18, 18, 17].map(limbs).to_vec(),
-            poly_k: limbs(17),
-            poly_level_drop: TorusPrecision(12),
-            deferred_k: Vec::new(),
-        }
-    };
+    // The same bootstrapping on the calibrated precision schedule of these parameters.
+    let levels: GBFVBootstrappingLevels = n14_levels(ring);
     let leveled: GBFVBootstrappingSetupPrepared<BE> =
         with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, &layout, &levels), |scratch| {
             setup.prepare_with_levels(module, &layout, &levels, scratch)
@@ -7817,6 +7814,8 @@ struct SmallBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrapp
     layout: GLWELayout,
     sk: PreparedSecret<BE>,
     sparse_k: usize,
+    /// The Hamming weight of the dense secret.
+    dense_h: usize,
 }
 
 /// The setup, prepared setup and keys of a [`SmallBootstrapping`] of `variant` in the subring of
@@ -7862,7 +7861,84 @@ where
         layout,
         sk,
         sparse_k,
+        dense_h: HAMMING_WEIGHT.min(module.n()),
     }
+}
+
+/// A [`SmallBootstrapping`] at the parameters of the `N = 2^14` tests
+/// ([`test_magma_bootstrapping`]): the whole ring of degree `2^14`, `t = X^2048 - 4`, the
+/// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
+/// ciphertexts of 323 bits, the keys of [`n14_keys_layout`] and the sparse precision of 51
+/// bits; the secret and keys of `seed` ([`SmallBootstrapping::seeded_keys`]).
+fn n14_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant, seed: u8) -> SmallBootstrapping<BE>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>:
+        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+{
+    let n: usize = 1 << MAGMA_LOG_N;
+    assert_eq!(module.n(), n, "the N = 2^14 parameters take a module of degree 2^14");
+    let t: GBFVPlaintextModulus = magma_ring_bootstrapping_modulus();
+    let moduli: Arc<GBFVBootstrappingModuli<BE>> = Arc::new(GBFVBootstrappingModuli::new(module, &t, 2, MAGMA_LOG_N).unwrap());
+    let params = GBFVBootstrappingParams {
+        dim: n,
+        stc_decomposition: vec![5, 5, 4],
+        cts_decomposition: vec![4, 5, 5],
+        noise_bound: MAGMA_K,
+        sparse_hamming_weight: MAGMA_SPARSE_H,
+        variant,
+    };
+    let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
+    let layout: GLWELayout = ct_layout_at(n, 1, BOOT_K);
+    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+    let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout);
+    let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
+    SmallBootstrapping {
+        moduli,
+        setup,
+        prepared,
+        keys,
+        keys_layout,
+        layout,
+        sk,
+        sparse_k: BOOT_SPARSE_K,
+        dense_h: MAGMA_DENSE_H,
+    }
+}
+
+/// A dense secret of Hamming weight `dense_h` at the layout `layout` and the bootstrapping keys of
+/// `setup` under it, of the layouts `keys_layout`, all drawn from sources of `seed`.
+fn seeded_keys<BE>(
+    module: &Module<BE>,
+    setup: &GBFVBootstrappingSetup<BE>,
+    keys_layout: &GBFVBootstrappingKeysLayout,
+    layout: &GLWELayout,
+    dense_h: usize,
+    seed: u8,
+) -> (PreparedSecret<BE>, GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(layout);
+    module.glwe_secret_fill_ternary_hw(&mut raw, dense_h, &mut Source::new([seed; 32]));
+    let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(layout);
+    module.glwe_secret_prepare(&mut sk, &raw);
+    let set = with_wiped_scratch::<BE, _>(keys_layout.generate_tmp_bytes(module), |scratch| {
+        setup.generate_keys(
+            module,
+            &raw,
+            keys_layout,
+            &mut Source::new([seed ^ 0x11; 32]),
+            &mut Source::new([seed ^ 0x22; 32]),
+            &mut Source::new([seed ^ 0x33; 32]),
+            scratch,
+        )
+    })
+    .unwrap();
+    let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
+        with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap();
+    (sk, keys)
 }
 
 impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> SmallBootstrapping<BE> {
@@ -7975,6 +8051,227 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             .into_iter()
             .map(|slot| slot % p)
             .collect()
+    }
+}
+
+/// The seeds a precision schedule is calibrated over: each draws its own dense secret, keys and
+/// encryption.
+const CALIBRATION_SEEDS: [u8; 5] = [1, 2, 3, 4, 5];
+
+/// The noise budget a calibrated schedule may lose against the bootstrapping without one, in bits.
+const CALIBRATION_TOLERANCE: f64 = 1.0;
+
+/// The precision schedule of `boot`, calibrated over [`CALIBRATION_SEEDS`] on the slots `vector`:
+/// starting from every step at the precision of the setup's layout with no drop, each precision of
+/// the schedule is lowered by whole limbs to the lowest at which every seed still bootstraps to the
+/// expected slots and the lowest noise budget of the seeds stays at most [`CALIBRATION_TOLERANCE`]
+/// below their lowest without a schedule: the budget every seed keeps, which a per-seed comparison
+/// would blur with the sampling noise of each run's maximum. The knobs share that tolerance, so they go in the order of the time they
+/// save: the leading precision, which the inner product's rounding makes almost noise-neutral and
+/// which stays at least the inner product's sparse precision, then the polynomial's precision and drop (by 4 bits), the CoeffToSlot stages and the deferred
+/// SlotToCoeff stages. Each lowest is found by a binary search, the budget falling with the
+/// precision.
+fn calibrate_levels<BE>(module: &Module<BE>, boot: &mut SmallBootstrapping<BE>, vector: &[UBig]) -> GBFVBootstrappingLevels
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    let variant: GBFVBootstrappingVariant = boot.setup.params().variant.clone();
+    let expected: Vec<UBig> = bootstrapped_slots(&variant, vector, boot.moduli.encoder().characteristic());
+    let nb: usize = boot.setup.nb_slots();
+    // The start: every step at the precision of the layout, no drop.
+    let k: TorusPrecision = boot.layout.k;
+    let limb: u32 = boot.layout.base2k.as_u32();
+    // The leading precision only has to keep the slots: no lower than the precision the inner
+    // product reads, which keeps a margin above the abrupt failure below it.
+    let sparse_floor: u32 = (boot.sparse_k as u32).div_ceil(limb) * limb;
+    let mut levels = GBFVBootstrappingLevels {
+        leading_k: k,
+        cts_k: vec![k; boot.prepared.cts_maps().len()],
+        poly_k: k,
+        poly_level_drop: TorusPrecision(0),
+        deferred_k: vec![k; boot.setup.stc_deferred()],
+    };
+    // Each seed: its secret and keys and its encryption; the lowest budget of the seeds without
+    // a schedule.
+    let mut seeds = Vec::new();
+    let mut baseline: f64 = f64::INFINITY;
+    for &seed in &CALIBRATION_SEEDS {
+        let (mut sk, mut keys) = seeded_keys(
+            module,
+            &boot.setup,
+            &boot.keys_layout,
+            &boot.layout,
+            boot.dense_h,
+            0x40 + seed,
+        );
+        std::mem::swap(&mut boot.sk, &mut sk);
+        std::mem::swap(&mut boot.keys, &mut keys);
+        let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, 0x60 + seed);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
+        assert_eq!(boot.slots(module, &out, nb), expected, "seed {seed}: without a schedule");
+        let budget: f64 = noise_budget(module, &out, &boot.sk).unwrap();
+        std::mem::swap(&mut boot.sk, &mut sk);
+        std::mem::swap(&mut boot.keys, &mut keys);
+        baseline = baseline.min(budget);
+        seeds.push((sk, keys, ct));
+    }
+    let mut fits = |levels: &GBFVBootstrappingLevels| -> bool {
+        let prepared: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
+            boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, levels),
+            |scratch| boot.setup.prepare_with_levels(module, &boot.layout, levels, scratch),
+        )
+        .unwrap();
+        let saved: GBFVBootstrappingSetupPrepared<BE> = std::mem::replace(&mut boot.prepared, prepared);
+        let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
+        let mut worst: f64 = f64::INFINITY;
+        let mut correct: bool = true;
+        for (sk, keys, ct) in seeds.iter_mut() {
+            std::mem::swap(&mut boot.sk, sk);
+            std::mem::swap(&mut boot.keys, keys);
+            let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, out_k);
+            correct &= boot.slots(module, &out, nb) == expected;
+            worst = worst.min(noise_budget(module, &out, &boot.sk).unwrap());
+            std::mem::swap(&mut boot.sk, sk);
+            std::mem::swap(&mut boot.keys, keys);
+            if !correct {
+                break;
+            }
+        }
+        boot.prepared = saved;
+        let fine: bool = correct && worst >= baseline - CALIBRATION_TOLERANCE;
+        let verdict: String = match (correct, fine) {
+            (false, _) => "fails: wrong slots".into(),
+            (true, false) => format!("fails: {:+.1} bits", worst - baseline),
+            (true, true) => format!("fits: {:+.1} bits", worst - baseline),
+        };
+        eprintln!("calibration: {} -> {verdict}", levels_in_limbs(levels));
+        fine
+    };
+
+    // Binary search of the lowest value of one knob, by `step`, from `floor` to its current value.
+    let mut lowest = |levels: &mut GBFVBootstrappingLevels,
+                      knob: &dyn Fn(&mut GBFVBootstrappingLevels) -> &mut TorusPrecision,
+                      step: u32,
+                      floor: u32,
+                      ascending: bool| {
+        let current: u32 = knob(levels).as_u32();
+        // Candidates in the order of decreasing precision (increasing drop): the last that fits.
+        let candidates: Vec<u32> = if ascending {
+            (0..).map(|i| current + i * step).take_while(|&v| v <= floor).collect()
+        } else {
+            (0..).map(|i| current - i * step).take_while(|&v| v >= floor).collect()
+        };
+        let (mut good, mut bad): (usize, usize) = (0, candidates.len());
+        while bad - good > 1 {
+            let mid: usize = (good + bad) / 2;
+            let mut candidate: GBFVBootstrappingLevels = levels.clone();
+            *knob(&mut candidate) = TorusPrecision(candidates[mid]);
+            if fits(&candidate) {
+                good = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        *knob(levels) = TorusPrecision(candidates[good]);
+    };
+
+    lowest(&mut levels, &|l| &mut l.leading_k, limb, sparse_floor, false);
+    lowest(&mut levels, &|l| &mut l.poly_k, limb, limb, false);
+    lowest(&mut levels, &|l| &mut l.poly_level_drop, 4, 16, true);
+    for i in 0..levels.cts_k.len() {
+        lowest(&mut levels, &move |l| &mut l.cts_k[i], limb, limb, false);
+    }
+    for i in 0..levels.deferred_k.len() {
+        lowest(&mut levels, &move |l| &mut l.deferred_k[i], limb, limb, false);
+    }
+    levels
+}
+
+/// `levels` in limbs of 17 bits, the drop in bits, for the calibration's report.
+fn levels_in_limbs(levels: &GBFVBootstrappingLevels) -> String {
+    let limbs = |k: &TorusPrecision| (k.as_usize() / BOOT_BASE2K).to_string();
+    format!(
+        "leading {}, cts [{}], poly {} (drop {}), deferred [{}]",
+        limbs(&levels.leading_k),
+        levels.cts_k.iter().map(limbs).collect::<Vec<_>>().join(", "),
+        limbs(&levels.poly_k),
+        levels.poly_level_drop.as_u32(),
+        levels.deferred_k.iter().map(limbs).collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// Calibrates the precision schedules of ring and field bootstrapping at the parameters of the
+/// `N = 2^14` tests ([`test_magma_bootstrapping`]) over five seeds, each drawing its own secret,
+/// keys and encryption: starting from every step at full precision, each precision is lowered by
+/// whole limbs to the lowest at which every seed bootstraps to the expected slots and the lowest
+/// noise budget of the seeds stays within 1 bit of its lowest without a schedule. It reports the
+/// schedules and asserts the pinned presets of the `N = 2^14` tests: a change that moves the
+/// noise fails here until the presets are re-pinned.
+pub fn test_gbfv_bootstrapping_calibration_n14<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    for variant in [
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+        magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+    ] {
+        let mut boot: SmallBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0x40);
+        let p: UBig = boot.moduli.encoder().characteristic().clone();
+        let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB0);
+        let levels: GBFVBootstrappingLevels = calibrate_levels(module, &mut boot, &vector);
+        eprintln!("calibrated {variant:?}: {}", levels_in_limbs(&levels));
+        let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
+        assert_eq!(
+            levels,
+            n14_levels(ring),
+            "{variant:?}: the calibration moved, re-pin the preset"
+        );
+    }
+}
+
+/// Calibrates the precision schedules of ring and field bootstrapping at the small test
+/// parameters (`N = 512`, `t = X^32 - 2`), with 4 slots in the subring of degree 64 and with one
+/// slot, as [`test_gbfv_bootstrapping_calibration_n14`] does, reports them and asserts the pinned
+/// presets of the small-parameter tests.
+pub fn test_gbfv_bootstrapping_calibration_small<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+        for variant in [
+            GBFVBootstrappingVariant::Ring { stc_first: false },
+            magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+        ] {
+            let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let p: UBig = boot.moduli.encoder().characteristic().clone();
+            let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC1);
+            let levels: GBFVBootstrappingLevels = calibrate_levels(module, &mut boot, &vector);
+            eprintln!("calibrated {variant:?}, dim {dim}: {}", levels_in_limbs(&levels));
+            let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
+            assert_eq!(
+                levels,
+                small_levels(ring, dim == 16),
+                "{variant:?}, dim {dim}: the calibration moved, re-pin the preset"
+            );
+        }
     }
 }
 
@@ -8214,7 +8511,7 @@ where
         let nb: usize = boot.setup.nb_slots();
         assert_eq!(boot.slots(module, &out, nb), expected, "{variant:?}: the bootstrapped slots");
 
-        let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
+        let levels: GBFVBootstrappingLevels = small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), false);
         boot.prepared = with_scratch::<BE, _>(
             boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
             |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
@@ -8500,19 +8797,61 @@ where
     }
 }
 
-/// The precision schedule of the small-parameter tests (limbs of 17 bits, at most 19), measured
-/// as the Magma-parameter one: each step a few bits above the noise of its result, which is
-/// smaller here, so the precisions are higher; the polynomial drops 4 bits per product. Without
-/// stages (one slot), the noise of the polynomial lies close to its rounding at 18 limbs, so it
-/// keeps the full precision.
-fn small_levels(cts: usize, deferred: usize) -> GBFVBootstrappingLevels {
-    let limbs = |l: usize| TorusPrecision((l * CT_BASE2K) as u32);
+/// A precision schedule in limbs of 17 bits (`leading`, `cts`, `poly`, `deferred`) and a drop of
+/// `drop` bits per product of the polynomial.
+fn levels_in_limbs_of(leading: usize, cts: &[usize], poly: usize, drop: u32, deferred: &[usize]) -> GBFVBootstrappingLevels {
+    let limbs = |l: &usize| TorusPrecision((l * BOOT_BASE2K) as u32);
     GBFVBootstrappingLevels {
-        leading_k: limbs(6),
-        cts_k: vec![limbs(18); cts],
-        poly_k: limbs(if cts == 0 { 19 } else { 18 }),
-        poly_level_drop: TorusPrecision(4),
-        deferred_k: vec![limbs(14); deferred],
+        leading_k: limbs(&leading),
+        cts_k: cts.iter().map(limbs).collect(),
+        poly_k: limbs(&poly),
+        poly_level_drop: TorusPrecision(drop),
+        deferred_k: deferred.iter().map(limbs).collect(),
+    }
+}
+
+/// The precision schedule preset of the small test parameters ([`small_bootstrapping`]), for ring
+/// or field bootstrapping with 4 slots in the subring of degree 64 or with one slot: calibrated by
+/// [`test_gbfv_bootstrapping_calibration_small`] over [`CALIBRATION_SEEDS`] (2026-11-23), every
+/// seed bootstrapping correctly and the lowest noise budget at most [`CALIBRATION_TOLERANCE`]
+/// below the lowest without a schedule. In limbs of 17 bits out of 19, the drop in bits:
+///
+/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred |
+/// |---|---|---|---|---|
+/// | ring, 4 slots | 5 | 17, 17, 17 | 17 (12) | 13, 13 |
+/// | field, 4 slots | 5 | 18, 18, 18 | 18 (8) | |
+/// | ring, one slot | 5 | | 18 (12) | |
+/// | field, one slot | 5 | | 19 (8) | |
+///
+/// The leading precision is the floor of the calibration, the 85 bits the inner product reads.
+fn small_levels(ring: bool, one_slot: bool) -> GBFVBootstrappingLevels {
+    match (ring, one_slot) {
+        (true, false) => levels_in_limbs_of(5, &[17, 17, 17], 17, 12, &[13, 13]),
+        (false, false) => levels_in_limbs_of(5, &[18, 18, 18], 18, 8, &[]),
+        (true, true) => levels_in_limbs_of(5, &[], 18, 12, &[]),
+        (false, true) => levels_in_limbs_of(5, &[], 19, 8, &[]),
+    }
+}
+
+/// The precision schedule preset of the `N = 2^14` tests ([`n14_bootstrapping`]), for ring or
+/// field bootstrapping: calibrated by [`test_gbfv_bootstrapping_calibration_n14`] over
+/// [`CALIBRATION_SEEDS`] (2026-11-23), every seed bootstrapping correctly and the lowest noise
+/// budget at most [`CALIBRATION_TOLERANCE`] below the lowest without a schedule. In limbs of 17
+/// bits out of 19, the drop in bits:
+///
+/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred |
+/// |---|---|---|---|---|
+/// | ring | 3 | 17, 16, 16 | 16 (16) | 9, 8 |
+/// | field | 8 | 18, 17, 17 | 17 (8) | |
+///
+/// The ring leading precision is the floor of the calibration, the 51 bits the inner product reads;
+/// field bootstrapping runs its three SlotToCoeff stages at the leading precision, whose rounding
+/// they amplify, so it keeps 8 limbs.
+fn n14_levels(ring: bool) -> GBFVBootstrappingLevels {
+    if ring {
+        levels_in_limbs_of(3, &[17, 16, 16], 16, 16, &[9, 8])
+    } else {
+        levels_in_limbs_of(8, &[18, 17, 17], 17, 8, &[])
     }
 }
 
@@ -8546,7 +8885,8 @@ where
             let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
             let plain_budget: f64 = noise_budget(module, &plain, &boot.sk).unwrap();
 
-            let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
+            let levels: GBFVBootstrappingLevels =
+                small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), dim == 16);
             let leveled = with_scratch::<BE, _>(
                 boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
                 |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
@@ -8761,6 +9101,18 @@ macro_rules! gbfv_backend_test_suite {
             #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_field_bootstrapping() {
                 test_gbfv_field_bootstrapping(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14() {
+                test_gbfv_bootstrapping_calibration_n14(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "calibration over five seeds; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_small() {
+                test_gbfv_bootstrapping_calibration_small(&module());
             }
 
             #[test]
