@@ -83,8 +83,9 @@ pub struct GBFVBootstrappingParams {
 /// less, a key switch included: it reads fewer limbs and gadget digits of the same keys. Each
 /// precision is therefore best set a few bits above the noise of the step's result (8 bits in
 /// the Magma-parameter tests), which grows from the inner product on. The schedule is the
-/// caller's: [`GBFVBootstrappingSetup::prepare_with_levels`] takes it, and bootstrapping without
-/// one runs every step at the precision `k`.
+/// caller's: [`GBFVBootstrappingSetup::prepare_with_levels`] takes it, and
+/// [`GBFVBootstrappingSetup::prepare`] sets the schedule of every step at the precision `k`,
+/// with no drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
     /// The precision the input is switched down to first, at which the SlotToCoeff stages
@@ -479,7 +480,7 @@ where
     /// The queries of the polynomial and of the multipliers take a prepared plaintext modulus,
     /// so this allocates them, unprepared, at their layouts.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
-        self.prepare_scheduled_tmp_bytes(module, ct_infos, None)
+        self.prepare_scheduled_tmp_bytes(module, ct_infos, &self.full_levels(ct_infos.k()))
     }
 
     /// Scratch of [`Self::prepare_with_levels`]: [`Self::prepare_tmp_bytes`], the polynomial at
@@ -490,7 +491,7 @@ where
         ct_infos: &A,
         levels: &GBFVBootstrappingLevels,
     ) -> usize {
-        self.prepare_scheduled_tmp_bytes(module, ct_infos, Some(levels))
+        self.prepare_scheduled_tmp_bytes(module, ct_infos, levels)
     }
 
     /// Scratch of [`Self::prepare_scheduled`].
@@ -498,7 +499,7 @@ where
         &self,
         module: &Module<BE>,
         ct_infos: &A,
-        levels: Option<&GBFVBootstrappingLevels>,
+        levels: &GBFVBootstrappingLevels,
     ) -> usize {
         let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&poly_layout(ct_infos, levels));
         let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
@@ -562,7 +563,18 @@ where
         ct_infos: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
-        self.prepare_scheduled(module, ct_infos, None, scratch)
+        self.prepare_scheduled(module, ct_infos, &self.full_levels(ct_infos.k()), scratch)
+    }
+
+    /// The schedule of [`Self::prepare`]: every step at the precision `k`, with no drop.
+    fn full_levels(&self, k: TorusPrecision) -> GBFVBootstrappingLevels {
+        GBFVBootstrappingLevels {
+            leading_k: k,
+            cts_k: vec![k; self.cts_maps.len()],
+            poly_k: k,
+            poly_level_drop: TorusPrecision(0),
+            deferred_k: vec![k; self.stc_deferred],
+        }
     }
 
     /// [`Self::prepare`] with the precision schedule `levels`: the polynomial is prepared at the
@@ -581,34 +593,33 @@ where
         levels: &GBFVBootstrappingLevels,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
-        self.prepare_scheduled(module, ct_infos, Some(levels), scratch)
+        const OP: &str = "gbfv bootstrapping setup preparation";
+        ensure!(
+            levels.cts_k.len() == self.cts_maps.len() && levels.deferred_k.len() == self.stc_deferred,
+            "{OP}: the schedule has another number of stages than the setup"
+        );
+        let k: TorusPrecision = ct_infos.k();
+        ensure!(
+            [levels.leading_k, levels.poly_k]
+                .iter()
+                .chain(&levels.cts_k)
+                .chain(&levels.deferred_k)
+                .all(|&level| level.as_u32() > 0 && level <= k),
+            "{OP}: every precision of the schedule must be positive and at most the ciphertexts'"
+        );
+        self.prepare_scheduled(module, ct_infos, levels, scratch)
     }
 
     /// The body of [`Self::prepare`] and [`Self::prepare_with_levels`]: the setup with the
-    /// schedule `levels`, or without one.
+    /// schedule `levels`, checked by the latter.
     fn prepare_scheduled<A: GLWEInfos>(
         &self,
         module: &Module<BE>,
         ct_infos: &A,
-        levels: Option<&GBFVBootstrappingLevels>,
+        levels: &GBFVBootstrappingLevels,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
         const OP: &str = "gbfv bootstrapping setup preparation";
-        if let Some(levels) = levels {
-            ensure!(
-                levels.cts_k.len() == self.cts_maps.len() && levels.deferred_k.len() == self.stc_deferred,
-                "{OP}: the schedule has another number of stages than the setup"
-            );
-            let k: TorusPrecision = ct_infos.k();
-            ensure!(
-                [levels.leading_k, levels.poly_k]
-                    .iter()
-                    .chain(&levels.cts_k)
-                    .chain(&levels.deferred_k)
-                    .all(|&level| level.as_u32() > 0 && level <= k),
-                "{OP}: every precision of the schedule must be positive and at most the ciphertexts'"
-            );
-        }
         let (n, dim): (usize, usize) = (ct_infos.n().as_usize(), self.params.dim);
         ensure!(
             n.is_power_of_two() && dim <= n && n <= module.n(),
@@ -644,9 +655,7 @@ where
             &ptxt_mod,
             scratch,
         )?;
-        if let Some(levels) = levels {
-            polynomial.set_level_drop(levels.poly_level_drop);
-        }
+        polynomial.set_level_drop(levels.poly_level_drop);
         let mut prepare_stages = |maps: &[GBFVLinearMap]| -> Result<Vec<GBFVLinearMapPrepared<BE>>> {
             maps.iter()
                 .map(|map| module.gbfv_linear_map_prepare_host(map, ct_infos.base2k(), scratch))
@@ -690,7 +699,7 @@ where
             polynomial_ptxt_mod: ptxt_mod,
             galois_elements: self.galois_elements(module, ct_infos.n()),
             layout: ct_infos.glwe_layout(),
-            levels: levels.cloned(),
+            levels: levels.clone(),
         })
     }
 }
@@ -713,7 +722,7 @@ pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
     polynomial_ptxt_mod: GBFVPlaintextModulusPrepared<BE>,
     galois_elements: Vec<i64>,
     layout: GLWELayout,
-    levels: Option<GBFVBootstrappingLevels>,
+    levels: GBFVBootstrappingLevels,
 }
 
 impl<BE: GBFVEncodingImpl + GBFVGridImpl> fmt::Debug for GBFVBootstrappingSetupPrepared<BE> {
@@ -750,10 +759,11 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
         &self.layout
     }
 
-    /// The precision schedule of the bootstrapping, if any
-    /// ([`GBFVBootstrappingSetup::prepare_with_levels`]).
-    pub fn levels(&self) -> Option<&GBFVBootstrappingLevels> {
-        self.levels.as_ref()
+    /// The precision schedule of the bootstrapping: the caller's
+    /// ([`GBFVBootstrappingSetup::prepare_with_levels`]), or every step at the precision of the
+    /// layout ([`GBFVBootstrappingSetup::prepare`]).
+    pub fn levels(&self) -> &GBFVBootstrappingLevels {
+        &self.levels
     }
 
     /// The number of slots, `dim / t.n()`.
@@ -879,10 +889,10 @@ where
 }
 
 /// The layout the polynomial is evaluated at: that of `ct_infos`, at the polynomial's precision
-/// of `levels` if any.
-fn poly_layout<A: GLWEInfos>(ct_infos: &A, levels: Option<&GBFVBootstrappingLevels>) -> GLWELayout {
+/// of `levels`.
+fn poly_layout<A: GLWEInfos>(ct_infos: &A, levels: &GBFVBootstrappingLevels) -> GLWELayout {
     GLWELayout {
-        k: levels.map_or(ct_infos.k(), |levels| levels.poly_k),
+        k: levels.poly_k,
         ..ct_infos.glwe_layout()
     }
 }

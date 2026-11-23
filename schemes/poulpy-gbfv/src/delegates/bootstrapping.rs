@@ -40,7 +40,7 @@ where
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -48,7 +48,7 @@ where
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>,
     {
         BE::gbfv_ring_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
@@ -73,7 +73,7 @@ where
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -81,7 +81,7 @@ where
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>,
     {
         BE::gbfv_field_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)

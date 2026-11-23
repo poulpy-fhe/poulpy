@@ -7363,7 +7363,7 @@ fn magma_bootstrap<BE>(
     module: &Module<BE>,
     prepared: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
-    ct: &mut GBFVCiphertextOwned<BE>,
+    ct: &GBFVCiphertextOwned<BE>,
     keys: &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
     keys_layout: &GBFVBootstrappingKeysLayout,
     bytes: usize,
@@ -7631,7 +7631,7 @@ where
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let refused = |dst: &mut GBFVCiphertextOwned<BE>,
-                   ct: &mut GBFVCiphertextOwned<BE>,
+                   ct: &GBFVCiphertextOwned<BE>,
                    keys: &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
                    bytes: usize,
                    message: &str| {
@@ -7647,7 +7647,7 @@ where
     under_p.set_ptxt_mod(moduli.p().clone());
     refused(
         &mut dst,
-        &mut under_p,
+        &under_p,
         &keys,
         bytes,
         "the ciphertext does not record the plaintext modulus t of the setup",
@@ -7656,22 +7656,22 @@ where
     let key = keys.automorphism_keys.remove(&missing).unwrap();
     refused(
         &mut dst,
-        &mut ct,
+        &ct,
         &keys,
         bytes,
         &format!("no automorphism key for X -> X^{missing} covering the input"),
     );
     keys.automorphism_keys.insert(missing, key);
-    refused(&mut dst, &mut ct, &keys, bytes - 1, "scratch below its query");
+    refused(&mut dst, &ct, &keys, bytes - 1, "scratch below its query");
     // The operation of the other variant.
     {
         let (dst_before, ct_before) = (ciphertext_state::<BE>(&dst), ciphertext_state::<BE>(&ct));
         let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
             let sparse_k: TorusPrecision = BOOT_SPARSE_K.into();
             if ring {
-                module.gbfv_field_bootstrap(&prepared, &mut dst, &mut ct, sparse_k, &keys, &keys_layout, scratch)
+                module.gbfv_field_bootstrap(&prepared, &mut dst, &ct, sparse_k, &keys, &keys_layout, scratch)
             } else {
-                module.gbfv_ring_bootstrap(&prepared, &mut dst, &mut ct, sparse_k, &keys, &keys_layout, scratch)
+                module.gbfv_ring_bootstrap(&prepared, &mut dst, &ct, sparse_k, &keys, &keys_layout, scratch)
             }
         }) else {
             panic!("the operation of the other variant accepted the setup");
@@ -7687,12 +7687,9 @@ where
 
     let input = ciphertext_state::<BE>(&ct);
     let start = std::time::Instant::now();
-    magma_bootstrap(module, &prepared, &mut dst, &mut ct, &keys, &keys_layout, bytes).unwrap();
+    magma_bootstrap(module, &prepared, &mut dst, &ct, &keys, &keys_layout, bytes).unwrap();
     eprintln!("{name}: bootstrapped in {:?}", start.elapsed());
-    assert!(
-        ciphertext_state::<BE>(&ct) == input,
-        "the ciphertext records t again, its data unchanged"
-    );
+    assert!(ciphertext_state::<BE>(&ct) == input, "the ciphertext is unchanged");
     assert!(
         dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, moduli.t())),
         "the result records the setup's t"
@@ -7748,16 +7745,7 @@ where
     };
     let mut leveled_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
     let start = std::time::Instant::now();
-    magma_bootstrap(
-        module,
-        &leveled,
-        &mut leveled_dst,
-        &mut ct,
-        &keys,
-        &keys_layout,
-        leveled_bytes,
-    )
-    .unwrap();
+    magma_bootstrap(module, &leveled, &mut leveled_dst, &ct, &keys, &keys_layout, leveled_bytes).unwrap();
     eprintln!("{name}: bootstrapped on the precision schedule in {:?}", start.elapsed());
     assert!(
         ciphertext_state::<BE>(&ct) == input,
@@ -7782,7 +7770,7 @@ where
     );
 
     // The smallest input budget that still bootstraps: noise of `2^level` added to the body.
-    let bootstraps = |input: &mut GBFVCiphertextOwned<BE>| -> bool {
+    let bootstraps = |input: &GBFVCiphertextOwned<BE>| -> bool {
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         magma_bootstrap(module, &prepared, &mut out, input, &keys, &keys_layout, bytes).unwrap();
         let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K).unwrap();
@@ -7809,7 +7797,7 @@ where
         GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
         noisy.set_ptxt_mod(moduli.t().clone());
         let budget: f64 = noise_budget(module, &noisy, &sk).unwrap();
-        let ok: bool = bootstraps(&mut noisy);
+        let ok: bool = bootstraps(&noisy);
         eprintln!(
             "{name}: input noise 2^{level}, budget {budget:.1} bits: {}",
             if ok { "bootstraps" } else { "fails" }
@@ -7932,7 +7920,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> SmallBootstr
     }
 
     /// `ct` bootstrapped with the operation of the setup's variant, in an arena of its query.
-    fn bootstrap(&self, module: &Module<BE>, ct: &mut GBFVCiphertextOwned<BE>) -> GBFVCiphertextOwned<BE>
+    fn bootstrap(&self, module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>) -> GBFVCiphertextOwned<BE>
     where
         Module<BE>: GBFVBootstrappingOps<BE>,
     {
@@ -7940,7 +7928,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> SmallBootstr
     }
 
     /// [`Self::bootstrap`] into a destination of the precision `k`.
-    fn bootstrap_at(&self, module: &Module<BE>, ct: &mut GBFVCiphertextOwned<BE>, k: TorusPrecision) -> GBFVCiphertextOwned<BE>
+    fn bootstrap_at(&self, module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>, k: TorusPrecision) -> GBFVCiphertextOwned<BE>
     where
         Module<BE>: GBFVBootstrappingOps<BE>,
     {
@@ -8064,8 +8052,8 @@ where
         let p: UBig = boot.moduli.encoder().characteristic().clone();
         for seed in 0..3u8 {
             let vector: Vec<UBig> = bootstrapping_input(&variant, 1, &p, 0x51 + seed as u64);
-            let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x60 + seed);
-            let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
+            let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x60 + seed);
+            let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
             assert_eq!(
                 boot.slots(module, &out, 1),
                 bootstrapped_slots(&variant, &vector, &p),
@@ -8099,8 +8087,8 @@ where
         assert_eq!(boot.setup.polynomial().parity(), parity, "{symmetry:?}");
         let p: UBig = UBig::from(p);
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0x71);
-        let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x72);
-        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
+        let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x72);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
         assert_eq!(
             boot.slots(module, &out, boot.setup.nb_slots()),
             bootstrapped_slots(&variant, &vector, &p),
@@ -8232,8 +8220,8 @@ where
             + GBFVBootstrappingOps<BE>,
     {
         let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
-        let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, 0x93);
-        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
+        let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, 0x93);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
         let expected: Vec<UBig> = bootstrapped_slots(variant, vector, boot.moduli.encoder().characteristic());
         let nb: usize = boot.setup.nb_slots();
         assert_eq!(boot.slots(module, &out, nb), expected, "{variant:?}: the bootstrapped slots");
@@ -8245,7 +8233,7 @@ where
         )
         .unwrap();
         let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
-        let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &mut ct, out_k);
+        let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
         assert_eq!(
             boot.slots(module, &leveled, nb),
             expected,
@@ -8566,8 +8554,8 @@ where
             let nb: usize = boot.setup.nb_slots();
             let p: UBig = boot.moduli.encoder().characteristic().clone();
             let vector: Vec<UBig> = bootstrapping_input(&variant, nb, &p, 0xC1);
-            let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC2);
-            let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
+            let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC2);
+            let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
             let plain_budget: f64 = noise_budget(module, &plain, &boot.sk).unwrap();
 
             let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
@@ -8576,11 +8564,11 @@ where
                 |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
             )
             .unwrap();
-            assert_eq!(leveled.levels(), Some(&levels), "{context}");
+            assert_eq!(leveled.levels(), &levels, "{context}");
             boot.prepared = leveled;
             let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
             let input = ciphertext_state::<BE>(&ct);
-            let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &mut ct, out_k);
+            let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
             assert!(ciphertext_state::<BE>(&ct) == input, "{context}: the input is unchanged");
             assert_eq!(out.k(), out_k, "{context}: the destination's precision");
             assert_eq!(

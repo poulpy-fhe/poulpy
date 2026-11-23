@@ -42,10 +42,9 @@ pub unsafe trait GBFVBootstrappingImpl:
     + GBFVMulImpl
     + GBFVPolynomialImpl
 {
-    /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, the carved ciphertext beside the
-    /// largest query of the steps, the automorphism keys at each layout of `keys_layout`; with a
-    /// precision schedule, two carved ciphertexts at the setup's layout beside the largest step
-    /// and the modulus switches of the schedule.
+    /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, two ciphertexts carved at the setup's
+    /// layout beside the largest query of the steps, the automorphism keys at each layout of
+    /// `keys_layout`, and the modulus switches of the schedule.
     fn gbfv_ring_bootstrap_tmp_bytes<R, A>(
         module: &Module<Self>,
         res_infos: &R,
@@ -63,24 +62,24 @@ pub unsafe trait GBFVBootstrappingImpl:
     }
 
     /// Default body: `gbfv_ring_bootstrap_derived`, the checks of every step, then Magma's
-    /// `RingBootstrapping`: [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`,
+    /// `RingBootstrapping` on the setup's precision schedule
+    /// ([`GBFVBootstrappingSetupPrepared::levels`]) in `gbfv_bootstrap_steps`:
+    /// [`GBFVModSwitchImpl::gbfv_mod_switch_into`] of the input to `leading_k` in the arena,
+    /// [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`,
     /// [`GBFVLinearMapImpl::gbfv_linear_map_apply_into`] for the leading SlotToCoeff stages,
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p^2`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta^2` without any), the switch to `t^2`,
     /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal polynomial, the
-    /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`. With a precision
-    /// schedule ([`GBFVBootstrappingSetupPrepared::levels`]), the body is
-    /// `gbfv_bootstrap_leveled` after the same checks: [`GBFVModSwitchImpl::gbfv_mod_switch_into`]
-    /// of the input to `leading_k` in the arena, then the same steps, each written at its
-    /// precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k` before
-    /// the polynomial when the precision differs, and the last step into `dst`.
+    /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
+    /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k`
+    /// before the polynomial when the precision differs, and the last step into `dst`.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_ring_bootstrap<D, A, K>(
         module: &Module<Self>,
         setup: &GBFVBootstrappingSetupPrepared<Self>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -94,7 +93,7 @@ pub unsafe trait GBFVBootstrappingImpl:
             + GLWEPolynomialEvaluation<Self>,
         GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
         D: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<Self>,
     {
         gbfv_ring_bootstrap_derived(module, setup, dst, a, sparse_k, keys, keys_layout, scratch)
@@ -118,20 +117,19 @@ pub unsafe trait GBFVBootstrappingImpl:
     }
 
     /// Default body: `gbfv_field_bootstrap_derived`, the checks of every step, then Magma's
-    /// `FieldBootstrapping`: [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`, the
+    /// `FieldBootstrapping` in `gbfv_bootstrap_steps`, on the schedule as for
+    /// [`Self::gbfv_ring_bootstrap`]: [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`, the
     /// SlotToCoeff stages (or [`GBFVMulImpl::gbfv_mul_pt_into`] by the multiplier without any),
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta` without any), the switch to `t` and
-    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial. With a
-    /// precision schedule, the body is `gbfv_bootstrap_leveled`, as for
-    /// [`Self::gbfv_ring_bootstrap`].
+    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_field_bootstrap<D, A, K>(
         module: &Module<Self>,
         setup: &GBFVBootstrappingSetupPrepared<Self>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -145,7 +143,7 @@ pub unsafe trait GBFVBootstrappingImpl:
             + GLWEPolynomialEvaluation<Self>,
         GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
         D: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<Self>,
     {
         gbfv_field_bootstrap_derived(module, setup, dst, a, sparse_k, keys, keys_layout, scratch)

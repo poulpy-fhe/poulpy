@@ -29,22 +29,20 @@ use crate::{
 ///    removes `e`;
 /// 8. the switch to `p`, the deferred SlotToCoeff stages and the switch to `t`.
 ///
-/// Without a precision schedule, `dst` must have the layout the setup is prepared for; every
-/// intermediate result has it. `a`, of the same degree, `base2k` and rank, may have any
-/// precision: the first step reading it is a SlotToCoeff stage or the inner product. `a` is
-/// borrowed mutably for its plaintext modulus, which records `p` during the run and `t` again at
-/// its end, with the noise estimate it had; its data is not written.
-///
-/// With the schedule of a setup prepared by
-/// [`GBFVBootstrappingSetup::prepare_with_levels`](crate::layouts::GBFVBootstrappingSetup::prepare_with_levels)
-/// ([`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)), `a` is first switched
-/// down to `leading_k` ([`GBFVModSwitchOps`](crate::api::GBFVModSwitchOps)) into the arena and
-/// is left unchanged, metadata included; the leading SlotToCoeff stages run at `leading_k`, the
-/// inner product and the trace at the setup's precision, each CoeffToSlot stage writes its
-/// output at its precision of `cts_k`, the polynomial runs at `poly_k` with the drop
-/// `poly_level_drop`, and each deferred SlotToCoeff stage writes its output at its precision of
-/// `deferred_k`. `dst` has the degree, `base2k` and rank of the setup's layout and any precision
-/// up to its `k`; the last step writes it at that precision.
+/// Every step runs at its precision of the setup's schedule
+/// ([`GBFVBootstrappingSetupPrepared::levels`], [`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)):
+/// the caller's, of
+/// [`GBFVBootstrappingSetup::prepare_with_levels`](crate::layouts::GBFVBootstrappingSetup::prepare_with_levels),
+/// or every step at the precision of the setup's layout, of
+/// [`GBFVBootstrappingSetup::prepare`](crate::layouts::GBFVBootstrappingSetup::prepare). `a`, of
+/// the degree, `base2k` and rank of the setup's layout and any precision, is first switched to
+/// `leading_k` ([`GBFVModSwitchOps`](crate::api::GBFVModSwitchOps)) into the arena and is only
+/// read; the leading SlotToCoeff stages run at `leading_k`, the inner product and the trace at
+/// the setup's precision, each CoeffToSlot stage writes its output at its precision of `cts_k`,
+/// the polynomial runs at `poly_k` with the drop `poly_level_drop`, and each deferred SlotToCoeff
+/// stage writes its output at its precision of `deferred_k`. `dst` has the degree, `base2k` and
+/// rank of the setup's layout and any precision up to its `k`; the last step writes it at that
+/// precision.
 ///
 /// The result records `t` and has no noise estimate.
 ///
@@ -54,8 +52,8 @@ use crate::{
 /// # Errors
 ///
 /// Before writing, when the setup is of the other variant, the ciphertext does not
-/// record the setup's `t`, the setup is prepared for another layout than `dst` (with a
-/// schedule: another degree, `base2k` or rank, or a lower precision), the ciphertext
+/// record the setup's `t`, the setup is prepared for another degree, `base2k` or rank than
+/// `dst` or a lower precision, the ciphertext
 /// and `dst` differ in degree, `base2k` or rank or exceed the module degree, `sparse_k` is zero,
 /// a key of the setup's Galois elements does not cover the wider of the ciphertext and `dst`,
 /// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key
@@ -84,7 +82,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -92,7 +90,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>;
 
     /// Scratch of [`Self::gbfv_field_bootstrap`], as [`Self::gbfv_ring_bootstrap_tmp_bytes`] for
@@ -124,14 +122,14 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
     /// 6. the switch to `t`;
     /// 7. the evaluation of the lookup table polynomial, which removes `e` and maps `m` to `lut[m]`.
     ///
-    /// The layouts, the borrow of `a`, the metadata of the result and the refusals are those of
+    /// The layouts, the schedule, the metadata of the result and the refusals are those of
     /// [`Self::gbfv_ring_bootstrap`], for a setup of field bootstrapping.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_field_bootstrap<D, A, K>(
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
-        a: &mut A,
+        a: &A,
         sparse_k: TorusPrecision,
         keys: &K,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -139,6 +137,6 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
     ) -> Result<()>
     where
         D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>;
 }
