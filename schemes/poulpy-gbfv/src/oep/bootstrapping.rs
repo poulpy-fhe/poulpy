@@ -13,7 +13,7 @@ use crate::{
         GBFVCiphertextOwned, GBFVInfos, SetGBFVInfos,
     },
     oep::{
-        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl, GBFVPolynomialImpl,
+        GBFVAddImpl, GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl,
         GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
         derived::bootstrapping::{gbfv_bootstrap_tmp_bytes_derived, gbfv_field_bootstrap_derived, gbfv_ring_bootstrap_derived},
     },
@@ -22,8 +22,9 @@ use crate::{
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
 /// Both methods are derived defaults composing the plaintext modulus switch, the modulus switch,
-/// the linear maps, the inner product, the scaled trace, the product by a plaintext and the
-/// polynomial evaluation through the selected backend;
+/// the linear maps, the inner product, the scaled trace and the products and sums of the
+/// polynomial evaluation through the selected backend, the polynomial evaluated by the body of
+/// the derived polynomial evaluation with its powers in the arena;
 /// [`impl_gbfv_bootstrapping_derived_full!`](crate::impl_gbfv_bootstrapping_derived_full)
 /// selects them.
 ///
@@ -40,7 +41,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     + GBFVInnerProductImpl
     + GBFVScaledTraceImpl
     + GBFVMulImpl
-    + GBFVPolynomialImpl
+    + GBFVAddImpl
 {
     /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, two ciphertexts carved at the setup's
     /// layout beside the largest query of the steps, the automorphism keys at each layout of
@@ -70,7 +71,10 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p^2`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta^2` without any), the switch to `t^2`,
-    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal polynomial, the
+    /// the evaluation of the digit removal polynomial with its powers carved from the arena (the
+    /// body of `gbfv_polynomial_evaluate_derived` on arena storage, as the CKKS EvalMod keeps its
+    /// powers, so an override of [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl) does not
+    /// reach it), the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
     /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k`
     /// before the polynomial when the precision differs, and the last step into `dst`.
@@ -123,7 +127,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta` without any), the switch to `t` and
-    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial.
+    /// the evaluation of the lookup table polynomial, as for [`Self::gbfv_ring_bootstrap`].
     #[allow(clippy::too_many_arguments)]
     fn gbfv_field_bootstrap<D, A, K>(
         module: &Module<Self>,

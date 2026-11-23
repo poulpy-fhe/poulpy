@@ -7369,7 +7369,7 @@ fn magma_bootstrap<BE>(
     bytes: usize,
 ) -> Result<()>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVBootstrappingOps<BE>,
 {
     let sparse_k: TorusPrecision = BOOT_SPARSE_K.into();
@@ -7388,7 +7388,7 @@ where
 /// the output decrypting to the same slots.
 pub fn test_gbfv_ring_bootstrapping<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -7404,7 +7404,7 @@ where
 /// lookup table `[3, 0, 1, 2]`, the output decrypting to `lut[m]`.
 pub fn test_gbfv_field_bootstrapping<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -7456,7 +7456,7 @@ where
 /// prints and asserts positive.
 pub fn test_magma_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -7820,7 +7820,7 @@ where
 /// subring of degree `dim`, ciphertexts of 323 bits, `K = 15`, ternary secrets of Hamming
 /// weight 128 (dense) and 32 (sparse), and the keys of [`bootstrapping_keys_layout`]. Not
 /// secure: the parameters exercise the pipeline, not its security.
-struct SmallBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> {
+struct SmallBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> {
     moduli: Arc<GBFVBootstrappingModuli<BE>>,
     setup: GBFVBootstrappingSetup<BE>,
     prepared: GBFVBootstrappingSetupPrepared<BE>,
@@ -7841,7 +7841,7 @@ fn small_bootstrapping<BE>(
     variant: GBFVBootstrappingVariant,
 ) -> SmallBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>:
         GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
 {
@@ -7877,7 +7877,7 @@ where
     }
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> SmallBootstrapping<BE> {
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> SmallBootstrapping<BE> {
     /// The ring element of the subring of degree `dim` whose slots of `t` hold `vector`, embedded
     /// at the module degree.
     fn message(&self, module: &Module<BE>, vector: &[UBig]) -> Vec<IBig> {
@@ -8027,7 +8027,7 @@ fn magma_field_variant(symmetry: LutSymmetry, lut: &[u64]) -> GBFVBootstrappingV
 /// lives in the subring of degree 16.
 pub fn test_gbfv_bootstrapping_one_slot<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -8069,7 +8069,7 @@ where
 /// table's parity, and the result decrypts to `lut[m]`.
 pub fn test_gbfv_field_bootstrapping_lut_symmetry<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -8107,7 +8107,7 @@ where
 /// `p^2`: their flattening of the constants keeps these slots modulo `p^2`.
 pub fn test_gbfv_bootstrapping_defining_moduli_on_ciphertexts<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
@@ -8194,8 +8194,8 @@ where
 /// the expected slots.
 pub fn test_gbfv_bootstrapping_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
-    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
-    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BR>: GBFVEncryptionTestModule<BR>
         + GBFVLinearMapHostOps<BR>
         + GBFVLinearMapOps<BR>
@@ -8211,7 +8211,7 @@ where
 {
     fn run<BE>(module: &Module<BE>, variant: &GBFVBootstrappingVariant, vector: &[UBig]) -> [GBFVCiphertextOwned<BE>; 2]
     where
-        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>
             + GBFVLinearMapHostOps<BE>
             + GBFVLinearMapOps<BE>
@@ -8536,7 +8536,7 @@ fn small_levels(cts: usize, deferred: usize) -> GBFVBootstrappingLevels {
 /// number of stages or with a precision of zero or above the ciphertexts'.
 pub fn test_gbfv_bootstrapping_levels<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>

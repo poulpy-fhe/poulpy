@@ -16,11 +16,14 @@ use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
-        GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
+        GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
-    oep::GBFVBootstrappingImpl,
+    oep::{
+        GBFVBootstrappingImpl,
+        derived::polynomial::{gbfv_polynomial_evaluate_in, gbfv_polynomial_evaluate_in_arena_tmp_bytes},
+    },
 };
 
 /// The layout of the sparse ciphertext of the inner product: that of `a` at the precision
@@ -108,10 +111,12 @@ where
             sparse_to_dense,
         ));
     }
-    steps = steps.max(BE::gbfv_polynomial_evaluate_tmp_bytes(
+    // The polynomial keeps its powers in the arena (`gbfv_polynomial_evaluate_in`).
+    steps = steps.max(gbfv_polynomial_evaluate_in_arena_tmp_bytes(
         module,
         &layout,
         &layout,
+        setup.polynomial(),
         setup.polynomial_ptxt_mod(),
         &keys_layout.tensor_key,
     ));
@@ -429,15 +434,24 @@ where
             module, out, inp, &mut rest
         ));
     }
-    step!(levels.poly_k, deferred == 0, |out, inp| BE::gbfv_polynomial_evaluate(
+    // The powers live through this one evaluation, so they are carved from the arena, as the
+    // CKKS EvalMod keeps them.
+    step!(levels.poly_k, deferred == 0, |out, inp| gbfv_polynomial_evaluate_in::<
+        BE,
+        GBFVCiphertextViewMut<'_, BE>,
+        _,
+        _,
+        _,
+    >(
         module,
         out,
         inp,
         setup.polynomial(),
         setup.polynomial_ptxt_mod(),
         keys.tensor_key(),
-        &mut rest
-    ));
+        rest.borrow()
+    )
+    .map(|_| ()));
 
     // The deferred SlotToCoeff stages of ring bootstrapping.
     if deferred > 0 {
