@@ -53,4 +53,37 @@ where
     {
         BE::gbfv_ring_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
     }
+
+    fn gbfv_field_bootstrap_tmp_bytes<R, A>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        sparse_k: TorusPrecision,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+    {
+        BE::gbfv_field_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, sparse_k, keys_layout)
+    }
+
+    fn gbfv_field_bootstrap<D, A, K>(
+        &self,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        dst: &mut D,
+        a: &mut A,
+        sparse_k: TorusPrecision,
+        keys: &K,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        K: GBFVBootstrappingKeys<BE>,
+    {
+        BE::gbfv_field_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
+    }
 }

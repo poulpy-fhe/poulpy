@@ -15,7 +15,7 @@ use crate::{
     oep::{
         GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
         GBFVScaledTraceImpl,
-        derived::bootstrapping::{gbfv_ring_bootstrap_derived, gbfv_ring_bootstrap_tmp_bytes_derived},
+        derived::bootstrapping::{gbfv_bootstrap_tmp_bytes_derived, gbfv_field_bootstrap_derived, gbfv_ring_bootstrap_derived},
     },
 };
 
@@ -41,7 +41,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     + GBFVMulImpl
     + GBFVPolynomialImpl
 {
-    /// Default body: `gbfv_ring_bootstrap_tmp_bytes_derived`, the carved ciphertext beside the
+    /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, the carved ciphertext beside the
     /// largest query of the steps, the automorphism keys at each layout of `keys_layout`.
     fn gbfv_ring_bootstrap_tmp_bytes<R, A>(
         module: &Module<Self>,
@@ -56,7 +56,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         R: GLWEInfos,
         A: GLWEInfos,
     {
-        gbfv_ring_bootstrap_tmp_bytes_derived(module, res_infos, a_infos, setup, sparse_k, keys_layout)
+        gbfv_bootstrap_tmp_bytes_derived(module, res_infos, a_infos, setup, sparse_k, keys_layout)
     }
 
     /// Default body: `gbfv_ring_bootstrap_derived`, the checks of every step, then Magma's
@@ -90,6 +90,55 @@ pub unsafe trait GBFVBootstrappingImpl:
         K: GBFVBootstrappingKeys<Self>,
     {
         gbfv_ring_bootstrap_derived(module, setup, dst, a, sparse_k, keys, keys_layout, scratch)
+    }
+
+    /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, as [`Self::gbfv_ring_bootstrap_tmp_bytes`].
+    fn gbfv_field_bootstrap_tmp_bytes<R, A>(
+        module: &Module<Self>,
+        res_infos: &R,
+        a_infos: &A,
+        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        sparse_k: TorusPrecision,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+    ) -> usize
+    where
+        Module<Self>: GBFVCiphertextPreparedFactory<Self> + GLWEShift<Self>,
+        R: GLWEInfos,
+        A: GLWEInfos,
+    {
+        gbfv_bootstrap_tmp_bytes_derived(module, res_infos, a_infos, setup, sparse_k, keys_layout)
+    }
+
+    /// Default body: `gbfv_field_bootstrap_derived`, the checks of every step, then Magma's
+    /// `FieldBootstrapping`: [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`, the
+    /// SlotToCoeff stages (or [`GBFVMulImpl::gbfv_mul_pt_into`] by the multiplier without any),
+    /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p`,
+    /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
+    /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta` without any), the switch to `t` and
+    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial.
+    #[allow(clippy::too_many_arguments)]
+    fn gbfv_field_bootstrap<D, A, K>(
+        module: &Module<Self>,
+        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        dst: &mut D,
+        a: &mut A,
+        sparse_k: TorusPrecision,
+        keys: &K,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>
+    where
+        Module<Self>: GBFVCiphertextAlloc<Self>
+            + GBFVCiphertextPreparedFactory<Self>
+            + GLWEZero<Self>
+            + GLWEShift<Self>
+            + GLWEPolynomialEvaluation<Self>,
+        GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
+        D: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        K: GBFVBootstrappingKeys<Self>,
+    {
+        gbfv_field_bootstrap_derived(module, setup, dst, a, sparse_k, keys, keys_layout, scratch)
     }
 }
 

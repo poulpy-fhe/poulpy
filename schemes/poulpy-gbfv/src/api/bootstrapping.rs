@@ -1,4 +1,4 @@
-//! Public GBFV bootstrapping.
+//! Public GBFV bootstrapping: ring and field bootstrapping.
 
 use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision};
@@ -40,12 +40,13 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Before writing, when the setup is not one of ring bootstrapping, the ciphertext does not
+/// Before writing, when the setup is of the other variant, the ciphertext does not
 /// record the setup's `t`, the setup is prepared for another layout than `dst`, the ciphertext
 /// and `dst` differ in degree, `base2k` or rank or exceed the module degree, `sparse_k` is zero,
 /// a key of the setup's Galois elements does not cover the wider of the ciphertext and `dst`,
 /// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key
-/// does not cover its input, or `scratch` is below [`Self::gbfv_ring_bootstrap_tmp_bytes`].
+/// does not cover its input, a constant left unfolded (one slot) has no prepared multiplier,
+/// or `scratch` is below [`Self::gbfv_ring_bootstrap_tmp_bytes`].
 pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
     /// Scratch of [`Self::gbfv_ring_bootstrap`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos`, the sparse precision `sparse_k` and keys of the
@@ -66,6 +67,53 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
     /// scratch check reads.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_ring_bootstrap<D, A, K>(
+        &self,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        dst: &mut D,
+        a: &mut A,
+        sparse_k: TorusPrecision,
+        keys: &K,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        A: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+        K: GBFVBootstrappingKeys<BE>;
+
+    /// Scratch of [`Self::gbfv_field_bootstrap`], as [`Self::gbfv_ring_bootstrap_tmp_bytes`] for
+    /// [`Self::gbfv_ring_bootstrap`].
+    fn gbfv_field_bootstrap_tmp_bytes<R, A>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        sparse_k: TorusPrecision,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos;
+
+    /// Field bootstrapping of `a` into `dst` with the keys `keys`, of the layouts `keys_layout`,
+    /// which the scratch check reads: Magma's `FieldBootstrapping`. A ciphertext of `m` under `t`,
+    /// its slots in `[0, aux)`, `aux` the auxiliary modulus of the setup, becomes one of `lut[m]`
+    /// under `t`. Its steps, Magma's in order:
+    /// 1. the switch of the ciphertext to `p`;
+    /// 2. the SlotToCoeff stages, the field multiplier folded into the first, or without any the
+    ///    product by it ([`stc_multiplier`](GBFVBootstrappingSetupPrepared::stc_multiplier)),
+    ///    which scales the slots by `floor(p / aux)`, multiplies by `beta^-1` modulo `t` and
+    ///    compensates the trace;
+    /// 3. the inner product on the grid of `p`: the result encrypts `floor(p / aux) m + e` under `p`;
+    /// 4. the scaled trace onto the subring of the slots;
+    /// 5. the CoeffToSlot stages, `beta` folded into the last, or without any the product by `beta`;
+    /// 6. the switch to `t`;
+    /// 7. the evaluation of the lookup table polynomial, which removes `e` and maps `m` to `lut[m]`.
+    ///
+    /// The layouts, the borrow of `a`, the metadata of the result and the refusals are those of
+    /// [`Self::gbfv_ring_bootstrap`], for a setup of field bootstrapping.
+    #[allow(clippy::too_many_arguments)]
+    fn gbfv_field_bootstrap<D, A, K>(
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
