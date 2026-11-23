@@ -7311,7 +7311,7 @@ where
 /// Hamming weights of the dense and sparse secrets.
 const MAGMA_LOG_N: usize = 14;
 const MAGMA_K: usize = 15;
-const MAGMA_DENSE_H: usize = 256;
+const MAGMA_DENSE_H: usize = 1024;
 const MAGMA_SPARSE_H: usize = 32;
 
 /// Magma's `t = x^(2^11) - 2^(2^1)` in the subring of conductor `2^15`, the whole ring.
@@ -7328,8 +7328,8 @@ const BOOT_BASE2K: usize = 17;
 /// The precision of the ciphertexts of the Magma bootstrapping tests, in place of Magma's
 /// ciphertext modulus `q = 2^420`: 19 digits, so that every key under the dense secret, its
 /// gadget of 5 digits of 68 bits (Magma's `dnum = 5`) and its guard of one such digit, is
-/// `6 * 68 = 408 <= 420` bits wide, as is the tensor key, which covers the `k + t_k <= 340` bits
-/// of the products.
+/// `6 * 68 = 408` bits wide, within [`BOOT_DENSE_KEY_BOUND`], as is the tensor key, which covers
+/// the `k + t_k <= 340` bits of the products.
 const BOOT_K: usize = 19 * BOOT_BASE2K;
 
 /// The gadget digit width and number of digits of the keys under the dense secret.
@@ -7338,30 +7338,45 @@ const BOOT_DNUM: usize = 5;
 
 /// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q = 2^60`: the
 /// rounding to the grid of `p^2` multiplies its error, about `2^-42`, by `p^2 ~ 2^32`. Its key,
-/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret.
+/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret, within
+/// [`BOOT_SPARSE_KEY_BOUND`].
 const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
 
-/// The widest key Magma's `q = 2^420` allows under the dense secret, and Magma's `sparse_q`
-/// under the sparse one, plus one guard digit.
-const BOOT_DENSE_KEY_BOUND: usize = 420;
-const BOOT_SPARSE_KEY_BOUND: usize = 60 + BOOT_BASE2K;
+/// The widest modulus, in bits, of any object under a ternary secret of Hamming weight 1024
+/// (the dense secret) and 32 (the sparse one) at `N = 2^14` for 128 bits of security, with an
+/// error of deviation 3.2: the 128-bit table of
+/// [sparse-key-estimate](https://github.com/jdumezy/sparse-key-estimate/blob/aa2c40d4eee4551e6fba06c55d7432f6918e1597/Precomputed-Tables/128bits_security.md),
+/// as the CKKS presets read it (primal hybrid attack with a meet-in-the-middle search). Every
+/// key counts: its error sits at its last bit.
+const BOOT_DENSE_KEY_BOUND: usize = 424;
+const BOOT_SPARSE_KEY_BOUND: usize = 77;
 
 /// Ring bootstrapping with Magma's parameters and its test (`Ring_bootstrapping_test.m`): the
 /// whole ring of degree `2^14` (conductor `2^15`), `p = 2^16 + 1`, `t = X^2048 - 4`, so 2048
 /// slots, the SlotToCoeff and CoeffToSlot decompositions `[5, 5, 4]` and `[4, 5, 5]` without
-/// `stc_first`, `K = 15`, and ternary secrets of Hamming weight 256 (dense) and 32 (sparse). As
+/// `stc_first`, `K = 15`, and ternary secrets of Hamming weight 1024 (dense) and 32 (sparse). As
 /// Magma's test, it encrypts random slots, bootstraps and decrypts them back.
 ///
 /// Poulpy has no ciphertext modulus: the ciphertexts have 323 bits of precision and every key
 /// under the dense secret at most 408, within Magma's `q = 2^420`, with 5 digits as Magma's
 /// `dnum` (see [`BOOT_K`]); the sparse ciphertext of the inner product 51 bits and its key 68,
 /// near Magma's `sparse_q = 2^60`. The encryption noise has deviation 3.2, core's, Magma's being
-/// `sqrt(20 / 2)`.
+/// `sqrt(20 / 2)`. Every key is within the 128-bit bounds of its secret
+/// ([`BOOT_DENSE_KEY_BOUND`], [`BOOT_SPARSE_KEY_BOUND`]), which the test asserts.
 ///
 /// Before the bootstrapping it checks the refusals, each leaving both ciphertexts unchanged: a
 /// ciphertext that does not record `t`, a missing automorphism key and an arena below its query.
 /// After it, the ciphertext records `t` again with its data unchanged, and the result records `t`
 /// and decrypts to the slots. It prints the noise budget before and after.
+///
+/// It then measures the computational budget a bootstrapped ciphertext leaves: the smallest
+/// input budget that still bootstraps, found by adding to the body of the input noise of
+/// increasing size, two bits at a time, until the result no longer decrypts to the slots. That
+/// threshold covers both what the next bootstrapping needs before its digit extraction, the
+/// leading SlotToCoeff stage, and the headroom that keeps the noise inside the domain the
+/// digit removal polynomial interpolates (`|e| <= K` after the inner product). The output
+/// budget less the threshold is what computation may spend between two bootstraps, which the
+/// test prints and asserts positive.
 pub fn test_gbfv_ring_bootstrapping<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -7458,14 +7473,18 @@ where
             sparse_to_dense: Some(dense_key(BOOT_DNUM)),
         },
     };
-    // The security bounds: every key under the dense secret within Magma's `q`, the key under
-    // the sparse secret within Magma's `sparse_q` and a guard digit.
+    // The 128-bit bounds: every object under the dense secret, keys and ciphertexts, and the key
+    // under the sparse secret.
+    const { assert!(BOOT_K <= BOOT_DENSE_KEY_BOUND, "ciphertexts wider than the dense bound") };
     for key in keys_layout.automorphism_keys.values() {
-        assert!(key.k().as_usize() <= BOOT_DENSE_KEY_BOUND, "automorphism key wider than q");
+        assert!(
+            key.k().as_usize() <= BOOT_DENSE_KEY_BOUND,
+            "automorphism key wider than the dense bound"
+        );
     }
     assert!(
         keys_layout.tensor_key.k().as_usize() <= BOOT_DENSE_KEY_BOUND,
-        "tensor key wider than q"
+        "tensor key wider than the dense bound"
     );
     let encapsulation = &keys_layout.encapsulation;
     assert!(encapsulation.sparse_to_dense.unwrap().k().as_usize() <= BOOT_DENSE_KEY_BOUND);
@@ -7586,6 +7605,54 @@ where
         .map(|slot| slot % &p)
         .collect();
     assert!(result == vector, "the bootstrapped ciphertext decrypts to the slots");
+
+    // The smallest input budget that still bootstraps: noise of `2^level` added to the body.
+    let bootstraps = |input: &mut GBFVCiphertextOwned<BE>| -> bool {
+        let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_ring_bootstrap(&prepared, &mut out, input, BOOT_SPARSE_K.into(), &keys, &keys_layout, scratch)
+        })
+        .unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K).unwrap();
+        let slots: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+            .unwrap()
+            .into_iter()
+            .map(|slot| slot % &p)
+            .collect();
+        slots == vector
+    };
+    let mut threshold: Option<f64> = None;
+    for level in (-60i64..=-10).step_by(2) {
+        // `2^level` on the torus: up to `2^b` units of limb `j`, `2^(b - 17 (j + 1)) = 2^level`.
+        let limb: usize = ((-level) as usize).div_ceil(BOOT_BASE2K) - 1;
+        let bits: usize = (level + (BOOT_BASE2K * (limb + 1)) as i64) as usize;
+        let mut digits: Vec<Vec<i64>> = ciphertext_digits::<BE>(&ct);
+        let half: i64 = 1 << bits;
+        for (coeff, e) in digits[limb].iter_mut().zip(pseudo_random(n, 0xE0 + limb as u64, 32)) {
+            // Uniform in `[-2^b, 2^b)`.
+            *coeff += i64::try_from(e.rem_euclid(&IBig::from(2 * half))).unwrap() - half;
+        }
+        let mut noisy: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        upload_ciphertext_digits::<BE>(&mut noisy, &digits);
+        GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
+        noisy.set_ptxt_mod(moduli.t().clone());
+        let budget: f64 = noise_budget(module, &noisy, &sk).unwrap();
+        let ok: bool = bootstraps(&mut noisy);
+        eprintln!(
+            "ring bootstrapping: input noise 2^{level}, budget {budget:.1} bits: {}",
+            if ok { "bootstraps" } else { "fails" }
+        );
+        if !ok {
+            break;
+        }
+        threshold = Some(budget);
+    }
+    let threshold: f64 = threshold.expect("an input with noise 2^-60 bootstraps");
+    eprintln!(
+        "ring bootstrapping: computational budget {:.1} bits ({after:.1} after bootstrapping, {threshold:.1} needed to bootstrap)",
+        after - threshold
+    );
+    assert!(after > threshold, "a bootstrapped ciphertext bootstraps again");
 }
 
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
