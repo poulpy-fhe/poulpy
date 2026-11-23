@@ -9,6 +9,7 @@ mod grid;
 mod inner_product;
 mod keyswitch;
 mod linear_map;
+mod mod_switch;
 mod mul;
 mod noise;
 mod polynomial;

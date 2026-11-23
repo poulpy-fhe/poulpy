@@ -13,8 +13,8 @@ use crate::{
         GBFVCiphertextOwned, GBFVInfos, SetGBFVInfos,
     },
     oep::{
-        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
-        GBFVScaledTraceImpl,
+        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl, GBFVPolynomialImpl,
+        GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
         derived::bootstrapping::{gbfv_bootstrap_tmp_bytes_derived, gbfv_field_bootstrap_derived, gbfv_ring_bootstrap_derived},
     },
 };
@@ -35,6 +35,7 @@ use crate::{
 pub unsafe trait GBFVBootstrappingImpl:
     GBFVEncodingImpl
     + GBFVPtxtModSwitchImpl
+    + GBFVModSwitchImpl
     + GBFVLinearMapImpl
     + GBFVInnerProductImpl
     + GBFVScaledTraceImpl

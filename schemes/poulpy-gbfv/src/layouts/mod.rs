@@ -26,8 +26,8 @@ pub use bootstrapping_keys::{
 };
 pub use bootstrapping_moduli::{GBFVBootstrappingModuli, GBFVBootstrappingModulus};
 pub use bootstrapping_setup::{
-    GBFVBootstrappingParams, GBFVBootstrappingPolynomial, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared,
-    GBFVBootstrappingVariant,
+    GBFVBootstrappingLevels, GBFVBootstrappingParams, GBFVBootstrappingPolynomial, GBFVBootstrappingSetup,
+    GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
 };
 pub use ciphertext::*;
 pub use ciphertext_prepared::GBFVCiphertextPrepared;

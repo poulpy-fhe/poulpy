@@ -6,7 +6,8 @@ use poulpy_core::{
     GLWEShift, GLWEZero,
     api::{GLWEBytesOf, GLWEPolynomialEvaluation},
     layouts::{
-        Degree, GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
+        Degree, GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetK,
+        TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
@@ -14,9 +15,9 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingModulus, GBFVBootstrappingSetupPrepared,
-        GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPreparedInfos,
-        ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
+        GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
     oep::GBFVBootstrappingImpl,
@@ -55,8 +56,44 @@ where
     R: GLWEInfos,
     A: GLWEInfos,
 {
-    let layout: GLWELayout = res_infos.glwe_layout();
-    let carve: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout));
+    match setup.levels() {
+        None => {
+            let layout: GLWELayout = res_infos.glwe_layout();
+            BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
+                + steps_tmp_bytes(module, &layout, a_infos, setup, sparse_k, keys_layout)
+        }
+        // Two ciphertexts carved at the setup's layout, the largest, beside the largest step at
+        // that layout and the switch of the input down to the leading precision.
+        Some(levels) => {
+            let layout: GLWELayout = *setup.layout();
+            let leading: GLWELayout = GLWELayout {
+                k: levels.leading_k,
+                ..layout
+            };
+            2 * BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
+                + steps_tmp_bytes(module, &layout, &layout, setup, sparse_k, keys_layout)
+                    .max(BE::gbfv_mod_switch_tmp_bytes(module, &leading, a_infos))
+                    .max(BE::gbfv_mod_switch_tmp_bytes(module, &layout, &layout))
+        }
+    }
+}
+
+/// The largest query of the steps of a bootstrapping writing ciphertexts of the layout of
+/// `layout` from one of the layout of `a_infos`.
+fn steps_tmp_bytes<BE, A>(
+    module: &Module<BE>,
+    layout: &GLWELayout,
+    a_infos: &A,
+    setup: &GBFVBootstrappingSetupPrepared<BE>,
+    sparse_k: TorusPrecision,
+    keys_layout: &GBFVBootstrappingKeysLayout,
+) -> usize
+where
+    BE: GBFVBootstrappingImpl,
+    Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
+    A: GLWEInfos,
+{
+    let layout: GLWELayout = *layout;
     let mut steps: usize = 0;
     for key in keys_layout.automorphism_key_layouts() {
         for map in setup.stc_maps().iter().chain(setup.cts_maps()) {
@@ -95,7 +132,7 @@ where
     if let Some(multiplier) = setup.cts_multiplier() {
         steps = steps.max(BE::gbfv_mul_pt_tmp_bytes(module, &layout, &layout, multiplier));
     }
-    carve + steps
+    steps
 }
 
 /// Refuses, before any write, the operands of a bootstrapping of the variant `ring`: a setup of
@@ -131,8 +168,15 @@ where
         a.ptxt_mod().is_some_and(|recorded| **recorded == **setup.moduli().t()),
         "{op}: the ciphertext does not record the plaintext modulus t of the setup"
     );
+    let levels: Option<&GBFVBootstrappingLevels> = setup.levels();
+    let layout: &GLWELayout = setup.layout();
+    // Without a schedule the destination has the setup's layout; with one, any precision up to
+    // the setup's, the last step's.
     ensure!(
-        setup.polynomial_ptxt_mod().serves(dst),
+        match levels {
+            None => setup.polynomial_ptxt_mod().serves(dst),
+            Some(_) => dst.n() == layout.n && dst.base2k() == layout.base2k && dst.rank() == layout.rank && dst.k() <= layout.k,
+        },
         "{op}: the setup is prepared for another layout than the destination"
     );
     ensure!(
@@ -145,20 +189,40 @@ where
     // polynomial evaluation; and the encapsulation keys of the inner product, whose input is the
     // ciphertext when no step precedes it (ring bootstrapping with every SlotToCoeff stage
     // deferred).
+    // With a schedule, no step reads the input but its switch down, and none writes above the
+    // setup's precision.
+    let stages_k: TorusPrecision = match levels {
+        None => a.k().max(dst.k()),
+        Some(_) => layout.k,
+    };
     for &galois in setup.galois_elements() {
-        check_automorphism_key(op, dst, keys, galois, a.k().max(dst.k()))?;
+        check_automorphism_key(op, dst, keys, galois, stages_k)?;
     }
-    let tensor_k: TorusPrecision = TorusPrecision(dst.k().as_u32() + setup.polynomial_ptxt_mod().t_k().as_u32());
+    let poly_k: TorusPrecision = GBFVPlaintextModulusPreparedInfos::k(setup.polynomial_ptxt_mod());
+    let tensor_k: TorusPrecision = TorusPrecision(poly_k.as_u32() + setup.polynomial_ptxt_mod().t_k().as_u32());
     check_tensor_key(op, dst, keys, tensor_k)?;
     let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
-    let inner_input_k: TorusPrecision = if ring && stc_leading(setup) == 0 { a.k() } else { dst.k() };
+    let inner_input_k: TorusPrecision = match levels {
+        Some(levels) => levels.leading_k,
+        None if ring && stc_leading(setup) == 0 => a.k(),
+        None => dst.k(),
+    };
+    let inner_k: TorusPrecision = levels.map_or(dst.k(), |_| layout.k);
     check_keyswitch_key(
         op,
         &sparse_layout(dst, sparse_k),
         dense_to_sparse,
         inner_input_k.min(sparse_k),
     )?;
-    check_keyswitch_key(op, dst, sparse_to_dense, dst.k())?;
+    check_keyswitch_key(
+        op,
+        &GLWELayout {
+            k: inner_k,
+            ..dst.glwe_layout()
+        },
+        sparse_to_dense,
+        inner_k,
+    )?;
     ensure!(
         !setup.cts_maps().is_empty() || setup.cts_multiplier().is_some(),
         "{op}: the setup has neither CoeffToSlot stages nor their multiplier"
@@ -248,6 +312,9 @@ where
         tmp_bytes,
         scratch.available(),
     )?;
+    if let Some(levels) = setup.levels() {
+        return gbfv_bootstrap_leveled(module, setup, levels, dst, &*a, sparse_k, keys, true, scratch);
+    }
 
     let moduli = setup.moduli();
     let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
@@ -383,6 +450,9 @@ where
         tmp_bytes,
         scratch.available(),
     )?;
+    if let Some(levels) = setup.levels() {
+        return gbfv_bootstrap_leveled(module, setup, levels, dst, &*a, sparse_k, keys, false, scratch);
+    }
 
     let moduli = setup.moduli();
     let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
@@ -473,4 +543,165 @@ where
     BE::gbfv_switch_ptxt_mod_assign(module, a, moduli, GBFVBootstrappingModulus::T)?;
     a.set_noise(a_noise);
     Ok(())
+}
+
+/// Bootstrapping on the precision schedule `levels`, Magma's `RingBootstrapping` (`ring`) or
+/// `FieldBootstrapping` with each step at its precision: a copy of `a` switched down to
+/// `levels.leading_k` with [`GBFVModSwitchImpl::gbfv_mod_switch_into`](crate::oep::GBFVModSwitchImpl),
+/// which is switched to `p` (`a` is neither written nor relabeled), the SlotToCoeff stages before
+/// the inner product at that precision, the inner product and the trace at the setup's
+/// precision, each CoeffToSlot stage at its precision, the polynomial at `levels.poly_k` (its
+/// input switched to it if needed) and each deferred SlotToCoeff stage at its precision. The
+/// steps alternate between two ciphertexts carved at the setup's layout and narrowed in place;
+/// the last one writes `dst`. The operands are checked by the caller.
+#[allow(clippy::too_many_arguments)]
+fn gbfv_bootstrap_leveled<BE, D, A, K>(
+    module: &Module<BE>,
+    setup: &GBFVBootstrappingSetupPrepared<BE>,
+    levels: &GBFVBootstrappingLevels,
+    dst: &mut D,
+    a: &A,
+    sparse_k: TorusPrecision,
+    keys: &K,
+    ring: bool,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<()>
+where
+    BE: GBFVBootstrappingImpl,
+    Module<BE>:
+        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
+    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
+    D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    K: GBFVBootstrappingKeys<BE>,
+{
+    let moduli = setup.moduli();
+    let layout: GLWELayout = *setup.layout();
+    let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
+    let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
+    let (buf_a, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout);
+    let (mut buf_b, mut rest) = rest.take_gbfv_ciphertext_scratch(&layout);
+    let mut buf_a = buf_a;
+    // Where the current ciphertext is: the second buffer, and the destination once the last step
+    // wrote it.
+    let mut in_b: bool = false;
+    let mut in_dst: bool = false;
+
+    // A step from the current ciphertext into the other buffer at the precision `k`, or into
+    // `dst` for the last one.
+    macro_rules! step {
+        ($k:expr, $last:expr, |$out:ident, $inp:ident| $body:expr) => {{
+            if $last {
+                if in_b {
+                    let ($out, $inp) = (&mut *dst, &buf_b);
+                    $body?;
+                } else {
+                    let ($out, $inp) = (&mut *dst, &buf_a);
+                    $body?;
+                }
+                in_dst = true;
+            } else if in_b {
+                buf_a.set_k($k);
+                let ($out, $inp) = (&mut buf_a, &buf_b);
+                $body?;
+                in_b = false;
+            } else {
+                buf_b.set_k($k);
+                let ($out, $inp) = (&mut buf_b, &buf_a);
+                $body?;
+                in_b = true;
+            }
+        }};
+    }
+    // A step on the current ciphertext in place.
+    macro_rules! assign {
+        (|$cur:ident| $body:expr) => {{
+            if in_dst {
+                let $cur = &mut *dst;
+                $body?;
+            } else if in_b {
+                let $cur = &mut buf_b;
+                $body?;
+            } else {
+                let $cur = &mut buf_a;
+                $body?;
+            }
+        }};
+    }
+
+    // Switch down to the leading precision, then to the BFV domain.
+    buf_a.set_k(levels.leading_k);
+    BE::gbfv_mod_switch_into(module, &mut buf_a, a, &mut rest)?;
+    assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, GBFVBootstrappingModulus::P));
+
+    // SlotToCoeff before the inner product, or the field multiplier without any stage.
+    let deferred: usize = setup.stc_deferred();
+    for map in &setup.stc_maps()[deferred..] {
+        step!(levels.leading_k, false, |out, inp| BE::gbfv_linear_map_apply_into(
+            module, out, inp, map, keys, &mut rest
+        ));
+    }
+    if !ring && setup.stc_maps().is_empty() {
+        let multiplier = setup.stc_multiplier().expect("checked by the caller");
+        assign!(|cur| BE::gbfv_mul_pt_assign(module, cur, multiplier, &mut rest));
+    }
+
+    // Inner product and trace, at the setup's precision.
+    step!(layout.k, false, |out, inp| BE::gbfv_inner_product(
+        module,
+        setup.grid(),
+        out,
+        inp,
+        sparse_k,
+        &dense_to_sparse,
+        &sparse_to_dense,
+        &mut rest
+    ));
+    assign!(|cur| BE::gbfv_scaled_trace_assign(module, Degree(setup.nb_slots() as u32), cur, keys, &mut rest));
+
+    // CoeffToSlot, or the folded constant without any stage, and the switch to the GBFV domain.
+    for (map, &k) in setup.cts_maps().iter().zip(&levels.cts_k) {
+        step!(k, false, |out, inp| BE::gbfv_linear_map_apply_into(
+            module, out, inp, map, keys, &mut rest
+        ));
+    }
+    if setup.cts_maps().is_empty() {
+        let multiplier = setup.cts_multiplier().expect("checked by the caller");
+        assign!(|cur| BE::gbfv_mul_pt_assign(module, cur, multiplier, &mut rest));
+    }
+    let modulus: GBFVBootstrappingModulus = if ring {
+        GBFVBootstrappingModulus::TSquare
+    } else {
+        GBFVBootstrappingModulus::T
+    };
+    assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, modulus));
+
+    // The polynomial, at the precision it is prepared for.
+    let current_k: TorusPrecision = if in_b { buf_b.k() } else { buf_a.k() };
+    if current_k != levels.poly_k {
+        step!(levels.poly_k, false, |out, inp| BE::gbfv_mod_switch_into(
+            module, out, inp, &mut rest
+        ));
+    }
+    step!(levels.poly_k, deferred == 0, |out, inp| BE::gbfv_polynomial_evaluate(
+        module,
+        out,
+        inp,
+        setup.polynomial(),
+        setup.polynomial_ptxt_mod(),
+        keys.tensor_key(),
+        &mut rest
+    ));
+
+    // The deferred SlotToCoeff stages of ring bootstrapping.
+    if deferred > 0 {
+        assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, GBFVBootstrappingModulus::P));
+        for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
+            step!(k, index + 1 == deferred, |out, inp| BE::gbfv_linear_map_apply_into(
+                module, out, inp, map, keys, &mut rest
+            ));
+        }
+    }
+    debug_assert!(in_dst, "the last step wrote the destination");
+    BE::gbfv_switch_ptxt_mod_assign(module, dst, moduli, GBFVBootstrappingModulus::T)
 }

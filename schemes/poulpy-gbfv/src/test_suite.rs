@@ -43,26 +43,28 @@ use crate::{
     api::{
         GBFVAddOps, GBFVAutomorphismOps, GBFVBootstrappingOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps,
         GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps, GBFVGridOps, GBFVInnerProductOps, GBFVKeyswitchOps,
-        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
-        GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps, GBFVPtxtModSwitchOps, GBFVScaledTraceOps,
+        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
+        GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps,
+        GBFVPtxtModSwitchOps, GBFVScaledTraceOps,
     },
     bootstrapping_constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors, slot_to_coeff_position},
     layouts::{
         GBFVBatchEncoder, GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout,
-        GBFVBootstrappingKeysPrepared, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams,
-        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVGrid, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared,
-        GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos,
-        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
+        GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus,
+        GBFVBootstrappingParams, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVGrid, GBFVInfos, GBFVLinearMap,
+        GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled,
+        GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut, GBFVResiduesToBackendRef,
+        GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
         coeffs::{download_coeffs, upload_coeffs},
         read_residue, reduce, write_residue,
     },
     oep::{
         GBFVAddImpl, GBFVAutomorphismImpl, GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl,
-        GBFVInnerProductImpl, GBFVKeyswitchImpl, GBFVLinearMapImpl, GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
-        GBFVScaledTraceImpl,
+        GBFVInnerProductImpl, GBFVKeyswitchImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl, GBFVPolynomialImpl,
+        GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
     },
     polynomial::{LutSymmetry, galois_inverse, lowest_digit_removal_polynomial, lut_polynomial},
 };
@@ -7439,6 +7441,11 @@ where
 /// data unchanged, and the result records `t` and decrypts to the expected slots. It prints the
 /// noise budget before and after.
 ///
+/// It then bootstraps again on the precision schedule measured at these parameters
+/// ([`GBFVBootstrappingLevels`]: each step a few bits above its noise, the polynomial dropping
+/// 12 bits per product), into a destination at the precision of the last step, prints both
+/// timings and asserts the same slots and a noise budget within 2 bits.
+///
 /// It then measures the computational budget a bootstrapped ciphertext leaves: the smallest
 /// input budget that still bootstraps, found by adding to the body of the input noise of
 /// increasing size, two bits at a time, until the result no longer decrypts to the expected
@@ -7705,6 +7712,75 @@ where
         "the bootstrapped ciphertext decrypts to the expected slots"
     );
 
+    // The same bootstrapping on the precision schedule measured at these parameters: each step
+    // a few bits above the noise of its result, the polynomial dropping 12 bits per product.
+    let limbs = |l: usize| TorusPrecision((l * BOOT_BASE2K) as u32);
+    let levels: GBFVBootstrappingLevels = if ring {
+        GBFVBootstrappingLevels {
+            leading_k: limbs(4),
+            cts_k: [17, 17, 16].map(limbs).to_vec(),
+            poly_k: limbs(16),
+            poly_level_drop: TorusPrecision(12),
+            deferred_k: [10, 10].map(limbs).to_vec(),
+        }
+    } else {
+        GBFVBootstrappingLevels {
+            leading_k: limbs(5),
+            cts_k: [18, 18, 17].map(limbs).to_vec(),
+            poly_k: limbs(17),
+            poly_level_drop: TorusPrecision(12),
+            deferred_k: Vec::new(),
+        }
+    };
+    let leveled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
+        setup.prepare_with_levels_tmp_bytes(module, &layout, Some(&levels)),
+        |scratch| setup.prepare_with_levels(module, &layout, Some(&levels), scratch),
+    )
+    .unwrap();
+    let out_layout: GLWELayout = GLWELayout {
+        k: levels.deferred_k.last().copied().unwrap_or(levels.poly_k),
+        ..layout
+    };
+    let leveled_bytes: usize = if ring {
+        module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout)
+    } else {
+        module.gbfv_field_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout)
+    };
+    let mut leveled_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+    let start = std::time::Instant::now();
+    magma_bootstrap(
+        module,
+        &leveled,
+        &mut leveled_dst,
+        &mut ct,
+        &keys,
+        &keys_layout,
+        leveled_bytes,
+    )
+    .unwrap();
+    eprintln!("{name}: bootstrapped on the precision schedule in {:?}", start.elapsed());
+    assert!(
+        ciphertext_state::<BE>(&ct) == input,
+        "the schedule leaves the ciphertext unchanged"
+    );
+    let leveled_after: f64 = noise_budget(module, &leveled_dst, &sk).unwrap();
+    eprintln!(
+        "{name}: noise budget {leveled_after:.1} bits after bootstrapping on the schedule, of {}",
+        out_layout.k.as_usize()
+    );
+    let t_out: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &out_layout, pt.encoded_k());
+    let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K).unwrap();
+    let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+        .unwrap()
+        .into_iter()
+        .map(|slot| slot % &p)
+        .collect();
+    assert!(result == expected, "the schedule decrypts to the expected slots");
+    assert!(
+        leveled_after >= after - 2.0,
+        "the schedule keeps the budget: {leveled_after:.1} bits against {after:.1}"
+    );
+
     // The smallest input budget that still bootstraps: noise of `2^level` added to the body.
     let bootstraps = |input: &mut GBFVCiphertextOwned<BE>| -> bool {
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -7860,18 +7936,29 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> SmallBootstr
     where
         Module<BE>: GBFVBootstrappingOps<BE>,
     {
+        self.bootstrap_at(module, ct, self.layout.k)
+    }
+
+    /// [`Self::bootstrap`] into a destination of the precision `k`.
+    fn bootstrap_at(&self, module: &Module<BE>, ct: &mut GBFVCiphertextOwned<BE>, k: TorusPrecision) -> GBFVCiphertextOwned<BE>
+    where
+        Module<BE>: GBFVBootstrappingOps<BE>,
+    {
         let sparse_k: TorusPrecision = self.sparse_k.into();
         let layout: &GLWELayout = &self.layout;
-        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
+        let dst_layout: GLWELayout = GLWELayout { k, ..*layout };
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&dst_layout);
         match self.setup.params().variant {
             GBFVBootstrappingVariant::Ring { .. } => {
-                let bytes = module.gbfv_ring_bootstrap_tmp_bytes(layout, layout, &self.prepared, sparse_k, &self.keys_layout);
+                let bytes =
+                    module.gbfv_ring_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
                 with_scratch::<BE, _>(bytes, |s| {
                     module.gbfv_ring_bootstrap(&self.prepared, &mut dst, ct, sparse_k, &self.keys, &self.keys_layout, s)
                 })
             }
             GBFVBootstrappingVariant::Field { .. } => {
-                let bytes = module.gbfv_field_bootstrap_tmp_bytes(layout, layout, &self.prepared, sparse_k, &self.keys_layout);
+                let bytes =
+                    module.gbfv_field_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
                 with_scratch::<BE, _>(bytes, |s| {
                     module.gbfv_field_bootstrap(&self.prepared, &mut dst, ct, sparse_k, &self.keys, &self.keys_layout, s)
                 })
@@ -7888,8 +7975,16 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> SmallBootstr
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let dim: usize = self.setup.params().dim;
-        let decrypted: Vec<IBig> =
-            decrypt(module, ct, &self.t_prepared(module, TorusPrecision(64)), &self.sk, CT_BASE2K).unwrap();
+        let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(
+            module,
+            self.moduli.t(),
+            &GLWELayout {
+                k: ct.k(),
+                ..self.layout
+            },
+            TorusPrecision(64),
+        );
+        let decrypted: Vec<IBig> = decrypt(module, ct, &t_prepared, &self.sk, CT_BASE2K).unwrap();
         let stride: usize = module.n() / dim;
         for (index, c) in decrypted.iter().enumerate() {
             assert!(
@@ -8161,6 +8256,276 @@ where
     }
 }
 
+/// Switches `a` to the precision of `dst`, in an arena of `bytes`, or of exactly its query.
+fn mod_switch<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    bytes: Option<usize>,
+) -> Result<()>
+where
+    BE: GBFVModSwitchImpl,
+{
+    let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_mod_switch_tmp_bytes(&*dst, a));
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch_into(dst, a, scratch))
+}
+
+/// The modulus switch keeps the message: a ciphertext of 8 limbs switched down to 5 limbs, to a
+/// precision of a partial limb, and up to 10 limbs, decrypts to its message, for an integer and
+/// a polynomial `t`; the result records the ciphertext's `t` and no noise estimate. Switching
+/// to the same precision copies the ciphertext; a switch to its precision or above keeps its
+/// noise budget, one below leaves it positive. The switch refuses, leaving the destination
+/// unchanged, a ciphertext that records no plaintext modulus, a destination of another rank and
+/// an arena below its query.
+pub fn test_gbfv_mod_switch<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModSwitchImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    const OP: &str = "gbfv_mod_switch_into";
+    let mut sources: EncryptionSources = EncryptionSources::new(0xA7);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, 8 * CT_BASE2K);
+    let sk = &secret(module, &layout, 1);
+    for (index, t) in [GBFVPlaintextModulus::new(&[65_537]).unwrap(), magma_modulus()]
+        .iter()
+        .enumerate()
+    {
+        let (pt, flat) = flattened_plaintext(module, t, &pseudo_random(n, 0xA0 + index as u64, 52));
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(
+            module,
+            &mut ct,
+            &pt,
+            &prepare(module, t, &layout, pt.encoded_k()),
+            sk,
+            &mut sources,
+        )
+        .unwrap();
+        let fresh: f64 = noise_budget(module, &ct, sk).unwrap();
+        for k in [5 * CT_BASE2K, 5 * CT_BASE2K - 7, 8 * CT_BASE2K, 10 * CT_BASE2K] {
+            let context: String = format!("t={:?}, k={k}", t.ptxt_mod());
+            let out_layout: GLWELayout = ct_layout_at(n, 1, k);
+            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+            dirty::<BE>(&mut dst, 0x3C);
+            mod_switch(module, &mut dst, &ct, None).unwrap();
+            assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+            assert!(dst.noise().is_none(), "{context}: no noise estimate");
+            let decrypted: Vec<IBig> =
+                decrypt(module, &dst, &prepare(module, t, &out_layout, pt.encoded_k()), sk, CT_BASE2K).unwrap();
+            assert_decrypts_to(t, &decrypted, &flat, &context);
+            if k == 8 * CT_BASE2K {
+                assert!(
+                    ciphertext_digits::<BE>(&dst) == ciphertext_digits::<BE>(&ct),
+                    "{context}: a switch to the same precision copies"
+                );
+            }
+            let budget: f64 = noise_budget(module, &dst, sk).unwrap();
+            if k >= 8 * CT_BASE2K {
+                assert!(
+                    (budget - fresh).abs() < 0.5,
+                    "{context}: budget {budget} after the switch, {fresh} before"
+                );
+            } else {
+                assert!(
+                    budget > 0.0 && budget <= fresh + 0.5,
+                    "{context}: budget {budget} after the switch, {fresh} before"
+                );
+            }
+        }
+    }
+
+    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
+    let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, bytes: Option<usize>, message: &str| {
+        let before = ciphertext_state::<BE>(dst);
+        let err = mod_switch(module, dst, a, bytes).unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        assert!(ciphertext_state::<BE>(dst) == before, "{message}: wrote the destination");
+    };
+    let a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 1, 5 * CT_BASE2K));
+    refused(&mut dst, &a, None, "the ciphertext records no plaintext modulus");
+    let mut a = a;
+    a.set_ptxt_mod(t);
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, 5 * CT_BASE2K));
+    refused(&mut rank2, &a, None, "ciphertext operand and destination ranks differ");
+    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&dst, &a);
+    if bytes > 0 {
+        refused(&mut dst, &a, Some(bytes - 1), "scratch below its query");
+    }
+}
+
+/// The modulus switch gives the same bits on two backends, from the same digits, to a lower
+/// precision, a partial limb and a higher one.
+pub fn test_gbfv_mod_switch_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+where
+    BR: GBFVModSwitchImpl,
+    BT: GBFVModSwitchImpl,
+{
+    let n: usize = module_ref.n().min(module_test.n());
+    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
+    for base2k in BASE2K {
+        let a_layout: GLWELayout = GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: (6 * base2k).into(),
+            rank: Rank(1),
+        };
+        let mut a_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&a_layout);
+        let mut a_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&a_layout);
+        let digits: Vec<Vec<i64>> = random_digits(n, 2, a_ref.size(), base2k, 300 + base2k as u64);
+        upload_ciphertext_digits::<BR>(&mut a_ref, &digits);
+        upload_ciphertext_digits::<BT>(&mut a_test, &digits);
+        a_ref.set_ptxt_mod(t.clone());
+        a_test.set_ptxt_mod(t.clone());
+        for k in [3 * base2k, 3 * base2k - 5, 8 * base2k] {
+            let res_layout: GLWELayout = GLWELayout { k: k.into(), ..a_layout };
+            let mut res_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&res_layout);
+            let mut res_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&res_layout);
+            mod_switch(module_ref, &mut res_ref, &a_ref, None).unwrap();
+            mod_switch(module_test, &mut res_test, &a_test, None).unwrap();
+            assert!(
+                ciphertext_state::<BR>(&res_ref) == ciphertext_state::<BT>(&res_test),
+                "base2k={base2k}, k={k}: the backends differ"
+            );
+        }
+    }
+}
+
+/// A polynomial evaluated with a precision drop per product, the powers and the giant-step
+/// products at the lower precision of their factors less the drop, gives the same slots as
+/// without one and keeps its noise budget within 2 bits: the digit removal polynomial, times
+/// `el`, for both moduli of the digit removal tests, with drops of 4 and 8 bits.
+pub fn test_gbfv_polynomial_level_drop<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+    BE: GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x1D);
+    for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {
+        let case: DigitRemovalCase<BE> = digit_removal_case(module, t0, t, 1900 + 10 * index as u64, &mut sources);
+        let mut poly: GBFVPolynomialPrepared<BE> =
+            prepare_polynomial(module, &case.f, Some(&case.el), Parity::Odd, &case.prepared).unwrap();
+        assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
+        let mut reference: Option<(Vec<UBig>, f64)> = None;
+        for drop in [0u32, 4, 8] {
+            let context: String = format!("{label}, drop {drop}");
+            poly.set_level_drop(TorusPrecision(drop));
+            let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
+            evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
+            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+            let budget: f64 = noise_budget(module, &res, &case.sk).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K).unwrap();
+            let slots: Vec<UBig> = retrieve(module, &case.encoder, &decrypted, case.sparsity).unwrap();
+            match &reference {
+                None => reference = Some((slots, budget)),
+                Some((want, base)) => {
+                    assert_eq!(&slots, want, "{context}: other slots than without a drop");
+                    assert!(
+                        budget >= base - 2.0,
+                        "{context}: budget {budget} against {base} without a drop"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The precision schedule of the small-parameter tests (limbs of 17 bits, at most 19), measured
+/// as the Magma-parameter one: each step a few bits above the noise of its result, which is
+/// smaller here, so the precisions are higher; the polynomial drops 4 bits per product. Without
+/// stages (one slot), the noise of the polynomial lies close to its rounding at 18 limbs, so it
+/// keeps the full precision.
+fn small_levels(cts: usize, deferred: usize) -> GBFVBootstrappingLevels {
+    let limbs = |l: usize| TorusPrecision((l * CT_BASE2K) as u32);
+    GBFVBootstrappingLevels {
+        leading_k: limbs(6),
+        cts_k: vec![limbs(18); cts],
+        poly_k: limbs(if cts == 0 { 19 } else { 18 }),
+        poly_level_drop: TorusPrecision(4),
+        deferred_k: vec![limbs(14); deferred],
+    }
+}
+
+/// Bootstrapping on a precision schedule, at small parameters: ring and field bootstrapping
+/// with 4 slots (deferred SlotToCoeff stages for ring) and with one slot, against the same
+/// bootstrapping without a schedule. Each decrypts to the expected slots into a destination at
+/// the precision of its last step, with a noise budget within 2 bits of the run without a
+/// schedule; the input is left unchanged. The preparation refuses a schedule with another
+/// number of stages or with a precision of zero or above the ciphertexts'.
+pub fn test_gbfv_bootstrapping_levels<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+        for variant in [
+            GBFVBootstrappingVariant::Ring { stc_first: false },
+            magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+        ] {
+            let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let context: String = format!("{variant:?}, dim {dim}");
+            let nb: usize = boot.setup.nb_slots();
+            let p: UBig = boot.moduli.encoder().characteristic().clone();
+            let vector: Vec<UBig> = bootstrapping_input(&variant, nb, &p, 0xC1);
+            let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC2);
+            let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
+            let plain_budget: f64 = noise_budget(module, &plain, &boot.sk).unwrap();
+
+            let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
+            let leveled = with_scratch::<BE, _>(
+                boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, Some(&levels)),
+                |scratch| boot.setup.prepare_with_levels(module, &boot.layout, Some(&levels), scratch),
+            )
+            .unwrap();
+            assert_eq!(leveled.levels(), Some(&levels), "{context}");
+            boot.prepared = leveled;
+            let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
+            let input = ciphertext_state::<BE>(&ct);
+            let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &mut ct, out_k);
+            assert!(ciphertext_state::<BE>(&ct) == input, "{context}: the input is unchanged");
+            assert_eq!(out.k(), out_k, "{context}: the destination's precision");
+            assert_eq!(
+                boot.slots(module, &out, nb),
+                bootstrapped_slots(&variant, &vector, &p),
+                "{context}: the slots"
+            );
+            let budget: f64 = noise_budget(module, &out, &boot.sk).unwrap();
+            assert!(
+                budget >= plain_budget - 2.0,
+                "{context}: budget {budget} on the schedule against {plain_budget} without"
+            );
+
+            // Refusals of the schedule.
+            let refused = |levels: &GBFVBootstrappingLevels, message: &str| {
+                let Err(err) = with_scratch::<BE, _>(
+                    boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, Some(levels)),
+                    |scratch| boot.setup.prepare_with_levels(module, &boot.layout, Some(levels), scratch),
+                ) else {
+                    panic!("{context}: accepted an invalid schedule");
+                };
+                assert_eq!(err.to_string(), format!("gbfv bootstrapping setup preparation: {message}"));
+            };
+            let mut wrong: GBFVBootstrappingLevels = levels.clone();
+            wrong.cts_k.push(levels.poly_k);
+            refused(&wrong, "the schedule has another number of stages than the setup");
+            let precision: &str = "every precision of the schedule must be positive and at most the ciphertexts'";
+            let mut wrong: GBFVBootstrappingLevels = levels.clone();
+            wrong.poly_k = TorusPrecision(boot.layout.k.as_u32() + 1);
+            refused(&wrong, precision);
+            let mut wrong: GBFVBootstrappingLevels = levels.clone();
+            wrong.leading_k = TorusPrecision(0);
+            refused(&wrong, precision);
+        }
+    }
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -8291,6 +8656,21 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_one_slot() {
                 test_gbfv_bootstrapping_one_slot(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_levels() {
+                test_gbfv_bootstrapping_levels(&module());
+            }
+
+            #[test]
+            fn gbfv_mod_switch() {
+                test_gbfv_mod_switch(&module());
+            }
+
+            #[test]
+            fn gbfv_polynomial_level_drop() {
+                test_gbfv_polynomial_level_drop(&module());
             }
 
             #[test]
@@ -8551,6 +8931,14 @@ macro_rules! gbfv_parity_test_suite {
             #[test]
             fn gbfv_round_to_grid() {
                 $crate::test_suite::test_gbfv_round_to_grid_parity(
+                    &Module::<$backend_ref>::new(512),
+                    &Module::<$backend_test>::new(512),
+                );
+            }
+
+            #[test]
+            fn gbfv_mod_switch() {
+                $crate::test_suite::test_gbfv_mod_switch_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

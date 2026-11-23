@@ -93,6 +93,7 @@ pub struct GBFVPolynomialPrepared<BE: Backend> {
     pub(crate) log_split: usize,
     pub(crate) parity: Parity,
     pub(crate) baby_steps: Vec<GBFVPolynomialBabyStep<BE>>,
+    pub(crate) level_drop: TorusPrecision,
 }
 
 impl<BE: Backend> GBFVPolynomialPrepared<BE> {
@@ -114,6 +115,22 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
     /// The baby steps, lowest powers first.
     pub fn baby_steps(&self) -> &[GBFVPolynomialBabyStep<BE>] {
         &self.baby_steps
+    }
+
+    /// The precision the evaluation drops per ciphertext product, `0` by default.
+    pub fn level_drop(&self) -> TorusPrecision {
+        self.level_drop
+    }
+
+    /// Sets the precision the evaluation drops per ciphertext product: each power of `x` and
+    /// each product of the giant steps is written at the lower of the precisions of its factors
+    /// less `drop`, and each baby step is switched down to the precision of its deepest power
+    /// before the giant steps, so the evaluation works on fewer limbs as its noise grows. A drop
+    /// below the noise growth of a product, about 12 to 16 bits for the bootstrapping
+    /// polynomials, keeps the noise budget; `0`, the default, evaluates every product at the
+    /// precision of the input.
+    pub fn set_level_drop(&mut self, drop: TorusPrecision) {
+        self.level_drop = drop;
     }
 }
 

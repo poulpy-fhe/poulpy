@@ -15,7 +15,7 @@ use poulpy_core::{
     api::{GLWEBSGSOps, GLWEPolynomialEvaluation},
     layouts::{
         BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut,
-        GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc, Parity, PowerBasis, TorusPrecision,
+        GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
@@ -35,9 +35,25 @@ use crate::{
 };
 
 /// The GBFV operations of the BSGS evaluation, with the plaintext modulus the giant powers
-/// are prepared with.
+/// are prepared with and the precision dropped per product
+/// ([`GBFVPolynomialPrepared::level_drop`]).
 pub(crate) struct GBFVBSGSOps<'a, BE: Backend> {
     pub(crate) ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    pub(crate) level_drop: TorusPrecision,
+}
+
+/// The precision of a product of factors of the precisions `a` and `b` with the drop `drop`:
+/// the lower of the two less `drop`, at least one bit.
+fn product_k(a: TorusPrecision, b: TorusPrecision, drop: TorusPrecision) -> TorusPrecision {
+    TorusPrecision(a.min(b).as_u32().saturating_sub(drop.as_u32()).max(1))
+}
+
+/// The layout of `infos` at the precision `k`.
+fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> poulpy_core::layouts::GLWELayout {
+    poulpy_core::layouts::GLWELayout {
+        k,
+        ..infos.glwe_layout()
+    }
 }
 
 /// An evaluated baby step: the block's value and the degree the giant steps pair it by.
@@ -180,7 +196,16 @@ where
     where
         H: GetTensorKey<BE>,
     {
-        module.gbfv_mul_prepared_assign(dst, prepared, tsk, scratch)
+        if self.level_drop.as_u32() == 0 {
+            return module.gbfv_mul_prepared_assign(dst, prepared, tsk, scratch);
+        }
+        // The product at the lower precision of its factors less the drop.
+        let giant_k: TorusPrecision = TorusPrecision(prepared.scaled_k().as_u32() - prepared.t_k().as_u32());
+        let k: TorusPrecision = product_k(dst.k(), giant_k, self.level_drop);
+        let mut product: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&*dst, k));
+        module.gbfv_mul_prepared_into(&mut product, &*dst, prepared, tsk, scratch)?;
+        *dst = product;
+        Ok(())
     }
 
     fn add_assign(
@@ -391,6 +416,7 @@ where
         log_split,
         parity,
         baby_steps,
+        level_drop: TorusPrecision(0),
     })
 }
 
@@ -464,11 +490,21 @@ where
     module.glwe_lsh(&mut x_copy, x, 0, scratch);
     x_copy.set_ptxt_mod(recorded);
     let mut basis: PowerBasis<GBFVCiphertextOwned<BE>> = PowerBasis::new(Basis::Monomial, x_copy);
-    for power in required_powers(poly) {
-        insert_power(module, &mut basis, power, ptxt_mod, tsk, scratch)?;
+    let level_drop: TorusPrecision = poly.level_drop();
+    let powers: Vec<usize> = required_powers(poly);
+    for &power in &powers {
+        insert_power(module, &mut basis, power, ptxt_mod, tsk, level_drop, scratch)?;
     }
+    // With a drop, a baby step is switched down to its deepest power, the lowest precision of
+    // the powers below the base, once its terms and constant are summed.
+    let baby_k: TorusPrecision = powers
+        .iter()
+        .filter(|&&power| power < poly.base())
+        .filter_map(|&power| basis.get_stored(power).map(|p| p.k()))
+        .min()
+        .unwrap_or(x.k());
 
-    let ops: GBFVBSGSOps<'_, BE> = GBFVBSGSOps { ptxt_mod };
+    let ops: GBFVBSGSOps<'_, BE> = GBFVBSGSOps { ptxt_mod, level_drop };
     let x_power: &GBFVCiphertextOwned<BE> = basis.get_stored(1).expect("the power basis holds x");
     let mut baby_steps: Vec<GBFVEvaluatedBabyStep<BE>> = Vec::with_capacity(poly.baby_steps().len());
     for coeffs in poly.baby_steps() {
@@ -481,6 +517,15 @@ where
             &basis,
             scratch,
         )?;
+        if level_drop.as_u32() > 0 && baby_k < value.k() {
+            let mut narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&value, baby_k));
+            module.glwe_lsh(&mut narrow, &value, 0, scratch);
+            narrow.set_noise(None);
+            if let Some(t) = value.ptxt_mod() {
+                narrow.set_ptxt_mod(t.clone());
+            }
+            value = narrow;
+        }
         baby_steps.push(GBFVEvaluatedBabyStep {
             degree: coeffs.len() - 1,
             value,
@@ -507,6 +552,7 @@ fn insert_power<BE, H>(
     power: usize,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     tsk: &H,
+    level_drop: TorusPrecision,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -518,21 +564,35 @@ where
         return Ok(());
     }
     let x: &GBFVCiphertextOwned<BE> = basis.get_stored(1).expect("the power basis holds x");
-    let mut value: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(x);
-    if power.is_power_of_two() {
-        insert_power(module, basis, power / 2, ptxt_mod, tsk, scratch)?;
+    let x_layout = x.glwe_layout();
+    let value: GBFVCiphertextOwned<BE> = if power.is_power_of_two() {
+        insert_power(module, basis, power / 2, ptxt_mod, tsk, level_drop, scratch)?;
         let half: &GBFVCiphertextOwned<BE> = basis.get_stored(power / 2).expect("inserted above");
+        let k: TorusPrecision = if level_drop.as_u32() == 0 {
+            x_layout.k
+        } else {
+            product_k(half.k(), half.k(), level_drop)
+        };
+        let mut value: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&x_layout, k));
         module.gbfv_square_into(&mut value, half, ptxt_mod, tsk, scratch)?;
+        value
     } else {
         let top: usize = 1 << (usize::BITS - 1 - power.leading_zeros());
-        insert_power(module, basis, top, ptxt_mod, tsk, scratch)?;
-        insert_power(module, basis, power - top, ptxt_mod, tsk, scratch)?;
+        insert_power(module, basis, top, ptxt_mod, tsk, level_drop, scratch)?;
+        insert_power(module, basis, power - top, ptxt_mod, tsk, level_drop, scratch)?;
         let (a, b) = (
             basis.get_stored(top).expect("inserted above"),
             basis.get_stored(power - top).expect("inserted above"),
         );
+        let k: TorusPrecision = if level_drop.as_u32() == 0 {
+            x_layout.k
+        } else {
+            product_k(a.k(), b.k(), level_drop)
+        };
+        let mut value: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&x_layout, k));
         module.gbfv_mul_into(&mut value, a, b, ptxt_mod, tsk, scratch)?;
-    }
+        value
+    };
     basis.set_power(power, value);
     Ok(())
 }

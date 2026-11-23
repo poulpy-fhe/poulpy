@@ -20,6 +20,8 @@ poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!(crate::NTT4x30Portable);
 poulpy_gbfv::impl_gbfv_keyswitch_reference_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_keyswitch_reference_full!(crate::NTT4x30Portable);
+poulpy_gbfv::impl_gbfv_mod_switch_reference_full!(crate::FFT64Portable);
+poulpy_gbfv::impl_gbfv_mod_switch_reference_full!(crate::NTT4x30Portable);
 poulpy_gbfv::impl_gbfv_inner_product_derived_full!(crate::FFT64Portable);
 poulpy_gbfv::impl_gbfv_inner_product_derived_full!(crate::NTT4x30Portable);
 poulpy_gbfv::impl_gbfv_bootstrapping_derived_full!(crate::FFT64Portable);
