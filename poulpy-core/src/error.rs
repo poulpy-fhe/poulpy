@@ -1,5 +1,7 @@
 use std::{fmt, result};
 
+use crate::security::SecretSpec;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CoreError {
@@ -18,6 +20,24 @@ pub enum CoreError {
     GGLWEKeyUse { op: &'static str, detail: String },
     /// A [`ReplicatedLayout`](crate::layouts::ReplicatedLayout) violates its invariants.
     InvalidReplicatedLayout { detail: &'static str },
+    /// A [`SecurityTable`](crate::security::SecurityTable) has no bound for a
+    /// secret at `target_bits` bits of security: the table lacks the target, the
+    /// secret's distribution, its degree, or a result for its cell, or the secret
+    /// lives in a larger ring than its object.
+    SecurityUnsupported {
+        target_bits: usize,
+        secret: SecretSpec,
+        reason: &'static str,
+    },
+    /// The modulus of an object, named by `what`, is above the bound of its secret
+    /// at `target_bits` bits of security.
+    SecurityBoundExceeded {
+        target_bits: usize,
+        secret: SecretSpec,
+        what: String,
+        log_q: usize,
+        max_log_q: usize,
+    },
 }
 
 impl fmt::Display for CoreError {
@@ -42,6 +62,24 @@ impl fmt::Display for CoreError {
             ),
             CoreError::GGLWEKeyUse { op, detail } => write!(f, "{op}: {detail}"),
             CoreError::InvalidReplicatedLayout { detail } => write!(f, "invalid replicated layout: {detail}"),
+            CoreError::SecurityUnsupported {
+                target_bits,
+                secret: SecretSpec { n, dist },
+                reason,
+            } => write!(
+                f,
+                "no {target_bits}-bit bound for a secret of {dist:?} at degree {n}: {reason}"
+            ),
+            CoreError::SecurityBoundExceeded {
+                target_bits,
+                secret: SecretSpec { n, dist },
+                what,
+                log_q,
+                max_log_q,
+            } => write!(
+                f,
+                "{what}: a modulus of {log_q} bits exceeds the {target_bits}-bit bound of {max_log_q} bits for a secret of {dist:?} at degree {n}"
+            ),
         }
     }
 }
