@@ -20,6 +20,15 @@
 //! [`GBFVBootstrappingKeysPrepared`], which implements [`GBFVBootstrappingKeys`], the access
 //! trait the bootstrapping reads its keys through; a key manager that prepares keys lazily can
 //! implement that trait itself.
+//!
+//! ## Security
+//!
+//! [`GBFVBootstrappingKeysLayout`] implements core's
+//! [`ValidateSecurity`](poulpy_core::security::ValidateSecurity), as the CKKS bootstrapping keys
+//! do: it lists every key under the secret its samples are encrypted with
+//! ([`GBFVBootstrappingSecrets`]), which
+//! `keys_layout.validate_security_128(&secrets, &RlweParams)` checks against core's 128-bit
+//! table. The validation is opt-in: key generation checks nothing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -41,6 +50,7 @@ use poulpy_core::{
             GLWETensorKeyPreparedToBackendRef,
         },
     },
+    security::{Modulus, SecretSpec, ValidateSecurity},
 };
 use poulpy_hal::{
     api::{ModuleN, VecZnxSwitchRing},
@@ -91,6 +101,44 @@ pub struct GBFVBootstrappingKeysLayout {
     /// The layouts of the encapsulation keys of the inner product: both keys, as the inner
     /// product switches to the sparse secret and back (`sparse_to_dense` must be set).
     pub encapsulation: EncapsulationKeysLayout,
+}
+
+/// The secrets the bootstrapping keys are encrypted under, as [`GBFVBootstrappingKeysLayout`]
+/// validates them: the dense application secret and the ephemeral sparse secret of the
+/// encapsulation, of Hamming weight
+/// [`sparse_hamming_weight`](crate::layouts::GBFVBootstrappingParams::sparse_hamming_weight).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GBFVBootstrappingSecrets {
+    /// The secret of the ciphertexts and of every key but the dense-to-sparse one.
+    pub dense: SecretSpec,
+    /// The secret of the dense-to-sparse key.
+    pub sparse: SecretSpec,
+}
+
+/// Every key, under the secret its samples are encrypted with, as for the CKKS bootstrapping
+/// keys: a switching key's samples are under its output secret, so the automorphism keys, the
+/// tensor key and the sparse-to-dense key are under the dense secret, and the dense-to-sparse
+/// key under the sparse one.
+impl ValidateSecurity for GBFVBootstrappingKeysLayout {
+    type Secrets = GBFVBootstrappingSecrets;
+
+    fn moduli(&self, secrets: &GBFVBootstrappingSecrets) -> Vec<Modulus> {
+        let dense = secrets.dense;
+        let mut moduli: Vec<Modulus> = self
+            .automorphism_key_layouts()
+            .map(|key| Modulus::of("automorphism key", dense, key))
+            .collect();
+        moduli.push(Modulus::of("tensor key", dense, &self.tensor_key));
+        moduli.push(Modulus::of(
+            "dense-to-sparse key",
+            secrets.sparse,
+            &self.encapsulation.dense_to_sparse,
+        ));
+        if let Some(key) = &self.encapsulation.sparse_to_dense {
+            moduli.push(Modulus::of("sparse-to-dense key", dense, key));
+        }
+        moduli
+    }
 }
 
 impl GBFVBootstrappingKeysLayout {
@@ -386,5 +434,92 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             dense_to_sparse,
             sparse_to_dense: sparse_to_dense.expect("the layout has a sparse-to-dense key"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use poulpy_ckks::layouts::EncapsulationKeysLayout;
+    use poulpy_core::{
+        CoreError, Distribution,
+        layouts::{
+            Base2K, Degree, Dnum, GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, Rank, TorusPrecision,
+        },
+        security::{RlweParams, SecretSpec, ValidateSecurity},
+    };
+
+    use super::{GBFVBootstrappingKeysLayout, GBFVBootstrappingSecrets};
+
+    /// Keys of the Magma-parameter shape at `N = 2^14`: dense keys of 5 digits of 68 bits and a
+    /// guard digit (408 bits), the dense-to-sparse key of 3 digits of 17 bits and a guard digit
+    /// (68 bits), the dense keys of `dense_digits` digits and the dense-to-sparse key of
+    /// `sparse_digits`.
+    fn keys(dense_digits: u32, sparse_digits: u32) -> GBFVBootstrappingKeysLayout {
+        let (n, base2k, rank) = (Degree(1 << 14), Base2K(17), Rank(1));
+        let digit = TorusPrecision(68);
+        let automorphism = GLWEAutomorphismKeyLayout {
+            n,
+            base2k,
+            dnum: Dnum(dense_digits),
+            k_aux: digit,
+            rank,
+            k_digit: digit,
+        };
+        let switching = |dnum: u32, k_digit: TorusPrecision| GLWESwitchingKeyLayout {
+            n,
+            base2k,
+            dnum: Dnum(dnum),
+            k_aux: k_digit,
+            rank_in: rank,
+            rank_out: rank,
+            k_digit,
+            k_offset: TorusPrecision(0),
+        };
+        GBFVBootstrappingKeysLayout {
+            automorphism_keys: BTreeMap::from([(5, automorphism), (25, automorphism)]),
+            tensor_key: GLWETensorKeyLayout {
+                n,
+                base2k,
+                dnum: Dnum(dense_digits),
+                k_aux: digit,
+                rank,
+                k_digit: digit,
+            },
+            encapsulation: EncapsulationKeysLayout {
+                dense_to_sparse: switching(sparse_digits, TorusPrecision(17)),
+                sparse_to_dense: Some(switching(dense_digits, digit)),
+            },
+        }
+    }
+
+    /// The Magma-parameter keys validate at 128 bits under ternary secrets of weight 1024 and 32
+    /// (bounds of 424 and 77 bits), each key under its own secret; a dense key or a
+    /// dense-to-sparse key one digit wider is refused, naming it.
+    #[test]
+    fn keys_validate_under_their_secrets() {
+        let secrets = GBFVBootstrappingSecrets {
+            dense: SecretSpec::new(1 << 14, Distribution::TernaryFixed(1024)),
+            sparse: SecretSpec::new(1 << 14, Distribution::TernaryFixed(32)),
+        };
+        let moduli = keys(5, 3).moduli(&secrets);
+        let listed: Vec<(&str, usize)> = moduli.iter().map(|m| (m.what, m.log_q)).collect();
+        assert_eq!(
+            listed,
+            [
+                ("automorphism key", 408),
+                ("tensor key", 408),
+                ("dense-to-sparse key", 68),
+                ("sparse-to-dense key", 408)
+            ]
+        );
+        assert_eq!(keys(5, 3).validate_security_128(&secrets, &RlweParams), Ok(()));
+        let exceeded = |layout: GBFVBootstrappingKeysLayout| match layout.validate_security_128(&secrets, &RlweParams) {
+            Err(CoreError::SecurityBoundExceeded { what, .. }) => what,
+            other => panic!("accepted or refused otherwise: {other:?}"),
+        };
+        assert_eq!(exceeded(keys(6, 3)), "automorphism key");
+        assert_eq!(exceeded(keys(5, 4)), "dense-to-sparse key");
     }
 }

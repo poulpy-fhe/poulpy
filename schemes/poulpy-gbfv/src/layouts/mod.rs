@@ -23,6 +23,7 @@ pub use batch_encoder::GBFVBatchEncoder;
 pub(crate) use batch_encoder::is_prime;
 pub use bootstrapping_keys::{
     GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
+    GBFVBootstrappingSecrets,
 };
 pub use bootstrapping_moduli::{GBFVBootstrappingModuli, GBFVBootstrappingModulus};
 pub use bootstrapping_setup::{

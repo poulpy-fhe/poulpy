@@ -19,8 +19,8 @@ use dashu_int::{
 };
 use poulpy_ckks::layouts::EncapsulationKeysLayout;
 use poulpy_core::{
-    ComponentNoise, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst, GLWEMulPreparedPlainSum,
-    GLWENormalize, GLWERotate, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    ComponentNoise, Distribution, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst,
+    GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
@@ -32,6 +32,7 @@ use poulpy_core::{
         GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision,
         hypercube_rotation,
     },
+    security::{RlweParams, SecretSpec, ValidateSecurity},
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecBytesOf, VecZnxSwitchRing},
@@ -52,9 +53,9 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout,
         GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus,
-        GBFVBootstrappingParams, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVGrid, GBFVInfos, GBFVLinearMap,
-        GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVBootstrappingParams, GBFVBootstrappingSecrets, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared,
+        GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVGrid, GBFVInfos,
+        GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled,
         GBFVPolynomialPrepared, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut, GBFVResiduesToBackendRef,
         GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues, SetGBFVInfos,
@@ -7330,7 +7331,8 @@ const BOOT_BASE2K: usize = 17;
 /// The precision of the ciphertexts of the Magma bootstrapping tests, in place of Magma's
 /// ciphertext modulus `q = 2^420`: 19 digits, so that every key under the dense secret, its
 /// gadget of 5 digits of 68 bits (Magma's `dnum = 5`) and its guard of one such digit, is
-/// `6 * 68 = 408` bits wide, within [`BOOT_DENSE_KEY_BOUND`], as is the tensor key, which covers
+/// `6 * 68 = 408` bits wide, within the 128-bit bound of the dense secret (424 bits in core's
+/// `RlweParams` table), as is the tensor key, which covers
 /// the `k + t_k <= 340` bits of the products.
 const BOOT_K: usize = 19 * BOOT_BASE2K;
 
@@ -7340,18 +7342,9 @@ const BOOT_DNUM: usize = 5;
 
 /// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q = 2^60`: the
 /// rounding to the grid of `p^2` multiplies its error, about `2^-42`, by `p^2 ~ 2^32`. Its key,
-/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret, within
-/// [`BOOT_SPARSE_KEY_BOUND`].
+/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret, within its
+/// 128-bit bound (77 bits in core's `RlweParams` table).
 const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
-
-/// The widest modulus, in bits, of any object under a ternary secret of Hamming weight 1024
-/// (the dense secret) and 32 (the sparse one) at `N = 2^14` for 128 bits of security, with an
-/// error of deviation 3.2: the 128-bit table of
-/// [sparse-key-estimate](https://github.com/jdumezy/sparse-key-estimate/blob/aa2c40d4eee4551e6fba06c55d7432f6918e1597/Precomputed-Tables/128bits_security.md),
-/// as the CKKS presets read it (primal hybrid attack with a meet-in-the-middle search). Every
-/// key counts: its error sits at its last bit.
-const BOOT_DENSE_KEY_BOUND: usize = 424;
-const BOOT_SPARSE_KEY_BOUND: usize = 77;
 
 /// Magma's field bootstrapping test (`Field_bootstrapping_test.m`): the auxiliary modulus 4, so
 /// slots in `[0, 4)`, and the lookup table `[3, 0, 1, 2]`.
@@ -7433,8 +7426,9 @@ where
 /// `dnum` (the bootstrapping constants of this module); the sparse ciphertext of the inner
 /// product 51 bits and its key 68,
 /// near Magma's `sparse_q = 2^60`. The encryption noise has deviation 3.2, core's, Magma's being
-/// `sqrt(20 / 2)`. Every key is within the 128-bit bounds of its secret, 424 bits for the dense
-/// secret and 77 for the sparse one (sparse-key-estimate at `N = 2^14`), which the test asserts.
+/// `sqrt(20 / 2)`. The ciphertexts and every key are within the 128-bit bounds of their secrets,
+/// 424 bits for the dense secret and 77 for the sparse one, which the test validates against
+/// core's `RlweParams` table, as the CKKS presets do.
 ///
 /// Before the bootstrapping it checks the refusals, each leaving both ciphertexts unchanged: a
 /// ciphertext that does not record `t`, a missing automorphism key, an arena below its query
@@ -7554,22 +7548,15 @@ where
             sparse_to_dense: Some(dense_key(BOOT_DNUM)),
         },
     };
-    // The 128-bit bounds: every object under the dense secret, keys and ciphertexts, and the key
-    // under the sparse secret.
-    const { assert!(BOOT_K <= BOOT_DENSE_KEY_BOUND, "ciphertexts wider than the dense bound") };
-    for key in keys_layout.automorphism_keys.values() {
-        assert!(
-            key.k().as_usize() <= BOOT_DENSE_KEY_BOUND,
-            "automorphism key wider than the dense bound"
-        );
-    }
-    assert!(
-        keys_layout.tensor_key.k().as_usize() <= BOOT_DENSE_KEY_BOUND,
-        "tensor key wider than the dense bound"
-    );
-    let encapsulation = &keys_layout.encapsulation;
-    assert!(encapsulation.sparse_to_dense.unwrap().k().as_usize() <= BOOT_DENSE_KEY_BOUND);
-    assert!(encapsulation.dense_to_sparse.k().as_usize() <= BOOT_SPARSE_KEY_BOUND);
+    // 128 bits of security against core's table, as the CKKS presets validate: the ciphertexts
+    // and every key under the dense secret, the dense-to-sparse key under the sparse one.
+    let dense = SecretSpec::of(&raw);
+    let secrets = GBFVBootstrappingSecrets {
+        dense,
+        sparse: SecretSpec::new(n, Distribution::TernaryFixed(MAGMA_SPARSE_H)),
+    };
+    layout.validate_security_128(&dense, &RlweParams).unwrap();
+    keys_layout.validate_security_128(&secrets, &RlweParams).unwrap();
     let start = std::time::Instant::now();
     let set = with_wiped_scratch::<BE, _>(keys_layout.generate_tmp_bytes(module), |scratch| {
         setup.generate_keys(
