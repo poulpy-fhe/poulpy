@@ -7430,15 +7430,16 @@ where
 ///
 /// Poulpy has no ciphertext modulus: the ciphertexts have 323 bits of precision and every key
 /// under the dense secret at most 408, within Magma's `q = 2^420`, with 5 digits as Magma's
-/// `dnum` (see [`BOOT_K`]); the sparse ciphertext of the inner product 51 bits and its key 68,
+/// `dnum` (the bootstrapping constants of this module); the sparse ciphertext of the inner
+/// product 51 bits and its key 68,
 /// near Magma's `sparse_q = 2^60`. The encryption noise has deviation 3.2, core's, Magma's being
-/// `sqrt(20 / 2)`. Every key is within the 128-bit bounds of its secret
-/// ([`BOOT_DENSE_KEY_BOUND`], [`BOOT_SPARSE_KEY_BOUND`]), which the test asserts.
+/// `sqrt(20 / 2)`. Every key is within the 128-bit bounds of its secret, 424 bits for the dense
+/// secret and 77 for the sparse one (sparse-key-estimate at `N = 2^14`), which the test asserts.
 ///
 /// Before the bootstrapping it checks the refusals, each leaving both ciphertexts unchanged: a
 /// ciphertext that does not record `t`, a missing automorphism key, an arena below its query
-/// and the operation of the other variant. After it, the ciphertext records `t` again with its
-/// data unchanged, and the result records `t` and decrypts to the expected slots. It prints the
+/// and the operation of the other variant. After it, the ciphertext is unchanged, and the result
+/// records `t` and decrypts to the expected slots. It prints the
 /// noise budget before and after.
 ///
 /// It then bootstraps again on the precision schedule measured at these parameters
