@@ -16,7 +16,7 @@ use crate::{
         GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos,
     },
     oep::{
-        GBFVAddImpl, GBFVMulImpl,
+        GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl,
         derived::polynomial::{
             gbfv_polynomial_evaluate_derived, gbfv_polynomial_evaluate_tmp_bytes_derived, gbfv_polynomial_prepare_host_derived,
             gbfv_polynomial_prepare_host_tmp_bytes_derived,
@@ -33,7 +33,7 @@ use crate::{
 /// Implementations reproduce the default bodies bit for bit, report for each `_tmp_bytes`
 /// query a bound that covers the body, and refuse as the default does. The memory, layout,
 /// synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl {
+pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl {
     /// Default body: `gbfv_polynomial_prepare_host_tmp_bytes_derived`, the largest query of the
     /// operations [`Self::gbfv_polynomial_prepare_host`] runs.
     fn gbfv_polynomial_prepare_host_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
@@ -87,7 +87,9 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl {
     /// Default body: `gbfv_polynomial_evaluate_derived`, the powers by `gbfv_square_into` and
     /// `gbfv_mul_into`, the baby steps by `gbfv_mul_pt_into` and `gbfv_add_pt_assign`, and the
     /// giant steps by `gbfv_ciphertext_prepare` and `gbfv_mul_prepared_assign`, scheduled by the
-    /// core BSGS engine.
+    /// core BSGS engine; with a precision drop, the giant-step products by
+    /// `gbfv_mul_prepared_into` and `gbfv_mod_switch_into`, and the baby steps narrowed by
+    /// `gbfv_mod_switch_assign`.
     fn gbfv_polynomial_evaluate<D, A, H>(
         module: &Module<Self>,
         dst: &mut D,

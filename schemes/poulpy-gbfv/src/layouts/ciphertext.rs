@@ -213,6 +213,15 @@ impl<BE: Backend> LWEInfos for GBFVCiphertextViewMut<'_, BE> {
     }
 }
 
+/// Narrows or widens the precision of the ciphertext within its allocation, as core's
+/// [`SetK`](poulpy_core::layouts::SetK) does: narrowing drops the canonical flag and the noise
+/// estimate.
+impl<D: Data, W: ZnxWord> poulpy_core::layouts::SetK for GBFVCiphertext<D, W> {
+    fn set_k(&mut self, k: TorusPrecision) {
+        self.inner.set_k(k);
+    }
+}
+
 /// Narrows or widens the precision of the carved ciphertext within its allocation, as core's
 /// [`SetK`](poulpy_core::layouts::SetK) does: narrowing drops the canonical flag and the noise
 /// estimate.

@@ -12,26 +12,30 @@ use anyhow::{Result, bail};
 use dashu_int::IBig;
 use poulpy_core::{
     GLWEMulConst, GLWEShift, GLWEZero,
-    api::{GLWEBSGSOps, GLWEPolynomialEvaluation},
+    api::{GLWEBSGSOps, GLWEBytesOf, GLWEPolynomialEvaluation},
     layouts::{
         BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut,
-        GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, TorusPrecision,
+        GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, SetK, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
-    api::{GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory},
+    api::{
+        GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextPreparedFactory,
+        GBFVPlaintextScaledFactory,
+    },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextAlloc,
         GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialBabyStep, GBFVPolynomialPrepared, SetGBFVInfos,
+        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialBabyStep, GBFVPolynomialPrepared,
+        ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         coeffs::upload_coeffs,
         validation::{
             check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands, check_scratch,
         },
     },
-    oep::{GBFVAddImpl, GBFVMulImpl},
+    oep::{GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl},
 };
 
 /// The GBFV operations of the BSGS evaluation, with the plaintext modulus the giant powers
@@ -90,7 +94,7 @@ fn term<BE: Backend>(coeffs: &GBFVPolynomialBabyStep<BE>, idx: usize) -> Result<
 impl<BE, R> GLWEBSGSOps<BE, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, GBFVCiphertextOwned<BE>, R>
     for GBFVBSGSOps<'_, BE>
 where
-    BE: GBFVMulImpl + GBFVAddImpl,
+    BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
     Module<BE>: GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
@@ -168,9 +172,9 @@ where
         let Some(c) = term(coeffs, idx)? else {
             return Ok(());
         };
-        let mut product: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&*res);
-        module.gbfv_mul_pt_into(&mut product, a, c, scratch)?;
-        module.gbfv_add_assign(res, &product, scratch)
+        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
+        module.gbfv_mul_pt_into(&mut product, a, c, &mut rest)?;
+        module.gbfv_add_assign(res, &product, &mut rest)
     }
 
     /// `a` prepared with `t` in it, once per giant-step level.
@@ -199,13 +203,14 @@ where
         if self.level_drop.as_u32() == 0 {
             return module.gbfv_mul_prepared_assign(dst, prepared, tsk, scratch);
         }
-        // The product at the lower precision of its factors less the drop.
+        // The product at the lower precision of its factors less the drop, into a temporary,
+        // then copied exactly into `dst` narrowed to it.
         let giant_k: TorusPrecision = TorusPrecision(prepared.scaled_k().as_u32() - prepared.t_k().as_u32());
         let k: TorusPrecision = product_k(dst.k(), giant_k, self.level_drop);
-        let mut product: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&*dst, k));
-        module.gbfv_mul_prepared_into(&mut product, &*dst, prepared, tsk, scratch)?;
-        *dst = product;
-        Ok(())
+        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*dst, k));
+        module.gbfv_mul_prepared_into(&mut product, &*dst, prepared, tsk, &mut rest)?;
+        dst.set_k(k);
+        module.gbfv_mod_switch_into(dst, &product, &mut rest)
     }
 
     fn add_assign(
@@ -422,7 +427,9 @@ where
 
 /// Scratch of [`gbfv_polynomial_evaluate_derived`] for a destination of the layout of
 /// `res_infos`, a ciphertext of the layout of `x_infos` and the tensor key of `tsk`: the largest
-/// query of the operations it runs at the layout of `x`, the copy into the destination aside.
+/// query of the operations it runs at the layout of `x`, the copy into the destination aside,
+/// a product of a baby-step term or of a giant step together with its temporary at that
+/// layout.
 pub(crate) fn gbfv_polynomial_evaluate_tmp_bytes_derived<BE, R, A, T>(
     module: &Module<BE>,
     res_infos: &R,
@@ -431,20 +438,29 @@ pub(crate) fn gbfv_polynomial_evaluate_tmp_bytes_derived<BE, R, A, T>(
     tsk: &T,
 ) -> usize
 where
-    BE: GBFVMulImpl + GBFVAddImpl,
+    BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
     Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
     R: GLWEInfos,
     A: GLWEInfos,
     T: GGLWEInfos,
 {
     let prepared: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(x_infos, ptxt_mod);
+    let product: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(x_infos));
+    let mod_switch: usize = module.gbfv_mod_switch_tmp_bytes(x_infos, x_infos);
     [
         module.gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod, tsk),
         module.gbfv_square_tmp_bytes(x_infos, x_infos, ptxt_mod, tsk),
-        module.gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod.t_layout()),
-        module.gbfv_add_tmp_bytes(x_infos.size()),
-        module.gbfv_ciphertext_prepare_tmp_bytes(x_infos, ptxt_mod),
         module.gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk),
+        product
+            + module
+                .gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod.t_layout())
+                .max(module.gbfv_add_tmp_bytes(x_infos.size())),
+        module.gbfv_ciphertext_prepare_tmp_bytes(x_infos, ptxt_mod),
+        product
+            + module
+                .gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk)
+                .max(mod_switch),
+        mod_switch,
         module.glwe_shift_tmp_bytes(res_infos.max_size().max(x_infos.max_size())),
     ]
     .into_iter()
@@ -469,7 +485,7 @@ pub(crate) fn gbfv_polynomial_evaluate_derived<BE, D, A, H>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: GBFVMulImpl + GBFVAddImpl,
+    BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
     Module<BE>:
         GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
@@ -518,13 +534,7 @@ where
             scratch,
         )?;
         if level_drop.as_u32() > 0 && baby_k < value.k() {
-            let mut narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout_at(&value, baby_k));
-            module.glwe_lsh(&mut narrow, &value, 0, scratch);
-            narrow.set_noise(None);
-            if let Some(t) = value.ptxt_mod() {
-                narrow.set_ptxt_mod(t.clone());
-            }
-            value = narrow;
+            module.gbfv_mod_switch_assign(&mut value, baby_k, scratch)?;
         }
         baby_steps.push(GBFVEvaluatedBabyStep {
             degree: coeffs.len() - 1,

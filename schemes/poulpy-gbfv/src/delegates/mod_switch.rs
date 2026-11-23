@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, SetK, TorusPrecision};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
@@ -23,5 +23,12 @@ impl<BE: GBFVModSwitchImpl> GBFVModSwitchOps<BE> for Module<BE> {
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
     {
         BE::gbfv_mod_switch_into(self, dst, a, scratch)
+    }
+
+    fn gbfv_mod_switch_assign<D>(&self, dst: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos + SetK,
+    {
+        BE::gbfv_mod_switch_assign(self, dst, k, scratch)
     }
 }

@@ -8270,13 +8270,45 @@ where
     with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch_into(dst, a, scratch))
 }
 
+/// The state of `ct` ([`ciphertext_state`]) on its live limbs, the `ceil(k / base2k)` limbs of
+/// each column, as a ciphertext narrowed in place keeps the limbs above them.
+fn live_state<BE: Backend<ZnxWord = i64>>(
+    ct: &GBFVCiphertextOwned<BE>,
+) -> (Vec<Vec<i64>>, Option<ComponentNoise>, bool, Option<GBFVPlaintextModulus>) {
+    let (digits, noise, canonical, t) = ciphertext_state::<BE>(ct);
+    let live: usize = ct.size();
+    let rows: usize = digits.len() / (ct.rank().as_usize() + 1);
+    let digits: Vec<Vec<i64>> = digits
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| index % rows < live)
+        .map(|(_, row)| row)
+        .collect();
+    (digits, noise, canonical, t)
+}
+
+/// Rounds `dst` to the precision `k` in place, in an arena of `bytes`, or of exactly its query.
+fn mod_switch_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, k: usize, bytes: Option<usize>) -> Result<()>
+where
+    BE: GBFVModSwitchImpl,
+{
+    let layout: GLWELayout = GLWELayout {
+        k: k.into(),
+        ..dst.glwe_layout()
+    };
+    let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_mod_switch_tmp_bytes(&layout, &*dst));
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch_assign(dst, k.into(), scratch))
+}
+
 /// The modulus switch keeps the message: a ciphertext of 8 limbs switched down to 5 limbs, to a
 /// precision of a partial limb, and up to 10 limbs, decrypts to its message, for an integer and
 /// a polynomial `t`; the result records the ciphertext's `t` and no noise estimate. Switching
 /// to the same precision copies the ciphertext; a switch to its precision or above keeps its
-/// noise budget, one below leaves it positive. The switch refuses, leaving the destination
+/// noise budget, one below leaves it positive. The in-place form gives the same bits, metadata
+/// and precision as the switch into a destination. The switch refuses, leaving the destination
 /// unchanged, a ciphertext that records no plaintext modulus, a destination of another rank and
-/// an arena below its query.
+/// an arena below its query; the in-place form refuses the same, and a precision of zero or
+/// above the ciphertext's.
 pub fn test_gbfv_mod_switch<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModSwitchImpl,
@@ -8320,6 +8352,16 @@ where
                     "{context}: a switch to the same precision copies"
                 );
             }
+            if k <= 8 * CT_BASE2K {
+                // In place: the same bits, metadata and precision as into a destination.
+                let mut assigned: GBFVCiphertextOwned<BE> = copy_ciphertext(module, &ct);
+                mod_switch_assign(module, &mut assigned, k, None).unwrap();
+                assert_eq!(assigned.k(), TorusPrecision(k as u32), "{context}: the precision in place");
+                assert!(
+                    live_state::<BE>(&assigned) == live_state::<BE>(&dst),
+                    "{context}: in place differs from into a destination"
+                );
+            }
             let budget: f64 = noise_budget(module, &dst, sk).unwrap();
             if k >= 8 * CT_BASE2K {
                 assert!(
@@ -8353,10 +8395,33 @@ where
     if bytes > 0 {
         refused(&mut dst, &a, Some(bytes - 1), "scratch below its query");
     }
+
+    // The in-place form refuses, leaving the ciphertext unchanged, the same operands, a
+    // precision of zero or above the ciphertext's, and an arena below its query.
+    const OP_ASSIGN: &str = "gbfv_mod_switch_assign";
+    let refused_assign = |ct: &mut GBFVCiphertextOwned<BE>, k: usize, bytes: Option<usize>, message: &str| {
+        let before = ciphertext_state::<BE>(ct);
+        let err = mod_switch_assign(module, ct, k, bytes).unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP_ASSIGN}: {message}"));
+        assert!(ciphertext_state::<BE>(ct) == before, "{message}: wrote the ciphertext");
+    };
+    let mut unrecorded: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    refused_assign(
+        &mut unrecorded,
+        5 * CT_BASE2K,
+        None,
+        "the ciphertext records no plaintext modulus",
+    );
+    let precision: &str = "the precision must be positive and at most the ciphertext's";
+    refused_assign(&mut a, 0, Some(1 << 20), precision);
+    refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(1 << 20), precision);
+    let narrow: GLWELayout = ct_layout_at(n, 1, 5 * CT_BASE2K);
+    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&narrow, &a);
+    refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
 }
 
 /// The modulus switch gives the same bits on two backends, from the same digits, to a lower
-/// precision, a partial limb and a higher one.
+/// precision, a partial limb and a higher one, and in place to the first two.
 pub fn test_gbfv_mod_switch_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVModSwitchImpl,
@@ -8388,6 +8453,20 @@ where
                 ciphertext_state::<BR>(&res_ref) == ciphertext_state::<BT>(&res_test),
                 "base2k={base2k}, k={k}: the backends differ"
             );
+            if k <= 6 * base2k {
+                let mut in_place_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&a_layout);
+                let mut in_place_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&a_layout);
+                upload_ciphertext_digits::<BR>(&mut in_place_ref, &digits);
+                upload_ciphertext_digits::<BT>(&mut in_place_test, &digits);
+                in_place_ref.set_ptxt_mod(t.clone());
+                in_place_test.set_ptxt_mod(t.clone());
+                mod_switch_assign(module_ref, &mut in_place_ref, k, None).unwrap();
+                mod_switch_assign(module_test, &mut in_place_test, k, None).unwrap();
+                assert!(
+                    live_state::<BR>(&in_place_ref) == live_state::<BT>(&in_place_test),
+                    "base2k={base2k}, k={k}: the backends differ in place"
+                );
+            }
         }
     }
 }
