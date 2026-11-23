@@ -551,15 +551,10 @@ where
 /// reads and those [`insert_power`] builds them from.
 fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
     fn insert(stored: &mut std::collections::BTreeSet<usize>, power: usize) {
-        if !stored.insert(power) {
-            return;
-        }
-        if power.is_power_of_two() {
-            insert(stored, power / 2);
-        } else {
-            let top: usize = 1 << (usize::BITS - 1 - power.leading_zeros());
+        if stored.insert(power) {
+            let (top, rest) = power_factors(power);
             insert(stored, top);
-            insert(stored, power - top);
+            insert(stored, rest);
         }
     }
     let mut stored: std::collections::BTreeSet<usize> = std::collections::BTreeSet::from([1]);
@@ -598,7 +593,6 @@ where
     // The powers of `x`, at its layout.
     let (mut x_copy, mut scratch) = S::carve(module, &x.glwe_layout(), scratch);
     module.glwe_lsh(&mut x_copy, x, 0, &mut scratch);
-    x_copy.set_noise(None);
     x_copy.set_ptxt_mod(recorded);
     let mut basis: PowerBasis<S> = PowerBasis::new(Basis::Monomial, x_copy);
     let level_drop: TorusPrecision = poly.level_drop();
@@ -641,9 +635,20 @@ where
     Ok(scratch)
 }
 
-/// Stores `x^power` in `basis`, with the powers it is made of: the square of `x^(power / 2)`
-/// for a power of two, the product of `x^(2^b)` by `x^(power - 2^b)` otherwise, `2^b` the top
-/// power of two below `power`, so `x^power` has depth `ceil(log2(power))`; each in the storage
+/// The two powers `x^power` is the product of: `power / 2` twice for a power of two, else
+/// `2^b` and `power - 2^b`, `2^b` the top power of two below `power`, so `x^power` has depth
+/// `ceil(log2(power))`.
+fn power_factors(power: usize) -> (usize, usize) {
+    if power.is_power_of_two() {
+        (power / 2, power / 2)
+    } else {
+        let top: usize = 1 << (usize::BITS - 1 - power.leading_zeros());
+        (top, power - top)
+    }
+}
+
+/// Stores `x^power` in `basis`, with the powers it is made of ([`power_factors`]): the square
+/// of its factor for a power of two, the product of its factors otherwise; each in the storage
 /// of `S`. Returns what is left of `scratch`.
 fn insert_power<'a, BE, S, H>(
     module: &Module<BE>,
@@ -663,34 +668,24 @@ where
         return Ok(scratch);
     }
     let x_layout: GLWELayout = basis.get_stored(1).expect("the power basis holds x").glwe_layout();
-    let (value, scratch): (S, ScratchArena<'a, BE>) = if power.is_power_of_two() {
-        let scratch = insert_power(module, basis, power / 2, ptxt_mod, tsk, level_drop, scratch)?;
-        let half: &S = basis.get_stored(power / 2).expect("inserted above");
-        let k: TorusPrecision = if level_drop.as_u32() == 0 {
-            x_layout.k
-        } else {
-            product_k(half.k(), half.k(), level_drop)
-        };
-        let (mut value, mut scratch) = S::carve(module, &layout_at(&x_layout, k), scratch);
-        module.gbfv_square_into(&mut value, half, ptxt_mod, tsk, &mut scratch)?;
-        (value, scratch)
+    let (top, rest) = power_factors(power);
+    let scratch = insert_power(module, basis, top, ptxt_mod, tsk, level_drop, scratch)?;
+    let scratch = insert_power(module, basis, rest, ptxt_mod, tsk, level_drop, scratch)?;
+    let (a, b) = (
+        basis.get_stored(top).expect("inserted above"),
+        basis.get_stored(rest).expect("inserted above"),
+    );
+    let k: TorusPrecision = if level_drop.as_u32() == 0 {
+        x_layout.k
     } else {
-        let top: usize = 1 << (usize::BITS - 1 - power.leading_zeros());
-        let scratch = insert_power(module, basis, top, ptxt_mod, tsk, level_drop, scratch)?;
-        let scratch = insert_power(module, basis, power - top, ptxt_mod, tsk, level_drop, scratch)?;
-        let (a, b) = (
-            basis.get_stored(top).expect("inserted above"),
-            basis.get_stored(power - top).expect("inserted above"),
-        );
-        let k: TorusPrecision = if level_drop.as_u32() == 0 {
-            x_layout.k
-        } else {
-            product_k(a.k(), b.k(), level_drop)
-        };
-        let (mut value, mut scratch) = S::carve(module, &layout_at(&x_layout, k), scratch);
-        module.gbfv_mul_into(&mut value, a, b, ptxt_mod, tsk, &mut scratch)?;
-        (value, scratch)
+        product_k(a.k(), b.k(), level_drop)
     };
+    let (mut value, mut scratch) = S::carve(module, &layout_at(&x_layout, k), scratch);
+    if top == rest {
+        module.gbfv_square_into(&mut value, a, ptxt_mod, tsk, &mut scratch)?;
+    } else {
+        module.gbfv_mul_into(&mut value, a, b, ptxt_mod, tsk, &mut scratch)?;
+    }
     basis.set_power(power, value);
     Ok(scratch)
 }

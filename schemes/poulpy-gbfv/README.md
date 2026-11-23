@@ -22,9 +22,9 @@ The crate currently exposes:
   as CKKS splits its bootstrapping keys;
 - `GBFVBootstrappingOps`: ring and field bootstrapping, Magma's `RingBootstrapping` and
   `FieldBootstrapping` step by step, through the extension point `GBFVBootstrappingImpl`, whose
-  default bodies compose the GBFV operations; an optional precision schedule
-  (`GBFVBootstrappingLevels`, given to `GBFVBootstrappingSetup::prepare_with_levels`) runs each
-  step at a lower precision, with the same keys;
+  default bodies compose the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
+  every step at the ciphertexts' precision from `GBFVBootstrappingSetup::prepare`, or each step
+  at a lower precision, with the same keys, from `GBFVBootstrappingSetup::prepare_with_levels`;
 - `GBFVPlaintext`: an integer polynomial over core's `GLWEPlaintext`, in canonical
   digits, which encoding writes modulo `p^e` without reducing it modulo `t`;
 - `GBFVResidues`: slot values in a fixed format, in backend storage;

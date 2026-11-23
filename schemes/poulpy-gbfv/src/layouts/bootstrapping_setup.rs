@@ -480,22 +480,12 @@ where
     /// The queries of the polynomial and of the multipliers take a prepared plaintext modulus,
     /// so this allocates them, unprepared, at their layouts.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
-        self.prepare_scheduled_tmp_bytes(module, ct_infos, &self.full_levels(ct_infos.k()))
+        self.prepare_with_levels_tmp_bytes(module, ct_infos, &self.full_levels(ct_infos.k()))
     }
 
     /// Scratch of [`Self::prepare_with_levels`]: [`Self::prepare_tmp_bytes`], the polynomial at
     /// the precision of `levels`.
     pub fn prepare_with_levels_tmp_bytes<A: GLWEInfos>(
-        &self,
-        module: &Module<BE>,
-        ct_infos: &A,
-        levels: &GBFVBootstrappingLevels,
-    ) -> usize {
-        self.prepare_scheduled_tmp_bytes(module, ct_infos, levels)
-    }
-
-    /// Scratch of [`Self::prepare_scheduled`].
-    fn prepare_scheduled_tmp_bytes<A: GLWEInfos>(
         &self,
         module: &Module<BE>,
         ct_infos: &A,
@@ -811,7 +801,7 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
     }
 
     /// The plaintext modulus the polynomial is evaluated under, `t^2` or `t`, prepared for the
-    /// layout of the setup, at the polynomial's precision of its schedule if it has one.
+    /// layout of the setup, at the polynomial's precision of its schedule.
     pub fn polynomial_ptxt_mod(&self) -> &GBFVPlaintextModulusPrepared<BE> {
         &self.polynomial_ptxt_mod
     }

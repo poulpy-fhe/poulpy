@@ -296,8 +296,7 @@ where
 }
 
 /// Bootstrapping on the setup's precision schedule `levels`, Magma's `RingBootstrapping`
-/// (`ring`) or `FieldBootstrapping` with each step at its precision (every one at the setup's
-/// precision without a schedule of the caller's): a copy of `a` switched down to
+/// (`ring`) or `FieldBootstrapping` with each step at its precision: a copy of `a` switched down to
 /// `levels.leading_k` with [`GBFVModSwitchImpl::gbfv_mod_switch_into`](crate::oep::GBFVModSwitchImpl),
 /// which is switched to `p` (`a` is neither written nor relabeled), the SlotToCoeff stages before
 /// the inner product at that precision, the inner product and the trace at the setup's
