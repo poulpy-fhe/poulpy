@@ -29,19 +29,33 @@ use crate::{
 ///    removes `e`;
 /// 8. the switch to `p`, the deferred SlotToCoeff stages and the switch to `t`.
 ///
-/// `dst` must have the layout the setup is prepared for; every intermediate result has it. `a`,
-/// of the same degree, `base2k` and rank, may have any precision: the first step reading it is a
-/// SlotToCoeff stage or the inner product. `a` is borrowed mutably for its plaintext modulus,
-/// which records `p` during the run and `t` again at its end, with the noise estimate it had; its
-/// data is not written. The result records `t` and has no noise estimate.
+/// Without a precision schedule, `dst` must have the layout the setup is prepared for; every
+/// intermediate result has it. `a`, of the same degree, `base2k` and rank, may have any
+/// precision: the first step reading it is a SlotToCoeff stage or the inner product. `a` is
+/// borrowed mutably for its plaintext modulus, which records `p` during the run and `t` again at
+/// its end, with the noise estimate it had; its data is not written.
+///
+/// With the schedule of a setup prepared by
+/// [`GBFVBootstrappingSetup::prepare_with_levels`](crate::layouts::GBFVBootstrappingSetup::prepare_with_levels)
+/// ([`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)), `a` is first switched
+/// down to `leading_k` ([`GBFVModSwitchOps`](crate::api::GBFVModSwitchOps)) into the arena and
+/// is left unchanged, metadata included; the leading SlotToCoeff stages run at `leading_k`, the
+/// inner product and the trace at the setup's precision, each CoeffToSlot stage writes its
+/// output at its precision of `cts_k`, the polynomial runs at `poly_k` with the drop
+/// `poly_level_drop`, and each deferred SlotToCoeff stage writes its output at its precision of
+/// `deferred_k`. `dst` has the degree, `base2k` and rank of the setup's layout and any precision
+/// up to its `k`; the last step writes it at that precision.
+///
+/// The result records `t` and has no noise estimate.
 ///
 /// The operation goes through the extension point [`GBFVBootstrappingImpl`], whose derived
-/// defaults compose the GBFV operations; the intermediate ciphertext comes from the arena.
+/// defaults compose the GBFV operations; the intermediate ciphertexts come from the arena.
 ///
 /// # Errors
 ///
 /// Before writing, when the setup is of the other variant, the ciphertext does not
-/// record the setup's `t`, the setup is prepared for another layout than `dst`, the ciphertext
+/// record the setup's `t`, the setup is prepared for another layout than `dst` (with a
+/// schedule: another degree, `base2k` or rank, or a lower precision), the ciphertext
 /// and `dst` differ in degree, `base2k` or rank or exceed the module degree, `sparse_k` is zero,
 /// a key of the setup's Galois elements does not cover the wider of the ciphertext and `dst`,
 /// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key

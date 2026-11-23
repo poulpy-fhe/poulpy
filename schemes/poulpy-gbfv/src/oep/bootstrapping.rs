@@ -21,9 +21,9 @@ use crate::{
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
-/// Both methods are derived defaults composing the plaintext modulus switch, the linear maps,
-/// the inner product, the scaled trace, the product by a plaintext and the polynomial evaluation
-/// through the selected backend;
+/// Both methods are derived defaults composing the plaintext modulus switch, the modulus switch,
+/// the linear maps, the inner product, the scaled trace, the product by a plaintext and the
+/// polynomial evaluation through the selected backend;
 /// [`impl_gbfv_bootstrapping_derived_full!`](crate::impl_gbfv_bootstrapping_derived_full)
 /// selects them.
 ///
@@ -43,7 +43,9 @@ pub unsafe trait GBFVBootstrappingImpl:
     + GBFVPolynomialImpl
 {
     /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, the carved ciphertext beside the
-    /// largest query of the steps, the automorphism keys at each layout of `keys_layout`.
+    /// largest query of the steps, the automorphism keys at each layout of `keys_layout`; with a
+    /// precision schedule, two carved ciphertexts at the setup's layout beside the largest step
+    /// and the modulus switches of the schedule.
     fn gbfv_ring_bootstrap_tmp_bytes<R, A>(
         module: &Module<Self>,
         res_infos: &R,
@@ -67,7 +69,12 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta^2` without any), the switch to `t^2`,
     /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal polynomial, the
-    /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`.
+    /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`. With a precision
+    /// schedule ([`GBFVBootstrappingSetupPrepared::levels`]), the body is
+    /// `gbfv_bootstrap_leveled` after the same checks: [`GBFVModSwitchImpl::gbfv_mod_switch_into`]
+    /// of the input to `leading_k` in the arena, then the same steps, each written at its
+    /// precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k` before
+    /// the polynomial when the precision differs, and the last step into `dst`.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_ring_bootstrap<D, A, K>(
         module: &Module<Self>,
@@ -116,7 +123,9 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta` without any), the switch to `t` and
-    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial.
+    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the lookup table polynomial. With a
+    /// precision schedule, the body is `gbfv_bootstrap_leveled`, as for
+    /// [`Self::gbfv_ring_bootstrap`].
     #[allow(clippy::too_many_arguments)]
     fn gbfv_field_bootstrap<D, A, K>(
         module: &Module<Self>,

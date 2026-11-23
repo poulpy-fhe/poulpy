@@ -479,12 +479,22 @@ where
     /// The queries of the polynomial and of the multipliers take a prepared plaintext modulus,
     /// so this allocates them, unprepared, at their layouts.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
-        self.prepare_with_levels_tmp_bytes(module, ct_infos, None)
+        self.prepare_scheduled_tmp_bytes(module, ct_infos, None)
     }
 
     /// Scratch of [`Self::prepare_with_levels`]: [`Self::prepare_tmp_bytes`], the polynomial at
     /// the precision of `levels`.
     pub fn prepare_with_levels_tmp_bytes<A: GLWEInfos>(
+        &self,
+        module: &Module<BE>,
+        ct_infos: &A,
+        levels: &GBFVBootstrappingLevels,
+    ) -> usize {
+        self.prepare_scheduled_tmp_bytes(module, ct_infos, Some(levels))
+    }
+
+    /// Scratch of [`Self::prepare_scheduled`].
+    fn prepare_scheduled_tmp_bytes<A: GLWEInfos>(
         &self,
         module: &Module<BE>,
         ct_infos: &A,
@@ -552,20 +562,31 @@ where
         ct_infos: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
-        self.prepare_with_levels(module, ct_infos, None, scratch)
+        self.prepare_scheduled(module, ct_infos, None, scratch)
     }
 
-    /// [`Self::prepare`] with the precision schedule `levels`, or none: the polynomial is
-    /// prepared at the precision `levels.poly_k`, with the drop `levels.poly_level_drop`, and
-    /// the bootstrapping runs each step at the precision of `levels` (see
-    /// [`GBFVBootstrappingLevels`]). Without `levels` it is [`Self::prepare`].
+    /// [`Self::prepare`] with the precision schedule `levels`: the polynomial is prepared at the
+    /// precision `levels.poly_k`, with the drop `levels.poly_level_drop`, and the bootstrapping
+    /// runs each step at the precision of `levels` (see [`GBFVBootstrappingLevels`]).
     ///
     /// # Errors
     ///
-    /// Those of [`Self::prepare`], and, with `levels`, a schedule with another number of
-    /// CoeffToSlot or deferred SlotToCoeff stages than the setup, or a precision of zero or
-    /// above the precision `k` of `ct_infos`.
+    /// Those of [`Self::prepare`], a schedule with another number of CoeffToSlot or deferred
+    /// SlotToCoeff stages than the setup, and a precision of zero or above the precision `k` of
+    /// `ct_infos`.
     pub fn prepare_with_levels<A: GLWEInfos>(
+        &self,
+        module: &Module<BE>,
+        ct_infos: &A,
+        levels: &GBFVBootstrappingLevels,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
+        self.prepare_scheduled(module, ct_infos, Some(levels), scratch)
+    }
+
+    /// The body of [`Self::prepare`] and [`Self::prepare_with_levels`]: the setup with the
+    /// schedule `levels`, or without one.
+    fn prepare_scheduled<A: GLWEInfos>(
         &self,
         module: &Module<BE>,
         ct_infos: &A,

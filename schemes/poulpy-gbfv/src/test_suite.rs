@@ -7732,11 +7732,11 @@ where
             deferred_k: Vec::new(),
         }
     };
-    let leveled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
-        setup.prepare_with_levels_tmp_bytes(module, &layout, Some(&levels)),
-        |scratch| setup.prepare_with_levels(module, &layout, Some(&levels), scratch),
-    )
-    .unwrap();
+    let leveled: GBFVBootstrappingSetupPrepared<BE> =
+        with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, &layout, &levels), |scratch| {
+            setup.prepare_with_levels(module, &layout, &levels, scratch)
+        })
+        .unwrap();
     let out_layout: GLWELayout = GLWELayout {
         k: levels.deferred_k.last().copied().unwrap_or(levels.poly_k),
         ..layout
@@ -8201,7 +8201,9 @@ where
 
 /// Ring and field bootstrapping give the same bits on two backends, at small parameters (4
 /// slots in the subring of degree 64, ring bootstrapping with deferred SlotToCoeff stages), from
-/// the same keys and encryption draws, and both decrypt to the expected slots.
+/// the same keys and encryption draws, without a precision schedule and on the schedule of the
+/// small-parameter tests (the polynomial with its precision drop included), and all decrypt to
+/// the expected slots.
 pub fn test_gbfv_bootstrapping_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -8219,7 +8221,7 @@ where
         + GBFVMulOps<BT>
         + GBFVBootstrappingOps<BT>,
 {
-    fn run<BE>(module: &Module<BE>, variant: &GBFVBootstrappingVariant, vector: &[UBig]) -> GBFVCiphertextOwned<BE>
+    fn run<BE>(module: &Module<BE>, variant: &GBFVBootstrappingVariant, vector: &[UBig]) -> [GBFVCiphertextOwned<BE>; 2]
     where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>
@@ -8229,16 +8231,27 @@ where
             + GBFVMulOps<BE>
             + GBFVBootstrappingOps<BE>,
     {
-        let boot: SmallBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
         let mut ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, 0x93);
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &mut ct);
-        let p: &UBig = boot.moduli.encoder().characteristic();
+        let expected: Vec<UBig> = bootstrapped_slots(variant, vector, boot.moduli.encoder().characteristic());
+        let nb: usize = boot.setup.nb_slots();
+        assert_eq!(boot.slots(module, &out, nb), expected, "{variant:?}: the bootstrapped slots");
+
+        let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
+        boot.prepared = with_scratch::<BE, _>(
+            boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
+            |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
+        )
+        .unwrap();
+        let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
+        let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &mut ct, out_k);
         assert_eq!(
-            boot.slots(module, &out, boot.setup.nb_slots()),
-            bootstrapped_slots(variant, vector, p),
-            "{variant:?}: the bootstrapped slots"
+            boot.slots(module, &leveled, nb),
+            expected,
+            "{variant:?}: the slots bootstrapped on the schedule"
         );
-        out
+        [out, leveled]
     }
 
     let p: UBig = UBig::from(65_537u32);
@@ -8249,10 +8262,15 @@ where
         let vector: Vec<UBig> = bootstrapping_input(&variant, 4, &p, 0x92);
         let got_ref = run(module_ref, &variant, &vector);
         let got_test = run(module_test, &variant, &vector);
-        assert!(
-            ciphertext_state::<BR>(&got_ref) == ciphertext_state::<BT>(&got_test),
-            "{variant:?}: the backends differ"
-        );
+        for (form, (ref_ct, test_ct)) in ["without a schedule", "on the schedule"]
+            .iter()
+            .zip(got_ref.iter().zip(&got_test))
+        {
+            assert!(
+                ciphertext_state::<BR>(ref_ct) == ciphertext_state::<BT>(test_ct),
+                "{variant:?}, {form}: the backends differ"
+            );
+        }
     }
 }
 
@@ -8292,11 +8310,7 @@ fn mod_switch_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>,
 where
     BE: GBFVModSwitchImpl,
 {
-    let layout: GLWELayout = GLWELayout {
-        k: k.into(),
-        ..dst.glwe_layout()
-    };
-    let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_mod_switch_tmp_bytes(&layout, &*dst));
+    let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_mod_switch_tmp_bytes(&*dst, &*dst));
     with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch_assign(dst, k.into(), scratch))
 }
 
@@ -8415,8 +8429,7 @@ where
     let precision: &str = "the precision must be positive and at most the ciphertext's";
     refused_assign(&mut a, 0, Some(1 << 20), precision);
     refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(1 << 20), precision);
-    let narrow: GLWELayout = ct_layout_at(n, 1, 5 * CT_BASE2K);
-    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&narrow, &a);
+    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&a, &a);
     refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
 }
 
@@ -8559,8 +8572,8 @@ where
 
             let levels: GBFVBootstrappingLevels = small_levels(boot.prepared.cts_maps().len(), boot.setup.stc_deferred());
             let leveled = with_scratch::<BE, _>(
-                boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, Some(&levels)),
-                |scratch| boot.setup.prepare_with_levels(module, &boot.layout, Some(&levels), scratch),
+                boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
+                |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
             )
             .unwrap();
             assert_eq!(leveled.levels(), Some(&levels), "{context}");
@@ -8584,8 +8597,8 @@ where
             // Refusals of the schedule.
             let refused = |levels: &GBFVBootstrappingLevels, message: &str| {
                 let Err(err) = with_scratch::<BE, _>(
-                    boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, Some(levels)),
-                    |scratch| boot.setup.prepare_with_levels(module, &boot.layout, Some(levels), scratch),
+                    boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, levels),
+                    |scratch| boot.setup.prepare_with_levels(module, &boot.layout, levels, scratch),
                 ) else {
                     panic!("{context}: accepted an invalid schedule");
                 };

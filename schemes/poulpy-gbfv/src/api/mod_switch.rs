@@ -36,7 +36,7 @@ use crate::{
 pub trait GBFVModSwitchOps<BE: GBFVModSwitchImpl> {
     /// Scratch of [`Self::gbfv_mod_switch_into`] for a destination of the layout of `res_infos`
     /// and a ciphertext of the layout of `a_infos`, and of [`Self::gbfv_mod_switch_assign`] for
-    /// a ciphertext of the layout of `a_infos` and `res_infos` that layout at the precision `k`.
+    /// `res_infos` and `a_infos` the layout of `dst`, at any precision `k`.
     fn gbfv_mod_switch_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,

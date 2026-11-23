@@ -41,7 +41,9 @@ fn stc_leading<BE: GBFVBootstrappingImpl>(setup: &GBFVBootstrappingSetupPrepared
 }
 
 /// Scratch of both bootstrapping variants: the carved ciphertext beside the largest query of
-/// their steps, the automorphism keys at each layout of `keys_layout`.
+/// their steps, the automorphism keys at each layout of `keys_layout`; with a precision
+/// schedule, two ciphertexts carved at the setup's layout beside the largest step at that layout
+/// and the modulus switches of the schedule.
 pub(crate) fn gbfv_bootstrap_tmp_bytes_derived<BE, R, A>(
     module: &Module<BE>,
     res_infos: &R,
