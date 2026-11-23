@@ -2,6 +2,7 @@
 
 mod add;
 mod automorphism;
+mod bootstrapping;
 mod encoding;
 mod encryption;
 mod grid;
@@ -17,6 +18,7 @@ mod scaled_trace;
 
 pub use add::GBFVAddOps;
 pub use automorphism::GBFVAutomorphismOps;
+pub use bootstrapping::GBFVBootstrappingOps;
 pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps};
 pub use grid::GBFVGridOps;

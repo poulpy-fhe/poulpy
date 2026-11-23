@@ -8,19 +8,22 @@ use dashu_int::{
     IBig, UBig,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{Degree, GLWEInfos, GLWEToBackendMut, Parity, TorusPrecision};
+use poulpy_core::layouts::{Degree, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, Parity, TorusPrecision};
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
 };
 
 use super::{
     GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
     GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
-    GBFVPolynomialPrepared, coeffs::upload_coeffs, negacyclic_mul, validation::check_scratch,
+    GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, negacyclic_mul, validation::check_scratch,
 };
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVScaledTraceOps},
+    api::{
+        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory,
+        GBFVPolynomialOps, GBFVScaledTraceOps,
+    },
     bootstrapping_constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
@@ -389,6 +392,44 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         let pt_k: TorusPrecision = TorusPrecision(self.polynomial.pt_k().as_usize().next_multiple_of(base2k) as u32);
         self.moduli.get(self.polynomial.modulus).prepared_layout(ct_infos, pt_k)
     }
+
+    /// The constants left unfolded, each with the modulus of the ciphertexts it multiplies:
+    /// the SlotToCoeff multiplier under `p`, the CoeffToSlot one under `p^2` for ring
+    /// bootstrapping, whose CoeffToSlot runs under `p^2`, and under `p` for field bootstrapping.
+    fn unfolded(&self) -> [(Option<&[IBig]>, GBFVBootstrappingModulus); 2] {
+        let cts: GBFVBootstrappingModulus = match self.params.variant {
+            GBFVBootstrappingVariant::Ring { .. } => GBFVBootstrappingModulus::PSquare,
+            GBFVBootstrappingVariant::Field { .. } => GBFVBootstrappingModulus::P,
+        };
+        [
+            (self.stc_multiplier.as_deref(), GBFVBootstrappingModulus::P),
+            (self.cts_multiplier.as_deref(), cts),
+        ]
+    }
+
+    /// The layouts a constant is prepared at as a multiplier of the ciphertexts of the layout of
+    /// `ct_infos` under `which`: the plaintext modulus, prepared for plaintexts of the width of
+    /// the constant in whole digits, and the plaintext holding the constant, at the larger of its
+    /// degree and the backend's minimum degree, at most the ciphertext degree.
+    fn multiplier_layouts<A: GLWEInfos>(
+        &self,
+        which: GBFVBootstrappingModulus,
+        constant: &[IBig],
+        ct_infos: &A,
+    ) -> (GBFVPlaintextModulusPreparedLayout, GLWEPlaintextLayout) {
+        let base2k: usize = ct_infos.base2k().as_usize().max(1);
+        let bits: usize = constant.iter().map(|c| c.unsigned_abs().bit_len()).max().unwrap_or(0) + 2;
+        let pt_k: TorusPrecision = TorusPrecision(bits.next_multiple_of(base2k) as u32);
+        let degree: usize = constant.len().max(BE::MIN_DEGREE).min(ct_infos.n().as_usize());
+        (
+            self.moduli.get(which).prepared_layout(ct_infos, pt_k),
+            GLWEPlaintextLayout {
+                n: Degree(degree as u32),
+                base2k: ct_infos.base2k(),
+                k: TorusPrecision(bits as u32),
+            },
+        )
+    }
 }
 
 impl<BE> GBFVBootstrappingSetup<BE>
@@ -396,19 +437,41 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
     Module<BE>: GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
+        + GBFVPlaintextPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
         + GBFVScaledTraceOps<BE>
         + ModuleN,
 {
     /// Scratch of [`Self::prepare`] for the ciphertexts of the layout of `ct_infos`: the largest
-    /// of the preparations of the stages, of the plaintext modulus of the polynomial and of the
-    /// polynomial. The query of the last takes a prepared plaintext modulus, so this allocates
-    /// one, unprepared, at that layout.
+    /// of the preparations of the stages, of the plaintext modulus of the polynomial, of the
+    /// polynomial, and of the plaintext modulus and the multiplier of each unfolded constant.
+    /// The queries of the polynomial and of the multipliers take a prepared plaintext modulus,
+    /// so this allocates them, unprepared, at their layouts.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
         let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(ct_infos);
         let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
         self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
+            .max(self.multipliers_query(module, ct_infos))
+    }
+
+    /// The largest preparation of an unfolded constant: its plaintext modulus, then the
+    /// constant as a multiplier through it.
+    fn multipliers_query<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
+        self.unfolded()
+            .into_iter()
+            .filter_map(|(constant, which)| constant.map(|c| (c, which)))
+            .map(|(constant, which)| {
+                let (ptxt_mod_layout, pt_layout) = self.multiplier_layouts(which, constant, ct_infos);
+                let ptxt_mod: GBFVPlaintextModulusPrepared<BE> =
+                    module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
+                module
+                    .gbfv_plaintext_modulus_prepare_host_tmp_bytes(&ptxt_mod_layout)
+                    .max(module.gbfv_plaintext_prepare_tmp_bytes(&pt_layout, &ptxt_mod))
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     fn prepare_query<A: GLWEInfos>(
@@ -433,8 +496,10 @@ where
     /// [`GBFVBootstrappingPolynomial::pt_k`] rounded up to whole digits, the polynomial with
     /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialOps::gbfv_polynomial_prepare_host),
     /// `el` embedded at the larger of its degree and the backend's minimum degree, at most `N`,
-    /// the grid of the inner product (`p^2` for ring bootstrapping, `p` for field bootstrapping)
-    /// and the Galois elements of [`Self::galois_elements`].
+    /// each unfolded constant as the multiplier of the ciphertexts under its modulus (see
+    /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the grid of the inner product (`p^2`
+    /// for ring bootstrapping, `p` for field bootstrapping) and the Galois elements of
+    /// [`Self::galois_elements`].
     ///
     /// # Errors
     ///
@@ -462,22 +527,19 @@ where
         let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
         check_scratch(
             OP,
-            self.prepare_query(module, ct_infos, &layout, &ptxt_mod),
+            self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
+                .max(self.multipliers_query(module, ct_infos)),
             scratch.available(),
         )?;
 
         module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(self.polynomial.modulus), scratch)?;
         let el: Option<GBFVPlaintextOwned<BE>> = self.polynomial.el.as_deref().map(|el| {
-            let degree: usize = el.len().max(BE::MIN_DEGREE).min(n);
-            let stride: usize = degree / el.len();
-            let mut values: Vec<IBig> = vec![IBig::ZERO; degree];
-            for (index, c) in el.iter().enumerate() {
-                values[index * stride] = c.clone();
-            }
-            let mut pt: GBFVPlaintextOwned<BE> =
-                module.gbfv_plaintext_alloc(Degree(degree as u32), ct_infos.base2k(), self.polynomial.pt_k());
-            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
-            pt
+            let layout = GLWEPlaintextLayout {
+                n: Degree(el.len().max(BE::MIN_DEGREE).min(n) as u32),
+                base2k: ct_infos.base2k(),
+                k: self.polynomial.pt_k(),
+            };
+            embedded_plaintext(module, el, &layout)
         });
         let polynomial: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepare_host(
             &self.polynomial.coeffs,
@@ -493,6 +555,23 @@ where
         };
         let stc_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.stc_maps)?;
         let cts_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.cts_maps)?;
+        let [stc_multiplier, cts_multiplier]: [Result<Option<GBFVPlaintextPrepared<BE>>>; 2] =
+            self.unfolded().map(|(constant, which)| {
+                constant
+                    .map(|constant| {
+                        let (ptxt_mod_layout, pt_layout) = self.multiplier_layouts(which, constant, ct_infos);
+                        let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> =
+                            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
+                        module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(which), scratch)?;
+                        let pt: GBFVPlaintextOwned<BE> = embedded_plaintext(module, constant, &pt_layout);
+                        let mut prepared: GBFVPlaintextPrepared<BE> =
+                            module.gbfv_plaintext_prepared_alloc_from_infos(&ptxt_mod_layout);
+                        module.gbfv_plaintext_prepare(&mut prepared, &pt, &ptxt_mod, scratch)?;
+                        Ok(prepared)
+                    })
+                    .transpose()
+            });
+        let (stc_multiplier, cts_multiplier) = (stc_multiplier?, cts_multiplier?);
         let grid_modulus: &Arc<GBFVPlaintextModulus> = match self.params.variant {
             GBFVBootstrappingVariant::Ring { .. } => self.moduli.p_square(),
             GBFVBootstrappingVariant::Field { .. } => self.moduli.p(),
@@ -506,8 +585,8 @@ where
             stc_maps,
             cts_maps,
             stc_deferred: self.stc_deferred,
-            stc_multiplier: self.stc_multiplier.clone(),
-            cts_multiplier: self.cts_multiplier.clone(),
+            stc_multiplier,
+            cts_multiplier,
             polynomial,
             polynomial_ptxt_mod: ptxt_mod,
             galois_elements: self.galois_elements(module, ct_infos.n()),
@@ -527,8 +606,8 @@ pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
     stc_maps: Vec<GBFVLinearMapPrepared<BE>>,
     cts_maps: Vec<GBFVLinearMapPrepared<BE>>,
     stc_deferred: usize,
-    stc_multiplier: Option<Vec<IBig>>,
-    cts_multiplier: Option<Vec<IBig>>,
+    stc_multiplier: Option<GBFVPlaintextPrepared<BE>>,
+    cts_multiplier: Option<GBFVPlaintextPrepared<BE>>,
     polynomial: GBFVPolynomialPrepared<BE>,
     polynomial_ptxt_mod: GBFVPlaintextModulusPrepared<BE>,
     galois_elements: Vec<i64>,
@@ -586,14 +665,17 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
         self.stc_deferred
     }
 
-    /// See [`GBFVBootstrappingSetup::stc_multiplier`].
-    pub fn stc_multiplier(&self) -> Option<&[IBig]> {
-        self.stc_multiplier.as_deref()
+    /// [`GBFVBootstrappingSetup::stc_multiplier`] prepared as the multiplier of the ciphertexts
+    /// under `p`, Magma's `MulConstant` after SlotToCoeff when there is no stage to fold it into.
+    pub fn stc_multiplier(&self) -> Option<&GBFVPlaintextPrepared<BE>> {
+        self.stc_multiplier.as_ref()
     }
 
-    /// See [`GBFVBootstrappingSetup::cts_multiplier`].
-    pub fn cts_multiplier(&self) -> Option<&[IBig]> {
-        self.cts_multiplier.as_deref()
+    /// [`GBFVBootstrappingSetup::cts_multiplier`] prepared as the multiplier of the ciphertexts
+    /// under `p^2` (ring bootstrapping) or `p` (field bootstrapping), Magma's `MulConstant` after
+    /// CoeffToSlot when there is no stage to fold it into.
+    pub fn cts_multiplier(&self) -> Option<&GBFVPlaintextPrepared<BE>> {
+        self.cts_multiplier.as_ref()
     }
 
     /// The prepared polynomial of the digit extraction.
@@ -659,4 +741,22 @@ fn centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
             }
         })
         .collect()
+}
+
+/// The plaintext of `layout` holding the ring element `values`, of a degree dividing that of the
+/// layout, embedded through `X -> X^(n / values.len())`.
+fn embedded_plaintext<BE>(module: &Module<BE>, values: &[IBig], layout: &GLWEPlaintextLayout) -> GBFVPlaintextOwned<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVPlaintextAlloc<BE>,
+{
+    let degree: usize = layout.n.as_usize();
+    let stride: usize = degree / values.len();
+    let mut embedded: Vec<IBig> = vec![IBig::ZERO; degree];
+    for (index, c) in values.iter().enumerate() {
+        embedded[index * stride] = c.clone();
+    }
+    let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, layout.k);
+    upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &embedded);
+    pt
 }

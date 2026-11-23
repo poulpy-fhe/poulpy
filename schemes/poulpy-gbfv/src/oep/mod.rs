@@ -4,6 +4,7 @@
 
 mod add;
 mod automorphism;
+mod bootstrapping;
 pub(crate) mod derived;
 mod encoding;
 mod encryption;
@@ -18,6 +19,7 @@ mod scaled_trace;
 
 pub use add::{GBFVAddImpl, impl_gbfv_add_reference_full};
 pub use automorphism::{GBFVAutomorphismImpl, impl_gbfv_automorphism_reference_full};
+pub use bootstrapping::{GBFVBootstrappingImpl, impl_gbfv_bootstrapping_derived_full};
 pub use encoding::GBFVEncodingImpl;
 pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
 pub use grid::GBFVGridImpl;

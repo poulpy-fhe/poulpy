@@ -2,6 +2,7 @@
 
 mod add;
 mod automorphism;
+mod bootstrapping;
 mod encoding;
 mod encryption;
 mod grid;

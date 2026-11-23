@@ -41,10 +41,10 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
-        GBFVEncryptOps, GBFVGridOps, GBFVInnerProductOps, GBFVKeyswitchOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps,
-        GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
-        GBFVPolynomialOps, GBFVPtxtModSwitchOps, GBFVScaledTraceOps,
+        GBFVAddOps, GBFVAutomorphismOps, GBFVBootstrappingOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps,
+        GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps, GBFVGridOps, GBFVInnerProductOps, GBFVKeyswitchOps,
+        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps, GBFVPtxtModSwitchOps, GBFVScaledTraceOps,
     },
     bootstrapping_constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors, slot_to_coeff_position},
@@ -60,8 +60,9 @@ use crate::{
         read_residue, reduce, write_residue,
     },
     oep::{
-        GBFVAddImpl, GBFVAutomorphismImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVInnerProductImpl,
-        GBFVKeyswitchImpl, GBFVLinearMapImpl, GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
+        GBFVAddImpl, GBFVAutomorphismImpl, GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl,
+        GBFVInnerProductImpl, GBFVKeyswitchImpl, GBFVLinearMapImpl, GBFVMulImpl, GBFVPolynomialImpl, GBFVPtxtModSwitchImpl,
+        GBFVScaledTraceImpl,
     },
     polynomial::{LutSymmetry, galois_inverse, lowest_digit_removal_polynomial, lut_polynomial},
 };
@@ -6936,8 +6937,25 @@ where
         }
         let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
         assert!(prepared.stc_maps().is_empty() && prepared.cts_maps().is_empty());
-        assert_eq!(prepared.stc_multiplier(), setup.stc_multiplier());
-        assert_eq!(prepared.cts_multiplier(), setup.cts_multiplier());
+        // Each unfolded constant is prepared as the multiplier under its modulus: the
+        // SlotToCoeff one under `p`, the CoeffToSlot one under `p^2` (ring) or `p` (field).
+        let cts_modulus = match &variant {
+            GBFVBootstrappingVariant::Ring { .. } => moduli.p_square(),
+            GBFVBootstrappingVariant::Field { .. } => moduli.p(),
+        };
+        for (got, constant, modulus) in [
+            (prepared.stc_multiplier(), setup.stc_multiplier(), moduli.p()),
+            (prepared.cts_multiplier(), setup.cts_multiplier(), cts_modulus),
+        ] {
+            assert_eq!(
+                got.is_some(),
+                constant.is_some(),
+                "a prepared multiplier per unfolded constant"
+            );
+            if let Some(got) = got {
+                assert!(got.ptxt_mod().is_some_and(|m| m == modulus), "prepared under its modulus");
+            }
+        }
         let trace: BTreeSet<i64> = module
             .gbfv_scaled_trace_galois_elements(layout.n, Degree(1))
             .into_iter()
@@ -7288,6 +7306,288 @@ where
     }
 }
 
+/// Magma's parameters (`Crypto/Params.m`, `Bootstrapping/Ring_bootstrapping_test.m`): the ring
+/// degree `n = m / 2`, the characteristic `p`, the noise bound `K` of the digit extraction and the
+/// Hamming weights of the dense and sparse secrets.
+const MAGMA_LOG_N: usize = 14;
+const MAGMA_K: usize = 15;
+const MAGMA_DENSE_H: usize = 256;
+const MAGMA_SPARSE_H: usize = 32;
+
+/// Magma's `t = x^(2^11) - 2^(2^1)` in the subring of conductor `2^15`, the whole ring.
+fn magma_ring_bootstrapping_modulus() -> GBFVPlaintextModulus {
+    let mut coeffs: Vec<i64> = vec![0; 1 << MAGMA_LOG_N];
+    coeffs[0] = -4;
+    coeffs[1 << 11] = 1;
+    GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
+}
+
+/// The digit width of the ciphertexts and keys of the Magma bootstrapping tests.
+const BOOT_BASE2K: usize = 17;
+
+/// The precision of the ciphertexts of the Magma bootstrapping tests, in place of Magma's
+/// ciphertext modulus `q = 2^420`: 19 digits, so that every key under the dense secret, its
+/// gadget of 5 digits of 68 bits (Magma's `dnum = 5`) and its guard of one such digit, is
+/// `6 * 68 = 408 <= 420` bits wide, as is the tensor key, which covers the `k + t_k <= 340` bits
+/// of the products.
+const BOOT_K: usize = 19 * BOOT_BASE2K;
+
+/// The gadget digit width and number of digits of the keys under the dense secret.
+const BOOT_KEY_DIGIT: usize = 4 * BOOT_BASE2K;
+const BOOT_DNUM: usize = 5;
+
+/// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q = 2^60`: the
+/// rounding to the grid of `p^2` multiplies its error, about `2^-42`, by `p^2 ~ 2^32`. Its key,
+/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret.
+const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
+
+/// The widest key Magma's `q = 2^420` allows under the dense secret, and Magma's `sparse_q`
+/// under the sparse one, plus one guard digit.
+const BOOT_DENSE_KEY_BOUND: usize = 420;
+const BOOT_SPARSE_KEY_BOUND: usize = 60 + BOOT_BASE2K;
+
+/// Ring bootstrapping with Magma's parameters and its test (`Ring_bootstrapping_test.m`): the
+/// whole ring of degree `2^14` (conductor `2^15`), `p = 2^16 + 1`, `t = X^2048 - 4`, so 2048
+/// slots, the SlotToCoeff and CoeffToSlot decompositions `[5, 5, 4]` and `[4, 5, 5]` without
+/// `stc_first`, `K = 15`, and ternary secrets of Hamming weight 256 (dense) and 32 (sparse). As
+/// Magma's test, it encrypts random slots, bootstraps and decrypts them back.
+///
+/// Poulpy has no ciphertext modulus: the ciphertexts have 323 bits of precision and every key
+/// under the dense secret at most 408, within Magma's `q = 2^420`, with 5 digits as Magma's
+/// `dnum` (see [`BOOT_K`]); the sparse ciphertext of the inner product 51 bits and its key 68,
+/// near Magma's `sparse_q = 2^60`. The encryption noise has deviation 3.2, core's, Magma's being
+/// `sqrt(20 / 2)`.
+///
+/// Before the bootstrapping it checks the refusals, each leaving both ciphertexts unchanged: a
+/// ciphertext that does not record `t`, a missing automorphism key and an arena below its query.
+/// After it, the ciphertext records `t` again with its data unchanged, and the result records `t`
+/// and decrypts to the slots. It prints the noise budget before and after.
+pub fn test_gbfv_ring_bootstrapping<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    const OP: &str = "gbfv_ring_bootstrap";
+    let n: usize = 1 << MAGMA_LOG_N;
+    assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
+    let start = std::time::Instant::now();
+    let t: GBFVPlaintextModulus = magma_ring_bootstrapping_modulus();
+    let moduli: Arc<GBFVBootstrappingModuli<BE>> = Arc::new(GBFVBootstrappingModuli::new(module, &t, 2, MAGMA_LOG_N).unwrap());
+    let params = GBFVBootstrappingParams {
+        dim: n,
+        stc_decomposition: vec![5, 5, 4],
+        cts_decomposition: vec![4, 5, 5],
+        noise_bound: MAGMA_K,
+        sparse_hamming_weight: MAGMA_SPARSE_H,
+        variant: GBFVBootstrappingVariant::Ring { stc_first: false },
+    };
+    let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
+    let nb_slots: usize = setup.nb_slots();
+    assert_eq!(nb_slots, 2048);
+    assert_eq!(
+        setup.stc_deferred(),
+        2,
+        "the stages of 5 and 5 factors keep the slots in place"
+    );
+    let layout = GLWELayout {
+        n: Degree(n as u32),
+        base2k: Base2K(BOOT_BASE2K as u32),
+        k: TorusPrecision(BOOT_K as u32),
+        rank: Rank(1),
+    };
+    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+    eprintln!("ring bootstrapping: setup in {:?}", start.elapsed());
+
+    // The dense secret of Hamming weight 256.
+    let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
+    module.glwe_secret_fill_ternary_hw(&mut raw, MAGMA_DENSE_H, &mut Source::new([0xD5; 32]));
+    let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
+    module.glwe_secret_prepare(&mut sk, &raw);
+
+    // The keys: 5 digits of 68 bits under the dense secret, the sparse ciphertext's key of 3
+    // digits of 17 bits.
+    let dense_key = |dnum: usize| GLWESwitchingKeyLayout {
+        n: layout.n,
+        base2k: layout.base2k,
+        dnum: Dnum(dnum as u32),
+        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        k_offset: TorusPrecision(0),
+        rank_in: layout.rank,
+        rank_out: layout.rank,
+    };
+    let tensor_k: usize = BOOT_K + prepared.polynomial_ptxt_mod().t_k().as_usize();
+    let galois: Vec<i64> = setup.galois_elements(module, layout.n);
+    let keys_layout = GBFVBootstrappingKeysLayout {
+        automorphism_keys: galois
+            .iter()
+            .map(|&g| {
+                (
+                    g,
+                    GLWEAutomorphismKeyLayout {
+                        n: layout.n,
+                        base2k: layout.base2k,
+                        dnum: Dnum(BOOT_DNUM as u32),
+                        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                        rank: layout.rank,
+                        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                    },
+                )
+            })
+            .collect(),
+        tensor_key: GLWETensorKeyLayout {
+            n: layout.n,
+            base2k: layout.base2k,
+            dnum: Dnum(tensor_k.div_ceil(BOOT_KEY_DIGIT) as u32),
+            k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+            rank: layout.rank,
+            k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        },
+        encapsulation: EncapsulationKeysLayout {
+            dense_to_sparse: GLWESwitchingKeyLayout {
+                dnum: Dnum((BOOT_SPARSE_K / BOOT_BASE2K) as u32),
+                k_aux: TorusPrecision(BOOT_BASE2K as u32),
+                k_digit: TorusPrecision(BOOT_BASE2K as u32),
+                ..dense_key(1)
+            },
+            sparse_to_dense: Some(dense_key(BOOT_DNUM)),
+        },
+    };
+    // The security bounds: every key under the dense secret within Magma's `q`, the key under
+    // the sparse secret within Magma's `sparse_q` and a guard digit.
+    for key in keys_layout.automorphism_keys.values() {
+        assert!(key.k().as_usize() <= BOOT_DENSE_KEY_BOUND, "automorphism key wider than q");
+    }
+    assert!(
+        keys_layout.tensor_key.k().as_usize() <= BOOT_DENSE_KEY_BOUND,
+        "tensor key wider than q"
+    );
+    let encapsulation = &keys_layout.encapsulation;
+    assert!(encapsulation.sparse_to_dense.unwrap().k().as_usize() <= BOOT_DENSE_KEY_BOUND);
+    assert!(encapsulation.dense_to_sparse.k().as_usize() <= BOOT_SPARSE_KEY_BOUND);
+    let start = std::time::Instant::now();
+    let set = with_wiped_scratch::<BE, _>(keys_layout.generate_tmp_bytes(module), |scratch| {
+        setup.generate_keys(
+            module,
+            &raw,
+            &keys_layout,
+            &mut Source::new([0x81; 32]),
+            &mut Source::new([0x82; 32]),
+            &mut Source::new([0x83; 32]),
+            scratch,
+        )
+    })
+    .unwrap();
+    let mut keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
+        with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap();
+    drop(set);
+    eprintln!(
+        "ring bootstrapping: {} automorphism keys generated and prepared in {:?}",
+        galois.len(),
+        start.elapsed()
+    );
+
+    // Random slots, embedded in the slots of `t` and encrypted under `t`, as Magma's test.
+    let p: UBig = moduli.encoder().characteristic().clone();
+    let sparsity: usize = n / nb_slots;
+    let vector: Vec<UBig> = reduced(&pseudo_random(nb_slots, 0xB0, 20), &p);
+    let embedded: Vec<IBig> = embed(
+        module,
+        moduli.encoder(),
+        &vector.iter().cloned().map(IBig::from).collect::<Vec<IBig>>(),
+        sparsity,
+        BOOT_BASE2K,
+    )
+    .unwrap()
+    .into_iter()
+    .map(IBig::from)
+    .collect();
+    let (pt, _) = flattened_plaintext(module, &t, &embedded);
+    let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1)).unwrap();
+    ct.set_ptxt_mod(moduli.t().clone());
+    let before: f64 = noise_budget(module, &ct, &sk).unwrap();
+
+    let bytes: usize = module.gbfv_ring_bootstrap_tmp_bytes(&layout, &layout, &prepared, BOOT_SPARSE_K.into(), &keys_layout);
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let refused = |dst: &mut GBFVCiphertextOwned<BE>,
+                   ct: &mut GBFVCiphertextOwned<BE>,
+                   keys: &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
+                   bytes: usize,
+                   message: &str| {
+        let (dst_before, ct_before) = (ciphertext_state::<BE>(dst), ciphertext_state::<BE>(ct));
+        let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_ring_bootstrap(&prepared, dst, ct, BOOT_SPARSE_K.into(), keys, &keys_layout, scratch)
+        }) else {
+            panic!("{message}: the bootstrapping accepted invalid operands");
+        };
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        assert!(ciphertext_state::<BE>(dst) == dst_before, "{message}: wrote the destination");
+        assert!(ciphertext_state::<BE>(ct) == ct_before, "{message}: wrote the ciphertext");
+    };
+    let mut under_p: GBFVCiphertextOwned<BE> = copy_ciphertext(module, &ct);
+    under_p.set_ptxt_mod(moduli.p().clone());
+    refused(
+        &mut dst,
+        &mut under_p,
+        &keys,
+        bytes,
+        "the ciphertext does not record the plaintext modulus t of the setup",
+    );
+    let missing: i64 = galois[0];
+    let key = keys.automorphism_keys.remove(&missing).unwrap();
+    refused(
+        &mut dst,
+        &mut ct,
+        &keys,
+        bytes,
+        &format!("no automorphism key for X -> X^{missing} covering the input"),
+    );
+    keys.automorphism_keys.insert(missing, key);
+    refused(&mut dst, &mut ct, &keys, bytes - 1, "scratch below its query");
+
+    let input = ciphertext_state::<BE>(&ct);
+    let start = std::time::Instant::now();
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_ring_bootstrap(
+            &prepared,
+            &mut dst,
+            &mut ct,
+            BOOT_SPARSE_K.into(),
+            &keys,
+            &keys_layout,
+            scratch,
+        )
+    })
+    .unwrap();
+    eprintln!("ring bootstrapping: bootstrapped in {:?}", start.elapsed());
+    assert!(
+        ciphertext_state::<BE>(&ct) == input,
+        "the ciphertext records t again, its data unchanged"
+    );
+    assert!(
+        dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, moduli.t())),
+        "the result records the setup's t"
+    );
+    assert!(dst.noise().is_none(), "no noise estimate");
+    let after: f64 = noise_budget(module, &dst, &sk).unwrap();
+    eprintln!("ring bootstrapping: noise budget {before:.1} bits before, {after:.1} bits after, of {BOOT_K}");
+
+    let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, BOOT_BASE2K).unwrap();
+    let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+        .unwrap()
+        .into_iter()
+        .map(|slot| slot % &p)
+        .collect();
+    assert!(result == vector, "the bootstrapped ciphertext decrypts to the slots");
+}
+
 /// Registers the functional suite for the backend `$backend` in a module `$name`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -7413,6 +7713,12 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_keys_rejects_invalid_operands() {
                 test_gbfv_bootstrapping_keys_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_ring_bootstrapping() {
+                test_gbfv_ring_bootstrapping(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]

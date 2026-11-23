@@ -282,6 +282,7 @@ macro_rules! impl_oracle_gbfv {
         ::poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_keyswitch_reference_full!($be);
         ::poulpy_gbfv::impl_gbfv_inner_product_derived_full!($be);
+        ::poulpy_gbfv::impl_gbfv_bootstrapping_derived_full!($be);
         ::poulpy_gbfv::impl_gbfv_scaled_trace_reference_full!($be);
     };
 }

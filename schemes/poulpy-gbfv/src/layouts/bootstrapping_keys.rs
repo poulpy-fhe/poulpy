@@ -65,6 +65,13 @@ pub trait GBFVBootstrappingKeys<BE: Backend>: GetAutomorphismKey<BE> + GetTensor
     /// The prepared key-switching key type of the sparse-secret encapsulation.
     type SwitchingKey: GGLWEPreparedToBackendRef<BE> + GGLWEInfos;
 
+    /// The prepared tensor key type of the polynomial evaluation.
+    type TensorKey: GetTensorKey<BE> + GGLWEInfos;
+
+    /// The tensor (relinearization) key of the polynomial evaluation, whose layout sizes its
+    /// scratch.
+    fn tensor_key(&self) -> &Self::TensorKey;
+
     /// The sparse-secret encapsulation keys `(denseToSparse, sparseToDense)` of the inner product.
     fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey);
 }
@@ -188,10 +195,15 @@ where
 impl<D: Data, BE: Backend> GBFVBootstrappingKeys<BE> for GBFVBootstrappingKeysPrepared<D, BE>
 where
     GLWEAutomorphismKeyPrepared<D, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE>,
-    GLWETensorKeyPrepared<D, BE>: GLWETensorKeyPreparedToBackendRef<BE>,
+    GLWETensorKeyPrepared<D, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
     GLWESwitchingKeyPrepared<D, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
     type SwitchingKey = GLWESwitchingKeyPrepared<D, BE>;
+    type TensorKey = GLWETensorKeyPrepared<D, BE>;
+
+    fn tensor_key(&self) -> &Self::TensorKey {
+        &self.tensor_key
+    }
 
     fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey) {
         (&self.dense_to_sparse, &self.sparse_to_dense)
