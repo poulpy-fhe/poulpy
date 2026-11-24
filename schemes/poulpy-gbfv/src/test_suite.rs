@@ -8269,11 +8269,11 @@ fn levels_in_limbs(levels: &GBFVBootstrappingLevels) -> String {
 
 /// Calibrates the precision schedules of ring and field bootstrapping at the parameters of the
 /// `N = 2^14` tests ([`test_magma_bootstrapping`]) with the library's calibration
-/// ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed source, a tolerance of 1
-/// bit), reports the schedules and asserts the pinned presets of the `N = 2^14` tests: a change
-/// that moves the noise fails here until the presets are re-pinned. It then validates each preset
-/// on five fresh seeds, none of the calibration's: the worst-case budget on the preset stays
-/// within the tolerance of the worst case without a schedule.
+/// ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed source, 1 bit per point),
+/// reports the schedules and asserts the pinned presets of the `N = 2^14` tests, schedules and
+/// worst cases: a change that moves the noise fails here until the presets are re-pinned. It then
+/// checks each calibrated schedule on ten fresh secrets, none of the calibration's: each keeps its
+/// noise budget within 5 bits of its own without a schedule or of the worst case.
 pub fn test_gbfv_bootstrapping_calibration_n14<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
@@ -8316,7 +8316,7 @@ where
 /// Calibrates the precision schedules of ring and field bootstrapping at the small test
 /// parameters (`N = 512`, `t = X^32 - 2`), with 4 slots in the subring of degree 64 and with one
 /// slot, as [`test_gbfv_bootstrapping_calibration_n14`] does, reports them, asserts the pinned
-/// presets of the small-parameter tests and validates them on fresh seeds.
+/// presets of the small-parameter tests and checks each schedule on twenty fresh secrets.
 pub fn test_gbfv_bootstrapping_calibration_small<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
