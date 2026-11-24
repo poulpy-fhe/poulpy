@@ -31,6 +31,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ModuleN, VecZnxSwitchRing},
+    execution::{for_each_with_scratch, scratch_workers, worker_scratch_bytes},
     layouts::{Module, ScratchArena},
     source::Source,
 };
@@ -136,10 +137,42 @@ where
     /// Scratch of [`Self::calibrate_levels`] for the setup `prepared` without a schedule
     /// ([`Self::prepare`]) and keys of the layouts `keys_layout`: the largest of the generation and
     /// preparation of the keys, of the preparation of the setup and of the plaintext modulus, of
-    /// the encoding and encryption of the slots, and of the bootstrapped ciphertext, carved,
+    /// the encoding and encryption of the slots, and of the seeds of a round, one share each for
+    /// the executor's workers (one on a serial executor): the bootstrapped ciphertext, carved,
     /// beside its bootstrapping, decryption, slot retrieval and noise measurement.
     /// A schedule only lowers precisions, so the setup without one bounds every candidate.
     pub fn calibrate_levels_tmp_bytes(
+        &self,
+        module: &Module<BE>,
+        prepared: &GBFVBootstrappingSetupPrepared<BE>,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+        calibration: &GBFVBootstrappingCalibration,
+    ) -> usize {
+        let layout: GLWELayout = *prepared.layout();
+        let encoder = self.moduli().encoder();
+        let pt: GBFVPlaintextOwned<BE> =
+            module.gbfv_plaintext_alloc(Degree(self.params().dim as u32), layout.base2k, encoder.plaintext_min_k());
+        let t_prepared: GBFVPlaintextModulusPrepared<BE> =
+            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(&layout, pt.encoded_k()));
+        [
+            keys_layout.generate_tmp_bytes(module),
+            keys_layout.prepare_tmp_bytes(module),
+            self.prepare_tmp_bytes(module, &layout),
+            module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_prepared),
+            module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
+            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_prepared),
+            // The seeds of a round, each on its own share.
+            scratch_workers::<BE::TaskExecutor>(calibration.seeds)
+                * self.calibration_seed_tmp_bytes(module, prepared, keys_layout, calibration),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+    }
+
+    /// The arena share of one seed's run, aligned for a worker: the bootstrapped ciphertext,
+    /// carved, beside its bootstrapping, decryption, slot retrieval and noise measurement.
+    fn calibration_seed_tmp_bytes(
         &self,
         module: &Module<BE>,
         prepared: &GBFVBootstrappingSetupPrepared<BE>,
@@ -160,24 +193,13 @@ where
                 module.gbfv_field_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout)
             }
         };
-        [
-            keys_layout.generate_tmp_bytes(module),
-            keys_layout.prepare_tmp_bytes(module),
-            self.prepare_tmp_bytes(module, &layout),
-            module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_prepared),
-            module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
-            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_prepared),
-            // The bootstrapped ciphertext, carved, beside its bootstrapping, decryption, slot
-            // retrieval and noise measurement.
+        worker_scratch_bytes::<BE>(
             BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
                 + bootstrap
                     .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_prepared))
                     .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
                     .max(module.gbfv_noise_budget_host_tmp_bytes(&layout)),
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or(0)
+        )
     }
 
     /// Calibrates a precision schedule for the setup `prepared` without a schedule
@@ -200,7 +222,10 @@ where
     ///
     /// The calibration bootstraps about six times per seed and knob, with key generation per
     /// seed: it is far heavier than [`Self::prepare`], and its result can be stored and passed
-    /// to [`Self::prepare_with_levels`] again.
+    /// to [`Self::prepare_with_levels`] again. The seeds of a candidate run in rounds through the
+    /// backend's task executor, as many at once as it has workers, each on its own share of the
+    /// arena (one at a time on a serial executor), and a candidate stops after the round in which
+    /// a majority within the tolerance becomes unreachable.
     ///
     /// # Errors
     ///
@@ -307,11 +332,65 @@ where
             seeds.push(CalibrationSeed { sk, keys, ct });
         }
 
-        // The budget of each seed on the setup `setup`, into destinations of the precision
-        // `out_k`, or `None` when a seed does not decrypt to the expected slots.
-        let budgets = |setup: &GBFVBootstrappingSetupPrepared<BE>,
-                       out_k: TorusPrecision,
-                       scratch: &mut ScratchArena<'_, BE>|
+        // One seed bootstrapped on the setup `setup` into a destination of `out_layout`, decrypted
+        // with `t_out`: its budget, or `None` when it does not decrypt to the expected slots.
+        let run_seed = |setup: &GBFVBootstrappingSetupPrepared<BE>,
+                        out_layout: &GLWELayout,
+                        t_out: &GBFVPlaintextModulusPrepared<BE>,
+                        seed: &CalibrationSeed<BE>,
+                        scratch: &mut ScratchArena<'_, BE>|
+         -> Result<Option<f64>> {
+            let (mut out, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(out_layout);
+            match self.params().variant {
+                GBFVBootstrappingVariant::Ring { .. } => module.gbfv_ring_bootstrap(
+                    setup,
+                    &mut out,
+                    &seed.ct,
+                    calibration.sparse_k,
+                    &seed.keys,
+                    keys_layout,
+                    &mut rest,
+                )?,
+                GBFVBootstrappingVariant::Field { .. } => module.gbfv_field_bootstrap(
+                    setup,
+                    &mut out,
+                    &seed.ct,
+                    calibration.sparse_k,
+                    &seed.keys,
+                    keys_layout,
+                    &mut rest,
+                )?,
+            }
+            let pt_k: TorusPrecision =
+                TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
+            let mut decrypted: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, pt_k);
+            module.gbfv_decrypt(&mut decrypted, &out, t_out, &seed.sk, &mut rest)?;
+            // The result lives in the subring of degree `dim`, whose slots it holds.
+            let mut subring: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(Degree(dim as u32), layout.base2k, pt_k);
+            {
+                let mut res = GLWEToBackendMut::<BE>::to_backend_mut(&mut subring);
+                let a = GLWEToBackendRef::<BE>::to_backend_ref(&decrypted);
+                module.vec_znx_switch_ring(res.data_mut(), 0, a.data(), 0);
+            }
+            let mut got: Vec<UBig> = vec![UBig::ZERO; nb];
+            module.gbfv_retrieve_slots_host(encoder, &mut got, &subring, dim / nb, &mut rest)?;
+            if got.iter().zip(&expected).any(|(got, want)| got % &p != *want) {
+                return Ok(None);
+            }
+            Ok(Some(module.gbfv_noise_budget_host(&out, &seed.sk, &mut rest)?))
+        };
+        // The seeds bootstrapped on `setup` into destinations of the precision `out_k`, in rounds of
+        // the executor's workers, each on its own share of the arena: their budgets, or `None` when
+        // a seed does not decrypt to the expected slots. Against `reference` (each seed's budget
+        // without a schedule and the tolerance), the rounds stop once a majority within the
+        // tolerance can no longer be reached, the remaining seeds left out.
+        let majority: usize = calibration.seeds / 2 + 1;
+        let workers: usize = scratch_workers::<BE::TaskExecutor>(calibration.seeds);
+        let per_seed_bytes: usize = self.calibration_seed_tmp_bytes(module, prepared, keys_layout, calibration);
+        let run = |setup: &GBFVBootstrappingSetupPrepared<BE>,
+                   out_k: TorusPrecision,
+                   reference: Option<(&[f64], f64)>,
+                   scratch: &mut ScratchArena<'_, BE>|
          -> Result<Option<Vec<f64>>> {
             let out_layout: GLWELayout = GLWELayout { k: out_k, ..layout };
             // `t` prepared for the destinations' precision, at which they decrypt.
@@ -320,66 +399,51 @@ where
             );
             module.gbfv_plaintext_modulus_prepare_host(&mut t_out, self.moduli().t(), scratch)?;
             let mut budgets: Vec<f64> = Vec::with_capacity(seeds.len());
-            for seed in &seeds {
-                let (mut out, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&out_layout);
-                match self.params().variant {
-                    GBFVBootstrappingVariant::Ring { .. } => module.gbfv_ring_bootstrap(
-                        setup,
-                        &mut out,
-                        &seed.ct,
-                        calibration.sparse_k,
-                        &seed.keys,
-                        keys_layout,
-                        &mut rest,
-                    )?,
-                    GBFVBootstrappingVariant::Field { .. } => module.gbfv_field_bootstrap(
-                        setup,
-                        &mut out,
-                        &seed.ct,
-                        calibration.sparse_k,
-                        &seed.keys,
-                        keys_layout,
-                        &mut rest,
-                    )?,
+            for round in seeds.chunks(workers) {
+                let mut results: Vec<Option<Result<Option<f64>>>> = (0..round.len()).map(|_| None).collect();
+                let (arenas, _) = scratch.borrow().split(round.len(), per_seed_bytes);
+                for_each_with_scratch::<BE::TaskExecutor, BE, _, _>(&mut results, 0, arenas, &|index, result, scratch| {
+                    *result = Some(run_seed(setup, &out_layout, &t_out, &round[index], scratch));
+                });
+                for result in results {
+                    match result.expect("every seed of the round runs")? {
+                        None => return Ok(None),
+                        Some(budget) => budgets.push(budget),
+                    }
                 }
-                let pt_k: TorusPrecision =
-                    TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
-                let mut decrypted: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, pt_k);
-                module.gbfv_decrypt(&mut decrypted, &out, &t_out, &seed.sk, &mut rest)?;
-                // The result lives in the subring of degree `dim`, whose slots it holds.
-                let mut subring: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(Degree(dim as u32), layout.base2k, pt_k);
-                {
-                    let mut res = GLWEToBackendMut::<BE>::to_backend_mut(&mut subring);
-                    let a = GLWEToBackendRef::<BE>::to_backend_ref(&decrypted);
-                    module.vec_znx_switch_ring(res.data_mut(), 0, a.data(), 0);
+                if let Some((plain, tolerance)) = reference {
+                    let failed: usize = budgets
+                        .iter()
+                        .zip(plain)
+                        .filter(|&(budget, plain)| *budget < plain - tolerance)
+                        .count();
+                    if failed > calibration.seeds - majority {
+                        break;
+                    }
                 }
-                let mut got: Vec<UBig> = vec![UBig::ZERO; nb];
-                module.gbfv_retrieve_slots_host(encoder, &mut got, &subring, dim / nb, &mut rest)?;
-                if got.iter().zip(&expected).any(|(got, want)| got % &p != *want) {
-                    return Ok(None);
-                }
-                budgets.push(module.gbfv_noise_budget_host(&out, &seed.sk, &mut rest)?);
             }
             Ok(Some(budgets))
         };
-        let baseline: Vec<f64> = budgets(prepared, k, scratch)?.ok_or_else(|| {
+        let baseline: Vec<f64> = run(prepared, k, None, scratch)?.ok_or_else(|| {
             anyhow::anyhow!("{OP}: the bootstrapping without a schedule does not decrypt to the expected slots")
         })?;
         let worst_case_budget: f64 = baseline.iter().copied().fold(f64::INFINITY, f64::min);
-        // A schedule fits within `tolerance` when every seed decrypts to the expected slots and a
-        // majority keeps its budget within `tolerance` of its own without a schedule.
-        let majority: usize = calibration.seeds / 2 + 1;
+        // A schedule fits within `tolerance` when every seed run decrypts to the expected slots and
+        // a majority of all seeds keep their budget within `tolerance` of their own without a
+        // schedule.
         let fits = |levels: &GBFVBootstrappingLevels, tolerance: f64, scratch: &mut ScratchArena<'_, BE>| -> Result<bool> {
             let candidate: GBFVBootstrappingSetupPrepared<BE> = self.prepare_with_levels(module, &layout, levels, scratch)?;
             let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
-            Ok(budgets(&candidate, out_k, scratch)?.is_some_and(|budgets| {
-                budgets
-                    .iter()
-                    .zip(&baseline)
-                    .filter(|&(budget, plain)| *budget >= plain - tolerance)
-                    .count()
-                    >= majority
-            }))
+            Ok(
+                run(&candidate, out_k, Some((&baseline, tolerance)), scratch)?.is_some_and(|budgets| {
+                    budgets
+                        .iter()
+                        .zip(&baseline)
+                        .filter(|&(budget, plain)| *budget >= plain - tolerance)
+                        .count()
+                        >= majority
+                }),
+            )
         };
 
         // Binary search of the lowest value of one knob, by `step`, from its full value down to
