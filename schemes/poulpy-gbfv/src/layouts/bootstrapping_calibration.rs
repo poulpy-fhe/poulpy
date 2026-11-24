@@ -75,8 +75,7 @@ pub struct GBFVBootstrappingCalibration {
 
 impl GBFVBootstrappingCalibration {
     /// Five seeds, a tolerance of 1 bit per point and of 5 bits for the combined schedule, for a
-    /// dense secret of the distribution `dense` and the
-    /// sparse precision `sparse_k`.
+    /// dense secret of the distribution `dense` and the sparse precision `sparse_k`.
     pub fn new(dense: Distribution, sparse_k: TorusPrecision) -> Self {
         Self {
             seeds: 5,
@@ -150,10 +149,7 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let pt: GBFVPlaintextOwned<BE> =
-            module.gbfv_plaintext_alloc(Degree(self.params().dim as u32), layout.base2k, encoder.plaintext_min_k());
-        let t_prepared: GBFVPlaintextModulusPrepared<BE> =
-            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(&layout, pt.encoded_k()));
+        let (pt, t_prepared) = self.calibration_plaintext(module, &layout);
         [
             keys_layout.generate_tmp_bytes(module),
             keys_layout.prepare_tmp_bytes(module),
@@ -170,6 +166,23 @@ where
         .unwrap_or(0)
     }
 
+    /// The plaintext of the calibration's slots, at the subring's degree, and `t` allocated for it
+    /// and the ciphertexts of `layout`, unprepared.
+    fn calibration_plaintext(
+        &self,
+        module: &Module<BE>,
+        layout: &GLWELayout,
+    ) -> (GBFVPlaintextOwned<BE>, GBFVPlaintextModulusPrepared<BE>) {
+        let pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(
+            Degree(self.params().dim as u32),
+            layout.base2k,
+            self.moduli().encoder().plaintext_min_k(),
+        );
+        let t_prepared: GBFVPlaintextModulusPrepared<BE> =
+            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(layout, pt.encoded_k()));
+        (pt, t_prepared)
+    }
+
     /// The arena share of one seed's run, aligned for a worker: the bootstrapped ciphertext,
     /// carved, beside its bootstrapping, decryption, slot retrieval and noise measurement.
     fn calibration_seed_tmp_bytes(
@@ -181,10 +194,7 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let pt: GBFVPlaintextOwned<BE> =
-            module.gbfv_plaintext_alloc(Degree(self.params().dim as u32), layout.base2k, encoder.plaintext_min_k());
-        let t_prepared: GBFVPlaintextModulusPrepared<BE> =
-            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(&layout, pt.encoded_k()));
+        let (_, t_prepared) = self.calibration_plaintext(module, &layout);
         let bootstrap: usize = match self.params().variant {
             GBFVBootstrappingVariant::Ring { .. } => {
                 module.gbfv_ring_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout)
@@ -205,12 +215,12 @@ where
     /// Calibrates a precision schedule for the setup `prepared` without a schedule
     /// ([`Self::prepare`]) and keys of the layouts `keys_layout`, by measurement: for each of
     /// `calibration.seeds` seeds drawn from `source`, a throwaway dense secret of the distribution
-    /// `calibration.dense`, its bootstrapping keys and an encryption of random
-    /// slots. Each point of the schedule is calibrated on its own, every other point at the
-    /// precision of the layout with no drop, but for the drop, which counts from the polynomial's
-    /// precision and is calibrated at the one found: its precision is lowered by whole limbs to the lowest
-    /// at which every seed still bootstraps to the expected slots and a majority of the seeds keep
-    /// their noise budget within `calibration.tolerance_bits` of their own without a schedule. The
+    /// `calibration.dense`, its bootstrapping keys and an encryption of random slots. Each point of
+    /// the schedule is calibrated on its own, every other point at the precision of the layout with
+    /// no drop, but for the drop, which counts from the polynomial's precision and is calibrated at
+    /// the one found: its precision is lowered by whole limbs to the lowest at which every seed
+    /// still bootstraps to the expected slots and a majority of the seeds keep their noise budget
+    /// within `calibration.tolerance_bits` of their own without a schedule. The
     /// points are the leading precision, no lower than the sparse precision `calibration.sparse_k`
     /// the inner product reads, the polynomial's precision and its drop (by 4 bits, up to 16), the
     /// CoeffToSlot stages and the deferred SlotToCoeff stages; each lowest is found by a binary
@@ -278,10 +288,7 @@ where
         let p: UBig = encoder.characteristic().clone();
         let (dim, nb): (usize, usize) = (self.params().dim, self.nb_slots());
         // The plaintext of the slots and `t` prepared for it.
-        let mut pt: GBFVPlaintextOwned<BE> =
-            module.gbfv_plaintext_alloc(Degree(dim as u32), layout.base2k, encoder.plaintext_min_k());
-        let mut t_prepared: GBFVPlaintextModulusPrepared<BE> =
-            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(&layout, pt.encoded_k()));
+        let (mut pt, mut t_prepared) = self.calibration_plaintext(module, &layout);
         module.gbfv_plaintext_modulus_prepare_host(&mut t_prepared, self.moduli().t(), scratch)?;
 
         // Random slots, in `[0, p)` for ring bootstrapping and in `[0, aux)` for field
