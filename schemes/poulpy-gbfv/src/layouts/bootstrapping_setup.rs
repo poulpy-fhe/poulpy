@@ -81,11 +81,12 @@ pub struct GBFVBootstrappingParams {
 /// A ciphertext keeps its noise budget at any precision above its noise plus the rounding of a
 /// switch, about `2^-k` times the norm of the secret, and every operation on fewer limbs costs
 /// less, a key switch included: it reads fewer limbs and gadget digits of the same keys. Each
-/// precision is therefore best set a few bits above the noise of the step's result (8 bits in
-/// the Magma-parameter tests), which grows from the inner product on. The schedule is the
-/// caller's: [`GBFVBootstrappingSetup::prepare_with_levels`] takes it, and
-/// [`GBFVBootstrappingSetup::prepare`] sets the schedule of every step at the precision `k`,
-/// with no drop.
+/// precision is therefore best set a few bits above the noise of the step's result, which grows
+/// from the inner product on. [`GBFVBootstrappingSetup::calibrate_levels`] measures such a
+/// schedule during the precomputation, from the setup prepared without one, and
+/// [`GBFVBootstrappingSetup::prepare_with_levels`] takes it, or any schedule of the caller's;
+/// [`GBFVBootstrappingSetup::prepare`] sets the schedule of every step at the precision `k`, with
+/// no drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
     /// The precision the input is switched down to first, at which the SlotToCoeff stages

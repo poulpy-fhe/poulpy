@@ -7531,29 +7531,13 @@ where
     let n: usize = 1 << MAGMA_LOG_N;
     assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
     let start = std::time::Instant::now();
-    let t: GBFVPlaintextModulus = magma_ring_bootstrapping_modulus();
-    let moduli: Arc<GBFVBootstrappingModuli<BE>> = Arc::new(GBFVBootstrappingModuli::new(module, &t, 2, MAGMA_LOG_N).unwrap());
-    let params = GBFVBootstrappingParams {
-        dim: n,
-        stc_decomposition: vec![5, 5, 4],
-        cts_decomposition: vec![4, 5, 5],
-        noise_bound: MAGMA_K,
-        sparse_hamming_weight: MAGMA_SPARSE_H,
-        variant: variant.clone(),
-    };
-    let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
+    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone());
+    let t: &GBFVPlaintextModulus = moduli.t();
     let nb_slots: usize = setup.nb_slots();
     assert_eq!(nb_slots, 2048);
     // Without `stc_first`, the stages of 5 and 5 factors keep the slots in place and are
     // deferred; field bootstrapping defers none.
     assert_eq!(setup.stc_deferred(), if ring { 2 } else { 0 });
-    let layout = GLWELayout {
-        n: Degree(n as u32),
-        base2k: Base2K(BOOT_BASE2K as u32),
-        k: TorusPrecision(BOOT_K as u32),
-        rank: Rank(1),
-    };
-    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
     eprintln!("{name}: setup in {:?}", start.elapsed());
 
     // The dense secret of Hamming weight 1024.
@@ -7563,7 +7547,6 @@ where
     module.glwe_secret_prepare(&mut sk, &raw);
 
     let galois: Vec<i64> = setup.galois_elements(module, layout.n);
-    let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout);
     // 128 bits of security against core's table, as the CKKS presets validate: the ciphertexts
     // and every key under the dense secret, the dense-to-sparse key under the sparse one.
     let dense = SecretSpec::of(&raw);
@@ -7621,8 +7604,8 @@ where
     .into_iter()
     .map(IBig::from)
     .collect();
-    let (pt, _) = flattened_plaintext(module, &t, &embedded);
-    let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    let (pt, _) = flattened_plaintext(module, t, &embedded);
+    let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     encrypt(module, &mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1)).unwrap();
     ct.set_ptxt_mod(moduli.t().clone());
@@ -7742,7 +7725,7 @@ where
         "{name}: noise budget {leveled_after:.1} bits after bootstrapping on the schedule, of {}",
         out_layout.k.as_usize()
     );
-    let t_out: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &out_layout, pt.encoded_k());
+    let t_out: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &out_layout, pt.encoded_k());
     let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K).unwrap();
     let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
         .unwrap()
@@ -7804,12 +7787,13 @@ where
     assert!(after > threshold, "a bootstrapped ciphertext bootstraps again");
 }
 
-/// A bootstrapping at small parameters, for the tests that run in the default suites: the Magma
-/// modulus `X^32 - 2` (degree 16, `p = 2^16 + 1`) at the module degree 512, the setup in the
-/// subring of degree `dim`, ciphertexts of 323 bits, `K = 15`, ternary secrets of Hamming
-/// weight 128 (dense) and 32 (sparse), and the keys of [`bootstrapping_keys_layout`]. Not
-/// secure: the parameters exercise the pipeline, not its security.
-struct SmallBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> {
+/// A bootstrapping of the tests: its moduli, setup prepared for one ciphertext layout, keys and
+/// secret. [`small_bootstrapping`] builds it at the small parameters of the default suites (the
+/// Magma modulus `X^32 - 2`, degree 16, `p = 2^16 + 1`, at the module degree 512, the setup in the
+/// subring of degree `dim`, ciphertexts of 323 bits, `K = 15`, ternary secrets of Hamming weight
+/// 128 and 32, the keys of [`bootstrapping_keys_layout`]; not secure, the parameters exercise the
+/// pipeline), and [`n14_bootstrapping`] at those of the `N = 2^14` tests.
+struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> {
     moduli: Arc<GBFVBootstrappingModuli<BE>>,
     setup: GBFVBootstrappingSetup<BE>,
     prepared: GBFVBootstrappingSetupPrepared<BE>,
@@ -7822,7 +7806,7 @@ struct SmallBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrapp
     dense_h: usize,
 }
 
-/// The setup, prepared setup and keys of a [`SmallBootstrapping`] of `variant` in the subring of
+/// The setup, prepared setup and keys of a [`TestBootstrapping`] of `variant` in the subring of
 /// degree `dim`, with the decompositions `stc` and `cts`.
 fn small_bootstrapping<BE>(
     module: &Module<BE>,
@@ -7830,7 +7814,7 @@ fn small_bootstrapping<BE>(
     stc: &[usize],
     cts: &[usize],
     variant: GBFVBootstrappingVariant,
-) -> SmallBootstrapping<BE>
+) -> TestBootstrapping<BE>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>:
@@ -7856,7 +7840,7 @@ where
     let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
         with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap();
     let sparse_k: usize = inner_product_sparse_k(moduli.p());
-    SmallBootstrapping {
+    TestBootstrapping {
         moduli,
         setup,
         prepared,
@@ -7869,12 +7853,21 @@ where
     }
 }
 
-/// A [`SmallBootstrapping`] at the parameters of the `N = 2^14` tests
-/// ([`test_magma_bootstrapping`]): the whole ring of degree `2^14`, `t = X^2048 - 4`, the
-/// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
-/// ciphertexts of 323 bits, the keys of [`n14_keys_layout`] and the sparse precision of 51
-/// bits; the secret and keys of `seed` ([`SmallBootstrapping::seeded_keys`]).
-fn n14_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant, seed: u8) -> SmallBootstrapping<BE>
+/// The moduli, setup, ciphertext layout, setup prepared without a schedule and keys layout of the
+/// `N = 2^14` tests for `variant`: the whole ring of degree `2^14`, `t = X^2048 - 4`, the
+/// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, the sparse weight 32, ciphertexts of 323
+/// bits and the keys of [`n14_keys_layout`].
+#[allow(clippy::type_complexity)]
+fn n14_setup<BE>(
+    module: &Module<BE>,
+    variant: GBFVBootstrappingVariant,
+) -> (
+    Arc<GBFVBootstrappingModuli<BE>>,
+    GBFVBootstrappingSetup<BE>,
+    GLWELayout,
+    GBFVBootstrappingSetupPrepared<BE>,
+    GBFVBootstrappingKeysLayout,
+)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>:
@@ -7896,8 +7889,23 @@ where
     let layout: GLWELayout = ct_layout_at(n, 1, BOOT_K);
     let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
     let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout);
+    (moduli, setup, layout, prepared, keys_layout)
+}
+
+/// A [`TestBootstrapping`] at the parameters of the `N = 2^14` tests
+/// ([`test_magma_bootstrapping`]): the whole ring of degree `2^14`, `t = X^2048 - 4`, the
+/// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
+/// ciphertexts of 323 bits, the keys of [`n14_keys_layout`] and the sparse precision of 51
+/// bits; the secret and keys of `seed` ([`TestBootstrapping::seeded_keys`]).
+fn n14_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant, seed: u8) -> TestBootstrapping<BE>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>:
+        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+{
+    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant);
     let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
-    SmallBootstrapping {
+    TestBootstrapping {
         moduli,
         setup,
         prepared,
@@ -7945,7 +7953,7 @@ where
     (sk, keys)
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> SmallBootstrapping<BE> {
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> TestBootstrapping<BE> {
     /// The ring element of the subring of degree `dim` whose slots of `t` hold `vector`, embedded
     /// at the module degree.
     fn message(&self, module: &Module<BE>, vector: &[UBig]) -> Vec<IBig> {
@@ -8073,7 +8081,7 @@ where
         + GBFVBootstrappingOps<BE>,
 {
     const OP: &str = "gbfv bootstrapping calibration";
-    let boot: SmallBootstrapping<BE> =
+    let boot: TestBootstrapping<BE> =
         small_bootstrapping(module, 16, &[], &[], GBFVBootstrappingVariant::Ring { stc_first: false });
     let valid = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
     let bytes: usize = boot
@@ -8146,7 +8154,7 @@ const SCHEDULE_SANITY_BITS: f64 = 4.0;
 /// `vector`, and must bootstrap to the expected slots both ways.
 fn worst_case_budgets<BE>(
     module: &Module<BE>,
-    boot: &mut SmallBootstrapping<BE>,
+    boot: &mut TestBootstrapping<BE>,
     levels: &GBFVBootstrappingLevels,
     vector: &[UBig],
 ) -> (f64, f64)
@@ -8193,7 +8201,7 @@ where
 
 /// The precision schedule of `boot`, calibrated by the library over five seeds from a fixed source
 /// ([`GBFVBootstrappingSetup::calibrate_levels`], [`GBFVBootstrappingCalibration::new`]).
-fn calibrate<BE>(module: &Module<BE>, boot: &SmallBootstrapping<BE>) -> GBFVBootstrappingLevels
+fn calibrate<BE>(module: &Module<BE>, boot: &TestBootstrapping<BE>) -> GBFVBootstrappingLevels
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -8257,7 +8265,7 @@ where
         GBFVBootstrappingVariant::Ring { stc_first: false },
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
-        let mut boot: SmallBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0x40);
+        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0x40);
         let levels: GBFVBootstrappingLevels = calibrate(module, &boot);
         eprintln!("calibrated {variant:?}: {}", levels_in_limbs(&levels));
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
@@ -8303,7 +8311,7 @@ where
             GBFVBootstrappingVariant::Ring { stc_first: false },
             magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
         ] {
-            let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
             let levels: GBFVBootstrappingLevels = calibrate(module, &boot);
             eprintln!("calibrated {variant:?}, dim {dim}: {}", levels_in_limbs(&levels));
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
@@ -8379,7 +8387,7 @@ where
         GBFVBootstrappingVariant::Ring { stc_first: false },
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
-        let boot: SmallBootstrapping<BE> = small_bootstrapping(module, 16, &[], &[], variant.clone());
+        let boot: TestBootstrapping<BE> = small_bootstrapping(module, 16, &[], &[], variant.clone());
         assert_eq!(boot.setup.nb_slots(), 1);
         let prepared = &boot.prepared;
         assert!(prepared.stc_maps().is_empty() && prepared.cts_maps().is_empty());
@@ -8423,7 +8431,7 @@ where
         (LutSymmetry::Even, [3, 1, 4, 1], Parity::Even),
     ] {
         let variant: GBFVBootstrappingVariant = magma_field_variant(symmetry, &lut);
-        let boot: SmallBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let boot: TestBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
         assert_eq!(boot.setup.polynomial().parity(), parity, "{symmetry:?}");
         let p: UBig = UBig::from(p);
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0x71);
@@ -8461,7 +8469,7 @@ where
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-        let boot: SmallBootstrapping<BE> = small_bootstrapping(module, dim, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &[1, 1, 2], &[2, 1, 1], variant.clone());
         let moduli = &boot.moduli;
         let nb: usize = boot.setup.nb_slots();
         let sp: usize = dim / nb;
@@ -8559,7 +8567,7 @@ where
             + GBFVMulOps<BE>
             + GBFVBootstrappingOps<BE>,
     {
-        let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
         let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, 0x93);
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
         let expected: Vec<UBig> = bootstrapped_slots(variant, vector, boot.moduli.encoder().characteristic());
@@ -8934,7 +8942,7 @@ where
             GBFVBootstrappingVariant::Ring { stc_first: false },
             magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
         ] {
-            let mut boot: SmallBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
             let context: String = format!("{variant:?}, dim {dim}");
             let nb: usize = boot.setup.nb_slots();
             let p: UBig = boot.moduli.encoder().characteristic().clone();
