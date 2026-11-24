@@ -106,3 +106,22 @@ bootstrapping with `poulpy-ckks` (`EncapsulationKeysLayout::generate_keys`), whi
 `GBFVBootstrappingSetup::generate_keys` calls beside the automorphism and tensor keys.
 
 Fallible operations return `anyhow::Result`.
+
+## Multithreading
+
+`poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon` (feature
+`enable-gbfv`). Rayon's global pool takes one thread per logical CPU by default, which is too many
+for GBFV at `N = 2^14`: bootstrapping makes many short calls, and splitting each across every
+logical CPU costs more in synchronization and cross-socket traffic than it saves. Cap the pool,
+with `RAYON_NUM_THREADS` or `rayon::ThreadPoolBuilder` in the application. On a two-socket
+machine of 16 cores per socket (64 logical CPUs) shared with other jobs, the `N = 2^14`
+bootstrapping of the tests took, on FFT64:
+
+| Bootstrapping | `FFT64Portable` | Rayon, 64 threads (default) | Rayon, 16 threads |
+|---|---|---|---|
+| ring | 3.2 s | 2.0 s | 1.0 s |
+| field | 4.2 s | 3.5 s | 1.4 s |
+
+The best pool size depends on the machine and its load; measure it with the
+`gbfv_bootstrapping` benchmark of `poulpy-cpu-rayon` under several `RAYON_NUM_THREADS`.
+

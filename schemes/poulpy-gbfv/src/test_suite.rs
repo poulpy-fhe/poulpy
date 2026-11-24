@@ -19,8 +19,8 @@ use dashu_int::{
 };
 use poulpy_ckks::layouts::EncapsulationKeysLayout;
 use poulpy_core::{
-    ComponentNoise, Distribution, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulConst,
-    GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    ComponentNoise, Distribution, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEMulPreparedPlainSum,
+    GLWENormalize, GLWERotate, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
@@ -35,7 +35,7 @@ use poulpy_core::{
     security::{RlweParams, SecretSpec, ValidateSecurity},
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecBytesOf, VecZnxSwitchRing},
+    api::{CnvOps, CnvPVecBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxSwitchRing},
     layouts::{Backend, Module, ScratchArena, ScratchOwned, VecZnx, ZnxView, ZnxViewMut},
     source::Source,
 };
@@ -3628,12 +3628,12 @@ pub fn test_gbfv_scale_by_t_paths<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
-        + GLWEMulConst<BE>
         + GLWERotate<BE>
-        + GLWEAdd<BE>
         + GLWEMulPreparedPlainSum<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf
+        + VecZnxBigNormalize<BE>
+        + VecZnxBigNormalizeTmpBytes
         + GLWENormalize<BE>
         + GLWEBytesOf<BE>,
 {
