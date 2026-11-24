@@ -21,7 +21,7 @@
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
@@ -51,7 +51,7 @@ use crate::{
 };
 
 /// The parameters of [`GBFVBootstrappingSetup::calibrate_levels`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct GBFVBootstrappingCalibration {
     /// The number of seeds, each drawing its own dense secret, keys and encryption.
     pub seeds: usize,
@@ -61,21 +61,22 @@ pub struct GBFVBootstrappingCalibration {
     /// the same for every ciphertext, so one whose noise is lower than usual loses more of its
     /// own budget, a few bits, while staying above the worst case.
     pub tolerance_bits: f64,
-    /// The Hamming weight of the application's dense ternary secret, which the throwaway secrets
-    /// share.
-    pub dense_hamming_weight: usize,
+    /// The distribution of the application's dense secret, which the throwaway secrets are drawn
+    /// from: the noise, and so the schedule, depends on it. Pass the distribution the
+    /// application's secret records (`SecretSpec::of(&sk).dist`).
+    pub dense: Distribution,
     /// The sparse precision of the inner product the bootstrapping runs with.
     pub sparse_k: TorusPrecision,
 }
 
 impl GBFVBootstrappingCalibration {
-    /// Five seeds and a tolerance of 1 bit, for a dense secret of `dense_hamming_weight` and the
+    /// Five seeds and a tolerance of 1 bit, for a dense secret of the distribution `dense` and the
     /// sparse precision `sparse_k`.
-    pub fn new(dense_hamming_weight: usize, sparse_k: TorusPrecision) -> Self {
+    pub fn new(dense: Distribution, sparse_k: TorusPrecision) -> Self {
         Self {
             seeds: 5,
             tolerance_bits: 1.0,
-            dense_hamming_weight,
+            dense,
             sparse_k,
         }
     }
@@ -165,8 +166,8 @@ where
 
     /// Calibrates a precision schedule for the setup `prepared` without a schedule
     /// ([`Self::prepare`]) and keys of the layouts `keys_layout`, by measurement: for each of
-    /// `calibration.seeds` seeds drawn from `source`, a throwaway dense secret of
-    /// `calibration.dense_hamming_weight`, its bootstrapping keys and an encryption of random
+    /// `calibration.seeds` seeds drawn from `source`, a throwaway dense secret of the distribution
+    /// `calibration.dense`, its bootstrapping keys and an encryption of random
     /// slots. Starting from every step at the precision of the layout with no drop, each
     /// precision is lowered by whole limbs to the lowest at which every seed still bootstraps to
     /// the expected slots and the lowest noise budget of the seeds stays at most
@@ -183,7 +184,9 @@ where
     ///
     /// # Errors
     ///
-    /// When `calibration` has no seed or a negative tolerance, `prepared` has a schedule, the
+    /// When `calibration` has no seed, a negative tolerance or a dense distribution it cannot draw
+    /// at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a weight above the degree, a
+    /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` has a schedule, the
     /// bootstrapping without a schedule does not decrypt to the expected slots, a step of the
     /// calibration refuses its operands, or `scratch` is below [`Self::calibrate_levels_tmp_bytes`].
     pub fn calibrate_levels(
@@ -198,6 +201,17 @@ where
         const OP: &str = "gbfv bootstrapping calibration";
         ensure!(calibration.seeds > 0, "{OP}: the calibration needs a seed");
         ensure!(calibration.tolerance_bits >= 0.0, "{OP}: the tolerance must not be negative");
+        let n: usize = prepared.layout().n.as_usize();
+        ensure!(
+            match calibration.dense {
+                Distribution::TernaryFixed(h) | Distribution::BinaryFixed(h) => h <= n,
+                Distribution::TernaryProb(prob) | Distribution::BinaryProb(prob) => (0.0..=1.0).contains(&prob),
+                Distribution::BinaryBlock(block) => block > 0 && n.is_multiple_of(block),
+                Distribution::ENCAPSULATED(_) | Distribution::ZERO | Distribution::NONE => false,
+            },
+            "{OP}: the calibration cannot draw a dense secret of {:?} at degree {n}",
+            calibration.dense
+        );
         let layout: GLWELayout = *prepared.layout();
         let k: TorusPrecision = layout.k;
         let full: GBFVBootstrappingLevels = self.full_levels(k);
@@ -244,7 +258,16 @@ where
         for _ in 0..calibration.seeds {
             let mut seed: Source = Source::new(source.new_seed());
             let mut raw = module.glwe_secret_alloc_from_infos(&layout);
-            module.glwe_secret_fill_ternary_hw(&mut raw, calibration.dense_hamming_weight, &mut seed);
+            match calibration.dense {
+                Distribution::TernaryFixed(h) => module.glwe_secret_fill_ternary_hw(&mut raw, h, &mut seed),
+                Distribution::TernaryProb(prob) => module.glwe_secret_fill_ternary_prob(&mut raw, prob, &mut seed),
+                Distribution::BinaryFixed(h) => module.glwe_secret_fill_binary_hw(&mut raw, h, &mut seed),
+                Distribution::BinaryProb(prob) => module.glwe_secret_fill_binary_prob(&mut raw, prob, &mut seed),
+                Distribution::BinaryBlock(block) => module.glwe_secret_fill_binary_block(&mut raw, block, &mut seed),
+                Distribution::ENCAPSULATED(_) | Distribution::ZERO | Distribution::NONE => {
+                    unreachable!("checked at entry")
+                }
+            }
             let mut sk = module.glwe_secret_prepared_alloc_from_infos(&layout);
             module.glwe_secret_prepare(&mut sk, &raw);
             let (mut xs, mut xe, mut xa) = (

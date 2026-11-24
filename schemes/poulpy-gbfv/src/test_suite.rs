@@ -8058,6 +8058,83 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     }
 }
 
+/// The calibration of a precision schedule refuses, before any draw, a calibration without seeds,
+/// a negative tolerance, a dense distribution it cannot draw (none, zero, a weight above the
+/// degree, a probability outside `[0, 1]`), a setup prepared with a schedule and an arena below
+/// its query.
+pub fn test_gbfv_bootstrapping_calibration_rejects_invalid_parameters<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    const OP: &str = "gbfv bootstrapping calibration";
+    let boot: SmallBootstrapping<BE> =
+        small_bootstrapping(module, 16, &[], &[], GBFVBootstrappingVariant::Ring { stc_first: false });
+    let valid = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
+    let bytes: usize = boot
+        .setup
+        .calibrate_levels_tmp_bytes(module, &boot.prepared, &boot.keys_layout, &valid);
+    let refused = |prepared: &GBFVBootstrappingSetupPrepared<BE>,
+                   calibration: &GBFVBootstrappingCalibration,
+                   bytes: usize,
+                   message: &str| {
+        let mut source = Source::new([0x5E; 32]);
+        let first: [u8; 32] = Source::new([0x5E; 32]).new_seed();
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            boot.setup
+                .calibrate_levels(module, prepared, &boot.keys_layout, calibration, &mut source, scratch)
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        assert_eq!(source.new_seed(), first, "{message}: drew from the source");
+    };
+    let n: usize = boot.layout.n.as_usize();
+    refused(
+        &boot.prepared,
+        &GBFVBootstrappingCalibration { seeds: 0, ..valid },
+        bytes,
+        "the calibration needs a seed",
+    );
+    refused(
+        &boot.prepared,
+        &GBFVBootstrappingCalibration {
+            tolerance_bits: -1.0,
+            ..valid
+        },
+        bytes,
+        "the tolerance must not be negative",
+    );
+    for dense in [
+        Distribution::NONE,
+        Distribution::ZERO,
+        Distribution::TernaryFixed(n + 1),
+        Distribution::TernaryProb(1.5),
+    ] {
+        refused(
+            &boot.prepared,
+            &GBFVBootstrappingCalibration { dense, ..valid },
+            bytes,
+            &format!("the calibration cannot draw a dense secret of {dense:?} at degree {n}"),
+        );
+    }
+    let scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
+        boot.setup
+            .prepare_with_levels_tmp_bytes(module, &boot.layout, &small_levels(true, true)),
+        |scratch| {
+            boot.setup
+                .prepare_with_levels(module, &boot.layout, &small_levels(true, true), scratch)
+        },
+    )
+    .unwrap();
+    refused(&scheduled, &valid, bytes, "the setup must be prepared without a schedule");
+    refused(&boot.prepared, &valid, bytes - 1, "scratch below its query");
+}
+
 /// How far one ciphertext's budget may fall on a schedule against its own without one, in the
 /// single-seed tests: a sanity bound, as a schedule bounds the worst-case budget
 /// ([`GBFVBootstrappingCalibration::tolerance_bits`]), which a ciphertext of lower noise than
@@ -8126,7 +8203,7 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    let calibration = GBFVBootstrappingCalibration::new(boot.dense_h, boot.sparse_k.into());
+    let calibration = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
     with_scratch::<BE, _>(
         boot.setup
             .calibrate_levels_tmp_bytes(module, &boot.prepared, &boot.keys_layout, &calibration),
@@ -8191,7 +8268,10 @@ where
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB0);
         let (plain, leveled) = worst_case_budgets(module, &mut boot, &n14_levels(ring), &vector);
         eprintln!("validated {variant:?}: worst case {plain:.1} bits without a schedule, {leveled:.1} on it");
-        if leveled < plain - GBFVBootstrappingCalibration::new(boot.dense_h, boot.sparse_k.into()).tolerance_bits {
+        if leveled
+            < plain
+                - GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into()).tolerance_bits
+        {
             lost.push(format!("{variant:?}: {plain:.1} -> {leveled:.1} bits"));
         }
     }
@@ -8234,7 +8314,11 @@ where
             let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC1);
             let (plain, leveled) = worst_case_budgets(module, &mut boot, &small_levels(ring, dim == 16), &vector);
             eprintln!("validated {variant:?}, dim {dim}: worst case {plain:.1} bits without a schedule, {leveled:.1} on it");
-            if leveled < plain - GBFVBootstrappingCalibration::new(boot.dense_h, boot.sparse_k.into()).tolerance_bits {
+            if leveled
+                < plain
+                    - GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into())
+                        .tolerance_bits
+            {
                 lost.push(format!("{variant:?}, dim {dim}: {plain:.1} -> {leveled:.1} bits"));
             }
         }
@@ -9043,6 +9127,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_levels() {
                 test_gbfv_bootstrapping_levels(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_calibration_rejects_invalid_parameters() {
+                test_gbfv_bootstrapping_calibration_rejects_invalid_parameters(&module());
             }
 
             #[test]
