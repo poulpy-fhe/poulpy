@@ -7538,6 +7538,7 @@ where
     // Without `stc_first`, the stages of 5 and 5 factors keep the slots in place and are
     // deferred; field bootstrapping defers none.
     assert_eq!(setup.stc_deferred(), if ring { 2 } else { 0 });
+    assert_eq!(bootstrapping_steps(&prepared), gbfv_bootstrapping_n14_steps(ring));
     eprintln!("{name}: setup in {:?}", start.elapsed());
 
     // The dense secret of Hamming weight 1024.
@@ -8062,6 +8063,411 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             .into_iter()
             .map(|slot| slot % p)
             .collect()
+    }
+}
+
+/// One step of the bootstrapping, as [`GBFVBootstrappingRun::steps`] lists them in the order
+/// the bootstrapping runs them: the operations it is built from, without the precision and
+/// plaintext-modulus switches between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GBFVBootstrappingStep {
+    /// The SlotToCoeff stage of the setup's map `i`
+    /// ([`GBFVBootstrappingSetupPrepared::stc_maps`]): before the inner product from the number
+    /// of deferred stages on, after the polynomial below it.
+    SlotToCoeff(usize),
+    /// The field multiplier of a field setup without SlotToCoeff stages.
+    StcMultiplier,
+    /// The inner product with the sparse secret, its grid rounding included.
+    InnerProduct,
+    /// The scaled trace to the slots' subring.
+    ScaledTrace,
+    /// The CoeffToSlot stage of the setup's map `i`
+    /// ([`GBFVBootstrappingSetupPrepared::cts_maps`]).
+    CoeffToSlot(usize),
+    /// The folded constant of a setup without CoeffToSlot stages.
+    CtsMultiplier,
+    /// The digit-extraction polynomial.
+    Polynomial,
+}
+
+impl std::fmt::Display for GBFVBootstrappingStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SlotToCoeff(i) => write!(f, "stc{i}"),
+            Self::StcMultiplier => write!(f, "stc_multiplier"),
+            Self::InnerProduct => write!(f, "inner_product"),
+            Self::ScaledTrace => write!(f, "scaled_trace"),
+            Self::CoeffToSlot(i) => write!(f, "cts{i}"),
+            Self::CtsMultiplier => write!(f, "cts_multiplier"),
+            Self::Polynomial => write!(f, "polynomial"),
+        }
+    }
+}
+
+/// The steps of [`GBFVBootstrappingRun::n14`] for `ring`, without building it: the SlotToCoeff
+/// stage after the two deferred ones, the inner product, the trace, the three CoeffToSlot stages,
+/// the polynomial and the two deferred stages for ring bootstrapping, the three SlotToCoeff stages
+/// first for field bootstrapping.
+pub fn gbfv_bootstrapping_n14_steps(ring: bool) -> Vec<GBFVBootstrappingStep> {
+    use GBFVBootstrappingStep::*;
+    let middle = [
+        InnerProduct,
+        ScaledTrace,
+        CoeffToSlot(0),
+        CoeffToSlot(1),
+        CoeffToSlot(2),
+        Polynomial,
+    ];
+    if ring {
+        [&[SlotToCoeff(2)][..], &middle, &[SlotToCoeff(0), SlotToCoeff(1)]].concat()
+    } else {
+        [&[SlotToCoeff(0), SlotToCoeff(1), SlotToCoeff(2)][..], &middle].concat()
+    }
+}
+
+/// The steps of the bootstrapping of `setup`, in the order it runs them.
+fn bootstrapping_steps<BE: GBFVBootstrappingImpl>(setup: &GBFVBootstrappingSetupPrepared<BE>) -> Vec<GBFVBootstrappingStep> {
+    use GBFVBootstrappingStep::*;
+    let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
+    let deferred: usize = setup.stc_deferred();
+    let mut steps: Vec<GBFVBootstrappingStep> = (deferred..setup.stc_maps().len()).map(SlotToCoeff).collect();
+    if !ring && setup.stc_maps().is_empty() {
+        steps.push(StcMultiplier);
+    }
+    steps.extend([InnerProduct, ScaledTrace]);
+    steps.extend((0..setup.cts_maps().len()).map(CoeffToSlot));
+    if setup.cts_maps().is_empty() {
+        steps.push(CtsMultiplier);
+    }
+    steps.push(Polynomial);
+    steps.extend((0..deferred).map(SlotToCoeff));
+    steps
+}
+
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> TestBootstrapping<BE> {
+    /// The bootstrapping of `a` replayed step by step through the API, each operation in an arena
+    /// of its own query, as the bootstrapping runs it: at each step's precision, with the
+    /// precision and plaintext-modulus switches between them. It stops before `stop`, returning
+    /// that step's input and the precision of its output, or runs to the end, returning the
+    /// result and its precision.
+    fn replay(
+        &self,
+        module: &Module<BE>,
+        a: &GBFVCiphertextOwned<BE>,
+        stop: Option<GBFVBootstrappingStep>,
+    ) -> (GBFVCiphertextOwned<BE>, TorusPrecision)
+    where
+        Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+    {
+        use GBFVBootstrappingStep::*;
+        let setup: &GBFVBootstrappingSetupPrepared<BE> = &self.prepared;
+        let moduli: &GBFVBootstrappingModuli<BE> = &self.moduli;
+        let levels: &GBFVBootstrappingLevels = setup.levels();
+        let layout: GLWELayout = self.layout;
+        let sparse_k: TorusPrecision = self.sparse_k.into();
+        let keys = &self.keys;
+        // The query of an operation looking up automorphism keys is the largest over their layouts.
+        let keys_layout: &GBFVBootstrappingKeysLayout = &self.keys_layout;
+        let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
+        let at = |k: TorusPrecision| GLWELayout { k, ..layout };
+        let switch = |cur: &GBFVCiphertextOwned<BE>, k: TorusPrecision| {
+            let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&at(k));
+            with_scratch::<BE, _>(module.gbfv_mod_switch_tmp_bytes(&at(k), cur), |s| {
+                module.gbfv_mod_switch_into(&mut out, cur, s)
+            })
+            .unwrap();
+            out
+        };
+        let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
+        let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
+
+        let mut cur: GBFVCiphertextOwned<BE> = switch(a, levels.leading_k);
+        module
+            .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::P)
+            .unwrap();
+        let mut deferred_started: bool = false;
+        for step in bootstrapping_steps(setup) {
+            let deferred: bool = matches!(step, SlotToCoeff(i) if i < setup.stc_deferred());
+            if step == Polynomial {
+                let modulus = if ring {
+                    GBFVBootstrappingModulus::TSquare
+                } else {
+                    GBFVBootstrappingModulus::T
+                };
+                module.gbfv_switch_ptxt_mod_assign(&mut cur, moduli, modulus).unwrap();
+                if cur.k() != levels.poly_k {
+                    cur = switch(&cur, levels.poly_k);
+                }
+            }
+            if deferred && !deferred_started {
+                module
+                    .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::P)
+                    .unwrap();
+                deferred_started = true;
+            }
+            let out_k: TorusPrecision = match step {
+                SlotToCoeff(i) if i < setup.stc_deferred() => levels.deferred_k[i],
+                SlotToCoeff(_) => levels.leading_k,
+                InnerProduct => layout.k,
+                CoeffToSlot(i) => levels.cts_k[i],
+                Polynomial => levels.poly_k,
+                StcMultiplier | ScaledTrace | CtsMultiplier => cur.k(),
+            };
+            if stop == Some(step) {
+                return (cur, out_k);
+            }
+            let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&at(out_k));
+            match step {
+                SlotToCoeff(i) | CoeffToSlot(i) => {
+                    let map = match step {
+                        SlotToCoeff(_) => &setup.stc_maps()[i],
+                        _ => &setup.cts_maps()[i],
+                    };
+                    let bytes: usize = keys_layout
+                        .automorphism_key_layouts()
+                        .map(|key| module.gbfv_linear_map_apply_tmp_bytes(&out, &cur, map, key))
+                        .max()
+                        .unwrap_or(0);
+                    with_scratch::<BE, _>(bytes, |s| module.gbfv_linear_map_apply_into(&mut out, &cur, map, keys, s)).unwrap();
+                }
+                StcMultiplier | CtsMultiplier => {
+                    let multiplier = match step {
+                        StcMultiplier => setup.stc_multiplier(),
+                        _ => setup.cts_multiplier(),
+                    }
+                    .expect("a setup without stages has its multiplier");
+                    with_scratch::<BE, _>(module.gbfv_mul_pt_tmp_bytes(&cur, &cur, multiplier), |s| {
+                        module.gbfv_mul_pt_assign(&mut cur, multiplier, s)
+                    })
+                    .unwrap();
+                    continue;
+                }
+                InnerProduct => {
+                    let bytes: usize = module.gbfv_inner_product_tmp_bytes(
+                        &out,
+                        &cur,
+                        setup.grid(),
+                        sparse_k,
+                        &dense_to_sparse,
+                        &sparse_to_dense,
+                    );
+                    with_scratch::<BE, _>(bytes, |s| {
+                        module.gbfv_inner_product(setup.grid(), &mut out, &cur, sparse_k, &dense_to_sparse, &sparse_to_dense, s)
+                    })
+                    .unwrap();
+                }
+                ScaledTrace => {
+                    let bytes: usize = keys_layout
+                        .automorphism_key_layouts()
+                        .map(|key| module.gbfv_scaled_trace_tmp_bytes(&cur, &cur, key))
+                        .max()
+                        .unwrap_or(0);
+                    with_scratch::<BE, _>(bytes, |s| {
+                        module.gbfv_scaled_trace_assign(Degree(setup.nb_slots() as u32), &mut cur, keys, s)
+                    })
+                    .unwrap();
+                    continue;
+                }
+                Polynomial => {
+                    let tsk = keys.tensor_key();
+                    let bytes: usize = module.gbfv_polynomial_evaluate_tmp_bytes(&out, &cur, setup.polynomial_ptxt_mod(), tsk);
+                    with_scratch::<BE, _>(bytes, |s| {
+                        module.gbfv_polynomial_evaluate(&mut out, &cur, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk, s)
+                    })
+                    .unwrap();
+                }
+            }
+            cur = out;
+        }
+        assert!(stop.is_none(), "{stop:?} is not a step of the setup");
+        module
+            .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::T)
+            .unwrap();
+        let k: TorusPrecision = cur.k();
+        (cur, k)
+    }
+}
+
+/// The ring or field bootstrapping of the `N = 2^14` tests ([`test_magma_bootstrapping`]), built
+/// once for a benchmark: the setup, prepared on the schedule preset of the tests or without a
+/// schedule, the keys of a seeded secret, an encryption of random slots and the slots its
+/// bootstrapping returns. [`Self::check`] verifies a bootstrapping's result, and
+/// [`Self::step_input`] gives the input of each step, as the bootstrapping computes it.
+pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> {
+    boot: TestBootstrapping<BE>,
+    input: GBFVCiphertextOwned<BE>,
+    expected: Vec<UBig>,
+}
+
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> GBFVBootstrappingRun<BE>
+where
+    Module<BE>:
+        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+{
+    /// Ring bootstrapping (`ring`) or field bootstrapping with the lookup table of the tests, at
+    /// the parameters of the `N = 2^14` tests, on their schedule preset when `scheduled`, for a
+    /// module of degree `2^14`.
+    pub fn n14(module: &Module<BE>, ring: bool, scheduled: bool) -> Self {
+        let variant: GBFVBootstrappingVariant = if ring {
+            GBFVBootstrappingVariant::Ring { stc_first: false }
+        } else {
+            GBFVBootstrappingVariant::Field {
+                lut: MAGMA_LUT.iter().map(|&v| UBig::from(v)).collect(),
+                symmetry: LutSymmetry::None,
+            }
+        };
+        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0xBE);
+        if scheduled {
+            let levels: GBFVBootstrappingLevels = n14_levels(ring);
+            boot.prepared = with_scratch::<BE, _>(
+                boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
+                |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
+            )
+            .unwrap();
+        }
+        let p: UBig = boot.moduli.encoder().characteristic().clone();
+        let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB1);
+        let expected: Vec<UBig> = bootstrapped_slots(&variant, &vector, &p);
+        let input: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xB2);
+        Self { boot, input, expected }
+    }
+
+    /// The prepared setup.
+    pub fn setup(&self) -> &GBFVBootstrappingSetupPrepared<BE> {
+        &self.boot.prepared
+    }
+
+    /// The prepared keys.
+    pub fn keys(&self) -> &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> {
+        &self.boot.keys
+    }
+
+    /// The layouts of the keys.
+    pub fn keys_layout(&self) -> &GBFVBootstrappingKeysLayout {
+        &self.boot.keys_layout
+    }
+
+    /// The precision of the sparse ciphertext of the inner product.
+    pub fn sparse_k(&self) -> TorusPrecision {
+        self.boot.sparse_k.into()
+    }
+
+    /// The encryption the bootstrapping reads.
+    pub fn input(&self) -> &GBFVCiphertextOwned<BE> {
+        &self.input
+    }
+
+    /// The layout of the bootstrapping's result: the setup's, at the precision of the last step.
+    pub fn output_layout(&self) -> GLWELayout {
+        let levels: &GBFVBootstrappingLevels = self.boot.prepared.levels();
+        GLWELayout {
+            k: levels.deferred_k.last().copied().unwrap_or(levels.poly_k),
+            ..self.boot.layout
+        }
+    }
+
+    /// The steps of the bootstrapping, in the order it runs them.
+    pub fn steps(&self) -> Vec<GBFVBootstrappingStep> {
+        bootstrapping_steps(&self.boot.prepared)
+    }
+
+    /// The input of `step`, as the bootstrapping of [`Self::input`] computes it, and the layout of
+    /// the step's output.
+    pub fn step_input(&self, module: &Module<BE>, step: GBFVBootstrappingStep) -> (GBFVCiphertextOwned<BE>, GLWELayout) {
+        let (input, k) = self.boot.replay(module, &self.input, Some(step));
+        (input, GLWELayout { k, ..self.boot.layout })
+    }
+
+    /// The noise budget of `out`, a bootstrapping of [`Self::input`], in bits; panics unless it
+    /// decrypts to the slots the bootstrapping returns.
+    pub fn check(&self, module: &Module<BE>, out: &GBFVCiphertextOwned<BE>) -> f64 {
+        assert_eq!(
+            self.boot.slots(module, out, self.boot.setup.nb_slots()),
+            self.expected,
+            "the bootstrapping decrypts to the expected slots"
+        );
+        noise_budget(module, out, &self.boot.sk).unwrap()
+    }
+}
+
+/// The step-by-step replay of [`GBFVBootstrappingRun`] reproduces the bootstrapping bit for bit:
+/// ring and field bootstrapping at small parameters, with SlotToCoeff and CoeffToSlot stages
+/// (deferred ones for ring) and without any (the multipliers), each without a schedule and on the
+/// schedule of [`test_gbfv_bootstrapping_levels`]. The replay stops before each step it lists.
+pub fn test_gbfv_bootstrapping_steps<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
+    use GBFVBootstrappingStep::*;
+    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+        for variant in [
+            GBFVBootstrappingVariant::Ring { stc_first: false },
+            magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+        ] {
+            let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let p: UBig = boot.moduli.encoder().characteristic().clone();
+            let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC3);
+            let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC4);
+            for scheduled in [false, true] {
+                let context: String = format!("{variant:?}, dim {dim}, scheduled {scheduled}");
+                if scheduled {
+                    let levels: GBFVBootstrappingLevels = small_levels(ring, dim == 16);
+                    boot.prepared = with_scratch::<BE, _>(
+                        boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
+                        |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
+                    )
+                    .unwrap();
+                }
+                let steps: Vec<GBFVBootstrappingStep> = bootstrapping_steps(&boot.prepared);
+                let expected: Vec<GBFVBootstrappingStep> = match (dim, ring) {
+                    (64, true) => vec![
+                        SlotToCoeff(2),
+                        InnerProduct,
+                        ScaledTrace,
+                        CoeffToSlot(0),
+                        CoeffToSlot(1),
+                        CoeffToSlot(2),
+                        Polynomial,
+                        SlotToCoeff(0),
+                        SlotToCoeff(1),
+                    ],
+                    (64, false) => vec![
+                        SlotToCoeff(0),
+                        SlotToCoeff(1),
+                        SlotToCoeff(2),
+                        InnerProduct,
+                        ScaledTrace,
+                        CoeffToSlot(0),
+                        CoeffToSlot(1),
+                        CoeffToSlot(2),
+                        Polynomial,
+                    ],
+                    (_, true) => vec![InnerProduct, ScaledTrace, CtsMultiplier, Polynomial],
+                    (_, false) => vec![StcMultiplier, InnerProduct, ScaledTrace, CtsMultiplier, Polynomial],
+                };
+                assert_eq!(steps, expected, "{context}: the steps");
+                let levels: &GBFVBootstrappingLevels = boot.prepared.levels();
+                let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
+                let (replayed, k) = boot.replay(module, &ct, None);
+                assert_eq!(k, out_k, "{context}: the precision of the replay");
+                let bootstrapped: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
+                assert!(
+                    ciphertext_state::<BE>(&replayed) == ciphertext_state::<BE>(&bootstrapped),
+                    "{context}: the replay reproduces the bootstrapping"
+                );
+                for step in steps {
+                    let (input, _) = boot.replay(module, &ct, Some(step));
+                    assert_eq!(input.n(), boot.layout.n, "{context}: the input of {step}");
+                }
+            }
+        }
     }
 }
 
@@ -9175,6 +9581,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_levels() {
                 test_gbfv_bootstrapping_levels(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_steps() {
+                test_gbfv_bootstrapping_steps(&module());
             }
 
             #[test]

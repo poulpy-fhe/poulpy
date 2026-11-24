@@ -18,5 +18,6 @@ poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 poulpy-bin-fhe = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true}

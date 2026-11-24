@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use poulpy_ckks::SlotsKind;
+use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, gbfv_bootstrapping_n14_steps};
 use serde::{Deserialize, Serialize};
 
 /// One point of the CKKS benchmark sweep.
@@ -203,4 +204,50 @@ pub fn default_bench_params_circuit_bootstrapping() -> Vec<CircuitBootstrappingB
         log_domain: 1,
         extension_factor: 1,
     }]
+}
+
+/// One point of the GBFV bootstrapping benchmarks, at the parameters of the `N = 2^14` tests of
+/// `poulpy-gbfv`: ring or field bootstrapping, without a schedule or on the schedule preset of the
+/// tests, and the bootstrapping itself or one of its steps.
+#[derive(Clone, Copy, Debug)]
+pub struct GbfvBootstrappingBenchParams {
+    pub ring: bool,
+    pub scheduled: bool,
+    pub step: Option<GBFVBootstrappingStep>,
+}
+
+impl Display for GbfvBootstrappingBenchParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let variant: &str = if self.ring { "ring" } else { "field" };
+        let schedule: &str = if self.scheduled { "on" } else { "off" };
+        write!(f, "(variant={variant},schedule={schedule}")?;
+        if let Some(step) = self.step {
+            write!(f, ",step={step}")?;
+        }
+        write!(f, ")")
+    }
+}
+
+/// Ring and field bootstrapping, each without and with the schedule, and each step of each.
+pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
+    let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
+    for ring in [true, false] {
+        for scheduled in [false, true] {
+            sweep.push(GbfvBootstrappingBenchParams {
+                ring,
+                scheduled,
+                step: None,
+            });
+            sweep.extend(
+                gbfv_bootstrapping_n14_steps(ring)
+                    .into_iter()
+                    .map(|step| GbfvBootstrappingBenchParams {
+                        ring,
+                        scheduled,
+                        step: Some(step),
+                    }),
+            );
+        }
+    }
+    sweep
 }

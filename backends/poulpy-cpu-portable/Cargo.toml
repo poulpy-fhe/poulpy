@@ -147,3 +147,8 @@ required-features = ["enable-core"]
 name = "noise"
 harness = false
 required-features = ["enable-core"]
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-gbfv"]

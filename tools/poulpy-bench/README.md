@@ -47,7 +47,7 @@ the same underlying `*_ops` tables.
 |---|---|
 | [`hal`](src/hal) | `poulpy-hal` trait operations: `vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, `convolution`, `reim` |
 | [`core`](src/core) | `poulpy-core` GLWE/GGSW operations: encryption, decryption, keyswitch, automorphism, external product, tensoring |
-| [`schemes`](src/schemes) | `poulpy-ckks` (CKKS) and `poulpy-bin-fhe` (blind rotation, circuit bootstrapping) |
+| [`schemes`](src/schemes) | `poulpy-ckks` (CKKS), `poulpy-bin-fhe` (blind rotation, circuit bootstrapping) and `poulpy-gbfv` (bootstrapping) |
 | [`blas`](src/blas) | `poulpy-blas` encrypted matrix operations on one `d x d` block: `blas_matmul` by a dense and by a replicated right factor, `blas_matmul_pt_right` and `blas_matmul_pt_left` under `Diagonal` and `Jkls`, `blas_transpose`, `blas_sum_rows`, `blas_sum_cols` and `blas_rotate_rows` of a replicated grid, `blas_matvec_pt` of a vector, resident and streamed, `blas_matvec_diagonal`, resident and streamed, and `blas_append_row_diagonal` of a diagonal ciphertext, `blas_grid_to_vector` of a grid's row, resident |
 | [`libm`](src/libm) | `poulpy-libm` function plans on one ciphertext: `ckks_exp`, `ckks_log`, `ckks_pow` |
 | [`heap`](src/heap.rs) | a counting global allocator: the bytes held and their high-water mark |
@@ -165,6 +165,23 @@ cargo bench -p poulpy-cpu-portable --bench standard  --features enable-ckks -- "
 
 # See what a filter would run, without running it
 cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks -- --list "core"
+```
+
+### GBFV bootstrapping
+
+`schemes::suites::bench_gbfv_bootstrapping` benchmarks GBFV ring and field bootstrapping at the
+parameters of the `N = 2^14` tests of `poulpy-gbfv`, each without a schedule and on the schedule
+preset of the tests (`schedule=off`, `schedule=on`), and each step of each on the input the
+bootstrapping computes for it (`step=stc2`, `step=inner_product`, ...): `gbfv_ring_bootstrap`,
+`gbfv_field_bootstrap`, `gbfv_linear_map_apply_into`, `gbfv_inner_product`,
+`gbfv_scaled_trace_assign` and `gbfv_polynomial_evaluate`. A bootstrapping checks its first call
+decrypts to the expected slots and prints its noise budget before timing. It runs under
+`gbfv_criterion_config` (ten samples) from the `gbfv_bootstrapping` binaries of
+`poulpy-cpu-portable` and `poulpy-cpu-rayon` (feature `enable-gbfv`), the only backends GBFV
+registers on:
+
+```sh
+cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrapping -- 'FFT64PortableRayon/'
 ```
 
 ### CKKS bootstrapping presets

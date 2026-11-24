@@ -60,3 +60,8 @@ required-features = ["enable-ckks"]
 name = "blas"
 harness = false
 required-features = ["enable-blas"]
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-gbfv"]

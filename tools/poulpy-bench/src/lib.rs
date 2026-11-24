@@ -13,7 +13,7 @@
 //!   `vec_znx_big`, `svp`, `vmp`, `convolution`, `reim`).
 //! - [`core`]: `poulpy-core` GLWE/GGSW operations (encryption, decryption,
 //!   keyswitch, automorphism, external product, tensoring).
-//! - [`schemes`]: full scheme-level operations (`ckks`, `bin_fhe`).
+//! - [`schemes`]: full scheme-level operations (`ckks`, `bin_fhe`, and GBFV bootstrapping).
 //! - [`blas`]: `poulpy-blas` encrypted matrix operations (`blas_matmul`, `blas_matmul_pt_right`, `blas_matmul_pt_left`,
 //!   `blas_transpose`, `blas_sum_rows`, `blas_sum_cols`, `blas_rotate_rows`), and `blas::scale`, their validation at
 //!   large blocks.
@@ -164,6 +164,11 @@ pub fn criterion_config() -> criterion::Criterion {
     criterion::Criterion::default()
         .sample_size(100)
         .measurement_time(std::time::Duration::from_secs(5))
+}
+
+/// The configuration of the GBFV bootstrapping group: ten samples, since one bootstrapping at `N = 2^14` takes seconds.
+pub fn gbfv_criterion_config() -> criterion::Criterion {
+    criterion_config().sample_size(10)
 }
 
 pub fn ckks_criterion_config() -> criterion::Criterion {

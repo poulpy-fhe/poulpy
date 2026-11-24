@@ -3308,6 +3308,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
