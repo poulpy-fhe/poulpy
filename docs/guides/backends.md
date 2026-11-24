@@ -74,7 +74,7 @@ The `*Rayon` types use the same arithmetic subfamily and storage formats as thei
 The AVX and AVX-512 backends check the required CPU features at runtime in `Module::new` and panic if they are missing.
 They also require the matching `target-feature` flags at compile time.
 The `*Neon` backends need no `target-feature` flags and build only on `aarch64`.
-In `poulpy-cpu-rayon`, the `enable-core`, `enable-ckks`, `enable-bin-fhe` and `enable-mhe` features wire the scheme layers into the portable Rayon backends, as the features of the same names do in `poulpy-cpu-portable`.
+In `poulpy-cpu-rayon`, the `enable-core`, `enable-ckks`, `enable-bin-fhe`, `enable-mhe` and `enable-gbfv` features wire the scheme layers into the portable Rayon backends, as the features of the same names do in `poulpy-cpu-portable`.
 In `poulpy-cpu-avx`, `enable-rayon` implies `enable-avx`.
 In `poulpy-cpu-avx512`, `enable-rayon` implies `enable-avx512f`, but it must be combined with `enable-ifma` to expose `NTT3x42IfmaRayon`.
 

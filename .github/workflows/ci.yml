@@ -40,6 +40,7 @@ env:
     poulpy-cpu-rayon/enable-bin-fhe
     poulpy-cpu-rayon/enable-mhe
     poulpy-cpu-rayon/enable-blas
+    poulpy-cpu-rayon/enable-gbfv
     poulpy-bin-fhe/enable-bin-fhe
   AVX_FEATURES: >-
     poulpy-core/enable-core
@@ -246,7 +247,7 @@ jobs:
           - backend: oracle
             features: enable-ckks enable-bin-fhe enable-blas enable-gbfv
           - backend: rayon
-            features: enable-ckks enable-bin-fhe enable-mhe enable-blas
+            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv
 
     env:
       CARGO_PROFILE_CI_DEBUG: 0

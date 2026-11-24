@@ -14,6 +14,8 @@ mod ckks_impl;
 #[cfg(feature = "enable-core")]
 mod core_impl;
 mod fft64;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_impl;
 #[cfg(feature = "enable-mhe")]
 mod mhe_impl;
 mod ntt4x30;
