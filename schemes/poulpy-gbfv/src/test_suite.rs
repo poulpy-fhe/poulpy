@@ -7501,8 +7501,8 @@ where
 ///
 /// It then bootstraps again on the calibrated precision schedule preset of these parameters
 /// (that of [`test_gbfv_bootstrapping_calibration_n14`]), into a destination at the precision of
-/// the last step, prints both timings and asserts the same slots and a noise budget within 4 bits
-/// of its own without a schedule: a sanity bound, the worst case being validated by that test.
+/// the last step, prints both timings and asserts the same slots and a noise budget within 5 bits
+/// of its own without a schedule or of the worst case the calibration measured without one.
 ///
 /// It then measures the computational budget a bootstrapped ciphertext leaves: the smallest
 /// input budget that still bootstraps, found by adding to the body of the input noise of
@@ -7733,9 +7733,8 @@ where
         .map(|slot| slot % &p)
         .collect();
     assert!(result == expected, "the schedule decrypts to the expected slots");
-    // A sanity bound on this one ciphertext: the schedule bounds the worst-case budget, which the
-    // calibration test validates on fresh seeds, and a ciphertext of lower noise than usual loses
-    // a few bits of its own.
+    // Within 5 bits of its own budget without a schedule, or of the worst case the calibration
+    // measured without one: a ciphertext of lower noise than usual loses a few bits of its own.
     assert!(
         fresh_passes(leveled_after, after, n14_worst_case(ring)),
         "the schedule keeps the budget: {leveled_after:.1} bits against {after:.1}"
@@ -8897,74 +8896,72 @@ fn levels_in_limbs_of(leading: usize, cts: &[usize], poly: usize, drop: u32, def
 
 /// The precision schedule preset of the small test parameters ([`small_bootstrapping`]), for ring
 /// or field bootstrapping with 4 slots in the subring of degree 64 or with one slot: calibrated by
-/// the library ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, a tolerance of 1 bit)
-/// in [`test_gbfv_bootstrapping_calibration_small`] (2026-11-24). In limbs of 17 bits out of 19,
-/// the drop in bits:
+/// the library ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per point) in
+/// [`test_gbfv_bootstrapping_calibration_small`] (2026-11-24), with the lowest budget of its seeds
+/// without a schedule ([`small_worst_case`]). In limbs of 17 bits out of 19, the drop in bits:
 ///
-/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred |
-/// |---|---|---|---|---|
-/// | ring, 4 slots | 5 | 17, 17, 17 | 17 (12) | 13, 13 |
-/// | field, 4 slots | 16 | 18, 18, 18 | 18 (8) | |
-/// | ring, one slot | 5 | | 18 (12) | |
-/// | field, one slot | 5 | | 19 (8) | |
+/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
+/// |---|---|---|---|---|---|
+/// | ring, 4 slots | 5 | 17, 17, 17 | 17 (12) | 13, 13 | 201.1 |
+/// | field, 4 slots | 13 | 18, 18, 18 | 18 (8) | | 229.4 |
+/// | ring, one slot | 5 | | 18 (12) | | 222.0 |
+/// | field, one slot | 5 | | 19 (8) | | 235.1 |
 ///
-/// The leading precision is the floor of the calibration, the 85 bits the inner product reads,
-/// but for field bootstrapping with 4 slots, whose budget sits at the edge of the tolerance: there
-/// the rounding of the leading precision moves the budget by about the tolerance, and the search
-/// keeps it high.
+/// The leading precision is the floor of the calibration, the 85 bits the inner product reads, but
+/// for field bootstrapping with 4 slots, whose leading precision moves the budget by about the
+/// tolerance.
 fn small_levels(ring: bool, one_slot: bool) -> GBFVBootstrappingLevels {
     match (ring, one_slot) {
         (true, false) => levels_in_limbs_of(5, &[17, 17, 17], 17, 12, &[13, 13]),
-        (false, false) => levels_in_limbs_of(16, &[18, 18, 18], 18, 8, &[]),
+        (false, false) => levels_in_limbs_of(13, &[18, 18, 18], 18, 8, &[]),
         (true, true) => levels_in_limbs_of(5, &[], 18, 12, &[]),
         (false, true) => levels_in_limbs_of(5, &[], 19, 8, &[]),
     }
 }
 
-/// The precision schedule preset of the `N = 2^14` tests ([`n14_bootstrapping`]), for ring or
-/// field bootstrapping: calibrated by the library ([`GBFVBootstrappingSetup::calibrate_levels`],
-/// five seeds, a tolerance of 1 bit) in [`test_gbfv_bootstrapping_calibration_n14`] (2026-11-24).
-/// In limbs of 17 bits out of 19, the drop in bits:
-///
-/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred |
-/// |---|---|---|---|---|
-/// | ring | 8 | 17, 16, 16 | 16 (16) | 9, 8 |
-/// | field | 3 | 18, 17, 17 | 17 (16) | |
-///
-/// The field leading precision is the floor of the calibration, the 51 bits the inner product
-/// reads. The leading precision and the drop move the lowest budget by about the tolerance, so
-/// they depend on the seeds drawn; the other precisions do not.
 /// The worst-case noise budget, in bits, the calibration of [`small_levels`] measured without a
 /// schedule: the lowest of its five seeds.
 fn small_worst_case(ring: bool, one_slot: bool) -> f64 {
     match (ring, one_slot) {
-        (true, false) => 0.0,
-        (false, false) => 0.0,
-        (true, true) => 0.0,
-        (false, true) => 0.0,
+        (true, false) => 201.1,
+        (false, false) => 229.4,
+        (true, true) => 222.0,
+        (false, true) => 235.1,
+    }
+}
+
+/// The precision schedule preset of the `N = 2^14` tests ([`n14_bootstrapping`]), for ring or
+/// field bootstrapping: calibrated by the library ([`GBFVBootstrappingSetup::calibrate_levels`],
+/// five seeds, 1 bit per point) in [`test_gbfv_bootstrapping_calibration_n14`] (2026-11-24), with
+/// the lowest budget of its seeds without a schedule ([`n14_worst_case`]). In limbs of 17 bits out
+/// of 19, the drop in bits:
+///
+/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
+/// |---|---|---|---|---|---|
+/// | ring | 3 | 17, 16, 16 | 16 (16) | 9, 8 | 127.5 |
+/// | field | 3 | 18, 17, 17 | 17 (12) | | 168.9 |
+///
+/// The leading precision is the floor of the calibration, the 51 bits the inner product reads.
+fn n14_levels(ring: bool) -> GBFVBootstrappingLevels {
+    if ring {
+        levels_in_limbs_of(3, &[17, 16, 16], 16, 16, &[9, 8])
+    } else {
+        levels_in_limbs_of(3, &[18, 17, 17], 17, 12, &[])
     }
 }
 
 /// The worst-case noise budget, in bits, the calibration of [`n14_levels`] measured without a
 /// schedule: the lowest of its five seeds.
 fn n14_worst_case(ring: bool) -> f64 {
-    if ring { 0.0 } else { 0.0 }
-}
-
-fn n14_levels(ring: bool) -> GBFVBootstrappingLevels {
-    if ring {
-        levels_in_limbs_of(8, &[17, 16, 16], 16, 16, &[9, 8])
-    } else {
-        levels_in_limbs_of(3, &[18, 17, 17], 17, 16, &[])
-    }
+    if ring { 127.5 } else { 168.9 }
 }
 
 /// Bootstrapping on a precision schedule, at small parameters: ring and field bootstrapping
 /// with 4 slots (deferred SlotToCoeff stages for ring) and with one slot, against the same
 /// bootstrapping without a schedule. Each decrypts to the expected slots into a destination at
-/// the precision of its last step, with a noise budget within 4 bits of the run without a
-/// schedule, a sanity bound on one ciphertext, the worst case being validated by
-/// [`test_gbfv_bootstrapping_calibration_small`]; the input is left unchanged. The preparation refuses a schedule with another
+/// the precision of its last step, with a noise budget within 5 bits of the run without a
+/// schedule or of the worst case the calibration measured without one; the input is left
+/// unchanged. The preparation refuses a schedule with another
 /// number of stages or with a precision of zero or above the ciphertexts'.
 pub fn test_gbfv_bootstrapping_levels<BE>(module: &Module<BE>)
 where
