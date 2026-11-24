@@ -3,14 +3,13 @@
 //! GBFV has no scale arithmetic to derive the precision of each step from, so the schedule
 //! ([`GBFVBootstrappingLevels`]) is measured: [`GBFVBootstrappingSetup::calibrate_levels`]
 //! bootstraps ciphertexts under throwaway secrets and keys of the application's distribution and
-//! lowers each precision while every one still bootstraps correctly within a tolerance on the
-//! worst-case noise budget: the lowest over the seeds, which bounds what every ciphertext keeps,
-//! not each ciphertext's own budget. It is a step of the precomputation, run only when a schedule
-//! is wanted:
+//! lowers each precision, one point at a time, while every one still bootstraps correctly and
+//! most keep their noise budget within a tolerance. It is a step of the precomputation, run only
+//! when a schedule is wanted:
 //!
 //! ```text
 //! let prepared = setup.prepare(module, &layout, scratch)?;           // every step at k
-//! let levels = setup.calibrate_levels(module, &prepared, &keys_layout, &calibration, &mut source, scratch)?;
+//! let levels = setup.calibrate_levels(module, &prepared, &keys_layout, &calibration, &mut source, scratch)?.levels;
 //! let prepared = setup.prepare_with_levels(module, &layout, &levels, scratch)?;
 //! ```
 //!
@@ -55,12 +54,16 @@ use crate::{
 pub struct GBFVBootstrappingCalibration {
     /// The number of seeds, each drawing its own dense secret, keys and encryption.
     pub seeds: usize,
-    /// The noise budget the schedule may lose, in bits: the lowest budget of the seeds after
-    /// bootstrapping on the schedule stays at most this much below their lowest without one. It
-    /// bounds the worst-case budget, not each ciphertext's: the rounding a schedule adds is about
-    /// the same for every ciphertext, so one whose noise is lower than usual loses more of its
-    /// own budget, a few bits, while staying above the worst case.
+    /// The noise budget each point of the schedule may lose on its own, in bits: with every other
+    /// point at full precision, a majority of the seeds keep their budget within this much of
+    /// their own without a schedule. The points' losses add up in the schedule, and a ciphertext
+    /// whose noise is lower than usual loses more of its own budget.
     pub tolerance_bits: f64,
+    /// The noise budget the combined schedule may lose, in bits: with every point at its
+    /// calibrated precision, every seed must still decrypt correctly and a majority keep its
+    /// budget within this much of its own without a schedule, or the calibration fails. The
+    /// points' losses add up, and the budget of a single bootstrapping varies by a bit or two.
+    pub combined_tolerance_bits: f64,
     /// The distribution of the application's dense secret, which the throwaway secrets are drawn
     /// from: the noise, and so the schedule, depends on it. Pass the distribution the
     /// application's secret records (`SecretSpec::of(&sk).dist`).
@@ -70,16 +73,29 @@ pub struct GBFVBootstrappingCalibration {
 }
 
 impl GBFVBootstrappingCalibration {
-    /// Five seeds and a tolerance of 1 bit, for a dense secret of the distribution `dense` and the
+    /// Five seeds, a tolerance of 1 bit per point and of 5 bits for the combined schedule, for a
+    /// dense secret of the distribution `dense` and the
     /// sparse precision `sparse_k`.
     pub fn new(dense: Distribution, sparse_k: TorusPrecision) -> Self {
         Self {
             seeds: 5,
             tolerance_bits: 1.0,
+            combined_tolerance_bits: 5.0,
             dense,
             sparse_k,
         }
     }
+}
+
+/// The result of [`GBFVBootstrappingSetup::calibrate_levels`]: the schedule and the worst-case
+/// noise budget the calibration measured without it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GBFVCalibratedLevels {
+    /// The calibrated precision schedule.
+    pub levels: GBFVBootstrappingLevels,
+    /// The lowest noise budget, in bits, of the calibration's bootstrappings without a schedule:
+    /// a reference for the worst case a ciphertext bootstrapped on the schedule should stay near.
+    pub worst_case_budget: f64,
 }
 
 /// One seed of a calibration: its secret, keys and encryption.
@@ -168,15 +184,19 @@ where
     /// ([`Self::prepare`]) and keys of the layouts `keys_layout`, by measurement: for each of
     /// `calibration.seeds` seeds drawn from `source`, a throwaway dense secret of the distribution
     /// `calibration.dense`, its bootstrapping keys and an encryption of random
-    /// slots. Starting from every step at the precision of the layout with no drop, each
-    /// precision is lowered by whole limbs to the lowest at which every seed still bootstraps to
-    /// the expected slots and the lowest noise budget of the seeds stays at most
-    /// `calibration.tolerance_bits` below their lowest without a schedule. The knobs share that
-    /// tolerance, so they go in the order of the time they save: the leading precision, no lower
-    /// than the sparse precision `calibration.sparse_k` the inner product reads, the polynomial's
-    /// precision and its drop (by 4 bits, up to 16), the CoeffToSlot stages and the deferred
-    /// SlotToCoeff stages. Each lowest is found by a binary search, the budget falling with the
-    /// precision. The result is deterministic for a given `source`.
+    /// slots. Each point of the schedule is calibrated on its own, every other point at the
+    /// precision of the layout with no drop, but for the drop, which counts from the polynomial's
+    /// precision and is calibrated at the one found: its precision is lowered by whole limbs to the lowest
+    /// at which every seed still bootstraps to the expected slots and a majority of the seeds keep
+    /// their noise budget within `calibration.tolerance_bits` of their own without a schedule. The
+    /// points are the leading precision, no lower than the sparse precision `calibration.sparse_k`
+    /// the inner product reads, the polynomial's precision and its drop (by 4 bits, up to 16), the
+    /// CoeffToSlot stages and the deferred SlotToCoeff stages; each lowest is found by a binary
+    /// search, the budget falling with the precision. The schedule takes every point at its
+    /// lowest, and the result also holds the lowest budget of the seeds without a schedule, the
+    /// worst case to compare with. As the points were calibrated one at a time, the combined
+    /// schedule is checked once more on the seeds, within `calibration.combined_tolerance_bits`.
+    /// It is deterministic for a given `source`.
     ///
     /// The calibration bootstraps about six times per seed and knob, with key generation per
     /// seed: it is far heavier than [`Self::prepare`], and its result can be stored and passed
@@ -187,7 +207,8 @@ where
     /// When `calibration` has no seed, a negative tolerance or a dense distribution it cannot draw
     /// at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a weight above the degree, a
     /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` has a schedule, the
-    /// bootstrapping without a schedule does not decrypt to the expected slots, a step of the
+    /// bootstrapping without a schedule does not decrypt to the expected slots, the combined
+    /// schedule loses more than `calibration.combined_tolerance_bits` on most seeds, a step of the
     /// calibration refuses its operands, or `scratch` is below [`Self::calibrate_levels_tmp_bytes`].
     pub fn calibrate_levels(
         &self,
@@ -197,10 +218,13 @@ where
         calibration: &GBFVBootstrappingCalibration,
         source: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVBootstrappingLevels> {
+    ) -> Result<GBFVCalibratedLevels> {
         const OP: &str = "gbfv bootstrapping calibration";
         ensure!(calibration.seeds > 0, "{OP}: the calibration needs a seed");
-        ensure!(calibration.tolerance_bits >= 0.0, "{OP}: the tolerance must not be negative");
+        ensure!(
+            calibration.tolerance_bits >= 0.0 && calibration.combined_tolerance_bits >= 0.0,
+            "{OP}: the tolerances must not be negative"
+        );
         let n: usize = prepared.layout().n.as_usize();
         ensure!(
             match calibration.dense {
@@ -283,19 +307,19 @@ where
             seeds.push(CalibrationSeed { sk, keys, ct });
         }
 
-        // The lowest budget of the seeds on the setup `setup`, into destinations of the
-        // precision `out_k`, or `None` when a seed does not decrypt to the expected slots.
-        let lowest_budget = |setup: &GBFVBootstrappingSetupPrepared<BE>,
-                             out_k: TorusPrecision,
-                             scratch: &mut ScratchArena<'_, BE>|
-         -> Result<Option<f64>> {
+        // The budget of each seed on the setup `setup`, into destinations of the precision
+        // `out_k`, or `None` when a seed does not decrypt to the expected slots.
+        let budgets = |setup: &GBFVBootstrappingSetupPrepared<BE>,
+                       out_k: TorusPrecision,
+                       scratch: &mut ScratchArena<'_, BE>|
+         -> Result<Option<Vec<f64>>> {
             let out_layout: GLWELayout = GLWELayout { k: out_k, ..layout };
             // `t` prepared for the destinations' precision, at which they decrypt.
             let mut t_out: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(
                 &self.moduli().t().prepared_layout(&out_layout, pt.encoded_k()),
             );
             module.gbfv_plaintext_modulus_prepare_host(&mut t_out, self.moduli().t(), scratch)?;
-            let mut lowest: f64 = f64::INFINITY;
+            let mut budgets: Vec<f64> = Vec::with_capacity(seeds.len());
             for seed in &seeds {
                 let (mut out, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&out_layout);
                 match self.params().variant {
@@ -334,29 +358,43 @@ where
                 if got.iter().zip(&expected).any(|(got, want)| got % &p != *want) {
                     return Ok(None);
                 }
-                lowest = lowest.min(module.gbfv_noise_budget_host(&out, &seed.sk, &mut rest)?);
+                budgets.push(module.gbfv_noise_budget_host(&out, &seed.sk, &mut rest)?);
             }
-            Ok(Some(lowest))
+            Ok(Some(budgets))
         };
-        let baseline: f64 = lowest_budget(prepared, k, scratch)?.ok_or_else(|| {
+        let baseline: Vec<f64> = budgets(prepared, k, scratch)?.ok_or_else(|| {
             anyhow::anyhow!("{OP}: the bootstrapping without a schedule does not decrypt to the expected slots")
         })?;
-        let fits = |levels: &GBFVBootstrappingLevels, scratch: &mut ScratchArena<'_, BE>| -> Result<bool> {
+        let worst_case_budget: f64 = baseline.iter().copied().fold(f64::INFINITY, f64::min);
+        // A schedule fits within `tolerance` when every seed decrypts to the expected slots and a
+        // majority keeps its budget within `tolerance` of its own without a schedule.
+        let majority: usize = calibration.seeds / 2 + 1;
+        let fits = |levels: &GBFVBootstrappingLevels, tolerance: f64, scratch: &mut ScratchArena<'_, BE>| -> Result<bool> {
             let candidate: GBFVBootstrappingSetupPrepared<BE> = self.prepare_with_levels(module, &layout, levels, scratch)?;
             let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
-            Ok(lowest_budget(&candidate, out_k, scratch)?.is_some_and(|budget| budget >= baseline - calibration.tolerance_bits))
+            Ok(budgets(&candidate, out_k, scratch)?.is_some_and(|budgets| {
+                budgets
+                    .iter()
+                    .zip(&baseline)
+                    .filter(|&(budget, plain)| *budget >= plain - tolerance)
+                    .count()
+                    >= majority
+            }))
         };
 
-        // Binary search of the lowest value of one knob, by `step`, between its current value
-        // and `bound` (the highest drop when `ascending`): the last candidate that fits.
+        // Binary search of the lowest value of one knob, by `step`, from its full value down to
+        // `bound` (up to the highest drop when `ascending`), every other point at full precision:
+        // the last candidate that fits goes into `levels`.
         let lowest = |levels: &mut GBFVBootstrappingLevels,
+                      base: &GBFVBootstrappingLevels,
                       knob: &dyn Fn(&mut GBFVBootstrappingLevels) -> &mut TorusPrecision,
                       step: u32,
                       bound: u32,
                       ascending: bool,
                       scratch: &mut ScratchArena<'_, BE>|
          -> Result<()> {
-            let current: u32 = knob(levels).as_u32();
+            let mut base: GBFVBootstrappingLevels = base.clone();
+            let current: u32 = knob(&mut base).as_u32();
             let candidates: Vec<u32> = if ascending {
                 (0..).map(|i| current + i * step).take_while(|&v| v <= bound).collect()
             } else {
@@ -368,9 +406,9 @@ where
             let (mut good, mut bad): (usize, usize) = (0, candidates.len());
             while bad - good > 1 {
                 let mid: usize = (good + bad) / 2;
-                let mut candidate: GBFVBootstrappingLevels = levels.clone();
+                let mut candidate: GBFVBootstrappingLevels = base.clone();
                 *knob(&mut candidate) = TorusPrecision(candidates[mid]);
-                if fits(&candidate, scratch)? {
+                if fits(&candidate, calibration.tolerance_bits, scratch)? {
                     good = mid;
                 } else {
                     bad = mid;
@@ -382,23 +420,37 @@ where
 
         let limb: u32 = layout.base2k.as_u32();
         let sparse_floor: u32 = calibration.sparse_k.as_u32().div_ceil(limb).max(1) * limb;
-        let mut levels: GBFVBootstrappingLevels = full;
+        let mut levels: GBFVBootstrappingLevels = full.clone();
         lowest(
             &mut levels,
+            &full,
             &|l| &mut l.leading_k,
             limb,
             sparse_floor.min(k.as_u32()),
             false,
             scratch,
         )?;
-        lowest(&mut levels, &|l| &mut l.poly_k, limb, limb, false, scratch)?;
-        lowest(&mut levels, &|l| &mut l.poly_level_drop, 4, 16, true, scratch)?;
+        lowest(&mut levels, &full, &|l| &mut l.poly_k, limb, limb, false, scratch)?;
+        // The drop counts from the polynomial's precision, so it is searched at the one found.
+        let poly_base: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
+            poly_k: levels.poly_k,
+            ..full.clone()
+        };
+        lowest(&mut levels, &poly_base, &|l| &mut l.poly_level_drop, 4, 16, true, scratch)?;
         for i in 0..levels.cts_k.len() {
-            lowest(&mut levels, &move |l| &mut l.cts_k[i], limb, limb, false, scratch)?;
+            lowest(&mut levels, &full, &move |l| &mut l.cts_k[i], limb, limb, false, scratch)?;
         }
         for i in 0..levels.deferred_k.len() {
-            lowest(&mut levels, &move |l| &mut l.deferred_k[i], limb, limb, false, scratch)?;
+            lowest(&mut levels, &full, &move |l| &mut l.deferred_k[i], limb, limb, false, scratch)?;
         }
-        Ok(levels)
+        // The points were calibrated one at a time: the schedule must also hold with all of them.
+        ensure!(
+            fits(&levels, calibration.combined_tolerance_bits, scratch)?,
+            "{OP}: the combined schedule loses more than the combined tolerance on most seeds"
+        );
+        Ok(GBFVCalibratedLevels {
+            levels,
+            worst_case_budget,
+        })
     }
 }
