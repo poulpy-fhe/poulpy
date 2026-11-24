@@ -18,11 +18,15 @@ enable-avx512f = ["poulpy-cpu-avx/enable-avx"]
 enable-ifma = ["enable-avx512f"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks", "poulpy-cpu-avx/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
+enable-gbfv = ["dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
 # Enable backend-owned Rayon scheduling. Concrete parallel backends are
 # available when their corresponding SIMD feature is enabled as well.
 enable-rayon = ["enable-avx512f", "poulpy-cpu-avx/enable-rayon", "dep:rayon", "dep:poulpy-cpu-rayon", "dep:libc"]
 
 [dependencies]
+poulpy-gbfv = {workspace = true, optional = true}
+# Named by the GBFV registration macros of `poulpy-cpu-portable`.
+dashu-int = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 bytemuck = {workspace = true}
@@ -43,12 +47,13 @@ rayon = {workspace = true, optional = true}
 libc = {version = "0.2.190", optional = true}
 
 [dev-dependencies]
-# Independent arithmetic for the direct and blas parity tests.
-poulpy-cpu-oracle = {workspace = true, features = ["enable-core", "enable-blas"]}
+# Independent arithmetic for the direct, blas and GBFV parity tests.
+poulpy-cpu-oracle = {workspace = true, features = ["enable-core", "enable-blas", "enable-gbfv"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-test-suite"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
 poulpy-bench = {workspace = true}
@@ -92,3 +97,8 @@ required-features = ["enable-avx512f"]
 name = "blas_scale"
 harness = false
 required-features = ["enable-avx512f", "enable-blas"]
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-avx512f", "enable-gbfv"]

@@ -53,6 +53,7 @@ env:
     poulpy-cpu-avx/enable-bin-fhe
     poulpy-cpu-avx/enable-rayon
     poulpy-cpu-avx/enable-blas
+    poulpy-cpu-avx/enable-gbfv
     poulpy-bin-fhe/enable-bin-fhe
   AVX512_FEATURES: >-
     poulpy-core/enable-core
@@ -69,6 +70,7 @@ env:
     poulpy-cpu-avx512/enable-ifma
     poulpy-cpu-avx512/enable-rayon
     poulpy-cpu-avx512/enable-blas
+    poulpy-cpu-avx512/enable-gbfv
     poulpy-bin-fhe/enable-bin-fhe
   NEON_FEATURES: >-
     poulpy-core/enable-core

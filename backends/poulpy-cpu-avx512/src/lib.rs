@@ -97,6 +97,8 @@
 //!   with `enable-ifma`, it also exports `NTT3x42IfmaRayon`.
 //! - `enable-ckks`: wires these backends into the `poulpy-ckks` reference implementations.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
+//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding and grid kernels of
+//!   `poulpy-cpu-portable`.
 //!
 //! # Platform support
 //!
@@ -202,12 +204,19 @@ compile_error!(
     "feature `enable-ckks` requires `enable-avx512f` or `enable-ifma` (without them nothing is built and test runs are silently empty)."
 );
 
+#[cfg(all(feature = "enable-gbfv", not(feature = "enable-avx512f")))]
+compile_error!(
+    "feature `enable-gbfv` requires `enable-avx512f` or `enable-ifma` (without them nothing is built and test runs are silently empty)."
+);
+
 #[cfg(all(feature = "enable-avx512f", feature = "enable-blas"))]
 mod blas_impl;
 #[cfg(all(feature = "enable-avx512f", feature = "enable-ckks"))]
 mod ckks_impl;
 #[cfg(feature = "enable-avx512f")]
 mod core_impl;
+#[cfg(all(feature = "enable-avx512f", feature = "enable-gbfv"))]
+mod gbfv_impl;
 
 #[cfg(all(test, feature = "enable-avx512f"))]
 mod tests;

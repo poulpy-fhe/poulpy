@@ -1346,7 +1346,12 @@ where
     let mut small: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(
         &seven.prepared_layout(&ct_layout(BE::MIN_DEGREE, 1), TorusPrecision(64)),
     );
-    assert!(prepare_into(module, &mut small, &ptxt_mod).is_err(), "t above the ring");
+    // `X - 2` padded to twice the minimum degree lives in the ring of that degree, above the layout's.
+    let mut above_coeffs: Vec<i64> = vec![0; 2 * BE::MIN_DEGREE];
+    above_coeffs[0] = -2;
+    above_coeffs[1] = 1;
+    let above: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&above_coeffs).unwrap();
+    assert!(prepare_into(module, &mut small, &above).is_err(), "t above the ring");
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
     assert!(prepare_into(module, &mut refilled, &wide).is_err(), "t wider than the layout");
     let short: usize = module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&refilled) - 1;

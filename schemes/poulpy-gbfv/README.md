@@ -109,7 +109,8 @@ Fallible operations return `anyhow::Result`.
 
 ## Multithreading
 
-`poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon` (feature
+`poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon`, and
+`poulpy-cpu-avx` on `FFT64Avx`, `NTT4x30Avx` and, with `enable-rayon`, their Rayon variants (feature
 `enable-gbfv`). Rayon's global pool takes one thread per logical CPU by default, which is too many
 for GBFV at `N = 2^14`: bootstrapping makes many short calls, and splitting each across every
 logical CPU costs more in synchronization and cross-socket traffic than it saves. Cap the pool,
@@ -121,6 +122,13 @@ bootstrapping of the tests took, on FFT64:
 |---|---|---|---|
 | ring | 3.2 s | 2.0 s | 1.0 s |
 | field | 4.2 s | 3.5 s | 1.4 s |
+
+With AVX2/FMA (`poulpy-cpu-avx`, built with `-C target-cpu=native`) on the same machine:
+
+| Bootstrapping | `FFT64Avx` | `FFT64AvxRayon`, 16 threads |
+|---|---|---|
+| ring | 2.0 s | 0.86 s |
+| field | 2.7 s | 1.1 s |
 
 The best pool size depends on the machine and its load; measure it with the
 `gbfv_bootstrapping` benchmark of `poulpy-cpu-rayon` under several `RAYON_NUM_THREADS`.

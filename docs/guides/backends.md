@@ -75,8 +75,8 @@ The AVX and AVX-512 backends check the required CPU features at runtime in `Modu
 They also require the matching `target-feature` flags at compile time.
 The `*Neon` backends need no `target-feature` flags and build only on `aarch64`.
 In `poulpy-cpu-rayon`, the `enable-core`, `enable-ckks`, `enable-bin-fhe`, `enable-mhe` and `enable-gbfv` features wire the scheme layers into the portable Rayon backends, as the features of the same names do in `poulpy-cpu-portable`.
-In `poulpy-cpu-avx`, `enable-rayon` implies `enable-avx`.
-In `poulpy-cpu-avx512`, `enable-rayon` implies `enable-avx512f`, but it must be combined with `enable-ifma` to expose `NTT3x42IfmaRayon`.
+In `poulpy-cpu-avx`, `enable-rayon` implies `enable-avx`, and `enable-gbfv` wires `poulpy-gbfv` into the AVX backends and, with `enable-rayon`, their Rayon variants.
+In `poulpy-cpu-avx512`, `enable-rayon` implies `enable-avx512f`, but it must be combined with `enable-ifma` to expose `NTT3x42IfmaRayon`; `enable-gbfv` wires `poulpy-gbfv` into every AVX-512 backend the other features expose.
 
 ## GPU backends
 
