@@ -5,11 +5,14 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-use poulpy_core::layouts::{
-    Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef,
-    IntPolyInfos, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+use poulpy_core::{
+    ScratchArenaTakeGLWEPlaintext,
+    layouts::{
+        Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEPlaintextViewMut,
+        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+    },
 };
-use poulpy_hal::layouts::{Backend, Data, Module, VecZnx, ZnxWord};
+use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, VecZnx, ZnxWord};
 
 /// A GBFV plaintext: an integer polynomial, wrapping a [`GLWEPlaintext`].
 ///
@@ -147,4 +150,86 @@ pub trait GBFVPlaintextAlloc<BE: Backend>:
 impl<BE: Backend> GBFVPlaintextAlloc<BE> for Module<BE> where
     Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
 {
+}
+
+/// A [`GBFVPlaintext`] carved from a [`ScratchArena`], over core's plaintext scratch view, for
+/// call-local plaintexts.
+pub struct GBFVPlaintextViewMut<'a, BE: Backend> {
+    inner: GLWEPlaintextViewMut<'a, BE>,
+}
+
+impl<BE: Backend> fmt::Debug for GBFVPlaintextViewMut<'_, BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVPlaintextViewMut")
+            .field("n", &self.n().as_usize())
+            .field("base2k", &self.base2k().as_usize())
+            .field("k", &self.k().as_usize())
+            .finish()
+    }
+}
+
+impl<BE: Backend> LWEInfos for GBFVPlaintextViewMut<'_, BE> {
+    fn base2k(&self) -> Base2K {
+        self.inner.base2k()
+    }
+
+    fn max_size(&self) -> usize {
+        self.inner.max_size()
+    }
+
+    fn n(&self) -> Degree {
+        self.inner.n()
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.inner.k()
+    }
+}
+
+impl<BE: Backend> GLWEInfos for GBFVPlaintextViewMut<'_, BE> {
+    fn rank(&self) -> Rank {
+        self.inner.rank()
+    }
+}
+
+impl<BE: Backend> IntPolyInfos for GBFVPlaintextViewMut<'_, BE> {
+    fn encoded_k(&self) -> TorusPrecision {
+        self.inner.encoded_k()
+    }
+}
+
+impl<'a, BE: Backend + 'a> GLWEToBackendRef<BE> for GBFVPlaintextViewMut<'a, BE> {
+    fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord> {
+        GLWEToBackendRef::to_backend_ref(&self.inner)
+    }
+}
+
+impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVPlaintextViewMut<'a, BE> {
+    fn to_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord> {
+        GLWEToBackendMut::to_backend_mut(&mut self.inner)
+    }
+
+    fn set_canonical(&mut self, _canonical: bool) {}
+
+    fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+}
+
+impl<'a, BE: Backend + 'a> GBFVPlaintextToBackendRef<BE> for GBFVPlaintextViewMut<'a, BE> {}
+
+impl<'a, BE: Backend + 'a> GBFVPlaintextToBackendMut<BE> for GBFVPlaintextViewMut<'a, BE> {}
+
+/// Carves [`GBFVPlaintextViewMut`] workspaces from a [`ScratchArena`].
+pub trait ScratchArenaTakeGBFVPlaintext<'a, BE: Backend>: Sized {
+    /// Carves a plaintext of degree `n` in `ceil(k / base2k)` limbs of `base2k` bits, of arbitrary
+    /// digits, sized as [`GLWEPlaintextLayout`]'s byte count.
+    fn take_gbfv_plaintext_scratch(self, n: Degree, base2k: Base2K, k: TorusPrecision) -> (GBFVPlaintextViewMut<'a, BE>, Self)
+    where
+        BE: 'a;
+}
+
+impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVPlaintext<'a, BE> for ScratchArena<'a, BE> {
+    fn take_gbfv_plaintext_scratch(self, n: Degree, base2k: Base2K, k: TorusPrecision) -> (GBFVPlaintextViewMut<'a, BE>, Self) {
+        let (inner, scratch) = self.take_glwe_plaintext_scratch(&GLWEPlaintextLayout { n, base2k, k });
+        (GBFVPlaintextViewMut { inner }, scratch)
+    }
 }

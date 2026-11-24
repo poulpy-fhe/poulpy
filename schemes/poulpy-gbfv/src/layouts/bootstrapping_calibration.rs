@@ -22,11 +22,12 @@ use dashu_int::{IBig, UBig};
 use poulpy_core::{
     Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
-        GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
+        GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        Degree, GLWELayout, GLWESecretAlloc, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, ModuleCoreAlloc, TorusPrecision,
+        Degree, GLWELayout, GLWEPlaintextLayout, GLWESecretAlloc, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
+        ModuleCoreAlloc, TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -45,7 +46,8 @@ use crate::{
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingSetup,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, validation::check_scratch,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVPlaintext,
+        validation::check_scratch,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
 };
@@ -183,8 +185,9 @@ where
         (pt, t_prepared)
     }
 
-    /// The arena share of one seed's run, aligned for a worker: the bootstrapped ciphertext,
-    /// carved, beside its bootstrapping, decryption, slot retrieval and noise measurement.
+    /// The arena share of one seed's run, aligned for a worker: the bootstrapped ciphertext, its
+    /// decryption and the decryption's subring projection, carved, beside the bootstrapping,
+    /// decryption, slot retrieval and noise measurement.
     fn calibration_seed_tmp_bytes(
         &self,
         module: &Module<BE>,
@@ -203,8 +206,19 @@ where
                 module.gbfv_field_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout)
             }
         };
+        let pt_k: TorusPrecision =
+            TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
+        let plaintext = |n: Degree| {
+            BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&GLWEPlaintextLayout {
+                n,
+                base2k: layout.base2k,
+                k: pt_k,
+            }))
+        };
         worker_scratch_bytes::<BE>(
             BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
+                + plaintext(layout.n)
+                + plaintext(Degree(self.params().dim as u32))
                 + bootstrap
                     .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_prepared))
                     .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
@@ -347,7 +361,11 @@ where
                         seed: &CalibrationSeed<BE>,
                         scratch: &mut ScratchArena<'_, BE>|
          -> Result<Option<f64>> {
-            let (mut out, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(out_layout);
+            let pt_k: TorusPrecision =
+                TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
+            let (mut out, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(out_layout);
+            let (mut decrypted, rest) = rest.take_gbfv_plaintext_scratch(layout.n, layout.base2k, pt_k);
+            let (mut subring, mut rest) = rest.take_gbfv_plaintext_scratch(Degree(dim as u32), layout.base2k, pt_k);
             match self.params().variant {
                 GBFVBootstrappingVariant::Ring { .. } => module.gbfv_ring_bootstrap(
                     setup,
@@ -368,12 +386,8 @@ where
                     &mut rest,
                 )?,
             }
-            let pt_k: TorusPrecision =
-                TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
-            let mut decrypted: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, pt_k);
             module.gbfv_decrypt(&mut decrypted, &out, t_out, &seed.sk, &mut rest)?;
             // The result lives in the subring of degree `dim`, whose slots it holds.
-            let mut subring: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(Degree(dim as u32), layout.base2k, pt_k);
             {
                 let mut res = GLWEToBackendMut::<BE>::to_backend_mut(&mut subring);
                 let a = GLWEToBackendRef::<BE>::to_backend_ref(&decrypted);
