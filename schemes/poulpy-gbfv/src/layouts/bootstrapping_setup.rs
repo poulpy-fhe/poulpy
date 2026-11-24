@@ -557,7 +557,7 @@ where
     }
 
     /// The schedule of [`Self::prepare`]: every step at the precision `k`, with no drop.
-    fn full_levels(&self, k: TorusPrecision) -> GBFVBootstrappingLevels {
+    pub(crate) fn full_levels(&self, k: TorusPrecision) -> GBFVBootstrappingLevels {
         GBFVBootstrappingLevels {
             leading_k: k,
             cts_k: vec![k; self.cts_maps.len()],

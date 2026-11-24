@@ -25,7 +25,8 @@ The crate currently exposes:
   `FieldBootstrapping` step by step, through the extension point `GBFVBootstrappingImpl`, whose
   default bodies compose the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
   every step at the ciphertexts' precision from `GBFVBootstrappingSetup::prepare`, or each step
-  at a lower precision, with the same keys, from `GBFVBootstrappingSetup::prepare_with_levels`;
+  at a lower precision, with the same keys, from `GBFVBootstrappingSetup::prepare_with_levels`,
+  whose schedule `GBFVBootstrappingSetup::calibrate_levels` measures during the precomputation;
 - `GBFVPlaintext`: an integer polynomial over core's `GLWEPlaintext`, in canonical
   digits, which encoding writes modulo `p^e` without reducing it modulo `t`;
 - `GBFVResidues`: slot values in a fixed format, in backend storage;
