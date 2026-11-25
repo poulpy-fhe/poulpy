@@ -89,7 +89,8 @@ fn grid_rounding_matches_the_portable_kernel() {
 /// One ring and one field bootstrapping on the parameter set of the NTT backends, recorded and
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing, a replay
 /// issues no launch and allocates nothing, the output a replay produces decrypts, on the client,
-/// to the expected slots, and the closure repeats its recording. The launch counters it reads are
+/// to the expected slots with the noise budget of the plain bootstrapping, and the closure repeats
+/// its recording. The launch counters it reads are
 /// global to the process: another test running beside it would count in its replays.
 #[test]
 #[ignore = "Magma's ring of degree 2^14; run explicitly with --ignored --release --test-threads=1"]
@@ -148,10 +149,6 @@ fn gbfv_bootstrap_replay() {
         bootstrap();
         module.synchronize();
         let plain: f64 = run.check(&module, &dst.borrow());
-        let start = std::time::Instant::now();
-        bootstrap();
-        module.synchronize();
-        let plain_ms: f64 = start.elapsed().as_secs_f64() * 1e3;
 
         let mut replay = crate::Replay::<super::Runtime>::record(bootstrap);
         println!(
@@ -161,24 +158,17 @@ fn gbfv_bootstrap_replay() {
             replay.host_events(),
             replay.retained_bytes()
         );
-        let mut times: Vec<f64> = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..3 {
             crate::reset_launch_counters();
-            let start = std::time::Instant::now();
             replay.replay();
             module.synchronize();
-            times.push(start.elapsed().as_secs_f64() * 1e3);
             if replay.is_graph() {
                 let counters = crate::launch_counters();
                 assert_eq!((counters.launches, counters.allocations, counters.replays), (0, 0, 1));
             }
         }
-        times.sort_by(f64::total_cmp);
         let replayed: f64 = run.check(&module, &dst.borrow());
-        println!(
-            "REPLAY ring={ring} plain {plain_ms:.2} ms, replayed median {:.2} ms; budget {plain:.1} b plain, {replayed:.1} b replayed",
-            times[times.len() / 2]
-        );
+        assert_eq!(replayed, plain, "ring={ring}: a replay reproduces the plain bootstrapping");
         assert!(replay.is_graph(), "ring={ring}: the bootstrapping is recorded as a graph");
         // Allocations are the closure's temporaries, which the recording keeps reserved.
         let events = replay.host_events();

@@ -24,7 +24,7 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{CopyFromHost, CopyToHost, Module, ScratchOwned},
+    layouts::{HostStaged, Module, ScratchOwned},
 };
 
 use crate::{
@@ -102,8 +102,8 @@ impl<BE: GBFVBenchBackend, BC: GBFVBenchBackend> GBFVRunBuilder<BE> for WithClie
 where
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
-    BE::OwnedBuf: CopyToHost + CopyFromHost,
-    BC::OwnedBuf: CopyToHost + CopyFromHost,
+    BE: HostStaged,
+    BC: HostStaged,
 {
     fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
         GBFVBootstrappingRun::n14_with_client(
@@ -515,8 +515,8 @@ where
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    BE::OwnedBuf: CopyToHost + CopyFromHost,
-    BC::OwnedBuf: CopyToHost + CopyFromHost,
+    BE: HostStaged,
+    BC: HostStaged,
 {
     bench_with::<BE, WithClient<BC>>(c, set);
 }
@@ -566,8 +566,8 @@ pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC>(
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    BE::OwnedBuf: CopyToHost + CopyFromHost,
-    BC::OwnedBuf: CopyToHost + CopyFromHost,
+    BE: HostStaged,
+    BC: HostStaged,
 {
     let backend: String = backend_name::<BE>();
     let mut group = c.benchmark_group(format!("{backend}/gbfv/gbfv_bootstrap_replayed"));

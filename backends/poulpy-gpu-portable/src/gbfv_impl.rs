@@ -130,6 +130,20 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
     }
 }
 
+/// Bits of the moduli the grid kernel takes, `m < 2^GRID_MODULUS_BITS`: its long division keeps
+/// partial remainders below `4m`, which fit in a word.
+const GRID_MODULUS_BITS: usize = 62;
+
+/// Widest radix of the grid kernel, on both sides, that of the crate's other kernels
+/// (`znx::normalize::KERNEL_RADIX`): a digit and its carries stay in two words, and the balanced
+/// digits' `2^radix` in one.
+const GRID_RADIX: usize = 62;
+
+/// Lowest output precision of the grid kernel: the bits of the numerator `A 2^(k + 1) + m` below
+/// bit `k` are those of `m` alone, which needs `k >= GRID_MODULUS_BITS`; the kernel takes one bit
+/// more.
+const GRID_MIN_RES_K: usize = GRID_MODULUS_BITS + 1;
+
 /// High 64 bits of the unsigned product `x * y`.
 #[cube]
 fn mul_hi(x: u64, y: u64) -> u64 {
@@ -276,21 +290,22 @@ pub(crate) fn round_to_grid_device<RT: GpuRuntime>(
     a_base2k: usize,
 ) -> bool {
     let res_width = res_base2k * res.size();
-    let in_domain = m < 1 << 62
-        && (1..=62).contains(&a_base2k)
-        && (1..=62).contains(&res_base2k)
-        && (63..=res_width).contains(&res_k)
+    let in_domain = m < 1 << GRID_MODULUS_BITS
+        && (1..=GRID_RADIX).contains(&a_base2k)
+        && (1..=GRID_RADIX).contains(&res_base2k)
+        && (GRID_MIN_RES_K..=res_width).contains(&res_k)
         && a.size() > 0
         && res.n() == a.n()
         && res.cols() == a.cols();
     if !in_domain {
         return false;
     }
-    let columns: Vec<_> = (0..a.cols()).map(|col| (column_mut(res, col), column_ref(a, col))).collect();
-    if columns.iter().any(|(r, a)| r.is_none() || a.is_none()) {
+    if !(0..a.cols()).all(|col| column_mut(res, col).is_some() && column_ref(a, col).is_some()) {
         return false;
     }
-    for (r, a) in columns.into_iter().map(|(r, a)| (r.unwrap(), a.unwrap())) {
+    for col in 0..a.cols() {
+        let r = column_mut(res, col).expect("checked above");
+        let a = column_ref(a, col).expect("checked above");
         let units = r.n;
         launch!(
             RT, Label::GbfvGridRound, units * 8 * (a.size + 3 * r.size), round_to_grid_kernel, (units, RT::GROUP, RT::GROUP);
@@ -330,7 +345,7 @@ unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
     fn gbfv_grid_plan_create(_module: &Module<Self>, m: &UBig) -> Self::GridPlan {
         GpuGridPlan {
             host: GBFVGridPlan::new(m),
-            m: u64::try_from(m).ok().filter(|m| *m < 1 << 62),
+            m: u64::try_from(m).ok().filter(|m| *m < 1 << GRID_MODULUS_BITS),
         }
     }
 
