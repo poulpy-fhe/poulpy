@@ -19,6 +19,8 @@ pub(crate) use operand::{
 };
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
+#[cfg(feature = "enable-gbfv")]
+pub(crate) use vec_znx::upload_column;
 pub(crate) use vec_znx_dft::idft_tail_normalize;
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]

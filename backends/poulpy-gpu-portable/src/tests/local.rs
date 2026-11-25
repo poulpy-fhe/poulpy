@@ -1781,7 +1781,9 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
 }
 
 /// A buffer held in a thread-local of the caller's, registered before the crate's own, is dropped
-/// after those are destroyed when the thread exits: it is released, without a panic.
+/// after those are destroyed when the thread exits: it is released, without a panic. A panic in a
+/// thread-local's destructor aborts the process, so the failure shows as the test binary aborting,
+/// not as this test failing.
 #[test]
 fn a_buffer_dropped_after_the_crate_locals_is_released() {
     type Buf = crate::runtime::GpuBuf<super::Runtime>;
@@ -1795,5 +1797,5 @@ fn a_buffer_dropped_after_the_crate_locals_is_released() {
         drop(Buf::zeroed(64));
     })
     .join()
-    .expect("a buffer dropped during the thread's exit panicked");
+    .expect("the thread panicked before its exit");
 }

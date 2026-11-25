@@ -1,13 +1,15 @@
-//! GBFV bootstrapping at the parameters of the `N = 2^14` tests of `poulpy-gbfv`.
+//! GBFV bootstrapping at the `N = 2^14` parameter sets of `poulpy-gbfv` ([`GBFVN14Params`]).
 //!
-//! Ring and field bootstrapping, each without a schedule and on the schedule preset of the tests,
+//! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set,
 //! and each step they are built from, on the input the bootstrapping computes for it
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
 //! (`gbfv_linear_map_apply_into`), the inner product with its grid rounding
 //! (`gbfv_inner_product`), the scaled trace (`gbfv_scaled_trace_assign`) and the polynomial
 //! (`gbfv_polynomial_evaluate`). The precision and plaintext-modulus switches between the steps
 //! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
-//! and a bootstrapping is verified before it is timed.
+//! on the benchmarked backend ([`OnBackend`]) or, with the secret, keys and encryption on a client
+//! backend and only the work on the benchmarked one timed ([`WithClient`]), and a bootstrapping is
+//! verified before it is timed.
 
 use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
@@ -154,14 +156,7 @@ where
     timed::<BE, M, _>(bencher, op, &params, move || {
         let module: Module<BE> = Module::<BE>::new(N as u64);
         let run: GBFVBootstrappingRun<BE> = B::build(&module, &params);
-        let out_layout: GLWELayout = run.output_layout();
-        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-        let bytes: usize = if params.ring {
-            module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-        } else {
-            module.gbfv_field_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-        };
-        let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+        let (mut dst, mut scratch) = bootstrap_buffers(&module, &run, params.ring);
         // The first call is verified before any is timed.
         bootstrap_once(&module, &run, &mut dst, &mut scratch, params.ring);
         let budget: f64 = run.check(&module, &dst);
@@ -174,6 +169,27 @@ where
             module.synchronize();
         })
     });
+}
+
+/// The output and the scratch arena of a ring or field bootstrapping of `run`.
+fn bootstrap_buffers<BE>(
+    module: &Module<BE>,
+    run: &GBFVBootstrappingRun<BE>,
+    ring: bool,
+) -> (GBFVCiphertextOwned<BE>, ScratchOwned<BE>)
+where
+    BE: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let out_layout: GLWELayout = run.output_layout();
+    let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+    let bytes: usize = if ring {
+        module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
+    } else {
+        module.gbfv_field_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
+    };
+    (dst, ScratchOwned::<BE>::alloc(bytes))
 }
 
 /// One bootstrapping of `run`'s input into `dst`.
@@ -582,20 +598,7 @@ pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC>(
             let (point, replay) = state.get_or_insert_with(|| {
                 let module: Module<BE> = Module::<BE>::new(N as u64);
                 let run: GBFVBootstrappingRun<BE> = WithClient::<BC>::build(&module, &params);
-                let out_layout: GLWELayout = run.output_layout();
-                let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-                let bytes: usize = if params.ring {
-                    module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-                } else {
-                    module.gbfv_field_bootstrap_tmp_bytes(
-                        &out_layout,
-                        run.input(),
-                        run.setup(),
-                        run.sparse_k(),
-                        run.keys_layout(),
-                    )
-                };
-                let scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+                let (dst, scratch) = bootstrap_buffers(&module, &run, params.ring);
                 let point = Rc::new(RefCell::new(ReplayedPoint {
                     module,
                     run,

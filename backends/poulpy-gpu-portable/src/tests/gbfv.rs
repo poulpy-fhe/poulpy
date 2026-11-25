@@ -86,6 +86,119 @@ fn grid_rounding_matches_the_portable_kernel() {
     }
 }
 
+/// The device grid rounding through windows of its operands, a coefficient range and a strided
+/// limb range, reproduces the portable kernel on dense copies of the windows and leaves the
+/// output untouched outside its window; outside the kernel's domain (a modulus of 62 bits or
+/// more, an output precision below 63 bits, a radix above 62, other column counts) it returns
+/// `false` and writes nothing.
+#[test]
+fn grid_rounding_through_windows_and_outside_its_domain() {
+    use dashu_int::UBig;
+    use poulpy_cpu_portable::gbfv_grid::GBFVGridPlan;
+    use poulpy_hal::{
+        AlignedBuf,
+        layouts::{VecZnx, ZnxView, ZnxViewMut},
+    };
+    type Buf = crate::runtime::GpuBuf<super::Runtime>;
+
+    let host = |n: usize, cols: usize, size: usize| -> VecZnx<AlignedBuf, i64> {
+        VecZnx::from_data(
+            AlignedBuf::from(vec![0u8; VecZnx::<AlignedBuf, i64>::bytes_of(n, cols, size)]),
+            n,
+            cols,
+            size,
+        )
+    };
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let m: u64 = 65537 * 65537;
+    let (n_full, cols, n, coeff_offset) = (256usize, 2usize, 128usize, 64usize);
+    let (a_base2k, a_limbs, a_offset, a_step, a_size) = (47usize, 5usize, 1usize, 2usize, 2usize);
+    let (res_base2k, res_limbs, res_offset, res_size, res_k) = (47usize, 8usize, 1usize, 7usize, 329usize);
+
+    let mut a_full = host(n_full, cols, a_limbs);
+    for col in 0..cols {
+        for limb in 0..a_limbs {
+            for x in a_full.at_mut(col, limb) {
+                *x = next() as i64;
+            }
+        }
+    }
+    let mut a_window = host(n, cols, a_size);
+    for col in 0..cols {
+        for limb in 0..a_size {
+            let source = &a_full.at(col, a_offset + limb * a_step)[coeff_offset..coeff_offset + n];
+            a_window.at_mut(col, limb).copy_from_slice(source);
+        }
+    }
+    let mut expected = host(n, cols, res_size);
+    GBFVGridPlan::new(&UBig::from(m)).round_to_grid(&mut expected, res_base2k, res_k, &a_window, a_base2k);
+
+    let poison: i64 = i64::from_ne_bytes([0xA5; 8]);
+    let a_device = Buf::from_host(a_full.data());
+    let res_bytes: usize = VecZnx::<AlignedBuf, i64>::bytes_of(n_full, cols, res_limbs);
+    let mut res_device = Buf::from_host(&vec![0xA5u8; res_bytes]);
+    let done = {
+        let a_view: VecZnx<_, i64> = VecZnx::from_data(a_device.view(), n_full, cols, a_limbs)
+            .window_coeffs(coeff_offset, n)
+            .window_limbs(a_offset, a_step, a_size);
+        let mut res_view: VecZnx<_, i64> = VecZnx::from_data(res_device.view_mut(), n_full, cols, res_limbs)
+            .window_coeffs(coeff_offset, n)
+            .window_limbs(res_offset, 1, res_size);
+        crate::gbfv_impl::round_to_grid_device(m, &mut res_view, res_base2k, res_k, &a_view, a_base2k)
+    };
+    assert!(done, "windows inside the device domain");
+    let got: Vec<u8> = res_device.to_host();
+    let got: &[i64] = bytemuck::cast_slice(&got);
+    for col in 0..cols {
+        for limb in 0..res_limbs {
+            for coeff in 0..n_full {
+                let word: i64 = got[(limb * cols + col) * n_full + coeff];
+                let inside =
+                    (res_offset..res_offset + res_size).contains(&limb) && (coeff_offset..coeff_offset + n).contains(&coeff);
+                let want: i64 = if inside {
+                    expected.at(col, limb - res_offset)[coeff - coeff_offset]
+                } else {
+                    poison
+                };
+                assert_eq!(
+                    word, want,
+                    "column {col}, limb {limb}, coefficient {coeff}, inside the window: {inside}"
+                );
+            }
+        }
+    }
+
+    // (m, res_k, a_base2k, res_base2k, a_cols)
+    let outside: [(u64, usize, usize, usize, usize); 5] = [
+        (1 << 62, res_k, 47, 47, cols),
+        (m, 62, 47, 47, cols),
+        (m, res_k, 63, 47, cols),
+        (m, res_k, 47, 63, cols),
+        (m, res_k, 47, 47, 1),
+    ];
+    for (case, &(m, res_k, a_base2k, res_base2k, a_cols)) in outside.iter().enumerate() {
+        let a_device = Buf::from_host(host(n_full, a_cols, a_size).data());
+        let res_bytes: usize = VecZnx::<AlignedBuf, i64>::bytes_of(n_full, cols, res_size);
+        let mut res_device = Buf::from_host(&vec![0xA5u8; res_bytes]);
+        let done = {
+            let a_view: VecZnx<_, i64> = VecZnx::from_data(a_device.view(), n_full, a_cols, a_size);
+            let mut res_view: VecZnx<_, i64> = VecZnx::from_data(res_device.view_mut(), n_full, cols, res_size);
+            crate::gbfv_impl::round_to_grid_device(m, &mut res_view, res_base2k, res_k, &a_view, a_base2k)
+        };
+        assert!(!done, "case {case}: outside the device domain");
+        assert!(
+            res_device.to_host().iter().all(|&b| b == 0xA5),
+            "case {case}: wrote outside its domain"
+        );
+    }
+}
+
 /// One ring and one field bootstrapping on the parameter set of the NTT backends, recorded and
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing, a replay
 /// issues no launch and allocates nothing, the output a replay produces decrypts, on the client,

@@ -400,7 +400,7 @@ jobs:
         run: bash .github/scripts/test-backend.sh build avx '${{ steps.avx.outputs.mode }}'
 
       - name: Test AVX backend
-        timeout-minutes: 13
+        timeout-minutes: 14
         run: bash .github/scripts/test-backend.sh test avx '${{ steps.avx.outputs.mode }}'
 
   intel_macos_avx:

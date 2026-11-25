@@ -7433,13 +7433,26 @@ impl GBFVN14Params {
     }
 
     /// The schedule preset of ring (`ring`) or field bootstrapping on this set, with the worst
-    /// case its calibration measured.
+    /// case its calibration measured: that of the preset whose digits and precisions this set
+    /// has, whatever its name.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a set with the digits and precisions of neither [`Self::MAGMA`] nor
+    /// [`Self::NTT`]: there is no schedule preset to return.
     pub fn levels(&self, ring: bool) -> (GBFVBootstrappingLevels, f64) {
-        if *self == Self::NTT {
+        let is = |preset: &Self| {
+            Self {
+                name: preset.name,
+                ..*self
+            } == *preset
+        };
+        if is(&Self::NTT) {
             (n14_ntt_levels(ring), n14_ntt_worst_case(ring))
-        } else {
-            assert_eq!(*self, Self::MAGMA, "{}: no schedule preset", self.name);
+        } else if is(&Self::MAGMA) {
             (n14_levels(ring), n14_worst_case(ring))
+        } else {
+            panic!("{}: no schedule preset for these digits and precisions", self.name)
         }
     }
 }
@@ -9011,23 +9024,51 @@ fn levels_in_limbs(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
 /// parameters). A worst case above the pinned one always passes: the pin is a floor.
 const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
-/// The checks of a calibration against its pinned preset `pinned`, of worst case `pinned_worst`:
-/// the calibration's worst case `worst_case` stays above the floor ([`WORST_CASE_FLOOR_BITS`]),
-/// and the pinned schedule, then the calibrated one when it differs, keep their budget on the
-/// fresh secrets of `seeds` ([`fresh_failures`]). A calibrated schedule other than the pinned one
-/// is reported, not refused: it follows the draws of the backend's sampler. Pushes the failures
-/// onto `below` and `lost`, labelled `label`.
-#[allow(clippy::too_many_arguments)]
+/// The failures of the calibration checks ([`check_calibration`]), labelled.
+#[derive(Default)]
+struct CalibrationFailures {
+    /// Worst cases fallen below the floor of their pinned preset.
+    below: Vec<String>,
+    /// Schedules losing more than the tolerance on fresh secrets.
+    lost: Vec<String>,
+}
+
+impl CalibrationFailures {
+    fn extend(&mut self, other: Self) {
+        self.below.extend(other.below);
+        self.lost.extend(other.lost);
+    }
+
+    /// Panics if any check failed.
+    fn assert_none(self) {
+        let Self { below, lost } = self;
+        assert!(
+            below.is_empty(),
+            "the worst case fell below the floor of the preset for {below:?}: the noise grew, re-calibrate and re-pin the presets"
+        );
+        assert!(
+            lost.is_empty(),
+            "a preset loses more than the tolerance on fresh seeds: {lost:?}"
+        );
+    }
+}
+
+/// The checks of a calibration against its pinned preset `pinned` (the schedule and its worst
+/// case): the calibration's worst case stays above the floor ([`WORST_CASE_FLOOR_BITS`]), and the
+/// pinned schedule, then the calibrated one when it differs, keep their budget on the fresh
+/// secrets of `seeds` ([`fresh_failures`]). A calibrated schedule other than the pinned one is
+/// reported, not refused: it follows the draws of the backend's sampler. Returns the failures,
+/// labelled `label`.
 fn check_calibration<BE>(
     module: &Module<BE>,
     boot: &mut TestBootstrapping<BE>,
     calibrated: &GBFVCalibratedLevels,
-    (pinned, pinned_worst): (&GBFVBootstrappingLevels, f64),
+    pinned: &GBFVCalibratedLevels,
     vector: &[UBig],
     seeds: std::ops::Range<u8>,
     label: &str,
-    (below, lost): (&mut Vec<String>, &mut Vec<String>),
-) where
+) -> CalibrationFailures
+where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
         + GBFVLinearMapHostOps<BE>
@@ -9036,20 +9077,28 @@ fn check_calibration<BE>(
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    let (levels, worst_case): (&GBFVBootstrappingLevels, f64) = (&calibrated.levels, calibrated.worst_case_budget);
+    let mut failures = CalibrationFailures::default();
+    let (worst_case, pinned_worst): (f64, f64) = (calibrated.worst_case_budget, pinned.worst_case_budget);
     if worst_case < pinned_worst - WORST_CASE_FLOOR_BITS {
-        below.push(format!("{label}: {worst_case:.1} bits, pinned {pinned_worst:.1}"));
+        failures
+            .below
+            .push(format!("{label}: {worst_case:.1} bits, pinned {pinned_worst:.1}"));
     }
-    let failures: Vec<String> = fresh_failures(module, boot, pinned, pinned_worst, vector, seeds.clone());
-    lost.extend(failures.into_iter().map(|f| format!("{label}, the preset: {f}")));
-    if levels != pinned {
+    let lost: Vec<String> = fresh_failures(module, boot, &pinned.levels, pinned_worst, vector, seeds.clone());
+    failures
+        .lost
+        .extend(lost.into_iter().map(|f| format!("{label}, the preset: {f}")));
+    if calibrated.levels != pinned.levels {
         eprintln!(
             "  the preset differs: {}",
-            levels_in_limbs(pinned, boot.layout.base2k.as_usize())
+            levels_in_limbs(&pinned.levels, boot.layout.base2k.as_usize())
         );
-        let failures: Vec<String> = fresh_failures(module, boot, levels, worst_case, vector, seeds);
-        lost.extend(failures.into_iter().map(|f| format!("{label}, calibrated: {f}")));
+        let lost: Vec<String> = fresh_failures(module, boot, &calibrated.levels, worst_case, vector, seeds);
+        failures
+            .lost
+            .extend(lost.into_iter().map(|f| format!("{label}, calibrated: {f}")));
     }
+    failures
 }
 
 /// Calibrates the precision schedules of ring and field bootstrapping at the parameters of the
@@ -9086,8 +9135,7 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    let mut below: Vec<String> = Vec::new();
-    let mut lost: Vec<String> = Vec::new();
+    let mut failures = CalibrationFailures::default();
     for variant in [
         GBFVBootstrappingVariant::Ring { stc_first: false },
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
@@ -9103,26 +9151,22 @@ where
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
         let p: UBig = boot.moduli.encoder().characteristic().clone();
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB0);
-        let (pinned, pinned_worst): (GBFVBootstrappingLevels, f64) = params.levels(ring);
-        check_calibration(
+        let (levels, worst_case_budget): (GBFVBootstrappingLevels, f64) = params.levels(ring);
+        let pinned = GBFVCalibratedLevels {
+            levels,
+            worst_case_budget,
+        };
+        failures.extend(check_calibration(
             module,
             &mut boot,
             &calibrated,
-            (&pinned, pinned_worst),
+            &pinned,
             &vector,
             0x90..0x9A,
             &format!("{variant:?}"),
-            (&mut below, &mut lost),
-        );
+        ));
     }
-    assert!(
-        below.is_empty(),
-        "the worst case fell below the floor of the preset for {below:?}: the noise grew, re-calibrate and re-pin the presets"
-    );
-    assert!(
-        lost.is_empty(),
-        "a preset loses more than the tolerance on fresh seeds: {lost:?}"
-    );
+    failures.assert_none();
 }
 
 /// Calibrates the precision schedules of ring and field bootstrapping at the small test
@@ -9139,8 +9183,7 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    let mut below: Vec<String> = Vec::new();
-    let mut lost: Vec<String> = Vec::new();
+    let mut failures = CalibrationFailures::default();
     for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
         for variant in [
             GBFVBootstrappingVariant::Ring { stc_first: false },
@@ -9157,26 +9200,22 @@ where
             let one_slot: bool = dim == 16;
             let p: UBig = boot.moduli.encoder().characteristic().clone();
             let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC1);
-            check_calibration(
+            let pinned = GBFVCalibratedLevels {
+                levels: small_levels(ring, one_slot),
+                worst_case_budget: small_worst_case(ring, one_slot),
+            };
+            failures.extend(check_calibration(
                 module,
                 &mut boot,
                 &calibrated,
-                (&small_levels(ring, one_slot), small_worst_case(ring, one_slot)),
+                &pinned,
                 &vector,
                 0x90..0xA4,
                 &format!("{variant:?}, dim {dim}"),
-                (&mut below, &mut lost),
-            );
+            ));
         }
     }
-    assert!(
-        below.is_empty(),
-        "the worst case fell below the floor of the preset for {below:?}: the noise grew, re-calibrate and re-pin the presets"
-    );
-    assert!(
-        lost.is_empty(),
-        "a preset loses more than the tolerance on fresh seeds: {lost:?}"
-    );
+    failures.assert_none();
 }
 
 /// The slots `lut[m]` a field bootstrapping of the slots `vector` decrypts to, or `vector`

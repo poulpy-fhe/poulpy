@@ -23,7 +23,7 @@ use poulpy_hal::{
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{column_mut, column_ref},
+    hal_impl::{column_mut, column_ref, upload_column},
     runtime::{GpuMut, GpuRef, GpuRuntime, Label, launch},
 };
 
@@ -73,14 +73,10 @@ fn upload<RT: GpuRuntime>(res: &mut VecZnx<GpuMut<'_, RT>, i64>, host: &VecZnx<A
         res.data_mut().region_mut(0, bytes).write_prefix(&host.data()[..bytes]);
         return;
     }
-    let limb_bytes = shape.n() * size_of::<i64>();
     for col in cols {
-        for limb in 0..shape.size() {
-            let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
-            res.data_mut()
-                .region_mut(offset, limb_bytes)
-                .write_prefix(bytemuck::cast_slice(poulpy_hal::layouts::ZnxView::at(host, col, limb)));
-        }
+        upload_column(res, col, |limb| {
+            bytemuck::cast_slice(poulpy_hal::layouts::ZnxView::at(host, col, limb))
+        });
     }
 }
 
