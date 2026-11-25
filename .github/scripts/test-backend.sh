@@ -15,7 +15,7 @@ case "$backend" in
   *) echo "Invalid backend: $backend" >&2; exit 2 ;;
 esac
 case "$mode" in
-  native) features+=,enable-ckks,enable-bin-fhe,enable-blas; unset POULPY_TEST_EMULATED ;;
+  native) features+=,enable-ckks,enable-bin-fhe,enable-blas,enable-gbfv; unset POULPY_TEST_EMULATED ;;
   emulated)
     export POULPY_TEST_EMULATED=1
     # One AVX-512 binary serves the contracts and the `blas` group.
@@ -40,7 +40,7 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
     test_transfer raw_transform_matches_contract core_parity core_encryption glwe_copy
     conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma)
   if [[ "$mode" == native ]]; then
-    filters+=(ckks_parity bin_fhe_parity blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
+    filters+=(ckks_parity bin_fhe_parity gbfv_tests blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
       idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets)
   else
     filters+=(--skip ::ntt_n)

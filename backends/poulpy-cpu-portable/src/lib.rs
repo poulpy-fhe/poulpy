@@ -189,6 +189,9 @@ poulpy_ckks::conjugate_invariant_ckks_test_suite!(
 #[cfg(feature = "enable-ckks")]
 mod ckks_comparison;
 
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_comparison;
+
 /// The names of this crate's backends before it was renamed from `poulpy-cpu-ref`.
 #[deprecated(note = "renamed to `FFT64Portable`")]
 pub type FFT64Ref = FFT64Portable;
