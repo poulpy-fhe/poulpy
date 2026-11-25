@@ -9899,10 +9899,24 @@ where
     }
 }
 
-/// Registers the functional suite for the backend `$backend` in a module `$name`.
+/// Registers the functional suite for the backend `$backend` in a module `$name`. With `ntt`, for
+/// a backend taking the digits of [`GBFVN14Params::NTT`] (an NTT backend), the module also gets
+/// the ignored `gbfv_bootstrapping_calibration_n14_ntt`, the calibration of that set's presets.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
+    (mod $name:ident, backend = $backend:ty, ntt $(,)?) => {
+        $crate::gbfv_backend_test_suite!(@suite $name, $backend, {
+            #[test]
+            #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_ntt() {
+                test_gbfv_bootstrapping_calibration_n14_with(&Module::<$backend>::new(1 << 14), &GBFVN14Params::NTT);
+            }
+        });
+    };
     (mod $name:ident, backend = $backend:ty $(,)?) => {
+        $crate::gbfv_backend_test_suite!(@suite $name, $backend, {});
+    };
+    (@suite $name:ident, $backend:ty, { $($extra:tt)* }) => {
         mod $name {
             use ::poulpy_hal::layouts::Module;
             use $crate::test_suite::*;
@@ -10304,6 +10318,8 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_linear_map_apply_rejects_invalid_operands() {
                 test_gbfv_linear_map_apply_rejects_invalid_operands(&module());
             }
+
+            $($extra)*
         }
     };
 }

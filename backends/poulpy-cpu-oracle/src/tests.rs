@@ -713,5 +713,5 @@ mod zq {
 #[cfg(feature = "enable-gbfv")]
 mod gbfv {
     poulpy_gbfv::gbfv_backend_test_suite!(mod fft64, backend = crate::FFT64Oracle);
-    poulpy_gbfv::gbfv_backend_test_suite!(mod ntt4x30, backend = crate::NTT4x30Oracle);
+    poulpy_gbfv::gbfv_backend_test_suite!(mod ntt4x30, backend = crate::NTT4x30Oracle, ntt);
 }
