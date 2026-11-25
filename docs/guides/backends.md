@@ -90,13 +90,14 @@ The implementation is written once, and each CubeCL runtime has its own backend 
 | `NTT4x30Hip` | HIP | AMD | `enable-hip` |
 | `NTT4x30Wgpu` | wgpu | Metal on Apple, Vulkan, other wgpu targets | `enable-metal`, `enable-vulkan`, `enable-wgpu` |
 
-Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks` and `enable-blas` add the scheme layers.
+Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas` and `enable-gbfv` add the scheme layers.
 A backend type owns one device for the life of the process: the first device of its runtime, or the one chosen with `GpuRuntime::select_device` before the first module or buffer of that runtime is created.
 
 Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
 CKKS encoding and decoding, the uniform fill of a coefficient column and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
+GBFV encoding and grid rounding, exact big-integer work, are staged the same way and computed by the portable kernels.
 Scheme operations are the reference bodies of `poulpy-core` and `poulpy-ckks`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a constant combination are summed in one launch.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:

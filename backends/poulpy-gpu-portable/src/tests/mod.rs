@@ -19,6 +19,8 @@ mod blas;
 mod ckks;
 #[cfg(feature = "enable-core")]
 mod core;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv;
 mod local;
 mod replay;
 #[cfg(feature = "enable-ckks")]

@@ -1779,3 +1779,21 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
         }
     }
 }
+
+/// A buffer held in a thread-local of the caller's, registered before the crate's own, is dropped
+/// after those are destroyed when the thread exits: it is released, without a panic.
+#[test]
+fn a_buffer_dropped_after_the_crate_locals_is_released() {
+    type Buf = crate::runtime::GpuBuf<super::Runtime>;
+    thread_local! {
+        static HELD: std::cell::RefCell<Option<Buf>> = const { std::cell::RefCell::new(None) };
+    }
+    std::thread::spawn(|| {
+        HELD.with_borrow_mut(|held| *held = Some(Buf::zeroed(64)));
+        // The first drop on this thread registers the crate's locals, after `HELD`: they are
+        // destroyed first.
+        drop(Buf::zeroed(64));
+    })
+    .join()
+    .expect("a buffer dropped during the thread's exit panicked");
+}

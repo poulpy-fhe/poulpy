@@ -43,7 +43,9 @@ use crate::{
 pub use super::ckks_bootstrapping::{
     bench_ckks_bootstrapping, bench_ckks_bootstrapping_replayed_with_client, bench_ckks_bootstrapping_with_client,
 };
-pub use super::gbfv_bootstrapping::{bench_gbfv_bootstrapping, gbfv_bootstrap_ops, gbfv_bootstrapping_step_ops};
+pub use super::gbfv_bootstrapping::{
+    bench_gbfv_bootstrapping, bench_gbfv_bootstrapping_with_client, gbfv_bootstrap_ops, gbfv_bootstrapping_step_ops,
+};
 
 // Op tables for each CKKS capability group, one per `poulpy-ckks` API trait.
 // Each function returns the raw [`BenchOp`] table for that group only,
