@@ -20,7 +20,7 @@ use poulpy_gbfv::{
     },
     layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearMapPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
-    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule},
+    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule, GBFVN14Params},
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -76,20 +76,20 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
 /// How a point builds its [`GBFVBootstrappingRun`]: on the evaluated backend alone
 /// ([`OnBackend`]), or with a client backend that holds the secret ([`WithClient`]).
 pub trait GBFVRunBuilder<BE: GBFVBenchBackend>: 'static {
-    /// The run of the `N = 2^14` parameters for `module`.
-    fn build(module: &Module<BE>, ring: bool, scheduled: bool) -> GBFVBootstrappingRun<BE>;
+    /// The run of the point `params` for `module`.
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE>;
 }
 
 /// The evaluated backend generates the keys, encrypts and decrypts:
-/// [`GBFVBootstrappingRun::n14`].
+/// [`GBFVBootstrappingRun::n14_with_params`].
 pub struct OnBackend;
 
 impl<BE: GBFVBenchBackend> GBFVRunBuilder<BE> for OnBackend
 where
     Module<BE>: GBFVBenchModule<BE>,
 {
-    fn build(module: &Module<BE>, ring: bool, scheduled: bool) -> GBFVBootstrappingRun<BE> {
-        GBFVBootstrappingRun::n14(module, ring, scheduled)
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
+        GBFVBootstrappingRun::n14_with_params(module, params.ring, params.scheduled, &params.set)
     }
 }
 
@@ -105,8 +105,14 @@ where
     BE::OwnedBuf: CopyToHost + CopyFromHost,
     BC::OwnedBuf: CopyToHost + CopyFromHost,
 {
-    fn build(module: &Module<BE>, ring: bool, scheduled: bool) -> GBFVBootstrappingRun<BE> {
-        GBFVBootstrappingRun::n14_with_client(module, Module::<BC>::new(N as u64), ring, scheduled)
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
+        GBFVBootstrappingRun::n14_with_client(
+            module,
+            Module::<BC>::new(N as u64),
+            params.ring,
+            params.scheduled,
+            &params.set,
+        )
     }
 }
 
@@ -147,7 +153,7 @@ where
     let params: GbfvBootstrappingBenchParams = *params;
     timed::<BE, M, _>(bencher, op, &params, move || {
         let module: Module<BE> = Module::<BE>::new(N as u64);
-        let run: GBFVBootstrappingRun<BE> = B::build(&module, params.ring, params.scheduled);
+        let run: GBFVBootstrappingRun<BE> = B::build(&module, &params);
         let out_layout: GLWELayout = run.output_layout();
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
         let bytes: usize = if params.ring {
@@ -224,7 +230,7 @@ where
 {
     let step: GBFVBootstrappingStep = params.step.expect("a step runner takes a point with a step");
     let module: Module<BE> = Module::<BE>::new(N as u64);
-    let run: GBFVBootstrappingRun<BE> = B::build(&module, params.ring, params.scheduled);
+    let run: GBFVBootstrappingRun<BE> = B::build(&module, params);
     let (input, out_layout) = run.step_input(&module, step);
     (module, run, input, out_layout, step)
 }
@@ -475,8 +481,8 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
     }
 }
 
-/// The GBFV bootstrapping benchmarks on `BE`: each operation of [`gbfv_bootstrap_ops`] and
-/// [`gbfv_bootstrapping_step_ops`] over the points of
+/// The GBFV bootstrapping benchmarks on `BE`, on the Magma parameter set: each operation of
+/// [`gbfv_bootstrap_ops`] and [`gbfv_bootstrapping_step_ops`] over the points of
 /// [`default_bench_params_gbfv_bootstrapping`] it times.
 pub fn bench_gbfv_bootstrapping<BE>(c: &mut Criterion<WallTime>)
 where
@@ -484,14 +490,25 @@ where
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    bench_with::<BE, OnBackend>(c);
+    bench_gbfv_bootstrapping_with_params::<BE>(c, GBFVN14Params::MAGMA);
 }
 
-/// [`bench_gbfv_bootstrapping`] for an evaluated backend `BE` whose secret, keys and encryptions
+/// [`bench_gbfv_bootstrapping`] on the parameter set `set`, such as [`GBFVN14Params::NTT`] on an
+/// NTT backend.
+pub fn bench_gbfv_bootstrapping_with_params<BE>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
+where
+    BE: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_with::<BE, OnBackend>(c, set);
+}
+
+/// [`bench_gbfv_bootstrapping_with_params`] for an evaluated backend `BE` whose secret, keys and encryptions
 /// come from the client backend `BC`, which also decrypts the checked results
 /// ([`GBFVBootstrappingRun::n14_with_client`]): only the work on `BE` is timed, and `BE` never
 /// holds the secret.
-pub fn bench_gbfv_bootstrapping_with_client<BE, BC>(c: &mut Criterion<WallTime>)
+pub fn bench_gbfv_bootstrapping_with_client<BE, BC>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
 where
     BE: GBFVBenchBackend,
     BC: GBFVBenchBackend,
@@ -501,17 +518,17 @@ where
     BE::OwnedBuf: CopyToHost + CopyFromHost,
     BC::OwnedBuf: CopyToHost + CopyFromHost,
 {
-    bench_with::<BE, WithClient<BC>>(c);
+    bench_with::<BE, WithClient<BC>>(c, set);
 }
 
-fn bench_with<BE, B>(c: &mut Criterion<WallTime>)
+fn bench_with<BE, B>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping();
+    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping(set);
     let bootstrap = bootstrap_ops::<BE, B, WallTime>();
     let steps = step_ops::<BE, B, WallTime>();
     for op in bootstrap.iter().chain(&steps) {

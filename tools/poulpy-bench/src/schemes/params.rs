@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use poulpy_ckks::SlotsKind;
-use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, gbfv_bootstrapping_n14_steps};
+use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, GBFVN14Params, gbfv_bootstrapping_n14_steps};
 use serde::{Deserialize, Serialize};
 
 /// One point of the CKKS benchmark sweep.
@@ -207,10 +207,12 @@ pub fn default_bench_params_circuit_bootstrapping() -> Vec<CircuitBootstrappingB
 }
 
 /// One point of the GBFV bootstrapping benchmarks, at the parameters of the `N = 2^14` tests of
-/// `poulpy-gbfv`: ring or field bootstrapping, without a schedule or on the schedule preset of the
-/// tests, and the bootstrapping itself or one of its steps.
+/// `poulpy-gbfv`: a parameter set, ring or field bootstrapping, without a schedule or on the
+/// schedule preset of the set, and the bootstrapping itself or one of its steps.
 #[derive(Clone, Copy, Debug)]
 pub struct GbfvBootstrappingBenchParams {
+    /// The parameter set: digit width, precision and key gadgets.
+    pub set: GBFVN14Params,
     pub ring: bool,
     pub scheduled: bool,
     pub step: Option<GBFVBootstrappingStep>,
@@ -224,16 +226,22 @@ impl Display for GbfvBootstrappingBenchParams {
         if let Some(step) = self.step {
             write!(f, ",step={step}")?;
         }
+        // The ids of the Magma set keep their form, and with them their baselines.
+        if self.set != GBFVN14Params::MAGMA {
+            write!(f, ",params={}", self.set.name)?;
+        }
         write!(f, ")")
     }
 }
 
-/// Ring and field bootstrapping, each without and with the schedule, and each step of each.
-pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
+/// Ring and field bootstrapping on the parameter set `set`, each without and with the schedule,
+/// and each step of each.
+pub fn default_bench_params_gbfv_bootstrapping(set: GBFVN14Params) -> Vec<GbfvBootstrappingBenchParams> {
     let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
     for ring in [true, false] {
         for scheduled in [false, true] {
             sweep.push(GbfvBootstrappingBenchParams {
+                set,
                 ring,
                 scheduled,
                 step: None,
@@ -242,6 +250,7 @@ pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchPa
                 gbfv_bootstrapping_n14_steps(ring)
                     .into_iter()
                     .map(|step| GbfvBootstrappingBenchParams {
+                        set,
                         ring,
                         scheduled,
                         step: Some(step),

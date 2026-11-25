@@ -1927,4 +1927,16 @@ mod gbfv {
     poulpy_gbfv::gbfv_parity_test_suite!(mod ntt4x30_parity, backend_ref = poulpy_cpu_oracle::NTT4x30Oracle, backend_test = crate::NTT4x30Portable);
     poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod fft64_encryption_parity, backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle, backend_test = crate::FFT64Portable);
     poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod ntt4x30_encryption_parity, backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle, backend_test = crate::NTT4x30Portable);
+
+    /// The calibration of the schedule presets of the parameter set of the NTT backends, which the
+    /// backend suite, shared with the FFT64 backends, cannot run.
+    #[test]
+    #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
+    fn gbfv_bootstrapping_calibration_n14_ntt() {
+        use poulpy_hal::layouts::Module;
+        poulpy_gbfv::test_suite::test_gbfv_bootstrapping_calibration_n14_with(
+            &Module::<crate::NTT4x30Portable>::new(1 << 14),
+            &poulpy_gbfv::test_suite::GBFVN14Params::NTT,
+        );
+    }
 }

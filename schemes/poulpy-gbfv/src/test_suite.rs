@@ -1043,8 +1043,18 @@ fn flattened_plaintext<BE: Backend<ZnxWord = i64>>(
     ptxt_mod: &GBFVPlaintextModulus,
     message: &[IBig],
 ) -> (GBFVPlaintextOwned<BE>, Vec<IBig>) {
+    flattened_plaintext_at(module, ptxt_mod, message, CT_BASE2K)
+}
+
+/// [`flattened_plaintext`] in digits of `base2k` bits.
+fn flattened_plaintext_at<BE: Backend<ZnxWord = i64>>(
+    module: &Module<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+    message: &[IBig],
+    base2k: usize,
+) -> (GBFVPlaintextOwned<BE>, Vec<IBig>) {
     let flat: Vec<IBig> = ptxt_mod.flatten(message).unwrap();
-    (plaintext_holding(module, &flat, CT_BASE2K), flat)
+    (plaintext_holding(module, &flat, base2k), flat)
 }
 
 /// The error and mask sources of the encryptions of one test: every encryption draws from
@@ -7351,6 +7361,88 @@ const BOOT_DNUM: usize = 5;
 /// 128-bit bound (77 bits in core's `RlweParams` table).
 const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
 
+/// A parameter set of the `N = 2^14` bootstrapping runs: the digit width, the precision of the
+/// ciphertexts and the gadgets of the keys, each key with a guard of one of its digits, and the
+/// schedule presets ([`Self::levels`]). [`n14_setup`] validates it against the 128-bit bounds of
+/// the secrets: every key under the dense secret within 424 bits, the dense-to-sparse key within
+/// 77.
+///
+/// [`Self::MAGMA`] serves every backend; [`Self::NTT`], of digits too wide for the FFT64
+/// backends, only the NTT backends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GBFVN14Params {
+    /// The name of the set, in benchmark ids.
+    pub name: &'static str,
+    /// The digit width of the ciphertexts and keys.
+    pub base2k: usize,
+    /// The precision of the ciphertexts.
+    pub k: usize,
+    /// The digit width and number of digits of the automorphism and sparse-to-dense keys.
+    pub key_digit: usize,
+    pub dnum: usize,
+    /// The digit width of the tensor key, whose digits cover `k + t_k`.
+    pub tensor_digit: usize,
+    /// The precision of the sparse ciphertext of the inner product.
+    pub sparse_k: usize,
+    /// The digit width of the dense-to-sparse key, whose digits cover `sparse_k`.
+    pub sparse_digit: usize,
+}
+
+impl GBFVN14Params {
+    /// The parameters of the tests, mirroring Magma's: 17-bit digits, which the FFT64 backends
+    /// take at this degree (at most 19 at a failure probability of `2^-128`), ciphertexts of 323
+    /// bits, keys of 5 digits of 68 bits, a sparse ciphertext of 51 bits and its key of digits of
+    /// 17 bits.
+    pub const MAGMA: Self = Self {
+        name: "magma",
+        base2k: BOOT_BASE2K,
+        k: BOOT_K,
+        key_digit: BOOT_KEY_DIGIT,
+        dnum: BOOT_DNUM,
+        tensor_digit: BOOT_KEY_DIGIT,
+        sparse_k: BOOT_SPARSE_K,
+        sparse_digit: BOOT_BASE2K,
+    };
+
+    /// The parameters of the NTT backends: 47-bit digits (NTT4x30 takes up to 54 at this degree
+    /// and a failure probability of `2^-128`), ciphertexts of 329 bits in 7 limbs instead of 19,
+    /// keys of 7 digits of 47 bits and a tensor key of digits of 47 bits; the sparse ciphertext
+    /// and its key as [`Self::MAGMA`]'s, the widest its 77-bit bound allows. A ring bootstrapping
+    /// leaves about 2 bits more noise budget than on [`Self::MAGMA`], which tracks the precision
+    /// `k`, and takes 4.5 times less time on `NTT4x30Avx` (2026-11-25).
+    pub const NTT: Self = Self {
+        name: "ntt",
+        base2k: 47,
+        k: 329,
+        key_digit: 47,
+        dnum: 7,
+        tensor_digit: 47,
+        sparse_k: BOOT_SPARSE_K,
+        sparse_digit: BOOT_BASE2K,
+    };
+
+    /// The layout of the ciphertexts at degree `n`.
+    fn layout(&self, n: usize) -> GLWELayout {
+        GLWELayout {
+            n: n.into(),
+            base2k: self.base2k.into(),
+            k: self.k.into(),
+            rank: Rank(1),
+        }
+    }
+
+    /// The schedule preset of ring (`ring`) or field bootstrapping on this set, with the worst
+    /// case its calibration measured.
+    pub fn levels(&self, ring: bool) -> (GBFVBootstrappingLevels, f64) {
+        if *self == Self::NTT {
+            (n14_ntt_levels(ring), n14_ntt_worst_case(ring))
+        } else {
+            assert_eq!(*self, Self::MAGMA, "{}: no schedule preset", self.name);
+            (n14_levels(ring), n14_worst_case(ring))
+        }
+    }
+}
+
 /// Magma's field bootstrapping test (`Field_bootstrapping_test.m`): the auxiliary modulus 4, so
 /// slots in `[0, 4)`, and the lookup table `[3, 0, 1, 2]`.
 const MAGMA_LUT: [u8; 4] = [3, 0, 1, 2];
@@ -7429,6 +7521,7 @@ fn n14_keys_layout<BE>(
     setup: &GBFVBootstrappingSetup<BE>,
     prepared: &GBFVBootstrappingSetupPrepared<BE>,
     layout: &GLWELayout,
+    p: &GBFVN14Params,
 ) -> GBFVBootstrappingKeysLayout
 where
     BE: GBFVEncodingImpl + GBFVGridImpl + GBFVLinearMapImpl + GBFVScaledTraceImpl,
@@ -7438,13 +7531,13 @@ where
         n: layout.n,
         base2k: layout.base2k,
         dnum: Dnum(dnum as u32),
-        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
-        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+        k_aux: TorusPrecision(p.key_digit as u32),
+        k_digit: TorusPrecision(p.key_digit as u32),
         k_offset: TorusPrecision(0),
         rank_in: layout.rank,
         rank_out: layout.rank,
     };
-    let tensor_k: usize = BOOT_K + prepared.polynomial_ptxt_mod().t_k().as_usize();
+    let tensor_k: usize = p.k + prepared.polynomial_ptxt_mod().t_k().as_usize();
     GBFVBootstrappingKeysLayout {
         automorphism_keys: galois
             .iter()
@@ -7454,10 +7547,10 @@ where
                     GLWEAutomorphismKeyLayout {
                         n: layout.n,
                         base2k: layout.base2k,
-                        dnum: Dnum(BOOT_DNUM as u32),
-                        k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                        dnum: Dnum(p.dnum as u32),
+                        k_aux: TorusPrecision(p.key_digit as u32),
                         rank: layout.rank,
-                        k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+                        k_digit: TorusPrecision(p.key_digit as u32),
                     },
                 )
             })
@@ -7465,19 +7558,19 @@ where
         tensor_key: GLWETensorKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
-            dnum: Dnum(tensor_k.div_ceil(BOOT_KEY_DIGIT) as u32),
-            k_aux: TorusPrecision(BOOT_KEY_DIGIT as u32),
+            dnum: Dnum(tensor_k.div_ceil(p.tensor_digit) as u32),
+            k_aux: TorusPrecision(p.tensor_digit as u32),
             rank: layout.rank,
-            k_digit: TorusPrecision(BOOT_KEY_DIGIT as u32),
+            k_digit: TorusPrecision(p.tensor_digit as u32),
         },
         encapsulation: EncapsulationKeysLayout {
             dense_to_sparse: GLWESwitchingKeyLayout {
-                dnum: Dnum((BOOT_SPARSE_K / BOOT_BASE2K) as u32),
-                k_aux: TorusPrecision(BOOT_BASE2K as u32),
-                k_digit: TorusPrecision(BOOT_BASE2K as u32),
+                dnum: Dnum(p.sparse_k.div_ceil(p.sparse_digit) as u32),
+                k_aux: TorusPrecision(p.sparse_digit as u32),
+                k_digit: TorusPrecision(p.sparse_digit as u32),
                 ..dense_key(1)
             },
-            sparse_to_dense: Some(dense_key(BOOT_DNUM)),
+            sparse_to_dense: Some(dense_key(p.dnum)),
         },
     }
 }
@@ -7536,7 +7629,7 @@ where
     let n: usize = 1 << MAGMA_LOG_N;
     assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
     let start = std::time::Instant::now();
-    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone());
+    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), &GBFVN14Params::MAGMA);
     let t: &GBFVPlaintextModulus = moduli.t();
     let nb_slots: usize = setup.nb_slots();
     assert_eq!(nb_slots, 2048);
@@ -7870,6 +7963,7 @@ where
 fn n14_setup<BE>(
     module: &Module<BE>,
     variant: GBFVBootstrappingVariant,
+    p: &GBFVN14Params,
 ) -> (
     Arc<GBFVBootstrappingModuli<BE>>,
     GBFVBootstrappingSetup<BE>,
@@ -7895,9 +7989,22 @@ where
         variant,
     };
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
-    let layout: GLWELayout = ct_layout_at(n, 1, BOOT_K);
+    let layout: GLWELayout = p.layout(n);
     let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
-    let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout);
+    let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout, p);
+    // 128 bits of security against core's table: the ciphertexts and every key under the dense
+    // secret, the dense-to-sparse key under the sparse one.
+    let dense = SecretSpec::new(n, Distribution::TernaryFixed(MAGMA_DENSE_H));
+    let secrets = GBFVBootstrappingSecrets {
+        dense,
+        sparse: SecretSpec::new(n, Distribution::TernaryFixed(MAGMA_SPARSE_H)),
+    };
+    layout
+        .validate_security_128(&dense, &RlweParams)
+        .unwrap_or_else(|e| panic!("{}: ciphertexts below 128 bits of security: {e}", p.name));
+    keys_layout
+        .validate_security_128(&secrets, &RlweParams)
+        .unwrap_or_else(|e| panic!("{}: keys below 128 bits of security: {e}", p.name));
     (moduli, setup, layout, prepared, keys_layout)
 }
 
@@ -7906,13 +8013,18 @@ where
 /// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
 /// ciphertexts of 323 bits, the keys of [`n14_keys_layout`] and the sparse precision of 51
 /// bits; the secret and keys of `seed` ([`TestBootstrapping::seeded_keys`]).
-fn n14_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant, seed: u8) -> TestBootstrapping<BE>
+fn n14_bootstrapping<BE>(
+    module: &Module<BE>,
+    variant: GBFVBootstrappingVariant,
+    seed: u8,
+    p: &GBFVN14Params,
+) -> TestBootstrapping<BE>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>:
         GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
 {
-    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant);
+    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant, p);
     let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
     TestBootstrapping {
         moduli,
@@ -7922,7 +8034,7 @@ where
         keys_layout,
         layout,
         sk: Some(sk),
-        sparse_k: BOOT_SPARSE_K,
+        sparse_k: p.sparse_k,
         dense_h: MAGMA_DENSE_H,
     }
 }
@@ -8070,7 +8182,12 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
-        let (pt, _) = flattened_plaintext(module, self.moduli.t(), &self.message(module, vector));
+        let (pt, _) = flattened_plaintext_at(
+            module,
+            self.moduli.t(),
+            &self.message(module, vector),
+            self.layout.base2k.as_usize(),
+        );
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&self.layout);
         encrypt(
             module,
@@ -8138,7 +8255,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             },
             TorusPrecision(64),
         );
-        let decrypted: Vec<IBig> = decrypt(module, ct, &t_prepared, self.sk(), CT_BASE2K).unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, ct, &t_prepared, self.sk(), self.layout.base2k.as_usize()).unwrap();
         let stride: usize = module.n() / dim;
         for (index, c) in decrypted.iter().enumerate() {
             assert!(
@@ -8383,10 +8500,10 @@ where
     Module<BE>:
         GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
 {
-    /// Prepares the setup on the schedule preset of the `N = 2^14` tests when `scheduled`.
-    fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool) {
+    /// Prepares the setup on the schedule preset of `params` when `scheduled`.
+    fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVN14Params) {
         if scheduled {
-            let levels: GBFVBootstrappingLevels = n14_levels(ring);
+            let (levels, _): (GBFVBootstrappingLevels, f64) = params.levels(ring);
             self.prepared = with_scratch::<BE, _>(
                 self.setup.prepare_with_levels_tmp_bytes(module, &self.layout, &levels),
                 |scratch| self.setup.prepare_with_levels(module, &self.layout, &levels, scratch),
@@ -8451,9 +8568,16 @@ where
     /// the parameters of the `N = 2^14` tests, on their schedule preset when `scheduled`, for a
     /// module of degree `2^14`.
     pub fn n14(module: &Module<BE>, ring: bool, scheduled: bool) -> Self {
+        Self::n14_with_params(module, ring, scheduled, &GBFVN14Params::MAGMA)
+    }
+
+    /// [`Self::n14`] on the parameter set `params`, on its schedule preset when `scheduled`;
+    /// panics unless `params` keeps 128 bits of security. A set of [`GBFVN14Params::NTT`]'s digits
+    /// takes an NTT backend.
+    pub fn n14_with_params(module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVN14Params) -> Self {
         let variant: GBFVBootstrappingVariant = n14_variant(ring);
-        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0xBE);
-        boot.n14_schedule(module, ring, scheduled);
+        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0xBE, params);
+        boot.n14_schedule(module, ring, scheduled, params);
         let (vector, expected) = n14_slots(&boot, &variant);
         let input: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xB2);
         Self {
@@ -8464,11 +8588,17 @@ where
         }
     }
 
-    /// [`Self::n14`] with the client `client`: it samples the secret, generates the keys and
+    /// [`Self::n14_with_params`] with the client `client`: it samples the secret, generates the keys and
     /// encrypts the input, of the same seeds as [`Self::n14`], and decrypts the results
     /// [`Self::check`] reads; `module` receives the keys and the input, and prepares the keys and
     /// the setup itself. The secret never reaches `module`.
-    pub fn n14_with_client<BC>(module: &Module<BE>, client: Module<BC>, ring: bool, scheduled: bool) -> Self
+    pub fn n14_with_client<BC>(
+        module: &Module<BE>,
+        client: Module<BC>,
+        ring: bool,
+        scheduled: bool,
+        params: &GBFVN14Params,
+    ) -> Self
     where
         BE: 'static,
         BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl + 'static,
@@ -8482,7 +8612,7 @@ where
     {
         let variant: GBFVBootstrappingVariant = n14_variant(ring);
         // The client's side: the setup its encoder and layouts come from, the secret and the keys.
-        let (moduli, setup, layout, prepared, keys_layout) = n14_setup(&client, variant.clone());
+        let (moduli, setup, layout, prepared, keys_layout) = n14_setup(&client, variant.clone(), params);
         let (sk, set) = seeded_key_set(&client, &setup, &keys_layout, &layout, MAGMA_DENSE_H, 0xBE);
         let client_boot: TestBootstrapping<BC> = TestBootstrapping {
             moduli,
@@ -8492,11 +8622,11 @@ where
             keys_layout,
             layout,
             sk: Some(sk),
-            sparse_k: BOOT_SPARSE_K,
+            sparse_k: params.sparse_k,
             dense_h: MAGMA_DENSE_H,
         };
         // The evaluated backend's side: its own setup, and the keys it receives, prepared.
-        let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone());
+        let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), params);
         let moved = transfer_key_set::<BC, BE>(module, &set);
         drop(set);
         let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
@@ -8509,10 +8639,10 @@ where
             keys_layout,
             layout,
             sk: None,
-            sparse_k: BOOT_SPARSE_K,
+            sparse_k: params.sparse_k,
             dense_h: MAGMA_DENSE_H,
         };
-        boot.n14_schedule(module, ring, scheduled);
+        boot.n14_schedule(module, ring, scheduled, params);
         let (vector, expected) = n14_slots(&boot, &variant);
         let input: GBFVCiphertextOwned<BE> = transfer_ciphertext::<BC, BE>(module, &client_boot.encrypt(&client, &vector, 0xB2));
         let nb_slots: usize = boot.setup.nb_slots();
@@ -8863,7 +8993,12 @@ where
 
 /// `levels` in limbs of 17 bits, the drop in bits, for the calibration's report.
 fn levels_in_limbs(levels: &GBFVBootstrappingLevels) -> String {
-    let limbs = |k: &TorusPrecision| (k.as_usize() / BOOT_BASE2K).to_string();
+    levels_in_limbs_at(levels, BOOT_BASE2K)
+}
+
+/// `levels` in limbs of `base2k` bits, the drop in bits, for the calibration's report.
+fn levels_in_limbs_at(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
+    let limbs = |k: &TorusPrecision| (k.as_usize() / base2k).to_string();
     format!(
         "leading {}, cts [{}], poly {} (drop {}), deferred [{}]",
         limbs(&levels.leading_k),
@@ -8937,27 +9072,44 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
+    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVN14Params::MAGMA);
+}
+
+/// [`test_gbfv_bootstrapping_calibration_n14`] on the parameter set `params`, against its presets
+/// ([`GBFVN14Params::levels`]). [`GBFVN14Params::NTT`] takes an NTT backend.
+pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVN14Params)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+{
     let mut below: Vec<String> = Vec::new();
     let mut lost: Vec<String> = Vec::new();
     for variant in [
         GBFVBootstrappingVariant::Ring { stc_first: false },
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
-        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0x40);
+        let mut boot: TestBootstrapping<BE> = n14_bootstrapping(module, variant.clone(), 0x40, params);
         let calibrated: GBFVCalibratedLevels = calibrate(module, &boot);
         eprintln!(
-            "calibrated {variant:?}: {}, worst case {:.1} bits",
-            levels_in_limbs(&calibrated.levels),
+            "calibrated {} {variant:?}: {}, worst case {:.1} bits",
+            params.name,
+            levels_in_limbs_at(&calibrated.levels, params.base2k),
             calibrated.worst_case_budget
         );
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
         let p: UBig = boot.moduli.encoder().characteristic().clone();
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB0);
+        let (pinned, pinned_worst): (GBFVBootstrappingLevels, f64) = params.levels(ring);
         check_calibration(
             module,
             &mut boot,
             &calibrated,
-            (&n14_levels(ring), n14_worst_case(ring)),
+            (&pinned, pinned_worst),
             &vector,
             0x90..0x9A,
             &format!("{variant:?}"),
@@ -9553,7 +9705,19 @@ where
 /// A precision schedule in limbs of 17 bits (`leading`, `cts`, `poly`, `deferred`) and a drop of
 /// `drop` bits per product of the polynomial.
 fn levels_in_limbs_of(leading: usize, cts: &[usize], poly: usize, drop: u32, deferred: &[usize]) -> GBFVBootstrappingLevels {
-    let limbs = |l: &usize| TorusPrecision((l * BOOT_BASE2K) as u32);
+    levels_in_limbs_of_width(BOOT_BASE2K, leading, cts, poly, drop, deferred)
+}
+
+/// [`levels_in_limbs_of`] in limbs of `base2k` bits.
+fn levels_in_limbs_of_width(
+    base2k: usize,
+    leading: usize,
+    cts: &[usize],
+    poly: usize,
+    drop: u32,
+    deferred: &[usize],
+) -> GBFVBootstrappingLevels {
+    let limbs = |l: &usize| TorusPrecision((l * base2k) as u32);
     GBFVBootstrappingLevels {
         leading_k: limbs(&leading),
         cts_k: cts.iter().map(limbs).collect(),
@@ -9623,6 +9787,33 @@ fn n14_levels(ring: bool) -> GBFVBootstrappingLevels {
 /// schedule: the lowest of its five seeds.
 fn n14_worst_case(ring: bool) -> f64 {
     if ring { 127.5 } else { 168.9 }
+}
+
+/// The precision schedule preset of [`GBFVN14Params::NTT`], for ring or field bootstrapping:
+/// calibrated by the library ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per
+/// point) in [`test_gbfv_bootstrapping_calibration_n14_with`] on `NTT4x30Avx` (2026-11-25), with
+/// the lowest budget of its seeds without a schedule ([`n14_ntt_worst_case`]). In limbs of 47 bits
+/// out of 7, the drop in bits:
+///
+/// | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
+/// |---|---|---|---|---|---|
+/// | ring | 2 | 7, 6, 6 | 6 (16) | 4, 4 | 128.5 |
+/// | field | 2 | 7, 7, 7 | 6 (12) | | 171.8 |
+///
+/// The leading precision is the floor of the calibration in whole limbs, the 94 bits covering
+/// the 51 the inner product reads.
+fn n14_ntt_levels(ring: bool) -> GBFVBootstrappingLevels {
+    if ring {
+        levels_in_limbs_of_width(47, 2, &[7, 6, 6], 6, 16, &[4, 4])
+    } else {
+        levels_in_limbs_of_width(47, 2, &[7, 7, 7], 6, 12, &[])
+    }
+}
+
+/// The worst-case noise budget, in bits, the calibration of [`n14_ntt_levels`] measured without a
+/// schedule: the lowest of its five seeds.
+fn n14_ntt_worst_case(ring: bool) -> f64 {
+    if ring { 128.5 } else { 171.8 }
 }
 
 /// Bootstrapping on a precision schedule, at small parameters: ring and field bootstrapping
