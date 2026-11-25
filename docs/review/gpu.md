@@ -61,7 +61,7 @@ This file adds the rules specific to `poulpy-gpu-portable`. The rules of `docs/r
 ## 8. Recording and replay
 
 - **The `Replay` contract.** The contract on `Replay` (same operands, same control flow, device work only) and its summary in `docs/guides/backends.md` change together, and a recording is valid only while every buffer its body received is still owned (`GraphRecording::valid`).
-- **Recordability is a property to keep.** A change that adds a host read, host write, synchronization or allocation to a composite operation makes it unrecordable; it states that cost, and `Replay::check` or the host events (`Replay::host_events`) of a test show the operation records: the GBFV ring and field bootstrappings are held to it by the ignored `gbfv_bootstrap_replay` (`src/tests/gbfv.rs`), which reads the process-wide launch counters and so runs with `--test-threads=1`.
+- **Recordability is a property to keep.** A change that adds a host read, host write, synchronization or allocation to a composite operation makes it unrecordable; it states that cost, and `Replay::check` or the host events (`Replay::host_events`) of a test show the operation records: the GBFV ring and field bootstrappings are held to it by the ignored `gbfv_bootstrap_replay` (`src/tests/gbfv.rs`), which reads the process-wide launch counters and so holds the `FULL_SIZE` lock of `src/tests/mod.rs`, as the CKKS replay tests do, and runs with `--test-threads=1`.
 - **Panic-safe capture.** Recording code holds the exclusive access from `graph_prepare` to `stop_capture`, ends a capture on drop, and never records a body whose warm-up run read, wrote or synchronized.
 
 ## 9. Tests

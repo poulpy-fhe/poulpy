@@ -246,17 +246,13 @@ fn small_s2c_bootstrap_records_without_host_events() {
     assert_eq!((host.reads, host.writes, host.syncs), (0, 0, 0));
 }
 
-/// Serializes the full-size tests: each takes about 20 GB of device memory, and the
-/// launch counters two of them assert are global to the process.
-static FULL_SIZE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// The bootstrapping presets at full size: keys generated and inputs
 /// encrypted by the portable client, context compiled, keys prepared and
 /// bootstrap evaluated on the device.
 #[test]
 #[ignore = "full-size presets: minutes and about 20 GB of device memory; run in release"]
 fn bootstrapping_presets_meet_precision() {
-    let _serial = FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _serial = super::FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     poulpy_ckks::test_suite::presets::bootstrapping_presets_meet_precision_with_client::<Gpu, NTT4x30Portable>();
 }
 
@@ -265,7 +261,7 @@ fn bootstrapping_presets_meet_precision() {
 #[test]
 #[ignore = "full-size preset: minutes and about 20 GB of device memory; run in release with --test-threads=1"]
 fn bootstrapping_n16_d35_k733_p20_s2c_precision_and_launches() {
-    let _serial = FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _serial = super::FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use poulpy_ckks::test_suite::presets::{BootstrappingPresetRun, preset_for_backend};
     let preset = poulpy_ckks::presets::bootstrapping::n16_d35_k733_p20_s2c().unwrap();
     let preset = preset_for_backend::<Gpu>(&preset).unwrap();
@@ -337,7 +333,7 @@ fn bootstrapping_n16_d35_k733_p20_s2c_precision_and_launches() {
 #[test]
 #[ignore = "full-size preset: minutes and about 20 GB of device memory; run in release with --test-threads=1"]
 fn bootstrapping_n16_d35_k733_p20_s2c_replay() {
-    let _serial = FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _serial = super::FULL_SIZE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use poulpy_ckks::test_suite::presets::{BootstrappingPresetRun, preset_for_backend};
     use std::cell::RefCell;
 
