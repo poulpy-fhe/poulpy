@@ -7363,8 +7363,8 @@ const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
 
 /// A parameter set of the `N = 2^14` bootstrapping runs: the digit width, the precision of the
 /// ciphertexts and the gadgets of the keys, each key with a guard of one of its digits, and the
-/// schedule presets ([`Self::levels`]). [`n14_setup`] validates it against the 128-bit bounds of
-/// the secrets: every key under the dense secret within 424 bits, the dense-to-sparse key within
+/// schedule presets ([`Self::levels`]). A run validates it against the 128-bit bounds of the
+/// secrets: every key under the dense secret within 424 bits, the dense-to-sparse key within
 /// 77.
 ///
 /// [`Self::MAGMA`] serves every backend; [`Self::NTT`], of digits too wide for the FFT64
@@ -7377,8 +7377,9 @@ pub struct GBFVN14Params {
     pub base2k: usize,
     /// The precision of the ciphertexts.
     pub k: usize,
-    /// The digit width and number of digits of the automorphism and sparse-to-dense keys.
+    /// The digit width of the automorphism and sparse-to-dense keys.
     pub key_digit: usize,
+    /// The number of digits of the automorphism and sparse-to-dense keys.
     pub dnum: usize,
     /// The digit width of the tensor key, whose digits cover `k + t_k`.
     pub tensor_digit: usize,
@@ -7404,12 +7405,12 @@ impl GBFVN14Params {
         sparse_digit: BOOT_BASE2K,
     };
 
-    /// The parameters of the NTT backends: 47-bit digits (NTT4x30 takes up to 54 at this degree
-    /// and a failure probability of `2^-128`), ciphertexts of 329 bits in 7 limbs instead of 19,
-    /// keys of 7 digits of 47 bits and a tensor key of digits of 47 bits; the sparse ciphertext
-    /// and its key as [`Self::MAGMA`]'s, the widest its 77-bit bound allows. A ring bootstrapping
-    /// leaves about 2 bits more noise budget than on [`Self::MAGMA`], which tracks the precision
-    /// `k`, and takes 4.5 times less time on `NTT4x30Avx` (2026-11-25).
+    /// The parameters of the NTT backends: 47-bit digits (four 30-bit primes take up to 54 at
+    /// this degree and a failure probability of `2^-128`), ciphertexts of 329 bits in 7 limbs
+    /// instead of 19, keys of 7 digits of 47 bits and a tensor key of digits of 47 bits; the
+    /// sparse ciphertext and its key as [`Self::MAGMA`]'s, the widest its 77-bit bound allows. A
+    /// bootstrapping leaves about the noise budget of [`Self::MAGMA`], which tracks the precision
+    /// `k` (the worst cases of the presets: 1 bit more for ring, 3 for field).
     pub const NTT: Self = Self {
         name: "ntt",
         base2k: 47,
@@ -8011,8 +8012,8 @@ where
 /// A [`TestBootstrapping`] at the parameters of the `N = 2^14` tests
 /// ([`test_magma_bootstrapping`]): the whole ring of degree `2^14`, `t = X^2048 - 4`, the
 /// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
-/// ciphertexts of 323 bits, the keys of [`n14_keys_layout`] and the sparse precision of 51
-/// bits; the secret and keys of `seed` ([`TestBootstrapping::seeded_keys`]).
+/// the digits and precisions of `p` ([`n14_keys_layout`]); the secret and keys of `seed`
+/// ([`TestBootstrapping::seeded_keys`]).
 fn n14_bootstrapping<BE>(
     module: &Module<BE>,
     variant: GBFVBootstrappingVariant,
@@ -9006,8 +9007,8 @@ fn levels_in_limbs(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
 
 /// How far below the pinned worst case ([`n14_worst_case`], [`small_worst_case`]) a calibration's
 /// may fall, in bits: the worst case is the lowest budget of five seeds, which moves with the
-/// draws of the backend's sampler (by up to 1.2 bits between the portable and the GPU samplers at
-/// the small parameters). A worst case above the pinned one always passes: the pin is a floor.
+/// draws of the backend's sampler (by up to 1.2 bits between two backends' samplers at the small
+/// parameters). A worst case above the pinned one always passes: the pin is a floor.
 const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
 /// The checks of a calibration against its pinned preset `pinned`, of worst case `pinned_worst`:
@@ -9042,7 +9043,10 @@ fn check_calibration<BE>(
     let failures: Vec<String> = fresh_failures(module, boot, pinned, pinned_worst, vector, seeds.clone());
     lost.extend(failures.into_iter().map(|f| format!("{label}, the preset: {f}")));
     if levels != pinned {
-        eprintln!("  the preset differs: {}", levels_in_limbs(pinned, boot.layout.base2k.as_usize()));
+        eprintln!(
+            "  the preset differs: {}",
+            levels_in_limbs(pinned, boot.layout.base2k.as_usize())
+        );
         let failures: Vec<String> = fresh_failures(module, boot, levels, worst_case, vector, seeds);
         lost.extend(failures.into_iter().map(|f| format!("{label}, calibrated: {f}")));
     }
@@ -9786,7 +9790,7 @@ fn n14_worst_case(ring: bool) -> f64 {
 
 /// The precision schedule preset of [`GBFVN14Params::NTT`], for ring or field bootstrapping:
 /// calibrated by the library ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per
-/// point) in [`test_gbfv_bootstrapping_calibration_n14_with`] on `NTT4x30Avx` (2026-11-25), with
+/// point) in [`test_gbfv_bootstrapping_calibration_n14_with`] on an NTT backend, with
 /// the lowest budget of its seeds without a schedule ([`n14_ntt_worst_case`]). In limbs of 47 bits
 /// out of 7, the drop in bits:
 ///
