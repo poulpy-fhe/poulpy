@@ -30,7 +30,9 @@ if [[ "$stage" == build ]]; then
 fi
 
 filters=()
-# Native AVX retains its full unit suite. AVX-512 retains all existing contracts.
+# Native AVX retains its full unit suite but the GBFV backend suite, whose compositions the
+# portable and oracle lanes run and the AVX types' GBFV parity attests. AVX-512 retains all
+# existing contracts.
 if [[ "$group" == blas ]]; then
   # Each serial AVX-512/IFMA type once, through its f64 parity; native runs every BLAS test with the contracts.
   # The Rayon twins run the same kernels, which the contracts step covers, and would exceed the emulated budget.
@@ -53,6 +55,9 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
         --skip ::vec_znx_dft_large --skip _streaming)
     fi
   fi
+fi
+if [[ "$backend" == avx && "$mode" == native && -z "$group" ]]; then
+  filters=(--skip gbfv_fft64avx --skip gbfv_ntt4x30avx)
 fi
 
 # One libtest argument per line, for runners of prebuilt test binaries.
