@@ -49,6 +49,9 @@ pub use super::gbfv_bootstrapping::{
 };
 /// The parameter sets of the GBFV bootstrapping benchmarks.
 pub use poulpy_gbfv::test_suite::GBFVN14Params;
+pub use super::ckks_replicated_bootstrapping::{
+    bench_ckks_replicated_bootstrapping, bench_ckks_replicated_bootstrapping_with_client,
+};
 
 // Op tables for each CKKS capability group, one per `poulpy-ckks` API trait.
 // Each function returns the raw [`BenchOp`] table for that group only,
