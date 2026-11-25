@@ -148,6 +148,8 @@ labels! {
     ShapingPreimage => "ckks.shaping_preimage",
     #[cfg(feature = "enable-ckks")]
     ShapingCorrection => "ckks.shaping_correction",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvGridRound => "gbfv.grid_round",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",

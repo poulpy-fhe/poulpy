@@ -2,10 +2,13 @@
 //!
 //! The homomorphic families are the reference and derived bodies, on the
 //! device. Encoding and grid rounding are exact big-integer work whose result
-//! every backend reaches bit for bit: they are staged through the host and
-//! computed by the portable kernels, [`GBFVEncodingPlans`] and
-//! [`GBFVGridPlan`]. No big-integer kernel runs on the device.
+//! every backend reaches bit for bit. Grid rounding runs on the device for a
+//! modulus below `2^62` and an output precision of at least 63 bits, the
+//! bootstrapping's (`round_to_grid_kernel`), exact in 64-bit words; any other
+//! rounding, and the encoding, are staged through the host and computed by the
+//! portable kernels, [`GBFVEncodingPlans`] and [`GBFVGridPlan`].
 
+use cubecl::prelude::*;
 use dashu_int::UBig;
 use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos};
 use poulpy_cpu_portable::{gbfv_encoding::GBFVEncodingPlans, gbfv_grid::GBFVGridPlan};
@@ -20,7 +23,8 @@ use poulpy_hal::{
 
 use crate::{
     NTT4x30Gpu,
-    runtime::{GpuMut, GpuRef, GpuRuntime},
+    hal_impl::{column_mut, column_ref},
+    runtime::{GpuMut, GpuRef, GpuRuntime, Label, launch},
 };
 
 /// A zeroed dense host container of `n` coefficients, `cols` columns and `size` limbs.
@@ -126,11 +130,208 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
     }
 }
 
+/// High 64 bits of the unsigned product `x * y`.
+#[cube]
+fn mul_hi(x: u64, y: u64) -> u64 {
+    let mask = 0xFFFF_FFFFu64;
+    let x0 = x & mask;
+    let x1 = x >> 32u64;
+    let y0 = y & mask;
+    let y1 = y >> 32u64;
+    let p00 = x0 * y0;
+    let p01 = x0 * y1;
+    let p10 = x1 * y0;
+    let middle = (p00 >> 32u64) + (p01 & mask) + (p10 & mask);
+    x1 * y1 + (p01 >> 32u64) + (p10 >> 32u64) + (middle >> 32u64)
+}
+
+/// The rounding of coefficient `i` of one column of `a` to the grid `(1 / m) Z`, into the same
+/// coefficient of that column of `res`, as the contract of `gbfv_round_to_grid_with_plan`
+/// defines it, exactly, in 64-bit words: for `m < 2^62`, `62 >= base2k >= 1` on both sides and
+/// `63 <= res_k <= res_base2k * res_size`.
+///
+/// `y = round(m X / 2^W)`, `W = a_base2k * a_size`, is the carry of the product of `m` by the
+/// digits of `X mod 2^W`, both streams read from the least significant limb: the digits are made
+/// canonical (the input's need not be) as the product consumes them, and `2^(W - 1)` joins at
+/// the top digit. Then `Y = round(y 2^k / m)` keeps its low `k` bits only (`res` holds `Y`
+/// modulo `2^k` above `low_bits = W_r - k` zero bits), and those are the low `k` bits of
+/// `floor((A 2^(k + 1) + m) / 2m)`, `A = y + m` in `[m / 2, 3m / 2)`: a long division emits them
+/// from the top, bit `k` first, into raw `res_base2k`-bit chunks from the most significant limb,
+/// which a second pass from the least significant limb turns into balanced digits.
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn round_to_grid_kernel(
+    res: &mut [u64],
+    a: &[u64],
+    n: u32,
+    a_base: u32,
+    a_stride: u32,
+    a_size: u32,
+    a_base2k: u32,
+    res_base: u32,
+    res_stride: u32,
+    res_size: u32,
+    res_base2k: u32,
+    low_bits: u32,
+    m: u64,
+) {
+    let i = ABSOLUTE_POS as u32;
+    if i < n {
+        // y = round(m X / 2^W) mod m.
+        let ab = a_base2k as u64;
+        let ab_up = 64u64 - ab;
+        let a_mask = (1u64 << ab) - 1u64;
+        let mut digit_carry = 0u64;
+        let mut product_carry = 0u64;
+        for t in 0..a_size {
+            let x = a[(a_base + (a_size - 1u32 - t) * a_stride + i) as usize];
+            // The signed sum `x + digit_carry` in 128 bits, its low `ab` bits the digit.
+            let lo = x + digit_carry;
+            let mut hi = (0u64 - (x >> 63u64)) + (0u64 - (digit_carry >> 63u64));
+            if lo < x {
+                hi += 1u64;
+            }
+            let digit = lo & a_mask;
+            digit_carry = (lo >> ab) | (hi << ab_up);
+            // The product `m * digit + product_carry`, and `2^(ab - 1)` at the top digit.
+            let mut add = product_carry;
+            if t == a_size - 1u32 {
+                add += 1u64 << (ab - 1u64);
+            }
+            let p_lo = m * digit;
+            let mut p_hi = mul_hi(m, digit);
+            let sum = p_lo + add;
+            if sum < p_lo {
+                p_hi += 1u64;
+            }
+            product_carry = (sum >> ab) | (p_hi << ab_up);
+        }
+        let mut y = product_carry;
+        if y >= m {
+            y -= m;
+        }
+        // A = y + m for the centered y, in [m / 2, 3m / 2).
+        let mut r = y;
+        if 2u64 * y < m {
+            r += m;
+        }
+        // The long division of `A 2^(k + 1) + m` by `d = 2m`: bit `k` of the quotient, dropped.
+        let d = 2u64 * m;
+        r *= 2u64;
+        if r >= d {
+            r -= d;
+        }
+        let rb = res_base2k as u64;
+        for t in 0..res_size {
+            let chunk_low = (res_size - 1u32 - t) * res_base2k;
+            let mut chunk = 0u64;
+            for b in 0..res_base2k {
+                let p = chunk_low + res_base2k - 1u32 - b;
+                let mut bit = 0u64;
+                if p >= low_bits {
+                    // Quotient bit `p - low_bits`, the numerator's bit being that of `m`.
+                    let q = p - low_bits;
+                    let mut m_bit = 0u64;
+                    if q < 64u32 {
+                        m_bit = (m >> (q as u64)) & 1u64;
+                    }
+                    r = 2u64 * r + m_bit;
+                    if r >= d {
+                        r -= d;
+                        bit = 1u64;
+                    }
+                }
+                chunk = (chunk << 1u64) | bit;
+            }
+            res[(res_base + t * res_stride + i) as usize] = chunk;
+        }
+        // Balanced digits, from the least significant limb, modulo 2^(W_r).
+        let half = 1u64 << (rb - 1u64);
+        let full = 1u64 << rb;
+        let mut carry = 0u64;
+        for t in 0..res_size {
+            let index = (res_base + (res_size - 1u32 - t) * res_stride + i) as usize;
+            let v = res[index] + carry;
+            if v >= half {
+                res[index] = v - full;
+                carry = 1u64;
+            } else {
+                res[index] = v;
+                carry = 0u64;
+            }
+        }
+    }
+}
+
+/// The rounding of every column of `a` to the grid `(1 / m) Z` into `res`, at the precision
+/// `res_k`, on the device ([`round_to_grid_kernel`]); `false`, writing nothing, outside its domain:
+/// `m >= 2^62`, a radix of 0 or above 62, `res_k` below 63 or above `res`'s width, other degrees or
+/// column counts, or a view without storage.
+pub(crate) fn round_to_grid_device<RT: GpuRuntime>(
+    m: u64,
+    res: &mut VecZnx<GpuMut<'_, RT>, i64>,
+    res_base2k: usize,
+    res_k: usize,
+    a: &VecZnx<GpuRef<'_, RT>, i64>,
+    a_base2k: usize,
+) -> bool {
+    let res_width = res_base2k * res.size();
+    let in_domain = m < 1 << 62
+        && (1..=62).contains(&a_base2k)
+        && (1..=62).contains(&res_base2k)
+        && (63..=res_width).contains(&res_k)
+        && a.size() > 0
+        && res.n() == a.n()
+        && res.cols() == a.cols();
+    if !in_domain {
+        return false;
+    }
+    let columns: Vec<_> = (0..a.cols()).map(|col| (column_mut(res, col), column_ref(a, col))).collect();
+    if columns.iter().any(|(r, a)| r.is_none() || a.is_none()) {
+        return false;
+    }
+    for (r, a) in columns.into_iter().map(|(r, a)| (r.unwrap(), a.unwrap())) {
+        let units = r.n;
+        launch!(
+            RT, Label::GbfvGridRound, units * 8 * (a.size + 3 * r.size), round_to_grid_kernel, (units, RT::GROUP, RT::GROUP);
+            [
+                r.binding => u64,
+                a.binding => u64,
+            ];
+            [
+                r.n as u32,
+                a.base,
+                a.stride,
+                a.size as u32,
+                a_base2k as u32,
+                r.base,
+                r.stride,
+                r.size as u32,
+                res_base2k as u32,
+                (res_width - res_k) as u32,
+                m,
+            ];
+            []
+        );
+    }
+    true
+}
+
+/// The plan of a grid `(1 / M) Z` on the device: the portable plan, which serves the roundings
+/// outside the kernel's domain, and `M` in a word when it is below `2^62`.
+pub struct GpuGridPlan {
+    host: GBFVGridPlan,
+    m: Option<u64>,
+}
+
 unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
-    type GridPlan = GBFVGridPlan;
+    type GridPlan = GpuGridPlan;
 
     fn gbfv_grid_plan_create(_module: &Module<Self>, m: &UBig) -> Self::GridPlan {
-        GBFVGridPlan::new(m)
+        GpuGridPlan {
+            host: GBFVGridPlan::new(m),
+            m: u64::try_from(m).ok().filter(|m| *m < 1 << 62),
+        }
     }
 
     fn gbfv_round_to_grid_with_plan_tmp_bytes(_module: &Module<Self>, _n: usize, _plan: &Self::GridPlan) -> usize {
@@ -147,11 +348,16 @@ unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
         let res_base2k: usize = LWEInfos::base2k(res).as_usize();
         let res_k: usize = LWEInfos::k(res).as_usize();
         let a_base2k: usize = LWEInfos::base2k(a).as_usize();
+        if let Some(m) = plan.m
+            && round_to_grid_device(m, res.data_mut(), res_base2k, res_k, a.data(), a_base2k)
+        {
+            return;
+        }
         let host_a = download(a.data());
         let data = res.data_mut();
         // The rounding writes every limb of every column: nothing is read back first.
         let mut host = host_zeroed(data.n(), data.cols(), data.size());
-        plan.round_to_grid(&mut host, res_base2k, res_k, &host_a, a_base2k);
+        plan.host.round_to_grid(&mut host, res_base2k, res_k, &host_a, a_base2k);
         let cols = 0..data.cols();
         upload(data, &host, cols);
     }
