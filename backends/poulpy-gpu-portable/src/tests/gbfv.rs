@@ -101,9 +101,10 @@ fn grid_rounding_matches_the_portable_kernel() {
 /// One ring and one field bootstrapping on the parameter set of the NTT backends, recorded and
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing, a replay
 /// issues no launch and allocates nothing, the output a replay produces decrypts, on the client,
-/// to the expected slots, and the closure repeats its recording.
+/// to the expected slots, and the closure repeats its recording. The launch counters it reads are
+/// global to the process: another test running beside it would count in its replays.
 #[test]
-#[ignore = "Magma's ring of degree 2^14; run explicitly with --ignored --release"]
+#[ignore = "Magma's ring of degree 2^14; run explicitly with --ignored --release --test-threads=1"]
 fn gbfv_bootstrap_replay() {
     use poulpy_core::layouts::GLWELayout;
     use poulpy_gbfv::{
