@@ -180,7 +180,7 @@ decrypts to the expected slots and prints its noise budget before timing. It run
 `gbfv_criterion_config` (ten samples) from the `gbfv_bootstrapping` binary of every backend crate
 (feature `enable-gbfv`), the NTT backends on `GBFVNttSet` and the FFT64 ones on `GBFVMagmaSet`;
 `bench_gbfv_bootstrapping_with_client::<BE, BC, S>` keeps the secret on a client backend, and
-the GPU binary also times graph replays (`gbfv_bootstrap_replayed`):
+the GPU binary also times graph replays (`gbfv_ring_bootstrap_replayed`, `gbfv_field_bootstrap_replayed`):
 
 ```sh
 cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrapping -- 'FFT64PortableRayon/'

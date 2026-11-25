@@ -5,7 +5,7 @@
 //! that of the NTT backends (`GBFVNttSet`). See
 //! `poulpy_bench::schemes::gbfv_bootstrapping`.
 //!
-//! Besides the groups of `bench_gbfv_bootstrapping_with_client`, `gbfv_bootstrap_replayed` times
+//! Besides the groups of `bench_gbfv_bootstrapping_with_client`, `gbfv_ring_bootstrap_replayed` and `gbfv_field_bootstrap_replayed` time
 //! the replays of a ring or field bootstrapping recorded once with [`poulpy_gpu_portable::Replay`].
 
 use criterion::{Criterion, criterion_group, criterion_main};
