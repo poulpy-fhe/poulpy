@@ -8991,13 +8991,8 @@ where
     .unwrap()
 }
 
-/// `levels` in limbs of 17 bits, the drop in bits, for the calibration's report.
-fn levels_in_limbs(levels: &GBFVBootstrappingLevels) -> String {
-    levels_in_limbs_at(levels, BOOT_BASE2K)
-}
-
 /// `levels` in limbs of `base2k` bits, the drop in bits, for the calibration's report.
-fn levels_in_limbs_at(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
+fn levels_in_limbs(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
     let limbs = |k: &TorusPrecision| (k.as_usize() / base2k).to_string();
     format!(
         "leading {}, cts [{}], poly {} (drop {}), deferred [{}]",
@@ -9047,7 +9042,7 @@ fn check_calibration<BE>(
     let failures: Vec<String> = fresh_failures(module, boot, pinned, pinned_worst, vector, seeds.clone());
     lost.extend(failures.into_iter().map(|f| format!("{label}, the preset: {f}")));
     if levels != pinned {
-        eprintln!("  the preset differs: {}", levels_in_limbs(pinned));
+        eprintln!("  the preset differs: {}", levels_in_limbs(pinned, boot.layout.base2k.as_usize()));
         let failures: Vec<String> = fresh_failures(module, boot, levels, worst_case, vector, seeds);
         lost.extend(failures.into_iter().map(|f| format!("{label}, calibrated: {f}")));
     }
@@ -9098,7 +9093,7 @@ where
         eprintln!(
             "calibrated {} {variant:?}: {}, worst case {:.1} bits",
             params.name,
-            levels_in_limbs_at(&calibrated.levels, params.base2k),
+            levels_in_limbs(&calibrated.levels, params.base2k),
             calibrated.worst_case_budget
         );
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
@@ -9151,7 +9146,7 @@ where
             let calibrated: GBFVCalibratedLevels = calibrate(module, &boot);
             eprintln!(
                 "calibrated {variant:?}, dim {dim}: {}, worst case {:.1} bits",
-                levels_in_limbs(&calibrated.levels),
+                levels_in_limbs(&calibrated.levels, boot.layout.base2k.as_usize()),
                 calibrated.worst_case_budget
             );
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
