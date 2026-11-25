@@ -234,28 +234,31 @@ impl Display for GbfvBootstrappingBenchParams {
     }
 }
 
-/// Ring and field bootstrapping on the parameter set `set`, each without and with the schedule,
-/// and each step of each.
-pub fn default_bench_params_gbfv_bootstrapping(set: GBFVN14Params) -> Vec<GbfvBootstrappingBenchParams> {
+/// Ring and field bootstrapping on each parameter set ([`GBFVN14Params::MAGMA`] and
+/// [`GBFVN14Params::NTT`]), each without and with the schedule, and each step of each. A target
+/// runs the points of one set, which its marker names (`GBFVBenchSet`).
+pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
     let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
-    for ring in [true, false] {
-        for scheduled in [false, true] {
-            sweep.push(GbfvBootstrappingBenchParams {
-                set,
-                ring,
-                scheduled,
-                step: None,
-            });
-            sweep.extend(
-                gbfv_bootstrapping_n14_steps(ring)
-                    .into_iter()
-                    .map(|step| GbfvBootstrappingBenchParams {
-                        set,
-                        ring,
-                        scheduled,
-                        step: Some(step),
-                    }),
-            );
+    for set in [GBFVN14Params::MAGMA, GBFVN14Params::NTT] {
+        for ring in [true, false] {
+            for scheduled in [false, true] {
+                sweep.push(GbfvBootstrappingBenchParams {
+                    set,
+                    ring,
+                    scheduled,
+                    step: None,
+                });
+                sweep.extend(
+                    gbfv_bootstrapping_n14_steps(ring)
+                        .into_iter()
+                        .map(|step| GbfvBootstrappingBenchParams {
+                            set,
+                            ring,
+                            scheduled,
+                            step: Some(step),
+                        }),
+                );
+            }
         }
     }
     sweep

@@ -38,6 +38,27 @@ use crate::{
 /// The degree of the `N = 2^14` parameters.
 const N: usize = 1 << 14;
 
+/// A parameter set of the GBFV bootstrapping targets, as a marker type: a target runs the points
+/// of [`default_bench_params_gbfv_bootstrapping`] on `SET`.
+pub trait GBFVBenchSet: 'static {
+    /// The parameter set.
+    const SET: GBFVN14Params;
+}
+
+/// [`GBFVN14Params::MAGMA`], which every backend takes.
+pub struct GBFVMagmaSet;
+
+impl GBFVBenchSet for GBFVMagmaSet {
+    const SET: GBFVN14Params = GBFVN14Params::MAGMA;
+}
+
+/// [`GBFVN14Params::NTT`], for the NTT backends.
+pub struct GBFVNttSet;
+
+impl GBFVBenchSet for GBFVNttSet {
+    const SET: GBFVN14Params = GBFVN14Params::NTT;
+}
+
 /// The backend a GBFV bootstrapping runner asks for.
 pub trait GBFVBenchBackend: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl + 'static {}
 
@@ -497,35 +518,27 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
     }
 }
 
-/// The GBFV bootstrapping benchmarks on `BE`, on the Magma parameter set: each operation of
-/// [`gbfv_bootstrap_ops`] and [`gbfv_bootstrapping_step_ops`] over the points of
-/// [`default_bench_params_gbfv_bootstrapping`] it times.
-pub fn bench_gbfv_bootstrapping<BE>(c: &mut Criterion<WallTime>)
+/// The GBFV bootstrapping benchmarks on `BE`, on the parameter set `S` ([`GBFVMagmaSet`], or
+/// [`GBFVNttSet`] on an NTT backend): each operation of [`gbfv_bootstrap_ops`] and
+/// [`gbfv_bootstrapping_step_ops`] over the points of [`default_bench_params_gbfv_bootstrapping`]
+/// on `S` it times.
+pub fn bench_gbfv_bootstrapping<BE, S>(c: &mut Criterion<WallTime>)
 where
     BE: GBFVBenchBackend,
+    S: GBFVBenchSet,
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    bench_gbfv_bootstrapping_with_params::<BE>(c, GBFVN14Params::MAGMA);
+    bench_with::<BE, OnBackend>(c, S::SET);
 }
 
-/// [`bench_gbfv_bootstrapping`] on the parameter set `set`, such as [`GBFVN14Params::NTT`] on an
-/// NTT backend.
-pub fn bench_gbfv_bootstrapping_with_params<BE>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
-where
-    BE: GBFVBenchBackend,
-    Module<BE>: GBFVBenchModule<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-{
-    bench_with::<BE, OnBackend>(c, set);
-}
-
-/// [`bench_gbfv_bootstrapping_with_params`] for an evaluated backend `BE` whose secret, keys and encryptions
+/// [`bench_gbfv_bootstrapping`] for an evaluated backend `BE` whose secret, keys and encryptions
 /// come from the client backend `BC`, which also decrypts the checked results
 /// ([`GBFVBootstrappingRun::n14_with_client`]): only the work on `BE` is timed, and `BE` never
 /// holds the secret.
-pub fn bench_gbfv_bootstrapping_with_client<BE, BC>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
+pub fn bench_gbfv_bootstrapping_with_client<BE, BC, S>(c: &mut Criterion<WallTime>)
 where
+    S: GBFVBenchSet,
     BE: GBFVBenchBackend,
     BC: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
@@ -534,7 +547,7 @@ where
     BE: HostStaged,
     BC: HostStaged,
 {
-    bench_with::<BE, WithClient<BC>>(c, set);
+    bench_with::<BE, WithClient<BC>>(c, S::SET);
 }
 
 fn bench_with<BE, B>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
@@ -544,7 +557,10 @@ where
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping(set);
+    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping()
+        .into_iter()
+        .filter(|params| params.set == set)
+        .collect();
     let bootstrap = bootstrap_ops::<BE, B, WallTime>();
     let steps = step_ops::<BE, B, WallTime>();
     for op in bootstrap.iter().chain(&steps) {
@@ -567,18 +583,18 @@ struct ReplayedPoint<BE: GBFVBenchBackend> {
 type ReplayedState<BE> = (Rc<RefCell<ReplayedPoint<BE>>>, Box<dyn FnMut()>);
 
 /// [`bench_gbfv_bootstrapping_with_client`]'s ring and field bootstrapping, without and on the
-/// schedule preset of `set`, timing replays of a bootstrapping recorded once, as an application
+/// schedule preset of the set `S`, timing replays of a bootstrapping recorded once, as an application
 /// that repeats a bootstrapping on the same buffers runs it: `record` receives the backend name,
 /// the point's id and its queued bootstrapping once, and returns what reruns it. A first rerun is
 /// checked, decrypted on the client, then every iteration is a rerun, synchronized. The group is
 /// `<backend>/gbfv/gbfv_bootstrap_replayed`, its ids those of the points.
-pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC>(
+pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC, S>(
     c: &mut Criterion<WallTime>,
-    set: GBFVN14Params,
     record: impl Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>,
 ) where
     BE: GBFVBenchBackend,
     BC: GBFVBenchBackend,
+    S: GBFVBenchSet,
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
@@ -588,9 +604,9 @@ pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC>(
     let backend: String = backend_name::<BE>();
     let mut group = c.benchmark_group(format!("{backend}/gbfv/gbfv_bootstrap_replayed"));
     group.sample_size(10);
-    let points = default_bench_params_gbfv_bootstrapping(set)
+    let points = default_bench_params_gbfv_bootstrapping()
         .into_iter()
-        .filter(|params| params.step.is_none());
+        .filter(|params| params.set == S::SET && params.step.is_none());
     for params in points {
         let id: String = params.to_string();
         let mut state: Option<ReplayedState<BE>> = None;
