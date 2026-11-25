@@ -7,7 +7,7 @@ use poulpy_bench::schemes::suites::{GBFVMagmaSet, GBFVNttSet, bench_gbfv_bootstr
 use poulpy_cpu_avx::{FFT64Avx, NTT4x30Avx};
 
 /// The Rayon variants, with `enable-rayon`.
-fn rayon(_c: &mut Criterion) {
+fn parallel(_c: &mut Criterion) {
     #[cfg(feature = "enable-rayon")]
     {
         bench_gbfv_bootstrapping::<poulpy_cpu_avx::FFT64AvxRayon, GBFVMagmaSet>(_c);
@@ -18,6 +18,6 @@ fn rayon(_c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = poulpy_bench::gbfv_criterion_config();
-    targets = bench_gbfv_bootstrapping::<FFT64Avx, GBFVMagmaSet>, bench_gbfv_bootstrapping::<NTT4x30Avx, GBFVNttSet>, rayon
+    targets = bench_gbfv_bootstrapping::<FFT64Avx, GBFVMagmaSet>, bench_gbfv_bootstrapping::<NTT4x30Avx, GBFVNttSet>, parallel
 }
 criterion_main!(benches);

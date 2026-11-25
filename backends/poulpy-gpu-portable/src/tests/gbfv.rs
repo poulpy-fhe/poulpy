@@ -6,6 +6,19 @@ poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv, backend = crate::tests::Gpu, ntt
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle, backend_test = crate::tests::Gpu);
 
+use crate::gbfv_impl::host_zeroed;
+
+/// A xorshift64 stream of `seed`: the random words of the grid kernel tests.
+fn xorshift(seed: u64) -> impl FnMut() -> u64 {
+    let mut state: u64 = seed;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    }
+}
+
 /// The device grid rounding ([`crate::gbfv_impl::round_to_grid_device`]) reproduces the portable
 /// kernel bit for bit, over random inputs of non-canonical digits: the shapes of the
 /// bootstrapping's inner product on both parameter sets of `poulpy-gbfv`, moduli from 2 to
@@ -15,19 +28,10 @@ poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, back
 fn grid_rounding_matches_the_portable_kernel() {
     use dashu_int::UBig;
     use poulpy_cpu_portable::gbfv_grid::GBFVGridPlan;
-    use poulpy_hal::{
-        AlignedBuf,
-        layouts::{VecZnx, ZnxView, ZnxViewMut},
-    };
+    use poulpy_hal::layouts::{VecZnx, ZnxView, ZnxViewMut};
     type Buf = crate::runtime::GpuBuf<super::Runtime>;
 
-    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut next = xorshift(0x9E37_79B9_7F4A_7C15);
     let p2: u64 = 65537 * 65537;
     // (a_base2k, a_size, res_base2k, res_size, res_k, m)
     let cases: [(usize, usize, usize, usize, usize, u64); 9] = [
@@ -43,14 +47,7 @@ fn grid_rounding_matches_the_portable_kernel() {
     ];
     let (n, cols): (usize, usize) = (256, 2);
     for (case, &(a_base2k, a_size, res_base2k, res_size, res_k, m)) in cases.iter().enumerate() {
-        let host = |size: usize| -> VecZnx<AlignedBuf, i64> {
-            VecZnx::from_data(
-                AlignedBuf::from(vec![0u8; VecZnx::<AlignedBuf, i64>::bytes_of(n, cols, size)]),
-                n,
-                cols,
-                size,
-            )
-        };
+        let host = |size: usize| host_zeroed(n, cols, size);
         let mut a = host(a_size);
         for col in 0..cols {
             for limb in 0..a_size {
@@ -101,21 +98,8 @@ fn grid_rounding_through_windows_and_outside_its_domain() {
     };
     type Buf = crate::runtime::GpuBuf<super::Runtime>;
 
-    let host = |n: usize, cols: usize, size: usize| -> VecZnx<AlignedBuf, i64> {
-        VecZnx::from_data(
-            AlignedBuf::from(vec![0u8; VecZnx::<AlignedBuf, i64>::bytes_of(n, cols, size)]),
-            n,
-            cols,
-            size,
-        )
-    };
-    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let host = host_zeroed;
+    let mut next = xorshift(0x2545_F491_4F6C_DD1D);
     let m: u64 = 65537 * 65537;
     let (n_full, cols, n, coeff_offset) = (256usize, 2usize, 128usize, 64usize);
     let (a_base2k, a_limbs, a_offset, a_step, a_size) = (47usize, 5usize, 1usize, 2usize, 2usize);

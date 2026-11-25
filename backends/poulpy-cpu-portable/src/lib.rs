@@ -75,7 +75,7 @@ fn prepared(key: &GLWETensorKeyPrepared<AlignedBuf, NTT4x30Portable>) { accepts_
 //!   comparison.
 //! - `enable-ckks`: implies `enable-core` and adds the `poulpy-ckks` layer.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding hooks and the reference encryption, addition, multiplication and automorphisms on [`FFT64Portable`] and
+//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding and grid hooks and the reference and derived families (encryption, addition, multiplication, automorphisms, linear maps, polynomial evaluation, plaintext-modulus and modulus switching, key switching, inner product, scaled trace and bootstrapping) on [`FFT64Portable`] and
 //!   [`NTT4x30Portable`], and implies `enable-core`.
 //!
 //! # Platform support

@@ -9865,6 +9865,56 @@ where
     }
 }
 
+/// Ring and field bootstrapping split as an application runs them, at small parameters (4 slots
+/// in the subring of degree 64): the client `client` samples the secret, generates the keys and
+/// encrypts the input; `module` receives the keys and the input, prepares its own keys and setup
+/// and bootstraps, without the secret; the client decrypts the result, moved back, to the
+/// expected slots. It exercises the transfers both ways between two backends.
+pub fn test_gbfv_bootstrapping_small_with_client<BE, BC>(module: &Module<BE>, client: &Module<BC>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BE::OwnedBuf: CopyToHost + CopyFromHost,
+    BC::OwnedBuf: CopyToHost + CopyFromHost,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVBootstrappingOps<BE>,
+    Module<BC>: GBFVEncryptionTestModule<BC>
+        + GBFVLinearMapHostOps<BC>
+        + GBFVLinearMapOps<BC>
+        + GBFVPolynomialOps<BC>
+        + GBFVMulOps<BC>
+        + GBFVBootstrappingOps<BC>,
+{
+    let p: UBig = UBig::from(65_537u32);
+    for variant in [
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+        magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+    ] {
+        let vector: Vec<UBig> = bootstrapping_input(&variant, 4, &p, 0x94);
+        let (client_boot, set) = small_bootstrapping_and_keys(client, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let boot: TestBootstrapping<BE> = small_bootstrapping_with_keys(
+            module,
+            64,
+            &[1, 1, 2],
+            &[2, 1, 1],
+            variant.clone(),
+            &transfer_key_set::<BC, BE>(module, &set),
+        );
+        drop(set);
+        let input: GBFVCiphertextOwned<BE> = transfer_ciphertext::<BC, BE>(module, &client_boot.encrypt(client, &vector, 0x95));
+        let out: GBFVCiphertextOwned<BC> = transfer_ciphertext::<BE, BC>(client, &boot.bootstrap(module, &input));
+        assert_eq!(
+            client_boot.slots(client, &out, client_boot.setup.nb_slots()),
+            bootstrapped_slots(&variant, &vector, client_boot.moduli.encoder().characteristic()),
+            "{variant:?}: the slots bootstrapped on the backend, decrypted on the client"
+        );
+    }
+}
+
 /// Ring and field bootstrapping give the same bits on two backends, at small parameters (4
 /// slots in the subring of degree 64, ring bootstrapping with deferred SlotToCoeff stages),
 /// without a precision schedule and on the schedule of the small-parameter tests (the polynomial

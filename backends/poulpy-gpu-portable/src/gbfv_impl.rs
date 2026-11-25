@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// A zeroed dense host container of `n` coefficients, `cols` columns and `size` limbs.
-fn host_zeroed(n: usize, cols: usize, size: usize) -> VecZnx<AlignedBuf, i64> {
+pub(crate) fn host_zeroed(n: usize, cols: usize, size: usize) -> VecZnx<AlignedBuf, i64> {
     VecZnx::from_data(
         AlignedBuf::from(vec![0u8; VecZnx::<AlignedBuf, i64>::bytes_of(n, cols, size)]),
         n,
@@ -392,9 +392,9 @@ macro_rules! impl_gbfv {
     };
 }
 
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+impl_gbfv!(crate::NTT4x30Wgpu);
 #[cfg(feature = "enable-cuda")]
 impl_gbfv!(crate::NTT4x30Cuda);
 #[cfg(feature = "enable-hip")]
 impl_gbfv!(crate::NTT4x30Hip);
-#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
-impl_gbfv!(crate::NTT4x30Wgpu);

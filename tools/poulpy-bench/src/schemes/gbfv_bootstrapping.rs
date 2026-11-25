@@ -121,12 +121,10 @@ where
 /// [`GBFVBootstrappingRun::n14_with_client`].
 pub struct WithClient<BC>(PhantomData<fn() -> BC>);
 
-impl<BE: GBFVBenchBackend, BC: GBFVBenchBackend> GBFVRunBuilder<BE> for WithClient<BC>
+impl<BE: GBFVBenchBackend + HostStaged, BC: GBFVBenchBackend + HostStaged> GBFVRunBuilder<BE> for WithClient<BC>
 where
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
-    BE: HostStaged,
-    BC: HostStaged,
 {
     fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
         GBFVBootstrappingRun::n14_with_client(
@@ -571,14 +569,12 @@ where
 /// holds the secret.
 pub fn bench_gbfv_bootstrapping_with_client<BE, BC, S>(c: &mut Criterion<WallTime>)
 where
+    BE: GBFVBenchBackend + HostStaged,
+    BC: GBFVBenchBackend + HostStaged,
     S: GBFVBenchSet,
-    BE: GBFVBenchBackend,
-    BC: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
     Module<BC>: GBFVBenchModule<BC>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    BE: HostStaged,
-    BC: HostStaged,
 {
     bench_with::<BE, WithClient<BC>>(c, S::SET);
 }

@@ -13,7 +13,7 @@ fn ifma(_c: &mut Criterion) {
 }
 
 /// The Rayon variants, with `enable-rayon` (and `enable-ifma` for `NTT3x42IfmaRayon`).
-fn rayon(_c: &mut Criterion) {
+fn parallel(_c: &mut Criterion) {
     #[cfg(feature = "enable-rayon")]
     {
         bench_gbfv_bootstrapping::<poulpy_cpu_avx512::FFT64Avx512Rayon, GBFVMagmaSet>(_c);
@@ -26,6 +26,6 @@ fn rayon(_c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = poulpy_bench::gbfv_criterion_config();
-    targets = bench_gbfv_bootstrapping::<FFT64Avx512, GBFVMagmaSet>, bench_gbfv_bootstrapping::<NTT4x30Avx512, GBFVNttSet>, ifma, rayon
+    targets = bench_gbfv_bootstrapping::<FFT64Avx512, GBFVMagmaSet>, bench_gbfv_bootstrapping::<NTT4x30Avx512, GBFVNttSet>, ifma, parallel
 }
 criterion_main!(benches);

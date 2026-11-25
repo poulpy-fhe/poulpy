@@ -40,7 +40,7 @@ rayon = {workspace = true}
 once_cell = {workspace = true}
 paste = {workspace = true}
 # Independent arithmetic for the blas and GBFV parity tests.
-poulpy-cpu-oracle = {workspace = true, features = ["enable-blas", "enable-gbfv"]}
+poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-test-suite"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}

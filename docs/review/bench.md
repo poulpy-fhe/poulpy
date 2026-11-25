@@ -54,7 +54,7 @@ This file adds the rules specific to `poulpy-bench` and to the bench binaries of
 - **Focused targets keep their sweep.** A focused target (`bench_normalization`) runs its own `default_bench_params_<topic>()` and is registered only in its own binary (`normalize.rs`).
 - **One id grammar.** Every id is `<backend>/<layer>/<name>/<params>`, built by `bench_ops` or, for a runner's own group, as `format!("{}/<layer>/<name>", backend_name::<BE>())` with `BenchmarkId::from_parameter(..)`, and `BenchOp::layer` is the timed API's crate layer (`"hal"`, `"core"`, `"ckks"`, `"bin_fhe"`, `"blas"`, a new layer its crate name).
 - **Stable parameter ids.** A sweep struct's `Display` prints every field varying across its default sweep, a later-added field only when it departs from the value existing rows implied, and op names, layer labels and `Display` formats change only with an API rename.
-- **Shared Criterion configurations.** Groups run under `poulpy_bench::criterion_config()` except those whose call takes seconds (the BLAS groups under `poulpy_bench::blas_criterion_config()`, the hand-built bootstrapping group at `sample_size(10)`), and binaries reference these functions instead of building a `Criterion`.
+- **Shared Criterion configurations.** Groups run under `poulpy_bench::criterion_config()` except those whose call takes seconds (the BLAS groups under `poulpy_bench::blas_criterion_config()`, the GBFV bootstrapping groups of `bench_ops` under `poulpy_bench::gbfv_criterion_config()`, the hand-built bootstrapping groups at `sample_size(10)`), and binaries reference these functions instead of building a `Criterion`.
 
 ## 4. Backend bench binaries
 
