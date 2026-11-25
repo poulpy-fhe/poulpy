@@ -7212,7 +7212,7 @@ where
                         Some(ring_post_multiplier(t, dim, nb_slots).unwrap().as_slice()),
                         "{context}"
                     );
-                    assert_eq!(polynomial.parity(), Parity::Full, "{context}");
+                    assert_eq!(polynomial.parity(), Parity::Odd, "{context}");
                     assert_eq!(polynomial.modulus(), GBFVBootstrappingModulus::TSquare, "{context}");
                 }
                 GBFVBootstrappingVariant::Field { lut, symmetry } => {
@@ -7220,10 +7220,11 @@ where
                     let f: Vec<UBig> = lut_polynomial(&p, noise_bound, &scale, lut, *symmetry).unwrap();
                     assert_eq!(polynomial.coeffs(), centered(&f, &p).as_slice(), "{context}");
                     assert_eq!(polynomial.el(), None, "{context}");
-                    let parity: Parity = if *symmetry == LutSymmetry::Odd {
-                        Parity::Odd
-                    } else {
-                        Parity::Full
+                    // The parity of the table's symmetry, full without one.
+                    let parity: Parity = match symmetry {
+                        LutSymmetry::Odd => Parity::Odd,
+                        LutSymmetry::Even => Parity::Even,
+                        LutSymmetry::None => Parity::Full,
                     };
                     assert_eq!(polynomial.parity(), parity, "{context}");
                     assert_eq!(polynomial.modulus(), GBFVBootstrappingModulus::T, "{context}");

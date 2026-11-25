@@ -127,7 +127,10 @@ impl GBFVBootstrappingPolynomial {
         self.el.as_deref()
     }
 
-    /// The parity of `f`.
+    /// The parity of `f`, which the evaluation follows, computing only the powers of a baby step
+    /// of that parity: odd for ring bootstrapping, whose digit removal polynomial is odd, and that
+    /// of the table's [`LutSymmetry`](crate::polynomial::LutSymmetry) for field bootstrapping
+    /// (full without one).
     pub fn parity(&self) -> Parity {
         self.parity
     }
@@ -251,10 +254,17 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
             GBFVBootstrappingVariant::Ring { .. } => {
                 let p_square: UBig = p * p;
                 let f: Vec<UBig> = lowest_digit_removal_polynomial(p, params.noise_bound)?;
+                let coeffs: Vec<IBig> = centered(&f, &p_square);
+                // The digit removal polynomial is odd, so the evaluation computes only the odd
+                // powers of a baby step and the factors they are made of.
+                ensure!(
+                    coeffs.iter().step_by(2).all(|c| *c == IBig::ZERO),
+                    "{OP}: the digit removal polynomial is not odd"
+                );
                 let polynomial = GBFVBootstrappingPolynomial {
-                    coeffs: centered(&f, &p_square),
+                    coeffs,
                     el: Some(ring_post_multiplier(t, dim, nb_slots)?),
-                    parity: Parity::Full,
+                    parity: Parity::Odd,
                     modulus: GBFVBootstrappingModulus::TSquare,
                 };
                 (None, Some(beta_square(t)?), polynomial)
@@ -263,6 +273,8 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
                 let auxiliary_modulus: UBig = UBig::from(lut.len());
                 let scale: UBig = field_scale(t, &auxiliary_modulus)?;
                 let f: Vec<UBig> = lut_polynomial(p, params.noise_bound, &scale, lut, *symmetry)?;
+                // The table's symmetry, which the interpolation imposes, is the polynomial's
+                // parity: the evaluation computes only the powers of that parity.
                 let polynomial = GBFVBootstrappingPolynomial {
                     coeffs: centered(&f, p),
                     el: None,
