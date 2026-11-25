@@ -63,9 +63,10 @@ fi
 
 execution_seconds=480
 # AVX-512 SDE also runs arbitrary-bit gadget and summed-product parity sweeps, and
-# the native suite runs the large-ring one-pass and fused parity cases, whose run
-# time varies by about a fifth between runners. The `blas` group keeps its own budget.
-if [[ "$backend" == avx512 && -z "$group" ]]; then
+# the native suites run the large-ring one-pass and fused parity cases. Hosted runners
+# differ in speed by up to a factor of two, so every main suite gets 720 seconds.
+# The `blas` group keeps its own budget.
+if [[ -z "$group" ]]; then
   execution_seconds=720
 fi
 
