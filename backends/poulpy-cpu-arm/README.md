@@ -8,6 +8,7 @@ This backend implements the Poulpy HAL extension traits and can be used by:
 - [`poulpy-core`](../../poulpy-core)
 - [`poulpy-ckks`](../../schemes/poulpy-ckks) (backend wiring opt-in via `enable-ckks`)
 - [`poulpy-blas`](../../libs/poulpy-blas) (backend wiring opt-in via `enable-blas`, which implies `enable-ckks`)
+- [`poulpy-gbfv`](../../schemes/poulpy-gbfv) (backend wiring opt-in via `enable-gbfv`, with the encoding and grid kernels of `poulpy-cpu-portable`)
 
 ## 🚩 Safety and Requirements
 

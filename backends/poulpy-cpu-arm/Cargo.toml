@@ -18,12 +18,16 @@ enable-neon = []
 enable-rayon = ["enable-neon", "dep:rayon", "dep:poulpy-cpu-rayon"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
+enable-gbfv = ["dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
 
 [dependencies]
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 bytemuck = {workspace = true}
 poulpy-ckks = {workspace = true, optional = true}
+poulpy-gbfv = {workspace = true, optional = true}
+# Named by the GBFV registration macros of `poulpy-cpu-portable`.
+dashu-int = {workspace = true, optional = true}
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-cpu-portable = {workspace = true}
@@ -39,12 +43,13 @@ paste = {workspace = true}
 rayon = {workspace = true, optional = true}
 
 [dev-dependencies]
-# Independent arithmetic for the blas parity tests.
-poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
+# Independent arithmetic for the blas and GBFV parity tests.
+poulpy-cpu-oracle = {workspace = true, features = ["enable-blas", "enable-gbfv"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-test-suite"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
 poulpy-bench = {workspace = true}
@@ -81,3 +86,8 @@ required-features = ["enable-neon"]
 name = "bootstrapping"
 harness = false
 required-features = ["enable-neon", "enable-ckks"]
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-neon", "enable-gbfv"]

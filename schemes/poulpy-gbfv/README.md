@@ -110,8 +110,8 @@ Fallible operations return `anyhow::Result`.
 ## Multithreading
 
 `poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon`, and
-`poulpy-cpu-avx` on `FFT64Avx`, `NTT4x30Avx` and, with `enable-rayon`, their Rayon variants (feature
-`enable-gbfv`). Rayon's global pool takes one thread per logical CPU by default, which is too many
+`poulpy-cpu-avx`, `poulpy-cpu-avx512` and `poulpy-cpu-arm` on their backends and, with
+`enable-rayon`, their Rayon variants (feature `enable-gbfv`). Rayon's global pool takes one thread per logical CPU by default, which is too many
 for GBFV at `N = 2^14`: bootstrapping makes many short calls, and splitting each across every
 logical CPU costs more in synchronization and cross-socket traffic than it saves. Cap the pool,
 with `RAYON_NUM_THREADS` or `rayon::ThreadPoolBuilder` in the application. On a two-socket

@@ -83,6 +83,7 @@ env:
     poulpy-cpu-arm/enable-neon
     poulpy-cpu-arm/enable-rayon
     poulpy-cpu-arm/enable-blas
+    poulpy-cpu-arm/enable-gbfv
     poulpy-bin-fhe/enable-bin-fhe
 
 jobs:
