@@ -44,8 +44,8 @@ pub use super::ckks_bootstrapping::{
     bench_ckks_bootstrapping, bench_ckks_bootstrapping_replayed_with_client, bench_ckks_bootstrapping_with_client,
 };
 pub use super::gbfv_bootstrapping::{
-    bench_gbfv_bootstrapping, bench_gbfv_bootstrapping_with_client, bench_gbfv_bootstrapping_with_params, gbfv_bootstrap_ops,
-    gbfv_bootstrapping_step_ops,
+    bench_gbfv_bootstrapping, bench_gbfv_bootstrapping_replayed_with_client, bench_gbfv_bootstrapping_with_client,
+    bench_gbfv_bootstrapping_with_params, gbfv_bootstrap_ops, gbfv_bootstrapping_step_ops,
 };
 /// The parameter sets of the GBFV bootstrapping benchmarks.
 pub use poulpy_gbfv::test_suite::GBFVN14Params;

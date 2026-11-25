@@ -4,22 +4,46 @@
 //! work is timed, and every iteration ends with a device synchronization. The parameter set is
 //! that of the NTT backends (`GBFVN14Params::NTT`). See
 //! `poulpy_bench::schemes::gbfv_bootstrapping`.
+//!
+//! Besides the groups of `bench_gbfv_bootstrapping_with_client`, `gbfv_bootstrap_replayed` times
+//! the replays of a ring or field bootstrapping recorded once with [`poulpy_gpu_portable::Replay`].
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
+#[allow(unused_macros)]
+macro_rules! bootstrapping {
+    ($c:expr, $backend:ty, $runtime:ty) => {{
+        use poulpy_bench::schemes::suites::{
+            GBFVN14Params, bench_gbfv_bootstrapping_replayed_with_client, bench_gbfv_bootstrapping_with_client,
+        };
+        use poulpy_cpu_portable::NTT4x30Portable;
+
+        bench_gbfv_bootstrapping_with_client::<$backend, NTT4x30Portable>($c, GBFVN14Params::NTT);
+        bench_gbfv_bootstrapping_replayed_with_client::<$backend, NTT4x30Portable>(
+            $c,
+            GBFVN14Params::NTT,
+            |backend, id, body| {
+                let mut replay = poulpy_gpu_portable::Replay::<$runtime>::record(body);
+                println!(
+                    "REPLAY backend={backend} params={id} graph={} launches={} retained_bytes={}",
+                    replay.is_graph(),
+                    replay.launches(),
+                    replay.retained_bytes()
+                );
+                Box::new(move || replay.replay())
+            },
+        );
+    }};
+}
+
 #[allow(unused_variables)]
 fn runtimes(c: &mut Criterion) {
-    #[allow(unused_imports)]
-    use poulpy_bench::schemes::suites::{GBFVN14Params, bench_gbfv_bootstrapping_with_client};
-    #[allow(unused_imports)]
-    use poulpy_cpu_portable::NTT4x30Portable;
-
     #[cfg(feature = "enable-cuda")]
-    bench_gbfv_bootstrapping_with_client::<poulpy_gpu_portable::NTT4x30Cuda, NTT4x30Portable>(c, GBFVN14Params::NTT);
+    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Cuda, poulpy_gpu_portable::Cuda);
     #[cfg(feature = "enable-hip")]
-    bench_gbfv_bootstrapping_with_client::<poulpy_gpu_portable::NTT4x30Hip, NTT4x30Portable>(c, GBFVN14Params::NTT);
+    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Hip, poulpy_gpu_portable::Hip);
     #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
-    bench_gbfv_bootstrapping_with_client::<poulpy_gpu_portable::NTT4x30Wgpu, NTT4x30Portable>(c, GBFVN14Params::NTT);
+    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Wgpu, poulpy_gpu_portable::Wgpu);
 }
 
 criterion_group! {

@@ -9,9 +9,9 @@
 //! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
 //! and a bootstrapping is verified before it is timed.
 
-use std::marker::PhantomData;
+use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
-use criterion::{Bencher, Criterion, measurement::Measurement, measurement::WallTime};
+use criterion::{Bencher, BenchmarkId, Criterion, measurement::Measurement, measurement::WallTime};
 use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
 use poulpy_gbfv::{
     api::{
@@ -535,4 +535,98 @@ where
         let points = sweep.iter().copied().filter(|params| op_of(params) == op.name);
         bench_ops(PhantomData::<BE>, [op], points, c);
     }
+}
+
+/// The state of a point of [`bench_gbfv_bootstrapping_replayed_with_client`]: what its recorded
+/// bootstrapping binds, shared by the recorded closure and the timing loop.
+struct ReplayedPoint<BE: GBFVBenchBackend> {
+    module: Module<BE>,
+    run: GBFVBootstrappingRun<BE>,
+    dst: GBFVCiphertextOwned<BE>,
+    scratch: ScratchOwned<BE>,
+    ring: bool,
+}
+
+/// A point and the rerun of its recorded bootstrapping.
+type ReplayedState<BE> = (Rc<RefCell<ReplayedPoint<BE>>>, Box<dyn FnMut()>);
+
+/// [`bench_gbfv_bootstrapping_with_client`]'s ring and field bootstrapping, without and on the
+/// schedule preset of `set`, timing replays of a bootstrapping recorded once, as an application
+/// that repeats a bootstrapping on the same buffers runs it: `record` receives the backend name,
+/// the point's id and its queued bootstrapping once, and returns what reruns it. A first rerun is
+/// checked, decrypted on the client, then every iteration is a rerun, synchronized. The group is
+/// `<backend>/gbfv/gbfv_bootstrap_replayed`, its ids those of the points.
+pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC>(
+    c: &mut Criterion<WallTime>,
+    set: GBFVN14Params,
+    record: impl Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>,
+) where
+    BE: GBFVBenchBackend,
+    BC: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+    Module<BC>: GBFVBenchModule<BC>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    BE::OwnedBuf: CopyToHost + CopyFromHost,
+    BC::OwnedBuf: CopyToHost + CopyFromHost,
+{
+    let backend: String = backend_name::<BE>();
+    let mut group = c.benchmark_group(format!("{backend}/gbfv/gbfv_bootstrap_replayed"));
+    group.sample_size(10);
+    let points = default_bench_params_gbfv_bootstrapping(set)
+        .into_iter()
+        .filter(|params| params.step.is_none());
+    for params in points {
+        let id: String = params.to_string();
+        let mut state: Option<ReplayedState<BE>> = None;
+        group.bench_function(BenchmarkId::from_parameter(&id), |bencher| {
+            let (point, replay) = state.get_or_insert_with(|| {
+                let module: Module<BE> = Module::<BE>::new(N as u64);
+                let run: GBFVBootstrappingRun<BE> = WithClient::<BC>::build(&module, &params);
+                let out_layout: GLWELayout = run.output_layout();
+                let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+                let bytes: usize = if params.ring {
+                    module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
+                } else {
+                    module.gbfv_field_bootstrap_tmp_bytes(
+                        &out_layout,
+                        run.input(),
+                        run.setup(),
+                        run.sparse_k(),
+                        run.keys_layout(),
+                    )
+                };
+                let scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+                let point = Rc::new(RefCell::new(ReplayedPoint {
+                    module,
+                    run,
+                    dst,
+                    scratch,
+                    ring: params.ring,
+                }));
+                let body = point.clone();
+                let mut replay: Box<dyn FnMut()> = record(
+                    &backend,
+                    &id,
+                    Box::new(move || {
+                        let point = &mut *body.borrow_mut();
+                        bootstrap_once(&point.module, &point.run, &mut point.dst, &mut point.scratch, point.ring);
+                    }),
+                );
+                // The first rerun is verified before any is timed.
+                replay();
+                {
+                    let point = point.borrow();
+                    point.module.synchronize();
+                    let budget: f64 = point.run.check(&point.module, &point.dst);
+                    println!("PRECISION backend={backend} op=gbfv_bootstrap_replayed params={id} noise_budget={budget:.1}b");
+                }
+                (point, replay)
+            });
+            bencher.iter(|| {
+                replay();
+                point.borrow().module.synchronize();
+            });
+        });
+    }
+    group.finish();
 }
