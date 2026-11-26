@@ -10,7 +10,7 @@ use anyhow::Result;
 use poulpy_core::{
     GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift,
     api::GLWEBytesOf,
-    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
+    layouts::{GLWEInfos, LWEInfos},
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecBytesOf, ModuleN},
@@ -19,7 +19,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
+        GBFVPlaintextToBackendRef,
         validation::{check_add_operands, check_add_pt_operands, check_plaintext_prepare_operands, check_scratch},
     },
     reference::encryption::{scale, scale_tmp_bytes},
@@ -47,9 +48,9 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     /// [`GBFVAddOps::gbfv_add_into`](crate::api::GBFVAddOps::gbfv_add_into) documents.
     fn gbfv_add_into_reference<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_into";
@@ -73,8 +74,8 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     /// [`GBFVAddOps::gbfv_add_assign`](crate::api::GBFVAddOps::gbfv_add_assign) documents.
     fn gbfv_add_assign_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_assign";
@@ -145,8 +146,8 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt_into";
@@ -175,7 +176,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt_assign";

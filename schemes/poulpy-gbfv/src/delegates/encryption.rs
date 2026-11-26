@@ -1,9 +1,7 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEPlaintextBytesOf,
-    layouts::{
-        GLWEInfos, GLWEPlaintextAlloc, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, ModuleCoreAlloc,
-    },
+    layouts::{GLWEInfos, GLWEPlaintextAlloc, GLWESecretPreparedToBackendRef, ModuleCoreAlloc},
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
@@ -14,8 +12,8 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVDecryptOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory},
     layouts::{
-        GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
     },
     oep::GBFVEncryptionImpl,
 };
@@ -41,7 +39,7 @@ impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        C: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        C: GBFVCiphertextToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
@@ -67,7 +65,7 @@ impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE> {
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<BE>,
-        C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        C: GBFVCiphertextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
         BE::gbfv_decrypt(self, pt, ct, ptxt_mod, sk, scratch)

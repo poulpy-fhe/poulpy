@@ -9,14 +9,13 @@ use std::{
 use poulpy_core::{
     ComponentNoise, ScratchArenaTakeGLWE,
     layouts::{
-        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut, LWEInfos,
-        ModuleCoreAlloc, Rank, SetBSGSMeta, TorusPrecision,
+        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut,
+        LWEInfos, ModuleCoreAlloc, Rank, SetBSGSMeta, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, ZnxWord};
 
 use super::GBFVPlaintextModulus;
-use poulpy_core::layouts::GLWELayout;
 
 /// A GBFV ciphertext: a [`GLWE`] ciphertext of a message modulo the plaintext modulus `t`,
 /// which it records.
@@ -292,6 +291,18 @@ impl<D: Data, W: ZnxWord> SetBSGSMeta for GBFVCiphertext<D, W> {
 
     fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
 }
+
+/// A GBFV ciphertext operand read on the backend: its GLWE view and layout and the plaintext
+/// modulus it records. Implemented for every type with the three.
+pub trait GBFVCiphertextToBackendRef<BE: Backend>: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos {}
+
+impl<BE: Backend, T> GBFVCiphertextToBackendRef<BE> for T where T: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos {}
+
+/// A GBFV ciphertext operand written on the backend, which records the plaintext modulus of the
+/// result. Implemented for every type with these bounds.
+pub trait GBFVCiphertextToBackendMut<BE: Backend>: GBFVCiphertextToBackendRef<BE> + GLWEToBackendMut<BE> + SetGBFVInfos {}
+
+impl<BE: Backend, T> GBFVCiphertextToBackendMut<BE> for T where T: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos {}
 
 /// The GLWE layout of `infos` at the precision `k`: its degree, `base2k` and rank.
 pub(crate) fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayout {

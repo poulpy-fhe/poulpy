@@ -2,10 +2,7 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::{
-    Base2K, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
-    LWEInfos,
-};
+use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, LWEInfos};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Backend, PrepareHint, ScratchArena},
@@ -15,8 +12,8 @@ use crate::{
     api::GBFVEncodingHostOps,
     encoding::{GBFVSparseMatrix, linear_map_from_matrix},
     layouts::{
-        GBFVBatchEncoder, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
-        SetGBFVInfos, linear_map_prepared::constant_layout,
+        GBFVBatchEncoder, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared,
+        GBFVPlaintextAlloc, GBFVPlaintextModulus, linear_map_prepared::constant_layout,
     },
     oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
 };
@@ -124,8 +121,8 @@ pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>;
 }
 

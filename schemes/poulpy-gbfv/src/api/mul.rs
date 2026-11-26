@@ -1,7 +1,7 @@
 //! Public GBFV multiplication.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetTensorKey, LWEInfos};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Backend, PrepareHint, ScratchArena},
@@ -9,8 +9,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
     },
     oep::GBFVMulImpl,
 };
@@ -91,8 +91,8 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 
     /// Computes `dst *= pt` in place.
     fn gbfv_mul_pt_assign<D>(
@@ -102,7 +102,7 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>;
 
     /// Scratch of [`Self::gbfv_mul_into`] and [`Self::gbfv_mul_assign`] for a destination of
     /// the layout of `res_infos`, ciphertexts of the layouts of `a_infos` (the destination's
@@ -133,9 +133,9 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
     /// Computes `dst *= a` in place, as [`Self::gbfv_mul_into`] does with `dst` as its first
@@ -149,8 +149,8 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
     /// Scratch of [`Self::gbfv_square_into`] and [`Self::gbfv_square_assign`] for a destination of the
@@ -178,8 +178,8 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
     /// Computes `dst = dst^2` in place.
@@ -191,7 +191,7 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>;
 
     /// Scratch of [`Self::gbfv_mul_prepared_into`] and [`Self::gbfv_mul_prepared_assign`] for a
@@ -214,8 +214,8 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
     /// Computes `dst *= b` in place, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`].
@@ -227,7 +227,7 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>;
 }
 
@@ -343,5 +343,5 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        A: GBFVCiphertextToBackendRef<BE>;
 }

@@ -13,7 +13,7 @@ use std::ops::Range;
 use anyhow::Result;
 use poulpy_core::{
     GLWECopy, GLWETrace,
-    layouts::{Degree, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, TorusPrecision},
+    layouts::{Degree, GGLWEInfos, GLWEInfos, GetAutomorphismKey, LWEInfos, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -21,7 +21,7 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     validation::{check_automorphism_key, check_scaled_trace_operands, check_scratch, scaled_trace_levels},
 };
 
@@ -70,8 +70,8 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {
@@ -106,7 +106,7 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {

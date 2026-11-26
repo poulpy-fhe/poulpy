@@ -1,10 +1,10 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVAutomorphismOps,
-    layouts::{GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
     oep::GBFVAutomorphismImpl,
 };
 
@@ -27,8 +27,8 @@ impl<BE: GBFVAutomorphismImpl> GBFVAutomorphismOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
     {
         BE::gbfv_automorphism_into(self, galois, dst, a, keys, scratch)
@@ -36,7 +36,7 @@ impl<BE: GBFVAutomorphismImpl> GBFVAutomorphismOps<BE> for Module<BE> {
 
     fn gbfv_automorphism_assign<D, H>(&self, galois: i64, dst: &mut D, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
     {
         BE::gbfv_automorphism_assign(self, galois, dst, keys, scratch)

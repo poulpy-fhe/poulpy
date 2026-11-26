@@ -1,8 +1,8 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::{GBFVInfos, SetGBFVInfos};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
 /// Backend contract of [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps).
 ///
@@ -32,8 +32,8 @@ pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
         H: GetAutomorphismKey<Self>;
 
     /// Reproduces
@@ -47,7 +47,7 @@ pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
         H: GetAutomorphismKey<Self>;
 }
 
@@ -81,12 +81,8 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_into_reference(
@@ -102,9 +98,7 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_assign_reference(

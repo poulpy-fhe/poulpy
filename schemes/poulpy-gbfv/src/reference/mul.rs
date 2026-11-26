@@ -38,8 +38,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
         validation::{
             check_ciphertext_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
             check_plaintext_prepare_operands, check_plaintext_scaled_prepare_operands, check_scratch, check_tensor_key,
@@ -191,8 +191,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_pt_into";
@@ -217,7 +217,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         Self: ModuleN + GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_pt_assign";
@@ -308,9 +308,9 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
@@ -352,8 +352,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
@@ -425,8 +425,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
@@ -470,7 +470,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
@@ -541,7 +541,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
             + VecZnxBigNormalize<BE>
@@ -618,8 +618,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN + GLWEPreparedTensoring<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
@@ -651,7 +651,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN + GLWEPreparedTensoring<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {

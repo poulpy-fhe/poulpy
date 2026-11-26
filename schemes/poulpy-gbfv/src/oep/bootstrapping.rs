@@ -10,7 +10,7 @@ use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVInfos, SetGBFVInfos,
+        GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     },
     oep::{
         GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl,
@@ -85,8 +85,8 @@ pub unsafe trait GBFVBootstrappingImpl:
             + GLWEShift<Self>
             + GLWEPolynomialEvaluation<Self>,
         GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
-        D: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
         K: GBFVBootstrappingKeys<Self>,
     {
         gbfv_bootstrap_derived(module, dst, a, setup, keys, scratch)

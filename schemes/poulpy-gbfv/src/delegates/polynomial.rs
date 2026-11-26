@@ -16,8 +16,8 @@ use crate::{
         GBFVPolynomialPreparedFactory,
     },
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
     oep::GBFVPolynomialImpl,
 };
@@ -69,8 +69,8 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
         BE::gbfv_polynomial_evaluate(self, dst, x, poly, ptxt_mod, tsk, scratch)

@@ -1,10 +1,10 @@
 use anyhow::Result;
 use dashu_int::UBig;
-use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
-    layouts::{GBFVGrid, GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
     oep::derived::grid::{gbfv_round_to_grid_derived, gbfv_round_to_grid_tmp_bytes_derived},
 };
 
@@ -76,8 +76,8 @@ pub unsafe trait GBFVGridImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
     {
         gbfv_round_to_grid_derived(module, grid, dst, a, scratch)
     }

@@ -31,8 +31,8 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut,
-    GBFVPlaintextToBackendRef, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
     coeffs::upload_coeffs,
     validation::{check_decryption_operands, check_encryption_operands, check_scratch},
 };
@@ -86,7 +86,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        C: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        C: GBFVCiphertextToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         Self: ModuleN
@@ -165,7 +165,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<BE>,
-        C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        C: GBFVCiphertextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         Self: ModuleN
             + GLWEDecrypt<BE>

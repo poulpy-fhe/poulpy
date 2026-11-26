@@ -1,11 +1,10 @@
 //! Public rounding of GBFV ciphertexts to a grid.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVGrid, GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
     oep::GBFVGridImpl,
 };
 
@@ -37,6 +36,6 @@ pub trait GBFVGridOps<BE: GBFVGridImpl> {
     /// Writes `a` rounded to the grid of `grid` into `dst`.
     fn gbfv_round_to_grid<D, A>(&self, grid: &GBFVGrid<BE>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 }

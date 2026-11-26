@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetTensorKey};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Module, ScratchArena},
@@ -8,8 +8,8 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory},
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
-        GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
     },
     oep::GBFVMulImpl,
 };
@@ -32,15 +32,15 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
     {
         BE::gbfv_mul_pt_into(self, dst, a, pt, scratch)
     }
 
     fn gbfv_mul_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextPrepared<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
     {
         BE::gbfv_mul_pt_assign(self, dst, pt, scratch)
     }
@@ -72,9 +72,9 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_into(self, dst, a, b, ptxt_mod, tsk, scratch)
@@ -89,8 +89,8 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_assign(self, dst, a, ptxt_mod, tsk, scratch)
@@ -120,8 +120,8 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_square_into(self, dst, a, ptxt_mod, tsk, scratch)
@@ -135,7 +135,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_square_assign(self, dst, ptxt_mod, tsk, scratch)
@@ -159,8 +159,8 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_prepared_into(self, dst, a, b, tsk, scratch)
@@ -174,7 +174,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_prepared_assign(self, dst, b, tsk, scratch)
@@ -239,7 +239,7 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        A: GBFVCiphertextToBackendRef<BE>,
     {
         BE::gbfv_ciphertext_prepare(self, res, a, ptxt_mod, scratch)
     }

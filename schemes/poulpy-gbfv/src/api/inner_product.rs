@@ -1,13 +1,11 @@
 //! Public inner product of GBFV bootstrapping.
 
 use anyhow::Result;
-use poulpy_core::layouts::{
-    GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision, prepared::GGLWEPreparedBackendRef,
-};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVGrid, GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
     oep::GBFVInnerProductImpl,
 };
 
@@ -71,6 +69,6 @@ pub trait GBFVInnerProductOps<BE: GBFVInnerProductImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 }

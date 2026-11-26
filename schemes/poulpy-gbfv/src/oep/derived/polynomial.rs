@@ -21,18 +21,18 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::layout_at;
 use crate::{
     api::{
         GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextPreparedFactory,
         GBFVPlaintextScaledFactory,
     },
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialBabyStep, GBFVPolynomialPrepared,
-        ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
+        GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialBabyStep,
+        GBFVPolynomialPrepared, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         coeffs::upload_coeffs,
+        layout_at,
         validation::{
             check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands,
             check_polynomial_prepare_operands, check_scratch,
@@ -88,11 +88,11 @@ fn term<BE: Backend>(coeffs: &GBFVPolynomialBabyStep<BE>, idx: usize) -> Result<
 
 impl<BE, A, R> GLWEBSGSOps<BE, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, A, R> for GBFVBSGSOps<'_, BE>
 where
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    A: GBFVCiphertextToBackendRef<BE>,
     BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
     Module<BE>: GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    R: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+    R: GBFVCiphertextToBackendMut<BE>,
 {
     type Prepared = GBFVCiphertextPrepared<BE>;
 
@@ -444,8 +444,8 @@ where
     Module<BE>:
         GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    D: GBFVCiphertextToBackendMut<BE>,
+    A: GBFVCiphertextToBackendRef<BE>,
     H: GetTensorKey<BE> + GGLWEInfos,
 {
     const OP: &str = "gbfv_polynomial_evaluate";

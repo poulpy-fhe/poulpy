@@ -10,21 +10,18 @@ use anyhow::Result;
 use poulpy_core::{
     GLWEKeyswitch, GLWEShift,
     api::GLWEBytesOf,
-    layouts::{
-        GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
-        prepared::GGLWEPreparedBackendRef,
-    },
+    layouts::{GGLWEInfos, GLWEInfos, GLWELayout, LWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef},
 };
 use poulpy_hal::{
     api::ModuleN,
     layouts::{Module, ScratchArena},
 };
 
-use crate::layouts::layout_at;
 use crate::{
     api::GBFVGridOps,
     layouts::{
-        GBFVGrid, GBFVInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        layout_at,
         validation::{check_inner_product_operands, check_keyswitch_key, check_scratch},
     },
     oep::GBFVGridImpl,
@@ -86,8 +83,8 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
         const OP: &str = "gbfv_inner_product";

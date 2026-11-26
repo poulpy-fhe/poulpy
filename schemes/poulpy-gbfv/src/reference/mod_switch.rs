@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use poulpy_core::{
     GLWECopy, ScratchArenaTakeGLWE,
     api::GLWEBytesOf,
-    layouts::{GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, SetK, TorusPrecision},
+    layouts::{GLWEInfos, GLWELayout, SetK, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -20,7 +20,7 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     validation::{check_mod_switch_operands, check_scratch},
 };
 
@@ -58,8 +58,8 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     /// documents.
     fn gbfv_mod_switch_into_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch_into";
@@ -85,7 +85,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos + SetK,
+        D: GBFVCiphertextToBackendMut<BE> + SetK,
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch_assign";

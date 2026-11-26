@@ -21,7 +21,8 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextOwned, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
+    GBFVPlaintextOwned,
     coeffs::upload_coeffs,
     linear_map_prepared::constant_layout,
     validation::{check_automorphism_key, check_linear_map_operands, check_linear_map_prepare_operands, check_scratch},
@@ -134,8 +135,8 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
     ) -> Result<()>
     where
         Self: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
         const OP: &str = "gbfv_linear_map_apply_into";

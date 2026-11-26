@@ -1,11 +1,11 @@
 //! Public GBFV scaled trace.
 
 use anyhow::Result;
-use poulpy_core::layouts::{Degree, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey};
+use poulpy_core::layouts::{Degree, GGLWEInfos, GLWEInfos, GetAutomorphismKey};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
     oep::GBFVScaledTraceImpl,
 };
 
@@ -64,8 +64,8 @@ pub trait GBFVScaledTraceOps<BE: GBFVScaledTraceImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>;
 
     /// Replaces `dst` by its scaled trace onto the subring of degree `subring_n`.
@@ -77,6 +77,6 @@ pub trait GBFVScaledTraceOps<BE: GBFVScaledTraceImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>;
 }

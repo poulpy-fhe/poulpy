@@ -13,7 +13,7 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos,
+    GBFVCiphertextToBackendRef,
     coeffs::download_coeffs,
     validation::{check_noise_budget_operands, check_scratch},
 };
@@ -45,7 +45,7 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     /// its ring, or `scratch` is below [`Self::gbfv_noise_budget_host_tmp_bytes`].
     fn gbfv_noise_budget_host<C, S>(&self, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<f64>
     where
-        C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        C: GBFVCiphertextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
         let ptxt_mod = check_noise_budget_operands(self.n(), ct, sk)?;

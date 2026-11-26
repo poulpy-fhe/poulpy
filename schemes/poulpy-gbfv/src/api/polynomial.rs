@@ -5,8 +5,8 @@ use dashu_int::IBig;
 use poulpy_core::{
     GLWEPlaintextBytesOf,
     layouts::{
-        Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
-        LWEInfos, ModuleCoreAlloc, Parity, TorusPrecision,
+        Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEPlaintextLayout, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity,
+        TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -16,8 +16,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendRef,
-        GBFVPolynomialPrepared, SetGBFVInfos, plaintext_scaled_layout,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, plaintext_scaled_layout,
         polynomial_prepared::{polynomial_degree, polynomial_log_split},
     },
     oep::GBFVPolynomialImpl,
@@ -87,8 +87,8 @@ pub trait GBFVPolynomialOps<BE: GBFVPolynomialImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos;
 }
 

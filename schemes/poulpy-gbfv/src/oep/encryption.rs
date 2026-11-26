@@ -1,15 +1,15 @@
 #![allow(clippy::too_many_arguments)]
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef};
 use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut,
-    GBFVPlaintextToBackendRef, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
 };
 
 /// Backend contract of [`GBFVEncryptOps`](crate::api::GBFVEncryptOps) and
@@ -47,7 +47,7 @@ pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        C: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
+        C: GBFVCiphertextToBackendMut<Self>,
         P: GBFVPlaintextToBackendRef<Self>,
         S: GLWESecretPreparedToBackendRef<Self> + GLWEInfos;
 
@@ -70,7 +70,7 @@ pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendMut<Self>,
-        C: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        C: GBFVCiphertextToBackendRef<Self>,
         S: GLWESecretPreparedToBackendRef<Self> + GLWEInfos;
 
     /// Scratch bound of [`Self::gbfv_plaintext_modulus_prepare_host`]; may report less than the
@@ -121,9 +121,7 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                C: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
+                C: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
                 S: ::poulpy_core::layouts::GLWESecretPreparedToBackendRef<Self> + ::poulpy_core::layouts::GLWEInfos,
             {
@@ -155,9 +153,7 @@ macro_rules! impl_gbfv_encryption_reference_full {
             ) -> $crate::__private::anyhow::Result<()>
             where
                 P: $crate::layouts::GBFVPlaintextToBackendMut<Self>,
-                C: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                C: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 S: ::poulpy_core::layouts::GLWESecretPreparedToBackendRef<Self> + ::poulpy_core::layouts::GLWEInfos,
             {
                 $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference(

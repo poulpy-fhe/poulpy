@@ -1,8 +1,11 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos};
+use crate::layouts::{
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
+    GBFVPlaintextToBackendRef,
+};
 
 /// Backend contract of [`GBFVAddOps`](crate::api::GBFVAddOps).
 ///
@@ -29,17 +32,17 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
+        B: GBFVCiphertextToBackendRef<Self>;
 
     /// Reproduces
     /// [`gbfv_add_assign_reference`](crate::reference::add::GBFVAddReference::gbfv_add_assign_reference)
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
     fn gbfv_add_assign<D, A>(module: &Module<Self>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>;
 
     /// Scratch bound of [`Self::gbfv_plaintext_scale`]; may report less than the reference,
     /// never less than the body takes.
@@ -75,8 +78,8 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>;
 
     /// Reproduces
     /// [`gbfv_add_pt_assign_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference)
@@ -88,7 +91,7 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos;
+        D: GBFVCiphertextToBackendMut<Self>;
 }
 
 /// Selects the reference implementation of `GBFVAddImpl` for `$be`.
@@ -108,15 +111,9 @@ macro_rules! impl_gbfv_add_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
-                B: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
+                B: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
                 $crate::reference::add::GBFVAddReference::gbfv_add_into_reference(module, dst, a, b, scratch)
             }
@@ -128,12 +125,8 @@ macro_rules! impl_gbfv_add_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
                 $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, dst, a, scratch)
             }
@@ -170,12 +163,8 @@ macro_rules! impl_gbfv_add_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
                 $crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference(module, dst, a, pt, scratch)
             }
@@ -187,9 +176,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
             {
                 $crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference(module, dst, pt, scratch)
             }

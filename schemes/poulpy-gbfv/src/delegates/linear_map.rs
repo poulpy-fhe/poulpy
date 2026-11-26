@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey};
+use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GetAutomorphismKey, GetTensorKey};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Module, ScratchArena},
@@ -7,7 +7,7 @@ use poulpy_hal::{
 
 use crate::{
     api::{GBFVLinearMapOps, GBFVLinearMapPreparedFactory},
-    layouts::{GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared},
     oep::GBFVLinearMapImpl,
 };
 
@@ -36,8 +36,8 @@ impl<BE: GBFVLinearMapImpl> GBFVLinearMapOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
         BE::gbfv_linear_map_apply_into(self, dst, a, map, keys, scratch)

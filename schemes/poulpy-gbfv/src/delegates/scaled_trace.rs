@@ -1,10 +1,10 @@
 use anyhow::Result;
-use poulpy_core::layouts::{Degree, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey};
+use poulpy_core::layouts::{Degree, GGLWEInfos, GLWEInfos, GetAutomorphismKey};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVScaledTraceOps,
-    layouts::{GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
     oep::GBFVScaledTraceImpl,
 };
 
@@ -31,8 +31,8 @@ impl<BE: GBFVScaledTraceImpl> GBFVScaledTraceOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
     {
         BE::gbfv_scaled_trace(self, subring_n, dst, a, keys, scratch)
@@ -46,7 +46,7 @@ impl<BE: GBFVScaledTraceImpl> GBFVScaledTraceOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
     {
         BE::gbfv_scaled_trace_assign(self, subring_n, dst, keys, scratch)

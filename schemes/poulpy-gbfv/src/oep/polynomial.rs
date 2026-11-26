@@ -10,8 +10,8 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::{GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory},
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
     oep::{
         GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl,
@@ -106,8 +106,8 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
             + GLWEShift<Self>
             + GLWEPolynomialEvaluation<Self>,
         GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
         H: GetTensorKey<Self> + GGLWEInfos,
     {
         gbfv_polynomial_evaluate_derived(module, dst, x, poly, ptxt_mod, tsk, scratch)

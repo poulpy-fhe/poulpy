@@ -12,13 +12,13 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
 
-use crate::layouts::layout_at;
 use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
-        GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVInfos, GBFVPlaintextModulusPreparedInfos,
+        ScratchArenaTakeGBFVCiphertext, layout_at,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
     oep::GBFVBootstrappingImpl,
@@ -201,8 +201,8 @@ where
     Module<BE>:
         GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    D: GBFVCiphertextToBackendMut<BE>,
+    A: GBFVCiphertextToBackendRef<BE>,
     K: GBFVBootstrappingKeys<BE>,
 {
     const OP: &str = "gbfv_bootstrap";
@@ -236,8 +236,8 @@ where
     Module<BE>:
         GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    D: GBFVCiphertextToBackendMut<BE>,
+    A: GBFVCiphertextToBackendRef<BE>,
     K: GBFVBootstrappingKeys<BE>,
 {
     let moduli = setup.moduli();

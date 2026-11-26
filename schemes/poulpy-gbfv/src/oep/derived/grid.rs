@@ -2,12 +2,12 @@
 //! and records the metadata of the destination.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     layouts::{
-        GBFVGrid, GBFVInfos, SetGBFVInfos,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid,
         validation::{check_grid_operands, check_scratch},
     },
     oep::GBFVGridImpl,
@@ -30,8 +30,8 @@ pub(crate) fn gbfv_round_to_grid_derived<BE, D, A>(
 ) -> Result<()>
 where
     BE: GBFVGridImpl,
-    D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    D: GBFVCiphertextToBackendMut<BE>,
+    A: GBFVCiphertextToBackendRef<BE>,
 {
     const OP: &str = "gbfv_round_to_grid";
     check_grid_operands(OP, module.n(), &*dst, a)?;

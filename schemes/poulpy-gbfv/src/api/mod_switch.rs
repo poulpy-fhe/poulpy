@@ -1,11 +1,11 @@
 //! Public GBFV modulus switch: the change of a ciphertext's torus precision.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, SetK, TorusPrecision};
+use poulpy_core::layouts::{GLWEInfos, SetK, TorusPrecision};
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
     oep::GBFVModSwitchImpl,
 };
 
@@ -45,11 +45,11 @@ pub trait GBFVModSwitchOps<BE: GBFVModSwitchImpl> {
     /// Writes `a` at the precision of `dst` into `dst`.
     fn gbfv_mod_switch_into<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 
     /// Rounds `dst` to the precision `k` in place.
     fn gbfv_mod_switch_assign<D>(&self, dst: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos + SetK;
+        D: GBFVCiphertextToBackendMut<BE> + SetK;
 }

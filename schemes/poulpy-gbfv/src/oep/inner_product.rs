@@ -1,11 +1,9 @@
 use anyhow::Result;
-use poulpy_core::layouts::{
-    GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision, prepared::GGLWEPreparedBackendRef,
-};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    layouts::{GBFVGrid, GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
     oep::GBFVGridImpl,
 };
 
@@ -53,8 +51,8 @@ pub unsafe trait GBFVInnerProductImpl: GBFVGridImpl {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>;
 }
 
 /// Selects the reference implementation of `GBFVInnerProductImpl` for `$be`.
@@ -99,12 +97,8 @@ macro_rules! impl_gbfv_inner_product_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
                 $crate::reference::inner_product::GBFVInnerProductReference::gbfv_inner_product_reference(
                     module,

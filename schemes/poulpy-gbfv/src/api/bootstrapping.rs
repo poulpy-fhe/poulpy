@@ -1,11 +1,14 @@
 //! Public GBFV bootstrapping: ring and field bootstrapping.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
-    layouts::{GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVInfos, SetGBFVInfos},
+    layouts::{
+        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
+        GBFVCiphertextToBackendRef,
+    },
     oep::GBFVBootstrappingImpl,
 };
 
@@ -108,7 +111,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         K: GBFVBootstrappingKeys<BE>;
 }

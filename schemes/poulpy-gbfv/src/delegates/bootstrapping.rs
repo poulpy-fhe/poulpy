@@ -10,7 +10,7 @@ use crate::{
     api::{GBFVBootstrappingOps, GBFVCiphertextPreparedFactory},
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVInfos, SetGBFVInfos,
+        GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     },
     oep::GBFVBootstrappingImpl,
 };
@@ -44,8 +44,8 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         K: GBFVBootstrappingKeys<BE>,
     {
         BE::gbfv_bootstrap(self, dst, a, setup, keys, scratch)

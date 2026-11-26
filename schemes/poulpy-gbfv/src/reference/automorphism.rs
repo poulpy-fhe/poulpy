@@ -10,7 +10,7 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEAutomorphism, GLWEShift,
-    layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, TorusPrecision},
+    layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey, LWEInfos, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -18,7 +18,7 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, SetGBFVInfos,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     validation::{check_automorphism_key, check_automorphism_operands, check_scratch},
 };
 
@@ -61,8 +61,8 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {
@@ -104,7 +104,7 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {

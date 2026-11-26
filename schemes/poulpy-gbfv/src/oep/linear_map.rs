@@ -1,8 +1,8 @@
 use anyhow::Result;
-use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey};
+use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GetAutomorphismKey, GetTensorKey};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::{GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, SetGBFVInfos};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared};
 
 /// Backend contract of [`GBFVLinearMapOps`](crate::api::GBFVLinearMapOps).
 ///
@@ -52,8 +52,8 @@ pub unsafe trait GBFVLinearMapImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<Self> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<Self>,
+        A: GBFVCiphertextToBackendRef<Self>,
         H: GetAutomorphismKey<Self> + GetTensorKey<Self>;
 }
 
@@ -109,12 +109,8 @@ macro_rules! impl_gbfv_linear_map_reference_full {
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
-                D: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::SetGBFVInfos,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + ::poulpy_core::layouts::GLWEInfos
-                    + $crate::layouts::GBFVInfos,
+                D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self> + ::poulpy_core::layouts::GetTensorKey<Self>,
             {
                 $crate::reference::linear_map::GBFVLinearMapReference::gbfv_linear_map_apply_into_reference(

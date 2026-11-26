@@ -3,14 +3,14 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEPlaintextBytesOf,
-    layouts::{GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, ModuleCoreAlloc},
+    layouts::{GLWEInfos, GLWEPlaintextAlloc, ModuleCoreAlloc},
 };
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::{
     layouts::{
-        GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
-        GBFVPlaintextToBackendRef, SetGBFVInfos, plaintext_scaled_layout,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, plaintext_scaled_layout,
     },
     oep::GBFVAddImpl,
 };
@@ -56,15 +56,15 @@ pub trait GBFVAddOps<BE: GBFVAddImpl> {
     /// Computes `dst = a + b`.
     fn gbfv_add_into<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        B: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVCiphertextToBackendRef<BE>;
 
     /// Computes `dst += a` in place; `dst` must record the plaintext modulus of `a`.
     fn gbfv_add_assign<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 
     /// Computes `dst = a + pt`, with `pt` scaled for the layout of `dst`.
     fn gbfv_add_pt_into<D, A>(
@@ -75,13 +75,13 @@ pub trait GBFVAddOps<BE: GBFVAddImpl> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>;
 
     /// Computes `dst += pt` in place, with `pt` scaled for the layout of `dst`.
     fn gbfv_add_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos;
+        D: GBFVCiphertextToBackendMut<BE>;
 }
 
 /// Allocates, sizes and scales [`GBFVPlaintextScaled`] on a module. The scaling goes through

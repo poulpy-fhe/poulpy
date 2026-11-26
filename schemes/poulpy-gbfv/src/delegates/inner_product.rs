@@ -1,12 +1,10 @@
 use anyhow::Result;
-use poulpy_core::layouts::{
-    GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision, prepared::GGLWEPreparedBackendRef,
-};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVInnerProductOps,
-    layouts::{GBFVGrid, GBFVInfos, SetGBFVInfos},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
     oep::GBFVInnerProductImpl,
 };
 
@@ -48,8 +46,8 @@ impl<BE: GBFVInnerProductImpl> GBFVInnerProductOps<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
     {
         BE::gbfv_inner_product(self, grid, dst, a, sparse_k, dense_to_sparse, sparse_to_dense, scratch)
     }
