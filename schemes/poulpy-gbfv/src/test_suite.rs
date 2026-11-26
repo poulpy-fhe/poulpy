@@ -46,7 +46,7 @@ use crate::{
         GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps, GBFVGridOps, GBFVInnerProductOps, GBFVKeyswitchOps,
         GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps,
-        GBFVPtxtModSwitchOps, GBFVScaledTraceOps,
+        GBFVScaledTraceOps,
     },
     bootstrapping_constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors, slot_to_coeff_position},
@@ -65,7 +65,7 @@ use crate::{
     oep::{
         GBFVAddImpl, GBFVAutomorphismImpl, GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl,
         GBFVInnerProductImpl, GBFVKeyswitchImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl, GBFVPolynomialImpl,
-        GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
+        GBFVScaledTraceImpl,
     },
     polynomial::{LutSymmetry, galois_inverse, lowest_digit_removal_polynomial, lut_polynomial},
 };
@@ -6870,20 +6870,7 @@ where
     }
 }
 
-/// Switches `ct` to the modulus `target` of `moduli`.
-fn switch_ptxt_mod<BE>(
-    module: &Module<BE>,
-    ct: &mut GBFVCiphertextOwned<BE>,
-    moduli: &GBFVBootstrappingModuli<BE>,
-    target: GBFVBootstrappingModulus,
-) -> Result<()>
-where
-    BE: GBFVPtxtModSwitchImpl + GBFVEncodingImpl,
-{
-    module.gbfv_switch_ptxt_mod_assign(ct, moduli, target)
-}
-
-/// `gbfv_switch_ptxt_mod_assign` reinterprets a ciphertext of `m` under `t` as one of
+/// `GBFVBootstrappingModuli::switch_ptxt_mod` reinterprets a ciphertext of `m` under `t` as one of
 /// `(M / t) m` under each target `M`: `beta m` under `p`, `beta = p / t` the numerator of
 /// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the Magma binomial, a dense `t`
 /// and an integer `t` whose square exceeds a word. The data and the canonical flag are
@@ -6892,7 +6879,7 @@ where
 /// decrypts to `m` again.
 pub fn test_gbfv_switch_ptxt_mod<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVPtxtModSwitchImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     use GBFVBootstrappingModulus::{P, PSquare, T, TSquare};
@@ -6946,34 +6933,34 @@ where
 
         let context: String = format!("t={:?}", t.ptxt_mod());
         for target in [P, TSquare, PSquare, T] {
-            switch_ptxt_mod(module, &mut ct, &moduli, target).unwrap();
+            moduli.switch_ptxt_mod(&mut ct, target).unwrap();
             check(&ct, target, &format!("{context}: t -> {target:?}"));
-            switch_ptxt_mod(module, &mut ct, &moduli, T).unwrap();
+            moduli.switch_ptxt_mod(&mut ct, T).unwrap();
             check(&ct, T, &format!("{context}: {target:?} -> t"));
         }
         for path in [[P, PSquare], [TSquare, P], [PSquare, TSquare]] {
             for &target in &path {
-                switch_ptxt_mod(module, &mut ct, &moduli, target).unwrap();
+                moduli.switch_ptxt_mod(&mut ct, target).unwrap();
             }
             check(&ct, path[1], &format!("{context}: t -> {path:?}"));
         }
     }
 }
 
-/// `gbfv_switch_ptxt_mod_assign` refuses, leaving the ciphertext unchanged, a ciphertext that
-/// records no plaintext modulus, one that records a modulus outside the bootstrapping moduli,
-/// even the `t` of other moduli, and one above the module degree.
+/// `GBFVBootstrappingModuli::switch_ptxt_mod` refuses, leaving the ciphertext unchanged, a
+/// ciphertext that records no plaintext modulus and one that records a modulus outside the
+/// bootstrapping moduli, even the `t` of other moduli.
 pub fn test_gbfv_switch_ptxt_mod_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVPtxtModSwitchImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    const OP: &str = "gbfv_switch_ptxt_mod_assign";
+    const OP: &str = "plaintext modulus switch";
     let n: usize = module.n();
     let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &magma_modulus(), 2, 9).unwrap();
     let refused = |ct: &mut GBFVCiphertextOwned<BE>, message: &str| {
         let before = ciphertext_state::<BE>(ct);
-        let err = switch_ptxt_mod(module, ct, &moduli, GBFVBootstrappingModulus::P).unwrap_err();
+        let err = moduli.switch_ptxt_mod(ct, GBFVBootstrappingModulus::P).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
             ciphertext_state::<BE>(ct) == before,
@@ -6989,10 +6976,6 @@ where
         GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), 2, 3).unwrap();
     ct.set_ptxt_mod(other.t().clone());
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
-
-    let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(2 * n, 1));
-    above.set_ptxt_mod(moduli.t().clone());
-    refused(&mut above, "the ciphertext degree exceeds the module degree");
 }
 
 /// The bootstrapping moduli of the Magma modulus `X^32 - 2`: `t` of degree 16 and `p = 65537`,
@@ -8854,9 +8837,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
 
         let mut cur: GBFVCiphertextOwned<BE> = switch(a, levels.leading_k);
-        module
-            .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::P)
-            .unwrap();
+        moduli.switch_ptxt_mod(&mut cur, GBFVBootstrappingModulus::P).unwrap();
         let mut deferred_started: bool = false;
         for step in bootstrapping_steps(setup) {
             let deferred: bool = matches!(step, SlotToCoeff(i) if i < setup.stc_deferred());
@@ -8866,15 +8847,13 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
                 } else {
                     GBFVBootstrappingModulus::T
                 };
-                module.gbfv_switch_ptxt_mod_assign(&mut cur, moduli, modulus).unwrap();
+                moduli.switch_ptxt_mod(&mut cur, modulus).unwrap();
                 if cur.k() != levels.poly_k {
                     cur = switch(&cur, levels.poly_k);
                 }
             }
             if deferred && !deferred_started {
-                module
-                    .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::P)
-                    .unwrap();
+                moduli.switch_ptxt_mod(&mut cur, GBFVBootstrappingModulus::P).unwrap();
                 deferred_started = true;
             }
             let out_k: TorusPrecision = match step {
@@ -8952,9 +8931,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             cur = out;
         }
         assert!(stop.is_none(), "{stop:?} is not a step of the setup");
-        module
-            .gbfv_switch_ptxt_mod_assign(&mut cur, moduli, GBFVBootstrappingModulus::T)
-            .unwrap();
+        moduli.switch_ptxt_mod(&mut cur, GBFVBootstrappingModulus::T).unwrap();
         let k: TorusPrecision = cur.k();
         (cur, k)
     }
@@ -9844,7 +9821,7 @@ where
         } else {
             GBFVBootstrappingModulus::T
         };
-        module.gbfv_switch_ptxt_mod_assign(&mut ct, moduli, which).unwrap();
+        moduli.switch_ptxt_mod(&mut ct, which).unwrap();
 
         let decrypted: Vec<IBig> = decrypt(
             module,

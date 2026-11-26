@@ -2,10 +2,11 @@
 
 use std::{fmt, sync::Arc};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
+use poulpy_core::layouts::GLWEToBackendMut;
 use poulpy_hal::layouts::Module;
 
-use super::{GBFVBatchEncoder, GBFVPlaintextModulus};
+use super::{GBFVBatchEncoder, GBFVPlaintextModulus, SetGBFVInfos};
 use crate::oep::GBFVEncodingImpl;
 
 /// One of the four plaintext moduli of [`GBFVBootstrappingModuli`].
@@ -125,5 +126,39 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
             GBFVBootstrappingModulus::P => &self.p,
             GBFVBootstrappingModulus::PSquare => &self.p_square,
         }
+    }
+
+    /// Switches `dst` to the modulus `target`, Magma's `SetPlaintextModulus`.
+    ///
+    /// The switch reinterprets the ciphertext under another of the four moduli: its phase, data
+    /// and canonical flag are unchanged, it records the instance of `target` held here and, as
+    /// an evaluation output, no noise estimate. A ciphertext of `m / M` under the modulus `M` is
+    /// then one of `(M' / M) m / M'` under the target `M'`: from `t` to `p` the message becomes
+    /// `beta m`, `beta = p / t` a ring element, and from `p` back to `t` a message `beta m`
+    /// becomes `m`. The message stays exact only when `(M' / M) m` is a ring element; the switch
+    /// checks neither that nor the noise budget, which is relative to `1 / M'` afterwards.
+    ///
+    /// The moduli share one batch encoder, so the switch keeps the slots aligned. No backend
+    /// data is read or written, so the switch takes no module and no scratch.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, when the ciphertext records no plaintext modulus, or one that is none of
+    /// the four moduli.
+    pub fn switch_ptxt_mod<D>(&self, dst: &mut D, target: GBFVBootstrappingModulus) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + SetGBFVInfos,
+    {
+        const OP: &str = "plaintext modulus switch";
+        let recorded = dst
+            .ptxt_mod()
+            .ok_or_else(|| anyhow!("{OP}: the ciphertext records no plaintext modulus"))?;
+        ensure!(
+            GBFVBootstrappingModulus::ALL.iter().any(|&which| self.get(which) == recorded),
+            "{OP}: the ciphertext records none of the bootstrapping moduli"
+        );
+        dst.set_ptxt_mod(self.get(target).clone());
+        dst.set_noise(None);
+        Ok(())
     }
 }

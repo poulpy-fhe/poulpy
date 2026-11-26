@@ -14,14 +14,14 @@ use crate::{
     },
     oep::{
         GBFVAddImpl, GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl,
-        GBFVPtxtModSwitchImpl, GBFVScaledTraceImpl,
+        GBFVScaledTraceImpl,
         derived::bootstrapping::{gbfv_bootstrap_tmp_bytes_derived, gbfv_field_bootstrap_derived, gbfv_ring_bootstrap_derived},
     },
 };
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
-/// Both methods are derived defaults composing the plaintext modulus switch, the modulus switch,
+/// Both methods are derived defaults composing the modulus switch,
 /// the linear maps, the inner product, the scaled trace and the products and sums of the
 /// polynomial evaluation through the selected backend, the polynomial evaluated by the body of
 /// the derived polynomial evaluation with its powers in the arena;
@@ -34,14 +34,7 @@ use crate::{
 /// defaults do. The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait GBFVBootstrappingImpl:
-    GBFVEncodingImpl
-    + GBFVPtxtModSwitchImpl
-    + GBFVModSwitchImpl
-    + GBFVLinearMapImpl
-    + GBFVInnerProductImpl
-    + GBFVScaledTraceImpl
-    + GBFVMulImpl
-    + GBFVAddImpl
+    GBFVEncodingImpl + GBFVModSwitchImpl + GBFVLinearMapImpl + GBFVInnerProductImpl + GBFVScaledTraceImpl + GBFVMulImpl + GBFVAddImpl
 {
     /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, two ciphertexts carved at the setup's
     /// layout beside the largest query of the steps, the automorphism keys at each layout of
@@ -66,7 +59,8 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// `RingBootstrapping` on the setup's precision schedule
     /// ([`GBFVBootstrappingSetupPrepared::levels`]) in `gbfv_bootstrap_steps`:
     /// [`GBFVModSwitchImpl::gbfv_mod_switch_into`] of the input to `leading_k` in the arena,
-    /// [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`,
+    /// the relabeling to `p`
+    /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// [`GBFVLinearMapImpl::gbfv_linear_map_apply_into`] for the leading SlotToCoeff stages,
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p^2`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
@@ -122,7 +116,7 @@ pub unsafe trait GBFVBootstrappingImpl:
 
     /// Default body: `gbfv_field_bootstrap_derived`, the checks of every step, then Magma's
     /// `FieldBootstrapping` in `gbfv_bootstrap_steps`, on the schedule as for
-    /// [`Self::gbfv_ring_bootstrap`]: [`GBFVPtxtModSwitchImpl::gbfv_switch_ptxt_mod_assign`] to `p`, the
+    /// [`Self::gbfv_ring_bootstrap`]: the relabeling to `p`, the
     /// SlotToCoeff stages (or [`GBFVMulImpl::gbfv_mul_pt_into`] by the multiplier without any),
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p`,
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or

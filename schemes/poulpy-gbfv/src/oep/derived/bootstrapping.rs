@@ -382,7 +382,7 @@ where
     // Switch down to the leading precision, then to the BFV domain.
     buf_a.set_k(levels.leading_k);
     BE::gbfv_mod_switch_into(module, &mut buf_a, a, &mut rest)?;
-    assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, GBFVBootstrappingModulus::P));
+    assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
 
     // SlotToCoeff before the inner product, or the field multiplier without any stage.
     let deferred: usize = setup.stc_deferred();
@@ -424,7 +424,7 @@ where
     } else {
         GBFVBootstrappingModulus::T
     };
-    assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, modulus));
+    assign!(|cur| moduli.switch_ptxt_mod(cur, modulus));
 
     // The polynomial, at the precision it is prepared for.
     let current_k: TorusPrecision = if in_b { buf_b.k() } else { buf_a.k() };
@@ -454,7 +454,7 @@ where
 
     // The deferred SlotToCoeff stages of ring bootstrapping.
     if deferred > 0 {
-        assign!(|cur| BE::gbfv_switch_ptxt_mod_assign(module, cur, moduli, GBFVBootstrappingModulus::P));
+        assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
         for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
             step!(k, index + 1 == deferred, |out, inp| BE::gbfv_linear_map_apply_into(
                 module, out, inp, map, keys, &mut rest
@@ -462,5 +462,5 @@ where
         }
     }
     debug_assert!(in_dst, "the last step wrote the destination");
-    BE::gbfv_switch_ptxt_mod_assign(module, dst, moduli, GBFVBootstrappingModulus::T)
+    moduli.switch_ptxt_mod(dst, GBFVBootstrappingModulus::T)
 }

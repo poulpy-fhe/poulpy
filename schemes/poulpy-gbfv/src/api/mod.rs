@@ -14,7 +14,6 @@ mod mul;
 mod noise;
 mod polynomial;
 mod preparation;
-mod ptxt_mod_switch;
 mod scaled_trace;
 
 pub use add::GBFVAddOps;
@@ -33,5 +32,4 @@ pub use polynomial::GBFVPolynomialOps;
 pub use preparation::{
     GBFVCiphertextPreparedFactory, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
 };
-pub use ptxt_mod_switch::GBFVPtxtModSwitchOps;
 pub use scaled_trace::GBFVScaledTraceOps;

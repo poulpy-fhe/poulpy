@@ -92,9 +92,9 @@ The crate currently exposes:
 - `GBFVModSwitchOps`: Magma's `ModSwitch`, the switch of a ciphertext to another torus
   precision, into a destination or in place, through the extension point `GBFVModSwitchImpl` and its reference implementation
   in `reference`;
-- `GBFVPtxtModSwitchOps`: the switch of a ciphertext between the bootstrapping moduli
-  (`GBFVBootstrappingModulus`), which only changes the plaintext modulus it records, through
-  the extension point `GBFVPtxtModSwitchImpl` and its reference implementation in `reference`;
+- `GBFVBootstrappingModuli::switch_ptxt_mod`: the switch of a ciphertext between the
+  bootstrapping moduli (`GBFVBootstrappingModulus`), which only changes the plaintext modulus
+  it records, so a method of the moduli that takes no module;
 - `test_suite`, behind the `test-utils` feature: the encoding, encryption,
   decryption, addition, multiplication, automorphism, key switch, grid rounding, inner product, scaled trace, polynomial, linear map, modulus switch and plaintext modulus switch tests, generic over the backend, registered with
   `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and

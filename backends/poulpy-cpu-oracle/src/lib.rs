@@ -11,7 +11,7 @@
 //! binary-FHE and multiparty ones, the multiparty ones on the standard ring only.
 //! `enable-blas` implies `enable-ckks` and wires the oracle backends into `poulpy-blas`.
 //! [`ZqOracle`] is the direct negacyclic NTT over `Z/q` behind the HAL `Zq*` traits, and
-//! `enable-gbfv` registers the `poulpy-gbfv` encoding hooks over it, an independent grid rounding, and the reference and derived families (encryption, addition, multiplication, automorphisms, linear maps, polynomial evaluation, plaintext-modulus and modulus switching, key switching, inner product, scaled trace and bootstrapping), on the standard-ring types.
+//! `enable-gbfv` registers the `poulpy-gbfv` encoding hooks over it, an independent grid rounding, and every reference and derived family (`impl_gbfv_reference_full!`), on the standard-ring types.
 
 mod backend;
 #[cfg(feature = "enable-bin-fhe")]

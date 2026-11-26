@@ -15,8 +15,8 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, key switch, grid rounding, inner product, scaled trace, polynomial evaluation, modulus switch, plaintext modulus switch and bootstrapping operations on `Module`, and the precomputation and evaluation of linear maps |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli, setup, keys and the calibration of its precision schedule, the grid of an integer modulus, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear maps |
+//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, key switch, grid rounding, inner product, scaled trace, polynomial evaluation, modulus switch and bootstrapping operations on `Module`, and the precomputation and evaluation of linear maps |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli and the switch of a ciphertext between them, the bootstrapping setup, keys and the calibration of its precision schedule, the grid of an integer modulus, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear maps |
 //! | [`bootstrapping_constants`] | The constants of bootstrapping, on the host: `beta = p / t`, its square and the multipliers folded into the linear maps and polynomials |
 //! | [`eval_map`] | Sparse matrices over `Z / p^e`, the factorized SlotToCoeff and CoeffToSlot maps and the defining moduli of their stages, on the host |
 //! | [`oep`] | The backend extension points |
