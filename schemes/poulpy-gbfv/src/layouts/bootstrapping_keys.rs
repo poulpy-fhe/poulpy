@@ -34,10 +34,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use anyhow::{Result, ensure};
 use poulpy_core::{
     Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GetDistribution,
-    GetDistributionMut, ScratchArenaTakeGLWESecret,
-    api::{
-        GLWEAutomorphismKeyPreparedFactory, GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
-    },
+    ScratchArenaTakeGLWESecret,
+    api::{GLWEAutomorphismKeyPreparedFactory, GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{
         BackendGLWESecret, GGLWEInfos, GGLWEPreparedToBackendRef, GGLWEToBackendRef, GLWEAutomorphismKey,
         GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWESwitchingKey,
@@ -164,10 +162,7 @@ impl GBFVBootstrappingKeysLayout {
         let (n, rank) = (self.dense_to_sparse.n.as_usize(), self.dense_to_sparse.rank_out.as_usize());
         let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
         let encapsulation: usize = sparse_secret
-            + self
-                .switching_key_layouts()
-                .map(|layout| module.glwe_switching_key_encrypt_sk_tmp_bytes(layout))
-                .fold(0, usize::max);
+            + module.glwe_switching_key_encrypt_sk_encapsulation_tmp_bytes(&self.dense_to_sparse, Some(&self.sparse_to_dense), 0);
         self.automorphism_key_layouts()
             .map(|layout| module.glwe_automorphism_key_encrypt_sk_tmp_bytes(layout))
             .fold(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&self.tensor_key), usize::max)
@@ -345,7 +340,8 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     /// - the tensor key;
     /// - the encapsulation keys, `denseToSparse` then `sparseToDense`, after a fresh sparse
     ///   ternary secret of the Hamming weight `params.sparse_hamming_weight` over the whole ring
-    ///   is sampled from `source_xs`, Magma's `SKGen(: h := sparse_h)`.
+    ///   is sampled from `source_xs`, Magma's `SKGen(: h := sparse_h)`: core's
+    ///   `glwe_switching_key_encrypt_sk_encapsulation` without a gap.
     ///
     /// The sparse secret lives only in `scratch`, never leaves this call and is tagged
     /// [`Distribution::ENCAPSULATED`]. `scratch` holds
@@ -380,8 +376,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             + GBFVScaledTraceOps<BE>
             + GLWEAutomorphismKeyEncryptSk<BE>
             + GLWETensorKeyEncryptSk<BE>
-            + GLWESwitchingKeyEncryptSk<BE>
-            + GLWESecretSampling<BE>,
+            + GLWESwitchingKeyEncryptSk<BE>,
     {
         const OP: &str = "gbfv bootstrapping keys";
         ensure!(*sk.dist() != Distribution::NONE, "{OP}: the secret is not set");
@@ -423,12 +418,20 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         // The encapsulation keys, under a sparse secret that lives only in the arena.
         let (dense_to_sparse, sparse_to_dense) = {
             let (mut sk_sparse, mut rest) = scratch.borrow().take_glwe_secret_scratch(sk.n(), sk.rank());
-            module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
-            *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
             let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&layout.dense_to_sparse);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk, &sk_sparse, source_xe, source_xa, &mut rest);
             let mut sparse_to_dense = module.glwe_switching_key_alloc_from_infos(&layout.sparse_to_dense);
-            module.glwe_switching_key_encrypt_sk(&mut sparse_to_dense, &sk_sparse, sk, source_xe, source_xa, &mut rest);
+            module.glwe_switching_key_encrypt_sk_encapsulation(
+                &mut dense_to_sparse,
+                Some(&mut sparse_to_dense),
+                &mut sk_sparse,
+                sk,
+                0,
+                hamming_weight,
+                source_xs,
+                source_xe,
+                source_xa,
+                &mut rest,
+            );
             (dense_to_sparse, sparse_to_dense)
         };
         scratch.wipe(bytes);
