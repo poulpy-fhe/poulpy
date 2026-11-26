@@ -21,7 +21,7 @@ where
         GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
-    fn gbfv_ring_bootstrap_tmp_bytes<R, A>(
+    fn gbfv_bootstrap_tmp_bytes<R, A>(
         &self,
         res_infos: &R,
         a_infos: &A,
@@ -33,10 +33,10 @@ where
         R: GLWEInfos,
         A: GLWEInfos,
     {
-        BE::gbfv_ring_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, sparse_k, keys_layout)
+        BE::gbfv_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, sparse_k, keys_layout)
     }
 
-    fn gbfv_ring_bootstrap<D, A, K>(
+    fn gbfv_bootstrap<D, A, K>(
         &self,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
@@ -51,39 +51,6 @@ where
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>,
     {
-        BE::gbfv_ring_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
-    }
-
-    fn gbfv_field_bootstrap_tmp_bytes<R, A>(
-        &self,
-        res_infos: &R,
-        a_infos: &A,
-        setup: &GBFVBootstrappingSetupPrepared<BE>,
-        sparse_k: TorusPrecision,
-        keys_layout: &GBFVBootstrappingKeysLayout,
-    ) -> usize
-    where
-        R: GLWEInfos,
-        A: GLWEInfos,
-    {
-        BE::gbfv_field_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, sparse_k, keys_layout)
-    }
-
-    fn gbfv_field_bootstrap<D, A, K>(
-        &self,
-        setup: &GBFVBootstrappingSetupPrepared<BE>,
-        dst: &mut D,
-        a: &A,
-        sparse_k: TorusPrecision,
-        keys: &K,
-        keys_layout: &GBFVBootstrappingKeysLayout,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        K: GBFVBootstrappingKeys<BE>,
-    {
-        BE::gbfv_field_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
+        BE::gbfv_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
     }
 }

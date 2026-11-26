@@ -212,16 +212,13 @@ fn gbfv_bootstrap_replay() {
         let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVN14Params::NTT);
         let out_layout: GLWELayout = run.output_layout();
         let dst: RefCell<GBFVCiphertextOwned<Gpu>> = RefCell::new(module.gbfv_ciphertext_alloc_from_infos(&out_layout));
-        let bytes = if ring {
-            module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-        } else {
-            module.gbfv_field_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-        };
+        let bytes: usize =
+            module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout());
         let scratch: RefCell<ScratchOwned<Gpu>> = RefCell::new(ScratchOwned::<Gpu>::alloc(bytes));
         let bootstrap = || {
             let (mut dst, mut scratch) = (dst.borrow_mut(), scratch.borrow_mut());
-            if ring {
-                module.gbfv_ring_bootstrap(
+            module
+                .gbfv_bootstrap(
                     run.setup(),
                     &mut *dst,
                     run.input(),
@@ -230,18 +227,7 @@ fn gbfv_bootstrap_replay() {
                     run.keys_layout(),
                     &mut scratch.borrow(),
                 )
-            } else {
-                module.gbfv_field_bootstrap(
-                    run.setup(),
-                    &mut *dst,
-                    run.input(),
-                    run.sparse_k(),
-                    run.keys(),
-                    run.keys_layout(),
-                    &mut scratch.borrow(),
-                )
-            }
-            .unwrap();
+                .unwrap();
         };
         // Compiles the kernels and checks a plain bootstrapping.
         bootstrap();

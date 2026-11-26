@@ -137,9 +137,9 @@ where
     }
 }
 
-/// `gbfv_ring_bootstrap` of the point, its result verified before it is timed: needs a point
-/// of ring bootstrapping without a step.
-pub fn runner_gbfv_ring_bootstrap<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+/// `gbfv_bootstrap` of the point, ring or field as its variant, its result verified before it is
+/// timed: needs a point without a step.
+pub fn runner_gbfv_bootstrap<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
@@ -147,20 +147,7 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
     M: Measurement,
 {
-    bootstrap::<BE, B, M>(bencher, params, "gbfv_ring_bootstrap", None);
-}
-
-/// `gbfv_field_bootstrap` of the point, its result verified before it is timed: needs a point
-/// of field bootstrapping without a step.
-pub fn runner_gbfv_field_bootstrap<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
-where
-    BE: GBFVBenchBackend,
-    B: GBFVRunBuilder<BE>,
-    Module<BE>: GBFVBenchModule<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    M: Measurement,
-{
-    bootstrap::<BE, B, M>(bencher, params, "gbfv_field_bootstrap", None);
+    bootstrap::<BE, B, M>(bencher, params, "gbfv_bootstrap", None);
 }
 
 /// Records the queued bootstrapping it receives, for the benchmark named by the backend and the
@@ -174,7 +161,6 @@ struct BootstrapPoint<BE: GBFVBenchBackend> {
     run: GBFVBootstrappingRun<BE>,
     dst: GBFVCiphertextOwned<BE>,
     scratch: ScratchOwned<BE>,
-    ring: bool,
 }
 
 /// The bootstrapping of the point, timed as `op` and built once: with `record`, the timed call
@@ -193,18 +179,17 @@ where
         let backend: String = backend_name::<BE>();
         let module: Module<BE> = Module::<BE>::new(N as u64);
         let run: GBFVBootstrappingRun<BE> = B::build(&module, &params);
-        let (dst, scratch) = bootstrap_buffers(&module, &run, params.ring);
+        let (dst, scratch) = bootstrap_buffers(&module, &run);
         let point = Rc::new(RefCell::new(BootstrapPoint {
             module,
             run,
             dst,
             scratch,
-            ring: params.ring,
         }));
         let body = point.clone();
         let mut call: Box<dyn FnMut()> = Box::new(move || {
             let point = &mut *body.borrow_mut();
-            bootstrap_once(&point.module, &point.run, &mut point.dst, &mut point.scratch, point.ring);
+            bootstrap_once(&point.module, &point.run, &mut point.dst, &mut point.scratch);
         });
         if let Some(record) = record {
             call = record(&backend, &params.to_string(), call);
@@ -223,12 +208,8 @@ where
     });
 }
 
-/// The output and the scratch arena of a ring or field bootstrapping of `run`.
-fn bootstrap_buffers<BE>(
-    module: &Module<BE>,
-    run: &GBFVBootstrappingRun<BE>,
-    ring: bool,
-) -> (GBFVCiphertextOwned<BE>, ScratchOwned<BE>)
+/// The output and the scratch arena of a bootstrapping of `run`.
+fn bootstrap_buffers<BE>(module: &Module<BE>, run: &GBFVBootstrappingRun<BE>) -> (GBFVCiphertextOwned<BE>, ScratchOwned<BE>)
 where
     BE: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
@@ -236,11 +217,7 @@ where
 {
     let out_layout: GLWELayout = run.output_layout();
     let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-    let bytes: usize = if ring {
-        module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-    } else {
-        module.gbfv_field_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout())
-    };
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout());
     (dst, ScratchOwned::<BE>::alloc(bytes))
 }
 
@@ -250,15 +227,14 @@ fn bootstrap_once<BE>(
     run: &GBFVBootstrappingRun<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     scratch: &mut ScratchOwned<BE>,
-    ring: bool,
 ) where
     BE: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     let scratch = &mut scratch.borrow();
-    if ring {
-        module.gbfv_ring_bootstrap(
+    module
+        .gbfv_bootstrap(
             run.setup(),
             dst,
             run.input(),
@@ -267,18 +243,7 @@ fn bootstrap_once<BE>(
             run.keys_layout(),
             scratch,
         )
-    } else {
-        module.gbfv_field_bootstrap(
-            run.setup(),
-            dst,
-            run.input(),
-            run.sparse_k(),
-            run.keys(),
-            run.keys_layout(),
-            scratch,
-        )
-    }
-    .unwrap();
+        .unwrap();
 }
 
 /// The module, the bootstrapping, the input of the point's step and the layout of its output.
@@ -460,8 +425,8 @@ where
     });
 }
 
-/// The bootstrapping operations: ring and field bootstrapping.
-pub fn gbfv_bootstrap_ops<BE, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 2]
+/// The bootstrapping operation, over the points of ring and field bootstrapping.
+pub fn gbfv_bootstrap_ops<BE, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 1]
 where
     BE: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
@@ -471,25 +436,18 @@ where
 }
 
 /// [`gbfv_bootstrap_ops`], the runs built by `B`.
-fn bootstrap_ops<BE, B, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 2]
+fn bootstrap_ops<BE, B, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 1]
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    [
-        BenchOp {
-            layer: "gbfv",
-            name: "gbfv_ring_bootstrap",
-            runner: runner_gbfv_ring_bootstrap::<BE, B, M>,
-        },
-        BenchOp {
-            layer: "gbfv",
-            name: "gbfv_field_bootstrap",
-            runner: runner_gbfv_field_bootstrap::<BE, B, M>,
-        },
-    ]
+    [BenchOp {
+        layer: "gbfv",
+        name: "gbfv_bootstrap",
+        runner: runner_gbfv_bootstrap::<BE, B, M>,
+    }]
 }
 
 /// The operations of the bootstrapping's steps.
@@ -534,13 +492,12 @@ where
     ]
 }
 
-/// The operation that times a point: its variant's bootstrapping without a step, else its step's
+/// The operation that times a point: the bootstrapping without a step, else its step's
 /// operation.
 fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
     use GBFVBootstrappingStep::*;
     match params.step {
-        None if params.ring => "gbfv_ring_bootstrap",
-        None => "gbfv_field_bootstrap",
+        None => "gbfv_bootstrap",
         Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_map_apply_into",
         Some(InnerProduct) => "gbfv_inner_product",
         Some(ScaledTrace) => "gbfv_scaled_trace_assign",
@@ -603,9 +560,8 @@ where
 /// application that repeats a bootstrapping on the same buffers runs it: `record` receives the
 /// backend name, the point's id and its queued bootstrapping once, and returns what reruns it. A
 /// first rerun is checked, decrypted on the client, then every iteration is a rerun,
-/// synchronized. The groups are those of the plain bootstrappings with `_replayed`
-/// (`<backend>/gbfv/gbfv_ring_bootstrap_replayed`, `gbfv_field_bootstrap_replayed`), with their
-/// ids.
+/// synchronized. The group is that of the plain bootstrapping with `_replayed`
+/// (`<backend>/gbfv/gbfv_bootstrap_replayed`), with its ids.
 pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC, S>(
     c: &mut Criterion<WallTime>,
     record: impl Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>,
@@ -622,15 +578,13 @@ pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC, S>(
         .into_iter()
         .filter(|params| params.set == S::SET && params.step.is_none())
         .collect();
-    for (plain, ring) in [("gbfv_ring_bootstrap", true), ("gbfv_field_bootstrap", false)] {
-        let name: String = format!("{plain}_replayed");
-        let mut group = c.benchmark_group(format!("{backend}/gbfv/{name}"));
-        group.sample_size(10);
-        for params in sweep.iter().filter(|params| params.ring == ring) {
-            group.bench_function(BenchmarkId::from_parameter(params), |bencher| {
-                bootstrap::<BE, WithClient<BC>, WallTime>(bencher, params, &name, Some(&record));
-            });
-        }
-        group.finish();
+    let name: &str = "gbfv_bootstrap_replayed";
+    let mut group = c.benchmark_group(format!("{backend}/gbfv/{name}"));
+    group.sample_size(10);
+    for params in &sweep {
+        group.bench_function(BenchmarkId::from_parameter(params), |bencher| {
+            bootstrap::<BE, WithClient<BC>, WallTime>(bencher, params, name, Some(&record));
+        });
     }
+    group.finish();
 }

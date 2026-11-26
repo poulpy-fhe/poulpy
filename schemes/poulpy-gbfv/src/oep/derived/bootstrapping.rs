@@ -129,8 +129,8 @@ where
     steps
 }
 
-/// Refuses, before any write, the operands of a bootstrapping of the variant `ring`: a setup of
-/// the other variant, a ciphertext not recording the setup's `t`, a destination of another
+/// Refuses, before any write, the operands of a bootstrapping, ring bootstrapping when `ring`:
+/// a ciphertext not recording the setup's `t`, a destination of another
 /// layout than the setup's or a higher precision, mismatched shapes, a zero `sparse_k`, a key
 /// that does not cover its step, a constant left unfolded without its multiplier, and an arena
 /// below `tmp_bytes`.
@@ -153,11 +153,6 @@ where
     A: GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeys<BE>,
 {
-    let (variant, name) = match setup.params().variant {
-        GBFVBootstrappingVariant::Ring { .. } => (true, "ring"),
-        GBFVBootstrappingVariant::Field { .. } => (false, "field"),
-    };
-    ensure!(variant == ring, "{op}: the setup is one of {name} bootstrapping");
     ensure!(
         a.ptxt_mod().is_some_and(|recorded| **recorded == **setup.moduli().t()),
         "{op}: the ciphertext does not record the plaintext modulus t of the setup"
@@ -215,11 +210,12 @@ where
     check_scratch(op, tmp_bytes, available)
 }
 
-/// Magma's `RingBootstrapping` on `a` into `dst`, through the selected backend, on the setup's
-/// precision schedule ([`gbfv_bootstrap_steps`]). Every step is checked first, so that none
-/// refuses after the first write; `a` is only read.
+/// Magma's `RingBootstrapping` or `FieldBootstrapping` on `a` into `dst`, as the variant of
+/// `setup`, through the selected backend, on the setup's precision schedule
+/// ([`gbfv_bootstrap_steps`]). Every step is checked first, so that none refuses after the
+/// first write; `a` is only read.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn gbfv_ring_bootstrap_derived<BE, D, A, K>(
+pub(crate) fn gbfv_bootstrap_derived<BE, D, A, K>(
     module: &Module<BE>,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &mut D,
@@ -238,8 +234,9 @@ where
     A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeys<BE>,
 {
-    const OP: &str = "gbfv_ring_bootstrap";
-    let tmp_bytes: usize = BE::gbfv_ring_bootstrap_tmp_bytes(module, &*dst, a, setup, sparse_k, keys_layout);
+    const OP: &str = "gbfv_bootstrap";
+    let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
+    let tmp_bytes: usize = BE::gbfv_bootstrap_tmp_bytes(module, &*dst, a, setup, sparse_k, keys_layout);
     check_bootstrap(
         OP,
         module,
@@ -248,51 +245,11 @@ where
         a,
         sparse_k,
         keys,
-        true,
+        ring,
         tmp_bytes,
         scratch.available(),
     )?;
-    gbfv_bootstrap_steps(module, setup, dst, a, sparse_k, keys, true, scratch)
-}
-
-/// Magma's `FieldBootstrapping` on `a` into `dst`, through the selected backend, on the setup's
-/// precision schedule ([`gbfv_bootstrap_steps`]). Every step is checked first, so that none
-/// refuses after the first write; `a` is only read.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn gbfv_field_bootstrap_derived<BE, D, A, K>(
-    module: &Module<BE>,
-    setup: &GBFVBootstrappingSetupPrepared<BE>,
-    dst: &mut D,
-    a: &A,
-    sparse_k: TorusPrecision,
-    keys: &K,
-    keys_layout: &GBFVBootstrappingKeysLayout,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<()>
-where
-    BE: GBFVBootstrappingImpl,
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-    K: GBFVBootstrappingKeys<BE>,
-{
-    const OP: &str = "gbfv_field_bootstrap";
-    let tmp_bytes: usize = BE::gbfv_field_bootstrap_tmp_bytes(module, &*dst, a, setup, sparse_k, keys_layout);
-    check_bootstrap(
-        OP,
-        module,
-        setup,
-        &*dst,
-        a,
-        sparse_k,
-        keys,
-        false,
-        tmp_bytes,
-        scratch.available(),
-    )?;
-    gbfv_bootstrap_steps(module, setup, dst, a, sparse_k, keys, false, scratch)
+    gbfv_bootstrap_steps(module, setup, dst, a, sparse_k, keys, ring, scratch)
 }
 
 /// Bootstrapping on the setup's precision schedule `levels`, Magma's `RingBootstrapping`

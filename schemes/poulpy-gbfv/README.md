@@ -22,7 +22,8 @@ The crate currently exposes:
   as CKKS splits its bootstrapping keys, and validated against core's security tables through
   `ValidateSecurity` with `GBFVBootstrappingSecrets`;
 - `GBFVBootstrappingOps`: ring and field bootstrapping, Magma's `RingBootstrapping` and
-  `FieldBootstrapping` step by step, through the extension point `GBFVBootstrappingImpl`, whose
+  `FieldBootstrapping` step by step, as one operation whose setup decides the variant
+  (`gbfv_bootstrap`), through the extension point `GBFVBootstrappingImpl`, whose
   default bodies compose the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
   every step at the ciphertexts' precision from `GBFVBootstrappingSetup::prepare`, or each step
   at a lower precision, with the same keys, from `GBFVBootstrappingSetup::prepare_with_levels`,

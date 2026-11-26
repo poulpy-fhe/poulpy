@@ -7799,7 +7799,7 @@ impl GBFVN14Params {
 /// slots in `[0, 4)`, and the lookup table `[3, 0, 1, 2]`.
 const MAGMA_LUT: [u8; 4] = [3, 0, 1, 2];
 
-/// Bootstraps `ct` into `dst` with the operation of the variant of `prepared`.
+/// Bootstraps `ct` into `dst` on `prepared`, in an arena of `bytes`.
 #[allow(clippy::too_many_arguments)]
 fn magma_bootstrap<BE>(
     module: &Module<BE>,
@@ -7815,13 +7815,8 @@ where
     Module<BE>: GBFVBootstrappingOps<BE>,
 {
     let sparse_k: TorusPrecision = BOOT_SPARSE_K.into();
-    with_scratch::<BE, _>(bytes, |scratch| match prepared.params().variant {
-        GBFVBootstrappingVariant::Ring { .. } => {
-            module.gbfv_ring_bootstrap(prepared, dst, ct, sparse_k, keys, keys_layout, scratch)
-        }
-        GBFVBootstrappingVariant::Field { .. } => {
-            module.gbfv_field_bootstrap(prepared, dst, ct, sparse_k, keys, keys_layout, scratch)
-        }
+    with_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_bootstrap(prepared, dst, ct, sparse_k, keys, keys_layout, scratch)
     })
 }
 
@@ -7944,8 +7939,8 @@ where
 /// core's `RlweParams` table, as the CKKS presets do.
 ///
 /// Before the bootstrapping it checks the refusals, each leaving both ciphertexts unchanged: a
-/// ciphertext that does not record `t`, a missing automorphism key, an arena below its query
-/// and the operation of the other variant. After it, the ciphertext is unchanged, and the result
+/// ciphertext that does not record `t`, a missing automorphism key and an arena below its
+/// query. After it, the ciphertext is unchanged, and the result
 /// records `t` and decrypts to the expected slots. It prints the
 /// noise budget before and after.
 ///
@@ -7973,11 +7968,8 @@ where
         + GBFVBootstrappingOps<BE>,
 {
     let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-    let (name, op): (&str, &str) = if ring {
-        ("ring bootstrapping", "gbfv_ring_bootstrap")
-    } else {
-        ("field bootstrapping", "gbfv_field_bootstrap")
-    };
+    const OP: &str = "gbfv_bootstrap";
+    let name: &str = if ring { "ring bootstrapping" } else { "field bootstrapping" };
     let n: usize = 1 << MAGMA_LOG_N;
     assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
     let start = std::time::Instant::now();
@@ -8062,11 +8054,7 @@ where
     ct.set_ptxt_mod(moduli.t().clone());
     let before: f64 = noise_budget(module, &ct, &sk).unwrap();
 
-    let bytes: usize = if ring {
-        module.gbfv_ring_bootstrap_tmp_bytes(&layout, &layout, &prepared, BOOT_SPARSE_K.into(), &keys_layout)
-    } else {
-        module.gbfv_field_bootstrap_tmp_bytes(&layout, &layout, &prepared, BOOT_SPARSE_K.into(), &keys_layout)
-    };
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, &prepared, BOOT_SPARSE_K.into(), &keys_layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let refused = |dst: &mut GBFVCiphertextOwned<BE>,
                    ct: &GBFVCiphertextOwned<BE>,
@@ -8077,7 +8065,7 @@ where
         let Err(err) = magma_bootstrap(module, &prepared, dst, ct, keys, &keys_layout, bytes) else {
             panic!("{message}: the bootstrapping accepted invalid operands");
         };
-        assert_eq!(err.to_string(), format!("{op}: {message}"));
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(ciphertext_state::<BE>(dst) == dst_before, "{message}: wrote the destination");
         assert!(ciphertext_state::<BE>(ct) == ct_before, "{message}: wrote the ciphertext");
     };
@@ -8101,27 +8089,6 @@ where
     );
     keys.automorphism_keys.insert(missing, key);
     refused(&mut dst, &ct, &keys, bytes - 1, "scratch below its query");
-    // The operation of the other variant.
-    {
-        let (dst_before, ct_before) = (ciphertext_state::<BE>(&dst), ciphertext_state::<BE>(&ct));
-        let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
-            let sparse_k: TorusPrecision = BOOT_SPARSE_K.into();
-            if ring {
-                module.gbfv_field_bootstrap(&prepared, &mut dst, &ct, sparse_k, &keys, &keys_layout, scratch)
-            } else {
-                module.gbfv_ring_bootstrap(&prepared, &mut dst, &ct, sparse_k, &keys, &keys_layout, scratch)
-            }
-        }) else {
-            panic!("the operation of the other variant accepted the setup");
-        };
-        let other_op: &str = if ring { "gbfv_field_bootstrap" } else { "gbfv_ring_bootstrap" };
-        let own: &str = if ring { "ring" } else { "field" };
-        assert_eq!(
-            err.to_string(),
-            format!("{other_op}: the setup is one of {own} bootstrapping")
-        );
-        assert!(ciphertext_state::<BE>(&dst) == dst_before && ciphertext_state::<BE>(&ct) == ct_before);
-    }
 
     let input = ciphertext_state::<BE>(&ct);
     let start = std::time::Instant::now();
@@ -8158,11 +8125,8 @@ where
         k: levels.deferred_k.last().copied().unwrap_or(levels.poly_k),
         ..layout
     };
-    let leveled_bytes: usize = if ring {
-        module.gbfv_ring_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout)
-    } else {
-        module.gbfv_field_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout)
-    };
+    let leveled_bytes: usize =
+        module.gbfv_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout);
     let mut leveled_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
     let start = std::time::Instant::now();
     magma_bootstrap(module, &leveled, &mut leveled_dst, &ct, &keys, &keys_layout, leveled_bytes).unwrap();
@@ -8667,22 +8631,10 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         let layout: &GLWELayout = &self.layout;
         let dst_layout: GLWELayout = GLWELayout { k, ..*layout };
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&dst_layout);
-        match self.setup.params().variant {
-            GBFVBootstrappingVariant::Ring { .. } => {
-                let bytes =
-                    module.gbfv_ring_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
-                with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_ring_bootstrap(&self.prepared, &mut dst, ct, sparse_k, self.keys(), &self.keys_layout, s)
-                })
-            }
-            GBFVBootstrappingVariant::Field { .. } => {
-                let bytes =
-                    module.gbfv_field_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
-                with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_field_bootstrap(&self.prepared, &mut dst, ct, sparse_k, self.keys(), &self.keys_layout, s)
-                })
-            }
-        }
+        let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.gbfv_bootstrap(&self.prepared, &mut dst, ct, sparse_k, self.keys(), &self.keys_layout, s)
+        })
         .unwrap();
         dst
     }

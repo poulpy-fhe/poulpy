@@ -198,14 +198,7 @@ where
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
         let (_, t_prepared) = self.calibration_plaintext(module, &layout);
-        let bootstrap: usize = match self.params().variant {
-            GBFVBootstrappingVariant::Ring { .. } => {
-                module.gbfv_ring_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout)
-            }
-            GBFVBootstrappingVariant::Field { .. } => {
-                module.gbfv_field_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout)
-            }
-        };
+        let bootstrap: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout);
         let pt_k: TorusPrecision =
             TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
         let plaintext = |n: Degree| {
@@ -366,26 +359,15 @@ where
             let (mut out, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(out_layout);
             let (mut decrypted, rest) = rest.take_gbfv_plaintext_scratch(layout.n, layout.base2k, pt_k);
             let (mut subring, mut rest) = rest.take_gbfv_plaintext_scratch(Degree(dim as u32), layout.base2k, pt_k);
-            match self.params().variant {
-                GBFVBootstrappingVariant::Ring { .. } => module.gbfv_ring_bootstrap(
-                    setup,
-                    &mut out,
-                    &seed.ct,
-                    calibration.sparse_k,
-                    &seed.keys,
-                    keys_layout,
-                    &mut rest,
-                )?,
-                GBFVBootstrappingVariant::Field { .. } => module.gbfv_field_bootstrap(
-                    setup,
-                    &mut out,
-                    &seed.ct,
-                    calibration.sparse_k,
-                    &seed.keys,
-                    keys_layout,
-                    &mut rest,
-                )?,
-            }
+            module.gbfv_bootstrap(
+                setup,
+                &mut out,
+                &seed.ct,
+                calibration.sparse_k,
+                &seed.keys,
+                keys_layout,
+                &mut rest,
+            )?;
             module.gbfv_decrypt(&mut decrypted, &out, t_out, &seed.sk, &mut rest)?;
             // The result lives in the subring of degree `dim`, whose slots it holds.
             {
