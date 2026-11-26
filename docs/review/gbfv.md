@@ -25,3 +25,12 @@
 - **Two suites.** A new test of one backend against its model is a `pub fn test_<op>[_qualifier]` in `test_suite/noise/<family>.rs`, registered in `gbfv_backend_test_suite!`, and a new comparison of two backends a `test_<op>_parity` in `test_suite/parity/<family>.rs`, registered in `gbfv_parity_test_suite!`, the randomized encryption in `gbfv_encryption_parity_test_suite!`.
 - **One file per family.** `<family>` is the file name of the operation's API family, or of the bootstrapping layout under test (`bootstrapping_setup`), the same in both suites.
 - **Suites share only helpers.** A fixture, model or exact-scratch wrapper used by both suites or by two families is `pub(crate)` in `test_suite/helpers/<family>.rs`, one used by a single test file stays private in it, and `noise` and `parity` never import from each other.
+
+## 5. Organisation
+
+- **Host arithmetic in `numerics`.** A new big-integer or host polynomial helper goes in the private `numerics` module, never beside its first caller.
+- **Setup material in `bootstrapping`.** A new generator of setup material (constants, map factors, polynomials) is crate-visible in `bootstrapping/` and reached through `GBFVBootstrappingSetup`, and measurement code lives there, never in `layouts`.
+- **Parameter sets in `presets`.** A new parameter set is a `presets` item that validates its key layouts against core's security table and states what was measured, which the test suite and the benches read.
+- **The schedule holds every precision.** A precision a bootstrapping step runs at is a field of `GBFVBootstrappingLevels`, and what sizes its scratch comes from the setup or the keys, never an extra argument.
+- **Operand bounds.** A ciphertext operand is bounded by `GBFVCiphertextToBackendRef` or `GBFVCiphertextToBackendMut`, and an API trait bounds its backend by `Backend`, or by the hook whose plan type a signature names.
+
