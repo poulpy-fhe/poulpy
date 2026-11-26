@@ -402,6 +402,7 @@ where
         let bytes: usize = module.gbfv_polynomial_evaluate_tmp_bytes(
             &out_layout,
             &input,
+            run.setup().polynomial(),
             run.setup().polynomial_ptxt_mod(),
             run.keys().tensor_key(),
         );

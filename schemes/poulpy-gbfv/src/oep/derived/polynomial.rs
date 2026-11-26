@@ -61,32 +61,6 @@ fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayout {
     }
 }
 
-/// Where an evaluation keeps the powers of `x` it computes, as the CKKS power basis does: the
-/// heap for the public evaluation, the arena for one inside bootstrapping, whose powers live
-/// through that single evaluation.
-pub(crate) trait GBFVPowerStorage<'a, BE: Backend>:
-    GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos + SetGBFVInfos + Sized
-{
-    /// A ciphertext of `layout`, and what is left of `scratch`.
-    fn carve(module: &Module<BE>, layout: &GLWELayout, scratch: ScratchArena<'a, BE>) -> (Self, ScratchArena<'a, BE>);
-}
-
-impl<'a, BE: Backend> GBFVPowerStorage<'a, BE> for GBFVCiphertextOwned<BE>
-where
-    Module<BE>: GBFVCiphertextAlloc<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-{
-    fn carve(module: &Module<BE>, layout: &GLWELayout, scratch: ScratchArena<'a, BE>) -> (Self, ScratchArena<'a, BE>) {
-        (module.gbfv_ciphertext_alloc_from_infos(layout), scratch)
-    }
-}
-
-impl<'a, BE: Backend + 'a> GBFVPowerStorage<'a, BE> for GBFVCiphertextViewMut<'a, BE> {
-    fn carve(_module: &Module<BE>, layout: &GLWELayout, scratch: ScratchArena<'a, BE>) -> (Self, ScratchArena<'a, BE>) {
-        scratch.take_gbfv_ciphertext_scratch(layout)
-    }
-}
-
 /// An evaluated baby step: the block's value and the degree the giant steps pair it by.
 pub(crate) struct GBFVEvaluatedBabyStep<BE: Backend> {
     pub(crate) degree: usize,
@@ -434,14 +408,16 @@ where
 }
 
 /// Scratch of [`gbfv_polynomial_evaluate_derived`] for a destination of the layout of
-/// `res_infos`, a ciphertext of the layout of `x_infos` and the tensor key of `tsk`: the largest
-/// query of the operations it runs at the layout of `x`, the copy into the destination aside,
-/// a product of a baby-step term or of a giant step together with its temporary at that
-/// layout.
+/// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor key
+/// of `tsk`: the copy of `x` and every power the evaluation of `poly` stores
+/// ([`stored_powers`]), each carved at the layout of `x`, beside the largest query of the
+/// operations it runs at that layout, the copy into the destination aside, a product of a
+/// baby-step term or of a giant step together with its temporary at that layout.
 pub(crate) fn gbfv_polynomial_evaluate_tmp_bytes_derived<BE, R, A, T>(
     module: &Module<BE>,
     res_infos: &R,
     x_infos: &A,
+    poly: &GBFVPolynomialPrepared<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     tsk: &T,
 ) -> usize
@@ -455,7 +431,7 @@ where
     let prepared: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(x_infos, ptxt_mod);
     let product: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(x_infos));
     let mod_switch: usize = module.gbfv_mod_switch_tmp_bytes(x_infos, x_infos);
-    [
+    let steps: usize = [
         module.gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod, tsk),
         module.gbfv_square_tmp_bytes(x_infos, x_infos, ptxt_mod, tsk),
         module.gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk),
@@ -473,7 +449,8 @@ where
     ]
     .into_iter()
     .max()
-    .unwrap_or(0)
+    .unwrap_or(0);
+    stored_powers(poly) * product + steps
 }
 
 /// Writes `f(x)` into `dst`, `f` precomputed by [`gbfv_polynomial_prepare_host_derived`]:
@@ -482,7 +459,9 @@ where
 /// rest otherwise; each baby step by the core `glwe_eval_baby_step`, with the precomputed
 /// coefficients; and the giant steps by the core `glwe_eval_giant_steps`, which prepares each
 /// giant power once per level with `t` in it. Every operation is a GBFV one through
-/// [`GBFVBSGSOps`]. `dst` records `t` and no noise estimate.
+/// [`GBFVBSGSOps`]. The copy of `x` and its powers live through this one evaluation, so they
+/// are carved from the arena; the baby steps and the prepared giant powers stay on the heap,
+/// as in the CKKS evaluation. `dst` records `t` and no noise estimate.
 pub(crate) fn gbfv_polynomial_evaluate_derived<BE, D, A, H>(
     module: &Module<BE>,
     dst: &mut D,
@@ -502,86 +481,17 @@ where
     H: GetTensorKey<BE> + GGLWEInfos,
 {
     const OP: &str = "gbfv_polynomial_evaluate";
-    check_polynomial_evaluation_operands(OP, module.n(), &*dst, x, poly, ptxt_mod)?;
+    let recorded = check_polynomial_evaluation_operands(OP, module.n(), &*dst, x, poly, ptxt_mod)?.clone();
     check_scratch(
         OP,
-        gbfv_polynomial_evaluate_tmp_bytes_derived(module, &*dst, x, ptxt_mod, tsk),
+        gbfv_polynomial_evaluate_tmp_bytes_derived(module, &*dst, x, poly, ptxt_mod, tsk),
         scratch.available(),
     )?;
-    gbfv_polynomial_evaluate_in::<BE, GBFVCiphertextOwned<BE>, D, A, H>(module, dst, x, poly, ptxt_mod, tsk, scratch.borrow())
-        .map(|_| ())
-}
-
-/// Scratch of [`gbfv_polynomial_evaluate_in`] with the powers in the arena
-/// ([`GBFVCiphertextViewMut`]): [`gbfv_polynomial_evaluate_tmp_bytes_derived`] beside the copy of
-/// `x` and every power the evaluation of `poly` stores, each at most the layout of `x_infos`.
-pub(crate) fn gbfv_polynomial_evaluate_in_arena_tmp_bytes<BE, R, A, T>(
-    module: &Module<BE>,
-    res_infos: &R,
-    x_infos: &A,
-    poly: &GBFVPolynomialPrepared<BE>,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    tsk: &T,
-) -> usize
-where
-    BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
-    Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
-    R: GLWEInfos,
-    A: GLWEInfos,
-    T: GGLWEInfos,
-{
-    let power: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(x_infos));
-    stored_powers(poly) * power + gbfv_polynomial_evaluate_tmp_bytes_derived(module, res_infos, x_infos, ptxt_mod, tsk)
-}
-
-/// The number of powers of `x` the evaluation of `poly` stores, `x` included: the powers it
-/// reads and those [`insert_power`] builds them from.
-fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
-    fn insert(stored: &mut std::collections::BTreeSet<usize>, power: usize) {
-        if stored.insert(power) {
-            let (top, rest) = power_factors(power);
-            insert(stored, top);
-            insert(stored, rest);
-        }
-    }
-    let mut stored: std::collections::BTreeSet<usize> = std::collections::BTreeSet::from([1]);
-    for power in required_powers(poly) {
-        insert(&mut stored, power);
-    }
-    stored.len()
-}
-
-/// The body of [`gbfv_polynomial_evaluate_derived`], with the powers of `x` (its copy included)
-/// in the storage of `S`, as the CKKS evaluation keeps them: the heap for the public evaluation,
-/// the arena inside bootstrapping, sized by [`gbfv_polynomial_evaluate_in_arena_tmp_bytes`]. The
-/// baby steps and the prepared giant powers stay on the heap, as in the CKKS evaluation. The
-/// operands are checked by the caller. Returns what is left of `scratch`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn gbfv_polynomial_evaluate_in<'a, BE, S, D, A, H>(
-    module: &Module<BE>,
-    dst: &mut D,
-    x: &A,
-    poly: &GBFVPolynomialPrepared<BE>,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    tsk: &H,
-    scratch: ScratchArena<'a, BE>,
-) -> Result<ScratchArena<'a, BE>>
-where
-    BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
-    S: GBFVPowerStorage<'a, BE>,
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-    H: GetTensorKey<BE> + GGLWEInfos,
-{
-    let recorded = x.ptxt_mod().expect("checked by the caller").clone();
     // The powers of `x`, at its layout.
-    let (mut x_copy, mut scratch) = S::carve(module, &x.glwe_layout(), scratch);
+    let (mut x_copy, mut scratch) = scratch.borrow().take_gbfv_ciphertext_scratch(&x.glwe_layout());
     module.glwe_lsh(&mut x_copy, x, 0, &mut scratch);
     x_copy.set_ptxt_mod(recorded);
-    let mut basis: PowerBasis<S> = PowerBasis::new(Basis::Monomial, x_copy);
+    let mut basis: PowerBasis<GBFVCiphertextViewMut<'_, BE>> = PowerBasis::new(Basis::Monomial, x_copy);
     let level_drop: TorusPrecision = poly.level_drop();
     let powers: Vec<usize> = required_powers(poly);
     for &power in &powers {
@@ -601,7 +511,14 @@ where
     let mut baby_steps: Vec<GBFVEvaluatedBabyStep<BE>> = Vec::with_capacity(poly.baby_steps().len());
     for coeffs in poly.baby_steps() {
         let mut value: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&x_layout);
-        module.glwe_eval_baby_step::<_, _, _, S, _>(&ops, &mut value, poly.parity(), coeffs, &basis, &mut scratch)?;
+        module.glwe_eval_baby_step::<_, _, _, GBFVCiphertextViewMut<'_, BE>, _>(
+            &ops,
+            &mut value,
+            poly.parity(),
+            coeffs,
+            &basis,
+            &mut scratch,
+        )?;
         if level_drop.as_u32() > 0 && baby_k < value.k() {
             module.gbfv_mod_switch_assign(&mut value, baby_k, &mut scratch)?;
         }
@@ -610,7 +527,7 @@ where
             value,
         });
     }
-    module.glwe_eval_giant_steps::<_, D, _, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, S, _, H>(
+    module.glwe_eval_giant_steps::<_, D, _, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, GBFVCiphertextViewMut<'_, BE>, _, H>(
         &ops,
         dst,
         &mut baby_steps,
@@ -619,7 +536,24 @@ where
         &mut scratch,
     )?;
     dst.set_noise(None);
-    Ok(scratch)
+    Ok(())
+}
+
+/// The number of powers of `x` the evaluation of `poly` stores, `x` included: the powers it
+/// reads and those [`insert_power`] builds them from.
+fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
+    fn insert(stored: &mut std::collections::BTreeSet<usize>, power: usize) {
+        if stored.insert(power) {
+            let (top, rest) = power_factors(power);
+            insert(stored, top);
+            insert(stored, rest);
+        }
+    }
+    let mut stored: std::collections::BTreeSet<usize> = std::collections::BTreeSet::from([1]);
+    for power in required_powers(poly) {
+        insert(&mut stored, power);
+    }
+    stored.len()
 }
 
 /// The two powers `x^power` is the product of: `power / 2` twice for a power of two, else
@@ -635,11 +569,11 @@ fn power_factors(power: usize) -> (usize, usize) {
 }
 
 /// Stores `x^power` in `basis`, with the powers it is made of ([`power_factors`]): the square
-/// of its factor for a power of two, the product of its factors otherwise; each in the storage
-/// of `S`. Returns what is left of `scratch`.
-fn insert_power<'a, BE, S, H>(
+/// of its factor for a power of two, the product of its factors otherwise; each carved from
+/// the arena. Returns what is left of `scratch`.
+fn insert_power<'a, BE, H>(
     module: &Module<BE>,
-    basis: &mut PowerBasis<S>,
+    basis: &mut PowerBasis<GBFVCiphertextViewMut<'a, BE>>,
     power: usize,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     tsk: &H,
@@ -647,8 +581,7 @@ fn insert_power<'a, BE, S, H>(
     scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
-    BE: GBFVMulImpl + GBFVAddImpl,
-    S: GBFVPowerStorage<'a, BE>,
+    BE: GBFVMulImpl + GBFVAddImpl + 'a,
     H: GetTensorKey<BE>,
 {
     if basis.contains_power(power) {
@@ -667,7 +600,7 @@ where
     } else {
         product_k(a.k(), b.k(), level_drop)
     };
-    let (mut value, mut scratch) = S::carve(module, &layout_at(&x_layout, k), scratch);
+    let (mut value, mut scratch) = scratch.take_gbfv_ciphertext_scratch(&layout_at(&x_layout, k));
     if top == rest {
         module.gbfv_square_into(&mut value, a, ptxt_mod, tsk, &mut scratch)?;
     } else {

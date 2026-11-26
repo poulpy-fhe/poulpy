@@ -66,11 +66,13 @@ pub trait GBFVPolynomialOps<BE: GBFVPolynomialImpl> {
         P: GBFVPlaintextToBackendRef<BE>;
 
     /// Scratch of [`Self::gbfv_polynomial_evaluate`] for a destination of the layout of
-    /// `res_infos`, a ciphertext of the layout of `x_infos` and the tensor key of `tsk`.
+    /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor
+    /// key of `tsk`: the powers of `x` the evaluation of `poly` stores come from the arena.
     fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
         &self,
         res_infos: &R,
         x_infos: &A,
+        poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &T,
     ) -> usize

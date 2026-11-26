@@ -66,12 +66,14 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         gbfv_polynomial_prepare_host_derived(module, coeffs, el, parity, ptxt_mod, scratch)
     }
 
-    /// Default body: `gbfv_polynomial_evaluate_tmp_bytes_derived`, the largest query of the
-    /// operations [`Self::gbfv_polynomial_evaluate`] runs.
+    /// Default body: `gbfv_polynomial_evaluate_tmp_bytes_derived`, the copy of `x` and the
+    /// powers the evaluation of `poly` stores beside the largest query of the operations
+    /// [`Self::gbfv_polynomial_evaluate`] runs.
     fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
         module: &Module<Self>,
         res_infos: &R,
         x_infos: &A,
+        poly: &GBFVPolynomialPrepared<Self>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         tsk: &T,
     ) -> usize
@@ -81,7 +83,7 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         A: GLWEInfos,
         T: GGLWEInfos,
     {
-        gbfv_polynomial_evaluate_tmp_bytes_derived(module, res_infos, x_infos, ptxt_mod, tsk)
+        gbfv_polynomial_evaluate_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod, tsk)
     }
 
     /// Default body: `gbfv_polynomial_evaluate_derived`, the powers by `gbfv_square_into` and

@@ -16,14 +16,11 @@ use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
-        GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
+        GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
-    oep::{
-        GBFVBootstrappingImpl,
-        derived::polynomial::{gbfv_polynomial_evaluate_in, gbfv_polynomial_evaluate_in_arena_tmp_bytes},
-    },
+    oep::GBFVBootstrappingImpl,
 };
 
 /// The layout of the sparse ciphertext of the inner product: that of `a` at the precision
@@ -106,8 +103,7 @@ where
             &keys_layout.sparse_to_dense,
         ));
     }
-    // The polynomial keeps its powers in the arena (`gbfv_polynomial_evaluate_in`).
-    steps = steps.max(gbfv_polynomial_evaluate_in_arena_tmp_bytes(
+    steps = steps.max(BE::gbfv_polynomial_evaluate_tmp_bytes(
         module,
         &layout,
         &layout,
@@ -385,24 +381,15 @@ where
             module, out, inp, &mut rest
         ));
     }
-    // The powers live through this one evaluation, so they are carved from the arena, as the
-    // CKKS EvalMod keeps them.
-    step!(levels.poly_k, deferred == 0, |out, inp| gbfv_polynomial_evaluate_in::<
-        BE,
-        GBFVCiphertextViewMut<'_, BE>,
-        _,
-        _,
-        _,
-    >(
+    step!(levels.poly_k, deferred == 0, |out, inp| BE::gbfv_polynomial_evaluate(
         module,
         out,
         inp,
         setup.polynomial(),
         setup.polynomial_ptxt_mod(),
         keys.tensor_key(),
-        rest.borrow()
-    )
-    .map(|_| ()));
+        &mut rest
+    ));
 
     // The deferred SlotToCoeff stages of ring bootstrapping.
     if deferred > 0 {

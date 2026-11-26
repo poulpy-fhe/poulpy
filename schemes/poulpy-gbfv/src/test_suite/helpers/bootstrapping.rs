@@ -639,7 +639,13 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
                 }
                 Polynomial => {
                     let tsk = keys.tensor_key();
-                    let bytes: usize = module.gbfv_polynomial_evaluate_tmp_bytes(&out, &cur, setup.polynomial_ptxt_mod(), tsk);
+                    let bytes: usize = module.gbfv_polynomial_evaluate_tmp_bytes(
+                        &out,
+                        &cur,
+                        setup.polynomial(),
+                        setup.polynomial_ptxt_mod(),
+                        tsk,
+                    );
                     with_scratch::<BE, _>(bytes, |s| {
                         module.gbfv_polynomial_evaluate(&mut out, &cur, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk, s)
                     })

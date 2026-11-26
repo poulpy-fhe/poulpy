@@ -104,7 +104,7 @@ where
     Module<BE>: GBFVPolynomialOps<BE>,
 {
     with_scratch::<BE, _>(
-        module.gbfv_polynomial_evaluate_tmp_bytes(&*dst, x, ptxt_mod, tsk),
+        module.gbfv_polynomial_evaluate_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk),
         |scratch| module.gbfv_polynomial_evaluate(dst, x, poly, ptxt_mod, tsk, scratch),
     )
 }

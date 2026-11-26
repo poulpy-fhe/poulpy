@@ -64,6 +64,7 @@ where
         &self,
         res_infos: &R,
         x_infos: &A,
+        poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &T,
     ) -> usize
@@ -72,7 +73,7 @@ where
         A: GLWEInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_polynomial_evaluate_tmp_bytes(self, res_infos, x_infos, ptxt_mod, tsk)
+        BE::gbfv_polynomial_evaluate_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod, tsk)
     }
 
     fn gbfv_polynomial_evaluate<D, A, H>(

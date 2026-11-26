@@ -13,18 +13,15 @@ use crate::{
         GBFVCiphertextOwned, GBFVInfos, SetGBFVInfos,
     },
     oep::{
-        GBFVAddImpl, GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVMulImpl,
-        GBFVScaledTraceImpl,
+        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl,
         derived::bootstrapping::{gbfv_bootstrap_derived, gbfv_bootstrap_tmp_bytes_derived},
     },
 };
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
-/// Both methods are derived defaults composing the modulus switch,
-/// the linear maps, the inner product, the scaled trace and the products and sums of the
-/// polynomial evaluation through the selected backend, the polynomial evaluated by the body of
-/// the derived polynomial evaluation with its powers in the arena;
+/// Both methods are derived defaults composing the modulus switch, the linear maps, the inner
+/// product, the scaled trace and the polynomial evaluation through the selected backend;
 /// [`impl_gbfv_bootstrapping_derived_full!`](crate::impl_gbfv_bootstrapping_derived_full)
 /// selects them.
 ///
@@ -34,7 +31,7 @@ use crate::{
 /// defaults do. The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait GBFVBootstrappingImpl:
-    GBFVEncodingImpl + GBFVModSwitchImpl + GBFVLinearMapImpl + GBFVInnerProductImpl + GBFVScaledTraceImpl + GBFVMulImpl + GBFVAddImpl
+    GBFVEncodingImpl + GBFVModSwitchImpl + GBFVLinearMapImpl + GBFVInnerProductImpl + GBFVScaledTraceImpl + GBFVPolynomialImpl
 {
     /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, two ciphertexts carved at the setup's
     /// layout beside the largest query of the steps, the automorphism keys at each layout of
