@@ -20,7 +20,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    api::CnvPVecAlloc,
+    api::{CnvPVecAlloc, ModuleN},
     layouts::{Backend, Module, ScratchArena, galois_element},
 };
 
@@ -57,12 +57,18 @@ fn constant_layout(map: &GBFVLinearMap, base2k: Base2K) -> GLWEPlaintextLayout {
 /// Reference bodies of [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl), which
 /// [`impl_gbfv_linear_map_reference_full!`](crate::impl_gbfv_linear_map_reference_full)
 /// forwards to; an override reproduces them bit for bit.
-pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>> {
+pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
     /// Scratch of [`Self::gbfv_linear_map_prepare_host_reference`]: core's preparation of one
     /// constant.
     fn gbfv_linear_map_prepare_host_tmp_bytes_reference(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize
     where
-        Module<BE>: GLWELinearTransformationOps<BE>;
+        Self: GLWELinearTransformationOps<BE>,
+    {
+        if base2k.as_usize() == 0 {
+            return 0;
+        }
+        self.glwe_linear_transformation_rhs_prepare_tmp_bytes(&constant_layout(map, base2k))
+    }
 
     /// Uploads every constant of `map` at the width of the widest constant, one at a time into one
     /// staging plaintext, and prepares it into its slot of the transform, allocated once on the
@@ -74,8 +80,47 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVLinearMapPrepared<BE>>
     where
-        Module<BE>: GLWELinearTransformationOps<BE> + GBFVPlaintextAlloc<BE> + CnvPVecAlloc<BE>,
-        GBFVPlaintextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>;
+        Self: GLWELinearTransformationOps<BE> + GBFVPlaintextAlloc<BE> + CnvPVecAlloc<BE>,
+        GBFVPlaintextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
+    {
+        const OP: &str = "gbfv_linear_map_prepare_host";
+        ensure!(base2k.as_usize() > 0, "{OP}: base2k must be positive");
+        check_scratch(
+            OP,
+            self.gbfv_linear_map_prepare_host_tmp_bytes_reference(map, base2k),
+            scratch.available(),
+        )?;
+        let width: TorusPrecision = constant_width(map, base2k);
+        let lt: &LinearTransformation<Vec<IBig>> = map.transform();
+        let mut staged: GBFVPlaintextOwned<BE> = self.gbfv_plaintext_alloc(map.n().into(), base2k, width);
+        let mut transform: LinearTransformationPrepared<BE> =
+            LinearTransformationPrepared::<BE>::alloc_prepared_from_index(self, &lt.index(), &staged);
+        for gs in &lt.giant_steps {
+            for d in &gs.diagonals {
+                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &d.plaintext);
+                let mut one: LinearTransformation<GBFVPlaintextOwned<BE>> = LinearTransformation {
+                    baby_steps: if d.baby == 0 { vec![0] } else { vec![0, d.baby] },
+                    giant_steps: vec![LinearTransformationGiantStep {
+                        rot: gs.rot,
+                        diagonals: vec![LinearTransformationDiagonal {
+                            baby: d.baby,
+                            plaintext: staged,
+                        }],
+                    }],
+                    rotations: lt.rotations,
+                };
+                self.glwe_linear_transformation_rhs_prepare(&mut transform, &one, &mut scratch.borrow());
+                staged = one.giant_steps.remove(0).diagonals.remove(0).plaintext;
+            }
+        }
+        Ok(GBFVLinearMapPrepared {
+            n: map.n(),
+            dim: map.dim(),
+            base2k,
+            width,
+            transform,
+        })
+    }
 
     /// Scratch of [`Self::gbfv_linear_map_apply_into_reference`]: the baby-step cache beside the
     /// larger of its preparation and core's evaluation.
@@ -87,10 +132,25 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>> {
         key_infos: &K,
     ) -> usize
     where
-        Module<BE>: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
+        Self: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
         R: GLWEInfos,
         A: GLWEInfos,
-        K: GGLWEInfos;
+        K: GGLWEInfos,
+    {
+        let plan = map.plan();
+        let constants = GLWEPlaintextLayout {
+            n: map.n().into(),
+            base2k: map.base2k(),
+            k: map.width(),
+        };
+        let cache: usize = self.glwe_linear_transformation_baby_steps_bytes_of(&plan, a_infos);
+        let work: usize = self
+            .glwe_linear_transformation_baby_steps_prepare_tmp_bytes(a_infos, &plan, key_infos)
+            .max(self.glwe_linear_transformation_eval_tmp_bytes(res_infos, a_infos, &constants, &plan, key_infos, key_infos));
+        BE::scratch_aligned(cache)
+            .checked_add(work)
+            .expect("gbfv linear map: scratch size overflows usize")
+    }
 
     /// Writes the map of `a` into `dst`: core's preparation of the baby rotations into a cache
     /// from the arena, then core's evaluation of the transform into `dst` at the offset of the
@@ -107,120 +167,13 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Module<BE>: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        H: GetAutomorphismKey<BE> + GetTensorKey<BE>;
-}
-
-impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
-    fn gbfv_linear_map_prepare_host_tmp_bytes_reference(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize
-    where
-        Module<BE>: GLWELinearTransformationOps<BE>,
-    {
-        let module: &Module<BE> = self;
-        if base2k.as_usize() == 0 {
-            return 0;
-        }
-        module.glwe_linear_transformation_rhs_prepare_tmp_bytes(&constant_layout(map, base2k))
-    }
-
-    fn gbfv_linear_map_prepare_host_reference(
-        &self,
-        map: &GBFVLinearMap,
-        base2k: Base2K,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVLinearMapPrepared<BE>>
-    where
-        Module<BE>: GLWELinearTransformationOps<BE> + GBFVPlaintextAlloc<BE> + CnvPVecAlloc<BE>,
-        GBFVPlaintextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    {
-        let module: &Module<BE> = self;
-        const OP: &str = "gbfv_linear_map_prepare_host";
-        ensure!(base2k.as_usize() > 0, "{OP}: base2k must be positive");
-        check_scratch(
-            OP,
-            self.gbfv_linear_map_prepare_host_tmp_bytes_reference(map, base2k),
-            scratch.available(),
-        )?;
-        let width: TorusPrecision = constant_width(map, base2k);
-        let lt: &LinearTransformation<Vec<IBig>> = map.transform();
-        let mut staged: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(map.n().into(), base2k, width);
-        let mut transform: LinearTransformationPrepared<BE> =
-            LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &lt.index(), &staged);
-        for gs in &lt.giant_steps {
-            for d in &gs.diagonals {
-                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &d.plaintext);
-                let mut one: LinearTransformation<GBFVPlaintextOwned<BE>> = LinearTransformation {
-                    baby_steps: if d.baby == 0 { vec![0] } else { vec![0, d.baby] },
-                    giant_steps: vec![LinearTransformationGiantStep {
-                        rot: gs.rot,
-                        diagonals: vec![LinearTransformationDiagonal {
-                            baby: d.baby,
-                            plaintext: staged,
-                        }],
-                    }],
-                    rotations: lt.rotations,
-                };
-                module.glwe_linear_transformation_rhs_prepare(&mut transform, &one, &mut scratch.borrow());
-                staged = one.giant_steps.remove(0).diagonals.remove(0).plaintext;
-            }
-        }
-        Ok(GBFVLinearMapPrepared {
-            n: map.n(),
-            dim: map.dim(),
-            base2k,
-            width,
-            transform,
-        })
-    }
-
-    fn gbfv_linear_map_apply_tmp_bytes_reference<R, A, K>(
-        &self,
-        res_infos: &R,
-        a_infos: &A,
-        map: &GBFVLinearMapPrepared<BE>,
-        key_infos: &K,
-    ) -> usize
-    where
-        Module<BE>: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
-        R: GLWEInfos,
-        A: GLWEInfos,
-        K: GGLWEInfos,
-    {
-        let module: &Module<BE> = self;
-        let plan = map.plan();
-        let constants = GLWEPlaintextLayout {
-            n: map.n().into(),
-            base2k: map.base2k(),
-            k: map.width(),
-        };
-        let cache: usize = module.glwe_linear_transformation_baby_steps_bytes_of(&plan, a_infos);
-        let work: usize = module
-            .glwe_linear_transformation_baby_steps_prepare_tmp_bytes(a_infos, &plan, key_infos)
-            .max(module.glwe_linear_transformation_eval_tmp_bytes(res_infos, a_infos, &constants, &plan, key_infos, key_infos));
-        BE::scratch_aligned(cache)
-            .checked_add(work)
-            .expect("gbfv linear map: scratch size overflows usize")
-    }
-
-    fn gbfv_linear_map_apply_into_reference<D, A, H>(
-        &self,
-        dst: &mut D,
-        a: &A,
-        map: &GBFVLinearMapPrepared<BE>,
-        keys: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        Module<BE>: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
+        Self: GLWELinearTransformationOps<BE> + GLWELinearTransformationBabyStepsBytesOf<BE>,
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
-        let module: &Module<BE> = self;
         const OP: &str = "gbfv_linear_map_apply_into";
-        let recorded = check_linear_map_operands(OP, module.n(), &*dst, a, map)?.clone();
+        let recorded = check_linear_map_operands(OP, self.n(), &*dst, a, map)?.clone();
         // The keys core looks up: the baby rotations covering `a`, the giant ones covering `dst`.
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
         for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
@@ -240,11 +193,13 @@ impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {
         let plan = map.plan();
         let (mut babies, mut rest) = scratch
             .borrow()
-            .take_glwe_linear_transformation_baby_steps_scratch(module, &plan, a);
-        module.glwe_linear_transformation_baby_steps_prepare(&mut babies, a, keys, &mut rest.borrow());
-        module.glwe_linear_transformation_eval_into(map.width().as_usize(), dst, &babies, map.transform(), keys, &mut rest);
+            .take_glwe_linear_transformation_baby_steps_scratch(self, &plan, a);
+        self.glwe_linear_transformation_baby_steps_prepare(&mut babies, a, keys, &mut rest.borrow());
+        self.glwe_linear_transformation_eval_into(map.width().as_usize(), dst, &babies, map.transform(), keys, &mut rest);
         dst.set_noise(None);
         dst.set_ptxt_mod(recorded);
         Ok(())
     }
 }
+
+impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {}
