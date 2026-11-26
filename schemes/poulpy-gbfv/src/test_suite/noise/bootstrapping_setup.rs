@@ -8,8 +8,8 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{
-        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps,
-        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+        GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
@@ -19,22 +19,22 @@ use crate::{
     encoding::GBFVSparseMatrix,
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearMap, GBFVPlaintextAlloc,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation, GBFVPlaintextAlloc,
         GBFVPlaintextModulus,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
+    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
         bootstrapping::{bootstrapping_setup, prepare_setup, setup_moduli},
         encryption::ct_layout,
-        linear_map::precompute_linear_map_at,
-        polynomial::centered,
+        linear_transformation::precompute_linear_transformation_at,
+        polynomial_evaluation::centered,
         with_scratch,
     },
 };
 
-/// Asserts that two precomputed linear maps are the same: degree, size, modulus, defining
+/// Asserts that two precomputed linear transformations are the same: degree, size, modulus, defining
 /// modulus and every constant of their schedule.
-fn assert_same_map(got: &GBFVLinearMap, want: &GBFVLinearMap, context: &str) {
+fn assert_same_map(got: &GBFVLinearTransformation, want: &GBFVLinearTransformation, context: &str) {
     assert_eq!(
         (got.n(), got.dim(), got.modulus()),
         (want.n(), want.dim(), want.modulus()),
@@ -67,10 +67,10 @@ fn expected_stages<BE>(
     decomposition: &[usize],
     (base, all_slots): (&Arc<GBFVPlaintextModulus>, &Arc<GBFVPlaintextModulus>),
     (first, last): (Option<&[IBig]>, Option<&[IBig]>),
-) -> Vec<GBFVLinearMap>
+) -> Vec<GBFVLinearTransformation>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
-    Module<BE>: GBFVLinearMapHostOps<BE>,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>,
 {
     let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(moduli.encoder());
     let groups: Vec<GBFVSparseMatrix> = group_factors(&roots.gbfv_factors(dim, nb_slots, stc).unwrap(), decomposition).unwrap();
@@ -88,7 +88,7 @@ where
             } else {
                 None
             };
-            precompute_linear_map_at(module, moduli.encoder(), matrix, dim, folding, Some(modulus)).unwrap()
+            precompute_linear_transformation_at(module, moduli.encoder(), matrix, dim, folding, Some(modulus)).unwrap()
         })
         .collect()
 }
@@ -106,10 +106,14 @@ where
 /// elements of the stages and of the scaled trace onto the subring of degree 4.
 pub fn test_gbfv_bootstrapping_setup<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+    BE: GBFVEncodingImpl<ZnxWord = i64>
+        + GBFVGridImpl
+        + GBFVLinearTransformationImpl
+        + GBFVPolynomialEvaluationImpl
+        + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,
@@ -169,7 +173,7 @@ where
                     (moduli.t(), moduli.p()),
                 ),
             };
-            let stc: Vec<GBFVLinearMap> = expected_stages(
+            let stc: Vec<GBFVLinearTransformation> = expected_stages(
                 module,
                 &moduli,
                 dim,
@@ -179,7 +183,7 @@ where
                 (t, moduli.p()),
                 (stc_first.as_deref(), None),
             );
-            let cts: Vec<GBFVLinearMap> = expected_stages(
+            let cts: Vec<GBFVLinearTransformation> = expected_stages(
                 module,
                 &moduli,
                 dim,
@@ -268,10 +272,14 @@ where
 /// preparation holds no stage and only the keys of the scaled trace onto the integers.
 pub fn test_gbfv_bootstrapping_setup_one_slot<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+    BE: GBFVEncodingImpl<ZnxWord = i64>
+        + GBFVGridImpl
+        + GBFVLinearTransformationImpl
+        + GBFVPolynomialEvaluationImpl
+        + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,
@@ -347,10 +355,14 @@ where
 /// above the module degree, and an arena below its query.
 pub fn test_gbfv_bootstrapping_setup_rejects_invalid_parameters<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+    BE: GBFVEncodingImpl<ZnxWord = i64>
+        + GBFVGridImpl
+        + GBFVLinearTransformationImpl
+        + GBFVPolynomialEvaluationImpl
+        + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,

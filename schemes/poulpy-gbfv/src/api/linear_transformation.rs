@@ -1,4 +1,4 @@
-//! Precomputation and homomorphic evaluation of GBFV slot-matrix linear maps.
+//! Precomputation and homomorphic evaluation of GBFV slot-matrix linear transformations.
 
 use anyhow::Result;
 use dashu_int::IBig;
@@ -10,25 +10,26 @@ use poulpy_hal::{
 
 use crate::{
     api::GBFVEncodingHostOps,
-    encoding::{GBFVSparseMatrix, linear_map_from_matrix},
+    encoding::{GBFVSparseMatrix, linear_transformation_from_matrix},
     layouts::{
-        GBFVBatchEncoder, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared,
-        GBFVPlaintextAlloc, GBFVPlaintextModulus, linear_map_prepared::constant_layout,
+        GBFVBatchEncoder, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation,
+        GBFVLinearTransformationPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        linear_transformation_prepared::constant_layout,
     },
     oep::GBFVEncodingImpl,
 };
 
-/// Precomputation of [`GBFVLinearMap`]s on the host, encoding the diagonals with the batch
+/// Precomputation of [`GBFVLinearTransformation`]s on the host, encoding the diagonals with the batch
 /// encoder.
-pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
+pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE> + Sized
 {
-    /// Standard-arena bytes of [`Self::gbfv_linear_map_precompute_host`] at degree `n`.
-    fn gbfv_linear_map_precompute_host_tmp_bytes(&self, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize {
+    /// Standard-arena bytes of [`Self::gbfv_linear_transformation_encode_host`] at degree `n`.
+    fn gbfv_linear_transformation_encode_host_tmp_bytes(&self, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize {
         self.gbfv_encoding_host_tmp_bytes(n, encoder)
     }
 
-    /// Precomputes the linear map of `matrix`, over `Z / p^e` on `dim` slots in the natural
+    /// Precomputes the linear transformation of `matrix`, over `Z / p^e` on `dim` slots in the natural
     /// order, for its evaluation in the ring of degree `n`, `dim <= n <= ` the encoder's degree,
     /// and through the embedding `X -> X^(N / n)` at the ciphertexts of any degree `N` it divides:
     /// its generalized diagonals, each extended periodically to the `n` slots of degree `n`,
@@ -37,7 +38,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
     /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
     /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use, core's
-    /// [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule). See [`GBFVLinearMap`].
+    /// [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule). See [`GBFVLinearTransformation`].
     ///
     /// # Errors
     ///
@@ -45,8 +46,8 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     /// that is not a power of two at least 2 and at most `n`; when `n` is not a power of two at
     /// most the encoder's degree; when `folding` is not of a power-of-two degree dividing `n`;
     /// when `defining_modulus` lives in a ring of degree above `n`; or when `scratch` is below
-    /// [`Self::gbfv_linear_map_precompute_host_tmp_bytes`].
-    fn gbfv_linear_map_precompute_host(
+    /// [`Self::gbfv_linear_transformation_encode_host_tmp_bytes`].
+    fn gbfv_linear_transformation_encode_host(
         &self,
         encoder: &GBFVBatchEncoder<BE>,
         matrix: &GBFVSparseMatrix,
@@ -54,17 +55,18 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
         folding: Option<&[IBig]>,
         defining_modulus: Option<&GBFVPlaintextModulus>,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVLinearMap> {
-        linear_map_from_matrix(self, encoder, matrix, n, folding, defining_modulus, scratch)
+    ) -> Result<GBFVLinearTransformation> {
+        linear_transformation_from_matrix(self, encoder, matrix, n, folding, defining_modulus, scratch)
     }
 }
 
-/// Homomorphic evaluation of precomputed [`GBFVLinearMap`]s.
+/// Homomorphic evaluation of precomputed [`GBFVLinearTransformation`]s.
 ///
-/// [`GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host`] uploads the constants of a map once, offline, into a
-/// [`GBFVLinearMapPrepared`] for the ciphertexts of one `base2k`: each an integer polynomial,
+/// [`GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host`] uploads the
+/// constants of a map once, offline, into a
+/// [`GBFVLinearTransformationPrepared`] for the ciphertexts of one `base2k`: each an integer polynomial,
 /// stored as `c 2^-k_c` at one width `k_c` that holds them all and prepared as a right operand
-/// of core's BSGS evaluation. [`Self::gbfv_linear_map_apply_into`] then evaluates it at a
+/// of core's BSGS evaluation. [`Self::gbfv_linear_transformation_eval`] then evaluates it at a
 /// ciphertext `a` of its degree `N` with core's evaluator: the baby automorphisms `sigma_b(a)`
 /// are prepared once, `c sigma_b(a)` is summed per giant step at the offset `k_c`, which
 /// multiplies by each `c` exactly, and each sum is mapped by its giant automorphism `sigma_g`. So
@@ -82,9 +84,9 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 /// flattening.
 ///
 /// The evaluation, like the preparation, goes through the extension point
-/// [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl), whose reference, composed of core
+/// [`GBFVLinearTransformationImpl`](crate::oep::GBFVLinearTransformationImpl), whose reference, composed of core
 /// operations, is selected with
-/// [`impl_gbfv_linear_map_reference_full!`](crate::impl_gbfv_linear_map_reference_full). The
+/// [`impl_gbfv_linear_transformation_reference_full!`](crate::impl_gbfv_linear_transformation_reference_full). The
 /// baby-step cache comes from the arena.
 ///
 /// # Errors
@@ -96,15 +98,15 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.
-pub trait GBFVLinearMapOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_linear_map_apply_into`] for a destination of the layout of
+pub trait GBFVLinearTransformationOps<BE: Backend> {
+    /// Scratch of [`Self::gbfv_linear_transformation_eval`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
     /// keys of the layout of `key_infos`, the widest the evaluation switches with.
-    fn gbfv_linear_map_apply_tmp_bytes<R, A, K>(
+    fn gbfv_linear_transformation_eval_tmp_bytes<R, A, K>(
         &self,
         res_infos: &R,
         a_infos: &A,
-        map: &GBFVLinearMapPrepared<BE>,
+        map: &GBFVLinearTransformationPrepared<BE>,
         key_infos: &K,
     ) -> usize
     where
@@ -113,11 +115,11 @@ pub trait GBFVLinearMapOps<BE: Backend> {
         K: GGLWEInfos;
 
     /// Computes `dst = M(a)`, `M` the prepared `map`, with the automorphism keys of `keys`.
-    fn gbfv_linear_map_apply_into<D, A, H>(
+    fn gbfv_linear_transformation_eval<D, A, H>(
         &self,
         dst: &mut D,
         a: &A,
-        map: &GBFVLinearMapPrepared<BE>,
+        map: &GBFVLinearTransformationPrepared<BE>,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -127,40 +129,44 @@ pub trait GBFVLinearMapOps<BE: Backend> {
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>;
 }
 
-/// Allocates and prepares [`GBFVLinearMapPrepared`] on a module. The preparation goes through
-/// the extension point [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl).
-pub trait GBFVLinearMapPreparedFactory<BE: Backend>
+/// Allocates and prepares [`GBFVLinearTransformationPrepared`] on a module. The preparation goes through
+/// the extension point [`GBFVLinearTransformationImpl`](crate::oep::GBFVLinearTransformationImpl).
+pub trait GBFVLinearTransformationPreparedFactory<BE: Backend>
 where
     Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
 {
     /// The prepared map of `map` for the ciphertexts of `base2k`, on the schedule of `map`, every
     /// constant at one width `k_c`, the smallest multiple of `base2k` above the bit length of the
     /// widest constant plus its sign. Its constants are unspecified until
-    /// [`Self::gbfv_linear_map_prepare_host`] fills them.
+    /// [`Self::gbfv_linear_transformation_prepare_host`] fills them.
     ///
     /// # Panics
     ///
     /// When `base2k` is zero.
-    fn gbfv_linear_map_prepared_alloc_from_infos(&self, map: &GBFVLinearMap, base2k: Base2K) -> GBFVLinearMapPrepared<BE> {
-        GBFVLinearMapPrepared::alloc_from_infos(self, map, base2k)
+    fn gbfv_linear_transformation_prepared_alloc_from_infos(
+        &self,
+        map: &GBFVLinearTransformation,
+        base2k: Base2K,
+    ) -> GBFVLinearTransformationPrepared<BE> {
+        GBFVLinearTransformationPrepared::alloc_from_infos(self, map, base2k)
     }
 
-    /// Bytes of the prepared map [`Self::gbfv_linear_map_prepared_alloc_from_infos`] allocates.
+    /// Bytes of the prepared map [`Self::gbfv_linear_transformation_prepared_alloc_from_infos`] allocates.
     ///
     /// # Panics
     ///
     /// When `base2k` is zero.
-    fn gbfv_linear_map_prepared_bytes_of_from_infos(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize {
-        assert!(base2k.as_usize() > 0, "gbfv linear map: base2k must be positive");
+    fn gbfv_linear_transformation_prepared_bytes_of_from_infos(&self, map: &GBFVLinearTransformation, base2k: Base2K) -> usize {
+        assert!(base2k.as_usize() > 0, "gbfv linear transformation: base2k must be positive");
         let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
         let diagonals: usize = map.transform().index().index.iter().map(Vec::len).sum();
         diagonals
             .checked_mul(self.cnv_pvec_right_bytes_of(map.n(), 1, layout.size(), PrepareHint::Reuse))
-            .expect("gbfv linear map: byte size overflows usize")
+            .expect("gbfv linear transformation: byte size overflows usize")
     }
 
-    /// Scratch of [`Self::gbfv_linear_map_prepare_host`] for `map` at `base2k`.
-    fn gbfv_linear_map_prepare_host_tmp_bytes(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize;
+    /// Scratch of [`Self::gbfv_linear_transformation_prepare_host`] for `map` at `base2k`.
+    fn gbfv_linear_transformation_prepare_host_tmp_bytes(&self, map: &GBFVLinearTransformation, base2k: Base2K) -> usize;
 
     /// Prepares `map` into `res`, allocated for it: every constant stored as `c 2^-k_c` and
     /// prepared on the backend, offline.
@@ -168,11 +174,11 @@ where
     /// # Errors
     ///
     /// Before writing, when `res` was allocated for another map or `scratch` is below
-    /// [`Self::gbfv_linear_map_prepare_host_tmp_bytes`].
-    fn gbfv_linear_map_prepare_host(
+    /// [`Self::gbfv_linear_transformation_prepare_host_tmp_bytes`].
+    fn gbfv_linear_transformation_prepare_host(
         &self,
-        res: &mut GBFVLinearMapPrepared<BE>,
-        map: &GBFVLinearMap,
+        res: &mut GBFVLinearTransformationPrepared<BE>,
+        map: &GBFVLinearTransformation,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>;
 }

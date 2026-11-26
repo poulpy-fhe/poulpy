@@ -374,13 +374,13 @@ where
     Ok(())
 }
 
-/// Scratch of [`gbfv_polynomial_evaluate_derived`] for a destination of the layout of
+/// Scratch of [`gbfv_polynomial_eval_derived`] for a destination of the layout of
 /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor key
 /// of `tsk`: the copy of `x` and every power the evaluation of `poly` stores
 /// ([`stored_powers`]), each carved at the layout of `x`, beside the largest query of the
 /// operations it runs at that layout, the copy into the destination aside, a product of a
 /// baby-step term or of a giant step together with its temporary at that layout.
-pub(crate) fn gbfv_polynomial_evaluate_tmp_bytes_derived<BE, R, A, T>(
+pub(crate) fn gbfv_polynomial_eval_tmp_bytes_derived<BE, R, A, T>(
     module: &Module<BE>,
     res_infos: &R,
     x_infos: &A,
@@ -430,7 +430,7 @@ where
 /// [`GBFVBSGSOps`]. The copy of `x` and its powers live through this one evaluation, so they
 /// are carved from the arena; the baby steps and the prepared giant powers stay on the heap,
 /// as in the CKKS evaluation. `dst` records `t` and no noise estimate.
-pub(crate) fn gbfv_polynomial_evaluate_derived<BE, D, A, H>(
+pub(crate) fn gbfv_polynomial_eval_derived<BE, D, A, H>(
     module: &Module<BE>,
     dst: &mut D,
     x: &A,
@@ -448,11 +448,11 @@ where
     A: GBFVCiphertextToBackendRef<BE>,
     H: GetTensorKey<BE> + GGLWEInfos,
 {
-    const OP: &str = "gbfv_polynomial_evaluate";
+    const OP: &str = "gbfv_polynomial_eval";
     let recorded = check_polynomial_evaluation_operands(OP, module.n(), &*dst, x, poly, ptxt_mod)?.clone();
     check_scratch(
         OP,
-        gbfv_polynomial_evaluate_tmp_bytes_derived(module, &*dst, x, poly, ptxt_mod, tsk),
+        gbfv_polynomial_eval_tmp_bytes_derived(module, &*dst, x, poly, ptxt_mod, tsk),
         scratch.available(),
     )?;
     // The powers of `x`, at its layout.

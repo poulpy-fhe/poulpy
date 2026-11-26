@@ -5,12 +5,12 @@ use poulpy_core::layouts::{GLWELayout, LWEInfos, Parity, TorusPrecision};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
         GBFVPlaintextOwned, GBFVPolynomialPrepared,
     },
-    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialImpl},
+    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
         BASE2K,
         add::assert_add_refused,
@@ -18,7 +18,7 @@ use crate::{
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, noise_budget, prepare,
         },
-        polynomial::{
+        polynomial_evaluation::{
             DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, evaluate_polynomial, prepare_polynomial,
         },
     },
@@ -36,8 +36,8 @@ use crate::{
 pub fn test_gbfv_polynomial_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
-    BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x18);
     let q: UBig = UBig::from(DIGIT_P) * UBig::from(DIGIT_P);
@@ -92,8 +92,8 @@ where
 pub fn test_gbfv_polynomial_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
-    BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x19);
     let [(_, t0, t), (_, other_t0, other_t)] = digit_removal_moduli();
@@ -156,7 +156,7 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_evaluate: the ciphertext records no plaintext modulus",
+        "gbfv_polynomial_eval: the ciphertext records no plaintext modulus",
         |dst| evaluate(dst, &fresh, &poly, &case.prepared),
     );
     let elsewhere: GBFVPlaintextModulusPrepared<BE> =
@@ -164,13 +164,13 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_evaluate: plaintext modulus prepared for another ciphertext layout",
+        "gbfv_polynomial_eval: plaintext modulus prepared for another ciphertext layout",
         |dst| evaluate(dst, &case.ct, &poly, &elsewhere),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_evaluate: the polynomial is precomputed for another plaintext modulus",
+        "gbfv_polynomial_eval: the polynomial is precomputed for another plaintext modulus",
         |dst| evaluate(dst, &case.ct, &poly_other, &case.prepared),
     );
 }
@@ -182,8 +182,8 @@ where
 pub fn test_gbfv_polynomial_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
-    BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x1D);
     for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {

@@ -11,7 +11,7 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
-    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearMapPrepared, GBFVPlaintextModulus,
+    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled,
     GBFVPolynomialPrepared, GBFVResiduesInfos,
 };
@@ -556,18 +556,18 @@ fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -
     Ok(())
 }
 
-/// Refuses the operands of the linear map `map` of the ciphertext `a` into `dst`: a ciphertext
+/// Refuses the operands of the linear transformation `map` of the ciphertext `a` into `dst`: a ciphertext
 /// and destination that do not match, as [`check_add_operands`] refuses them, a ciphertext
 /// without a plaintext modulus, a map of another `base2k` than the ciphertext or of a degree that
 /// does not divide its degree or lies below the backend's minimum degree, and an
 /// automorphism of the map that does not fix the plaintext modulus, as
 /// [`check_automorphism_operands`] refuses it. Returns the plaintext modulus otherwise.
-pub(crate) fn check_linear_map_operands<'a, BE, D, A>(
+pub(crate) fn check_linear_transformation_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     dst: &D,
     a: &'a A,
-    map: &GBFVLinearMapPrepared<BE>,
+    map: &GBFVLinearTransformationPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
@@ -578,11 +578,14 @@ where
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
-    ensure!(map.base2k() == a.base2k(), "{op}: linear map and ciphertext base2k differ");
+    ensure!(
+        map.base2k() == a.base2k(),
+        "{op}: linear transformation and ciphertext base2k differ"
+    );
     let (ct_n, map_n): (usize, usize) = (a.n().as_usize(), map.n());
     ensure!(
         ct_n.is_multiple_of(map_n) && (map_n == ct_n || map_n >= BE::MIN_DEGREE),
-        "{op}: linear map degree must divide the ciphertext degree, not below the minimum degree"
+        "{op}: linear transformation degree must divide the ciphertext degree, not below the minimum degree"
     );
     for galois in map.galois_elements(ct_n) {
         check_galois_fixes(op, recorded, galois)?;
@@ -592,17 +595,17 @@ where
 
 /// Refuses a prepared map `res` that was not allocated for `map` at its `base2k`: another
 /// degree, number of slots, schedule or width of constants.
-pub(crate) fn check_linear_map_prepare_operands<BE: Backend>(
+pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
     op: &'static str,
-    res: &GBFVLinearMapPrepared<BE>,
-    map: &crate::layouts::GBFVLinearMap,
+    res: &GBFVLinearTransformationPrepared<BE>,
+    map: &crate::layouts::GBFVLinearTransformation,
 ) -> Result<()> {
     ensure!(
         res.n() == map.n()
             && res.dim() == map.dim()
-            && res.width() == crate::layouts::linear_map_prepared::constant_width(map, res.base2k())
+            && res.width() == crate::layouts::linear_transformation_prepared::constant_width(map, res.base2k())
             && res.transform().index() == map.transform().index(),
-        "{op}: the prepared linear map was allocated for another map"
+        "{op}: the prepared linear transformation was allocated for another map"
     );
     Ok(())
 }

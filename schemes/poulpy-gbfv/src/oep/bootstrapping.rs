@@ -13,14 +13,15 @@ use crate::{
         GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     },
     oep::{
-        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearMapImpl, GBFVModSwitchImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl,
+        GBFVEncodingImpl, GBFVInnerProductImpl, GBFVLinearTransformationImpl, GBFVModSwitchImpl, GBFVPolynomialEvaluationImpl,
+        GBFVScaledTraceImpl,
         derived::bootstrapping::{gbfv_bootstrap_derived, gbfv_bootstrap_tmp_bytes_derived},
     },
 };
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
-/// Both methods are derived defaults composing the modulus switch, the linear maps, the inner
+/// Both methods are derived defaults composing the modulus switch, the linear transformations, the inner
 /// product, the scaled trace and the polynomial evaluation through the selected backend;
 /// [`impl_gbfv_bootstrapping_derived_full!`](crate::impl_gbfv_bootstrapping_derived_full)
 /// selects them.
@@ -31,7 +32,12 @@ use crate::{
 /// defaults do. The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait GBFVBootstrappingImpl:
-    GBFVEncodingImpl + GBFVModSwitchImpl + GBFVLinearMapImpl + GBFVInnerProductImpl + GBFVScaledTraceImpl + GBFVPolynomialImpl
+    GBFVEncodingImpl
+    + GBFVModSwitchImpl
+    + GBFVLinearTransformationImpl
+    + GBFVInnerProductImpl
+    + GBFVScaledTraceImpl
+    + GBFVPolynomialEvaluationImpl
 {
     /// Default body: `gbfv_bootstrap_tmp_bytes_derived`, two ciphertexts carved at the setup's
     /// layout beside the largest query of the steps, the automorphism keys at each layout of
@@ -57,13 +63,13 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVModSwitchImpl::gbfv_mod_switch`] of the input to `leading_k` in the arena,
     /// the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
-    /// [`GBFVLinearMapImpl::gbfv_linear_map_apply_into`] for the leading SlotToCoeff stages (or,
+    /// [`GBFVLinearTransformationImpl::gbfv_linear_transformation_eval`] for the leading SlotToCoeff stages (or,
     /// for a field setup without any, [`GBFVMulImpl::gbfv_mul_pt_assign`] by its multiplier),
     /// [`GBFVInnerProductImpl::gbfv_inner_product`] on the grid of `p^2` (ring) or `p` (field),
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta^2`, `beta` for a field setup, without any),
     /// the switch to `t^2` (ring) or `t` (field),
-    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal or lookup table
+    /// [`GBFVPolynomialEvaluationImpl::gbfv_polynomial_eval`] of the digit removal or lookup table
     /// polynomial and, for a ring setup, the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
     /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch`] to `poly_k`

@@ -184,7 +184,7 @@ macro_rules! gbfv_backend_test_suite {
 
             #[test]
             fn gbfv_polynomial_level_drop() {
-                noise::polynomial::test_gbfv_polynomial_level_drop(&module());
+                noise::polynomial_evaluation::test_gbfv_polynomial_level_drop(&module());
             }
 
             #[test]
@@ -399,47 +399,47 @@ macro_rules! gbfv_backend_test_suite {
 
             #[test]
             fn gbfv_polynomial_digit_removal() {
-                noise::polynomial::test_gbfv_polynomial_digit_removal(&module());
+                noise::polynomial_evaluation::test_gbfv_polynomial_digit_removal(&module());
             }
 
             #[test]
             fn gbfv_polynomial_rejects_invalid_operands() {
-                noise::polynomial::test_gbfv_polynomial_rejects_invalid_operands(&module());
+                noise::polynomial_evaluation::test_gbfv_polynomial_rejects_invalid_operands(&module());
             }
 
             #[test]
-            fn gbfv_linear_map() {
-                noise::linear_map::test_gbfv_linear_map(&module());
+            fn gbfv_linear_transformation() {
+                noise::linear_transformation::test_gbfv_linear_transformation(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_slot_to_coeff() {
-                noise::linear_map::test_gbfv_linear_map_slot_to_coeff(&module());
+            fn gbfv_linear_transformation_slot_to_coeff() {
+                noise::linear_transformation::test_gbfv_linear_transformation_slot_to_coeff(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_defining_modulus() {
-                noise::linear_map::test_gbfv_linear_map_defining_modulus(&module());
+            fn gbfv_linear_transformation_defining_modulus() {
+                noise::linear_transformation::test_gbfv_linear_transformation_defining_modulus(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_rejects_invalid_operands() {
-                noise::linear_map::test_gbfv_linear_map_rejects_invalid_operands(&module());
+            fn gbfv_linear_transformation_rejects_invalid_operands() {
+                noise::linear_transformation::test_gbfv_linear_transformation_rejects_invalid_operands(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_apply() {
-                noise::linear_map::test_gbfv_linear_map_apply(&module());
+            fn gbfv_linear_transformation_eval() {
+                noise::linear_transformation::test_gbfv_linear_transformation_eval(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_apply_slot_to_coeff() {
-                noise::linear_map::test_gbfv_linear_map_apply_slot_to_coeff(&module());
+            fn gbfv_linear_transformation_eval_slot_to_coeff() {
+                noise::linear_transformation::test_gbfv_linear_transformation_eval_slot_to_coeff(&module());
             }
 
             #[test]
-            fn gbfv_linear_map_apply_rejects_invalid_operands() {
-                noise::linear_map::test_gbfv_linear_map_apply_rejects_invalid_operands(&module());
+            fn gbfv_linear_transformation_eval_rejects_invalid_operands() {
+                noise::linear_transformation::test_gbfv_linear_transformation_eval_rejects_invalid_operands(&module());
             }
 
             $($extra)*

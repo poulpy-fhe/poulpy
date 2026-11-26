@@ -15,9 +15,9 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, grid rounding, inner product, scaled trace, polynomial evaluation, modulus switch and bootstrapping operations on `Module`, and the precomputation and evaluation of linear maps |
-//! | [`bootstrapping`] | The host setup of bootstrapping: its constants (`beta = p / t`, its square and the multipliers folded into the linear maps and polynomials), the factorized SlotToCoeff and CoeffToSlot maps over `Z / p^e` and the defining moduli of their stages, the lowest digit removal and lookup table polynomials, and the calibration of the precision schedule |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli and the switch of a ciphertext between them, the bootstrapping setup and keys, the grid of an integer modulus, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear maps |
+//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, grid rounding, inner product, scaled trace, polynomial evaluation, modulus switch and bootstrapping operations on `Module`, and the precomputation and evaluation of linear transformations |
+//! | [`bootstrapping`] | The host setup of bootstrapping: its constants (`beta = p / t`, its square and the multipliers folded into the linear transformations and polynomials), the factorized SlotToCoeff and CoeffToSlot maps over `Z / p^e` and the defining moduli of their stages, the lowest digit removal and lookup table polynomials, and the calibration of the precision schedule |
+//! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli and the switch of a ciphertext between them, the bootstrapping setup and keys, the grid of an integer modulus, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear transformations |
 //! | [`oep`] | The backend extension points |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
 //! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |

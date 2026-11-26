@@ -30,7 +30,7 @@ use crate::layouts::{
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
 /// block. So a constant `el` folds into the evaluation at no online cost.
-/// [`Self::gbfv_polynomial_evaluate`] then evaluates `f` at a ciphertext with the core
+/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext with the core
 /// BSGS engine: the powers of `x` it reads, each of depth `ceil(log2(power))`; each baby step
 /// a sum of powers times their precomputed coefficients; and the giant steps as a binary tree
 /// that prepares each giant power once per level with `t` in it. Its depth is
@@ -38,7 +38,7 @@ use crate::layouts::{
 /// only the powers of its parity in the baby steps.
 ///
 /// Both operations go through the extension point
-/// [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl), whose default bodies compose the
+/// [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), whose default bodies compose the
 /// GBFV operations through the selected backend. The intermediates of the evaluation, the
 /// powers and the baby steps, are allocated, as in the CKKS evaluation.
 ///
@@ -55,11 +55,11 @@ use crate::layouts::{
 /// records, a polynomial precomputed for another plaintext modulus, and an arena below its
 /// query, and returns the errors of the operations it runs, such as a tensor key that does not
 /// cover a product.
-pub trait GBFVPolynomialOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_polynomial_evaluate`] for a destination of the layout of
+pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
+    /// Scratch of [`Self::gbfv_polynomial_eval`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor
     /// key of `tsk`: the powers of `x` the evaluation of `poly` stores come from the arena.
-    fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
         &self,
         res_infos: &R,
         x_infos: &A,
@@ -75,7 +75,7 @@ pub trait GBFVPolynomialOps<BE: Backend> {
     /// Computes `dst = f(x)`, `f` precomputed for the plaintext modulus of `x` and `ptxt_mod`,
     /// prepared for the layout of `x`, relinearized with `tsk`.
     #[allow(clippy::too_many_arguments)]
-    fn gbfv_polynomial_evaluate<D, A, H>(
+    fn gbfv_polynomial_eval<D, A, H>(
         &self,
         dst: &mut D,
         x: &A,
@@ -91,7 +91,7 @@ pub trait GBFVPolynomialOps<BE: Backend> {
 }
 
 /// Allocates and prepares [`GBFVPolynomialPrepared`] on a module. The preparation goes through
-/// the extension point [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl).
+/// the extension point [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl).
 pub trait GBFVPolynomialPreparedFactory<BE: Backend>
 where
     Self: Sized

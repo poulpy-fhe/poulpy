@@ -12,17 +12,17 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialOps,
+        GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialEvaluationOps,
         GBFVPolynomialPreparedFactory,
     },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
         GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
-    oep::GBFVPolynomialImpl,
+    oep::GBFVPolynomialEvaluationImpl,
 };
 
-impl<BE: GBFVPolynomialImpl> GBFVPolynomialOps<BE> for Module<BE>
+impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Module<BE>
 where
     Module<BE>: GBFVCiphertextAlloc<BE>
         + GBFVCiphertextPreparedFactory<BE>
@@ -43,7 +43,7 @@ where
         + GLWEPlaintextBytesOf<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
-    fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
         &self,
         res_infos: &R,
         x_infos: &A,
@@ -56,10 +56,10 @@ where
         A: GLWEInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_polynomial_evaluate_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod, tsk)
+        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod, tsk)
     }
 
-    fn gbfv_polynomial_evaluate<D, A, H>(
+    fn gbfv_polynomial_eval<D, A, H>(
         &self,
         dst: &mut D,
         x: &A,
@@ -73,11 +73,11 @@ where
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
-        BE::gbfv_polynomial_evaluate(self, dst, x, poly, ptxt_mod, tsk, scratch)
+        BE::gbfv_polynomial_eval(self, dst, x, poly, ptxt_mod, tsk, scratch)
     }
 }
 
-impl<BE: GBFVPolynomialImpl> GBFVPolynomialPreparedFactory<BE> for Module<BE>
+impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialPreparedFactory<BE> for Module<BE>
 where
     Module<BE>: GBFVCiphertextAlloc<BE>
         + GBFVCiphertextPreparedFactory<BE>

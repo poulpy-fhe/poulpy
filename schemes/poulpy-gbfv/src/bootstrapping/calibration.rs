@@ -39,8 +39,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVLinearMapOps, GBFVMulOps,
-        GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPolynomialOps,
+        GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVLinearTransformationOps, GBFVMulOps,
+        GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPolynomialEvaluationOps,
         GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{
@@ -49,7 +49,7 @@ use crate::{
         GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVPlaintext,
         validation::check_scratch,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
 };
 
 /// The parameters of [`GBFVBootstrappingSetup::calibrate_levels`].
@@ -109,9 +109,9 @@ struct CalibrationSeed<BE: GBFVEncryptionImpl> {
 
 impl<BE> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
-    Module<BE>: GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>

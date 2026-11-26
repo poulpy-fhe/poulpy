@@ -7,11 +7,11 @@ mod encoding;
 mod encryption;
 mod grid;
 mod inner_product;
-mod linear_map;
+mod linear_transformation;
 mod mod_switch;
 mod mul;
 mod noise;
-mod polynomial;
+mod polynomial_evaluation;
 mod scaled_trace;
 
 pub use add::{GBFVAddOps, GBFVPlaintextScaledFactory};
@@ -21,9 +21,11 @@ pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory};
 pub use grid::GBFVGridOps;
 pub use inner_product::GBFVInnerProductOps;
-pub use linear_map::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory};
+pub use linear_transformation::{
+    GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory,
+};
 pub use mod_switch::GBFVModSwitchOps;
 pub use mul::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory};
 pub use noise::GBFVNoiseHostOps;
-pub use polynomial::{GBFVPolynomialOps, GBFVPolynomialPreparedFactory};
+pub use polynomial_evaluation::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory};
 pub use scaled_trace::GBFVScaledTraceOps;

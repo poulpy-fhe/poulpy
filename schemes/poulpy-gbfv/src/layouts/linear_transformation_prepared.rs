@@ -1,4 +1,4 @@
-//! A slot-matrix linear map, prepared for its homomorphic evaluation.
+//! A slot-matrix linear transformation, prepared for its homomorphic evaluation.
 
 use dashu_int::ops::{BitTest, UnsignedAbs};
 use poulpy_core::{
@@ -7,11 +7,11 @@ use poulpy_core::{
 };
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
-use crate::layouts::GBFVLinearMap;
+use crate::layouts::GBFVLinearTransformation;
 
-/// A [`GBFVLinearMap`](super::GBFVLinearMap) prepared on the backend for its evaluation at
+/// A [`GBFVLinearTransformation`](super::GBFVLinearTransformation) prepared on the backend for its evaluation at
 /// ciphertexts of one `base2k`, of a degree its own divides, by
-/// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host).
+/// [`gbfv_linear_transformation_prepare_host`](crate::api::GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host).
 ///
 /// Every constant, an integer polynomial `c` of the degree of the map, is stored on the torus
 /// as `c 2^-k_c` in canonical digits, all at one width `k_c` ([`Self::width`]) that holds the
@@ -19,7 +19,7 @@ use crate::layouts::GBFVLinearMap;
 /// the map ([`Self::transform`]). A product at the offset `k_c` multiplies a ciphertext by `c`
 /// exactly, so the evaluation computes the integer linear combination of automorphic images
 /// that the map stands for, with no scaling.
-pub struct GBFVLinearMapPrepared<BE: Backend> {
+pub struct GBFVLinearTransformationPrepared<BE: Backend> {
     pub(crate) n: usize,
     pub(crate) dim: usize,
     pub(crate) base2k: Base2K,
@@ -30,7 +30,7 @@ pub struct GBFVLinearMapPrepared<BE: Backend> {
 /// The width every constant of `map` is stored at for `base2k`: the smallest multiple of
 /// `base2k` above the bit length of the widest constant plus its sign, so `|c| < 2^(k_c - 1)`
 /// fits the balanced digits.
-pub(crate) fn constant_width(map: &GBFVLinearMap, base2k: Base2K) -> TorusPrecision {
+pub(crate) fn constant_width(map: &GBFVLinearTransformation, base2k: Base2K) -> TorusPrecision {
     let bits: usize = map
         .transform()
         .giant_steps
@@ -43,7 +43,7 @@ pub(crate) fn constant_width(map: &GBFVLinearMap, base2k: Base2K) -> TorusPrecis
 }
 
 /// The layout of the constants of `map` at `base2k`.
-pub(crate) fn constant_layout(map: &GBFVLinearMap, base2k: Base2K) -> GLWEPlaintextLayout {
+pub(crate) fn constant_layout(map: &GBFVLinearTransformation, base2k: Base2K) -> GLWEPlaintextLayout {
     GLWEPlaintextLayout {
         n: map.n().into(),
         base2k,
@@ -51,14 +51,14 @@ pub(crate) fn constant_layout(map: &GBFVLinearMap, base2k: Base2K) -> GLWEPlaint
     }
 }
 
-impl<BE: Backend> GBFVLinearMapPrepared<BE> {
+impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
     /// The prepared map of `map` for the ciphertexts of `base2k`, on the schedule of `map` and at
     /// the width of its widest constant; its constants are unspecified until prepared.
-    pub(crate) fn alloc_from_infos<M>(module: &M, map: &GBFVLinearMap, base2k: Base2K) -> Self
+    pub(crate) fn alloc_from_infos<M>(module: &M, map: &GBFVLinearTransformation, base2k: Base2K) -> Self
     where
         M: CnvPVecAlloc<BE>,
     {
-        assert!(base2k.as_usize() > 0, "gbfv linear map: base2k must be positive");
+        assert!(base2k.as_usize() > 0, "gbfv linear transformation: base2k must be positive");
         let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
         Self {
             n: map.n(),
@@ -90,7 +90,7 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
     }
 
     /// The prepared diagonals, in the schedule of
-    /// [`GBFVLinearMap::transform`](super::GBFVLinearMap::transform).
+    /// [`GBFVLinearTransformation::transform`](super::GBFVLinearTransformation::transform).
     pub fn transform(&self) -> &LinearTransformationPrepared<BE> {
         &self.transform
     }
@@ -115,7 +115,7 @@ impl<BE: Backend> GBFVLinearMapPrepared<BE> {
     }
 
     /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
-    /// applies: those of [`GBFVLinearMap::galois_elements`](super::GBFVLinearMap::galois_elements).
+    /// applies: those of [`GBFVLinearTransformation::galois_elements`](super::GBFVLinearTransformation::galois_elements).
     pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
         self.transform.galois_elements(2 * ring_n as i64)
     }

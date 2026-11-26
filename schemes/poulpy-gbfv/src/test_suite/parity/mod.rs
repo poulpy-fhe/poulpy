@@ -16,7 +16,7 @@ mod grid;
 mod inner_product;
 mod mod_switch;
 mod mul;
-mod polynomial;
+mod polynomial_evaluation;
 mod scaled_trace;
 
 pub use add::*;
@@ -28,7 +28,7 @@ pub use grid::*;
 pub use inner_product::*;
 pub use mod_switch::*;
 pub use mul::*;
-pub use polynomial::*;
+pub use polynomial_evaluation::*;
 pub use scaled_trace::*;
 
 /// Registers the parity suite of `$backend_test` against `$backend_ref` in a module `$name`.

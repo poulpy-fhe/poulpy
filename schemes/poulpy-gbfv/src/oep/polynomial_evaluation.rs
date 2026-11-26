@@ -15,23 +15,23 @@ use crate::{
     },
     oep::{
         GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl,
-        derived::polynomial::{
-            gbfv_polynomial_evaluate_derived, gbfv_polynomial_evaluate_tmp_bytes_derived, gbfv_polynomial_prepare_host_derived,
+        derived::polynomial_evaluation::{
+            gbfv_polynomial_eval_derived, gbfv_polynomial_eval_tmp_bytes_derived, gbfv_polynomial_prepare_host_derived,
             gbfv_polynomial_prepare_host_tmp_bytes_derived,
         },
     },
 };
 
-/// Backend contract of [`GBFVPolynomialOps`](crate::api::GBFVPolynomialOps): a composition of
+/// Backend contract of [`GBFVPolynomialEvaluationOps`](crate::api::GBFVPolynomialEvaluationOps): a composition of
 /// GBFV operations, so every method is derived and a backend takes them all with
-/// [`impl_gbfv_polynomial_derived_full!`](crate::impl_gbfv_polynomial_derived_full). The
+/// [`impl_gbfv_polynomial_evaluation_derived_full!`](crate::impl_gbfv_polynomial_evaluation_derived_full). The
 /// defaults dispatch every operation they compose through the selected backend.
 ///
 /// # Safety
 /// Implementations reproduce the default bodies bit for bit, report for each `_tmp_bytes`
 /// query a bound that covers the body, and refuse as the default does. The memory, layout,
 /// synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl {
+pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl {
     /// Default body: `gbfv_polynomial_prepare_host_tmp_bytes_derived`, the largest query of the
     /// operations [`Self::gbfv_polynomial_prepare_host`] runs.
     fn gbfv_polynomial_prepare_host_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
@@ -64,10 +64,10 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         gbfv_polynomial_prepare_host_derived(module, res, coeffs, el, ptxt_mod, scratch)
     }
 
-    /// Default body: `gbfv_polynomial_evaluate_tmp_bytes_derived`, the copy of `x` and the
+    /// Default body: `gbfv_polynomial_eval_tmp_bytes_derived`, the copy of `x` and the
     /// powers the evaluation of `poly` stores beside the largest query of the operations
-    /// [`Self::gbfv_polynomial_evaluate`] runs.
-    fn gbfv_polynomial_evaluate_tmp_bytes<R, A, T>(
+    /// [`Self::gbfv_polynomial_eval`] runs.
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
         module: &Module<Self>,
         res_infos: &R,
         x_infos: &A,
@@ -81,16 +81,16 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         A: GLWEInfos,
         T: GGLWEInfos,
     {
-        gbfv_polynomial_evaluate_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod, tsk)
+        gbfv_polynomial_eval_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod, tsk)
     }
 
-    /// Default body: `gbfv_polynomial_evaluate_derived`, the powers by `gbfv_square` and
+    /// Default body: `gbfv_polynomial_eval_derived`, the powers by `gbfv_square` and
     /// `gbfv_mul`, the baby steps by `gbfv_mul_pt` and `gbfv_add_pt_assign`, and the
     /// giant steps by `gbfv_ciphertext_prepare` and `gbfv_mul_prepared_assign`, scheduled by the
     /// core BSGS engine; with a precision drop, the giant-step products by
     /// `gbfv_mul_prepared` and `gbfv_mod_switch`, and the baby steps narrowed by
     /// `gbfv_mod_switch_assign`.
-    fn gbfv_polynomial_evaluate<D, A, H>(
+    fn gbfv_polynomial_eval<D, A, H>(
         module: &Module<Self>,
         dst: &mut D,
         x: &A,
@@ -110,15 +110,15 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         A: GBFVCiphertextToBackendRef<Self>,
         H: GetTensorKey<Self> + GGLWEInfos,
     {
-        gbfv_polynomial_evaluate_derived(module, dst, x, poly, ptxt_mod, tsk, scratch)
+        gbfv_polynomial_eval_derived(module, dst, x, poly, ptxt_mod, tsk, scratch)
     }
 }
 
-/// Selects the derived implementation of `GBFVPolynomialImpl` for `$be`.
+/// Selects the derived implementation of `GBFVPolynomialEvaluationImpl` for `$be`.
 #[macro_export]
-macro_rules! impl_gbfv_polynomial_derived_full {
+macro_rules! impl_gbfv_polynomial_evaluation_derived_full {
     ($be:ty) => {
-        unsafe impl $crate::oep::GBFVPolynomialImpl for $be {}
+        unsafe impl $crate::oep::GBFVPolynomialEvaluationImpl for $be {}
     };
 }
-pub use crate::impl_gbfv_polynomial_derived_full;
+pub use crate::impl_gbfv_polynomial_evaluation_derived_full;

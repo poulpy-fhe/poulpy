@@ -84,7 +84,7 @@ pub fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize]) -> R
 /// slots, `nb_slots` of them used, grouped by `decomposition` in evaluation order as
 /// [`group_factors`] groups its factors: Magma's `ComputeDefiningModuli`. The input of a stage
 /// carries information only in the slots where its defining modulus vanishes and is defined
-/// only modulo it, so [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
+/// only modulo it, so [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
 /// can flatten the constants of the stage modulo it, which keeps their coefficients, and the
 /// noise they add, small.
 ///

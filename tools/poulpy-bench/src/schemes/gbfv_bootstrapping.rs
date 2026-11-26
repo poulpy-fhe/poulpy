@@ -3,9 +3,9 @@
 //! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set,
 //! and each step they are built from, on the input the bootstrapping computes for it
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
-//! (`gbfv_linear_map_apply_into`), the inner product with its grid rounding
+//! (`gbfv_linear_transformation_eval`), the inner product with its grid rounding
 //! (`gbfv_inner_product`), the scaled trace (`gbfv_scaled_trace_assign`) and the polynomial
-//! (`gbfv_polynomial_evaluate`). The precision and plaintext-modulus switches between the steps
+//! (`gbfv_polynomial_eval`). The precision and plaintext-modulus switches between the steps
 //! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
 //! on the benchmarked backend ([`OnBackend`]) or, with the secret, keys and encryption on a client
 //! backend and only the work on the benchmarked one timed ([`WithClient`]), and a bootstrapping is
@@ -20,11 +20,11 @@ use criterion::{
 use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
 use poulpy_gbfv::{
     api::{
-        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
-        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
+        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
-    layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearMapPrepared},
-    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
+    layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
     test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule, GBFVN14Params},
 };
 use poulpy_hal::{
@@ -63,10 +63,15 @@ impl GBFVBenchSet for GBFVNttSet {
 }
 
 /// The backend a GBFV bootstrapping runner asks for.
-pub trait GBFVBenchBackend: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl + 'static {}
+pub trait GBFVBenchBackend:
+    GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
+{
+}
 
-impl<BE> GBFVBenchBackend for BE where BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl + 'static
-{}
+impl<BE> GBFVBenchBackend for BE where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
+{
+}
 
 /// The module a GBFV bootstrapping runner asks for.
 pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
@@ -74,9 +79,9 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + ModuleSynchronize<BE>
     + GBFVCiphertextAlloc<BE>
     + GBFVEncryptionTestModule<BE>
-    + GBFVLinearMapHostOps<BE>
-    + GBFVLinearMapOps<BE>
-    + GBFVPolynomialOps<BE>
+    + GBFVLinearTransformationHostOps<BE>
+    + GBFVLinearTransformationOps<BE>
+    + GBFVPolynomialEvaluationOps<BE>
     + GBFVPolynomialPreparedFactory<BE>
     + GBFVMulOps<BE>
     + GBFVBootstrappingOps<BE>
@@ -90,9 +95,9 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + ModuleSynchronize<BE>
         + GBFVCiphertextAlloc<BE>
         + GBFVEncryptionTestModule<BE>
-        + GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>
@@ -266,7 +271,7 @@ where
 }
 
 /// The map of the SlotToCoeff or CoeffToSlot stage `step` of `run`.
-fn linear_map<BE>(run: &GBFVBootstrappingRun<BE>, step: GBFVBootstrappingStep) -> &GBFVLinearMapPrepared<BE>
+fn linear_transformation<BE>(run: &GBFVBootstrappingRun<BE>, step: GBFVBootstrappingStep) -> &GBFVLinearTransformationPrepared<BE>
 where
     BE: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
@@ -274,13 +279,13 @@ where
     match step {
         GBFVBootstrappingStep::SlotToCoeff(i) => &run.setup().stc_maps()[i],
         GBFVBootstrappingStep::CoeffToSlot(i) => &run.setup().cts_maps()[i],
-        _ => panic!("{step} is not a linear map"),
+        _ => panic!("{step} is not a linear transformation"),
     }
 }
 
-/// `gbfv_linear_map_apply_into` of the point's SlotToCoeff or CoeffToSlot stage, on the input
+/// `gbfv_linear_transformation_eval` of the point's SlotToCoeff or CoeffToSlot stage, on the input
 /// the bootstrapping computes for it: needs a point with such a step.
-pub fn runner_gbfv_linear_map_apply_into<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+pub fn runner_gbfv_linear_transformation_eval<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
@@ -288,19 +293,27 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
     M: Measurement,
 {
-    timed::<BE, M, _>(bencher, "gbfv_linear_map_apply_into", params, || {
+    timed::<BE, M, _>(bencher, "gbfv_linear_transformation_eval", params, || {
         let (module, run, input, out_layout, step) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
         let bytes: usize = run
             .keys_layout()
             .automorphism_key_layouts()
-            .map(|key| module.gbfv_linear_map_apply_tmp_bytes(&out_layout, &input, linear_map(&run, step), key))
+            .map(|key| {
+                module.gbfv_linear_transformation_eval_tmp_bytes(&out_layout, &input, linear_transformation(&run, step), key)
+            })
             .max()
             .unwrap_or(0);
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
         let mut call = move || {
             module
-                .gbfv_linear_map_apply_into(&mut dst, &input, linear_map(&run, step), run.keys(), &mut scratch.borrow())
+                .gbfv_linear_transformation_eval(
+                    &mut dst,
+                    &input,
+                    linear_transformation(&run, step),
+                    run.keys(),
+                    &mut scratch.borrow(),
+                )
                 .unwrap();
             module.synchronize();
         };
@@ -383,9 +396,9 @@ where
     });
 }
 
-/// `gbfv_polynomial_evaluate` of the point's digit-extraction polynomial, on the input the
+/// `gbfv_polynomial_eval` of the point's digit-extraction polynomial, on the input the
 /// bootstrapping computes for it: needs a point whose step is the polynomial.
-pub fn runner_gbfv_polynomial_evaluate<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+pub fn runner_gbfv_polynomial_eval<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
@@ -393,10 +406,10 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
     M: Measurement,
 {
-    timed::<BE, M, _>(bencher, "gbfv_polynomial_evaluate", params, || {
+    timed::<BE, M, _>(bencher, "gbfv_polynomial_eval", params, || {
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-        let bytes: usize = module.gbfv_polynomial_evaluate_tmp_bytes(
+        let bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(
             &out_layout,
             &input,
             run.setup().polynomial(),
@@ -407,7 +420,7 @@ where
         let mut call = move || {
             let setup = run.setup();
             module
-                .gbfv_polynomial_evaluate(
+                .gbfv_polynomial_eval(
                     &mut dst,
                     &input,
                     setup.polynomial(),
@@ -469,8 +482,8 @@ where
     [
         BenchOp {
             layer: "gbfv",
-            name: "gbfv_linear_map_apply_into",
-            runner: runner_gbfv_linear_map_apply_into::<BE, B, M>,
+            name: "gbfv_linear_transformation_eval",
+            runner: runner_gbfv_linear_transformation_eval::<BE, B, M>,
         },
         BenchOp {
             layer: "gbfv",
@@ -484,8 +497,8 @@ where
         },
         BenchOp {
             layer: "gbfv",
-            name: "gbfv_polynomial_evaluate",
-            runner: runner_gbfv_polynomial_evaluate::<BE, B, M>,
+            name: "gbfv_polynomial_eval",
+            runner: runner_gbfv_polynomial_eval::<BE, B, M>,
         },
     ]
 }
@@ -496,10 +509,10 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
     use GBFVBootstrappingStep::*;
     match params.step {
         None => "gbfv_bootstrap",
-        Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_map_apply_into",
+        Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_transformation_eval",
         Some(InnerProduct) => "gbfv_inner_product",
         Some(ScaledTrace) => "gbfv_scaled_trace_assign",
-        Some(Polynomial) => "gbfv_polynomial_evaluate",
+        Some(Polynomial) => "gbfv_polynomial_eval",
         Some(StcMultiplier | CtsMultiplier) => "gbfv_mul_pt_assign",
     }
 }

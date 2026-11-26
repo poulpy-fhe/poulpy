@@ -12,7 +12,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVScaledTraceOps},
+    api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingParams,
         GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
@@ -54,7 +54,7 @@ fn keyswitch_into<BE>(
 fn keys_test_setup<BE>(module: &Module<BE>, sparse_hamming_weight: usize) -> GBFVBootstrappingSetup<BE>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
-    Module<BE>: GBFVLinearMapHostOps<BE>,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>,
 {
     let params = GBFVBootstrappingParams {
         dim: 64,
@@ -76,7 +76,7 @@ where
 pub fn test_gbfv_bootstrapping_keys<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GLWEKeyswitch<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GLWEKeyswitch<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0xB7);
     let n: usize = module.n();
@@ -152,7 +152,7 @@ where
 pub fn test_gbfv_bootstrapping_keys_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE>,
 {
     const OP: &str = "gbfv bootstrapping keys";
     let n: usize = module.n();

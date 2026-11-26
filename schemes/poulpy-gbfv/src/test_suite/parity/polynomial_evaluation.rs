@@ -4,13 +4,13 @@ use poulpy_core::layouts::{GLWETensorKey, Parity};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::{GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    api::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPreparedInfos, GBFVPolynomialPrepared},
-    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialImpl},
+    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
         encryption::{EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, transfer_ciphertext},
         keys::{prepare_tensor_key, tensor_key_raw, transfer_tensor_key},
-        polynomial::{
+        polynomial_evaluation::{
             DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain, evaluate_polynomial,
             prepare_polynomial,
         },
@@ -28,10 +28,10 @@ where
     BT: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BR::OwnedBuf: CopyToHost,
     BT::OwnedBuf: CopyFromHost,
-    BR: GBFVPolynomialImpl,
-    Module<BR>: GBFVEncryptionTestModule<BR> + GBFVPolynomialOps<BR> + GBFVPolynomialPreparedFactory<BR>,
-    BT: GBFVPolynomialImpl,
-    Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialOps<BT> + GBFVPolynomialPreparedFactory<BT>,
+    BR: GBFVPolynomialEvaluationImpl,
+    Module<BR>: GBFVEncryptionTestModule<BR> + GBFVPolynomialEvaluationOps<BR> + GBFVPolynomialPreparedFactory<BR>,
+    BT: GBFVPolynomialEvaluationImpl,
+    Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialEvaluationOps<BT> + GBFVPolynomialPreparedFactory<BT>,
 {
     fn evaluated<BE>(
         module: &Module<BE>,
@@ -40,8 +40,8 @@ where
     ) -> GBFVCiphertextOwned<BE>
     where
         BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
-        BE: GBFVPolynomialImpl,
-        Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+        BE: GBFVPolynomialEvaluationImpl,
+        Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
     {
         let [_, (_, t0, t)] = digit_removal_moduli();
         let (plain, _) = digit_removal_plain(module, &t0, &t, 970);

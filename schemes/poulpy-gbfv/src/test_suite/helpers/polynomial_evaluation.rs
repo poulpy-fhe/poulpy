@@ -7,13 +7,13 @@ use poulpy_core::layouts::{GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVEncodingHostOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    api::{GBFVEncodingHostOps, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     bootstrapping::polynomial::lowest_digit_removal_polynomial,
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPolynomialPrepared,
     },
-    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialImpl},
+    oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
         encoding::{plaintext, pseudo_random, reduced},
         encryption::{CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, encrypt, prepare, secret},
@@ -81,8 +81,8 @@ pub(crate) fn prepare_polynomial<BE>(
 ) -> Result<GBFVPolynomialPrepared<BE>>
 where
     BE: GBFVMulImpl + GBFVAddImpl,
-    BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut prepared: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepared_alloc_from_infos(coeffs, parity, ptxt_mod);
     with_scratch::<BE, _>(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod), |scratch| {
@@ -102,12 +102,12 @@ pub(crate) fn evaluate_polynomial<BE>(
 ) -> Result<()>
 where
     BE: GBFVMulImpl + GBFVAddImpl,
-    BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     with_scratch::<BE, _>(
-        module.gbfv_polynomial_evaluate_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk),
-        |scratch| module.gbfv_polynomial_evaluate(dst, x, poly, ptxt_mod, tsk, scratch),
+        module.gbfv_polynomial_eval_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk),
+        |scratch| module.gbfv_polynomial_eval(dst, x, poly, ptxt_mod, tsk, scratch),
     )
 }
 

@@ -3,4 +3,4 @@
 pub(crate) mod bootstrapping;
 pub(crate) mod encoding;
 pub(crate) mod grid;
-pub(crate) mod polynomial;
+pub(crate) mod polynomial_evaluation;

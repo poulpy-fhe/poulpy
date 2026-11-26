@@ -1,4 +1,4 @@
-//! The encoding of a slot matrix into a linear map, on the host: its generalized diagonals, encoded
+//! The encoding of a slot matrix into a linear transformation, on the host: its generalized diagonals, encoded
 //! by the batch encoder and scheduled by core's hypercube baby-step giant-step split.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ use crate::{
     api::GBFVEncodingHostOps,
     encoding::GBFVSparseMatrix,
     layouts::{
-        GBFVBatchEncoder, GBFVLinearMap, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned,
+        GBFVBatchEncoder, GBFVLinearTransformation, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned,
         coeffs::{download_coeffs, upload_coeffs},
         validation::check_scratch,
     },
@@ -32,10 +32,10 @@ use crate::{
 /// The digit width of the staging plaintexts of the precomputation.
 const STAGE_BASE2K: usize = 17;
 
-/// The linear map of `matrix`, as
-/// [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
+/// The linear transformation of `matrix`, as
+/// [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
 /// documents it, which forwards here.
-pub(crate) fn linear_map_from_matrix<BE, M>(
+pub(crate) fn linear_transformation_from_matrix<BE, M>(
     module: &M,
     encoder: &GBFVBatchEncoder<BE>,
     matrix: &GBFVSparseMatrix,
@@ -43,12 +43,12 @@ pub(crate) fn linear_map_from_matrix<BE, M>(
     folding: Option<&[IBig]>,
     defining_modulus: Option<&GBFVPlaintextModulus>,
     scratch: &mut ScratchArena<'_, BE>,
-) -> Result<GBFVLinearMap>
+) -> Result<GBFVLinearTransformation>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE>,
 {
-    const OP: &str = "gbfv linear map";
+    const OP: &str = "gbfv linear transformation";
     let q: &UBig = encoder.modulus();
     let dim: usize = matrix.dim();
     ensure!(matrix.modulus() == q, "{OP}: the matrix is not over the encoder's p^e");
@@ -137,7 +137,7 @@ where
             diagonals: diagonals_of_giant,
         });
     }
-    Ok(GBFVLinearMap {
+    Ok(GBFVLinearTransformation {
         n,
         dim,
         modulus: q.clone(),

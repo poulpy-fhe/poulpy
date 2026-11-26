@@ -6,12 +6,12 @@ use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
     api::{
-        GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
-        GBFVPolynomialPreparedFactory,
+        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
+        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
     },
     bootstrapping::polynomial::LutSymmetry,
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingVariant, GBFVCiphertextOwned},
-    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
         bootstrapping::{
             TestBootstrapping, bootstrapped_slots, bootstrapping_input, magma_field_variant, small_bootstrapping_and_keys,
@@ -30,21 +30,21 @@ use crate::{
 /// backend, which prepares its own keys and setup and never holds the secret.
 pub fn test_gbfv_bootstrapping_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
-    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
-    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
+    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     BR::OwnedBuf: CopyToHost,
     BT::OwnedBuf: CopyFromHost,
     Module<BR>: GBFVEncryptionTestModule<BR>
-        + GBFVLinearMapHostOps<BR>
-        + GBFVLinearMapOps<BR>
-        + GBFVPolynomialOps<BR>
+        + GBFVLinearTransformationHostOps<BR>
+        + GBFVLinearTransformationOps<BR>
+        + GBFVPolynomialEvaluationOps<BR>
         + GBFVPolynomialPreparedFactory<BR>
         + GBFVMulOps<BR>
         + GBFVBootstrappingOps<BR>,
     Module<BT>: GBFVEncryptionTestModule<BT>
-        + GBFVLinearMapHostOps<BT>
-        + GBFVLinearMapOps<BT>
-        + GBFVPolynomialOps<BT>
+        + GBFVLinearTransformationHostOps<BT>
+        + GBFVLinearTransformationOps<BT>
+        + GBFVPolynomialEvaluationOps<BT>
         + GBFVPolynomialPreparedFactory<BT>
         + GBFVMulOps<BT>
         + GBFVBootstrappingOps<BT>,
@@ -59,11 +59,11 @@ where
         expected: Option<&[UBig]>,
     ) -> [GBFVCiphertextOwned<BE>; 2]
     where
-        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>
-            + GBFVLinearMapHostOps<BE>
-            + GBFVLinearMapOps<BE>
-            + GBFVPolynomialOps<BE>
+            + GBFVLinearTransformationHostOps<BE>
+            + GBFVLinearTransformationOps<BE>
+            + GBFVPolynomialEvaluationOps<BE>
             + GBFVPolynomialPreparedFactory<BE>
             + GBFVMulOps<BE>
             + GBFVBootstrappingOps<BE>,

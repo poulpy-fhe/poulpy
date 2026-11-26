@@ -10,10 +10,10 @@ pub(crate) mod encryption;
 pub(crate) mod grid;
 pub(crate) mod inner_product;
 pub(crate) mod keys;
-pub(crate) mod linear_map;
+pub(crate) mod linear_transformation;
 pub(crate) mod mod_switch;
 pub(crate) mod mul;
-pub(crate) mod polynomial;
+pub(crate) mod polynomial_evaluation;
 pub(crate) mod scaled_trace;
 
 use std::marker::PhantomData;

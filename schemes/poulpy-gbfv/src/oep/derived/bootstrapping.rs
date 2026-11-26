@@ -76,8 +76,12 @@ where
     for key in keys_layout.automorphism_key_layouts() {
         for map in setup.stc_maps().iter().chain(setup.cts_maps()) {
             steps = steps
-                .max(BE::gbfv_linear_map_apply_tmp_bytes(module, &layout, a_infos, map, key))
-                .max(BE::gbfv_linear_map_apply_tmp_bytes(module, &layout, &layout, map, key));
+                .max(BE::gbfv_linear_transformation_eval_tmp_bytes(
+                    module, &layout, a_infos, map, key,
+                ))
+                .max(BE::gbfv_linear_transformation_eval_tmp_bytes(
+                    module, &layout, &layout, map, key,
+                ));
         }
         steps = steps.max(BE::gbfv_scaled_trace_tmp_bytes(module, &layout, &layout, key));
     }
@@ -92,7 +96,7 @@ where
             &keys_layout.sparse_to_dense,
         ));
     }
-    steps = steps.max(BE::gbfv_polynomial_evaluate_tmp_bytes(
+    steps = steps.max(BE::gbfv_polynomial_eval_tmp_bytes(
         module,
         &layout,
         &layout,
@@ -303,7 +307,7 @@ where
     // SlotToCoeff before the inner product, or the field multiplier without any stage.
     let deferred: usize = setup.stc_deferred();
     for map in &setup.stc_maps()[deferred..] {
-        step!(levels.leading_k, false, |out, inp| BE::gbfv_linear_map_apply_into(
+        step!(levels.leading_k, false, |out, inp| BE::gbfv_linear_transformation_eval(
             module, out, inp, map, keys, &mut rest
         ));
     }
@@ -327,7 +331,7 @@ where
 
     // CoeffToSlot, or the folded constant without any stage, and the switch to the GBFV domain.
     for (map, &k) in setup.cts_maps().iter().zip(&levels.cts_k) {
-        step!(k, false, |out, inp| BE::gbfv_linear_map_apply_into(
+        step!(k, false, |out, inp| BE::gbfv_linear_transformation_eval(
             module, out, inp, map, keys, &mut rest
         ));
     }
@@ -349,7 +353,7 @@ where
             module, out, inp, &mut rest
         ));
     }
-    step!(levels.poly_k, deferred == 0, |out, inp| BE::gbfv_polynomial_evaluate(
+    step!(levels.poly_k, deferred == 0, |out, inp| BE::gbfv_polynomial_eval(
         module,
         out,
         inp,
@@ -363,7 +367,7 @@ where
     if deferred > 0 {
         assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
         for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
-            step!(k, index + 1 == deferred, |out, inp| BE::gbfv_linear_map_apply_into(
+            step!(k, index + 1 == deferred, |out, inp| BE::gbfv_linear_transformation_eval(
                 module, out, inp, map, keys, &mut rest
             ));
         }

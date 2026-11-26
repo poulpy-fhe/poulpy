@@ -17,8 +17,9 @@ use poulpy_hal::{
 use crate::layouts::layout_at;
 use crate::{
     api::{
-        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory,
-        GBFVPlaintextPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+        GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory, GBFVMulOps,
+        GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPolynomialEvaluationOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
@@ -27,12 +28,12 @@ use crate::{
     },
     encoding::GBFVSparseMatrix,
     layouts::{
-        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
-        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
-        GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
+        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+        GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
+        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
     },
     numerics::{centered_rem, negacyclic_mul},
-    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
+    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},
 };
 
 /// The variant of GBFV bootstrapping, with the parameters only it takes.
@@ -171,7 +172,7 @@ impl GBFVBootstrappingPolynomial {
 /// `dim`, it holds:
 /// - the SlotToCoeff and CoeffToSlot stages, in evaluation order: the factors of
 ///   [`GBFVEvalMapRoots::gbfv_factors`] grouped by the decompositions, each precomputed by
-///   [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
+///   [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
 ///   at degree `dim` and flattened modulo its [defining modulus](crate::bootstrapping::eval_map::defining_moduli):
 ///   from `t` and `p`, and for the CoeffToSlot stages of ring bootstrapping, which run under
 ///   `p^2`, from `t^2` and `p^2`;
@@ -194,8 +195,8 @@ pub struct GBFVBootstrappingSetup<BE: GBFVEncodingImpl> {
     moduli: Arc<GBFVBootstrappingModuli<BE>>,
     params: GBFVBootstrappingParams,
     nb_slots: usize,
-    stc_maps: Vec<GBFVLinearMap>,
-    cts_maps: Vec<GBFVLinearMap>,
+    stc_maps: Vec<GBFVLinearTransformation>,
+    cts_maps: Vec<GBFVLinearTransformation>,
     stc_deferred: usize,
     stc_multiplier: Option<Vec<IBig>>,
     cts_multiplier: Option<Vec<IBig>>,
@@ -220,9 +221,9 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// `params.dim`.
     pub fn tmp_bytes(module: &Module<BE>, moduli: &GBFVBootstrappingModuli<BE>, params: &GBFVBootstrappingParams) -> usize
     where
-        Module<BE>: GBFVLinearMapHostOps<BE>,
+        Module<BE>: GBFVLinearTransformationHostOps<BE>,
     {
-        module.gbfv_linear_map_precompute_host_tmp_bytes(params.dim, moduli.encoder())
+        module.gbfv_linear_transformation_encode_host_tmp_bytes(params.dim, moduli.encoder())
     }
 
     /// Precomputes the bootstrapping material of the moduli `moduli`, built from `t`, for the
@@ -244,7 +245,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<Self>
     where
-        Module<BE>: GBFVLinearMapHostOps<BE>,
+        Module<BE>: GBFVLinearTransformationHostOps<BE>,
     {
         const OP: &str = "gbfv bootstrapping setup";
         let encoder = moduli.encoder();
@@ -314,7 +315,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
         let cts_moduli = defining_moduli(cts_base, cts_all_slots, dim, nb_slots, &params.cts_decomposition, false)?;
         check_scratch(OP, Self::tmp_bytes(module, &moduli, &params), scratch.available())?;
 
-        let stc_maps: Vec<GBFVLinearMap> = precompute_stages(
+        let stc_maps: Vec<GBFVLinearTransformation> = precompute_stages(
             module,
             &moduli,
             &stc_groups,
@@ -324,7 +325,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
             None,
             scratch,
         )?;
-        let cts_maps: Vec<GBFVLinearMap> = precompute_stages(
+        let cts_maps: Vec<GBFVLinearTransformation> = precompute_stages(
             module,
             &moduli,
             &cts_groups,
@@ -382,12 +383,12 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     }
 
     /// The SlotToCoeff stages, in evaluation order.
-    pub fn stc_maps(&self) -> &[GBFVLinearMap] {
+    pub fn stc_maps(&self) -> &[GBFVLinearTransformation] {
         &self.stc_maps
     }
 
     /// The CoeffToSlot stages, in evaluation order.
-    pub fn cts_maps(&self) -> &[GBFVLinearMap] {
+    pub fn cts_maps(&self) -> &[GBFVLinearTransformation] {
         &self.cts_maps
     }
 
@@ -486,9 +487,13 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
 
 impl<BE> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+    BE: GBFVEncodingImpl<ZnxWord = i64>
+        + GBFVGridImpl
+        + GBFVLinearTransformationImpl
+        + GBFVPolynomialEvaluationImpl
+        + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
@@ -548,14 +553,14 @@ where
         self.stc_maps
             .iter()
             .chain(&self.cts_maps)
-            .map(|map| module.gbfv_linear_map_prepare_host_tmp_bytes(map, ct_infos.base2k()))
+            .map(|map| module.gbfv_linear_transformation_prepare_host_tmp_bytes(map, ct_infos.base2k()))
             .fold(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(layout), usize::max)
             .max(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod))
     }
 
     /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
     /// and `base2k`: the stages with
-    /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host),
+    /// [`gbfv_linear_transformation_prepare_host`](crate::api::GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host),
     /// the modulus of the polynomial (`t^2` or `t`) for that layout and plaintexts of the width
     /// [`GBFVBootstrappingPolynomial::pt_k`] rounded up to whole digits, the polynomial with
     /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host),
@@ -666,18 +671,18 @@ where
             module.gbfv_polynomial_prepared_alloc_from_infos(&self.polynomial.coeffs, self.polynomial.parity, &ptxt_mod);
         module.gbfv_polynomial_prepare_host(&mut polynomial, &self.polynomial.coeffs, el.as_ref(), &ptxt_mod, scratch)?;
         polynomial.set_level_drop(levels.poly_level_drop);
-        let mut prepare_stages = |maps: &[GBFVLinearMap]| -> Result<Vec<GBFVLinearMapPrepared<BE>>> {
+        let mut prepare_stages = |maps: &[GBFVLinearTransformation]| -> Result<Vec<GBFVLinearTransformationPrepared<BE>>> {
             maps.iter()
                 .map(|map| {
-                    let mut prepared: GBFVLinearMapPrepared<BE> =
-                        module.gbfv_linear_map_prepared_alloc_from_infos(map, ct_infos.base2k());
-                    module.gbfv_linear_map_prepare_host(&mut prepared, map, scratch)?;
+                    let mut prepared: GBFVLinearTransformationPrepared<BE> =
+                        module.gbfv_linear_transformation_prepared_alloc_from_infos(map, ct_infos.base2k());
+                    module.gbfv_linear_transformation_prepare_host(&mut prepared, map, scratch)?;
                     Ok(prepared)
                 })
                 .collect()
         };
-        let stc_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.stc_maps)?;
-        let cts_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.cts_maps)?;
+        let stc_maps: Vec<GBFVLinearTransformationPrepared<BE>> = prepare_stages(&self.stc_maps)?;
+        let cts_maps: Vec<GBFVLinearTransformationPrepared<BE>> = prepare_stages(&self.cts_maps)?;
         let [stc_multiplier, cts_multiplier]: [Result<Option<GBFVPlaintextPrepared<BE>>>; 2] =
             self.unfolded().map(|(constant, which)| {
                 constant
@@ -728,8 +733,8 @@ pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
     params: GBFVBootstrappingParams,
     nb_slots: usize,
     grid: GBFVGrid<BE>,
-    stc_maps: Vec<GBFVLinearMapPrepared<BE>>,
-    cts_maps: Vec<GBFVLinearMapPrepared<BE>>,
+    stc_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
+    cts_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
     stc_deferred: usize,
     stc_multiplier: Option<GBFVPlaintextPrepared<BE>>,
     cts_multiplier: Option<GBFVPlaintextPrepared<BE>>,
@@ -793,12 +798,12 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
     }
 
     /// The prepared SlotToCoeff stages, in evaluation order.
-    pub fn stc_maps(&self) -> &[GBFVLinearMapPrepared<BE>] {
+    pub fn stc_maps(&self) -> &[GBFVLinearTransformationPrepared<BE>] {
         &self.stc_maps
     }
 
     /// The prepared CoeffToSlot stages, in evaluation order.
-    pub fn cts_maps(&self) -> &[GBFVLinearMapPrepared<BE>] {
+    pub fn cts_maps(&self) -> &[GBFVLinearTransformationPrepared<BE>] {
         &self.cts_maps
     }
 
@@ -851,10 +856,10 @@ fn precompute_stages<BE>(
     first: Option<&[IBig]>,
     last: Option<&[IBig]>,
     scratch: &mut ScratchArena<'_, BE>,
-) -> Result<Vec<GBFVLinearMap>>
+) -> Result<Vec<GBFVLinearTransformation>>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
-    Module<BE>: GBFVLinearMapHostOps<BE>,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>,
 {
     let stages: usize = groups.len();
     groups
@@ -867,7 +872,14 @@ where
                 (Some(a), None) | (None, Some(a)) => Some(a.to_vec()),
                 (None, None) => None,
             };
-            module.gbfv_linear_map_precompute_host(moduli.encoder(), matrix, dim, folding.as_deref(), Some(modulus), scratch)
+            module.gbfv_linear_transformation_encode_host(
+                moduli.encoder(),
+                matrix,
+                dim,
+                folding.as_deref(),
+                Some(modulus),
+                scratch,
+            )
         })
         .collect()
 }

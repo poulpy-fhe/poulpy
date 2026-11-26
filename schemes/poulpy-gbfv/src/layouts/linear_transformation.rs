@@ -1,11 +1,11 @@
-//! A slot-matrix linear map, precomputed for its evaluation by automorphisms.
+//! A slot-matrix linear transformation, precomputed for its evaluation by automorphisms.
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::LinearTransformation;
 
 use super::GBFVPlaintextModulus;
 
-/// A linear map `v -> M v` on the slots of a ring of degree `dim`, precomputed for its
+/// A linear transformation `v -> M v` on the slots of a ring of degree `dim`, precomputed for its
 /// evaluation by automorphisms in a ring of degree `n`, and at the ciphertexts of any degree `N`
 /// it divides through the embedding `X -> X^(N / n)`: its constants are embedded, and its
 /// rotations are the automorphisms of the same name at degree `N`, which restrict to its own on
@@ -29,7 +29,7 @@ use super::GBFVPlaintextModulus;
 /// modulo `p^e` without one. Its coefficients are the integer polynomial a giant step
 /// multiplies by, so the evaluation computes `sum_e c_e sigma_(g b)(v)`, `g b = e` up to the
 /// powers `5^(dim / 2)`, which fix the periodic slots.
-pub struct GBFVLinearMap {
+pub struct GBFVLinearTransformation {
     pub(crate) n: usize,
     pub(crate) dim: usize,
     pub(crate) modulus: UBig,
@@ -37,7 +37,7 @@ pub struct GBFVLinearMap {
     pub(crate) transform: LinearTransformation<Vec<IBig>>,
 }
 
-impl GBFVLinearMap {
+impl GBFVLinearTransformation {
     /// The degree of the ring the constants live in.
     pub fn n(&self) -> usize {
         self.n

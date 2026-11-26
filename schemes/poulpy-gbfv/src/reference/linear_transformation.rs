@@ -1,4 +1,4 @@
-//! The evaluation of GBFV linear maps, composed of core operations.
+//! The evaluation of GBFV linear transformations, composed of core operations.
 //!
 //! A map is one core BSGS transform of integer constants, in Magma's schedule, whose rotations
 //! include the automorphisms `X -> X^(-5^j)` and `X -> X^-1`. Each constant `c` is stored as
@@ -21,20 +21,22 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
-    GBFVPlaintextOwned,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+    GBFVPlaintextAlloc, GBFVPlaintextOwned,
     coeffs::upload_coeffs,
-    linear_map_prepared::constant_layout,
-    validation::{check_automorphism_key, check_linear_map_operands, check_linear_map_prepare_operands, check_scratch},
+    linear_transformation_prepared::constant_layout,
+    validation::{
+        check_automorphism_key, check_linear_transformation_operands, check_linear_transformation_prepare_operands, check_scratch,
+    },
 };
 
-/// Reference bodies of [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl), which
-/// [`impl_gbfv_linear_map_reference_full!`](crate::impl_gbfv_linear_map_reference_full)
+/// Reference bodies of [`GBFVLinearTransformationImpl`](crate::oep::GBFVLinearTransformationImpl), which
+/// [`impl_gbfv_linear_transformation_reference_full!`](crate::impl_gbfv_linear_transformation_reference_full)
 /// forwards to; an override reproduces them bit for bit.
-pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
-    /// Scratch of [`Self::gbfv_linear_map_prepare_host_reference`]: core's preparation of one
+pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
+    /// Scratch of [`Self::gbfv_linear_transformation_prepare_host_reference`]: core's preparation of one
     /// constant.
-    fn gbfv_linear_map_prepare_host_tmp_bytes_reference(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize
+    fn gbfv_linear_transformation_prepare_host_tmp_bytes_reference(&self, map: &GBFVLinearTransformation, base2k: Base2K) -> usize
     where
         Self: GLWELinearTransformationOps<BE>,
     {
@@ -48,22 +50,22 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
     /// plaintext, and prepares it into its slot of the transform of `res`, allocated on the
     /// schedule of `map`, with core's `glwe_linear_transformation_rhs_prepare`. Refuses, before
     /// writing, a `res` allocated for another map.
-    fn gbfv_linear_map_prepare_host_reference(
+    fn gbfv_linear_transformation_prepare_host_reference(
         &self,
-        res: &mut GBFVLinearMapPrepared<BE>,
-        map: &GBFVLinearMap,
+        res: &mut GBFVLinearTransformationPrepared<BE>,
+        map: &GBFVLinearTransformation,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Self: GLWELinearTransformationOps<BE> + GBFVPlaintextAlloc<BE>,
         GBFVPlaintextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     {
-        const OP: &str = "gbfv_linear_map_prepare_host";
+        const OP: &str = "gbfv_linear_transformation_prepare_host";
         let base2k: Base2K = res.base2k();
-        check_linear_map_prepare_operands(OP, &*res, map)?;
+        check_linear_transformation_prepare_operands(OP, &*res, map)?;
         check_scratch(
             OP,
-            self.gbfv_linear_map_prepare_host_tmp_bytes_reference(map, base2k),
+            self.gbfv_linear_transformation_prepare_host_tmp_bytes_reference(map, base2k),
             scratch.available(),
         )?;
         let lt: &LinearTransformation<Vec<IBig>> = map.transform();
@@ -89,13 +91,13 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_linear_map_apply_into_reference`]: the baby-step cache beside the
+    /// Scratch of [`Self::gbfv_linear_transformation_eval_reference`]: the baby-step cache beside the
     /// larger of its preparation and core's evaluation.
-    fn gbfv_linear_map_apply_tmp_bytes_reference<R, A, K>(
+    fn gbfv_linear_transformation_eval_tmp_bytes_reference<R, A, K>(
         &self,
         res_infos: &R,
         a_infos: &A,
-        map: &GBFVLinearMapPrepared<BE>,
+        map: &GBFVLinearTransformationPrepared<BE>,
         key_infos: &K,
     ) -> usize
     where
@@ -116,20 +118,20 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
             .max(self.glwe_linear_transformation_eval_tmp_bytes(res_infos, a_infos, &constants, &plan, key_infos, key_infos));
         BE::scratch_aligned(cache)
             .checked_add(work)
-            .expect("gbfv linear map: scratch size overflows usize")
+            .expect("gbfv linear transformation: scratch size overflows usize")
     }
 
     /// Writes the map of `a` into `dst`: core's preparation of the baby rotations into a cache
     /// from the arena, then core's evaluation of the transform into `dst` at the offset of the
     /// width of the constants. `dst` records the plaintext modulus of `a` and no noise estimate.
     /// Refuses, before writing, the operands
-    /// [`GBFVLinearMapOps::gbfv_linear_map_apply_into`](crate::api::GBFVLinearMapOps::gbfv_linear_map_apply_into)
+    /// [`GBFVLinearTransformationOps::gbfv_linear_transformation_eval`](crate::api::GBFVLinearTransformationOps::gbfv_linear_transformation_eval)
     /// documents.
-    fn gbfv_linear_map_apply_into_reference<D, A, H>(
+    fn gbfv_linear_transformation_eval_reference<D, A, H>(
         &self,
         dst: &mut D,
         a: &A,
-        map: &GBFVLinearMapPrepared<BE>,
+        map: &GBFVLinearTransformationPrepared<BE>,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -139,8 +141,8 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
-        const OP: &str = "gbfv_linear_map_apply_into";
-        let recorded = check_linear_map_operands(OP, self.n(), &*dst, a, map)?.clone();
+        const OP: &str = "gbfv_linear_transformation_eval";
+        let recorded = check_linear_transformation_operands(OP, self.n(), &*dst, a, map)?.clone();
         // The keys core looks up: the baby rotations covering `a`, the giant ones covering `dst`.
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
         for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
@@ -154,7 +156,7 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
             .into_iter()
             .max_by_key(|layout| (layout.dnum.as_usize(), layout.max_input_k()))
             .unwrap_or_else(|| GGLWELayout::covering(&*dst));
-        let bytes: usize = self.gbfv_linear_map_apply_tmp_bytes_reference(&*dst, a, map, &key_layout);
+        let bytes: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*dst, a, map, &key_layout);
         check_scratch(OP, bytes, scratch.available())?;
 
         let plan = map.plan();
@@ -169,4 +171,4 @@ pub trait GBFVLinearMapReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
     }
 }
 
-impl<BE: Backend<ZnxWord = i64>> GBFVLinearMapReference<BE> for Module<BE> {}
+impl<BE: Backend<ZnxWord = i64>> GBFVLinearTransformationReference<BE> for Module<BE> {}

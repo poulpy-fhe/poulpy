@@ -12,7 +12,10 @@ use poulpy_core::{
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    api::{
+        GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
+        GBFVPolynomialPreparedFactory,
+    },
     bootstrapping::polynomial::LutSymmetry,
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli,
@@ -20,8 +23,8 @@ use crate::{
         GBFVBootstrappingVariant, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos,
     },
     oep::{
-        GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl,
-        GBFVScaledTraceImpl,
+        GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearTransformationImpl,
+        GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl,
     },
     test_suite::helpers::{
         bootstrapping::{
@@ -188,7 +191,7 @@ fn n14_keys_layout<BE>(
     p: &GBFVN14Params,
 ) -> GBFVBootstrappingKeysLayout
 where
-    BE: GBFVEncodingImpl + GBFVGridImpl + GBFVLinearMapImpl + GBFVScaledTraceImpl,
+    BE: GBFVEncodingImpl + GBFVGridImpl + GBFVLinearTransformationImpl + GBFVScaledTraceImpl,
 {
     let galois: Vec<i64> = setup.galois_elements(module, layout.n);
     let dense_key = |dnum: usize| GLWESwitchingKeyLayout {
@@ -254,11 +257,11 @@ pub(crate) fn n14_setup<BE>(
     GBFVBootstrappingKeysLayout,
 )
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>,
 {
@@ -308,11 +311,11 @@ pub(crate) fn n14_bootstrapping<BE>(
     p: &GBFVN14Params,
 ) -> TestBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>,
 {
@@ -355,7 +358,7 @@ pub fn gbfv_bootstrapping_n14_steps(ring: bool) -> Vec<GBFVBootstrappingStep> {
 /// The input slots of the `N = 2^14` runs and the slots their bootstrapping returns.
 fn n14_slots<BE>(boot: &TestBootstrapping<BE>, variant: &GBFVBootstrappingVariant) -> (Vec<UBig>, Vec<UBig>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
 {
     let p: UBig = boot.moduli.encoder().characteristic().clone();
     let vector: Vec<UBig> = bootstrapping_input(variant, boot.setup.nb_slots(), &p, 0xB1);
@@ -374,7 +377,7 @@ where
 /// prepared keys and the ciphertexts.
 ///
 /// [`test_magma_bootstrapping`]: crate::test_suite::noise::bootstrapping::test_magma_bootstrapping
-pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> {
+pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> {
     boot: TestBootstrapping<BE>,
     input: GBFVCiphertextOwned<BE>,
     expected: Vec<UBig>,
@@ -400,12 +403,12 @@ fn n14_variant(ring: bool) -> GBFVBootstrappingVariant {
     }
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> GBFVBootstrappingRun<BE>
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> GBFVBootstrappingRun<BE>
 where
     Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearMapHostOps<BE>
-        + GBFVLinearMapOps<BE>
-        + GBFVPolynomialOps<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>,
 {
@@ -446,11 +449,11 @@ where
     ) -> Self
     where
         BE: 'static,
-        BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl + 'static,
+        BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static,
         Module<BC>: GBFVEncryptionTestModule<BC>
-            + GBFVLinearMapHostOps<BC>
-            + GBFVLinearMapOps<BC>
-            + GBFVPolynomialOps<BC>
+            + GBFVLinearTransformationHostOps<BC>
+            + GBFVLinearTransformationOps<BC>
+            + GBFVPolynomialEvaluationOps<BC>
             + GBFVPolynomialPreparedFactory<BC>
             + GBFVMulOps<BC>,
         BE::OwnedBuf: CopyToHost + CopyFromHost,

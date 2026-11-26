@@ -65,7 +65,7 @@ use crate::{
 ///
 /// As a [`GetAutomorphismKey`] it answers with the automorphism keys of the stages and of the
 /// scaled trace, and as a [`GetTensorKey`] with the tensor key of the polynomial evaluation, so
-/// the linear maps, the scaled trace and the polynomial evaluation take these keys directly.
+/// the linear transformations, the scaled trace and the polynomial evaluation take these keys directly.
 /// The key types are associated, so an implementation may back them with any representation and
 /// prepare them on the fly. [`GBFVBootstrappingKeysPrepared`] is the eager in-memory one.
 pub trait GBFVBootstrappingKeys<BE: Backend>: GetAutomorphismKey<BE> + GetTensorKey<BE> {

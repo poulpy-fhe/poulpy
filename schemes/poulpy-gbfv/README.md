@@ -61,23 +61,23 @@ The crate currently exposes:
   the extension point `GBFVAutomorphismImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
   diagnostic computed as Magma's `NoiseBudget`;
-- `GBFVPolynomialOps`: homomorphic evaluation of polynomials with integer coefficients,
+- `GBFVPolynomialEvaluationOps`: homomorphic evaluation of polynomials with integer coefficients,
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
   through the core BSGS engine with GBFV operations, through the extension point
-  `GBFVPolynomialImpl`, whose default bodies compose the GBFV operations;
+  `GBFVPolynomialEvaluationImpl`, whose default bodies compose the GBFV operations;
 - `polynomial`: bootstrapping polynomials precomputed on the host: the lowest digit removal
   polynomial modulo `p^2` (ring bootstrapping) and the lookup table polynomial modulo `p`
   (field bootstrapping);
 - `bootstrapping_constants`: the constants of bootstrapping on the host: `beta = p / t`, its
-  square and the multipliers folded into the linear maps and polynomials;
+  square and the multipliers folded into the linear transformations and polynomials;
 - `eval_map`: sparse matrices over `Z / p^e`, Magma's factorized SlotToCoeff and
   CoeffToSlot maps, in the natural slot order, and the defining moduli of their stages, on
   the host;
-- `GBFVLinearMapHostOps`: precomputation of slot-matrix linear maps (`GBFVLinearMap`), with
+- `GBFVLinearTransformationHostOps`: precomputation of slot-matrix linear transformations (`GBFVLinearTransformation`), with
   an optional folding constant and defining modulus, on Magma's baby-step giant-step schedule;
-- `GBFVLinearMapOps`: homomorphic evaluation of the precomputed linear maps
-  (`GBFVLinearMapPrepared`) with core's BSGS evaluator, through the extension point
-  `GBFVLinearMapImpl` and its reference implementation in `reference`;
+- `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
+  (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
+  `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
 - `GBFVGridOps`: the rounding of a ciphertext to the grid `(1 / M) Z` of an integer modulus
   (`GBFVGrid`), the core of the inner product of bootstrapping, through the backend hook of
   `GBFVGridImpl`;
