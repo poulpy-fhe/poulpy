@@ -1,13 +1,22 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::{
+    GLWEPlaintextBytesOf,
+    layouts::{
+        GLWEInfos, GLWEPlaintextAlloc, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, ModuleCoreAlloc,
+    },
+};
 use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Module, ScratchArena},
     source::Source,
 };
 
 use crate::{
-    api::{GBFVDecryptOps, GBFVEncryptOps},
-    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos},
+    api::{GBFVDecryptOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory},
+    layouts::{
+        GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
+    },
     oep::GBFVEncryptionImpl,
 };
 
@@ -62,5 +71,30 @@ impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE> {
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
         BE::gbfv_decrypt(self, pt, ct, ptxt_mod, sk, scratch)
+    }
+}
+
+impl<BE: GBFVEncryptionImpl> GBFVPlaintextModulusPreparedFactory<BE> for Module<BE>
+where
+    Module<BE>: CnvPVecAlloc<BE>
+        + CnvPVecBytesOf
+        + GLWEPlaintextBytesOf<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWEPlaintextAlloc,
+{
+    fn gbfv_plaintext_modulus_prepare_host_tmp_bytes<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        BE::gbfv_plaintext_modulus_prepare_host_tmp_bytes(self, infos)
+    }
+
+    fn gbfv_plaintext_modulus_prepare_host(
+        &self,
+        res: &mut GBFVPlaintextModulusPrepared<BE>,
+        ptxt_mod: &GBFVPlaintextModulus,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        BE::gbfv_plaintext_modulus_prepare_host(self, res, ptxt_mod, scratch)
     }
 }

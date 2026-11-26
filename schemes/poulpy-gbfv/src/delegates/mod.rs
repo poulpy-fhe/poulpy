@@ -12,5 +12,4 @@ mod mod_switch;
 mod mul;
 mod noise;
 mod polynomial;
-mod preparation;
 mod scaled_trace;

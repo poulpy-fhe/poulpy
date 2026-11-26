@@ -64,14 +64,13 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVScaledTraceImpl::gbfv_scaled_trace_assign`], the CoeffToSlot stages (or
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`] by `beta^2`, `beta` for a field setup, without any),
     /// the switch to `t^2` (ring) or `t` (field),
-    /// the evaluation of the digit removal or lookup table polynomial with its powers carved
-    /// from the arena (the
-    /// body of `gbfv_polynomial_evaluate_derived` on arena storage, as the CKKS EvalMod keeps its
-    /// powers, so an override of [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl) does not
-    /// reach it) and, for a ring setup, the
+    /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal or lookup table
+    /// polynomial and, for a ring setup, the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
     /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k`
     /// before the polynomial when the precision differs, and the last step into `dst`.
+    ///
+    /// [`GBFVMulImpl::gbfv_mul_pt_assign`]: crate::oep::GBFVMulImpl::gbfv_mul_pt_assign
     #[allow(clippy::too_many_arguments)]
     fn gbfv_bootstrap<D, A, K>(
         module: &Module<Self>,

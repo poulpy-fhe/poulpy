@@ -1,11 +1,24 @@
 //! Public GBFV encryption and decryption operations.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef};
-use poulpy_hal::{layouts::ScratchArena, source::Source};
+use poulpy_core::{
+    GLWEPlaintextBytesOf,
+    layouts::{
+        GLWEInfos, GLWEPlaintextAlloc, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+        ModuleCoreAlloc,
+    },
+};
+use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
+    layouts::{Backend, PrepareHint, ScratchArena},
+    source::Source,
+};
 
 use crate::{
-    layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos},
+    layouts::{
+        GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
+    },
     oep::GBFVEncryptionImpl,
 };
 
@@ -103,4 +116,65 @@ pub trait GBFVDecryptOps<BE: GBFVEncryptionImpl> {
         P: GBFVPlaintextToBackendMut<BE>,
         C: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos;
+}
+
+/// Allocates, sizes and prepares [`GBFVPlaintextModulusPrepared`] on a module.
+///
+/// The preparation is setup: it computes the inverse of `t` on the torus with big integers on
+/// the host, uploads it and `t`, one transfer each, into the arena, and prepares both into a
+/// context allocated once. It goes through the extension point
+/// [`GBFVEncryptionImpl`](crate::oep::GBFVEncryptionImpl).
+pub trait GBFVPlaintextModulusPreparedFactory<BE: Backend<ZnxWord = i64>>
+where
+    Self: Sized
+        + CnvPVecAlloc<BE>
+        + CnvPVecBytesOf
+        + GLWEPlaintextBytesOf<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWEPlaintextAlloc,
+{
+    /// The context of the layout of `infos`, without a plaintext modulus: encryption and
+    /// decryption refuse it until [`Self::gbfv_plaintext_modulus_prepare_host`] fills it.
+    fn gbfv_plaintext_modulus_prepared_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextModulusPrepared<BE>
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVPlaintextModulusPrepared::alloc_from_infos(self, infos)
+    }
+
+    fn gbfv_plaintext_modulus_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        let n: usize = infos.n().as_usize();
+        [
+            self.cnv_pvec_left_bytes_of(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
+            self.cnv_pvec_right_bytes_of(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
+            self.glwe_plaintext_bytes_of_from_infos(&infos.t_layout()),
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .expect("gbfv plaintext modulus: byte size overflows usize")
+    }
+
+    /// Scratch of [`Self::gbfv_plaintext_modulus_prepare_host`] into a context of the layout
+    /// of `infos`.
+    fn gbfv_plaintext_modulus_prepare_host_tmp_bytes<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos;
+
+    /// Prepares `ptxt_mod` into `res`, overwriting the plaintext modulus, the inverse of `t`
+    /// and `t` it holds.
+    ///
+    /// # Errors
+    ///
+    /// Before changing `res`, when `t` does not live in the ring of the layout of `res`, is
+    /// wider than its [`t_k`](GBFVPlaintextModulusPreparedInfos::t_k), or `scratch` is below
+    /// [`Self::gbfv_plaintext_modulus_prepare_host_tmp_bytes`].
+    fn gbfv_plaintext_modulus_prepare_host(
+        &self,
+        res: &mut GBFVPlaintextModulusPrepared<BE>,
+        ptxt_mod: &GBFVPlaintextModulus,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>;
 }

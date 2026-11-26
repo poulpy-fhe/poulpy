@@ -1,13 +1,16 @@
 //! Public GBFV multiplication.
 
 use anyhow::Result;
-use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos};
+use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
+    layouts::{Backend, PrepareHint, ScratchArena},
+};
 
 use crate::{
     layouts::{
-        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
-        GBFVPlaintextToBackendRef, SetGBFVInfos,
+        GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos,
     },
     oep::GBFVMulImpl,
 };
@@ -20,7 +23,7 @@ use crate::{
 /// with no scaling and no loss of precision. Its noise is `r e`, at most `|r|_1 |e|_inf`, so
 /// a plaintext multiplies through its smallest representative.
 ///
-/// [`Self::gbfv_plaintext_prepare`] therefore reduces the plaintext modulo `t` once, on the
+/// [`GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare`] therefore reduces the plaintext modulo `t` once, on the
 /// backend: it scales the plaintext onto the torus as encryption does and multiplies by `t`
 /// and rounds as decryption does, into a representative with coefficients at most
 /// `|t|_1 (1/2 + 2^-base2k) + 1/2`, and prepares it as a convolution operand. Each
@@ -41,7 +44,7 @@ use crate::{
 /// cover a product of width `max(k_a + t_k, k_b)`; only rank 1 is supported.
 ///
 /// A ciphertext that multiplies several others is prepared once by
-/// [`Self::gbfv_ciphertext_prepare`] into a [`GBFVCiphertextPrepared`]: `t b 2^-t_k`, prepared
+/// [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`] into a [`GBFVCiphertextPrepared`]: `t b 2^-t_k`, prepared
 /// as a convolution operand. A product by it then transforms only the other ciphertext and
 /// skips the product by `t`, and gives the bits of [`Self::gbfv_mul_into`] with the prepared
 /// ciphertext as the first operand. Squaring is the product of a ciphertext by itself: its two
@@ -70,48 +73,6 @@ use crate::{
 /// allocated for another layout; the product by a prepared ciphertext refuses one not
 /// prepared, or of another degree, `base2k`, rank or plaintext modulus than the ciphertext.
 pub trait GBFVMulOps<BE: GBFVMulImpl> {
-    /// Scratch of [`Self::gbfv_plaintext_prepare`] for a plaintext of the layout of
-    /// `pt_infos`.
-    ///
-    /// # Panics
-    ///
-    /// As the core product it sizes, when `pt_infos` has another `base2k` than `ptxt_mod`
-    /// serves or a degree that does not embed into the ciphertext degree.
-    fn gbfv_plaintext_prepare_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
-    where
-        P: GLWEInfos;
-
-    /// Reduces the plaintext `pt` modulo the plaintext modulus `t` of `ptxt_mod` and prepares
-    /// it into `res` as the multiplier of the ciphertexts under `t`, of the degree and
-    /// `base2k` `ptxt_mod` serves and any precision. As in encryption, `pt` may be any
-    /// representative at most `pt_k` bits wide, of a degree dividing the ciphertext degree,
-    /// standing for its embedding `X -> X^(N/n)`. `res` records `t`.
-    fn gbfv_plaintext_prepare<P>(
-        &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        P: GBFVPlaintextToBackendRef<BE>;
-
-    /// Scratch of [`Self::gbfv_plaintext_scaled_prepare`] through `ptxt_mod`.
-    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize;
-
-    /// Prepares the scaled plaintext `pt`, a message `y` on the torus scaled by the inverse of
-    /// the plaintext modulus `t` of `ptxt_mod`, into `res` as the multiplier of the ciphertexts
-    /// under `t`: the last step of [`Self::gbfv_plaintext_prepare`], `round(t y)` prepared as a
-    /// convolution operand, for a message formed on the torus instead of scaled from a
-    /// plaintext. `res` records `t`.
-    fn gbfv_plaintext_scaled_prepare(
-        &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
-        pt: &GBFVPlaintextScaled<BE>,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>;
-
     /// Scratch of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and the prepared plaintext of `pt_infos`.
@@ -233,6 +194,139 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
         D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
         H: GetTensorKey<BE>;
 
+    /// Scratch of [`Self::gbfv_mul_prepared_into`] and [`Self::gbfv_mul_prepared_assign`] for a
+    /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
+    /// destination's for the assignment) and the prepared ciphertext `b`.
+    fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        T: GGLWEInfos;
+
+    /// Computes `dst = a b`, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`]: the same result as
+    /// [`Self::gbfv_mul_into`] of `b` by `a`, bit for bit, without the product by `t`.
+    fn gbfv_mul_prepared_into<D, A, H>(
+        &self,
+        dst: &mut D,
+        a: &A,
+        b: &GBFVCiphertextPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+        H: GetTensorKey<BE>;
+
+    /// Computes `dst *= b` in place, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`].
+    fn gbfv_mul_prepared_assign<D, H>(
+        &self,
+        dst: &mut D,
+        b: &GBFVCiphertextPrepared<BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
+        H: GetTensorKey<BE>;
+}
+
+/// Allocates, sizes and prepares [`GBFVPlaintextPrepared`] on a module. The preparations go
+/// through the extension point [`GBFVMulImpl`](crate::oep::GBFVMulImpl).
+pub trait GBFVPlaintextPreparedFactory<BE: Backend>
+where
+    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    /// The prepared plaintext of the layout of `infos`, a plaintext modulus prepared or its
+    /// layout, holding none yet: the multiplication refuses it until it is prepared.
+    fn gbfv_plaintext_prepared_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextPrepared<BE>
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVPlaintextPrepared::alloc_from_infos(self, infos)
+    }
+
+    fn gbfv_plaintext_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse)
+    }
+
+    /// Scratch of [`Self::gbfv_plaintext_prepare`] for a plaintext of the layout of
+    /// `pt_infos`.
+    ///
+    /// # Panics
+    ///
+    /// As the core product it sizes, when `pt_infos` has another `base2k` than `ptxt_mod`
+    /// serves or a degree that does not embed into the ciphertext degree.
+    fn gbfv_plaintext_prepare_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        P: GLWEInfos;
+
+    /// Reduces the plaintext `pt` modulo the plaintext modulus `t` of `ptxt_mod` and prepares
+    /// it into `res` as the multiplier of the ciphertexts under `t`, of the degree and
+    /// `base2k` `ptxt_mod` serves and any precision. As in encryption, `pt` may be any
+    /// representative at most `pt_k` bits wide, of a degree dividing the ciphertext degree,
+    /// standing for its embedding `X -> X^(N/n)`. `res` records `t`.
+    fn gbfv_plaintext_prepare<P>(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>;
+
+    /// Scratch of [`Self::gbfv_plaintext_scaled_prepare`] through `ptxt_mod`.
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize;
+
+    /// Prepares the scaled plaintext `pt`, a message `y` on the torus scaled by the inverse of
+    /// the plaintext modulus `t` of `ptxt_mod`, into `res` as the multiplier of the ciphertexts
+    /// under `t`: the last step of [`Self::gbfv_plaintext_prepare`], `round(t y)` prepared as a
+    /// convolution operand, for a message formed on the torus instead of scaled from a
+    /// plaintext. `res` records `t`.
+    fn gbfv_plaintext_scaled_prepare(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>;
+}
+
+/// Allocates, sizes and prepares [`GBFVCiphertextPrepared`] on a module. The preparation goes
+/// through the extension point [`GBFVMulImpl`](crate::oep::GBFVMulImpl).
+pub trait GBFVCiphertextPreparedFactory<BE: Backend>
+where
+    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    /// The prepared ciphertext of the layout of `ct_infos`, for the plaintext modulus prepared
+    /// as `ptxt_mod_infos` (or its layout), holding none yet: the multiplication refuses it
+    /// until it is prepared.
+    fn gbfv_ciphertext_prepared_alloc_from_infos<C, P>(&self, ct_infos: &C, ptxt_mod_infos: &P) -> GBFVCiphertextPrepared<BE>
+    where
+        C: GLWEInfos,
+        P: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVCiphertextPrepared::alloc_from_infos(self, ct_infos, ptxt_mod_infos)
+    }
+
+    fn gbfv_ciphertext_prepared_bytes_of_from_infos<C, P>(&self, ct_infos: &C, ptxt_mod_infos: &P) -> usize
+    where
+        C: GLWEInfos,
+        P: GBFVPlaintextModulusPreparedInfos,
+    {
+        let size: usize = (ct_infos.k().as_usize() + ptxt_mod_infos.t_k().as_usize()).div_ceil(ct_infos.base2k().as_usize());
+        self.cnv_pvec_left_bytes_of(
+            ct_infos.n().as_usize(),
+            ct_infos.rank().as_usize() + 1,
+            size,
+            PrepareHint::Reuse,
+        )
+    }
+
     /// Scratch of [`Self::gbfv_ciphertext_prepare`] for a ciphertext of the layout of `ct_infos`.
     fn gbfv_ciphertext_prepare_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
@@ -250,40 +344,4 @@ pub trait GBFVMulOps<BE: GBFVMulImpl> {
     ) -> Result<()>
     where
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos;
-
-    /// Scratch of [`Self::gbfv_mul_prepared_into`] and [`Self::gbfv_mul_prepared_assign`] for a
-    /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
-    /// destination's for the assignment) and the prepared ciphertext `b`.
-    fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
-    where
-        R: GLWEInfos,
-        A: GLWEInfos,
-        T: GGLWEInfos;
-
-    /// Computes `dst = a b`, `b` prepared by [`Self::gbfv_ciphertext_prepare`]: the same result as
-    /// [`Self::gbfv_mul_into`] of `b` by `a`, bit for bit, without the product by `t`.
-    fn gbfv_mul_prepared_into<D, A, H>(
-        &self,
-        dst: &mut D,
-        a: &A,
-        b: &GBFVCiphertextPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-        H: GetTensorKey<BE>;
-
-    /// Computes `dst *= b` in place, `b` prepared by [`Self::gbfv_ciphertext_prepare`].
-    fn gbfv_mul_prepared_assign<D, H>(
-        &self,
-        dst: &mut D,
-        b: &GBFVCiphertextPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        D: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + GLWEInfos + SetGBFVInfos,
-        H: GetTensorKey<BE>;
 }

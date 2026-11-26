@@ -21,7 +21,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// Allocated by
 /// [`gbfv_plaintext_scaled_alloc_from_infos`](crate::api::GBFVPlaintextScaledFactory::gbfv_plaintext_scaled_alloc_from_infos)
 /// without a plaintext, and filled on the backend by
-/// [`gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale).
+/// [`gbfv_plaintext_scale`](crate::api::GBFVPlaintextScaledFactory::gbfv_plaintext_scale).
 pub struct GBFVPlaintextScaled<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     inner: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,

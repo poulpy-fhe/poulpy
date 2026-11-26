@@ -1,9 +1,12 @@
 use anyhow::Result;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
-use poulpy_hal::layouts::{Module, ScratchArena};
+use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
+    layouts::{Module, ScratchArena},
+};
 
 use crate::{
-    api::GBFVMulOps,
+    api::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory},
     layouts::{
         GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextPrepared, GBFVPlaintextScaled,
         GBFVPlaintextToBackendRef, SetGBFVInfos,
@@ -12,40 +15,6 @@ use crate::{
 };
 
 impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
-    fn gbfv_plaintext_prepare_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
-    where
-        P: GLWEInfos,
-    {
-        BE::gbfv_plaintext_prepare_tmp_bytes(self, pt_infos, ptxt_mod)
-    }
-
-    fn gbfv_plaintext_prepare<P>(
-        &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        P: GBFVPlaintextToBackendRef<BE>,
-    {
-        BE::gbfv_plaintext_prepare(self, res, pt, ptxt_mod, scratch)
-    }
-
-    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
-        BE::gbfv_plaintext_scaled_prepare_tmp_bytes(self, ptxt_mod)
-    }
-
-    fn gbfv_plaintext_scaled_prepare(
-        &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
-        pt: &GBFVPlaintextScaled<BE>,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
-        BE::gbfv_plaintext_scaled_prepare(self, res, pt, ptxt_mod, scratch)
-    }
-
     fn gbfv_mul_pt_tmp_bytes<R, A, P>(&self, res_infos: &R, a_infos: &A, pt_infos: &P) -> usize
     where
         R: GLWEInfos,
@@ -172,26 +141,6 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         BE::gbfv_square_assign(self, dst, ptxt_mod, tsk, scratch)
     }
 
-    fn gbfv_ciphertext_prepare_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
-    where
-        C: GLWEInfos,
-    {
-        BE::gbfv_ciphertext_prepare_tmp_bytes(self, ct_infos, ptxt_mod)
-    }
-
-    fn gbfv_ciphertext_prepare<A>(
-        &self,
-        res: &mut GBFVCiphertextPrepared<BE>,
-        a: &A,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
-    {
-        BE::gbfv_ciphertext_prepare(self, res, a, ptxt_mod, scratch)
-    }
-
     fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
     where
         R: GLWEInfos,
@@ -229,5 +178,69 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_prepared_assign(self, dst, b, tsk, scratch)
+    }
+}
+
+impl<BE: GBFVMulImpl> GBFVPlaintextPreparedFactory<BE> for Module<BE>
+where
+    Module<BE>: CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    fn gbfv_plaintext_prepare_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        P: GLWEInfos,
+    {
+        BE::gbfv_plaintext_prepare_tmp_bytes(self, pt_infos, ptxt_mod)
+    }
+
+    fn gbfv_plaintext_prepare<P>(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>,
+    {
+        BE::gbfv_plaintext_prepare(self, res, pt, ptxt_mod, scratch)
+    }
+
+    fn gbfv_plaintext_scaled_prepare_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
+        BE::gbfv_plaintext_scaled_prepare_tmp_bytes(self, ptxt_mod)
+    }
+
+    fn gbfv_plaintext_scaled_prepare(
+        &self,
+        res: &mut GBFVPlaintextPrepared<BE>,
+        pt: &GBFVPlaintextScaled<BE>,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        BE::gbfv_plaintext_scaled_prepare(self, res, pt, ptxt_mod, scratch)
+    }
+}
+
+impl<BE: GBFVMulImpl> GBFVCiphertextPreparedFactory<BE> for Module<BE>
+where
+    Module<BE>: CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    fn gbfv_ciphertext_prepare_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        C: GLWEInfos,
+    {
+        BE::gbfv_ciphertext_prepare_tmp_bytes(self, ct_infos, ptxt_mod)
+    }
+
+    fn gbfv_ciphertext_prepare<A>(
+        &self,
+        res: &mut GBFVCiphertextPrepared<BE>,
+        a: &A,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
+    {
+        BE::gbfv_ciphertext_prepare(self, res, a, ptxt_mod, scratch)
     }
 }

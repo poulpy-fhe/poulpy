@@ -1,9 +1,12 @@
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::{
+    GLWEPlaintextBytesOf,
+    layouts::{GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, ModuleCoreAlloc},
+};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::GBFVAddOps,
+    api::{GBFVAddOps, GBFVPlaintextScaledFactory},
     layouts::{GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, SetGBFVInfos},
     oep::GBFVAddImpl,
 };
@@ -30,26 +33,6 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         BE::gbfv_add_assign(self, dst, a, scratch)
     }
 
-    fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
-    where
-        P: GLWEInfos,
-    {
-        BE::gbfv_plaintext_scale_tmp_bytes(self, pt_infos, ptxt_mod)
-    }
-
-    fn gbfv_plaintext_scale<P>(
-        &self,
-        res: &mut GBFVPlaintextScaled<BE>,
-        pt: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        P: GBFVPlaintextToBackendRef<BE>,
-    {
-        BE::gbfv_plaintext_scale(self, res, pt, ptxt_mod, scratch)
-    }
-
     fn gbfv_add_pt_into<D, A>(
         &self,
         dst: &mut D,
@@ -69,5 +52,30 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
     {
         BE::gbfv_add_pt_assign(self, dst, pt, scratch)
+    }
+}
+
+impl<BE: GBFVAddImpl> GBFVPlaintextScaledFactory<BE> for Module<BE>
+where
+    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc + GLWEPlaintextBytesOf<BE>,
+{
+    fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    where
+        P: GLWEInfos,
+    {
+        BE::gbfv_plaintext_scale_tmp_bytes(self, pt_infos, ptxt_mod)
+    }
+
+    fn gbfv_plaintext_scale<P>(
+        &self,
+        res: &mut GBFVPlaintextScaled<BE>,
+        pt: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextToBackendRef<BE>,
+    {
+        BE::gbfv_plaintext_scale(self, res, pt, ptxt_mod, scratch)
     }
 }

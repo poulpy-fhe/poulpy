@@ -8,7 +8,8 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SetGBFVInfos,
+    GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut,
+    GBFVPlaintextToBackendRef, SetGBFVInfos,
 };
 
 /// Backend contract of [`GBFVEncryptOps`](crate::api::GBFVEncryptOps) and
@@ -71,6 +72,22 @@ pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
         P: GBFVPlaintextToBackendMut<Self>,
         C: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
         S: GLWESecretPreparedToBackendRef<Self> + GLWEInfos;
+
+    /// Scratch bound of [`Self::gbfv_plaintext_modulus_prepare_host`]; may report less than the
+    /// reference, never less than the body takes.
+    fn gbfv_plaintext_modulus_prepare_host_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos;
+
+    /// Reproduces
+    /// [`gbfv_plaintext_modulus_prepare_host_reference`](crate::reference::encryption::GBFVEncryptionReference::gbfv_plaintext_modulus_prepare_host_reference)
+    /// bit for bit, within [`Self::gbfv_plaintext_modulus_prepare_host_tmp_bytes`].
+    fn gbfv_plaintext_modulus_prepare_host(
+        module: &Module<Self>,
+        res: &mut GBFVPlaintextModulusPrepared<Self>,
+        ptxt_mod: &GBFVPlaintextModulus,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<()>;
 }
 
 /// Selects the reference implementation of `GBFVEncryptionImpl` for `$be`.
@@ -145,6 +162,26 @@ macro_rules! impl_gbfv_encryption_reference_full {
             {
                 $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference(
                     module, pt, ct, ptxt_mod, sk, scratch,
+                )
+            }
+
+            fn gbfv_plaintext_modulus_prepare_host_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
+            where
+                A: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
+            {
+                $crate::reference::encryption::GBFVEncryptionReference::gbfv_plaintext_modulus_prepare_host_tmp_bytes_reference(
+                    module, infos,
+                )
+            }
+
+            fn gbfv_plaintext_modulus_prepare_host(
+                module: &::poulpy_hal::layouts::Module<Self>,
+                res: &mut $crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod: &$crate::layouts::GBFVPlaintextModulus,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+            ) -> $crate::__private::anyhow::Result<()> {
+                $crate::reference::encryption::GBFVEncryptionReference::gbfv_plaintext_modulus_prepare_host_reference(
+                    module, res, ptxt_mod, scratch,
                 )
             }
         }

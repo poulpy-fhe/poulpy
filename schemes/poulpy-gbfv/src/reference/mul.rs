@@ -79,7 +79,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// phase, an integer polynomial congruent to `pt` modulo `t` on the width of `t`; then `x`
     /// prepared as a right operand into `res`, which records `t`. Refuses, before writing,
     /// the operands
-    /// [`GBFVMulOps::gbfv_plaintext_prepare`](crate::api::GBFVMulOps::gbfv_plaintext_prepare)
+    /// [`GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare)
     /// documents.
     fn gbfv_plaintext_prepare_reference<P>(
         &self,
@@ -132,7 +132,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// multiplier of the ciphertexts under the plaintext modulus `t` of `ptxt_mod`: the last
     /// step of [`Self::gbfv_plaintext_prepare_reference`], `x = round(t y)` prepared as a right
     /// operand. `res` records `t`. Refuses, before writing, the operands
-    /// [`GBFVMulOps::gbfv_plaintext_scaled_prepare`](crate::api::GBFVMulOps::gbfv_plaintext_scaled_prepare)
+    /// [`GBFVPlaintextPreparedFactory::gbfv_plaintext_scaled_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_scaled_prepare)
     /// documents.
     fn gbfv_plaintext_scaled_prepare_reference(
         &self,
@@ -531,7 +531,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// the backend: `t a 2^-t_k`, as [`Self::gbfv_mul_into_reference`] scales its first
     /// operand, prepared as a left operand at the precision `k + t_k`; `res` records `t`.
     /// Refuses, before writing, the operands
-    /// [`GBFVMulOps::gbfv_ciphertext_prepare`](crate::api::GBFVMulOps::gbfv_ciphertext_prepare)
+    /// [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare)
     /// documents.
     fn gbfv_ciphertext_prepare_reference<A>(
         &self,

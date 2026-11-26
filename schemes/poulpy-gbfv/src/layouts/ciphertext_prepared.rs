@@ -21,7 +21,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// Allocated by
 /// [`gbfv_ciphertext_prepared_alloc_from_infos`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepared_alloc_from_infos)
 /// without a ciphertext, and filled on the backend by
-/// [`gbfv_ciphertext_prepare`](crate::api::GBFVMulOps::gbfv_ciphertext_prepare).
+/// [`gbfv_ciphertext_prepare`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare).
 pub struct GBFVCiphertextPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     prep: CnvPVecLOwned<BE>,

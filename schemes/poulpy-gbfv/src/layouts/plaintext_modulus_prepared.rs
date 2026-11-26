@@ -2,21 +2,15 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
-use dashu_int::{IBig, ops::RemEuclid};
-use poulpy_core::{
-    GLWENormalize, ScratchArenaTakeGLWEPlaintext, glwe_left_operand_prepare, glwe_right_operand_prepare,
-    layouts::{
-        Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos,
-        ModuleCoreAlloc, TorusPrecision,
-    },
+use poulpy_core::layouts::{
+    Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, LWEInfos, ModuleCoreAlloc, TorusPrecision,
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecAlloc},
-    layouts::{Backend, CnvPVecLOwned, CnvPVecROwned, PrepareHint, ScratchArena},
+    api::CnvPVecAlloc,
+    layouts::{Backend, CnvPVecLOwned, CnvPVecROwned, PrepareHint},
 };
 
-use super::{GBFVPlaintextModulus, coeffs::upload_coeffs, validation::check_scratch};
+use super::GBFVPlaintextModulus;
 
 /// Guard bits of the inverse of `t` on the torus, beyond the ciphertext precision and the
 /// growth of its product with a plaintext.
@@ -141,12 +135,12 @@ impl GBFVPlaintextModulus {
 /// without a plaintext modulus, and filled by
 /// [`gbfv_plaintext_modulus_prepare_host`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepare_host).
 pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
-    tau: CnvPVecLOwned<BE>,
-    t: CnvPVecROwned<BE>,
-    t_coeffs: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
-    t_terms: Vec<usize>,
-    layout: GBFVPlaintextModulusPreparedLayout,
+    pub(crate) ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    pub(crate) tau: CnvPVecLOwned<BE>,
+    pub(crate) t: CnvPVecROwned<BE>,
+    pub(crate) t_coeffs: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+    pub(crate) t_terms: Vec<usize>,
+    pub(crate) layout: GBFVPlaintextModulusPreparedLayout,
 }
 
 impl<BE: Backend> GBFVPlaintextModulusPreparedInfos for GBFVPlaintextModulusPrepared<BE> {
@@ -193,66 +187,6 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
                 t_k: infos.t_k(),
             },
         }
-    }
-
-    /// Prepares `tau` and `t` of `ptxt_mod` in place, each uploaded once into `scratch` and
-    /// prepared from there, after refusing a `t` the layout does not hold or an arena below
-    /// `tmp_bytes`.
-    pub(crate) fn prepare_host<M>(
-        &mut self,
-        module: &M,
-        ptxt_mod: &GBFVPlaintextModulus,
-        tmp_bytes: usize,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        M: CnvOps<BE> + GLWENormalize<BE>,
-    {
-        let (n, base2k): (usize, usize) = (self.layout.n.as_usize(), self.layout.base2k.as_usize());
-        ensure!(
-            ptxt_mod.n() <= n,
-            "gbfv plaintext modulus preparation: t must live in the ciphertext ring"
-        );
-        ensure!(
-            ptxt_mod.plaintext_min_k() <= self.layout.t_k,
-            "gbfv plaintext modulus preparation: t is wider than the layout holds"
-        );
-        check_scratch("gbfv plaintext modulus preparation", tmp_bytes, scratch.available())?;
-        let stride: usize = n / ptxt_mod.n();
-
-        let tau_k: usize = self.layout.tau_k().as_usize();
-        let pad: usize = tau_k.div_ceil(base2k) * base2k - tau_k;
-        // `round(2^K' frac(v_i / c))`, from the residue of `v_i` modulo `c`, above the padding.
-        let c: IBig = IBig::from(ptxt_mod.characteristic().clone());
-        let twice_c: IBig = &c << 1;
-        let mut tau_values: Vec<IBig> = vec![IBig::ZERO; n];
-        for (index, v) in ptxt_mod.numerator().iter().enumerate() {
-            let residue: IBig = IBig::from(v.rem_euclid(&c));
-            let rounded: IBig = ((residue << (tau_k + 1)) + &c) / &twice_c;
-            tau_values[index * stride] = rounded << pad;
-        }
-        {
-            let (mut staged, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&self.layout.tau_layout());
-            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &tau_values);
-            glwe_left_operand_prepare(module, &mut self.tau, &staged, tau_k, &mut rest);
-        }
-
-        let mut t_values: Vec<IBig> = vec![IBig::ZERO; n];
-        for (index, coeff) in ptxt_mod.ptxt_mod().iter().enumerate() {
-            t_values[index * stride] = coeff.clone();
-        }
-        {
-            let (mut staged, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&self.layout.t_layout());
-            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &t_values);
-            glwe_right_operand_prepare(module, &mut self.t, &staged, self.layout.t_k.as_usize(), &mut rest);
-        }
-        // `t` in the coefficient domain and the exponents of its terms, for the products by
-        // `t` of a sparse `t`.
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut self.t_coeffs), &t_values);
-        self.t_terms = (0..n).filter(|&index| t_values[index] != IBig::ZERO).collect();
-
-        self.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
-        Ok(())
     }
 }
 

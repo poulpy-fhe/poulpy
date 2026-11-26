@@ -24,7 +24,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// Allocated by
 /// [`gbfv_plaintext_prepared_alloc_from_infos`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepared_alloc_from_infos)
 /// without a plaintext, and filled on the backend by
-/// [`gbfv_plaintext_prepare`](crate::api::GBFVMulOps::gbfv_plaintext_prepare).
+/// [`gbfv_plaintext_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare).
 pub struct GBFVPlaintextPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     prep: CnvPVecROwned<BE>,
