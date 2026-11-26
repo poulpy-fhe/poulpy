@@ -1,0 +1,220 @@
+//! Multiplications, squares and their preparations, each on exactly its query, and the negacyclic product
+//! they are checked against.
+
+use anyhow::Result;
+use dashu_int::IBig;
+use poulpy_core::layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_hal::layouts::{Backend, Module};
+
+use crate::{
+    api::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory},
+    layouts::{
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextOwned, GBFVPlaintextPrepared, SetGBFVInfos,
+    },
+    oep::GBFVMulImpl,
+    test_suite::helpers::{
+        encryption::{CT_BASE2K, ciphertext_digits},
+        grid::upload_ciphertext_digits,
+        with_scratch,
+    },
+};
+
+/// Ciphertext precision of the multiplication tests: 10 limbs of 17 bits, so the 62-bit
+/// integer modulus, whose reduced plaintexts are as wide, keeps a budget after a product.
+pub(crate) const MUL_K: usize = 10 * CT_BASE2K;
+
+/// `a b` in `Z[X] / (X^n + 1)`, `n` the common length of `a` and `b`.
+pub(crate) fn negacyclic_product(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
+    let n: usize = a.len();
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            if i + j < n {
+                res[i + j] += x * y;
+            } else {
+                res[i + j - n] -= x * y;
+            }
+        }
+    }
+    res
+}
+
+/// `pt` reduced modulo `t` and prepared through `ptxt_mod`, in an arena of exactly its query.
+pub(crate) fn prepare_plaintext<BE>(
+    module: &Module<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> GBFVPlaintextPrepared<BE>
+where
+    BE: GBFVMulImpl,
+    Module<BE>: GBFVPlaintextPreparedFactory<BE>,
+{
+    let mut res: GBFVPlaintextPrepared<BE> = module.gbfv_plaintext_prepared_alloc_from_infos(ptxt_mod);
+    with_scratch::<BE, _>(module.gbfv_plaintext_prepare_tmp_bytes(pt, ptxt_mod), |scratch| {
+        module.gbfv_plaintext_prepare(&mut res, pt, ptxt_mod, scratch)
+    })
+    .unwrap();
+    assert_eq!(res.ptxt_mod(), ptxt_mod.ptxt_mod(), "the prepared plaintext records t");
+    res
+}
+
+/// Computes `dst = a pt`, in an arena of exactly its query.
+pub(crate) fn mul_pt_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextPrepared<BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_pt_tmp_bytes(&*dst, a, pt), |scratch| {
+        module.gbfv_mul_pt_into(dst, a, pt, scratch)
+    })
+}
+
+/// Computes `dst *= pt`, in an arena of exactly its query.
+pub(crate) fn mul_pt_assign<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextPrepared<BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_pt_tmp_bytes(&*dst, &*dst, pt), |scratch| {
+        module.gbfv_mul_pt_assign(dst, pt, scratch)
+    })
+}
+
+/// Computes `dst = a b`, in an arena of exactly its query.
+pub(crate) fn mul_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    b: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_tmp_bytes(&*dst, a, b, ptxt_mod, tsk), |scratch| {
+        module.gbfv_mul_into(dst, a, b, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// Computes `dst *= a`, in an arena of exactly its query.
+pub(crate) fn mul_assign<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_tmp_bytes(&*dst, &*dst, a, ptxt_mod, tsk), |scratch| {
+        module.gbfv_mul_assign(dst, a, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// `a` prepared through `ptxt_mod` as a factor of ciphertext multiplications, in an arena of
+/// exactly its query.
+pub(crate) fn prepare_ciphertext<BE>(
+    module: &Module<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> GBFVCiphertextPrepared<BE>
+where
+    BE: GBFVMulImpl,
+    Module<BE>: GBFVCiphertextPreparedFactory<BE>,
+{
+    let mut res: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(a, ptxt_mod);
+    with_scratch::<BE, _>(module.gbfv_ciphertext_prepare_tmp_bytes(a, ptxt_mod), |scratch| {
+        module.gbfv_ciphertext_prepare(&mut res, a, ptxt_mod, scratch)
+    })
+    .unwrap();
+    assert_eq!(res.ptxt_mod(), a.ptxt_mod(), "the prepared ciphertext records t");
+    res
+}
+
+/// Computes `dst = a b`, `b` prepared, in an arena of exactly its query.
+pub(crate) fn mul_prepared_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    b: &GBFVCiphertextPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, a, b, tsk), |scratch| {
+        module.gbfv_mul_prepared_into(dst, a, b, tsk, scratch)
+    })
+}
+
+/// Computes `dst *= b`, `b` prepared, in an arena of exactly its query.
+pub(crate) fn mul_prepared_assign<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    b: &GBFVCiphertextPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, &*dst, b, tsk), |scratch| {
+        module.gbfv_mul_prepared_assign(dst, b, tsk, scratch)
+    })
+}
+
+/// Computes `dst = a^2`, in an arena of exactly its query.
+pub(crate) fn square_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_square_tmp_bytes(&*dst, a, ptxt_mod, tsk), |scratch| {
+        module.gbfv_square_into(dst, a, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// Computes `dst = dst^2`, in an arena of exactly its query.
+pub(crate) fn square_assign<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+) -> Result<()>
+where
+    BE: GBFVMulImpl,
+{
+    with_scratch::<BE, _>(module.gbfv_square_tmp_bytes(&*dst, &*dst, ptxt_mod, tsk), |scratch| {
+        module.gbfv_square_assign(dst, ptxt_mod, tsk, scratch)
+    })
+}
+
+/// A copy of `ct`: its digits, uploaded into a ciphertext of its layout, its canonical flag and
+/// its plaintext modulus, with no noise estimate.
+pub(crate) fn copy_ciphertext<BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>) -> GBFVCiphertextOwned<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVCiphertextAlloc<BE>,
+{
+    let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct.glwe_layout());
+    upload_ciphertext_digits::<BE>(&mut res, &ciphertext_digits::<BE>(ct));
+    GLWEToBackendMut::<BE>::set_canonical(&mut res, GLWEToBackendRef::<BE>::is_canonical(ct));
+    if let Some(t) = ct.ptxt_mod() {
+        res.set_ptxt_mod(t.clone());
+    }
+    res
+}

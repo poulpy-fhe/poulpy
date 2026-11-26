@@ -1,0 +1,390 @@
+//! Encryption fixtures: the test moduli and layouts, secrets, prepared plaintext moduli, encryption and
+//! decryption on exactly their query, and the snapshot two ciphertexts are compared through.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use dashu_int::{IBig, UBig, ops::UnsignedAbs};
+use poulpy_core::{
+    ComponentNoise, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    TransferInto,
+    api::{
+        GLWEAutomorphismKeyPreparedFactory, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
+        GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
+    },
+    layouts::{
+        GLWEAutomorphismKeyAlloc, GLWELayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc, GLWEToBackendMut,
+        GLWEToBackendRef, LWEInfos, Rank, TorusPrecision,
+    },
+};
+use poulpy_hal::{
+    api::VecZnxSwitchRing,
+    layouts::{Backend, CopyFromHost, CopyToHost, Module, VecZnx, ZnxView},
+    source::Source,
+};
+
+use crate::{
+    api::{
+        GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncryptOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
+    },
+    layouts::{
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
+    },
+    oep::GBFVEncryptionImpl,
+    test_suite::helpers::{
+        encoding::{download_host_plaintext, plaintext_holding, pseudo_random, upload_host_plaintext},
+        keys::secret_pair,
+        magma_modulus, with_scratch, with_wiped_scratch,
+    },
+};
+
+/// Operations the encryption tests run: key generation, GLWE encryption and decryption, the
+/// preparation of the plaintext modulus, the allocation of prepared and scaled plaintexts,
+/// and tensor and automorphism key generation.
+pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
+    GLWEEncryptSk<BE>
+    + GLWEDecrypt<BE>
+    + GLWEPlaintextBytesOf<BE>
+    + GLWESecretSampling<BE>
+    + GLWESecretPreparedFactory<BE>
+    + GBFVPlaintextModulusPreparedFactory<BE>
+    + GBFVPlaintextPreparedFactory<BE>
+    + GBFVPlaintextScaledFactory<BE>
+    + GBFVCiphertextPreparedFactory<BE>
+    + GLWETensorKeyAlloc
+    + GLWETensorKeyEncryptSk<BE>
+    + GLWETensorKeyPreparedFactory<BE>
+    + GLWEAutomorphismKeyAlloc
+    + GLWEAutomorphismKeyEncryptSk<BE>
+    + GLWEAutomorphismKeyPreparedFactory<BE>
+    + GLWESwitchingKeyAlloc
+    + GLWESwitchingKeyEncryptSk<BE>
+    + GLWESwitchingKeyPreparedFactory<BE>
+    + VecZnxSwitchRing<BE>
+{
+}
+
+impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
+    M: GLWEEncryptSk<BE>
+        + GLWEDecrypt<BE>
+        + GLWEPlaintextBytesOf<BE>
+        + GLWESecretSampling<BE>
+        + GLWESecretPreparedFactory<BE>
+        + GBFVPlaintextModulusPreparedFactory<BE>
+        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVPlaintextScaledFactory<BE>
+        + GBFVCiphertextPreparedFactory<BE>
+        + GLWETensorKeyAlloc
+        + GLWETensorKeyEncryptSk<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GLWEAutomorphismKeyAlloc
+        + GLWEAutomorphismKeyEncryptSk<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWESwitchingKeyAlloc
+        + GLWESwitchingKeyEncryptSk<BE>
+        + GLWESwitchingKeyPreparedFactory<BE>
+        + VecZnxSwitchRing<BE>
+{
+}
+
+/// Ciphertext digit width and precision of the encryption tests: 8 limbs of 17 bits.
+pub(crate) const CT_BASE2K: usize = 17;
+
+pub(crate) const CT_K: usize = 136;
+
+/// Hamming weight of the ternary secrets of the encryption tests.
+pub(crate) const HAMMING_WEIGHT: usize = 128;
+
+/// `X - 2` at degree 512: `|t|_1 = 3`, but its characteristic is `2^512 + 1`, far above the
+/// ciphertext precision and the precision of the precomputed inverse.
+pub(crate) fn wide_characteristic_modulus() -> GBFVPlaintextModulus {
+    let mut coeffs: Vec<i64> = vec![0; 512];
+    coeffs[0] = -2;
+    coeffs[1] = 1;
+    GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
+}
+
+/// Plaintext moduli of the encryption tests: the Magma binomial `X^32 - 2` in degree 16, an
+/// integer of 62 bits, a dense element of degree 8, `2 + 2i` whose inverse simplifies to
+/// `(1 - i) / 4`, a negative integer, and `X - 2` of characteristic `2^512 + 1`.
+pub(crate) fn encryption_moduli() -> [GBFVPlaintextModulus; 6] {
+    [
+        magma_modulus(),
+        GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[2, 2]).expect("valid plaintext modulus"),
+        GBFVPlaintextModulus::new(&[-7]).expect("valid plaintext modulus"),
+        wide_characteristic_modulus(),
+    ]
+}
+
+pub(crate) fn ct_layout(n: usize, rank: u32) -> GLWELayout {
+    ct_layout_at(n, rank, CT_K)
+}
+
+pub(crate) fn ct_layout_at(n: usize, rank: u32, k: usize) -> GLWELayout {
+    GLWELayout {
+        n: n.into(),
+        base2k: CT_BASE2K.into(),
+        k: k.into(),
+        rank: Rank(rank),
+    }
+}
+
+/// A prepared ternary secret of the degree and rank of `layout`, sampled from `seed`: the
+/// prepared half of [`secret_pair`].
+pub(crate) fn secret<BE>(module: &Module<BE>, layout: &GLWELayout, seed: u8) -> GLWESecretPrepared<BE::OwnedBuf, BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    secret_pair(module, layout, seed).1
+}
+
+/// `t` prepared for the ciphertexts of `layout` and plaintexts at most `pt_k` bits wide.
+pub(crate) fn prepare<BE>(
+    module: &Module<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+    layout: &GLWELayout,
+    pt_k: TorusPrecision,
+) -> GBFVPlaintextModulusPrepared<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVPlaintextModulusPreparedFactory<BE>,
+{
+    let mut prepared: GBFVPlaintextModulusPrepared<BE> =
+        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(layout, pt_k));
+    prepare_into(module, &mut prepared, ptxt_mod).expect("t lives in the ciphertext ring");
+    prepared
+}
+
+/// Prepares `ptxt_mod` into `res`, in an arena of exactly its query.
+pub(crate) fn prepare_into<BE>(
+    module: &Module<BE>,
+    res: &mut GBFVPlaintextModulusPrepared<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+) -> Result<()>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVPlaintextModulusPreparedFactory<BE>,
+{
+    with_scratch::<BE, _>(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&*res), |scratch| {
+        module.gbfv_plaintext_modulus_prepare_host(res, ptxt_mod, scratch)
+    })
+}
+
+/// A plaintext at the ciphertext digit width holding `message` flattened modulo `t`, and the
+/// flattened message.
+pub(crate) fn flattened_plaintext<BE: Backend<ZnxWord = i64>>(
+    module: &Module<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+    message: &[IBig],
+) -> (GBFVPlaintextOwned<BE>, Vec<IBig>) {
+    flattened_plaintext_at(module, ptxt_mod, message, CT_BASE2K)
+}
+
+/// [`flattened_plaintext`] in digits of `base2k` bits.
+pub(crate) fn flattened_plaintext_at<BE: Backend<ZnxWord = i64>>(
+    module: &Module<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
+    message: &[IBig],
+    base2k: usize,
+) -> (GBFVPlaintextOwned<BE>, Vec<IBig>) {
+    let flat: Vec<IBig> = ptxt_mod.flatten(message).unwrap();
+    (plaintext_holding(module, &flat, base2k), flat)
+}
+
+/// The error and mask sources of the encryptions of one test: every encryption draws from
+/// them in turn, so each samples fresh randomness.
+pub(crate) struct EncryptionSources {
+    pub(crate) xe: Source,
+    pub(crate) xa: Source,
+}
+
+impl EncryptionSources {
+    /// The sources of the test tagged `tag`.
+    pub(crate) fn new(tag: u8) -> Self {
+        Self {
+            xe: Source::new([tag; 32]),
+            xa: Source::new([!tag; 32]),
+        }
+    }
+}
+
+/// Encrypts `pt` into `ct` from `sources`, in an arena of exactly its query.
+pub(crate) fn encrypt<BE>(
+    module: &Module<BE>,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    sources: &mut EncryptionSources,
+) -> Result<()>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let bytes: usize = module.gbfv_encrypt_sk_tmp_bytes(&*ct, pt, ptxt_mod);
+    encrypt_from(module, bytes, ct, pt, ptxt_mod, sk, &mut sources.xe, &mut sources.xa)
+}
+
+/// Encrypts `pt` into `ct` from the sources `source_xe` and `source_xa`, in an arena of
+/// `bytes`, and checks what every encryption leaves: a canonical ciphertext in balanced
+/// digits, a noise estimate and the recorded `t`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encrypt_from<BE>(
+    module: &Module<BE>,
+    bytes: usize,
+    ct: &mut GBFVCiphertextOwned<BE>,
+    pt: &GBFVPlaintextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    source_xe: &mut Source,
+    source_xa: &mut Source,
+) -> Result<()>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    with_wiped_scratch::<BE, _>(bytes, |scratch| {
+        module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
+    })?;
+    let half: i64 = 1 << (ct.base2k().as_usize() - 1);
+    assert!(
+        GLWEToBackendRef::<BE>::is_canonical(ct),
+        "encryption leaves the ciphertext canonical"
+    );
+    assert!(
+        ciphertext_digits::<BE>(ct).iter().flatten().all(|digit| digit.abs() <= half),
+        "encryption leaves balanced digits"
+    );
+    assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
+    assert_eq!(ct.ptxt_mod(), ptxt_mod.ptxt_mod(), "encryption records t");
+    Ok(())
+}
+
+/// Fills every digit of `ct` with the word of the repeated byte `fill`, clears its canonical
+/// flag and records `X + 7` as its plaintext modulus, so an output compared afterwards starts
+/// from content the operation must overwrite.
+pub(crate) fn dirty<BE: Backend<ZnxWord = i64>>(ct: &mut GBFVCiphertextOwned<BE>, fill: u8) {
+    {
+        let mut view = GLWEToBackendMut::<BE>::to_backend_mut(ct);
+        let (n, cols, size): (usize, usize, usize) = (view.n().as_usize(), view.data().cols(), view.data().size());
+        BE::copy_host_to_view(
+            view.data_mut().data_mut(),
+            &vec![fill; VecZnx::<&[u8], i64>::bytes_of(n, cols, size)],
+        );
+    }
+    GLWEToBackendMut::<BE>::set_canonical(ct, false);
+    ct.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[7, 1]).unwrap()));
+}
+
+/// Decrypts `ct` under the plaintext modulus `ptxt_mod` into a plaintext at `base2k` of the
+/// minimum width of that modulus, in an arena of exactly its query, and returns its
+/// coefficients.
+pub(crate) fn decrypt<BE>(
+    module: &Module<BE>,
+    ct: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+    base2k: usize,
+) -> Result<Vec<IBig>>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let k: usize = ptxt_mod
+        .ptxt_mod()
+        .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
+    let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
+    upload_host_plaintext::<BE>(&mut pt, &pseudo_random(ct.n().as_usize(), 0xD1, k));
+    with_wiped_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
+        module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch)
+    })?;
+    Ok(download_host_plaintext::<BE>(&pt))
+}
+
+/// Asserts that `decrypted` decrypts a message whose flattened form at the ciphertext degree
+/// is `flat`: congruent to it modulo `t`, with every coefficient within
+/// `|t|_1 (1/2 + 2^-CT_BASE2K) + 1/2`.
+pub(crate) fn assert_decrypts_to(ptxt_mod: &GBFVPlaintextModulus, decrypted: &[IBig], flat: &[IBig], context: &str) {
+    assert_eq!(
+        ptxt_mod.flatten(decrypted).unwrap(),
+        flat,
+        "{context}: not the message modulo t"
+    );
+    let norm_1: UBig = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs()).sum();
+    let bound: UBig = &norm_1 * ((UBig::ONE << CT_BASE2K) + UBig::from(2u8)) + (UBig::ONE << CT_BASE2K);
+    assert!(
+        decrypted
+            .iter()
+            .all(|x| (x.clone().unsigned_abs() << (CT_BASE2K + 1)) <= bound),
+        "{context}: a coefficient exceeds the decryption bound"
+    );
+}
+
+/// `a(X^(n / a.len()))`, of degree `n`.
+pub(crate) fn embedded(a: &[IBig], n: usize) -> Vec<IBig> {
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (index, value) in a.iter().enumerate() {
+        res[index * (n / a.len())] = value.clone();
+    }
+    res
+}
+
+/// Every digit of every column of `ct`.
+pub(crate) fn ciphertext_digits<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -> Vec<Vec<i64>> {
+    let host = ct.to_host_owned::<BE>();
+    (0..host.data().cols())
+        .flat_map(|col| (0..host.data().size()).map(move |limb| (col, limb)))
+        .map(|(col, limb)| host.data().at(col, limb).to_vec())
+        .collect()
+}
+
+/// The data and metadata of `ct`: its digits, noise estimate, canonical flag and recorded `t`.
+#[allow(clippy::type_complexity)]
+pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(
+    ct: &GBFVCiphertextOwned<BE>,
+) -> (Vec<Vec<i64>>, Option<ComponentNoise>, bool, Option<GBFVPlaintextModulus>) {
+    (
+        ciphertext_digits::<BE>(ct),
+        ct.noise(),
+        GLWEToBackendRef::<BE>::is_canonical(ct),
+        ct.ptxt_mod().map(|t| (**t).clone()),
+    )
+}
+
+/// The noise budget of `ct` under `sk`, in an arena of exactly its query.
+pub(crate) fn noise_budget<BE>(
+    module: &Module<BE>,
+    ct: &GBFVCiphertextOwned<BE>,
+    sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
+) -> Result<f64>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    with_wiped_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
+        module.gbfv_noise_budget_host(ct, sk, scratch)
+    })
+}
+
+/// The ciphertext `ct` of another backend, moved to the backend of `module`, with its plaintext
+/// modulus.
+pub(crate) fn transfer_ciphertext<BC, BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BC>) -> GBFVCiphertextOwned<BE>
+where
+    BC: Backend<ZnxWord = i64>,
+    BE: Backend<ZnxWord = i64>,
+    BC::OwnedBuf: CopyToHost,
+    BE::OwnedBuf: CopyFromHost,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut moved: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(ct);
+    (**ct).transfer_into(&mut *moved);
+    if let Some(ptxt_mod) = ct.ptxt_mod() {
+        moved.set_ptxt_mod(ptxt_mod.clone());
+    }
+    moved
+}

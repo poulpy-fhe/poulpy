@@ -1,0 +1,806 @@
+//! Linear maps: their precomputation against the matrix, their evaluation on ciphertexts and their refusals.
+
+use std::collections::{BTreeSet, HashMap};
+
+use anyhow::Result;
+use dashu_int::{
+    IBig, UBig,
+    fast_div::ConstDivisor,
+    ops::{BitTest, UnsignedAbs},
+};
+use poulpy_core::layouts::{
+    Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, hypercube_rotation,
+};
+use poulpy_hal::layouts::{Backend, Module};
+
+use crate::{
+    api::{GBFVLinearMapHostOps, GBFVLinearMapOps},
+    eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
+    layouts::{
+        GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, coeffs::download_coeffs, reduce,
+    },
+    oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl},
+    polynomial::galois_inverse,
+    test_suite::helpers::{
+        add::sum,
+        automorphism::ring_automorphism,
+        encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
+        encryption::{
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout_at, decrypt, dirty, embedded,
+            encrypt, prepare, secret, wide_characteristic_modulus,
+        },
+        keys::automorphism_keys,
+        linear_map::precompute_linear_map_at,
+        magma_modulus,
+        mul::negacyclic_product,
+        wide_encoder, with_scratch,
+    },
+};
+
+/// The characteristic of the linear map tests, the Fermat prime `2^16 + 1`, `1` modulo
+/// `2 * 512`, so the BFV-domain encoder of `t = p` with Hensel exponent 2 has all 512 slots
+/// modulo `p^2`.
+const LT_P: u64 = 65_537;
+
+/// The BFV-domain encoder of the linear map tests: `t = p`, Hensel exponent 2, degree 512.
+fn lt_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<BE> {
+    lt_encoder_at(module, 2)
+}
+
+/// `map` precomputed at degree 512, in an arena of exactly its query.
+fn precompute_linear_map<BE>(
+    module: &Module<BE>,
+    encoder: &GBFVBatchEncoder<BE>,
+    matrix: &GBFVSparseMatrix,
+    folding: Option<&[IBig]>,
+    defining_modulus: Option<&GBFVPlaintextModulus>,
+) -> Result<GBFVLinearMap>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    precompute_linear_map_at(module, encoder, matrix, 512, folding, defining_modulus)
+}
+
+/// The Galois element of core's rotation `r` at degree `n`: `sign(r) 5^|r|` modulo `2n`.
+fn rotation_galois(r: i64, n: usize) -> i64 {
+    poulpy_hal::layouts::galois_element(r, 2 * n as i64)
+}
+
+/// The evaluation of `map` at the ring element `v` of a degree `n` the map's divides, in the
+/// clear, as the homomorphic evaluation computes it: `sum_g sigma_g(sum_b c(b, g) sigma_b(v))`
+/// over its giant and baby rotations at degree `n`, its constants embedded, modulo `p^e`.
+fn evaluate_linear_map_host(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
+    let q: IBig = IBig::from(map.modulus().clone());
+    evaluate_linear_map_unreduced(map, v).iter().map(|c| c % &q).collect()
+}
+
+/// [`evaluate_linear_map_host`] before its reduction modulo `p^e`: the integer combination of
+/// automorphic images the map stands for.
+fn evaluate_linear_map_unreduced(map: &GBFVLinearMap, v: &[IBig]) -> Vec<IBig> {
+    let n: usize = v.len();
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for gs in &map.transform().giant_steps {
+        let mut inner: Vec<IBig> = vec![IBig::ZERO; n];
+        for d in &gs.diagonals {
+            let rotated: Vec<IBig> = ring_automorphism(v, rotation_galois(d.baby, n));
+            inner = sum(&inner, &negacyclic_product(&embedded(&d.plaintext, n), &rotated));
+        }
+        res = sum(&res, &ring_automorphism(&inner, rotation_galois(gs.rot, n)));
+    }
+    res
+}
+
+/// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r`, the inverse of
+/// `hypercube_rotation`.
+fn rotation_coordinate(r: i64, order: i64) -> (i64, i64) {
+    match r {
+        r if r == hypercube_rotation((1, 0)) => (1, 0),
+        r if r < 0 => (1, (-r).rem_euclid(order)),
+        r => (0, r.rem_euclid(order)),
+    }
+}
+
+/// Whether `map` applies an automorphism `X -> X^(-5^j)`: a negative rotation.
+fn uses_minus(map: &GBFVLinearMap) -> bool {
+    map.transform()
+        .giant_steps
+        .iter()
+        .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot]))
+        .any(|r| r < 0)
+}
+
+/// The ring element of degree 512 whose slots, in the natural order, are `slots` repeated.
+fn encode_periodic<BE>(module: &Module<BE>, encoder: &GBFVBatchEncoder<BE>, slots: &[UBig]) -> Vec<IBig>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+{
+    let values: Vec<IBig> = (0..encoder.n()).map(|k| IBig::from(slots[k % slots.len()].clone())).collect();
+    embed(module, encoder, &values, 1, CT_BASE2K)
+        .unwrap()
+        .into_iter()
+        .map(IBig::from)
+        .collect()
+}
+
+/// A random sparse matrix of size `dim` modulo `q`, about `density` entries per row.
+fn random_sparse_matrix(dim: usize, density: usize, q: &UBig, seed: u64) -> GBFVSparseMatrix {
+    let positions: Vec<IBig> = pseudo_random(dim * density, seed, 20);
+    let values: Vec<IBig> = pseudo_random(dim * density, seed + 1, 40);
+    GBFVSparseMatrix::from_entries(
+        dim,
+        q,
+        positions.iter().zip(&values).enumerate().map(|(index, (pos, value))| {
+            let col: usize = usize::try_from(pos.unsigned_abs() % UBig::from(dim)).unwrap();
+            (index / density, col, value.clone())
+        }),
+    )
+}
+
+/// A precomputed linear map evaluates its matrix: for random sparse matrices of 16 and 32
+/// slots, with diagonals of both signs `+-5^j`, over `p^e` of 34, 49 and 186 bits, the slots of
+/// the evaluation at a random vector, extended periodically to the slots of the encoder's
+/// degree, are the product of the matrix by the vector; with a folding constant, multiplied
+/// slot by slot by its slots.
+pub fn test_gbfv_linear_map<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    for encoder in [lt_encoder(module), lt_encoder_at(module, 3), wide_encoder(module)] {
+        let q: UBig = encoder.modulus().clone();
+        let n: usize = encoder.n();
+        for (index, dim) in [16usize, 32].into_iter().enumerate() {
+            let context: String = format!("{} bits, dim={dim}", q.bit_len());
+            let matrix: GBFVSparseMatrix = random_sparse_matrix(dim, 3, &q, 1000 + 10 * index as u64);
+            let v: Vec<UBig> = reduced(&pseudo_random(dim, 2000 + index as u64, q.bit_len()), &q);
+            let x: Vec<IBig> = encode_periodic(module, &encoder, &v);
+            let mv: Vec<UBig> = matrix.apply(&v);
+            let folding: Vec<IBig> = pseudo_random(64, 3000 + index as u64, 8);
+            let folding_slots: Vec<UBig> = retrieve(module, &encoder, &embedded(&folding, n), 1).unwrap();
+            for (fold, form) in [(None, "without folding"), (Some(folding.as_slice()), "with folding")] {
+                let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, &matrix, n, fold, None).unwrap();
+                assert!(uses_minus(&map), "{context}: the matrix has diagonals of -5^j");
+                let got: Vec<UBig> = retrieve(module, &encoder, &evaluate_linear_map_host(&map, &x), 1).unwrap();
+                let want: Vec<UBig> = (0..n)
+                    .map(|k| match fold {
+                        None => mv[k % dim].clone(),
+                        Some(_) => &mv[k % dim] * &folding_slots[k] % &q,
+                    })
+                    .collect();
+                assert_eq!(got, want, "{context}, {form}: not M v");
+            }
+        }
+    }
+}
+
+/// The linear maps of the SlotToCoeff and CoeffToSlot factors compute the two maps, for BFV
+/// (`nb_slots = dim`) and GBFV (`nb_slots < dim`, with and without the cyclic shift), each
+/// factor its own map and all factors in one. SlotToCoeff of a vector `v` on the slots `sp k`,
+/// `sp = dim / nb_slots`, is a ring element of the subring of degree `dim` whose coefficient at
+/// `sp j(k)` is `v_(sp k) / sp`, `j` [`slot_to_coeff_position`]: bit reversal, then for GBFV
+/// the cyclic shift. These are all the coefficients of the subring of degree `nb_slots`; the
+/// others are unspecified: the bootstrapping projects onto that subring with the scaled trace
+/// after ModRaise and compensates the factor `1 / sp` with a post-multiplier folded into the
+/// polynomial evaluation. CoeffToSlot of a ring element of the subring of degree `nb_slots`
+/// has the coefficient at `sp j(k)` in slot `sp k` and zero in the other slots.
+pub fn test_gbfv_linear_map_slot_to_coeff<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
+    let q: UBig = encoder.modulus().clone();
+    let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(&encoder);
+    for (index, (dim, nb)) in [(16usize, 16usize), (16, 4), (16, 8), (32, 8), (32, 32)]
+        .into_iter()
+        .enumerate()
+    {
+        let sp: usize = dim / nb;
+        let stride: usize = 512 / dim;
+        let sp_inv: UBig = {
+            let ring = ConstDivisor::new(q.clone());
+            ring.reduce(UBig::from(sp)).inv().unwrap().residue()
+        };
+        for stc in [true, false] {
+            let factors: Vec<GBFVSparseMatrix> = roots.gbfv_factors(dim, nb, stc).unwrap();
+            for decomposition in [vec![1; factors.len()], vec![factors.len()]] {
+                let maps: Vec<GBFVLinearMap> = group_factors(&factors, &decomposition)
+                    .unwrap()
+                    .iter()
+                    .map(|matrix| precompute_linear_map(module, &encoder, matrix, None, None).unwrap())
+                    .collect();
+                let context: String = format!("dim={dim}, nb_slots={nb}, stages={decomposition:?}");
+                if stc {
+                    let mut v: Vec<UBig> = vec![UBig::ZERO; dim];
+                    for (k, value) in reduced(&pseudo_random(nb, 4000 + index as u64, 40), &q)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        v[sp * k] = value;
+                    }
+                    let a: Vec<IBig> = maps.iter().fold(encode_periodic(module, &encoder, &v), |x, map| {
+                        evaluate_linear_map_host(map, &x)
+                    });
+                    for k in 0..nb {
+                        let position: usize = stride * sp * slot_to_coeff_position(k, dim, nb);
+                        assert_eq!(
+                            reduce(&a[position], &q),
+                            &v[sp * k] * &sp_inv % &q,
+                            "SlotToCoeff, {context}: slot {k}"
+                        );
+                    }
+                } else {
+                    let coeffs: Vec<UBig> = reduced(&pseudo_random(nb, 5000 + index as u64, 40), &q);
+                    let mut a: Vec<IBig> = vec![IBig::ZERO; 512];
+                    for (i, c) in coeffs.iter().enumerate() {
+                        a[stride * sp * i] = IBig::from(c.clone());
+                    }
+                    let x: Vec<IBig> = maps.iter().fold(a.clone(), |x, map| evaluate_linear_map_host(map, &x));
+                    let got: Vec<UBig> = retrieve(module, &encoder, &x, 1).unwrap();
+                    for (s, value) in got.iter().enumerate() {
+                        let k: usize = s % dim;
+                        let want: UBig = if k.is_multiple_of(sp) {
+                            coeffs[slot_to_coeff_position(k / sp, dim, nb)].clone()
+                        } else {
+                            UBig::ZERO
+                        };
+                        assert_eq!(*value, want, "CoeffToSlot, {context}: slot {s}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The constants are flattened modulo the defining modulus: with the integer modulus `p`, they
+/// differ from the centered residues modulo `p^2` by multiples of `p` and lie in
+/// `[-p / 2, p / 2]`; with the polynomial `X^32 - 2`, each constant of the diagonal `e`, baby
+/// `b` and giant `g`, brought back by `sigma_(g^-1 e)^-1`, is its own flattened representative.
+pub fn test_gbfv_linear_map_defining_modulus<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
+    let q: UBig = encoder.modulus().clone();
+    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 3, &q, 6000);
+    let plain: GBFVLinearMap = precompute_linear_map(module, &encoder, &matrix, None, None).unwrap();
+    let p_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[LT_P as i64]).unwrap();
+    let by_p: GBFVLinearMap = precompute_linear_map(module, &encoder, &matrix, None, Some(&p_mod)).unwrap();
+    let t: GBFVPlaintextModulus = magma_modulus();
+    let by_t: GBFVLinearMap = precompute_linear_map(module, &encoder, &matrix, None, Some(&t)).unwrap();
+    let p: IBig = IBig::from(LT_P);
+    let (a, b, c) = (plain.transform(), by_p.transform(), by_t.transform());
+    assert_eq!(a.baby_steps, b.baby_steps, "one schedule");
+    assert_eq!(a.baby_steps, c.baby_steps, "one schedule");
+    let order: i64 = 8;
+    for ((ga, gb), gc) in a.giant_steps.iter().zip(&b.giant_steps).zip(&c.giant_steps) {
+        assert_eq!((ga.rot, gb.rot), (gc.rot, gc.rot));
+        for ((da, db), dc) in ga.diagonals.iter().zip(&gb.diagonals).zip(&gc.diagonals) {
+            assert_eq!((da.baby, db.baby), (dc.baby, dc.baby));
+            for (x, y) in da.plaintext.iter().zip(&db.plaintext) {
+                assert!((x - y) % &p == IBig::ZERO, "the flattening modulo p moves by multiples of p");
+                assert!((y.unsigned_abs() << 1) <= UBig::from(LT_P), "flattened modulo p");
+            }
+            // The constant is `sigma_(g^-1 e)` of the flattened `sigma_e^-1(c_e)`, `e = g b`
+            // up to the powers `5^order`.
+            let (cb, cg) = (rotation_coordinate(dc.baby, order), rotation_coordinate(gc.rot, order));
+            let e: i64 = rotation_galois(hypercube_rotation(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order)), 512);
+            let shift: i64 = galois_inverse(e, 512) * rotation_galois(gc.rot, 512) % 1024;
+            let back: Vec<IBig> = ring_automorphism(&dc.plaintext, shift);
+            assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
+        }
+    }
+}
+
+/// Precomputing a linear map refuses a matrix over another modulus, of a size that is not a
+/// power of two at least 2 or above the ring degree, or zero; a ring degree that is not a power
+/// of two at most the encoder's; a folding constant of a degree not dividing the ring degree; a
+/// defining modulus outside the ring; and an arena below its query.
+pub fn test_gbfv_linear_map_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
+    let q: UBig = encoder.modulus().clone();
+    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 2, &q, 7000);
+    let refused = |matrix: &GBFVSparseMatrix,
+                   n: usize,
+                   folding: Option<&[IBig]>,
+                   dm: Option<&GBFVPlaintextModulus>,
+                   bytes: usize,
+                   message: &str| {
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_linear_map_precompute_host(&encoder, matrix, n, folding, dm, scratch)
+        })
+        .err()
+        .expect("refused");
+        assert_eq!(err.to_string(), message);
+    };
+    let bytes: usize = module.gbfv_linear_map_precompute_host_tmp_bytes(512, &encoder);
+    let other: GBFVSparseMatrix = random_sparse_matrix(16, 2, &(&q + UBig::from(2u8)), 7000);
+    refused(
+        &other,
+        512,
+        None,
+        None,
+        bytes,
+        "gbfv linear map: the matrix is not over the encoder's p^e",
+    );
+    refused(
+        &matrix,
+        1024,
+        None,
+        None,
+        bytes,
+        "gbfv linear map: the ring degree must be a power of two at most the encoder's degree",
+    );
+    refused(
+        &matrix,
+        8,
+        None,
+        None,
+        bytes,
+        "gbfv linear map: the matrix size must be a power of two at least 2 and at most the ring degree",
+    );
+    refused(
+        &random_sparse_matrix(12, 2, &q, 7001),
+        512,
+        None,
+        None,
+        bytes,
+        "gbfv linear map: the matrix size must be a power of two at least 2 and at most the ring degree",
+    );
+    refused(
+        &GBFVSparseMatrix::new(16, &q),
+        512,
+        None,
+        None,
+        bytes,
+        "gbfv linear map: the matrix is zero",
+    );
+    refused(
+        &matrix,
+        512,
+        Some(&[IBig::ONE, IBig::ONE, IBig::ONE]),
+        None,
+        bytes,
+        "gbfv linear map: the folding constant must be of a power-of-two degree dividing the ring degree",
+    );
+    refused(
+        &matrix,
+        256,
+        None,
+        Some(&wide_characteristic_modulus()),
+        bytes,
+        "gbfv linear map: the defining modulus must live in the ring of degree n",
+    );
+    refused(
+        &matrix,
+        512,
+        None,
+        None,
+        bytes - 1,
+        "gbfv linear map: scratch below its query",
+    );
+}
+
+/// The ciphertext precision of the online linear map tests: room for the noise of several
+/// maps in a row.
+const LT_CT_K: usize = 14 * CT_BASE2K;
+
+/// `map` prepared for the ciphertexts of the tests' `base2k`.
+fn prepare_linear_map<BE>(module: &Module<BE>, map: &GBFVLinearMap) -> GBFVLinearMapPrepared<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    BE: GBFVLinearMapImpl,
+    Module<BE>: GBFVLinearMapOps<BE>,
+{
+    let base2k: Base2K = Base2K(CT_BASE2K as u32);
+    with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(map, base2k), |scratch| {
+        module.gbfv_linear_map_prepare_host(map, base2k, scratch)
+    })
+    .unwrap()
+}
+
+/// `dst = map(a)`, in an arena of exactly its query, sized with the keys of `keys`.
+fn apply_linear_map<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    map: &GBFVLinearMapPrepared<BE>,
+    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
+) -> Result<()>
+where
+    BE: Backend<ZnxWord = i64>,
+    BE: GBFVLinearMapImpl,
+    Module<BE>: GBFVLinearMapOps<BE>,
+{
+    let key = keys.values().next().expect("the maps of the tests rotate");
+    let bytes: usize = module.gbfv_linear_map_apply_tmp_bytes(&*dst, a, map, key);
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_linear_map_apply_into(dst, a, map, keys, scratch))
+}
+
+/// The encoder of `t = p` with Hensel exponent `e`, degree 512: all 512 slots modulo `p^e`.
+fn lt_encoder_at<BE: GBFVEncodingImpl>(module: &Module<BE>, e: usize) -> GBFVBatchEncoder<BE> {
+    GBFVBatchEncoder::new(module, &GBFVPlaintextModulus::new(&[LT_P as i64]).unwrap(), e, 9).unwrap()
+}
+
+/// The integer plaintext modulus `q`, the modulus of an encoder; `GBFVPlaintextModulus` takes
+/// `i64` coefficients, so `q` has at most 63 bits.
+fn integer_modulus(q: &UBig) -> GBFVPlaintextModulus {
+    GBFVPlaintextModulus::new(&[i64::try_from(q).unwrap()]).unwrap()
+}
+
+/// A random sparse matrix of size `dim` modulo `q` whose entries all lie on the diagonals of
+/// `+5^j` or, when `negative`, all on those of `-5^j`: column and row of the same parity, or
+/// not.
+fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GBFVSparseMatrix {
+    let positions: Vec<IBig> = pseudo_random(2 * dim, seed, 20);
+    let values: Vec<IBig> = pseudo_random(2 * dim, seed + 1, 40);
+    GBFVSparseMatrix::from_entries(
+        dim,
+        q,
+        positions.iter().zip(&values).enumerate().map(|(index, (pos, value))| {
+            let row: usize = index / 2;
+            let col: usize = usize::try_from(pos.unsigned_abs() % UBig::from(dim)).unwrap();
+            let col: usize = if (col % 2 != row % 2) == negative { col } else { col ^ 1 };
+            (row, col, value.clone())
+        }),
+    )
+}
+
+/// The online evaluation of a precomputed linear map gives the result of its evaluation in
+/// the clear: for `t = p`, `t = p^2` and `t = p^3` (49 bits), the encoders' moduli, random sparse matrices of 16 and
+/// 32 slots with diagonals of both signs, and matrices with diagonals of one sign only (no
+/// automorphism `X -> X^(-5^j)`, or only those), each precomputed at the ciphertext degree and
+/// at a quarter of it, acting through the embedding, with and without a folding constant, the decryption
+/// of the map of an encryption is the clear evaluation of the map at the message modulo `t`,
+/// for a message of periodic slots and a random one; for the periodic one, its slots are the
+/// matrix product, multiplied by the slots of the folding constant. The result records `t` and
+/// no noise estimate, and the map needs exactly the keys of its Galois elements. Under the
+/// non-constant `t = 5 + X^(N/2)`, which every automorphism `X -> X^(5^j)` fixes, a map without
+/// `X -> X^(-5^j)` decrypts to its clear evaluation modulo `t` as well, and so does a map over
+/// `p^3` of 186 bits, its constants flattened modulo its defining modulus `p`, under `t = p`.
+pub fn test_gbfv_linear_map_apply<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x30);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, LT_CT_K);
+    let sk = secret(module, &layout, 1);
+    for e in [1usize, 2, 3] {
+        let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, e);
+        let q: UBig = encoder.modulus().clone();
+        let t: GBFVPlaintextModulus = integer_modulus(&q);
+        let matrices: [(&str, GBFVSparseMatrix, bool); 4] = [
+            ("random, dim 16", random_sparse_matrix(16, 3, &q, 8000 + e as u64), true),
+            ("random, dim 32", random_sparse_matrix(32, 3, &q, 8100 + e as u64), true),
+            ("+5^j only", one_sign_sparse_matrix(16, &q, false, 8200 + e as u64), false),
+            ("-5^j only", one_sign_sparse_matrix(16, &q, true, 8300 + e as u64), true),
+        ];
+        let folding: Vec<IBig> = pseudo_random(64, 8400 + e as u64, 8);
+        let folding_slots: Vec<UBig> = retrieve(module, &encoder, &embedded(&folding, 512), 1).unwrap();
+        for (index, (name, matrix, minus)) in matrices.iter().enumerate() {
+            let dim: usize = matrix.dim();
+            let v: Vec<UBig> = reduced(&pseudo_random(dim, 8500 + index as u64, 40), &q);
+            let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
+            let random: Vec<IBig> = pseudo_random(n, 8600 + index as u64, 40);
+            let mv: Vec<UBig> = matrix.apply(&v);
+            for (map_n, fold) in [n, n / 4]
+                .into_iter()
+                .flat_map(|map_n| [(map_n, None), (map_n, Some(folding.as_slice()))])
+            {
+                let context: String = format!("t=p^{e}, {name}, map degree {map_n}, folding={}", fold.is_some());
+                let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, matrix, map_n, fold, None).unwrap();
+                assert_eq!(uses_minus(&map), *minus, "{context}: automorphisms X -> X^(-5^j)");
+                let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
+                let galois: Vec<i64> = prepared.galois_elements(n);
+                assert_eq!(galois, map.galois_elements(n), "{context}: one set of Galois elements");
+                let keys = automorphism_keys(module, &layout, 1, &galois);
+                for (message, form) in [(&periodic, "periodic slots"), (&random, "random message")] {
+                    let context: String = format!("{context}, {form}");
+                    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, message, CT_BASE2K);
+                    let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+                    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+                    let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                    dirty::<BE>(&mut res, 0x5A);
+                    apply_linear_map(module, &mut res, &ct, &prepared, &keys).unwrap();
+                    assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+                    assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
+                    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+                    let want: Vec<IBig> = evaluate_linear_map_host(&map, message);
+                    assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
+                    if std::ptr::eq(message, &periodic) {
+                        let slots: Vec<UBig> = retrieve(module, &encoder, &got, 1).unwrap();
+                        let expected: Vec<UBig> = (0..n)
+                            .map(|k| match fold {
+                                None => mv[k % dim].clone(),
+                                Some(_) => &mv[k % dim] * &folding_slots[k] % &q,
+                            })
+                            .collect();
+                        assert_eq!(slots, expected, "{context}: not M v");
+                    }
+                }
+            }
+        }
+    }
+
+    // A non-constant `t`, in the subring of degree 2: every automorphism `X -> X^(5^j)` fixes it,
+    // as `5^j = 1` modulo 4, so a map without `X -> X^(-5^j)` evaluates under it.
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[5, 1]).unwrap();
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let matrix: GBFVSparseMatrix = one_sign_sparse_matrix(16, encoder.modulus(), false, 8700);
+    let folding: Vec<IBig> = pseudo_random(64, 8701, 8);
+    let message: Vec<IBig> = pseudo_random(n, 8702, 40);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
+    let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    for map_n in [n, n / 4] {
+        for fold in [None, Some(folding.as_slice())] {
+            let context: String = format!("t={:?}, map degree {map_n}, folding={}", t.ptxt_mod(), fold.is_some());
+            let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, &matrix, map_n, fold, None).unwrap();
+            let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
+            let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+            let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            dirty::<BE>(&mut res, 0x5A);
+            apply_linear_map(module, &mut res, &ct, &prepared, &keys).unwrap();
+            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+            let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+            // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
+            let want: Vec<IBig> = evaluate_linear_map_unreduced(&map, &message);
+            assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
+        }
+    }
+
+    // A map over `p^3` of 186 bits, at the encoder's degree 64 acting through the embedding, its
+    // constants flattened modulo the defining modulus `p` of 62 bits, under `t = p`.
+    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
+    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 3, encoder.modulus(), 8800);
+    let folding: Vec<IBig> = pseudo_random(64, 8801, 8);
+    let message: Vec<IBig> = pseudo_random(n, 8802, 40);
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
+    let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    for fold in [None, Some(folding.as_slice())] {
+        let context: String = format!("186 bits, t = p, folding={}", fold.is_some());
+        let map: GBFVLinearMap = precompute_linear_map_at(module, &encoder, &matrix, encoder.n(), fold, Some(&t)).unwrap();
+        let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
+        let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+        let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        dirty::<BE>(&mut res, 0x5A);
+        apply_linear_map(module, &mut res, &ct, &prepared, &keys).unwrap();
+        assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+        let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+        let want: Vec<IBig> = evaluate_linear_map_unreduced(&map, &message);
+        assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
+    }
+}
+
+/// The online SlotToCoeff and CoeffToSlot maps, each factor its own map evaluated in turn and
+/// all factors in one, give the result of the evaluation in the clear, modulo `t = p`, for
+/// BFV (`nb_slots = dim`) and GBFV (`nb_slots < dim`, with and without the cyclic shift); the
+/// SlotToCoeff result holds `v_(sp k) / sp` at the coefficient `sp j(k)` of the subring of
+/// degree `dim`, and the CoeffToSlot result the coefficient at `sp j(k)` in slot `sp k`.
+pub fn test_gbfv_linear_map_apply_slot_to_coeff<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x31);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, LT_CT_K);
+    let sk = secret(module, &layout, 1);
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let q: UBig = encoder.modulus().clone();
+    let t: GBFVPlaintextModulus = integer_modulus(&q);
+    let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(&encoder);
+    let sp_inv = |sp: usize| -> UBig { ConstDivisor::new(q.clone()).reduce(UBig::from(sp)).inv().unwrap().residue() };
+    for (index, (dim, nb)) in [(16usize, 16usize), (16, 4), (16, 8), (32, 8)].into_iter().enumerate() {
+        let (sp, stride): (usize, usize) = (dim / nb, n / dim);
+        for stc in [true, false] {
+            let factors: Vec<GBFVSparseMatrix> = roots.gbfv_factors(dim, nb, stc).unwrap();
+            for decomposition in [vec![1; factors.len()], vec![factors.len()]] {
+                let context: String = format!(
+                    "{}, dim={dim}, nb_slots={nb}, stages={decomposition:?}",
+                    if stc { "SlotToCoeff" } else { "CoeffToSlot" }
+                );
+                let maps: Vec<GBFVLinearMap> = group_factors(&factors, &decomposition)
+                    .unwrap()
+                    .iter()
+                    .map(|matrix| precompute_linear_map(module, &encoder, matrix, None, None).unwrap())
+                    .collect();
+                let prepared: Vec<GBFVLinearMapPrepared<BE>> = maps.iter().map(|map| prepare_linear_map(module, map)).collect();
+                let galois: Vec<i64> = prepared
+                    .iter()
+                    .flat_map(|map| map.galois_elements(n))
+                    .collect::<BTreeSet<i64>>()
+                    .into_iter()
+                    .collect();
+                let keys = automorphism_keys(module, &layout, 1, &galois);
+                let message: Vec<IBig> = if stc {
+                    let mut v: Vec<UBig> = vec![UBig::ZERO; dim];
+                    for (k, value) in reduced(&pseudo_random(nb, 9000 + index as u64, 40), &q)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        v[sp * k] = value;
+                    }
+                    encode_periodic(module, &encoder, &v)
+                } else {
+                    let mut a: Vec<IBig> = vec![IBig::ZERO; n];
+                    for (i, c) in pseudo_random(nb, 9100 + index as u64, 40).into_iter().enumerate() {
+                        a[stride * sp * i] = c;
+                    }
+                    a
+                };
+                let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
+                let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+                let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+                for map in &prepared {
+                    let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                    apply_linear_map(module, &mut res, &ct, map, &keys).unwrap();
+                    ct = res;
+                }
+                let got: Vec<IBig> = decrypt(module, &ct, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+                let want: Vec<IBig> = maps.iter().fold(message.clone(), |x, map| evaluate_linear_map_host(map, &x));
+                assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
+                if stc {
+                    let v: Vec<UBig> = retrieve(module, &encoder, &message, 1).unwrap();
+                    for k in 0..nb {
+                        assert_eq!(
+                            reduce(&got[stride * sp * slot_to_coeff_position(k, dim, nb)], &q),
+                            &v[sp * k] * sp_inv(sp) % &q,
+                            "{context}: slot {k}"
+                        );
+                    }
+                } else {
+                    let slots: Vec<UBig> = retrieve(module, &encoder, &got, 1).unwrap();
+                    for (s, value) in slots.iter().enumerate() {
+                        let k: usize = s % dim;
+                        let expected: UBig = if k.is_multiple_of(sp) {
+                            reduce(&message[stride * sp * slot_to_coeff_position(k / sp, dim, nb)], &q)
+                        } else {
+                            UBig::ZERO
+                        };
+                        assert_eq!(*value, expected, "{context}: slot {s}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The online evaluation of a linear map refuses, before writing: a ciphertext without a
+/// plaintext modulus, one whose plaintext modulus an automorphism of the map does not fix, a map
+/// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a key
+/// store without one of its keys, and an arena below its query; the preparation refuses a
+/// `base2k` of zero.
+pub fn test_gbfv_linear_map_apply_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
+    BE: GBFVLinearMapImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x32);
+    let n: usize = module.n();
+    let layout: GLWELayout = ct_layout_at(n, 1, LT_CT_K);
+    let sk = secret(module, &layout, 1);
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let q: UBig = encoder.modulus().clone();
+    let t: GBFVPlaintextModulus = integer_modulus(&q);
+    let map: GBFVLinearMap = precompute_linear_map(module, &encoder, &random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
+    let prepared: GBFVLinearMapPrepared<BE> = prepare_linear_map(module, &map);
+    let galois: Vec<i64> = prepared.galois_elements(n);
+    let keys = automorphism_keys(module, &layout, 1, &galois);
+    let encrypted = |ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, sources: &mut EncryptionSources| {
+        let sk = secret(module, layout, 1);
+        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(layout.n.as_usize(), 3, 20), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, layout, pt.encoded_k());
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
+        encrypt(module, &mut ct, &pt, &prepared, &sk, sources).unwrap();
+        ct
+    };
+    let ct: GBFVCiphertextOwned<BE> = encrypted(&t, &layout, &mut sources);
+    let bytes: usize = module.gbfv_linear_map_apply_tmp_bytes(&layout, &layout, &prepared, &keys[&galois[0]]);
+    let refused = |a: &GBFVCiphertextOwned<BE>,
+                   map: &GBFVLinearMapPrepared<BE>,
+                   keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
+                   bytes: usize,
+                   message: &str| {
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a.glwe_layout());
+        dirty::<BE>(&mut dst, 0x3C);
+        let before: Vec<IBig> = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&dst)).0;
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_linear_map_apply_into(&mut dst, a, map, keys, scratch)
+        })
+        .expect_err("refused");
+        assert_eq!(err.to_string(), message);
+        assert_eq!(
+            download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&dst)).0,
+            before,
+            "{message}: wrote the destination"
+        );
+    };
+    const OP: &str = "gbfv_linear_map_apply_into";
+
+    let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    refused(
+        &fresh,
+        &prepared,
+        &keys,
+        bytes,
+        &format!("{OP}: the ciphertext records no plaintext modulus"),
+    );
+
+    // `X^32 - 2` is fixed only by the Galois elements 1 modulo 32.
+    let polynomial: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &layout, &mut sources);
+    let g: i64 = *galois.iter().find(|&&g| g.rem_euclid(32) != 1).unwrap();
+    refused(
+        &polynomial,
+        &prepared,
+        &keys,
+        bytes,
+        &format!("{OP}: X -> X^{g} does not fix the plaintext modulus: the Galois element must be 1 modulo 32"),
+    );
+
+    let narrow_digits: GBFVLinearMapPrepared<BE> =
+        with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(16)), |scratch| {
+            module.gbfv_linear_map_prepare_host(&map, Base2K(16), scratch)
+        })
+        .unwrap();
+    refused(
+        &ct,
+        &narrow_digits,
+        &keys,
+        bytes,
+        &format!("{OP}: linear map and ciphertext base2k differ"),
+    );
+
+    let half: GBFVCiphertextOwned<BE> = encrypted(&t, &ct_layout_at(n / 2, 1, LT_CT_K), &mut sources);
+    refused(
+        &half,
+        &prepared,
+        &keys,
+        bytes,
+        &format!("{OP}: linear map degree must divide the ciphertext degree, not below the minimum degree"),
+    );
+
+    let conjugation: i64 = -1;
+    assert!(galois.contains(&conjugation), "the map applies X -> X^-1");
+    let without: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>> = automorphism_keys(
+        module,
+        &layout,
+        1,
+        &galois.iter().copied().filter(|&g| g != conjugation).collect::<Vec<i64>>(),
+    );
+    refused(
+        &ct,
+        &prepared,
+        &without,
+        bytes,
+        &format!("{OP}: no automorphism key for X -> X^{conjugation} covering the input"),
+    );
+
+    refused(&ct, &prepared, &keys, bytes - 1, &format!("{OP}: scratch below its query"));
+
+    let err = with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(0)), |scratch| {
+        module.gbfv_linear_map_prepare_host(&map, Base2K(0), scratch)
+    })
+    .err()
+    .expect("refused");
+    assert_eq!(err.to_string(), "gbfv_linear_map_prepare_host: base2k must be positive");
+    let _ = sk;
+}

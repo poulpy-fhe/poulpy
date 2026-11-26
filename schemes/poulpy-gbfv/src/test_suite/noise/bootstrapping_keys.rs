@@ -1,0 +1,232 @@
+//! The bootstrapping keys: their generation, preparation and use, and their refusals.
+
+use std::collections::BTreeSet;
+
+use poulpy_core::{
+    GLWEKeyswitch,
+    layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, IntPolyInfos},
+};
+use poulpy_hal::{
+    layouts::{Backend, Module},
+    source::Source,
+};
+
+use crate::{
+    api::{GBFVLinearMapHostOps, GBFVScaledTraceOps},
+    layouts::{
+        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingParams,
+        GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
+    },
+    oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
+    test_suite::helpers::{
+        bootstrapping::{bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys, setup_moduli},
+        encoding::pseudo_random,
+        encryption::{
+            CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt,
+            encrypt, flattened_plaintext, prepare,
+        },
+        keys::{PreparedSwitchingKey, RawSecret, automorphism_key_layout, secret_pair},
+        mul::{MUL_K, negacyclic_product, square_into},
+        scaled_trace::{project_subring, scaled_trace_bytes},
+        with_scratch,
+    },
+};
+
+/// Switches `a` into `dst` with `key` by the core key switch, in an arena of exactly its query;
+/// `dst` records the plaintext modulus of `a`.
+fn keyswitch_into<BE>(
+    module: &Module<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    a: &GBFVCiphertextOwned<BE>,
+    key: &PreparedSwitchingKey<BE>,
+) where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GLWEKeyswitch<BE>,
+{
+    let bytes: usize = module.glwe_keyswitch_tmp_bytes(&*dst, a, key);
+    with_scratch::<BE, _>(bytes, |scratch| module.glwe_keyswitch(dst, a, &key.to_backend_ref(), scratch));
+    dst.set_ptxt_mod(a.ptxt_mod().expect("the input records a plaintext modulus").clone());
+}
+
+/// The ring bootstrapping setup of the keys tests: the Magma modulus in the subring of degree
+/// 64, two stages per direction.
+fn keys_test_setup<BE>(module: &Module<BE>, sparse_hamming_weight: usize) -> GBFVBootstrappingSetup<BE>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearMapHostOps<BE>,
+{
+    let params = GBFVBootstrappingParams {
+        dim: 64,
+        stc_decomposition: vec![2, 2],
+        cts_decomposition: vec![2, 2],
+        noise_bound: 2,
+        sparse_hamming_weight,
+        variant: GBFVBootstrappingVariant::Ring { stc_first: true },
+    };
+    bootstrapping_setup(module, &setup_moduli(module), params).unwrap()
+}
+
+/// The bootstrapping keys of a ring bootstrapping setup: one automorphism key per Galois
+/// element of the setup, each for its element, and the scratch of the preparation within that
+/// of the layouts. The prepared keys serve the operations of the bootstrapping under the dense
+/// secret: the scaled trace onto the subring of the slots reads the automorphism keys, a square
+/// the tensor key, and the encapsulation keys switch to the sparse secret and back, each
+/// decrypting to the expected message; the access trait answers with the encapsulation keys.
+pub fn test_gbfv_bootstrapping_keys<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GLWEKeyswitch<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0xB7);
+    let n: usize = module.n();
+    let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
+    let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
+    let (raw, sk) = secret_pair(module, &layout, 1);
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
+    let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, 77, 52));
+    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+
+    let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
+    let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, MUL_K + prepared.t_k().as_usize());
+    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, keys_layout.generate_tmp_bytes(module)).unwrap();
+    assert_eq!(
+        set.automorphism_keys.keys().copied().collect::<BTreeSet<i64>>(),
+        galois.iter().copied().collect::<BTreeSet<i64>>(),
+        "one automorphism key per Galois element"
+    );
+    for (&g, key) in &set.automorphism_keys {
+        assert_eq!(key.p(), g, "the key of {g} is for {g}");
+    }
+    let bytes: usize = set.prepare_tmp_bytes(module);
+    assert!(
+        bytes <= keys_layout.prepare_tmp_bytes(module),
+        "the layouts' query covers the set's"
+    );
+    let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
+        with_scratch::<BE, _>(bytes, |scratch| set.prepare(module, scratch)).unwrap();
+    assert_eq!(keys.automorphism_keys.len(), galois.len());
+    let (dense_to_sparse, sparse_to_dense) = GBFVBootstrappingKeys::<BE>::encapsulation_keys(&keys);
+    assert!(std::ptr::eq(dense_to_sparse, &keys.dense_to_sparse) && std::ptr::eq(sparse_to_dense, &keys.sparse_to_dense));
+
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+
+    let mut traced: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    with_scratch::<BE, _>(scaled_trace_bytes(module, &traced, &ct), |scratch| {
+        module.gbfv_scaled_trace(Degree(setup.nb_slots() as u32), &mut traced, &ct, &keys, scratch)
+    })
+    .unwrap();
+    assert_decrypts_to(
+        &t,
+        &decrypt(module, &traced, &prepared, &sk, CT_BASE2K).unwrap(),
+        &t.flatten(&project_subring(&flat, setup.nb_slots())).unwrap(),
+        "scaled trace with the automorphism keys",
+    );
+
+    let mut squared: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    square_into(module, &mut squared, &ct, &prepared, &keys.tensor_key).unwrap();
+    assert_decrypts_to(
+        &t,
+        &decrypt(module, &squared, &prepared, &sk, CT_BASE2K).unwrap(),
+        &t.flatten(&negacyclic_product(&flat, &flat)).unwrap(),
+        "square with the tensor key",
+    );
+
+    let mut sparse: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    keyswitch_into(module, &mut sparse, &ct, &keys.dense_to_sparse);
+    let mut back: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    keyswitch_into(module, &mut back, &sparse, &keys.sparse_to_dense);
+    assert_decrypts_to(
+        &t,
+        &decrypt(module, &back, &prepared, &sk, CT_BASE2K).unwrap(),
+        &flat,
+        "to the sparse secret and back",
+    );
+}
+
+/// The key generation refuses, before any draw, a secret that is not set or of a degree below
+/// the dimension, automorphism key layouts other than those of the Galois elements of the setup,
+/// a key layout of another degree, a sparse Hamming weight of zero, and an arena below its
+/// query; the preparation refuses an arena below its query, when it takes any.
+pub fn test_gbfv_bootstrapping_keys_rejects_invalid_operands<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE>,
+{
+    const OP: &str = "gbfv bootstrapping keys";
+    let n: usize = module.n();
+    let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
+    let layout: GLWELayout = ct_layout(n, 1);
+    let (raw, _) = secret_pair(module, &layout, 1);
+    let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
+    let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, CT_K);
+    let bytes: usize = keys_layout.generate_tmp_bytes(module);
+    let refused = |setup: &GBFVBootstrappingSetup<BE>,
+                   sk: &RawSecret<BE>,
+                   keys_layout: &GBFVBootstrappingKeysLayout,
+                   bytes: usize,
+                   message: &str| {
+        let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
+            setup.generate_keys(
+                module,
+                sk,
+                keys_layout,
+                &mut Source::new([1; 32]),
+                &mut Source::new([2; 32]),
+                &mut Source::new([3; 32]),
+                scratch,
+            )
+        }) else {
+            panic!("{message}: the generation accepted invalid operands");
+        };
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+    };
+
+    let unset: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
+    refused(&setup, &unset, &keys_layout, bytes, "the secret is not set");
+    let (small, _) = secret_pair(module, &ct_layout(32, 1), 1);
+    refused(
+        &setup,
+        &small,
+        &keys_layout,
+        bytes,
+        "the secret's degree must be a power of two between the dimension and the module degree",
+    );
+    let exactly: &str = "the automorphism key layouts must be exactly those of the Galois elements of the setup";
+    let missing: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois[1..], &layout, CT_K);
+    refused(&setup, &raw, &missing, bytes, exactly);
+    let mut extra: GBFVBootstrappingKeysLayout = keys_layout.clone();
+    extra.automorphism_keys.insert(3, automorphism_key_layout(&layout));
+    refused(&setup, &raw, &extra, bytes, exactly);
+    let mut other_degree: GBFVBootstrappingKeysLayout = keys_layout.clone();
+    other_degree.tensor_key.n = Degree(n as u32 / 2);
+    refused(
+        &setup,
+        &raw,
+        &other_degree,
+        bytes,
+        "a key layout's degree or ranks differ from the secret's",
+    );
+    refused(
+        &keys_test_setup(module, 0),
+        &raw,
+        &keys_layout,
+        bytes,
+        "the sparse secret's Hamming weight must be in 1..=n",
+    );
+    refused(&setup, &raw, &keys_layout, bytes - 1, "scratch below its query");
+
+    // A backend whose preparation takes no scratch has no short arena to refuse.
+    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, bytes).unwrap();
+    let prepare_bytes: usize = set.prepare_tmp_bytes(module);
+    if prepare_bytes > 0 {
+        let Err(err) = with_scratch::<BE, _>(prepare_bytes - 1, |scratch| set.prepare(module, scratch)) else {
+            panic!("the preparation accepted a short arena");
+        };
+        assert_eq!(
+            err.to_string(),
+            "gbfv bootstrapping keys preparation: scratch below its query"
+        );
+    }
+}

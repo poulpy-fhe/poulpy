@@ -304,7 +304,7 @@ mod tests {
     use dashu_int::IBig;
 
     use super::*;
-    use crate::test_suite::{magma_modulus, pow_mod};
+    use crate::test_suite::helpers::{magma_modulus, pow_mod};
 
     /// Checks that `root` is a primitive `2n`-th root of unity modulo `p^e`, and a root of
     /// `t(X^(n/n_t))` modulo `p`.

@@ -29,7 +29,7 @@ poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_ntt4x30neonrayon
 #[test]
 fn gbfv_ntt4x30_bootstrapping_small_with_portable_client() {
     use poulpy_hal::layouts::Module;
-    poulpy_gbfv::test_suite::test_gbfv_bootstrapping_small_with_client(
+    poulpy_gbfv::test_suite::noise::bootstrapping::test_gbfv_bootstrapping_small_with_client(
         &Module::<crate::NTT4x30Neon>::new(512),
         &Module::<poulpy_cpu_portable::NTT4x30Portable>::new(512),
     );

@@ -22,7 +22,7 @@
 //! | [`oep`] | The backend extension points |
 //! | [`polynomial`] | Precomputed bootstrapping polynomials, on the host: the lowest digit removal polynomial and the lookup table polynomial |
 //! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
-//! | `test_suite` | Backend-generic conformance tests, behind the `test-utils` feature |
+//! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind
 //! [`GBFVEncodingImpl`](oep::GBFVEncodingImpl), so a backend picks its kernels and its

@@ -94,10 +94,11 @@ The crate currently exposes:
 - `GBFVBootstrappingModuli::switch_ptxt_mod`: the switch of a ciphertext between the
   bootstrapping moduli (`GBFVBootstrappingModulus`), which only changes the plaintext modulus
   it records, so a method of the moduli that takes no module;
-- `test_suite`, behind the `test-utils` feature: the encoding, encryption,
-  decryption, addition, multiplication, automorphism, grid rounding, inner product, scaled trace, polynomial, linear map, modulus switch and plaintext modulus switch tests, generic over the backend, registered with
-  `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` and
-  `gbfv_encryption_parity_test_suite!`.
+- `test_suite`, behind the `test-utils` feature, generic over the backend, in two suites of one
+  module per family: `noise` checks each operation of one backend against its model, on the
+  host (the slots or message it decrypts to, its metadata, its noise budget, its refusals),
+  registered with `gbfv_backend_test_suite!`; `parity` compares two backends digit for digit,
+  registered with `gbfv_parity_test_suite!` and `gbfv_encryption_parity_test_suite!`.
 
 Keys (secret, public, relinearization and automorphism keys) are generated with
 `poulpy-core`, exactly as for CKKS, and so are the sparse-secret encapsulation keys of
