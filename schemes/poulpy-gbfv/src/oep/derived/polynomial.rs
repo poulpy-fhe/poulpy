@@ -21,6 +21,7 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
+use crate::layouts::layout_at;
 use crate::{
     api::{
         GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextPreparedFactory,
@@ -52,14 +53,6 @@ pub(crate) struct GBFVBSGSOps<'a, BE: Backend> {
 /// the lower of the two less `drop`, at least one bit.
 fn product_k(a: TorusPrecision, b: TorusPrecision, drop: TorusPrecision) -> TorusPrecision {
     TorusPrecision(a.min(b).as_u32().saturating_sub(drop.as_u32()).max(1))
-}
-
-/// The layout of `infos` at the precision `k`.
-fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayout {
-    GLWELayout {
-        k,
-        ..infos.glwe_layout()
-    }
 }
 
 /// An evaluated baby step: the block's value and the degree the giant steps pair it by.

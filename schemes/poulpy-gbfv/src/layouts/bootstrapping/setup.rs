@@ -14,6 +14,7 @@ use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
 };
 
+use crate::layouts::layout_at;
 use crate::{
     api::{
         GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory,
@@ -513,7 +514,7 @@ where
         ct_infos: &A,
         levels: &GBFVBootstrappingLevels,
     ) -> usize {
-        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&poly_layout(ct_infos, levels));
+        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&layout_at(ct_infos, levels.poly_k));
         let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
         self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
             .max(self.multipliers_query(module, ct_infos))
@@ -643,7 +644,7 @@ where
             "{OP}: the dimension lies below the backend's minimum degree"
         );
         ensure!(ct_infos.base2k().as_usize() > 0, "{OP}: the base2k must be positive");
-        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&poly_layout(ct_infos, levels));
+        let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&layout_at(ct_infos, levels.poly_k));
         let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
         check_scratch(
             OP,
@@ -893,13 +894,4 @@ where
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, layout.k);
     upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &embedded);
     pt
-}
-
-/// The layout the polynomial is evaluated at: that of `ct_infos`, at the polynomial's precision
-/// of `levels`.
-fn poly_layout<A: GLWEInfos>(ct_infos: &A, levels: &GBFVBootstrappingLevels) -> GLWELayout {
-    GLWELayout {
-        k: levels.poly_k,
-        ..ct_infos.glwe_layout()
-    }
 }

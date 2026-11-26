@@ -12,6 +12,7 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
 
+use crate::layouts::layout_at;
 use crate::{
     api::GBFVCiphertextPreparedFactory,
     layouts::{
@@ -22,17 +23,6 @@ use crate::{
     },
     oep::GBFVBootstrappingImpl,
 };
-
-/// The layout of the sparse ciphertext of the inner product: that of `a` at the precision
-/// `sparse_k`.
-fn sparse_layout<A: GLWEInfos>(a: &A, sparse_k: TorusPrecision) -> GLWELayout {
-    GLWELayout {
-        n: a.n(),
-        base2k: a.base2k(),
-        k: sparse_k,
-        rank: a.rank(),
-    }
-}
 
 /// Scratch of both bootstrapping variants: two ciphertexts carved at the setup's layout beside
 /// the largest query of their steps, the automorphism keys at each layout of `keys_layout`, and
@@ -173,12 +163,7 @@ where
     let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
     let inner_input_k: TorusPrecision = levels.leading_k;
     let inner_k: TorusPrecision = layout.k;
-    check_keyswitch_key(
-        op,
-        &sparse_layout(dst, sparse_k),
-        dense_to_sparse,
-        inner_input_k.min(sparse_k),
-    )?;
+    check_keyswitch_key(op, &layout_at(dst, sparse_k), dense_to_sparse, inner_input_k.min(sparse_k))?;
     check_keyswitch_key(
         op,
         &GLWELayout {

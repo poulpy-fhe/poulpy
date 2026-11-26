@@ -20,6 +20,7 @@ use poulpy_hal::{
     layouts::{Module, ScratchArena},
 };
 
+use crate::layouts::layout_at;
 use crate::{
     api::GBFVGridOps,
     layouts::{
@@ -28,16 +29,6 @@ use crate::{
     },
     oep::GBFVGridImpl,
 };
-
-/// The layout of the sparse ciphertext: that of `a` at the precision `sparse_k`.
-fn sparse_layout<A: GLWEInfos>(a: &A, sparse_k: TorusPrecision) -> GLWELayout {
-    GLWELayout {
-        n: a.n(),
-        base2k: a.base2k(),
-        k: sparse_k,
-        rank: a.rank(),
-    }
-}
 
 /// Reference bodies of [`GBFVInnerProductImpl`](crate::oep::GBFVInnerProductImpl), which
 /// [`impl_gbfv_inner_product_reference_full!`](crate::impl_gbfv_inner_product_reference_full)
@@ -63,7 +54,7 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         K2: GGLWEInfos,
         Self: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
-        let sparse: GLWELayout = sparse_layout(a_infos, sparse_k);
+        let sparse: GLWELayout = layout_at(a_infos, sparse_k);
         let carve: usize = BE::scratch_aligned(self.glwe_bytes_of_from_infos(&sparse));
         let encapsulated: usize = self
             .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse_infos)
@@ -101,7 +92,7 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
     {
         const OP: &str = "gbfv_inner_product";
         let recorded = check_inner_product_operands(OP, self.n(), &*dst, a, grid.modulus(), sparse_k)?.clone();
-        let sparse: GLWELayout = sparse_layout(a, sparse_k);
+        let sparse: GLWELayout = layout_at(a, sparse_k);
         check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
         check_keyswitch_key(OP, &*dst, sparse_to_dense, dst.k())?;
         check_scratch(

@@ -16,6 +16,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, ZnxWord};
 
 use super::GBFVPlaintextModulus;
+use poulpy_core::layouts::GLWELayout;
 
 /// A GBFV ciphertext: a [`GLWE`] ciphertext of a message modulo the plaintext modulus `t`,
 /// which it records.
@@ -290,4 +291,12 @@ impl<D: Data, W: ZnxWord> SetBSGSMeta for GBFVCiphertext<D, W> {
     fn set_bsgs_log_budget(&mut self, _log_budget: usize) {}
 
     fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
+}
+
+/// The GLWE layout of `infos` at the precision `k`: its degree, `base2k` and rank.
+pub(crate) fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayout {
+    GLWELayout {
+        k,
+        ..infos.glwe_layout()
+    }
 }
