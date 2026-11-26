@@ -13,9 +13,12 @@
 //!   the lowest digit removal polynomial by [`ring_post_multiplier`].
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::RemEuclid};
+use dashu_int::{IBig, UBig, ops::RemEuclid};
 
-use crate::layouts::{GBFVPlaintextModulus, is_prime, negacyclic_mul};
+use crate::{
+    layouts::{GBFVPlaintextModulus, is_prime},
+    numerics::{negacyclic_mul, poly_inverse_mod, trimmed},
+};
 
 /// `beta = p / t`, `p` the characteristic of `t`, in the subring of `t`, of degree `t.n()`:
 /// `p numerator / characteristic`, with `1 / t = numerator / characteristic`. For an integer
@@ -141,92 +144,10 @@ fn reduce_poly(a: &[IBig], p: &UBig) -> Vec<UBig> {
     trimmed(a.iter().map(|c| c.rem_euclid(&modulus)).collect())
 }
 
-/// `a` without its leading zero coefficients; empty for the zero polynomial.
-fn trimmed(mut a: Vec<UBig>) -> Vec<UBig> {
-    while a.last() == Some(&UBig::ZERO) {
-        a.pop();
-    }
-    a
-}
-
-/// `a - b` over `F_p`.
-fn poly_sub(a: &[UBig], b: &[UBig], p: &UBig) -> Vec<UBig> {
-    let len: usize = a.len().max(b.len());
-    trimmed(
-        (0..len)
-            .map(|i| {
-                let x: UBig = a.get(i).cloned().unwrap_or(UBig::ZERO);
-                let y: UBig = b.get(i).cloned().unwrap_or(UBig::ZERO) % p;
-                (x + p - y) % p
-            })
-            .collect(),
-    )
-}
-
-/// `a b` over `F_p`.
-fn poly_mul(a: &[UBig], b: &[UBig], p: &UBig) -> Vec<UBig> {
-    if a.is_empty() || b.is_empty() {
-        return Vec::new();
-    }
-    let mut res: Vec<UBig> = vec![UBig::ZERO; a.len() + b.len() - 1];
-    for (i, x) in a.iter().enumerate() {
-        for (j, y) in b.iter().enumerate() {
-            res[i + j] = (&res[i + j] + x * y) % p;
-        }
-    }
-    trimmed(res)
-}
-
-/// `(quotient, remainder)` of `a` by the non-zero `b` over `F_p`.
-fn poly_div_rem(a: &[UBig], b: &[UBig], p: &UBig) -> (Vec<UBig>, Vec<UBig>) {
-    let lead_inverse: UBig = inverse_mod_p(b.last().expect("a non-zero divisor"), p);
-    let mut rem: Vec<UBig> = a.to_vec();
-    let mut quotient: Vec<UBig> = vec![UBig::ZERO; a.len().saturating_sub(b.len()) + 1];
-    while rem.len() >= b.len() && !rem.is_empty() {
-        let shift: usize = rem.len() - b.len();
-        let c: UBig = rem.last().expect("non-empty") * &lead_inverse % p;
-        for (j, y) in b.iter().enumerate() {
-            let term: UBig = &c * y % p;
-            rem[shift + j] = (&rem[shift + j] + p - term) % p;
-        }
-        quotient[shift] = c;
-        rem = trimmed(rem);
-    }
-    (trimmed(quotient), rem)
-}
-
-/// `x^-1` modulo the prime `p`, `x` non-zero modulo `p`.
-fn inverse_mod_p(x: &UBig, p: &UBig) -> UBig {
-    ConstDivisor::new(p.clone())
-        .reduce(x.clone())
-        .pow(&(p - UBig::from(2u8)))
-        .residue()
-}
-
-/// The inverse of `a` modulo the non-constant `m` over `F_p[X]` by the extended Euclidean
-/// algorithm, reduced modulo `m`, or `None` when they share a factor.
-fn poly_inverse_mod(a: &[UBig], m: &[UBig], p: &UBig) -> Option<Vec<UBig>> {
-    let (_, a) = poly_div_rem(a, m, p);
-    let (mut r0, mut r1): (Vec<UBig>, Vec<UBig>) = (m.to_vec(), a);
-    let (mut s0, mut s1): (Vec<UBig>, Vec<UBig>) = (Vec::new(), vec![UBig::ONE]);
-    while !r1.is_empty() {
-        let (q, r) = poly_div_rem(&r0, &r1, p);
-        let s: Vec<UBig> = poly_sub(&s0, &poly_mul(&q, &s1, p), p);
-        (r0, r1) = (r1, r);
-        (s0, s1) = (s1, s);
-    }
-    // The gcd `r0` must be a non-zero constant.
-    if r0.len() != 1 {
-        return None;
-    }
-    let c: UBig = inverse_mod_p(&r0[0], p);
-    let (_, inverse) = poly_div_rem(&poly_mul(&s0, &[c], p), m, p);
-    Some(inverse)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numerics::{inverse_mod_p, poly_div_rem, poly_mul};
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
         coeffs.iter().map(|&c| IBig::from(c)).collect()
@@ -371,20 +292,5 @@ mod tests {
         let aux: &str = "bootstrapping constants: the auxiliary modulus must be in 2..=p";
         assert_eq!(error(field_multiplier(&t, 512, 32, &UBig::ONE)), aux);
         assert_eq!(error(field_multiplier(&t, 512, 32, &UBig::from(65_538u32))), aux);
-    }
-
-    #[test]
-    fn polynomial_inverse_over_a_prime_field() {
-        let p: UBig = UBig::from(17u8);
-        // `m = X^2 + 1` over `F_17` factors as `(X - 4)(X + 4)`: `X - 4` shares a factor, `X + 1`
-        // is invertible.
-        let m: Vec<UBig> = vec![UBig::ONE, UBig::ZERO, UBig::ONE];
-        assert!(poly_inverse_mod(&[UBig::from(13u8), UBig::ONE], &m, &p).is_none());
-        let a: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
-        let inverse: Vec<UBig> = poly_inverse_mod(&a, &m, &p).unwrap();
-        assert_eq!(poly_div_rem(&poly_mul(&a, &inverse, &p), &m, &p).1, vec![UBig::ONE]);
-        let (q, r) = poly_div_rem(&[UBig::from(5u8)], &m, &p);
-        assert!(q.is_empty());
-        assert_eq!(r, vec![UBig::from(5u8)]);
     }
 }

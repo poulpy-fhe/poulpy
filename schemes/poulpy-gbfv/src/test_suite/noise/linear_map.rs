@@ -20,8 +20,8 @@ use crate::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, coeffs::download_coeffs, reduce,
     },
+    numerics::galois_inverse,
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearMapImpl},
-    polynomial::galois_inverse,
     test_suite::helpers::{
         add::sum,
         automorphism::ring_automorphism,

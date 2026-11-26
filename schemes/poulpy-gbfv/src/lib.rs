@@ -38,6 +38,7 @@ pub mod bootstrapping_constants;
 mod delegates;
 pub mod eval_map;
 pub mod layouts;
+mod numerics;
 pub mod oep;
 pub mod polynomial;
 pub mod reference;

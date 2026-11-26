@@ -1,0 +1,218 @@
+//! Host arithmetic of the setup: integers and polynomials with big-integer coefficients, in
+//! `Z[X] / (X^n + 1)`, over `Z / q` and over a prime field.
+
+use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
+
+/// `x` reduced into `[-m/2, m/2)`, `m > 0`.
+pub(crate) fn centered_rem(x: IBig, m: &IBig) -> IBig {
+    let mut r: IBig = x % m;
+    if r < IBig::ZERO {
+        r += m;
+    }
+    if IBig::from(2u8) * &r >= *m {
+        r -= m;
+    }
+    r
+}
+
+/// `a * b` in `Z[X]/(X^n + 1)`, `n = max(a.len(), b.len())`, both lengths powers of two:
+/// the operand of smaller degree `m` stands for its embedding `X -> X^(n/m)`.
+pub(crate) fn negacyclic_mul(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
+    let (a, b): (&[IBig], &[IBig]) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let n: usize = a.len();
+    let stride: usize = n / b.len();
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (j, bj) in b.iter().enumerate() {
+        if *bj == IBig::ZERO {
+            continue;
+        }
+        for (i, ai) in a.iter().enumerate() {
+            let prod: IBig = ai * bj;
+            let e: usize = i + stride * j;
+            if e < n {
+                res[e] += prod;
+            } else {
+                res[e - n] -= prod;
+            }
+        }
+    }
+    res
+}
+
+/// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()` a power of two, `galois` odd: the ring
+/// automorphism, a signed permutation of the coefficients.
+pub(crate) fn ring_automorphism(a: &[IBig], galois: i64) -> Vec<IBig> {
+    let n: usize = a.len();
+    let two_n: i64 = 2 * n as i64;
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (j, c) in a.iter().enumerate() {
+        let e: usize = (j as i64 * galois).rem_euclid(two_n) as usize;
+        if e < n {
+            res[e] += c;
+        } else {
+            res[e - n] -= c;
+        }
+    }
+    res
+}
+
+/// The inverse of the odd `galois` modulo `2n`, `n` a power of two: `galois^(n - 1)`, as the
+/// units modulo `2n` form a group of order `n`.
+pub(crate) fn galois_inverse(galois: i64, n: usize) -> i64 {
+    let two_n: i64 = 2 * n as i64;
+    let (mut base, mut exponent, mut res): (i64, usize, i64) = (galois.rem_euclid(two_n), n - 1, 1);
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            res = res * base % two_n;
+        }
+        base = base * base % two_n;
+        exponent >>= 1;
+    }
+    res
+}
+
+/// `base^exponent` modulo `m`.
+pub(crate) fn pow_mod(base: &UBig, exponent: &UBig, m: &UBig) -> UBig {
+    ConstDivisor::new(m.clone()).reduce(base.clone()).pow(exponent).residue()
+}
+
+/// `x^-1` modulo the prime `p`, `x` non-zero modulo `p`.
+pub(crate) fn inverse_mod_p(x: &UBig, p: &UBig) -> UBig {
+    pow_mod(x, &(p - UBig::from(2u8)), p)
+}
+
+/// `a b` with coefficients modulo `q`, on `a.len() + b.len() - 1` coefficients; empty when an
+/// operand is.
+pub(crate) fn poly_mul(a: &[UBig], b: &[UBig], q: &UBig) -> Vec<UBig> {
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    let mut res: Vec<UBig> = vec![UBig::ZERO; a.len() + b.len() - 1];
+    for (i, x) in a.iter().enumerate() {
+        if *x == UBig::ZERO {
+            continue;
+        }
+        for (j, y) in b.iter().enumerate() {
+            res[i + j] += x * y;
+        }
+    }
+    res.iter_mut().for_each(|c| *c %= q);
+    res
+}
+
+/// `(quotient, remainder)` of `a` by the monic `divisor`, coefficients modulo `q`: the
+/// remainder on `divisor.len() - 1` coefficients.
+pub(crate) fn poly_div_monic(a: &[UBig], divisor: &[UBig], q: &UBig) -> (Vec<UBig>, Vec<UBig>) {
+    let degree: usize = divisor.len() - 1;
+    let mut rem: Vec<UBig> = a.to_vec();
+    let mut quotient: Vec<UBig> = vec![UBig::ZERO; a.len().saturating_sub(degree).max(1)];
+    for top in (degree..rem.len()).rev() {
+        let c: UBig = std::mem::take(&mut rem[top]) % q;
+        if c == UBig::ZERO {
+            continue;
+        }
+        quotient[top - degree] = c.clone();
+        let neg: UBig = q - &c;
+        for (j, d) in divisor[..degree].iter().enumerate() {
+            let k: usize = top - degree + j;
+            rem[k] = (&rem[k] + &neg * d) % q;
+        }
+    }
+    rem.resize(degree, UBig::ZERO);
+    (quotient, rem)
+}
+
+/// `a^exponent` modulo the monic `modulus`, coefficients modulo `q`.
+pub(crate) fn poly_pow_mod(a: &[UBig], exponent: &UBig, modulus: &[UBig], q: &UBig) -> Vec<UBig> {
+    let rem = |a: &[UBig]| poly_div_monic(a, modulus, q).1;
+    let base: Vec<UBig> = rem(a);
+    let mut res: Vec<UBig> = rem(&[UBig::ONE]);
+    for bit in (0..exponent.bit_len()).rev() {
+        res = rem(&poly_mul(&res, &res, q));
+        if exponent.bit(bit) {
+            res = rem(&poly_mul(&res, &base, q));
+        }
+    }
+    res
+}
+
+/// `a` without its leading zero coefficients; empty for the zero polynomial.
+pub(crate) fn trimmed(mut a: Vec<UBig>) -> Vec<UBig> {
+    while a.last() == Some(&UBig::ZERO) {
+        a.pop();
+    }
+    a
+}
+
+/// `a - b` over `F_p`.
+pub(crate) fn poly_sub(a: &[UBig], b: &[UBig], p: &UBig) -> Vec<UBig> {
+    let len: usize = a.len().max(b.len());
+    trimmed(
+        (0..len)
+            .map(|i| {
+                let x: UBig = a.get(i).cloned().unwrap_or(UBig::ZERO);
+                let y: UBig = b.get(i).cloned().unwrap_or(UBig::ZERO) % p;
+                (x + p - y) % p
+            })
+            .collect(),
+    )
+}
+
+/// `(quotient, remainder)` of `a` by the non-zero `b` over `F_p`.
+pub(crate) fn poly_div_rem(a: &[UBig], b: &[UBig], p: &UBig) -> (Vec<UBig>, Vec<UBig>) {
+    let lead_inverse: UBig = inverse_mod_p(b.last().expect("a non-zero divisor"), p);
+    let mut rem: Vec<UBig> = a.to_vec();
+    let mut quotient: Vec<UBig> = vec![UBig::ZERO; a.len().saturating_sub(b.len()) + 1];
+    while rem.len() >= b.len() && !rem.is_empty() {
+        let shift: usize = rem.len() - b.len();
+        let c: UBig = rem.last().expect("non-empty") * &lead_inverse % p;
+        for (j, y) in b.iter().enumerate() {
+            let term: UBig = &c * y % p;
+            rem[shift + j] = (&rem[shift + j] + p - term) % p;
+        }
+        quotient[shift] = c;
+        rem = trimmed(rem);
+    }
+    (trimmed(quotient), rem)
+}
+
+/// The inverse of `a` modulo the non-constant `m` over `F_p[X]` by the extended Euclidean
+/// algorithm, reduced modulo `m`, or `None` when they share a factor.
+pub(crate) fn poly_inverse_mod(a: &[UBig], m: &[UBig], p: &UBig) -> Option<Vec<UBig>> {
+    let (_, a) = poly_div_rem(a, m, p);
+    let (mut r0, mut r1): (Vec<UBig>, Vec<UBig>) = (m.to_vec(), a);
+    let (mut s0, mut s1): (Vec<UBig>, Vec<UBig>) = (Vec::new(), vec![UBig::ONE]);
+    while !r1.is_empty() {
+        let (q, r) = poly_div_rem(&r0, &r1, p);
+        let s: Vec<UBig> = poly_sub(&s0, &trimmed(poly_mul(&q, &s1, p)), p);
+        (r0, r1) = (r1, r);
+        (s0, s1) = (s1, s);
+    }
+    // The gcd `r0` must be a non-zero constant.
+    if r0.len() != 1 {
+        return None;
+    }
+    let c: UBig = inverse_mod_p(&r0[0], p);
+    let (_, inverse) = poly_div_rem(&trimmed(poly_mul(&s0, &[c], p)), m, p);
+    Some(inverse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polynomial_inverse_over_a_prime_field() {
+        let p: UBig = UBig::from(17u8);
+        // `m = X^2 + 1` over `F_17` factors as `(X - 4)(X + 4)`: `X - 4` shares a factor, `X + 1`
+        // is invertible.
+        let m: Vec<UBig> = vec![UBig::ONE, UBig::ZERO, UBig::ONE];
+        assert!(poly_inverse_mod(&[UBig::from(13u8), UBig::ONE], &m, &p).is_none());
+        let a: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
+        let inverse: Vec<UBig> = poly_inverse_mod(&a, &m, &p).unwrap();
+        assert_eq!(poly_div_rem(&poly_mul(&a, &inverse, &p), &m, &p).1, vec![UBig::ONE]);
+        let (q, r) = poly_div_rem(&[UBig::from(5u8)], &m, &p);
+        assert!(q.is_empty());
+        assert_eq!(r, vec![UBig::from(5u8)]);
+    }
+}

@@ -7,6 +7,8 @@ use dashu_int::{
 };
 use poulpy_core::layouts::TorusPrecision;
 
+use crate::numerics::{centered_rem, negacyclic_mul};
+
 /// GBFV plaintext modulus: a non-zero, non-unit element `t(X)` of a power-of-two
 /// cyclotomic ring, together with its inverse.
 ///
@@ -205,18 +207,6 @@ impl GBFVPlaintextModulus {
     }
 }
 
-/// `x` reduced into `[-m/2, m/2)`, `m > 0`.
-fn centered_rem(x: IBig, m: &IBig) -> IBig {
-    let mut r: IBig = x % m;
-    if r < IBig::ZERO {
-        r += m;
-    }
-    if IBig::from(2u8) * &r >= *m {
-        r -= m;
-    }
-    r
-}
-
 /// Norm `N(t)` and adjugate `adj(t)`, the product of the automorphisms of `t` other than
 /// the identity, of `t` in `Z[X]/(X^n + 1)`, `n = t.len()`, so that `t * adj(t) = N(t)`.
 ///
@@ -262,30 +252,6 @@ fn log2(x: &UBig) -> f64 {
     let shift: usize = x.bit_len().saturating_sub(53);
     let top: u64 = u64::try_from(x >> shift).expect("53 bits fit a word");
     (top as f64).log2() + shift as f64
-}
-
-/// `a * b` in `Z[X]/(X^n + 1)`, `n = max(a.len(), b.len())`, both lengths powers of two:
-/// the operand of smaller degree `m` stands for its embedding `X -> X^(n/m)`.
-pub(crate) fn negacyclic_mul(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
-    let (a, b): (&[IBig], &[IBig]) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    let n: usize = a.len();
-    let stride: usize = n / b.len();
-    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
-    for (j, bj) in b.iter().enumerate() {
-        if *bj == IBig::ZERO {
-            continue;
-        }
-        for (i, ai) in a.iter().enumerate() {
-            let prod: IBig = ai * bj;
-            let e: usize = i + stride * j;
-            if e < n {
-                res[e] += prod;
-            } else {
-                res[e - n] -= prod;
-            }
-        }
-    }
-    res
 }
 
 #[cfg(test)]

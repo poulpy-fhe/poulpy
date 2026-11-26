@@ -5,13 +5,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
-use dashu_int::{
-    IBig, UBig,
-    fast_div::ConstDivisor,
-    ops::{BitTest, RemEuclid},
-};
+use dashu_int::{IBig, UBig, ops::RemEuclid};
 
-use crate::layouts::is_prime;
+use crate::{
+    layouts::is_prime,
+    numerics::{poly_div_monic, poly_mul, poly_pow_mod, pow_mod},
+};
 
 /// The lowest digit removal polynomial modulo `p^2` for inputs with noise in `[-B, B]`: an
 /// integer polynomial `f` with `f(p m + e) = p m` modulo `p^2` for every integer `m` and every
@@ -229,111 +228,6 @@ fn interpolate(xs: &[UBig], ys: &[UBig], p: &UBig) -> Vec<UBig> {
         }
     }
     f
-}
-
-/// `base^exponent` modulo `m`.
-fn pow_mod(base: &UBig, exponent: &UBig, m: &UBig) -> UBig {
-    ConstDivisor::new(m.clone()).reduce(base.clone()).pow(exponent).residue()
-}
-
-/// `a b` with coefficients modulo `q`.
-fn poly_mul(a: &[UBig], b: &[UBig], q: &UBig) -> Vec<UBig> {
-    let mut res: Vec<UBig> = vec![UBig::ZERO; a.len() + b.len() - 1];
-    for (i, x) in a.iter().enumerate() {
-        if *x == UBig::ZERO {
-            continue;
-        }
-        for (j, y) in b.iter().enumerate() {
-            res[i + j] += x * y;
-        }
-    }
-    res.iter_mut().for_each(|c| *c %= q);
-    res
-}
-
-/// `a` modulo the monic `modulus`, coefficients modulo `q`, on `modulus.len() - 1` coefficients.
-fn poly_rem_monic(mut a: Vec<UBig>, modulus: &[UBig], q: &UBig) -> Vec<UBig> {
-    let degree: usize = modulus.len() - 1;
-    for top in (degree..a.len()).rev() {
-        let c: UBig = std::mem::take(&mut a[top]) % q;
-        if c == UBig::ZERO {
-            continue;
-        }
-        let neg: UBig = q - &c;
-        for (j, m) in modulus[..degree].iter().enumerate() {
-            let k: usize = top - degree + j;
-            a[k] = (&a[k] + &neg * m) % q;
-        }
-    }
-    a.resize(degree, UBig::ZERO);
-    a
-}
-
-/// `a^exponent` modulo the monic `modulus`, coefficients modulo `q`.
-fn poly_pow_mod(a: &[UBig], exponent: &UBig, modulus: &[UBig], q: &UBig) -> Vec<UBig> {
-    let base: Vec<UBig> = poly_rem_monic(a.to_vec(), modulus, q);
-    let mut res: Vec<UBig> = poly_rem_monic(vec![UBig::ONE], modulus, q);
-    for bit in (0..exponent.bit_len()).rev() {
-        res = poly_rem_monic(poly_mul(&res, &res, q), modulus, q);
-        if exponent.bit(bit) {
-            res = poly_rem_monic(poly_mul(&res, &base, q), modulus, q);
-        }
-    }
-    res
-}
-
-/// `(quotient, remainder)` of `a` by the monic `divisor`, coefficients modulo `q`: the
-/// remainder on `divisor.len() - 1` coefficients.
-fn poly_div_monic(a: &[UBig], divisor: &[UBig], q: &UBig) -> (Vec<UBig>, Vec<UBig>) {
-    let degree: usize = divisor.len() - 1;
-    let mut rem: Vec<UBig> = a.to_vec();
-    let mut quotient: Vec<UBig> = vec![UBig::ZERO; a.len().saturating_sub(degree).max(1)];
-    for top in (degree..rem.len()).rev() {
-        let c: UBig = std::mem::take(&mut rem[top]) % q;
-        if c == UBig::ZERO {
-            continue;
-        }
-        quotient[top - degree] = c.clone();
-        let neg: UBig = q - &c;
-        for (j, d) in divisor[..degree].iter().enumerate() {
-            let k: usize = top - degree + j;
-            rem[k] = (&rem[k] + &neg * d) % q;
-        }
-    }
-    rem.resize(degree, UBig::ZERO);
-    (quotient, rem)
-}
-
-/// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()` a power of two, `galois` odd: the ring
-/// automorphism, a signed permutation of the coefficients.
-pub(crate) fn ring_automorphism(a: &[IBig], galois: i64) -> Vec<IBig> {
-    let n: usize = a.len();
-    let two_n: i64 = 2 * n as i64;
-    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
-    for (j, c) in a.iter().enumerate() {
-        let e: usize = (j as i64 * galois).rem_euclid(two_n) as usize;
-        if e < n {
-            res[e] += c;
-        } else {
-            res[e - n] -= c;
-        }
-    }
-    res
-}
-
-/// The inverse of the odd `galois` modulo `2n`, `n` a power of two: `galois^(n - 1)`, as the
-/// units modulo `2n` form a group of order `n`.
-pub(crate) fn galois_inverse(galois: i64, n: usize) -> i64 {
-    let two_n: i64 = 2 * n as i64;
-    let (mut base, mut exponent, mut res): (i64, usize, i64) = (galois.rem_euclid(two_n), n - 1, 1);
-    while exponent > 0 {
-        if exponent & 1 == 1 {
-            res = res * base % two_n;
-        }
-        base = base * base % two_n;
-        exponent >>= 1;
-    }
-    res
 }
 
 #[cfg(test)]

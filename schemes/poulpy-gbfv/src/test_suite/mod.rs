@@ -17,9 +17,11 @@ pub(crate) mod helpers;
 pub mod noise;
 pub mod parity;
 
-pub use helpers::bootstrapping::GBFVBootstrappingStep;
-pub use helpers::bootstrapping_n14::{GBFVBootstrappingRun, GBFVN14Params, gbfv_bootstrapping_n14_steps};
-pub use helpers::encryption::GBFVEncryptionTestModule;
+pub use helpers::{
+    bootstrapping::GBFVBootstrappingStep,
+    bootstrapping_n14::{GBFVBootstrappingRun, GBFVN14Params, gbfv_bootstrapping_n14_steps},
+    encryption::GBFVEncryptionTestModule,
+};
 
 /// Registers the functional suite for the backend `$backend` in a module `$name`. With `ntt`, for
 /// a backend taking the digits of [`GBFVN14Params::NTT`] (an NTT backend), the module also gets

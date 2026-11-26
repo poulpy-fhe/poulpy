@@ -25,9 +25,9 @@ use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
 
 use crate::{
-    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, negacyclic_mul, reduce},
+    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, reduce},
+    numerics::{galois_inverse, negacyclic_mul, ring_automorphism},
     oep::GBFVEncodingImpl,
-    polynomial::{galois_inverse, ring_automorphism},
 };
 
 /// A square sparse matrix over `Z / q`, its entries `(row, column) -> value` in `[1, q)`.

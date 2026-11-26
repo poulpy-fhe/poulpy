@@ -27,8 +27,8 @@ use crate::{
         linear_map_prepared::constant_layout,
         validation::check_scratch,
     },
+    numerics::{centered_rem, galois_inverse, ring_automorphism},
     oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
-    polynomial::{galois_inverse, ring_automorphism},
 };
 
 /// The digit width of the staging plaintexts of the precomputation.
@@ -194,19 +194,12 @@ fn giant_constant(
     let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
     let flat: Vec<IBig> = match defining_modulus {
         Some(dm) => dm.flatten(&u)?,
-        None => u.iter().map(|x| centered(x, q)).collect(),
+        None => {
+            let modulus: IBig = IBig::from(q.clone());
+            u.iter().map(|x| centered_rem(x.clone(), &modulus)).collect()
+        }
     };
     Ok(ring_automorphism(&flat, galois_inverse(g, n) * e % two_n))
-}
-
-/// The centered residue of `x` modulo the odd `q`, in `(-q / 2, q / 2)`.
-fn centered(x: &IBig, q: &UBig) -> IBig {
-    let r: UBig = crate::layouts::reduce(x, q);
-    if &r << 1 > *q {
-        IBig::from(r) - IBig::from(q.clone())
-    } else {
-        IBig::from(r)
-    }
 }
 
 /// Homomorphic evaluation of precomputed [`GBFVLinearMap`]s.

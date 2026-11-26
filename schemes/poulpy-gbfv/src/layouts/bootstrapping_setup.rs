@@ -17,7 +17,7 @@ use poulpy_hal::{
 use super::{
     GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
     GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
-    GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, negacyclic_mul, validation::check_scratch,
+    GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
 };
 use crate::{
     api::{
@@ -26,6 +26,7 @@ use crate::{
     },
     bootstrapping_constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+    numerics::{centered_rem, negacyclic_mul},
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
     polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
 };
@@ -867,17 +868,10 @@ where
         .collect()
 }
 
-/// The coefficients of `f`, in `[0, q)`, as their centered representatives modulo `q`.
+/// The coefficients of `f`, in `[0, q)`, as their centered representatives modulo the odd `q`.
 fn centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
-    f.iter()
-        .map(|c| {
-            if c << 1 > *q {
-                IBig::from(c.clone()) - IBig::from(q.clone())
-            } else {
-                IBig::from(c.clone())
-            }
-        })
-        .collect()
+    let modulus: IBig = IBig::from(q.clone());
+    f.iter().map(|c| centered_rem(IBig::from(c.clone()), &modulus)).collect()
 }
 
 /// The plaintext of `layout` holding the ring element `values`, of a degree dividing that of the
