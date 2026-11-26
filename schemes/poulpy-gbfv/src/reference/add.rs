@@ -55,7 +55,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_add_into";
         let ptxt_mod = check_add_operands(OP, self.n(), &*dst, a, b)?.clone();
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if holds_limbs::<BE, _, _>(&*dst, a) && holds_limbs::<BE, _, _>(&*dst, b) {
+        if dst.holds_limbs(a) && dst.holds_limbs(b) {
             self.glwe_add_into(dst, a, b);
         } else {
             self.glwe_lsh(dst, a, 0, scratch);
@@ -80,7 +80,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_add_assign";
         check_add_operands(OP, self.n(), &*dst, &*dst, a)?;
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if holds_limbs::<BE, _, _>(&*dst, a) {
+        if dst.holds_limbs(a) {
             self.glwe_add_assign(dst, a);
         } else {
             self.glwe_lsh_add(dst, a, 0, scratch);
@@ -152,7 +152,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_add_pt_into";
         let ptxt_mod = check_add_pt_operands(OP, self.n(), &*dst, a, pt)?.clone();
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if holds_limbs::<BE, _, _>(&*dst, a) {
+        if dst.holds_limbs(a) {
             self.glwe_add_into(dst, a, pt);
         } else {
             self.glwe_lsh(dst, a, 0, scratch);
@@ -188,14 +188,3 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
 }
 
 impl<BE: Backend<ZnxWord = i64>> GBFVAddReference<BE> for Module<BE> {}
-
-/// Whether a limb-wise operation can read `a` into `res` without normalizing it first: `a` is
-/// canonical, so the limbs `res` drops carry no pending carry, or `res` holds all its limbs.
-fn holds_limbs<BE, R, A>(res: &R, a: &A) -> bool
-where
-    BE: Backend,
-    R: GLWEToBackendRef<BE>,
-    A: GLWEToBackendRef<BE>,
-{
-    a.is_canonical() || res.to_backend_ref().max_size() >= a.to_backend_ref().max_size()
-}
