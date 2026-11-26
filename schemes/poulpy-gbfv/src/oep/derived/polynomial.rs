@@ -15,8 +15,8 @@ use poulpy_core::{
     api::{GLWEBSGSOps, GLWEBytesOf, GLWEPolynomialEvaluation},
     layouts::{
         BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout,
-        GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, SetK, SplitStrategy,
-        TorusPrecision,
+        GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, PowerBasisProducts,
+        SetK, SplitStrategy, TorusPrecision, power_basis_gen_count,
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
@@ -456,7 +456,7 @@ where
 /// Writes `f(x)` into `dst`, `f` precomputed by [`gbfv_polynomial_prepare_host_derived`]:
 /// the powers of `x` the evaluation reads, each of depth `ceil(log2(power))`, by
 /// `gbfv_square_into` for a power of two and `gbfv_mul_into` of its top power of two by the
-/// rest otherwise; each baby step by the core `glwe_eval_baby_step`, with the precomputed
+/// rest otherwise, scheduled by core's power-basis generator; each baby step by the core `glwe_eval_baby_step`, with the precomputed
 /// coefficients; and the giant steps by the core `glwe_eval_giant_steps`, which prepares each
 /// giant power once per level with `t` in it. Every operation is a GBFV one through
 /// [`GBFVBSGSOps`]. The copy of `x` and its powers live through this one evaluation, so they
@@ -494,8 +494,14 @@ where
     let mut basis: PowerBasis<GBFVCiphertextViewMut<'_, BE>> = PowerBasis::new(Basis::Monomial, x_copy);
     let level_drop: TorusPrecision = poly.level_drop();
     let powers: Vec<usize> = required_powers(poly);
+    let products: GBFVPowerProducts<'_, BE, H> = GBFVPowerProducts {
+        module,
+        ptxt_mod,
+        tsk,
+        level_drop,
+    };
     for &power in &powers {
-        scratch = insert_power(module, &mut basis, power, ptxt_mod, tsk, level_drop, scratch)?;
+        scratch = products.gen_power(&mut basis, power, scratch)?;
     }
     // With a drop, a baby step is switched down to its deepest power, the lowest precision of
     // the powers below the base, once its terms and constant are summed.
@@ -540,20 +546,11 @@ where
 }
 
 /// The number of powers of `x` the evaluation of `poly` stores, `x` included: the powers it
-/// reads and those [`insert_power`] builds them from.
+/// reads and those they are made of ([`power_factors`]), replayed by core's
+/// `power_basis_gen_count`. Past the entries it tracks, every power below the base and the
+/// giant powers bound the count.
 fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
-    fn insert(stored: &mut std::collections::BTreeSet<usize>, power: usize) {
-        if stored.insert(power) {
-            let (top, rest) = power_factors(power);
-            insert(stored, top);
-            insert(stored, rest);
-        }
-    }
-    let mut stored: std::collections::BTreeSet<usize> = std::collections::BTreeSet::from([1]);
-    for power in required_powers(poly) {
-        insert(&mut stored, power);
-    }
-    stored.len()
+    1 + power_basis_gen_count(required_powers(poly), power_factors, Basis::Monomial).unwrap_or(poly.base() + usize::BITS as usize)
 }
 
 /// The two powers `x^power` is the product of: `power / 2` twice for a power of two, else
@@ -568,44 +565,51 @@ fn power_factors(power: usize) -> (usize, usize) {
     }
 }
 
-/// Stores `x^power` in `basis`, with the powers it is made of ([`power_factors`]): the square
-/// of its factor for a power of two, the product of its factors otherwise; each carved from
-/// the arena. Returns what is left of `scratch`.
-fn insert_power<'a, BE, H>(
-    module: &Module<BE>,
-    basis: &mut PowerBasis<GBFVCiphertextViewMut<'a, BE>>,
-    power: usize,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    tsk: &H,
+/// The GBFV products of the powers of `x`, for core's generator: `x^power` is the square of its
+/// factor for a power of two and the product of its factors otherwise ([`power_factors`]),
+/// carved from the arena at the layout of `x`, or, with a precision drop, at the lower of the
+/// precisions of its factors less the drop.
+struct GBFVPowerProducts<'m, BE: Backend, H> {
+    module: &'m Module<BE>,
+    ptxt_mod: &'m GBFVPlaintextModulusPrepared<BE>,
+    tsk: &'m H,
     level_drop: TorusPrecision,
-    scratch: ScratchArena<'a, BE>,
-) -> Result<ScratchArena<'a, BE>>
+}
+
+impl<'a, BE, H> PowerBasisProducts<GBFVCiphertextViewMut<'a, BE>, ScratchArena<'a, BE>> for GBFVPowerProducts<'_, BE, H>
 where
-    BE: GBFVMulImpl + GBFVAddImpl + 'a,
+    BE: GBFVMulImpl + 'a,
     H: GetTensorKey<BE>,
 {
-    if basis.contains_power(power) {
-        return Ok(scratch);
+    fn split(&self, power: usize) -> (usize, usize) {
+        power_factors(power)
     }
-    let x_layout: GLWELayout = basis.get_stored(1).expect("the power basis holds x").glwe_layout();
-    let (top, rest) = power_factors(power);
-    let scratch = insert_power(module, basis, top, ptxt_mod, tsk, level_drop, scratch)?;
-    let scratch = insert_power(module, basis, rest, ptxt_mod, tsk, level_drop, scratch)?;
-    let (a, b) = (
-        basis.get_stored(top).expect("inserted above"),
-        basis.get_stored(rest).expect("inserted above"),
-    );
-    let k: TorusPrecision = if level_drop.as_u32() == 0 {
-        x_layout.k
-    } else {
-        product_k(a.k(), b.k(), level_drop)
-    };
-    let (mut value, mut scratch) = scratch.take_gbfv_ciphertext_scratch(&layout_at(&x_layout, k));
-    if top == rest {
-        module.gbfv_square_into(&mut value, a, ptxt_mod, tsk, &mut scratch)?;
-    } else {
-        module.gbfv_mul_into(&mut value, a, b, ptxt_mod, tsk, &mut scratch)?;
+
+    fn product(
+        &self,
+        basis: &PowerBasis<GBFVCiphertextViewMut<'a, BE>>,
+        top: usize,
+        rest: usize,
+        scratch: ScratchArena<'a, BE>,
+    ) -> Result<(GBFVCiphertextViewMut<'a, BE>, ScratchArena<'a, BE>)> {
+        let x_layout: GLWELayout = basis.get_stored(1).expect("the power basis holds x").glwe_layout();
+        let (a, b) = (
+            basis.get_stored(top).expect("the generator stores the top factor first"),
+            basis.get_stored(rest).expect("the generator stores the other factor first"),
+        );
+        let k: TorusPrecision = if self.level_drop.as_u32() == 0 {
+            x_layout.k
+        } else {
+            product_k(a.k(), b.k(), self.level_drop)
+        };
+        let (mut value, mut scratch) = scratch.take_gbfv_ciphertext_scratch(&layout_at(&x_layout, k));
+        if top == rest {
+            self.module
+                .gbfv_square_into(&mut value, a, self.ptxt_mod, self.tsk, &mut scratch)?;
+        } else {
+            self.module
+                .gbfv_mul_into(&mut value, a, b, self.ptxt_mod, self.tsk, &mut scratch)?;
+        }
+        Ok((value, scratch))
     }
-    basis.set_power(power, value);
-    Ok(scratch)
 }
