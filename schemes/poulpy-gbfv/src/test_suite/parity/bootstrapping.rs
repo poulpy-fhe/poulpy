@@ -5,7 +5,10 @@ use poulpy_core::layouts::TorusPrecision;
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::{GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps},
+    api::{
+        GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
+        GBFVPolynomialPreparedFactory,
+    },
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingVariant, GBFVCiphertextOwned},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
     polynomial::LutSymmetry,
@@ -35,12 +38,14 @@ where
         + GBFVLinearMapHostOps<BR>
         + GBFVLinearMapOps<BR>
         + GBFVPolynomialOps<BR>
+        + GBFVPolynomialPreparedFactory<BR>
         + GBFVMulOps<BR>
         + GBFVBootstrappingOps<BR>,
     Module<BT>: GBFVEncryptionTestModule<BT>
         + GBFVLinearMapHostOps<BT>
         + GBFVLinearMapOps<BT>
         + GBFVPolynomialOps<BT>
+        + GBFVPolynomialPreparedFactory<BT>
         + GBFVMulOps<BT>
         + GBFVBootstrappingOps<BT>,
 {
@@ -59,6 +64,7 @@ where
             + GBFVLinearMapHostOps<BE>
             + GBFVLinearMapOps<BE>
             + GBFVPolynomialOps<BE>
+            + GBFVPolynomialPreparedFactory<BE>
             + GBFVMulOps<BE>
             + GBFVBootstrappingOps<BE>,
     {

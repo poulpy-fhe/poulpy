@@ -21,8 +21,8 @@ use super::{
 };
 use crate::{
     api::{
-        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory,
-        GBFVPolynomialOps, GBFVScaledTraceOps,
+        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVPlaintextPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping_constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
@@ -480,6 +480,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
     Module<BE>: GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextPreparedFactory<BE>
@@ -545,10 +546,10 @@ where
 
     /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
     /// and `base2k`: the stages with
-    /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapOps::gbfv_linear_map_prepare_host),
+    /// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host),
     /// the modulus of the polynomial (`t^2` or `t`) for that layout and plaintexts of the width
     /// [`GBFVBootstrappingPolynomial::pt_k`] rounded up to whole digits, the polynomial with
-    /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialOps::gbfv_polynomial_prepare_host),
+    /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host),
     /// `el` embedded at the larger of its degree and the backend's minimum degree, at most `N`,
     /// each unfolded constant as the multiplier of the ciphertexts under its modulus (see
     /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the grid of the inner product (`p^2`
@@ -651,17 +652,18 @@ where
             };
             embedded_plaintext(module, el, &layout)
         });
-        let mut polynomial: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepare_host(
-            &self.polynomial.coeffs,
-            el.as_ref(),
-            self.polynomial.parity,
-            &ptxt_mod,
-            scratch,
-        )?;
+        let mut polynomial: GBFVPolynomialPrepared<BE> =
+            module.gbfv_polynomial_prepared_alloc_from_infos(&self.polynomial.coeffs, self.polynomial.parity, &ptxt_mod);
+        module.gbfv_polynomial_prepare_host(&mut polynomial, &self.polynomial.coeffs, el.as_ref(), &ptxt_mod, scratch)?;
         polynomial.set_level_drop(levels.poly_level_drop);
         let mut prepare_stages = |maps: &[GBFVLinearMap]| -> Result<Vec<GBFVLinearMapPrepared<BE>>> {
             maps.iter()
-                .map(|map| module.gbfv_linear_map_prepare_host(map, ct_infos.base2k(), scratch))
+                .map(|map| {
+                    let mut prepared: GBFVLinearMapPrepared<BE> =
+                        module.gbfv_linear_map_prepared_alloc_from_infos(map, ct_infos.base2k());
+                    module.gbfv_linear_map_prepare_host(&mut prepared, map, scratch)?;
+                    Ok(prepared)
+                })
                 .collect()
         };
         let stc_maps: Vec<GBFVLinearMapPrepared<BE>> = prepare_stages(&self.stc_maps)?;

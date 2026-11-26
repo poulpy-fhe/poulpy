@@ -17,7 +17,10 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps},
+    api::{
+        GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
+        GBFVPolynomialPreparedFactory,
+    },
     eval_map::slot_to_coeff_position,
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
@@ -79,6 +82,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -95,6 +99,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -151,6 +156,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -401,6 +407,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -484,6 +491,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -526,6 +534,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -564,6 +573,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -654,12 +664,14 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
     Module<BC>: GBFVEncryptionTestModule<BC>
         + GBFVLinearMapHostOps<BC>
         + GBFVLinearMapOps<BC>
         + GBFVPolynomialOps<BC>
+        + GBFVPolynomialPreparedFactory<BC>
         + GBFVMulOps<BC>
         + GBFVBootstrappingOps<BC>,
 {
@@ -703,6 +715,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {

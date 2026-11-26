@@ -10,13 +10,13 @@ mod ciphertext_prepared;
 pub(crate) mod coeffs;
 mod grid;
 pub(crate) mod linear_map;
-mod linear_map_prepared;
+pub(crate) mod linear_map_prepared;
 mod plaintext;
 mod plaintext_modulus;
 mod plaintext_modulus_prepared;
 mod plaintext_prepared;
 mod plaintext_scaled;
-mod polynomial_prepared;
+pub(crate) mod polynomial_prepared;
 mod residues;
 pub(crate) mod validation;
 

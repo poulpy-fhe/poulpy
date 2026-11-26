@@ -7,7 +7,10 @@ use poulpy_core::layouts::{Degree, GLWELayout, Parity};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVScaledTraceOps},
+    api::{
+        GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+    },
     bootstrapping_constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
     layouts::{
@@ -104,6 +107,7 @@ where
     Module<BE>: GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,
 {
@@ -265,6 +269,7 @@ where
     Module<BE>: GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,
 {
@@ -343,6 +348,7 @@ where
     Module<BE>: GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>,
 {

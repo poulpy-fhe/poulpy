@@ -5,7 +5,10 @@ use poulpy_core::{Distribution, layouts::TorusPrecision};
 use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
-    api::{GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps},
+    api::{
+        GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
+        GBFVPolynomialPreparedFactory,
+    },
     layouts::{
         GBFVBootstrappingCalibration, GBFVBootstrappingLevels, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
         GBFVCalibratedLevels, GBFVCiphertextOwned,
@@ -34,6 +37,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -127,6 +131,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -179,6 +184,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -269,6 +275,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -315,6 +322,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -330,6 +338,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
@@ -378,6 +387,7 @@ where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {

@@ -2,12 +2,15 @@
 
 use std::sync::Arc;
 
+use dashu_int::IBig;
 use poulpy_core::layouts::{
-    Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEToBackendRef, LWEInfos, Parity, Rank, TorusPrecision,
+    Base2K, Basis, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendRef, LWEInfos,
+    ModuleCoreAlloc, Parity, Rank, SplitStrategy, TorusPrecision,
 };
-use poulpy_hal::layouts::Backend;
+use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
 use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextPrepared, GBFVPlaintextScaled};
+use crate::layouts::GBFVPlaintextModulusPreparedInfos;
 
 /// One baby step of a [`GBFVPolynomialPrepared`]: the coefficients of the powers `x^0` to
 /// `x^(len - 1)` of one block of the polynomial, precomputed for the plaintext modulus `t`.
@@ -83,12 +86,12 @@ impl<BE: Backend> GLWEToBackendRef<BE> for GBFVPolynomialBabyStep<BE> {
 ///
 /// The coefficients are split into blocks of `2^log_split` powers, the baby steps of a BSGS
 /// evaluation, and each non-zero coefficient is precomputed once, on the backend, by
-/// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialOps::gbfv_polynomial_prepare_host):
+/// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host):
 /// reduced modulo `t` and prepared as a multiplier, or scaled onto the torus for a constant
 /// term. So an evaluation multiplies by the small flattened representative of each
 /// coefficient, and reduces nothing online.
 pub struct GBFVPolynomialPrepared<BE: Backend> {
-    pub(crate) ptxt_mod: Arc<GBFVPlaintextModulus>,
+    pub(crate) ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     pub(crate) degree: usize,
     pub(crate) log_split: usize,
     pub(crate) parity: Parity,
@@ -96,7 +99,65 @@ pub struct GBFVPolynomialPrepared<BE: Backend> {
     pub(crate) level_drop: TorusPrecision,
 }
 
+/// The degree of the polynomial of coefficients `coeffs`: the highest power with a non-zero
+/// coefficient, `0` for a constant or empty one.
+pub(crate) fn polynomial_degree(coeffs: &[IBig]) -> usize {
+    coeffs.iter().rposition(|c| *c != IBig::ZERO).unwrap_or(0)
+}
+
+/// The `log2` of the number of powers per baby step of a polynomial of `degree` and `parity`:
+/// the depth-optimal split of the CKKS evaluation.
+pub(crate) fn polynomial_log_split(degree: usize, parity: Parity) -> usize {
+    if degree == 0 {
+        1
+    } else {
+        SplitStrategy::MinDepth.log_split(degree, parity, Basis::Monomial)
+    }
+}
+
 impl<BE: Backend> GBFVPolynomialPrepared<BE> {
+    /// The prepared polynomial of the coefficients `coeffs` and parity `parity` for the plaintext
+    /// modulus layout of `infos`, holding none yet: its blocks of `2^log_split` powers, with a
+    /// scaled constant term and a prepared multiplier allocated for each non-zero coefficient.
+    pub(crate) fn alloc_from_infos<M, A>(module: &M, coeffs: &[IBig], parity: Parity, infos: &A) -> Self
+    where
+        M: CnvPVecAlloc<BE> + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc,
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        let degree: usize = polynomial_degree(coeffs);
+        let log_split: usize = polynomial_log_split(degree, parity);
+        let base: usize = 1 << log_split;
+        let non_zero = |index: usize| coeffs.get(index).is_some_and(|c| *c != IBig::ZERO);
+        let baby_steps: Vec<GBFVPolynomialBabyStep<BE>> = (0..=degree)
+            .step_by(base)
+            .map(|start| {
+                let len: usize = base.min(degree + 1 - start);
+                GBFVPolynomialBabyStep {
+                    constant: non_zero(start).then(|| GBFVPlaintextScaled::alloc_from_infos(module, infos)),
+                    terms: std::iter::once(None)
+                        .chain(
+                            (start + 1..start + len)
+                                .map(|i| non_zero(i).then(|| GBFVPlaintextPrepared::alloc_from_infos(module, infos))),
+                        )
+                        .collect(),
+                    view: module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
+                        n: Degree(1),
+                        base2k: infos.base2k(),
+                        k: TorusPrecision(infos.base2k().as_u32()),
+                    }),
+                }
+            })
+            .collect();
+        Self {
+            ptxt_mod: None,
+            degree,
+            log_split,
+            parity,
+            baby_steps,
+            level_drop: TorusPrecision(0),
+        }
+    }
+
     /// The degree of the polynomial.
     pub fn degree(&self) -> usize {
         self.degree
@@ -135,8 +196,8 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
 }
 
 impl<BE: Backend> GBFVInfos for GBFVPolynomialPrepared<BE> {
-    /// The plaintext modulus the coefficients are precomputed for.
+    /// The plaintext modulus the coefficients are precomputed for, once prepared.
     fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
-        Some(&self.ptxt_mod)
+        self.ptxt_mod.as_ref()
     }
 }

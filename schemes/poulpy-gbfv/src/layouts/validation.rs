@@ -590,6 +590,23 @@ where
     Ok(recorded)
 }
 
+/// Refuses a prepared map `res` that was not allocated for `map` at its `base2k`: another
+/// degree, number of slots, schedule or width of constants.
+pub(crate) fn check_linear_map_prepare_operands<BE: Backend>(
+    op: &'static str,
+    res: &GBFVLinearMapPrepared<BE>,
+    map: &crate::layouts::GBFVLinearMap,
+) -> Result<()> {
+    ensure!(
+        res.n() == map.n()
+            && res.dim() == map.dim()
+            && res.width() == crate::layouts::linear_map_prepared::constant_width(map, res.base2k())
+            && res.transform().index() == map.transform().index(),
+        "{op}: the prepared linear map was allocated for another map"
+    );
+    Ok(())
+}
+
 /// Refuses the operands of the rounding of the ciphertext `a` to a grid into `dst`: a ciphertext
 /// and destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext
 /// without a plaintext modulus.
@@ -779,6 +796,38 @@ pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
         "{op}: a coefficient is wider than the plaintext modulus is prepared for"
     );
     Ok((prepared, degree))
+}
+
+/// Refuses a prepared polynomial `res` that was not allocated for the coefficients `coeffs`, of
+/// degree `degree`, and the layout of `ptxt_mod`: another degree, a coefficient allocated where
+/// `coeffs` has a zero or missing where it has none, or a scaled or prepared coefficient of
+/// another layout.
+pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
+    op: &'static str,
+    res: &GBFVPolynomialPrepared<BE>,
+    coeffs: &[dashu_int::IBig],
+    degree: usize,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> Result<()> {
+    let non_zero = |index: usize| coeffs[index] != dashu_int::IBig::ZERO;
+    let scaled = ptxt_mod.scaled_layout();
+    let multiplier = ptxt_mod.t_layout();
+    let same = |a: &dyn GLWEInfos, b: &dyn GLWEInfos| a.n() == b.n() && a.base2k() == b.base2k() && a.k() == b.k();
+    let base: usize = res.base();
+    let matches: bool = res.degree() == degree
+        && res.baby_steps().len() == (degree + 1).div_ceil(base)
+        && res.baby_steps().iter().zip((0..=degree).step_by(base)).all(|(block, start)| {
+            block.len() == base.min(degree + 1 - start)
+                && block.constant().is_some() == non_zero(start)
+                && block.constant().is_none_or(|c| same(c, &scaled))
+                && (1..block.len())
+                    .all(|i| block.term(i).is_some() == non_zero(start + i) && block.term(i).is_none_or(|c| same(c, &multiplier)))
+        });
+    ensure!(
+        matches,
+        "{op}: the prepared polynomial was allocated for other coefficients or another layout"
+    );
+    Ok(())
 }
 
 /// Refuses the operands of the evaluation of `poly` at the ciphertext `x` into `dst` through

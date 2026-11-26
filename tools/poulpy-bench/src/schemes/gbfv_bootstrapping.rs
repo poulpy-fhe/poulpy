@@ -13,12 +13,15 @@
 
 use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
-use criterion::{Bencher, BenchmarkId, Criterion, measurement::Measurement, measurement::WallTime};
+use criterion::{
+    Bencher, BenchmarkId, Criterion,
+    measurement::{Measurement, WallTime},
+};
 use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
 use poulpy_gbfv::{
     api::{
         GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
-        GBFVScaledTraceOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearMapPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
@@ -74,6 +77,7 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + GBFVLinearMapHostOps<BE>
     + GBFVLinearMapOps<BE>
     + GBFVPolynomialOps<BE>
+    + GBFVPolynomialPreparedFactory<BE>
     + GBFVMulOps<BE>
     + GBFVBootstrappingOps<BE>
     + GBFVInnerProductOps<BE>
@@ -89,6 +93,7 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + GBFVLinearMapHostOps<BE>
         + GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>
         + GBFVInnerProductOps<BE>

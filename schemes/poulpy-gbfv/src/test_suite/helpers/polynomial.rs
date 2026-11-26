@@ -7,7 +7,7 @@ use poulpy_core::layouts::{GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVEncodingHostOps, GBFVPolynomialOps},
+    api::{GBFVEncodingHostOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPolynomialPrepared,
@@ -82,11 +82,13 @@ pub(crate) fn prepare_polynomial<BE>(
 where
     BE: GBFVMulImpl + GBFVAddImpl,
     BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVPolynomialOps<BE>,
+    Module<BE>: GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
+    let mut prepared: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepared_alloc_from_infos(coeffs, parity, ptxt_mod);
     with_scratch::<BE, _>(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod), |scratch| {
-        module.gbfv_polynomial_prepare_host(coeffs, el, parity, ptxt_mod, scratch)
-    })
+        module.gbfv_polynomial_prepare_host(&mut prepared, coeffs, el, ptxt_mod, scratch)
+    })?;
+    Ok(prepared)
 }
 
 /// Computes `dst = f(x)`, in an arena of exactly its query.
@@ -101,7 +103,7 @@ pub(crate) fn evaluate_polynomial<BE>(
 where
     BE: GBFVMulImpl + GBFVAddImpl,
     BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVPolynomialOps<BE>,
+    Module<BE>: GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     with_scratch::<BE, _>(
         module.gbfv_polynomial_evaluate_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk),

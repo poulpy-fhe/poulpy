@@ -4,7 +4,7 @@ use poulpy_core::layouts::{GLWETensorKey, Parity};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::GBFVPolynomialOps,
+    api::{GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPreparedInfos, GBFVPolynomialPrepared},
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialImpl},
     test_suite::helpers::{
@@ -29,9 +29,9 @@ where
     BR::OwnedBuf: CopyToHost,
     BT::OwnedBuf: CopyFromHost,
     BR: GBFVPolynomialImpl,
-    Module<BR>: GBFVEncryptionTestModule<BR> + GBFVPolynomialOps<BR>,
+    Module<BR>: GBFVEncryptionTestModule<BR> + GBFVPolynomialOps<BR> + GBFVPolynomialPreparedFactory<BR>,
     BT: GBFVPolynomialImpl,
-    Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialOps<BT>,
+    Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialOps<BT> + GBFVPolynomialPreparedFactory<BT>,
 {
     fn evaluated<BE>(
         module: &Module<BE>,
@@ -41,7 +41,7 @@ where
     where
         BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
         BE: GBFVPolynomialImpl,
-        Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
+        Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
     {
         let [_, (_, t0, t)] = digit_removal_moduli();
         let (plain, _) = digit_removal_plain(module, &t0, &t, 970);

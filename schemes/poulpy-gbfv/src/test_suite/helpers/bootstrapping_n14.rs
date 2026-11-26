@@ -12,7 +12,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps},
+    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli,
         GBFVBootstrappingParams, GBFVBootstrappingSecrets, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared,
@@ -255,8 +255,12 @@ pub(crate) fn n14_setup<BE>(
 )
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
-    Module<BE>:
-        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVMulOps<BE>,
 {
     let n: usize = 1 << MAGMA_LOG_N;
     assert_eq!(module.n(), n, "the N = 2^14 parameters take a module of degree 2^14");
@@ -305,8 +309,12 @@ pub(crate) fn n14_bootstrapping<BE>(
 ) -> TestBootstrapping<BE>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
-    Module<BE>:
-        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVMulOps<BE>,
 {
     let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant, p);
     let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
@@ -394,8 +402,12 @@ fn n14_variant(ring: bool) -> GBFVBootstrappingVariant {
 
 impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl> GBFVBootstrappingRun<BE>
 where
-    Module<BE>:
-        GBFVEncryptionTestModule<BE> + GBFVLinearMapHostOps<BE> + GBFVLinearMapOps<BE> + GBFVPolynomialOps<BE> + GBFVMulOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE>
+        + GBFVLinearMapHostOps<BE>
+        + GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVMulOps<BE>,
 {
     /// Ring bootstrapping (`ring`) or field bootstrapping with the lookup table of the tests, at
     /// the parameters of the `N = 2^14` tests, on their schedule preset when `scheduled`, for a
@@ -439,6 +451,7 @@ where
             + GBFVLinearMapHostOps<BC>
             + GBFVLinearMapOps<BC>
             + GBFVPolynomialOps<BC>
+            + GBFVPolynomialPreparedFactory<BC>
             + GBFVMulOps<BC>,
         BE::OwnedBuf: CopyToHost + CopyFromHost,
         BC::OwnedBuf: CopyToHost + CopyFromHost,

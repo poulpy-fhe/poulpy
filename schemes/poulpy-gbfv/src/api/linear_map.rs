@@ -8,11 +8,14 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::layouts::{
-    Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
-    HypercubeCoordinate, HypercubeSchedule, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
-    TorusPrecision, hypercube_bsgs_schedule, hypercube_rotation,
+    Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
+    GetTensorKey, HypercubeCoordinate, HypercubeSchedule, LWEInfos, LinearTransformation, LinearTransformationDiagonal,
+    LinearTransformationGiantStep, TorusPrecision, hypercube_bsgs_schedule, hypercube_rotation,
 };
-use poulpy_hal::layouts::{ScratchArena, galois_element};
+use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
+    layouts::{Backend, PrepareHint, ScratchArena, galois_element},
+};
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -21,6 +24,7 @@ use crate::{
         GBFVBatchEncoder, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
         GBFVPlaintextOwned, SetGBFVInfos,
         coeffs::{download_coeffs, upload_coeffs},
+        linear_map_prepared::constant_layout,
         validation::check_scratch,
     },
     oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
@@ -207,7 +211,7 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 
 /// Homomorphic evaluation of precomputed [`GBFVLinearMap`]s.
 ///
-/// [`Self::gbfv_linear_map_prepare_host`] uploads the constants of a map once, offline, into a
+/// [`GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host`] uploads the constants of a map once, offline, into a
 /// [`GBFVLinearMapPrepared`] for the ciphertexts of one `base2k`: each an integer polynomial,
 /// stored as `c 2^-k_c` at one width `k_c` that holds them all and prepared as a right operand
 /// of core's BSGS evaluation. [`Self::gbfv_linear_map_apply_into`] then evaluates it at a
@@ -227,7 +231,7 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 /// periodically to the `N` slots of degree `N`. The noise grows with the constants, hence their
 /// flattening.
 ///
-/// Both operations go through the extension point
+/// The evaluation, like the preparation, goes through the extension point
 /// [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl), whose reference, composed of core
 /// operations, is selected with
 /// [`impl_gbfv_linear_map_reference_full!`](crate::impl_gbfv_linear_map_reference_full). The
@@ -235,27 +239,13 @@ fn centered(x: &IBig, q: &UBig) -> IBig {
 ///
 /// # Errors
 ///
-/// The preparation refuses a `base2k` of zero and an arena below its query. The evaluation
-/// refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
+/// The evaluation refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
 /// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
 /// ciphertext degree or lies below the backend's minimum degree, an automorphism of the map that does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.
 pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
-    /// Scratch of [`Self::gbfv_linear_map_prepare_host`] for `map` at `base2k`.
-    fn gbfv_linear_map_prepare_host_tmp_bytes(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize;
-
-    /// Prepares `map` for its evaluation at the ciphertexts of `base2k`: every constant stored as
-    /// `c 2^-k_c`, `k_c` the smallest multiple of `base2k` above the bit length of the widest
-    /// constant plus its sign, and prepared on the backend, offline.
-    fn gbfv_linear_map_prepare_host(
-        &self,
-        map: &GBFVLinearMap,
-        base2k: Base2K,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVLinearMapPrepared<BE>>;
-
     /// Scratch of [`Self::gbfv_linear_map_apply_into`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
     /// keys of the layout of `key_infos`, the widest the evaluation switches with.
@@ -284,4 +274,54 @@ pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
         D: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos,
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>;
+}
+
+/// Allocates and prepares [`GBFVLinearMapPrepared`] on a module. The preparation goes through
+/// the extension point [`GBFVLinearMapImpl`].
+pub trait GBFVLinearMapPreparedFactory<BE: Backend>
+where
+    Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
+{
+    /// The prepared map of `map` for the ciphertexts of `base2k`, on the schedule of `map`, every
+    /// constant at one width `k_c`, the smallest multiple of `base2k` above the bit length of the
+    /// widest constant plus its sign. Its constants are unspecified until
+    /// [`Self::gbfv_linear_map_prepare_host`] fills them.
+    ///
+    /// # Panics
+    ///
+    /// When `base2k` is zero.
+    fn gbfv_linear_map_prepared_alloc_from_infos(&self, map: &GBFVLinearMap, base2k: Base2K) -> GBFVLinearMapPrepared<BE> {
+        GBFVLinearMapPrepared::alloc_from_infos(self, map, base2k)
+    }
+
+    /// Bytes of the prepared map [`Self::gbfv_linear_map_prepared_alloc_from_infos`] allocates.
+    ///
+    /// # Panics
+    ///
+    /// When `base2k` is zero.
+    fn gbfv_linear_map_prepared_bytes_of_from_infos(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize {
+        assert!(base2k.as_usize() > 0, "gbfv linear map: base2k must be positive");
+        let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
+        let diagonals: usize = map.transform().index().index.iter().map(Vec::len).sum();
+        diagonals
+            .checked_mul(self.cnv_pvec_right_bytes_of(map.n(), 1, layout.size(), PrepareHint::Reuse))
+            .expect("gbfv linear map: byte size overflows usize")
+    }
+
+    /// Scratch of [`Self::gbfv_linear_map_prepare_host`] for `map` at `base2k`.
+    fn gbfv_linear_map_prepare_host_tmp_bytes(&self, map: &GBFVLinearMap, base2k: Base2K) -> usize;
+
+    /// Prepares `map` into `res`, allocated for it: every constant stored as `c 2^-k_c` and
+    /// prepared on the backend, offline.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, when `res` was allocated for another map or `scratch` is below
+    /// [`Self::gbfv_linear_map_prepare_host_tmp_bytes`].
+    fn gbfv_linear_map_prepare_host(
+        &self,
+        res: &mut GBFVLinearMapPrepared<BE>,
+        map: &GBFVLinearMap,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>;
 }

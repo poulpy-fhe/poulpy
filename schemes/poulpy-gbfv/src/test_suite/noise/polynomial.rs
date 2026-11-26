@@ -5,7 +5,7 @@ use poulpy_core::layouts::{GLWELayout, LWEInfos, Parity, TorusPrecision};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps},
+    api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
         GBFVPlaintextOwned, GBFVPolynomialPrepared,
@@ -37,7 +37,7 @@ pub fn test_gbfv_polynomial_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x18);
     let q: UBig = UBig::from(DIGIT_P) * UBig::from(DIGIT_P);
@@ -93,7 +93,7 @@ pub fn test_gbfv_polynomial_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x19);
     let [(_, t0, t), (_, other_t0, other_t)] = digit_removal_moduli();
@@ -183,7 +183,7 @@ pub fn test_gbfv_polynomial_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE>,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x1D);
     for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {

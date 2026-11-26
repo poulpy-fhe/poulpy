@@ -21,10 +21,10 @@ pub unsafe trait GBFVLinearMapImpl: Backend<ZnxWord = i64> {
     /// bit for bit, within [`Self::gbfv_linear_map_prepare_host_tmp_bytes`].
     fn gbfv_linear_map_prepare_host(
         module: &Module<Self>,
+        res: &mut GBFVLinearMapPrepared<Self>,
         map: &GBFVLinearMap,
-        base2k: Base2K,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<GBFVLinearMapPrepared<Self>>;
+    ) -> Result<()>;
 
     /// Scratch bound of [`Self::gbfv_linear_map_apply_into`]; may report less than the
     /// reference, never less than the body takes.
@@ -74,12 +74,12 @@ macro_rules! impl_gbfv_linear_map_reference_full {
 
             fn gbfv_linear_map_prepare_host(
                 module: &::poulpy_hal::layouts::Module<Self>,
+                res: &mut $crate::layouts::GBFVLinearMapPrepared<Self>,
                 map: &$crate::layouts::GBFVLinearMap,
-                base2k: ::poulpy_core::layouts::Base2K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::__private::anyhow::Result<$crate::layouts::GBFVLinearMapPrepared<Self>> {
+            ) -> $crate::__private::anyhow::Result<()> {
                 $crate::reference::linear_map::GBFVLinearMapReference::gbfv_linear_map_prepare_host_reference(
-                    module, map, base2k, scratch,
+                    module, res, map, scratch,
                 )
             }
 

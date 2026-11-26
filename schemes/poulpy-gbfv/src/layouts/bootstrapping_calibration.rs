@@ -41,7 +41,7 @@ use crate::{
     api::{
         GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVLinearMapOps, GBFVMulOps,
         GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPolynomialOps,
-        GBFVScaledTraceOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingSetup,
@@ -112,6 +112,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVLinearMapOps<BE>
         + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVPlaintextPreparedFactory<BE>

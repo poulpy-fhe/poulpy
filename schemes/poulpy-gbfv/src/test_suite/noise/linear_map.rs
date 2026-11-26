@@ -14,7 +14,7 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
-    api::{GBFVLinearMapHostOps, GBFVLinearMapOps},
+    api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory},
     eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared,
@@ -400,10 +400,12 @@ where
     Module<BE>: GBFVLinearMapOps<BE>,
 {
     let base2k: Base2K = Base2K(CT_BASE2K as u32);
+    let mut prepared: GBFVLinearMapPrepared<BE> = module.gbfv_linear_map_prepared_alloc_from_infos(map, base2k);
     with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(map, base2k), |scratch| {
-        module.gbfv_linear_map_prepare_host(map, base2k, scratch)
+        module.gbfv_linear_map_prepare_host(&mut prepared, map, scratch)
     })
-    .unwrap()
+    .unwrap();
+    prepared
 }
 
 /// `dst = map(a)`, in an arena of exactly its query, sized with the keys of `keys`.
@@ -687,7 +689,7 @@ where
 /// plaintext modulus, one whose plaintext modulus an automorphism of the map does not fix, a map
 /// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a key
 /// store without one of its keys, and an arena below its query; the preparation refuses a
-/// `base2k` of zero.
+/// prepared map allocated for another map.
 pub fn test_gbfv_linear_map_apply_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
@@ -756,11 +758,11 @@ where
         &format!("{OP}: X -> X^{g} does not fix the plaintext modulus: the Galois element must be 1 modulo 32"),
     );
 
-    let narrow_digits: GBFVLinearMapPrepared<BE> =
-        with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(16)), |scratch| {
-            module.gbfv_linear_map_prepare_host(&map, Base2K(16), scratch)
-        })
-        .unwrap();
+    let mut narrow_digits: GBFVLinearMapPrepared<BE> = module.gbfv_linear_map_prepared_alloc_from_infos(&map, Base2K(16));
+    with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(16)), |scratch| {
+        module.gbfv_linear_map_prepare_host(&mut narrow_digits, &map, scratch)
+    })
+    .unwrap();
     refused(
         &ct,
         &narrow_digits,
@@ -796,11 +798,17 @@ where
 
     refused(&ct, &prepared, &keys, bytes - 1, &format!("{OP}: scratch below its query"));
 
-    let err = with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(0)), |scratch| {
-        module.gbfv_linear_map_prepare_host(&map, Base2K(0), scratch)
+    // A prepared map allocated for another map is refused before any write.
+    let other_map: GBFVLinearMap =
+        precompute_linear_map(module, &encoder, &random_sparse_matrix(8, 3, &q, 9201), None, None).unwrap();
+    let err = with_scratch::<BE, _>(module.gbfv_linear_map_prepare_host_tmp_bytes(&map, Base2K(16)), |scratch| {
+        module.gbfv_linear_map_prepare_host(&mut narrow_digits, &other_map, scratch)
     })
     .err()
     .expect("refused");
-    assert_eq!(err.to_string(), "gbfv_linear_map_prepare_host: base2k must be positive");
+    assert_eq!(
+        err.to_string(),
+        "gbfv_linear_map_prepare_host: the prepared linear map was allocated for another map"
+    );
     let _ = sk;
 }

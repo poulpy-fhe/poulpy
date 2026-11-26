@@ -3,9 +3,7 @@ use dashu_int::IBig;
 use poulpy_core::{
     GLWEMulConst, GLWEShift, GLWEZero,
     api::GLWEPolynomialEvaluation,
-    layouts::{
-        GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc, Parity,
-    },
+    layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc},
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
 
@@ -48,12 +46,12 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
     /// `glwe_mul_const`, and prepares the products with `gbfv_plaintext_scaled_prepare`.
     fn gbfv_polynomial_prepare_host<P>(
         module: &Module<Self>,
+        res: &mut GBFVPolynomialPrepared<Self>,
         coeffs: &[IBig],
         el: Option<&P>,
-        parity: Parity,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<GBFVPolynomialPrepared<Self>>
+    ) -> Result<()>
     where
         P: GBFVPlaintextToBackendRef<Self>,
         Module<Self>: GBFVPlaintextAlloc<Self>
@@ -63,7 +61,7 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
             + ModuleCoreAlloc<OwnedBuf = Self::OwnedBuf, ZnxWord = Self::ZnxWord>
             + GLWEMulConst<Self>,
     {
-        gbfv_polynomial_prepare_host_derived(module, coeffs, el, parity, ptxt_mod, scratch)
+        gbfv_polynomial_prepare_host_derived(module, res, coeffs, el, ptxt_mod, scratch)
     }
 
     /// Default body: `gbfv_polynomial_evaluate_tmp_bytes_derived`, the copy of `x` and the

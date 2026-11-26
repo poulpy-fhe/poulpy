@@ -1,14 +1,17 @@
 //! A slot-matrix linear map, prepared for its homomorphic evaluation.
 
+use dashu_int::ops::{BitTest, UnsignedAbs};
 use poulpy_core::{
     LinearTransformationPrepared,
-    layouts::{Base2K, LinearTransformationPlan, TorusPrecision},
+    layouts::{Base2K, GLWEPlaintextLayout, LinearTransformationPlan, TorusPrecision},
 };
-use poulpy_hal::layouts::Backend;
+use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
+
+use crate::layouts::GBFVLinearMap;
 
 /// A [`GBFVLinearMap`](super::GBFVLinearMap) prepared on the backend for its evaluation at
 /// ciphertexts of one `base2k`, of a degree its own divides, by
-/// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapOps::gbfv_linear_map_prepare_host).
+/// [`gbfv_linear_map_prepare_host`](crate::api::GBFVLinearMapPreparedFactory::gbfv_linear_map_prepare_host).
 ///
 /// Every constant, an integer polynomial `c` of the degree of the map, is stored on the torus
 /// as `c 2^-k_c` in canonical digits, all at one width `k_c` ([`Self::width`]) that holds the
@@ -24,7 +27,48 @@ pub struct GBFVLinearMapPrepared<BE: Backend> {
     pub(crate) transform: LinearTransformationPrepared<BE>,
 }
 
+/// The width every constant of `map` is stored at for `base2k`: the smallest multiple of
+/// `base2k` above the bit length of the widest constant plus its sign, so `|c| < 2^(k_c - 1)`
+/// fits the balanced digits.
+pub(crate) fn constant_width(map: &GBFVLinearMap, base2k: Base2K) -> TorusPrecision {
+    let bits: usize = map
+        .transform()
+        .giant_steps
+        .iter()
+        .flat_map(|gs| gs.diagonals.iter())
+        .flat_map(|d| d.plaintext.iter().map(|c| c.unsigned_abs().bit_len()))
+        .max()
+        .unwrap_or(0);
+    TorusPrecision((bits + 1).next_multiple_of(base2k.as_usize()) as u32)
+}
+
+/// The layout of the constants of `map` at `base2k`.
+pub(crate) fn constant_layout(map: &GBFVLinearMap, base2k: Base2K) -> GLWEPlaintextLayout {
+    GLWEPlaintextLayout {
+        n: map.n().into(),
+        base2k,
+        k: constant_width(map, base2k),
+    }
+}
+
 impl<BE: Backend> GBFVLinearMapPrepared<BE> {
+    /// The prepared map of `map` for the ciphertexts of `base2k`, on the schedule of `map` and at
+    /// the width of its widest constant; its constants are unspecified until prepared.
+    pub(crate) fn alloc_from_infos<M>(module: &M, map: &GBFVLinearMap, base2k: Base2K) -> Self
+    where
+        M: CnvPVecAlloc<BE>,
+    {
+        assert!(base2k.as_usize() > 0, "gbfv linear map: base2k must be positive");
+        let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
+        Self {
+            n: map.n(),
+            dim: map.dim(),
+            base2k,
+            width: layout.k,
+            transform: LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &map.transform().index(), &layout),
+        }
+    }
+
     /// The degree of the ring the constants live in; it divides the ciphertext degree.
     pub fn n(&self) -> usize {
         self.n
