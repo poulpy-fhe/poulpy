@@ -92,7 +92,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
     /// `gbfv_mod_switch_assign`.
     fn gbfv_polynomial_eval<D, A, H>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         x: &A,
         poly: &GBFVPolynomialPrepared<Self>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
@@ -110,7 +110,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
         A: GBFVCiphertextToBackendRef<Self>,
         H: GetTensorKey<Self> + GGLWEInfos,
     {
-        gbfv_polynomial_eval_derived(module, dst, x, poly, ptxt_mod, tsk, scratch)
+        gbfv_polynomial_eval_derived(module, res, x, poly, ptxt_mod, tsk, scratch)
     }
 }
 

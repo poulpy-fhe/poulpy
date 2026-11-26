@@ -229,10 +229,10 @@ where
         "ciphertext operand and destination ranks differ",
     );
     let bytes: usize = module.gbfv_inner_product_tmp_bytes(
+        TorusPrecision(sparse_k as u32),
         &dst,
         &ct,
         &grid,
-        TorusPrecision(sparse_k as u32),
         &dense_to_sparse,
         &sparse_to_dense,
     );

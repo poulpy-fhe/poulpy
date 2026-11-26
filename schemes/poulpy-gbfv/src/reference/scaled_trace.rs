@@ -55,16 +55,16 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
             .max(self.glwe_copy_tmp_bytes(res_infos, a_infos))
     }
 
-    /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `dst`: the core
+    /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `res`: the core
     /// `glwe_trace` over the levels `log2(subring_n)..log2(N)`, forward and normalized, its keys
-    /// read at the larger of the precisions of `a` and `dst`, at which it copies `a` before
-    /// tracing. `dst` records `t` and no noise estimate. Refuses, before writing, the operands
+    /// read at the larger of the precisions of `a` and `res`, at which it copies `a` before
+    /// tracing. `res` records `t` and no noise estimate. Refuses, before writing, the operands
     /// [`GBFVScaledTraceOps::gbfv_scaled_trace`](crate::api::GBFVScaledTraceOps::gbfv_scaled_trace)
     /// documents.
     fn gbfv_scaled_trace_reference<D, A, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -76,32 +76,32 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {
         const OP: &str = "gbfv_scaled_trace";
-        let (recorded, levels) = check_scaled_trace_operands(OP, self.n(), &*dst, a, subring_n)?;
+        let (recorded, levels) = check_scaled_trace_operands(OP, self.n(), &*res, a, subring_n)?;
         let recorded = recorded.clone();
-        let width: TorusPrecision = a.k().max(dst.k());
-        let galois: Vec<i64> = self.glwe_trace_galois_elements(dst.n(), levels.clone(), false);
-        let mut bytes: usize = self.glwe_copy_tmp_bytes(&*dst, a);
+        let width: TorusPrecision = a.k().max(res.k());
+        let galois: Vec<i64> = self.glwe_trace_galois_elements(res.n(), levels.clone(), false);
+        let mut bytes: usize = self.glwe_copy_tmp_bytes(&*res, a);
         for &g in &galois {
-            let key = check_automorphism_key(OP, &*dst, keys, g, width)?;
-            bytes = bytes.max(self.gbfv_scaled_trace_tmp_bytes_reference(&*dst, a, &key));
+            let key = check_automorphism_key(OP, &*res, keys, g, width)?;
+            bytes = bytes.max(self.gbfv_scaled_trace_tmp_bytes_reference(&*res, a, &key));
         }
         check_scratch(OP, bytes, scratch.available())?;
-        self.glwe_trace(dst, levels, false, true, a, keys, scratch);
-        dst.set_noise(None);
-        dst.set_ptxt_mod(recorded);
+        self.glwe_trace(res, levels, false, true, a, keys, scratch);
+        res.set_noise(None);
+        res.set_ptxt_mod(recorded);
         Ok(())
     }
 
-    /// Replaces `dst` by its scaled trace onto the subring of degree `subring_n`: the core
+    /// Replaces `res` by its scaled trace onto the subring of degree `subring_n`: the core
     /// `glwe_trace_assign` over the levels `log2(subring_n)..log2(N)`, forward and normalized,
-    /// its keys read at the precision of `dst`. `dst` keeps its plaintext modulus and no noise
+    /// its keys read at the precision of `res`. `res` keeps its plaintext modulus and no noise
     /// estimate. Refuses, before writing, the operands
     /// [`GBFVScaledTraceOps::gbfv_scaled_trace_assign`](crate::api::GBFVScaledTraceOps::gbfv_scaled_trace_assign)
     /// documents.
     fn gbfv_scaled_trace_assign_reference<D, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -111,16 +111,16 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {
         const OP: &str = "gbfv_scaled_trace_assign";
-        let (_, levels) = check_scaled_trace_operands(OP, self.n(), &*dst, &*dst, subring_n)?;
-        let galois: Vec<i64> = self.glwe_trace_galois_elements(dst.n(), levels.clone(), false);
+        let (_, levels) = check_scaled_trace_operands(OP, self.n(), &*res, &*res, subring_n)?;
+        let galois: Vec<i64> = self.glwe_trace_galois_elements(res.n(), levels.clone(), false);
         let mut bytes: usize = 0;
         for &g in &galois {
-            let key = check_automorphism_key(OP, &*dst, keys, g, dst.k())?;
-            bytes = bytes.max(self.glwe_trace_assign_tmp_bytes(&*dst, &key));
+            let key = check_automorphism_key(OP, &*res, keys, g, res.k())?;
+            bytes = bytes.max(self.glwe_trace_assign_tmp_bytes(&*res, &key));
         }
         check_scratch(OP, bytes, scratch.available())?;
-        self.glwe_trace_assign(dst, levels, false, true, keys, scratch);
-        dst.set_noise(None);
+        self.glwe_trace_assign(res, levels, false, true, keys, scratch);
+        res.set_noise(None);
         Ok(())
     }
 }

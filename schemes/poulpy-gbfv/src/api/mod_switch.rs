@@ -9,8 +9,8 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// The modulus switch of GBFV, Magma's `ModSwitch`: with no ciphertext modulus to switch, a
 /// ciphertext is rounded to a lower torus precision, the destination's.
 ///
-/// [`Self::gbfv_mod_switch`] writes `a` at the precision `k` of `dst`: rounded to it, ties
-/// to even, when `dst` is narrower, which adds a rounding error of about `2^-k` times the norm of
+/// [`Self::gbfv_mod_switch`] writes `a` at the precision `k` of `res`: rounded to it, ties
+/// to even, when `res` is narrower, which adds a rounding error of about `2^-k` times the norm of
 /// the secret to the phase, and copied exactly when it is wider. The message is kept while the
 /// noise stays above that rounding, and every later operation on the narrower ciphertext costs
 /// less: a key switch, an automorphism or a product reads fewer limbs and gadget digits with the
@@ -33,20 +33,20 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 pub trait GBFVModSwitchOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_mod_switch`] for a destination of the layout of `res_infos`
     /// and a ciphertext of the layout of `a_infos`, and of [`Self::gbfv_mod_switch_assign`] for
-    /// `res_infos` and `a_infos` the layout of `dst`, at any precision `k`.
+    /// `res_infos` and `a_infos` the layout of `res`, at any precision `k`.
     fn gbfv_mod_switch_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos;
 
-    /// Writes `a` at the precision of `dst` into `dst`.
-    fn gbfv_mod_switch<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    /// Writes `a` at the precision of `res` into `res`.
+    fn gbfv_mod_switch<D, A>(&self, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;
 
-    /// Rounds `dst` to the precision `k` in place.
-    fn gbfv_mod_switch_assign<D>(&self, dst: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    /// Rounds `res` to the precision `k` in place.
+    fn gbfv_mod_switch_assign<D>(&self, res: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE> + SetK;
 }

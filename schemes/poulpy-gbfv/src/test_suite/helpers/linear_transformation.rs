@@ -27,6 +27,6 @@ where
 {
     with_scratch::<BE, _>(
         module.gbfv_linear_transformation_encode_host_tmp_bytes(n, encoder),
-        |scratch| module.gbfv_linear_transformation_encode_host(encoder, matrix, n, folding, defining_modulus, scratch),
+        |scratch| module.gbfv_linear_transformation_encode_host(matrix, n, folding, defining_modulus, encoder, scratch),
     )
 }

@@ -37,11 +37,11 @@ pub trait GBFVAutomorphismOps<BE: Backend> {
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    /// Computes `dst = sigma(a)`, `sigma: X -> X^galois`, with the key of `keys` for `galois`.
+    /// Computes `res = sigma(a)`, `sigma: X -> X^galois`, with the key of `keys` for `galois`.
     fn gbfv_automorphism<D, A, H>(
         &self,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -51,11 +51,11 @@ pub trait GBFVAutomorphismOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>;
 
-    /// Computes `dst = sigma(dst)` in place, `sigma: X -> X^galois`.
+    /// Computes `res = sigma(res)` in place, `sigma: X -> X^galois`.
     fn gbfv_automorphism_assign<D, H>(
         &self,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>

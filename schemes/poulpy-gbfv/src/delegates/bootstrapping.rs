@@ -37,7 +37,7 @@ where
 
     fn gbfv_bootstrap<D, A, K>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         keys: &K,
@@ -48,6 +48,6 @@ where
         A: GBFVCiphertextToBackendRef<BE>,
         K: GBFVBootstrappingKeys<BE>,
     {
-        BE::gbfv_bootstrap(self, dst, a, setup, keys, scratch)
+        BE::gbfv_bootstrap(self, res, a, setup, keys, scratch)
     }
 }

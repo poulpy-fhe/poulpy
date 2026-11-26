@@ -322,7 +322,7 @@ where
                    bytes: usize,
                    message: &str| {
         let err = with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_linear_transformation_encode_host(&encoder, matrix, n, folding, dm, scratch)
+            module.gbfv_linear_transformation_encode_host(matrix, n, folding, dm, &encoder, scratch)
         })
         .err()
         .expect("refused");

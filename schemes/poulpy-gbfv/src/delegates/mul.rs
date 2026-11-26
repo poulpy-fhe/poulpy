@@ -26,7 +26,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
 
     fn gbfv_mul_pt<D, A>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         pt: &GBFVPlaintextPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -35,14 +35,14 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_mul_pt(self, dst, a, pt, scratch)
+        BE::gbfv_mul_pt(self, res, a, pt, scratch)
     }
 
-    fn gbfv_mul_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextPrepared<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mul_pt_assign<D>(&self, res: &mut D, pt: &GBFVPlaintextPrepared<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
     {
-        BE::gbfv_mul_pt_assign(self, dst, pt, scratch)
+        BE::gbfv_mul_pt_assign(self, res, pt, scratch)
     }
 
     fn gbfv_mul_tmp_bytes<R, A, B, T>(
@@ -64,7 +64,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
 
     fn gbfv_mul<D, A, B, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         b: &B,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
@@ -77,12 +77,12 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_mul(self, dst, a, b, ptxt_mod, tsk, scratch)
+        BE::gbfv_mul(self, res, a, b, ptxt_mod, tsk, scratch)
     }
 
     fn gbfv_mul_assign<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -93,7 +93,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_mul_assign(self, dst, a, ptxt_mod, tsk, scratch)
+        BE::gbfv_mul_assign(self, res, a, ptxt_mod, tsk, scratch)
     }
 
     fn gbfv_square_tmp_bytes<R, A, T>(
@@ -113,7 +113,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
 
     fn gbfv_square<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -124,12 +124,12 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_square(self, dst, a, ptxt_mod, tsk, scratch)
+        BE::gbfv_square(self, res, a, ptxt_mod, tsk, scratch)
     }
 
     fn gbfv_square_assign<D, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -138,7 +138,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_square_assign(self, dst, ptxt_mod, tsk, scratch)
+        BE::gbfv_square_assign(self, res, ptxt_mod, tsk, scratch)
     }
 
     fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
@@ -152,7 +152,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
 
     fn gbfv_mul_prepared<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         b: &GBFVCiphertextPrepared<BE>,
         tsk: &H,
@@ -163,12 +163,12 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_mul_prepared(self, dst, a, b, tsk, scratch)
+        BE::gbfv_mul_prepared(self, res, a, b, tsk, scratch)
     }
 
     fn gbfv_mul_prepared_assign<D, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         b: &GBFVCiphertextPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -177,7 +177,7 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>,
     {
-        BE::gbfv_mul_prepared_assign(self, dst, b, tsk, scratch)
+        BE::gbfv_mul_prepared_assign(self, res, b, tsk, scratch)
     }
 }
 

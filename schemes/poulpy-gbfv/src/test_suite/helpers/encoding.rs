@@ -105,7 +105,7 @@ where
     let n: usize = slots.len() * sparsity;
     let mut res: GBFVPlaintextOwned<BE> = plaintext(module, encoder, n.max(1), base2k);
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(n.max(1), encoder), |scratch| {
-        module.gbfv_encode_slots_host(encoder, &mut res, slots, sparsity, scratch)
+        module.gbfv_encode_slots_host(&mut res, slots, sparsity, encoder, scratch)
     })?;
     Ok(download_host_plaintext::<BE>(&res)
         .into_iter()
@@ -126,7 +126,7 @@ where
     let a: GBFVPlaintextOwned<BE> = plaintext_holding(module, poly, BASE2K[0]);
     let mut res: Vec<UBig> = vec![UBig::ZERO; poly.len().checked_div(sparsity).unwrap_or(0)];
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(poly.len(), encoder), |scratch| {
-        module.gbfv_decode_slots_host(encoder, &mut res, &a, sparsity, scratch)
+        module.gbfv_decode_slots_host(&mut res, &a, sparsity, encoder, scratch)
     })?;
     Ok(res)
 }

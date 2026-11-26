@@ -79,10 +79,10 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GLWEInfos,
         P: GLWEInfos;
 
-    /// Computes `dst = a pt`.
+    /// Computes `res = a pt`.
     fn gbfv_mul_pt<D, A>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         pt: &GBFVPlaintextPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -91,10 +91,10 @@ pub trait GBFVMulOps<BE: Backend> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;
 
-    /// Computes `dst *= pt` in place.
+    /// Computes `res *= pt` in place.
     fn gbfv_mul_pt_assign<D>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         pt: &GBFVPlaintextPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -118,11 +118,11 @@ pub trait GBFVMulOps<BE: Backend> {
         B: GLWEInfos,
         T: GGLWEInfos;
 
-    /// Computes `dst = a b`, relinearized with `tsk`, with `ptxt_mod` prepared for the
+    /// Computes `res = a b`, relinearized with `tsk`, with `ptxt_mod` prepared for the
     /// degree and `base2k` of the ciphertexts.
     fn gbfv_mul<D, A, B, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         b: &B,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
@@ -135,11 +135,11 @@ pub trait GBFVMulOps<BE: Backend> {
         B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
-    /// Computes `dst *= a` in place, as [`Self::gbfv_mul`] does with `dst` as its first
+    /// Computes `res *= a` in place, as [`Self::gbfv_mul`] does with `res` as its first
     /// ciphertext.
     fn gbfv_mul_assign<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -165,10 +165,10 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GLWEInfos,
         T: GGLWEInfos;
 
-    /// Computes `dst = a^2`, as [`Self::gbfv_mul`] of `a` by itself.
+    /// Computes `res = a^2`, as [`Self::gbfv_mul`] of `a` by itself.
     fn gbfv_square<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -179,10 +179,10 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
-    /// Computes `dst = dst^2` in place.
+    /// Computes `res = res^2` in place.
     fn gbfv_square_assign<D, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -200,11 +200,11 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GLWEInfos,
         T: GGLWEInfos;
 
-    /// Computes `dst = a b`, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`]: the same result as
+    /// Computes `res = a b`, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`]: the same result as
     /// [`Self::gbfv_mul`] of `b` by `a`, bit for bit, without the product by `t`.
     fn gbfv_mul_prepared<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         b: &GBFVCiphertextPrepared<BE>,
         tsk: &H,
@@ -215,10 +215,10 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
-    /// Computes `dst *= b` in place, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`].
+    /// Computes `res *= b` in place, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`].
     fn gbfv_mul_prepared_assign<D, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         b: &GBFVCiphertextPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,

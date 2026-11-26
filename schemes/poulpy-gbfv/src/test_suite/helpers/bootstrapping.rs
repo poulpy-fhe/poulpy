@@ -671,15 +671,15 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
                 }
                 InnerProduct => {
                     let bytes: usize = module.gbfv_inner_product_tmp_bytes(
+                        sparse_k,
                         &out,
                         &cur,
                         setup.grid(),
-                        sparse_k,
                         &dense_to_sparse,
                         &sparse_to_dense,
                     );
                     with_scratch::<BE, _>(bytes, |s| {
-                        module.gbfv_inner_product(setup.grid(), &mut out, &cur, sparse_k, &dense_to_sparse, &sparse_to_dense, s)
+                        module.gbfv_inner_product(sparse_k, &mut out, &cur, setup.grid(), &dense_to_sparse, &sparse_to_dense, s)
                     })
                     .unwrap();
                 }

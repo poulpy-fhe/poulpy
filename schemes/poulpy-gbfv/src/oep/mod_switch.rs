@@ -22,7 +22,7 @@ pub unsafe trait GBFVModSwitchImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_mod_switch_reference`](crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_reference)
     /// bit for bit, within [`Self::gbfv_mod_switch_tmp_bytes`].
-    fn gbfv_mod_switch<D, A>(module: &Module<Self>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
+    fn gbfv_mod_switch<D, A>(module: &Module<Self>, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>;
@@ -32,7 +32,7 @@ pub unsafe trait GBFVModSwitchImpl: Backend<ZnxWord = i64> {
     /// bit for bit, within [`Self::gbfv_mod_switch_tmp_bytes`].
     fn gbfv_mod_switch_assign<D>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         k: TorusPrecision,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -57,7 +57,7 @@ macro_rules! impl_gbfv_mod_switch_reference_full {
 
             fn gbfv_mod_switch<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -65,19 +65,19 @@ macro_rules! impl_gbfv_mod_switch_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_reference(module, dst, a, scratch)
+                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_reference(module, res, a, scratch)
             }
 
             fn gbfv_mod_switch_assign<D>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 k: ::poulpy_core::layouts::TorusPrecision,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self> + ::poulpy_core::layouts::SetK,
             {
-                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_assign_reference(module, dst, k, scratch)
+                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_assign_reference(module, res, k, scratch)
             }
         }
     };

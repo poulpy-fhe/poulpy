@@ -23,9 +23,9 @@ pub(crate) fn gbfv_round_to_grid_tmp_bytes_derived<BE: GBFVGridImpl>(
 
 pub(crate) fn gbfv_round_to_grid_derived<BE, D, A>(
     module: &Module<BE>,
-    grid: &GBFVGrid<BE>,
-    dst: &mut D,
+    res: &mut D,
     a: &A,
+    grid: &GBFVGrid<BE>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -34,19 +34,19 @@ where
     A: GBFVCiphertextToBackendRef<BE>,
 {
     const OP: &str = "gbfv_round_to_grid";
-    check_grid_operands(OP, module.n(), &*dst, a)?;
+    check_grid_operands(OP, module.n(), &*res, a)?;
     check_scratch(
         OP,
-        BE::gbfv_round_to_grid_tmp_bytes(module, dst.n().as_usize(), grid),
+        BE::gbfv_round_to_grid_tmp_bytes(module, res.n().as_usize(), grid),
         scratch.available(),
     )?;
     {
         let a = GLWEToBackendRef::<BE>::to_backend_ref(a);
-        let mut res = GLWEToBackendMut::<BE>::to_backend_mut(dst);
+        let mut res = GLWEToBackendMut::<BE>::to_backend_mut(res);
         BE::gbfv_round_to_grid_with_plan(module, grid.plan(), &mut res, &a, scratch);
     }
-    GLWEToBackendMut::<BE>::set_canonical(dst, true);
-    dst.set_noise(None);
-    dst.set_ptxt_mod(grid.modulus().clone());
+    GLWEToBackendMut::<BE>::set_canonical(res, true);
+    res.set_noise(None);
+    res.set_ptxt_mod(grid.modulus().clone());
     Ok(())
 }

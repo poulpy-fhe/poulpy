@@ -30,7 +30,7 @@ pub unsafe trait GBFVScaledTraceImpl: Backend<ZnxWord = i64> {
     fn gbfv_scaled_trace<D, A, H>(
         module: &Module<Self>,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, Self>,
@@ -46,7 +46,7 @@ pub unsafe trait GBFVScaledTraceImpl: Backend<ZnxWord = i64> {
     fn gbfv_scaled_trace_assign<D, H>(
         module: &Module<Self>,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -89,7 +89,7 @@ macro_rules! impl_gbfv_scaled_trace_reference_full {
             fn gbfv_scaled_trace<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 subring_n: ::poulpy_core::layouts::Degree,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 keys: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -100,14 +100,14 @@ macro_rules! impl_gbfv_scaled_trace_reference_full {
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::scaled_trace::GBFVScaledTraceReference::gbfv_scaled_trace_reference(
-                    module, subring_n, dst, a, keys, scratch,
+                    module, subring_n, res, a, keys, scratch,
                 )
             }
 
             fn gbfv_scaled_trace_assign<D, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 subring_n: ::poulpy_core::layouts::Degree,
-                dst: &mut D,
+                res: &mut D,
                 keys: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -116,7 +116,7 @@ macro_rules! impl_gbfv_scaled_trace_reference_full {
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::scaled_trace::GBFVScaledTraceReference::gbfv_scaled_trace_assign_reference(
-                    module, subring_n, dst, keys, scratch,
+                    module, subring_n, res, keys, scratch,
                 )
             }
         }

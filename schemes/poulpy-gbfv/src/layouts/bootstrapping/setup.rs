@@ -873,11 +873,11 @@ where
                 (None, None) => None,
             };
             module.gbfv_linear_transformation_encode_host(
-                moduli.encoder(),
                 matrix,
                 dim,
                 folding.as_deref(),
                 Some(modulus),
+                moduli.encoder(),
                 scratch,
             )
         })

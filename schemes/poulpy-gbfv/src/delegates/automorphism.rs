@@ -21,7 +21,7 @@ impl<BE: GBFVAutomorphismImpl> GBFVAutomorphismOps<BE> for Module<BE> {
     fn gbfv_automorphism<D, A, H>(
         &self,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -31,14 +31,14 @@ impl<BE: GBFVAutomorphismImpl> GBFVAutomorphismOps<BE> for Module<BE> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
     {
-        BE::gbfv_automorphism(self, galois, dst, a, keys, scratch)
+        BE::gbfv_automorphism(self, galois, res, a, keys, scratch)
     }
 
-    fn gbfv_automorphism_assign<D, H>(&self, galois: i64, dst: &mut D, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_automorphism_assign<D, H>(&self, galois: i64, res: &mut D, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
     {
-        BE::gbfv_automorphism_assign(self, galois, dst, keys, scratch)
+        BE::gbfv_automorphism_assign(self, galois, res, keys, scratch)
     }
 }

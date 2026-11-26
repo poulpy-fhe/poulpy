@@ -31,7 +31,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_mod_switch_reference`] for a destination of the layout of
     /// `res_infos` and a ciphertext of the layout of `a_infos`, and of
     /// [`Self::gbfv_mod_switch_assign_reference`] for `res_infos` and `a_infos` the layout of
-    /// `dst`: the larger of the two forms, the temporary of the `_assign` form, at most the
+    /// `res`: the larger of the two forms, the temporary of the `_assign` form, at most the
     /// layout of `res_infos`, and the core copies into it at any lower precision and out of it.
     fn gbfv_mod_switch_tmp_bytes_reference<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
@@ -50,37 +50,37 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         BE::scratch_aligned(self.glwe_bytes_of_from_infos(res_infos)) + copies
     }
 
-    /// Writes `a` at the precision of `dst` into `dst`: the core `glwe_copy`, which rounds to the
+    /// Writes `a` at the precision of `res` into `res`: the core `glwe_copy`, which rounds to the
     /// precision of a narrower destination, ties to even, and copies exactly into a wider one.
-    /// `dst` records the plaintext modulus of `a` and no noise estimate. Refuses, before writing,
+    /// `res` records the plaintext modulus of `a` and no noise estimate. Refuses, before writing,
     /// the operands
     /// [`GBFVModSwitchOps::gbfv_mod_switch`](crate::api::GBFVModSwitchOps::gbfv_mod_switch)
     /// documents.
-    fn gbfv_mod_switch_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mod_switch_reference<D, A>(&self, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch";
-        let recorded = check_mod_switch_operands(OP, self.n(), &*dst, a)?.clone();
-        check_scratch(OP, self.gbfv_mod_switch_tmp_bytes_reference(&*dst, a), scratch.available())?;
-        self.glwe_copy(dst, a, scratch);
-        dst.set_noise(None);
-        dst.set_ptxt_mod(recorded);
+        let recorded = check_mod_switch_operands(OP, self.n(), &*res, a)?.clone();
+        check_scratch(OP, self.gbfv_mod_switch_tmp_bytes_reference(&*res, a), scratch.available())?;
+        self.glwe_copy(res, a, scratch);
+        res.set_noise(None);
+        res.set_ptxt_mod(recorded);
         Ok(())
     }
 
-    /// Rounds `dst` to the precision `k` in place: the core `glwe_copy` of `dst` into a
+    /// Rounds `res` to the precision `k` in place: the core `glwe_copy` of `res` into a
     /// temporary at `k`, which rounds it there, ties to even, as
-    /// [`Self::gbfv_mod_switch_reference`] does, then `dst` narrowed to `k` within its
-    /// allocation and the exact copy of the temporary back. `dst` keeps its plaintext modulus and
+    /// [`Self::gbfv_mod_switch_reference`] does, then `res` narrowed to `k` within its
+    /// allocation and the exact copy of the temporary back. `res` keeps its plaintext modulus and
     /// records no noise estimate. Refuses, before writing, the operands
     /// [`GBFVModSwitchOps::gbfv_mod_switch_assign`](crate::api::GBFVModSwitchOps::gbfv_mod_switch_assign)
     /// documents.
     fn gbfv_mod_switch_assign_reference<D>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         k: TorusPrecision,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -89,23 +89,23 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch_assign";
-        let recorded = check_mod_switch_operands(OP, self.n(), &*dst, &*dst)?.clone();
+        let recorded = check_mod_switch_operands(OP, self.n(), &*res, &*res)?.clone();
         ensure!(
-            k.as_u32() > 0 && k <= dst.k(),
+            k.as_u32() > 0 && k <= res.k(),
             "{OP}: the precision must be positive and at most the ciphertext's"
         );
-        let layout: GLWELayout = GLWELayout { k, ..dst.glwe_layout() };
+        let layout: GLWELayout = GLWELayout { k, ..res.glwe_layout() };
         check_scratch(
             OP,
-            self.gbfv_mod_switch_tmp_bytes_reference(&*dst, &*dst),
+            self.gbfv_mod_switch_tmp_bytes_reference(&*res, &*res),
             scratch.available(),
         )?;
         let (mut tmp, mut rest) = scratch.borrow().take_glwe_scratch(&layout);
-        self.glwe_copy(&mut tmp, &*dst, &mut rest);
-        dst.set_k(k);
-        self.glwe_copy(dst, &tmp, &mut rest);
-        dst.set_noise(None);
-        dst.set_ptxt_mod(recorded);
+        self.glwe_copy(&mut tmp, &*res, &mut rest);
+        res.set_k(k);
+        self.glwe_copy(res, &tmp, &mut rest);
+        res.set_noise(None);
+        res.set_ptxt_mod(recorded);
         Ok(())
     }
 }

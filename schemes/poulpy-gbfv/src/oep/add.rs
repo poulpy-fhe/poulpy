@@ -24,7 +24,7 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_add_reference`](crate::reference::add::GBFVAddReference::gbfv_add_reference)
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
-    fn gbfv_add<D, A, B>(module: &Module<Self>, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
+    fn gbfv_add<D, A, B>(module: &Module<Self>, res: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
@@ -33,7 +33,7 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_add_assign_reference`](crate::reference::add::GBFVAddReference::gbfv_add_assign_reference)
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
-    fn gbfv_add_assign<D, A>(module: &Module<Self>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
+    fn gbfv_add_assign<D, A>(module: &Module<Self>, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>;
@@ -66,7 +66,7 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
     fn gbfv_add_pt<D, A>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         pt: &GBFVPlaintextScaled<Self>,
         scratch: &mut ScratchArena<'_, Self>,
@@ -80,7 +80,7 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
     fn gbfv_add_pt_assign<D>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         pt: &GBFVPlaintextScaled<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -99,7 +99,7 @@ macro_rules! impl_gbfv_add_reference_full {
 
             fn gbfv_add<D, A, B>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 b: &B,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -109,12 +109,12 @@ macro_rules! impl_gbfv_add_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 B: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_reference(module, dst, a, b, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_reference(module, res, a, b, scratch)
             }
 
             fn gbfv_add_assign<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -122,7 +122,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, dst, a, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, res, a, scratch)
             }
 
             fn gbfv_plaintext_scale_tmp_bytes<P>(
@@ -151,7 +151,7 @@ macro_rules! impl_gbfv_add_reference_full {
 
             fn gbfv_add_pt<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -160,19 +160,19 @@ macro_rules! impl_gbfv_add_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_reference(module, dst, a, pt, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_pt_reference(module, res, a, pt, scratch)
             }
 
             fn gbfv_add_pt_assign<D>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference(module, dst, pt, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_pt_assign_reference(module, res, pt, scratch)
             }
         }
     };

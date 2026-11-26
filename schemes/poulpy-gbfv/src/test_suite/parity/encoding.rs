@@ -40,7 +40,7 @@ where
                     &values,
                     module_ref.gbfv_encoding_tmp_bytes(n, &encoder_ref),
                     |a, rest| {
-                        module_ref.gbfv_encode_slots(&encoder_ref, &mut pt_ref, a, rest).unwrap();
+                        module_ref.gbfv_encode_slots(&mut pt_ref, a, &encoder_ref, rest).unwrap();
                     },
                 );
                 with_residues::<BT, _>(
@@ -48,7 +48,7 @@ where
                     &values,
                     module_test.gbfv_encoding_tmp_bytes(n, &encoder_test),
                     |a, rest| {
-                        module_test.gbfv_encode_slots(&encoder_test, &mut pt_test, a, rest).unwrap();
+                        module_test.gbfv_encode_slots(&mut pt_test, a, &encoder_test, rest).unwrap();
                     },
                 );
                 assert_eq!(
@@ -62,7 +62,7 @@ where
                     &dirty,
                     module_ref.gbfv_encoding_tmp_bytes(n, &encoder_ref),
                     |res, rest| {
-                        module_ref.gbfv_decode_slots(&encoder_ref, res, &pt_ref, rest).unwrap();
+                        module_ref.gbfv_decode_slots(res, &pt_ref, &encoder_ref, rest).unwrap();
                         download_host_residues(res)
                     },
                 );
@@ -71,7 +71,7 @@ where
                     &dirty,
                     module_test.gbfv_encoding_tmp_bytes(n, &encoder_test),
                     |res, rest| {
-                        module_test.gbfv_decode_slots(&encoder_test, res, &pt_test, rest).unwrap();
+                        module_test.gbfv_decode_slots(res, &pt_test, &encoder_test, rest).unwrap();
                         download_host_residues(res)
                     },
                 );

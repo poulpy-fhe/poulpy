@@ -39,14 +39,14 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         self.glwe_shift_tmp_bytes(res_size).max(self.glwe_normalize_tmp_bytes())
     }
 
-    /// Writes `a + b` into `dst`, which records the plaintext modulus `t` of `a` and `b`.
-    /// When `dst` holds every limb of each operand or the operand is canonical, the core
+    /// Writes `a + b` into `res`, which records the plaintext modulus `t` of `a` and `b`.
+    /// When `res` holds every limb of each operand or the operand is canonical, the core
     /// `glwe_add_into` adds them limb by limb; otherwise the operands are normalized into
-    /// `dst` by `glwe_lsh` and `glwe_lsh_add` with a zero shift, so no carry is lost to the
-    /// limbs `dst` drops. The sum is not normalized, and its noise estimate is cleared.
+    /// `res` by `glwe_lsh` and `glwe_lsh_add` with a zero shift, so no carry is lost to the
+    /// limbs `res` drops. The sum is not normalized, and its noise estimate is cleared.
     /// Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add`](crate::api::GBFVAddOps::gbfv_add) documents.
-    fn gbfv_add_reference<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_add_reference<D, A, B>(&self, res: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
@@ -54,39 +54,39 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add";
-        let ptxt_mod = check_add_operands(OP, self.n(), &*dst, a, b)?.clone();
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if dst.holds_limbs(a) && dst.holds_limbs(b) {
-            self.glwe_add_into(dst, a, b);
+        let ptxt_mod = check_add_operands(OP, self.n(), &*res, a, b)?.clone();
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        if res.holds_limbs(a) && res.holds_limbs(b) {
+            self.glwe_add_into(res, a, b);
         } else {
-            self.glwe_lsh(dst, a, 0, scratch);
-            self.glwe_lsh_add(dst, b, 0, scratch);
+            self.glwe_lsh(res, a, 0, scratch);
+            self.glwe_lsh_add(res, b, 0, scratch);
         }
-        dst.set_noise(None);
-        dst.set_ptxt_mod(ptxt_mod);
+        res.set_noise(None);
+        res.set_ptxt_mod(ptxt_mod);
         Ok(())
     }
 
-    /// Adds `a` to `dst` in place, as [`Self::gbfv_add_reference`] does with `dst` as its
-    /// first operand: the core `glwe_add_assign` when `dst` holds every limb of `a` or `a` is
+    /// Adds `a` to `res` in place, as [`Self::gbfv_add_reference`] does with `res` as its
+    /// first operand: the core `glwe_add_assign` when `res` holds every limb of `a` or `a` is
     /// canonical, `glwe_lsh_add` with a zero shift otherwise. The sum is not normalized, and
     /// its noise estimate is cleared. Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add_assign`](crate::api::GBFVAddOps::gbfv_add_assign) documents.
-    fn gbfv_add_assign_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_add_assign_reference<D, A>(&self, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_assign";
-        check_add_operands(OP, self.n(), &*dst, &*dst, a)?;
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if dst.holds_limbs(a) {
-            self.glwe_add_assign(dst, a);
+        check_add_operands(OP, self.n(), &*res, &*res, a)?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        if res.holds_limbs(a) {
+            self.glwe_add_assign(res, a);
         } else {
-            self.glwe_lsh_add(dst, a, 0, scratch);
+            self.glwe_lsh_add(res, a, 0, scratch);
         }
-        dst.set_noise(None);
+        res.set_noise(None);
         Ok(())
     }
 
@@ -132,15 +132,15 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Writes `a + pt` into `dst`: the scaled plaintext added to the body of `a` by the core
-    /// `glwe_add_into`. When `dst` cannot hold `a` whole, `a` is first normalized into `dst`
+    /// Writes `a + pt` into `res`: the scaled plaintext added to the body of `a` by the core
+    /// `glwe_add_into`. When `res` cannot hold `a` whole, `a` is first normalized into `res`
     /// by `glwe_lsh` with a zero shift, and the plaintext added by `glwe_add_assign`. The sum
     /// is not normalized, records `t` and keeps no noise estimate. Its scratch is
     /// [`Self::gbfv_add_tmp_bytes_reference`]. Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add_pt`](crate::api::GBFVAddOps::gbfv_add_pt) documents.
     fn gbfv_add_pt_reference<D, A>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -151,27 +151,27 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt";
-        let ptxt_mod = check_add_pt_operands(OP, self.n(), &*dst, a, pt)?.clone();
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        if dst.holds_limbs(a) {
-            self.glwe_add_into(dst, a, pt);
+        let ptxt_mod = check_add_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        if res.holds_limbs(a) {
+            self.glwe_add_into(res, a, pt);
         } else {
-            self.glwe_lsh(dst, a, 0, scratch);
-            self.glwe_add_assign(dst, pt);
+            self.glwe_lsh(res, a, 0, scratch);
+            self.glwe_add_assign(res, pt);
         }
-        dst.set_noise(None);
-        dst.set_ptxt_mod(ptxt_mod);
+        res.set_noise(None);
+        res.set_ptxt_mod(ptxt_mod);
         Ok(())
     }
 
-    /// Adds the scaled plaintext `pt` to the body of `dst` in place by the core
+    /// Adds the scaled plaintext `pt` to the body of `res` in place by the core
     /// `glwe_add_assign`. The sum is not normalized and keeps no noise estimate. Its scratch is
     /// [`Self::gbfv_add_tmp_bytes_reference`]. Refuses, before writing, the operands
     /// [`GBFVAddOps::gbfv_add_pt_assign`](crate::api::GBFVAddOps::gbfv_add_pt_assign)
     /// documents.
     fn gbfv_add_pt_assign_reference<D>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -180,10 +180,10 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_add_pt_assign";
-        check_add_pt_operands(OP, self.n(), &*dst, &*dst, pt)?;
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(dst.size()), scratch.available())?;
-        self.glwe_add_assign(dst, pt);
-        dst.set_noise(None);
+        check_add_pt_operands(OP, self.n(), &*res, &*res, pt)?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        self.glwe_add_assign(res, pt);
+        res.set_noise(None);
         Ok(())
     }
 }

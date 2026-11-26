@@ -96,31 +96,31 @@ pub unsafe trait GBFVEncodingImpl: Backend {
     /// [`Self::gbfv_encode_slots_with_plan`] under its plans.
     fn gbfv_encode_slots<R, A>(
         module: &Module<Self>,
-        encoder: &GBFVBatchEncoder<Self>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         R: GBFVPlaintextToBackendMut<Self>,
         A: GBFVResiduesToBackendRef<Self>,
     {
-        gbfv_encode_slots_derived(module, encoder, res, a, scratch)
+        gbfv_encode_slots_derived(module, res, a, encoder, scratch)
     }
 
     /// Default body: `gbfv_decode_slots_derived`, the checks of the encoder, then
     /// [`Self::gbfv_decode_slots_with_plan`] under its plans.
     fn gbfv_decode_slots<R, A>(
         module: &Module<Self>,
-        encoder: &GBFVBatchEncoder<Self>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         R: GBFVResiduesToBackendMut<Self>,
         A: GBFVPlaintextToBackendRef<Self>,
     {
-        gbfv_decode_slots_derived(module, encoder, res, a, scratch)
+        gbfv_decode_slots_derived(module, res, a, encoder, scratch)
     }
 }

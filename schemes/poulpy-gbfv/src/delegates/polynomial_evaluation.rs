@@ -61,7 +61,7 @@ where
 
     fn gbfv_polynomial_eval<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         x: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
@@ -73,7 +73,7 @@ where
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval(self, dst, x, poly, ptxt_mod, tsk, scratch)
+        BE::gbfv_polynomial_eval(self, res, x, poly, ptxt_mod, tsk, scratch)
     }
 }
 

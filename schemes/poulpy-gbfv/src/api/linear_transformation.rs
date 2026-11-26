@@ -49,14 +49,14 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     /// [`Self::gbfv_linear_transformation_encode_host_tmp_bytes`].
     fn gbfv_linear_transformation_encode_host(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         matrix: &GBFVSparseMatrix,
         n: usize,
         folding: Option<&[IBig]>,
         defining_modulus: Option<&GBFVPlaintextModulus>,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVLinearTransformation> {
-        linear_transformation_from_matrix(self, encoder, matrix, n, folding, defining_modulus, scratch)
+        linear_transformation_from_matrix(self, matrix, n, folding, defining_modulus, encoder, scratch)
     }
 }
 
@@ -71,11 +71,11 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 /// are prepared once, `c sigma_b(a)` is summed per giant step at the offset `k_c`, which
 /// multiplies by each `c` exactly, and each sum is mapped by its giant automorphism `sigma_g`. So
 ///
-/// `dst = sum_g sigma_g(sum_b c_(b, g) sigma_b(a))`,
+/// `res = sum_g sigma_g(sum_b c_(b, g) sigma_b(a))`,
 ///
 /// with the integer constants `c` of the map and the automorphisms `+-5^j` and `X -> X^-1` of
 /// its schedule, Magma's. As in [`GBFVMulOps::gbfv_mul_pt`](crate::api::GBFVMulOps), an integer
-/// multiplier needs no scaling, so `dst` decrypts to that integer combination of the
+/// multiplier needs no scaling, so `res` decrypts to that integer combination of the
 /// automorphic images of the message, modulo the plaintext modulus `t` of `a`, which it
 /// records; each automorphism must fix `t`, so `t` is an integer in practice, the BFV domain the
 /// bootstrapping evaluates its maps in. With `t` the modulus `p^e` of the map, or the defining
@@ -114,10 +114,10 @@ pub trait GBFVLinearTransformationOps<BE: Backend> {
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    /// Computes `dst = M(a)`, `M` the prepared `map`, with the automorphism keys of `keys`.
+    /// Computes `res = M(a)`, `M` the prepared `map`, with the automorphism keys of `keys`.
     fn gbfv_linear_transformation_eval<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         map: &GBFVLinearTransformationPrepared<BE>,
         keys: &H,

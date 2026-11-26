@@ -121,15 +121,15 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             .expect("gbfv linear transformation: scratch size overflows usize")
     }
 
-    /// Writes the map of `a` into `dst`: core's preparation of the baby rotations into a cache
-    /// from the arena, then core's evaluation of the transform into `dst` at the offset of the
-    /// width of the constants. `dst` records the plaintext modulus of `a` and no noise estimate.
+    /// Writes the map of `a` into `res`: core's preparation of the baby rotations into a cache
+    /// from the arena, then core's evaluation of the transform into `res` at the offset of the
+    /// width of the constants. `res` records the plaintext modulus of `a` and no noise estimate.
     /// Refuses, before writing, the operands
     /// [`GBFVLinearTransformationOps::gbfv_linear_transformation_eval`](crate::api::GBFVLinearTransformationOps::gbfv_linear_transformation_eval)
     /// documents.
     fn gbfv_linear_transformation_eval_reference<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         map: &GBFVLinearTransformationPrepared<BE>,
         keys: &H,
@@ -142,21 +142,21 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
         const OP: &str = "gbfv_linear_transformation_eval";
-        let recorded = check_linear_transformation_operands(OP, self.n(), &*dst, a, map)?.clone();
-        // The keys core looks up: the baby rotations covering `a`, the giant ones covering `dst`.
+        let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?.clone();
+        // The keys core looks up: the baby rotations covering `a`, the giant ones covering `res`.
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
-        for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), dst.k())] {
+        for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), res.k())] {
             for r in rotations.into_iter().filter(|&r| r != 0) {
                 let galois: i64 = galois_element(r, 2 * a.n().as_usize() as i64);
-                key_layouts.push(check_automorphism_key(OP, &*dst, keys, galois, k)?.gglwe_layout());
+                key_layouts.push(check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout());
             }
         }
         // The widest key sizes the query; without an automorphism, no key is read.
         let key_layout: GGLWELayout = key_layouts
             .into_iter()
             .max_by_key(|layout| (layout.dnum.as_usize(), layout.max_input_k()))
-            .unwrap_or_else(|| GGLWELayout::covering(&*dst));
-        let bytes: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*dst, a, map, &key_layout);
+            .unwrap_or_else(|| GGLWELayout::covering(&*res));
+        let bytes: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &key_layout);
         check_scratch(OP, bytes, scratch.available())?;
 
         let plan = map.plan();
@@ -164,9 +164,9 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             .borrow()
             .take_glwe_linear_transformation_baby_steps_scratch(self, &plan, a);
         self.glwe_linear_transformation_baby_steps_prepare(&mut babies, a, keys, &mut rest.borrow());
-        self.glwe_linear_transformation_eval_into(map.width().as_usize(), dst, &babies, map.transform(), keys, &mut rest);
-        dst.set_noise(None);
-        dst.set_ptxt_mod(recorded);
+        self.glwe_linear_transformation_eval_into(map.width().as_usize(), res, &babies, map.transform(), keys, &mut rest);
+        res.set_noise(None);
+        res.set_ptxt_mod(recorded);
         Ok(())
     }
 }

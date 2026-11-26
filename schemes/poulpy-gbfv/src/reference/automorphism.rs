@@ -44,18 +44,18 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
             .max(self.glwe_shift_tmp_bytes(res_infos.max_size()))
     }
 
-    /// Writes `sigma(a)` into `dst`, `sigma: X -> X^galois`: the core `glwe_automorphism`
-    /// with the key of `keys` for `galois`; when `dst` is narrower than `a`, `a` is first
+    /// Writes `sigma(a)` into `res`, `sigma: X -> X^galois`: the core `glwe_automorphism`
+    /// with the key of `keys` for `galois`; when `res` is narrower than `a`, `a` is first
     /// normalized into it by `glwe_lsh` with a zero shift and the automorphism applied in
     /// place, so the key covers the narrower width. The identity, `galois = 1` modulo `2N`,
-    /// takes no key: `a` is normalized into `dst`. `dst` records `t` and no noise estimate.
+    /// takes no key: `a` is normalized into `res`. `res` records `t` and no noise estimate.
     /// Refuses, before writing, the operands
     /// [`GBFVAutomorphismOps::gbfv_automorphism`](crate::api::GBFVAutomorphismOps::gbfv_automorphism)
     /// documents.
     fn gbfv_automorphism_reference<D, A, H>(
         &self,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -67,39 +67,39 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_automorphism";
-        let recorded = check_automorphism_operands(OP, self.n(), &*dst, a, galois)?.clone();
-        if is_identity(galois, dst.n().as_usize()) {
-            check_scratch(OP, self.glwe_shift_tmp_bytes(dst.max_size()), scratch.available())?;
-            self.glwe_lsh(dst, a, 0, scratch);
+        let recorded = check_automorphism_operands(OP, self.n(), &*res, a, galois)?.clone();
+        if is_identity(galois, res.n().as_usize()) {
+            check_scratch(OP, self.glwe_shift_tmp_bytes(res.max_size()), scratch.available())?;
+            self.glwe_lsh(res, a, 0, scratch);
         } else {
-            let switch_k: TorusPrecision = a.k().min(dst.k());
-            let key = check_automorphism_key(OP, &*dst, keys, galois, switch_k)?;
+            let switch_k: TorusPrecision = a.k().min(res.k());
+            let key = check_automorphism_key(OP, &*res, keys, galois, switch_k)?;
             check_scratch(
                 OP,
-                self.gbfv_automorphism_tmp_bytes_reference(&*dst, a, &key),
+                self.gbfv_automorphism_tmp_bytes_reference(&*res, a, &key),
                 scratch.available(),
             )?;
-            if dst.k() < a.k() {
-                self.glwe_lsh(dst, a, 0, scratch);
-                self.glwe_automorphism_assign(dst, &key, scratch);
+            if res.k() < a.k() {
+                self.glwe_lsh(res, a, 0, scratch);
+                self.glwe_automorphism_assign(res, &key, scratch);
             } else {
-                self.glwe_automorphism(dst, a, &key, scratch);
+                self.glwe_automorphism(res, a, &key, scratch);
             }
         }
-        dst.set_noise(None);
-        dst.set_ptxt_mod(recorded);
+        res.set_noise(None);
+        res.set_ptxt_mod(recorded);
         Ok(())
     }
 
-    /// Applies `sigma: X -> X^galois` to `dst` in place: the core `glwe_automorphism_assign`
-    /// with the key of `keys` for `galois`; the identity leaves the digits as they are. `dst`
+    /// Applies `sigma: X -> X^galois` to `res` in place: the core `glwe_automorphism_assign`
+    /// with the key of `keys` for `galois`; the identity leaves the digits as they are. `res`
     /// keeps no noise estimate. Refuses, before writing, the operands
     /// [`GBFVAutomorphismOps::gbfv_automorphism_assign`](crate::api::GBFVAutomorphismOps::gbfv_automorphism_assign)
     /// documents.
     fn gbfv_automorphism_assign_reference<D, H>(
         &self,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -109,19 +109,19 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_automorphism_assign";
-        check_automorphism_operands(OP, self.n(), &*dst, &*dst, galois)?;
-        if is_identity(galois, dst.n().as_usize()) {
-            dst.set_noise(None);
+        check_automorphism_operands(OP, self.n(), &*res, &*res, galois)?;
+        if is_identity(galois, res.n().as_usize()) {
+            res.set_noise(None);
             return Ok(());
         }
-        let key = check_automorphism_key(OP, &*dst, keys, galois, dst.k())?;
+        let key = check_automorphism_key(OP, &*res, keys, galois, res.k())?;
         check_scratch(
             OP,
-            self.gbfv_automorphism_tmp_bytes_reference(&*dst, &*dst, &key),
+            self.gbfv_automorphism_tmp_bytes_reference(&*res, &*res, &key),
             scratch.available(),
         )?;
-        self.glwe_automorphism_assign(dst, &key, scratch);
-        dst.set_noise(None);
+        self.glwe_automorphism_assign(res, &key, scratch);
+        res.set_noise(None);
         Ok(())
     }
 }

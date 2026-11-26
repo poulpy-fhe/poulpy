@@ -17,18 +17,18 @@ impl<BE: GBFVModSwitchImpl> GBFVModSwitchOps<BE> for Module<BE> {
         BE::gbfv_mod_switch_tmp_bytes(self, res_infos, a_infos)
     }
 
-    fn gbfv_mod_switch<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mod_switch<D, A>(&self, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_mod_switch(self, dst, a, scratch)
+        BE::gbfv_mod_switch(self, res, a, scratch)
     }
 
-    fn gbfv_mod_switch_assign<D>(&self, dst: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mod_switch_assign<D>(&self, res: &mut D, k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE> + SetK,
     {
-        BE::gbfv_mod_switch_assign(self, dst, k, scratch)
+        BE::gbfv_mod_switch_assign(self, res, k, scratch)
     }
 }

@@ -17,30 +17,30 @@ impl<BE: GBFVEncodingImpl> GBFVEncodingOps<BE> for Module<BE> {
 
     fn gbfv_encode_slots<R, A>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         R: GBFVPlaintextToBackendMut<BE>,
         A: GBFVResiduesToBackendRef<BE>,
     {
-        BE::gbfv_encode_slots(self, encoder, res, a, scratch)
+        BE::gbfv_encode_slots(self, res, a, encoder, scratch)
     }
 
     fn gbfv_decode_slots<R, A>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         R: GBFVResiduesToBackendMut<BE>,
         A: GBFVPlaintextToBackendRef<BE>,
     {
-        BE::gbfv_decode_slots(self, encoder, res, a, scratch)
+        BE::gbfv_decode_slots(self, res, a, encoder, scratch)
     }
 }
 

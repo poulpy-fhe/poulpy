@@ -51,7 +51,7 @@ pub unsafe trait GBFVLinearTransformationImpl: Backend<ZnxWord = i64> {
     /// bit for bit, within [`Self::gbfv_linear_transformation_eval_tmp_bytes`].
     fn gbfv_linear_transformation_eval<D, A, H>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         map: &GBFVLinearTransformationPrepared<Self>,
         keys: &H,
@@ -108,7 +108,7 @@ macro_rules! impl_gbfv_linear_transformation_reference_full {
 
             fn gbfv_linear_transformation_eval<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 map: &$crate::layouts::GBFVLinearTransformationPrepared<Self>,
                 keys: &H,
@@ -120,7 +120,7 @@ macro_rules! impl_gbfv_linear_transformation_reference_full {
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self> + ::poulpy_core::layouts::GetTensorKey<Self>,
             {
                 $crate::reference::linear_transformation::GBFVLinearTransformationReference::gbfv_linear_transformation_eval_reference(
-                    module, dst, a, map, keys, scratch,
+                    module, res, a, map, keys, scratch,
                 )
             }
         }

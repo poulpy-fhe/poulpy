@@ -25,7 +25,7 @@ impl<BE: GBFVScaledTraceImpl> GBFVScaledTraceOps<BE> for Module<BE> {
     fn gbfv_scaled_trace<D, A, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -35,13 +35,13 @@ impl<BE: GBFVScaledTraceImpl> GBFVScaledTraceOps<BE> for Module<BE> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>,
     {
-        BE::gbfv_scaled_trace(self, subring_n, dst, a, keys, scratch)
+        BE::gbfv_scaled_trace(self, subring_n, res, a, keys, scratch)
     }
 
     fn gbfv_scaled_trace_assign<D, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -49,6 +49,6 @@ impl<BE: GBFVScaledTraceImpl> GBFVScaledTraceOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
     {
-        BE::gbfv_scaled_trace_assign(self, subring_n, dst, keys, scratch)
+        BE::gbfv_scaled_trace_assign(self, subring_n, res, keys, scratch)
     }
 }

@@ -338,10 +338,10 @@ where
         let bytes: usize = {
             let (dense_to_sparse, sparse_to_dense) = run.keys().encapsulation_keys();
             module.gbfv_inner_product_tmp_bytes(
+                run.sparse_k(),
                 &out_layout,
                 &input,
                 run.setup().grid(),
-                run.sparse_k(),
                 dense_to_sparse,
                 sparse_to_dense,
             )
@@ -351,10 +351,10 @@ where
             let (dense_to_sparse, sparse_to_dense) = run.keys().encapsulation_keys();
             module
                 .gbfv_inner_product(
-                    run.setup().grid(),
+                    run.sparse_k(),
                     &mut dst,
                     &input,
-                    run.sparse_k(),
+                    run.setup().grid(),
                     &dense_to_sparse.to_backend_ref(),
                     &sparse_to_dense.to_backend_ref(),
                     &mut scratch.borrow(),

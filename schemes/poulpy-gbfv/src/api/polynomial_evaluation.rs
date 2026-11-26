@@ -72,12 +72,12 @@ pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
         A: GLWEInfos,
         T: GGLWEInfos;
 
-    /// Computes `dst = f(x)`, `f` precomputed for the plaintext modulus of `x` and `ptxt_mod`,
+    /// Computes `res = f(x)`, `f` precomputed for the plaintext modulus of `x` and `ptxt_mod`,
     /// prepared for the layout of `x`, relinearized with `tsk`.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_polynomial_eval<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         x: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,

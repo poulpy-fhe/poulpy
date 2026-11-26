@@ -23,10 +23,10 @@ pub unsafe trait GBFVInnerProductImpl: GBFVGridImpl {
     /// less than the body takes.
     fn gbfv_inner_product_tmp_bytes<R, A, K1, K2>(
         module: &Module<Self>,
+        sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
         grid: &GBFVGrid<Self>,
-        sparse_k: TorusPrecision,
         dense_to_sparse_infos: &K1,
         sparse_to_dense_infos: &K2,
     ) -> usize
@@ -42,10 +42,10 @@ pub unsafe trait GBFVInnerProductImpl: GBFVGridImpl {
     #[allow(clippy::too_many_arguments)]
     fn gbfv_inner_product<D, A>(
         module: &Module<Self>,
-        grid: &GBFVGrid<Self>,
-        dst: &mut D,
-        a: &A,
         sparse_k: TorusPrecision,
+        res: &mut D,
+        a: &A,
+        grid: &GBFVGrid<Self>,
         dense_to_sparse: &GGLWEPreparedBackendRef<'_, Self>,
         sparse_to_dense: &GGLWEPreparedBackendRef<'_, Self>,
         scratch: &mut ScratchArena<'_, Self>,
@@ -62,10 +62,10 @@ macro_rules! impl_gbfv_inner_product_reference_full {
         unsafe impl $crate::oep::GBFVInnerProductImpl for $be {
             fn gbfv_inner_product_tmp_bytes<R, A, K1, K2>(
                 module: &::poulpy_hal::layouts::Module<Self>,
+                sparse_k: ::poulpy_core::layouts::TorusPrecision,
                 res_infos: &R,
                 a_infos: &A,
                 grid: &$crate::layouts::GBFVGrid<Self>,
-                sparse_k: ::poulpy_core::layouts::TorusPrecision,
                 dense_to_sparse_infos: &K1,
                 sparse_to_dense_infos: &K2,
             ) -> usize
@@ -77,10 +77,10 @@ macro_rules! impl_gbfv_inner_product_reference_full {
             {
                 $crate::reference::inner_product::GBFVInnerProductReference::gbfv_inner_product_tmp_bytes_reference(
                     module,
+                    sparse_k,
                     res_infos,
                     a_infos,
                     grid,
-                    sparse_k,
                     dense_to_sparse_infos,
                     sparse_to_dense_infos,
                 )
@@ -88,10 +88,10 @@ macro_rules! impl_gbfv_inner_product_reference_full {
 
             fn gbfv_inner_product<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                grid: &$crate::layouts::GBFVGrid<Self>,
-                dst: &mut D,
-                a: &A,
                 sparse_k: ::poulpy_core::layouts::TorusPrecision,
+                res: &mut D,
+                a: &A,
+                grid: &$crate::layouts::GBFVGrid<Self>,
                 dense_to_sparse: &::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self>,
                 sparse_to_dense: &::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -102,10 +102,10 @@ macro_rules! impl_gbfv_inner_product_reference_full {
             {
                 $crate::reference::inner_product::GBFVInnerProductReference::gbfv_inner_product_reference(
                     module,
-                    grid,
-                    dst,
-                    a,
                     sparse_k,
+                    res,
+                    a,
+                    grid,
                     dense_to_sparse,
                     sparse_to_dense,
                     scratch,

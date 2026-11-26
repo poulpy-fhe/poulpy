@@ -119,7 +119,7 @@ where
     let slots: Vec<IBig> = pseudo_random(512 / sparsity, 5, 17);
     let mut pt: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 512, CT_BASE2K);
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(512, &encoder), |scratch| {
-        module.gbfv_encode_slots_host(&encoder, &mut pt, &slots, sparsity, scratch)
+        module.gbfv_encode_slots_host(&mut pt, &slots, sparsity, &encoder, scratch)
     })
     .unwrap();
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &ct_layout(512, 1), pt.encoded_k());

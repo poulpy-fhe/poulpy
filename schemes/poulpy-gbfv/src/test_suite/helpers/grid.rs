@@ -74,5 +74,5 @@ pub(crate) fn round_to_grid<BE: GBFVGridImpl>(
     a: &GBFVCiphertextOwned<BE>,
 ) -> Result<()> {
     let bytes: usize = module.gbfv_round_to_grid_tmp_bytes(dst.n().as_usize(), grid);
-    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_round_to_grid(grid, dst, a, scratch))
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_round_to_grid(dst, a, grid, scratch))
 }

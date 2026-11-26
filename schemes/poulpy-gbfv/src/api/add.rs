@@ -50,23 +50,23 @@ pub trait GBFVAddOps<BE: Backend> {
     /// `res_size` limbs.
     fn gbfv_add_tmp_bytes(&self, res_size: usize) -> usize;
 
-    /// Computes `dst = a + b`.
-    fn gbfv_add<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    /// Computes `res = a + b`.
+    fn gbfv_add<D, A, B>(&self, res: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         B: GBFVCiphertextToBackendRef<BE>;
 
-    /// Computes `dst += a` in place; `dst` must record the plaintext modulus of `a`.
-    fn gbfv_add_assign<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    /// Computes `res += a` in place; `res` must record the plaintext modulus of `a`.
+    fn gbfv_add_assign<D, A>(&self, res: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;
 
-    /// Computes `dst = a + pt`, with `pt` scaled for the layout of `dst`.
+    /// Computes `res = a + pt`, with `pt` scaled for the layout of `res`.
     fn gbfv_add_pt<D, A>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         pt: &GBFVPlaintextScaled<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -75,8 +75,8 @@ pub trait GBFVAddOps<BE: Backend> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;
 
-    /// Computes `dst += pt` in place, with `pt` scaled for the layout of `dst`.
-    fn gbfv_add_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    /// Computes `res += pt` in place, with `pt` scaled for the layout of `res`.
+    fn gbfv_add_pt_assign<D>(&self, res: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>;
 }

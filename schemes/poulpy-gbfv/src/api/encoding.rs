@@ -35,9 +35,9 @@ pub trait GBFVEncodingOps<BE: GBFVEncodingImpl> {
     /// `a` lying in `[0, q)` is a precondition: generic code cannot read device bytes.
     fn gbfv_encode_slots<R, A>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -48,9 +48,9 @@ pub trait GBFVEncodingOps<BE: GBFVEncodingImpl> {
     /// modulo `q`, into its slot values `res`.
     fn gbfv_decode_slots<R, A>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
         a: &A,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -83,10 +83,10 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
     fn gbfv_encode_slots_host<R>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
         slots: &[IBig],
         sparsity: usize,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -109,7 +109,7 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         scratch.scope(|arena| {
             let (mut a, mut rest) = arena.take_gbfv_residues_scratch(n, limbs);
             BE::copy_host_to_view(&mut GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut a).data, &stage);
-            self.gbfv_encode_slots(encoder, res, &a, &mut rest)
+            self.gbfv_encode_slots(res, &a, encoder, &mut rest)
         })
     }
 
@@ -123,10 +123,10 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
     fn gbfv_decode_slots_host<A>(
         &self,
-        encoder: &GBFVBatchEncoder<BE>,
         res: &mut [UBig],
         a: &A,
         sparsity: usize,
+        encoder: &GBFVBatchEncoder<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -146,7 +146,7 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         let mut stage: Vec<u8> = vec![0; GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)];
         scratch.scope(|arena| -> Result<()> {
             let (mut slots, mut rest) = arena.take_gbfv_residues_scratch(n, limbs);
-            self.gbfv_decode_slots(encoder, &mut slots, a, &mut rest)?;
+            self.gbfv_decode_slots(&mut slots, a, encoder, &mut rest)?;
             BE::copy_view_to_host(&GBFVResiduesToBackendRef::<BE>::to_backend_ref(&slots).data, &mut stage);
             Ok(())
         })?;

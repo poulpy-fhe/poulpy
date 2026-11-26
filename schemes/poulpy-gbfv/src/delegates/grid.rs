@@ -12,11 +12,11 @@ impl<BE: GBFVGridImpl> GBFVGridOps<BE> for Module<BE> {
         BE::gbfv_round_to_grid_tmp_bytes(self, n, grid)
     }
 
-    fn gbfv_round_to_grid<D, A>(&self, grid: &GBFVGrid<BE>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_round_to_grid<D, A>(&self, res: &mut D, a: &A, grid: &GBFVGrid<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_round_to_grid(self, grid, dst, a, scratch)
+        BE::gbfv_round_to_grid(self, res, a, grid, scratch)
     }
 }

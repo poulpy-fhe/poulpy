@@ -73,12 +73,12 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// polynomial and, for a ring setup, the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
     /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch`] to `poly_k`
-    /// before the polynomial when the precision differs, and the last step into `dst`.
+    /// before the polynomial when the precision differs, and the last step into `res`.
     ///
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`]: crate::oep::GBFVMulImpl::gbfv_mul_pt_assign
     fn gbfv_bootstrap<D, A, K>(
         module: &Module<Self>,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         setup: &GBFVBootstrappingSetupPrepared<Self>,
         keys: &K,
@@ -95,7 +95,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         A: GBFVCiphertextToBackendRef<Self>,
         K: GBFVBootstrappingKeys<Self>,
     {
-        gbfv_bootstrap_derived(module, dst, a, setup, keys, scratch)
+        gbfv_bootstrap_derived(module, res, a, setup, keys, scratch)
     }
 }
 

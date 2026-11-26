@@ -67,7 +67,7 @@ use crate::{
 /// read; the leading SlotToCoeff stages run at `leading_k`, the inner product and the trace at
 /// the setup's precision, each CoeffToSlot stage writes its output at its precision of `cts_k`,
 /// the polynomial runs at `poly_k` with the drop `poly_level_drop`, and each deferred SlotToCoeff
-/// stage writes its output at its precision of `deferred_k`. `dst` has the degree, `base2k` and
+/// stage writes its output at its precision of `deferred_k`. `res` has the degree, `base2k` and
 /// rank of the setup's layout and any precision up to its `k`; the last step writes it at that
 /// precision.
 ///
@@ -79,9 +79,9 @@ use crate::{
 /// # Errors
 ///
 /// Before writing, when the ciphertext does not record the setup's `t`, the setup is prepared
-/// for another degree, `base2k` or rank than `dst` or a lower precision, the ciphertext
-/// and `dst` differ in degree, `base2k` or rank or exceed the module degree,
-/// a key of the setup's Galois elements does not cover the wider of the ciphertext and `dst`,
+/// for another degree, `base2k` or rank than `res` or a lower precision, the ciphertext
+/// and `res` differ in degree, `base2k` or rank or exceed the module degree,
+/// a key of the setup's Galois elements does not cover the wider of the ciphertext and `res`,
 /// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key
 /// does not cover its input, a constant left unfolded (one slot) has no prepared multiplier,
 /// or `scratch` is below [`Self::gbfv_bootstrap_tmp_bytes`].
@@ -99,12 +99,12 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
         R: GLWEInfos,
         A: GLWEInfos;
 
-    /// Bootstraps `a` into `dst`, ring or field bootstrapping as `setup` was built for, with the
+    /// Bootstraps `a` into `res`, ring or field bootstrapping as `setup` was built for, with the
     /// keys `keys`, whose layouts ([`GBFVBootstrappingKeys::keys_layout`]) the scratch check
     /// reads.
     fn gbfv_bootstrap<D, A, K>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         keys: &K,

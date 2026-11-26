@@ -67,18 +67,18 @@ pub unsafe trait GBFVGridImpl: Backend<ZnxWord = i64> {
 
     /// Default body: `gbfv_round_to_grid_derived`, the checks of the operands, then
     /// [`Self::gbfv_round_to_grid_with_plan`] under the plan of `grid`, then the metadata of
-    /// `dst`.
+    /// `res`.
     fn gbfv_round_to_grid<D, A>(
         module: &Module<Self>,
-        grid: &GBFVGrid<Self>,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
+        grid: &GBFVGrid<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
     {
-        gbfv_round_to_grid_derived(module, grid, dst, a, scratch)
+        gbfv_round_to_grid_derived(module, res, a, grid, scratch)
     }
 }

@@ -23,9 +23,9 @@ pub(crate) fn gbfv_encoding_tmp_bytes_derived<BE: GBFVEncodingImpl>(
 
 pub(crate) fn gbfv_encode_slots_derived<BE, R, A>(
     module: &Module<BE>,
-    encoder: &GBFVBatchEncoder<BE>,
     res: &mut R,
     a: &A,
+    encoder: &GBFVBatchEncoder<BE>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -48,9 +48,9 @@ where
 
 pub(crate) fn gbfv_decode_slots_derived<BE, R, A>(
     module: &Module<BE>,
-    encoder: &GBFVBatchEncoder<BE>,
     res: &mut R,
     a: &A,
+    encoder: &GBFVBatchEncoder<BE>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where

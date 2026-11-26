@@ -20,12 +20,12 @@ use crate::{
 /// 1. the switch of `a` with `dense_to_sparse` into a sparse ciphertext of precision `sparse_k`,
 ///    Magma's modulus switch to `sparse_q = 2^sparse_k` and key switch, the core key switch
 ///    after the normalization of `a` at `sparse_k`;
-/// 2. its rounding to the grid of `M` into `dst`, Magma's modulus switch to `M` and
+/// 2. its rounding to the grid of `M` into `res`, Magma's modulus switch to `M` and
 ///    `ScaleAndRound`, which records `M` ([`GBFVGridOps`](crate::api::GBFVGridOps));
-/// 3. the switch of `dst` back to the dense secret with `sparse_to_dense`.
+/// 3. the switch of `res` back to the dense secret with `sparse_to_dense`.
 ///
 /// The rounding multiplies the error of the sparse ciphertext by `M`, so `sparse_k` must exceed
-/// `log2(M)` with the margin of that error, and `dst` must be wide enough for the switch back.
+/// `log2(M)` with the margin of that error, and `res` must be wide enough for the switch back.
 /// The result records `M` and has no noise estimate.
 ///
 /// # Errors
@@ -43,10 +43,10 @@ pub trait GBFVInnerProductOps<BE: GBFVGridImpl> {
     #[allow(clippy::too_many_arguments)]
     fn gbfv_inner_product_tmp_bytes<R, A, K1, K2>(
         &self,
+        sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
         grid: &GBFVGrid<BE>,
-        sparse_k: TorusPrecision,
         dense_to_sparse_infos: &K1,
         sparse_to_dense_infos: &K2,
     ) -> usize
@@ -56,14 +56,14 @@ pub trait GBFVInnerProductOps<BE: GBFVGridImpl> {
         K1: GGLWEInfos,
         K2: GGLWEInfos;
 
-    /// Writes the inner product of `a` into `dst`.
+    /// Writes the inner product of `a` into `res`.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_inner_product<D, A>(
         &self,
-        grid: &GBFVGrid<BE>,
-        dst: &mut D,
-        a: &A,
         sparse_k: TorusPrecision,
+        res: &mut D,
+        a: &A,
+        grid: &GBFVGrid<BE>,
         dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
         sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
         scratch: &mut ScratchArena<'_, BE>,

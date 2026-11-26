@@ -27,13 +27,13 @@ pub(crate) fn inner_product<BE: GBFVInnerProductImpl>(
 ) -> Result<()> {
     let sparse_k: TorusPrecision = TorusPrecision(sparse_k as u32);
     let bytes: usize =
-        bytes.unwrap_or_else(|| module.gbfv_inner_product_tmp_bytes(&*dst, a, grid, sparse_k, dense_to_sparse, sparse_to_dense));
+        bytes.unwrap_or_else(|| module.gbfv_inner_product_tmp_bytes(sparse_k, &*dst, a, grid, dense_to_sparse, sparse_to_dense));
     with_scratch::<BE, _>(bytes, |scratch| {
         module.gbfv_inner_product(
-            grid,
+            sparse_k,
             dst,
             a,
-            sparse_k,
+            grid,
             &dense_to_sparse.to_backend_ref(),
             &sparse_to_dense.to_backend_ref(),
             scratch,

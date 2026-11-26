@@ -26,7 +26,7 @@ pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
     fn gbfv_automorphism<D, A, H>(
         module: &Module<Self>,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, Self>,
@@ -42,7 +42,7 @@ pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
     fn gbfv_automorphism_assign<D, H>(
         module: &Module<Self>,
         galois: i64,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -75,7 +75,7 @@ macro_rules! impl_gbfv_automorphism_reference_full {
             fn gbfv_automorphism<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 galois: i64,
-                dst: &mut D,
+                res: &mut D,
                 a: &A,
                 keys: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -86,14 +86,14 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_reference(
-                    module, galois, dst, a, keys, scratch,
+                    module, galois, res, a, keys, scratch,
                 )
             }
 
             fn gbfv_automorphism_assign<D, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 galois: i64,
-                dst: &mut D,
+                res: &mut D,
                 keys: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -102,7 +102,7 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
                 $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_assign_reference(
-                    module, galois, dst, keys, scratch,
+                    module, galois, res, keys, scratch,
                 )
             }
         }

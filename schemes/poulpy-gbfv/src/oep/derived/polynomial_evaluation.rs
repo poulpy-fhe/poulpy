@@ -182,7 +182,7 @@ where
     fn mul_prepared_assign<H>(
         &self,
         module: &Module<BE>,
-        dst: &mut GBFVCiphertextOwned<BE>,
+        res: &mut GBFVCiphertextOwned<BE>,
         prepared: &Self::Prepared,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -191,26 +191,26 @@ where
         H: GetTensorKey<BE>,
     {
         if self.level_drop.as_u32() == 0 {
-            return module.gbfv_mul_prepared_assign(dst, prepared, tsk, scratch);
+            return module.gbfv_mul_prepared_assign(res, prepared, tsk, scratch);
         }
         // The product at the lower precision of its factors less the drop, into a temporary,
-        // then copied exactly into `dst` narrowed to it.
+        // then copied exactly into `res` narrowed to it.
         let giant_k: TorusPrecision = TorusPrecision(prepared.scaled_k().as_u32() - prepared.t_k().as_u32());
-        let k: TorusPrecision = product_k(dst.k(), giant_k, self.level_drop);
-        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*dst, k));
-        module.gbfv_mul_prepared(&mut product, &*dst, prepared, tsk, &mut rest)?;
-        dst.set_k(k);
-        module.gbfv_mod_switch(dst, &product, &mut rest)
+        let k: TorusPrecision = product_k(res.k(), giant_k, self.level_drop);
+        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*res, k));
+        module.gbfv_mul_prepared(&mut product, &*res, prepared, tsk, &mut rest)?;
+        res.set_k(k);
+        module.gbfv_mod_switch(res, &product, &mut rest)
     }
 
     fn add_assign(
         &self,
         module: &Module<BE>,
-        dst: &mut GBFVCiphertextOwned<BE>,
+        res: &mut GBFVCiphertextOwned<BE>,
         a: &GBFVCiphertextOwned<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        module.gbfv_add_assign(dst, a, scratch)
+        module.gbfv_add_assign(res, a, scratch)
     }
 
     /// `src` normalized into `res`, which records its plaintext modulus and no noise estimate.
@@ -420,7 +420,7 @@ where
     stored_powers(poly) * product + steps
 }
 
-/// Writes `f(x)` into `dst`, `f` precomputed by [`gbfv_polynomial_prepare_host_derived`]:
+/// Writes `f(x)` into `res`, `f` precomputed by [`gbfv_polynomial_prepare_host_derived`]:
 /// the powers of `x` the evaluation reads, each of depth `ceil(log2(power))`, by
 /// `gbfv_square` for a power of two and `gbfv_mul` of its top power of two by the
 /// rest otherwise, scheduled by core's power-basis generator; each baby step by the core
@@ -429,10 +429,10 @@ where
 /// giant power once per level with `t` in it. Every operation is a GBFV one through
 /// [`GBFVBSGSOps`]. The copy of `x` and its powers live through this one evaluation, so they
 /// are carved from the arena; the baby steps and the prepared giant powers stay on the heap,
-/// as in the CKKS evaluation. `dst` records `t` and no noise estimate.
+/// as in the CKKS evaluation. `res` records `t` and no noise estimate.
 pub(crate) fn gbfv_polynomial_eval_derived<BE, D, A, H>(
     module: &Module<BE>,
-    dst: &mut D,
+    res: &mut D,
     x: &A,
     poly: &GBFVPolynomialPrepared<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
@@ -449,10 +449,10 @@ where
     H: GetTensorKey<BE> + GGLWEInfos,
 {
     const OP: &str = "gbfv_polynomial_eval";
-    let recorded = check_polynomial_evaluation_operands(OP, module.n(), &*dst, x, poly, ptxt_mod)?.clone();
+    let recorded = check_polynomial_evaluation_operands(OP, module.n(), &*res, x, poly, ptxt_mod)?.clone();
     check_scratch(
         OP,
-        gbfv_polynomial_eval_tmp_bytes_derived(module, &*dst, x, poly, ptxt_mod, tsk),
+        gbfv_polynomial_eval_tmp_bytes_derived(module, &*res, x, poly, ptxt_mod, tsk),
         scratch.available(),
     )?;
     // The powers of `x`, at its layout.
@@ -503,13 +503,13 @@ where
     }
     module.glwe_eval_giant_steps::<_, D, _, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, GBFVCiphertextViewMut<'_, BE>, _, H>(
         &ops,
-        dst,
+        res,
         &mut baby_steps,
         &basis,
         tsk,
         &mut scratch,
     )?;
-    dst.set_noise(None);
+    res.set_noise(None);
     Ok(())
 }
 

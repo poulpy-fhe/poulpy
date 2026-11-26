@@ -51,11 +51,11 @@ pub trait GBFVScaledTraceOps<BE: Backend> {
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `dst`.
+    /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `res`.
     fn gbfv_scaled_trace<D, A, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -65,11 +65,11 @@ pub trait GBFVScaledTraceOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE>;
 
-    /// Replaces `dst` by its scaled trace onto the subring of degree `subring_n`.
+    /// Replaces `res` by its scaled trace onto the subring of degree `subring_n`.
     fn gbfv_scaled_trace_assign<D, H>(
         &self,
         subring_n: Degree,
-        dst: &mut D,
+        res: &mut D,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>

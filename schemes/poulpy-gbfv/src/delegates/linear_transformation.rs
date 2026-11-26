@@ -31,7 +31,7 @@ impl<BE: GBFVLinearTransformationImpl> GBFVLinearTransformationOps<BE> for Modul
 
     fn gbfv_linear_transformation_eval<D, A, H>(
         &self,
-        dst: &mut D,
+        res: &mut D,
         a: &A,
         map: &GBFVLinearTransformationPrepared<BE>,
         keys: &H,
@@ -42,7 +42,7 @@ impl<BE: GBFVLinearTransformationImpl> GBFVLinearTransformationOps<BE> for Modul
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
-        BE::gbfv_linear_transformation_eval(self, dst, a, map, keys, scratch)
+        BE::gbfv_linear_transformation_eval(self, res, a, map, keys, scratch)
     }
 }
 
