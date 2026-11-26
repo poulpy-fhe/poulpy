@@ -9,7 +9,7 @@ use crate::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
         GBFVCiphertextToBackendRef,
     },
-    oep::GBFVBootstrappingImpl,
+    oep::{GBFVEncodingImpl, GBFVGridImpl},
 };
 
 /// GBFV bootstrapping, eprint 2025/1104, as Magma's `RingBootstrapping` and `FieldBootstrapping`
@@ -73,7 +73,7 @@ use crate::{
 ///
 /// The result records `t` and has no noise estimate.
 ///
-/// The operation goes through the extension point [`GBFVBootstrappingImpl`], whose derived
+/// The operation goes through the extension point [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), whose derived
 /// defaults compose the GBFV operations; the intermediate ciphertexts come from the arena.
 ///
 /// # Errors
@@ -85,7 +85,7 @@ use crate::{
 /// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key
 /// does not cover its input, a constant left unfolded (one slot) has no prepared multiplier,
 /// or `scratch` is below [`Self::gbfv_bootstrap_tmp_bytes`].
-pub trait GBFVBootstrappingOps<BE: GBFVBootstrappingImpl> {
+pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_bootstrap`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos` and keys of the layouts of `keys_layout`.
     fn gbfv_bootstrap_tmp_bytes<R, A>(

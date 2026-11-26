@@ -2,12 +2,9 @@
 
 use anyhow::Result;
 use poulpy_core::layouts::{Degree, GGLWEInfos, GLWEInfos, GetAutomorphismKey};
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Backend, ScratchArena};
 
-use crate::{
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
-    oep::GBFVScaledTraceImpl,
-};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
 /// The scaled trace of a GBFV ciphertext onto the subring `Z[X^(N / d)]` of degree `d =
 /// subring_n`, Magma's `RevScaledTrace`: the trace divided by the degree `N / d` of the
@@ -36,7 +33,7 @@ use crate::{
 /// a power of two at most the degree or does not hold `t`, `keys` lacks a key of
 /// [`Self::gbfv_scaled_trace_galois_elements`] covering the input or holds one of another
 /// `base2k` or rank, or `scratch` is below the query.
-pub trait GBFVScaledTraceOps<BE: GBFVScaledTraceImpl> {
+pub trait GBFVScaledTraceOps<BE: Backend> {
     /// The Galois elements of the automorphism keys the scaled trace of a degree-`n` ciphertext
     /// onto the subring of degree `subring_n` looks up, in the order it applies them.
     ///

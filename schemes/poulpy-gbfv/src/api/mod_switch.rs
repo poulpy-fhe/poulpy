@@ -2,12 +2,9 @@
 
 use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, SetK, TorusPrecision};
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Backend, ScratchArena};
 
-use crate::{
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
-    oep::GBFVModSwitchImpl,
-};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
 /// The modulus switch of GBFV, Magma's `ModSwitch`: with no ciphertext modulus to switch, a
 /// ciphertext is rounded to a lower torus precision, the destination's.
@@ -21,7 +18,7 @@ use crate::{
 /// [`Self::gbfv_mod_switch_assign`] rounds a ciphertext to a precision `k` at most its own, in
 /// place, through a temporary at `k`.
 ///
-/// The operation goes through the extension point [`GBFVModSwitchImpl`], whose reference
+/// The operation goes through the extension point [`GBFVModSwitchImpl`](crate::oep::GBFVModSwitchImpl), whose reference
 /// (`reference::mod_switch`, selected with
 /// [`impl_gbfv_mod_switch_reference_full!`](crate::impl_gbfv_mod_switch_reference_full)) is the
 /// core copy, whose narrowing is the normalization at the destination's precision with which
@@ -33,7 +30,7 @@ use crate::{
 /// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `k` is zero or
 /// above the ciphertext's precision (`_assign`), or `scratch` is below
 /// [`Self::gbfv_mod_switch_tmp_bytes`].
-pub trait GBFVModSwitchOps<BE: GBFVModSwitchImpl> {
+pub trait GBFVModSwitchOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_mod_switch_into`] for a destination of the layout of `res_infos`
     /// and a ciphertext of the layout of `a_infos`, and of [`Self::gbfv_mod_switch_assign`] for
     /// `res_infos` and `a_infos` the layout of `dst`, at any precision `k`.

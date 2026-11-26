@@ -6,7 +6,7 @@ use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
-    oep::GBFVInnerProductImpl,
+    oep::GBFVGridImpl,
 };
 
 /// The inner product of GBFV bootstrapping, Magma's `InnerProduct`: a ciphertext of `m` under the
@@ -36,7 +36,7 @@ use crate::{
 /// input (`dense_to_sparse` the ciphertext at the smaller of its precision and `sparse_k`,
 /// `sparse_to_dense` the destination) or has another degree, `base2k` or rank than the
 /// ciphertext, or `scratch` is below [`Self::gbfv_inner_product_tmp_bytes`].
-pub trait GBFVInnerProductOps<BE: GBFVInnerProductImpl> {
+pub trait GBFVInnerProductOps<BE: GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_inner_product`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos`, the sparse precision `sparse_k` and keys of the
     /// layouts of `dense_to_sparse_infos` and `sparse_to_dense_infos`.

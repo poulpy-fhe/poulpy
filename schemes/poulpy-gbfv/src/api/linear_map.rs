@@ -15,7 +15,7 @@ use crate::{
         GBFVBatchEncoder, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearMap, GBFVLinearMapPrepared,
         GBFVPlaintextAlloc, GBFVPlaintextModulus, linear_map_prepared::constant_layout,
     },
-    oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
+    oep::GBFVEncodingImpl,
 };
 
 /// Precomputation of [`GBFVLinearMap`]s on the host, encoding the diagonals with the batch
@@ -91,11 +91,12 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 ///
 /// The evaluation refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
 /// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
-/// ciphertext degree or lies below the backend's minimum degree, an automorphism of the map that does not fix the plaintext modulus (see
+/// ciphertext degree or lies below the backend's minimum degree, an automorphism of the map that
+/// does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
 /// destination) or with a key of another `base2k` or rank, and an arena below its query.
-pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
+pub trait GBFVLinearMapOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_linear_map_apply_into`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
     /// keys of the layout of `key_infos`, the widest the evaluation switches with.
@@ -127,7 +128,7 @@ pub trait GBFVLinearMapOps<BE: GBFVLinearMapImpl> {
 }
 
 /// Allocates and prepares [`GBFVLinearMapPrepared`] on a module. The preparation goes through
-/// the extension point [`GBFVLinearMapImpl`].
+/// the extension point [`GBFVLinearMapImpl`](crate::oep::GBFVLinearMapImpl).
 pub trait GBFVLinearMapPreparedFactory<BE: Backend>
 where
     Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,

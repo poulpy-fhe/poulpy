@@ -7,12 +7,9 @@ use poulpy_hal::{
     layouts::{Backend, PrepareHint, ScratchArena},
 };
 
-use crate::{
-    layouts::{
-        GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
-    },
-    oep::GBFVMulImpl,
+use crate::layouts::{
+    GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
 };
 
 /// Ciphertext multiplication, by a plaintext or by a ciphertext.
@@ -72,7 +69,7 @@ use crate::{
 /// ciphertext refuses the same ciphertext and plaintext modulus, and a prepared ciphertext
 /// allocated for another layout; the product by a prepared ciphertext refuses one not
 /// prepared, or of another degree, `base2k`, rank or plaintext modulus than the ciphertext.
-pub trait GBFVMulOps<BE: GBFVMulImpl> {
+pub trait GBFVMulOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and the prepared plaintext of `pt_infos`.

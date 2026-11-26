@@ -11,12 +11,9 @@ use poulpy_hal::{
     source::Source,
 };
 
-use crate::{
-    layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
-    },
-    oep::GBFVEncryptionImpl,
+use crate::layouts::{
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
 };
 
 /// Secret-key encryption of a GBFV plaintext.
@@ -43,7 +40,7 @@ use crate::{
 /// or prepared for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
 /// than the ciphertext or a degree that does not divide the ciphertext degree or lies below
 /// the backend's minimum degree, or `scratch` is below [`Self::gbfv_encrypt_sk_tmp_bytes`].
-pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
+pub trait GBFVEncryptOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_encrypt_sk`] for a ciphertext of the layout of `ct_infos` and a
     /// plaintext of the layout of `pt_infos`.
     ///
@@ -95,7 +92,7 @@ pub trait GBFVEncryptOps<BE: GBFVEncryptionImpl> {
 /// ciphertext layout, the ciphertext records no plaintext modulus or another one than `ptxt_mod`, `pt`
 /// has another degree or is too narrow, or `scratch` is below
 /// [`Self::gbfv_decrypt_tmp_bytes`].
-pub trait GBFVDecryptOps<BE: GBFVEncryptionImpl> {
+pub trait GBFVDecryptOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_decrypt`] for a ciphertext of the layout of `ct_infos`.
     fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where

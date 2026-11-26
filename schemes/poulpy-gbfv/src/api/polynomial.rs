@@ -14,13 +14,10 @@ use poulpy_hal::{
     layouts::{Backend, PrepareHint, ScratchArena},
 };
 
-use crate::{
-    layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, plaintext_scaled_layout,
-        polynomial_prepared::{polynomial_degree, polynomial_log_split},
-    },
-    oep::GBFVPolynomialImpl,
+use crate::layouts::{
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, plaintext_scaled_layout,
+    polynomial_prepared::{polynomial_degree, polynomial_log_split},
 };
 
 /// Homomorphic evaluation of polynomials with integer coefficients.
@@ -32,7 +29,8 @@ use crate::{
 /// evaluation (`SplitStrategy::MinDepth`), and each
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
-/// block. So a constant `el` folds into the evaluation at no online cost. [`Self::gbfv_polynomial_evaluate`] then evaluates `f` at a ciphertext with the core
+/// block. So a constant `el` folds into the evaluation at no online cost.
+/// [`Self::gbfv_polynomial_evaluate`] then evaluates `f` at a ciphertext with the core
 /// BSGS engine: the powers of `x` it reads, each of depth `ceil(log2(power))`; each baby step
 /// a sum of powers times their precomputed coefficients; and the giant steps as a binary tree
 /// that prepares each giant power once per level with `t` in it. Its depth is
@@ -57,7 +55,7 @@ use crate::{
 /// records, a polynomial precomputed for another plaintext modulus, and an arena below its
 /// query, and returns the errors of the operations it runs, such as a tensor key that does not
 /// cover a product.
-pub trait GBFVPolynomialOps<BE: GBFVPolynomialImpl> {
+pub trait GBFVPolynomialOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_polynomial_evaluate`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor
     /// key of `tsk`: the powers of `x` the evaluation of `poly` stores come from the arena.
@@ -93,7 +91,7 @@ pub trait GBFVPolynomialOps<BE: GBFVPolynomialImpl> {
 }
 
 /// Allocates and prepares [`GBFVPolynomialPrepared`] on a module. The preparation goes through
-/// the extension point [`GBFVPolynomialImpl`].
+/// the extension point [`GBFVPolynomialImpl`](crate::oep::GBFVPolynomialImpl).
 pub trait GBFVPolynomialPreparedFactory<BE: Backend>
 where
     Self: Sized

@@ -7,12 +7,9 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
-use crate::{
-    layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, plaintext_scaled_layout,
-    },
-    oep::GBFVAddImpl,
+use crate::layouts::{
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaled, GBFVPlaintextToBackendRef, plaintext_scaled_layout,
 };
 
 /// Ciphertext and plaintext addition.
@@ -47,7 +44,7 @@ use crate::{
 /// a degree that does not divide its ciphertext degree or lies below the backend's minimum
 /// degree), a scaled plaintext allocated for another layout than it serves, and an arena
 /// below the query.
-pub trait GBFVAddOps<BE: GBFVAddImpl> {
+pub trait GBFVAddOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_add_into`], [`Self::gbfv_add_assign`],
     /// [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] on a destination of
     /// `res_size` limbs.

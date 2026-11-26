@@ -2,12 +2,9 @@
 
 use anyhow::Result;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey};
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Backend, ScratchArena};
 
-use crate::{
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef},
-    oep::GBFVAutomorphismImpl,
-};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
 /// Ring automorphisms `sigma: X -> X^galois` of GBFV ciphertexts.
 ///
@@ -30,7 +27,7 @@ use crate::{
 /// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `galois` is even
 /// or not `1` modulo the index `m` of the plaintext modulus, `keys` has no key for `galois`
 /// covering the input or one of another `base2k` or rank, or `scratch` is below the query.
-pub trait GBFVAutomorphismOps<BE: GBFVAutomorphismImpl> {
+pub trait GBFVAutomorphismOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_automorphism_into`] and [`Self::gbfv_automorphism_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and an automorphism key of the layout of `key_infos`.
