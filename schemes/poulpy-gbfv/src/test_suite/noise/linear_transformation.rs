@@ -185,7 +185,7 @@ where
 /// (`nb_slots = dim`) and GBFV (`nb_slots < dim`, with and without the cyclic shift), each
 /// factor its own map and all factors in one. SlotToCoeff of a vector `v` on the slots `sp k`,
 /// `sp = dim / nb_slots`, is a ring element of the subring of degree `dim` whose coefficient at
-/// `sp j(k)` is `v_(sp k) / sp`, `j` [`slot_to_coeff_position`]: bit reversal, then for GBFV
+/// `sp j(k)` is `v_(sp k) / sp`, `j` `slot_to_coeff_position`: bit reversal, then for GBFV
 /// the cyclic shift. These are all the coefficients of the subring of degree `nb_slots`; the
 /// others are unspecified: the bootstrapping projects onto that subring with the scaled trace
 /// after ModRaise and compensates the factor `1 / sp` with a post-multiplier folded into the

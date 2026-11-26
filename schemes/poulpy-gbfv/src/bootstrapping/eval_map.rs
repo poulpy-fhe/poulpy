@@ -36,7 +36,8 @@ use crate::{
 /// # Panics
 ///
 /// When `dim` and `nb_slots` are not powers of two with `nb_slots <= dim`, or `k >= nb_slots`.
-pub fn slot_to_coeff_position(k: usize, dim: usize, nb_slots: usize) -> usize {
+#[cfg_attr(not(any(test, feature = "test-utils")), allow(dead_code))]
+pub(crate) fn slot_to_coeff_position(k: usize, dim: usize, nb_slots: usize) -> usize {
     assert!(
         dim.is_power_of_two() && nb_slots.is_power_of_two() && nb_slots <= dim && k < nb_slots,
         "slot position out of range"
@@ -65,7 +66,7 @@ pub fn slot_to_coeff_position(k: usize, dim: usize, nb_slots: usize) -> usize {
 /// # Errors
 ///
 /// When the sizes do not add up to the number of factors or one of them is zero.
-pub fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize]) -> Result<Vec<GBFVSparseMatrix>> {
+pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize]) -> Result<Vec<GBFVSparseMatrix>> {
     ensure!(
         decomposition.iter().sum::<usize>() == factors.len() && decomposition.iter().all(|&size| size > 0),
         "eval map: the group sizes must be positive and add up to the number of factors"
@@ -111,7 +112,7 @@ pub fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize]) -> R
 /// ring of degree above `dim`, or the sizes of `decomposition` are not positive or do not add
 /// up to the number of factors of [`GBFVEvalMapRoots::gbfv_factors`],
 /// `log2(nb_slots) + log2(min(nb_slots, dim / nb_slots))`.
-pub fn defining_moduli(
+pub(crate) fn defining_moduli(
     base: &Arc<GBFVPlaintextModulus>,
     all_slots: &Arc<GBFVPlaintextModulus>,
     dim: usize,
@@ -183,7 +184,7 @@ pub fn defining_moduli(
 /// The roots of unity the eval map matrices are built from: a primitive root of order `order`
 /// modulo `q = p^e`, the batch encoder's, so the matrices and the encoder share their slots.
 #[derive(Clone, Debug)]
-pub struct GBFVEvalMapRoots {
+pub(crate) struct GBFVEvalMapRoots {
     modulus: UBig,
     root: UBig,
     order: usize,
@@ -196,6 +197,7 @@ impl GBFVEvalMapRoots {
     ///
     /// When `order` is not a power of two at least 2, `modulus` is even, or `root` is not of
     /// order `order` modulo `modulus`, `root^(order / 2) = -1`.
+    #[cfg(test)]
     pub fn new(modulus: &UBig, root: &UBig, order: usize) -> Result<Self> {
         ensure!(
             order.is_power_of_two() && order >= 2,
@@ -222,11 +224,6 @@ impl GBFVEvalMapRoots {
             root: encoder.root_of_unity().clone(),
             order: 2 * encoder.n(),
         }
-    }
-
-    /// The modulus `q = p^e`.
-    pub fn modulus(&self) -> &UBig {
-        &self.modulus
     }
 
     /// `root^exponent`, the exponent taken modulo the order of the root.
@@ -466,7 +463,7 @@ mod tests {
                 })
                 .collect();
             Self {
-                q: roots.modulus().clone(),
+                q: roots.modulus.clone(),
                 roots,
                 dim,
                 exps,

@@ -32,7 +32,7 @@ use crate::{
 ///
 /// When `p` is not an odd prime, `B` is zero, or `2B >= p`, so that `[-B, B]` does not hold
 /// distinct residues modulo `p`.
-pub fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<UBig>> {
+pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<UBig>> {
     ensure!(
         *p != UBig::from(2u8) && is_prime(p),
         "digit removal polynomial: p must be an odd prime"
@@ -92,7 +92,7 @@ pub fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<UBig>> 
     Ok(f)
 }
 
-/// Symmetry of a lookup table that [`lut_polynomial`] also imposes on the negated inputs,
+/// Symmetry of a lookup table that `lut_polynomial` also imposes on the negated inputs,
 /// Magma's `is_structured_lut`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LutSymmetry {
@@ -128,7 +128,7 @@ pub enum LutSymmetry {
 /// intervals of different messages overlap (Magma's field bootstrapping asks for
 /// `2B + 1 <= scale`) or, under a symmetry, an input is its own negation with a non-zero odd
 /// output or meets the negation of another message's interval.
-pub fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
+pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
     ensure!(*p != UBig::from(2u8) && is_prime(p), "lut polynomial: p must be an odd prime");
     ensure!(b >= 1, "lut polynomial: the noise bound must be positive");
     ensure!(lut.len() >= 2, "lut polynomial: the table must have at least two entries");

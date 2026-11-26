@@ -559,7 +559,7 @@ where
 /// of the subring of degree `nb_slots`, encrypted under the modulus CoeffToSlot runs under,
 /// `p^2` for ring bootstrapping and `p` for field bootstrapping, becomes, once switched to `t^2`
 /// or `t`, one whose slot `sp k` holds its coefficient at `sp j(k)` modulo `p^2` or `p`,
-/// `sp = dim / nb_slots`, `j` [`slot_to_coeff_position`]. The constant folded into the last
+/// `sp = dim / nb_slots`, `j` `slot_to_coeff_position`. The constant folded into the last
 /// stage, `beta^2` or `beta`, cancels the switch: a plaintext `x` modulo `p` is `x / beta`
 /// modulo `t`. For ring bootstrapping this checks the lifted defining moduli, from `t^2` and
 /// `p^2`: their flattening of the constants keeps these slots modulo `p^2`.

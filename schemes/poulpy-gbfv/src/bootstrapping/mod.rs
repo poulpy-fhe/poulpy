@@ -3,8 +3,9 @@
 //! schedule.
 
 mod calibration;
-pub mod constants;
-pub mod eval_map;
-pub mod polynomial;
+pub(crate) mod constants;
+pub(crate) mod eval_map;
+pub(crate) mod polynomial;
 
 pub use calibration::{GBFVBootstrappingCalibration, GBFVCalibratedLevels};
+pub use polynomial::LutSymmetry;

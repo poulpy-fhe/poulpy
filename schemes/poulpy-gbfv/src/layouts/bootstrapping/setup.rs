@@ -67,7 +67,7 @@ pub struct GBFVBootstrappingParams {
     /// at least the degree of `t` and at most the encoder's. It has `dim / t.n()` slots.
     pub dim: usize,
     /// The SlotToCoeff group sizes, in evaluation order (see
-    /// [`group_factors`](crate::bootstrapping::eval_map::group_factors)).
+    /// `group_factors`).
     pub stc_decomposition: Vec<usize>,
     /// The CoeffToSlot group sizes, in evaluation order.
     pub cts_decomposition: Vec<usize>,
@@ -139,7 +139,7 @@ impl GBFVBootstrappingPolynomial {
 
     /// The parity of `f`, which the evaluation follows, computing only the powers of a baby step
     /// of that parity: odd for ring bootstrapping, whose digit removal polynomial is odd, and that
-    /// of the table's [`LutSymmetry`](crate::bootstrapping::polynomial::LutSymmetry) for field bootstrapping
+    /// of the table's `LutSymmetry` for field bootstrapping
     /// (full without one).
     pub fn parity(&self) -> Parity {
         self.parity
@@ -171,20 +171,20 @@ impl GBFVBootstrappingPolynomial {
 /// With `t` of degree `n_t` and the `nb_slots = dim / n_t` slots of the subring of degree
 /// `dim`, it holds:
 /// - the SlotToCoeff and CoeffToSlot stages, in evaluation order: the factors of
-///   [`GBFVEvalMapRoots::gbfv_factors`] grouped by the decompositions, each precomputed by
+///   `GBFVEvalMapRoots::gbfv_factors` grouped by the decompositions, each precomputed by
 ///   [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
-///   at degree `dim` and flattened modulo its [defining modulus](crate::bootstrapping::eval_map::defining_moduli):
+///   at degree `dim` and flattened modulo its defining modulus (`defining_moduli`):
 ///   from `t` and `p`, and for the CoeffToSlot stages of ring bootstrapping, which run under
 ///   `p^2`, from `t^2` and `p^2`;
-/// - the constants of [`bootstrapping::constants`](crate::bootstrapping::constants) folded into
-///   the stages: field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage
-///   and [`beta`] into the last CoeffToSlot stage, ring bootstrapping [`beta_square`] into the
+/// - the constants of `bootstrapping::constants` folded into
+///   the stages: field bootstrapping folds `field_multiplier` into the first SlotToCoeff stage
+///   and `beta` into the last CoeffToSlot stage, ring bootstrapping `beta_square` into the
 ///   last CoeffToSlot stage. Without a stage to fold into (one slot, no factors), a constant is
 ///   left to the bootstrapping as [`Self::stc_multiplier`] or [`Self::cts_multiplier`];
 /// - the polynomial of the digit extraction: for ring bootstrapping the lowest digit removal
-///   polynomial of [`lowest_digit_removal_polynomial`] times [`ring_post_multiplier`], evaluated
-///   under `t^2`; for field bootstrapping the lookup table polynomial of [`lut_polynomial`] at
-///   the scale [`field_scale`], evaluated under `t`;
+///   polynomial of `lowest_digit_removal_polynomial` times `ring_post_multiplier`, evaluated
+///   under `t^2`; for field bootstrapping the lookup table polynomial of `lut_polynomial` at
+///   the scale `field_scale`, evaluated under `t`;
 /// - for ring bootstrapping without `stc_first`, the number of leading SlotToCoeff stages that
 ///   run at the end, [`Self::stc_deferred`].
 ///
@@ -236,7 +236,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// sizes that do not add up to the number of factors, `log2(nb_slots) +
     /// log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one slot; when the
     /// noise intervals overlap, `2B >= p` for ring bootstrapping or `2B + 1 > floor(p /
-    /// lut.len())` for field bootstrapping (see [`lut_polynomial`]); when the lookup table has
+    /// lut.len())` for field bootstrapping (see `lut_polynomial`); when the lookup table has
     /// fewer than two or more than `p` entries; and when `scratch` is below [`Self::tmp_bytes`].
     pub fn new(
         module: &Module<BE>,
@@ -399,13 +399,13 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     }
 
     /// The constant multiplying the output of SlotToCoeff, when there is no stage to fold it
-    /// into: the [`field_multiplier`] of field bootstrapping with one slot.
+    /// into: the `field_multiplier` of field bootstrapping with one slot.
     pub fn stc_multiplier(&self) -> Option<&[IBig]> {
         self.stc_multiplier.as_deref()
     }
 
     /// The constant multiplying the output of CoeffToSlot, when there is no stage to fold it
-    /// into: [`beta`] or [`beta_square`] with one slot.
+    /// into: `beta` or `beta_square` with one slot.
     pub fn cts_multiplier(&self) -> Option<&[IBig]> {
         self.cts_multiplier.as_deref()
     }

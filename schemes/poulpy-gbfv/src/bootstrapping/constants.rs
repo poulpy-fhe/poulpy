@@ -27,7 +27,7 @@ use crate::{
 /// # Errors
 ///
 /// When `t` is not a prime of degree one: its characteristic is not a prime equal to its norm.
-pub fn beta(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
+pub(crate) fn beta(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
     let p: &UBig = prime_characteristic(t)?;
     let characteristic: IBig = IBig::from(t.characteristic().clone());
     let p: IBig = IBig::from(p.clone());
@@ -39,7 +39,7 @@ pub fn beta(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
 /// # Errors
 ///
 /// As [`beta`].
-pub fn beta_square(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
+pub(crate) fn beta_square(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
     let beta: Vec<IBig> = beta(t)?;
     Ok(negacyclic_mul(&beta, &beta))
 }
@@ -50,7 +50,7 @@ pub fn beta_square(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
 /// # Errors
 ///
 /// As [`beta`], and when `aux` is below 2 or above `p`.
-pub fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
+pub(crate) fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
     let p: &UBig = prime_characteristic(t)?;
     ensure!(
         *auxiliary_modulus >= UBig::from(2u8) && auxiliary_modulus <= p,
@@ -69,7 +69,12 @@ pub fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result
 ///
 /// As [`field_scale`], when `n` and `nb_slots` are not powers of two with `nb_slots <= n` or `t`
 /// does not live in the ring of degree `n`, and when `beta` is not invertible modulo `t`.
-pub fn field_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize, auxiliary_modulus: &UBig) -> Result<Vec<IBig>> {
+pub(crate) fn field_multiplier(
+    t: &GBFVPlaintextModulus,
+    n: usize,
+    nb_slots: usize,
+    auxiliary_modulus: &UBig,
+) -> Result<Vec<IBig>> {
     let scale: UBig = field_scale(t, auxiliary_modulus)?;
     let factor: UBig = trace_factor(t, n, nb_slots)? * scale;
     let inverse: Vec<UBig> = inverse_mod_t(t, &beta(t)?)?;
@@ -86,7 +91,7 @@ pub fn field_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize, aux
 ///
 /// As [`beta`], when `n` and `nb_slots` are not powers of two with `nb_slots <= n` or `t` does
 /// not live in the ring of degree `n`, and when `beta^2` is not invertible modulo `t`.
-pub fn ring_post_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<Vec<IBig>> {
+pub(crate) fn ring_post_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<Vec<IBig>> {
     let factor: UBig = trace_factor(t, n, nb_slots)?;
     let inverse: Vec<UBig> = inverse_mod_t(t, &beta_square(t)?)?;
     Ok(scaled(&inverse, &factor, t.n()))
