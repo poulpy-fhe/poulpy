@@ -35,7 +35,7 @@ where
 }
 
 /// Addition encrypts the sum of the messages modulo `t`, for every test modulus and unreduced
-/// messages: `gbfv_add_into` into a dirtied destination of the operands' precision, where the
+/// messages: `gbfv_add` into a dirtied destination of the operands' precision, where the
 /// limbs add as they are, and `gbfv_add_assign`; then, into destinations of a lower precision,
 /// both from the unnormalized sum, which they normalize. Every result records `t` and no noise
 /// estimate.
@@ -139,15 +139,12 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_add_into: operands record different plaintext moduli",
+        "gbfv_add: operands record different plaintext moduli",
         |dst| add_into(module, dst, &ct, &other),
     );
-    assert_add_refused::<BE>(
-        &mut dst,
-        false,
-        "gbfv_add_into: an operand records no plaintext modulus",
-        |dst| add_into(module, dst, &fresh, &ct),
-    );
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_add: an operand records no plaintext modulus", |dst| {
+        add_into(module, dst, &fresh, &ct)
+    });
     // `dirty` records `X + 7`, another plaintext modulus than `ct`'s.
     assert_add_refused::<BE>(
         &mut dst,
@@ -166,7 +163,7 @@ where
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_add_into: first operand and destination ranks differ",
+        "gbfv_add: first operand and destination ranks differ",
         |dst| add_into(module, dst, &ct, &ct),
     );
     let mut base2k16: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&GLWELayout {
@@ -176,19 +173,19 @@ where
     assert_add_refused::<BE>(
         &mut base2k16,
         false,
-        "gbfv_add_into: first operand and destination base2k differ",
+        "gbfv_add: first operand and destination base2k differ",
         |dst| add_into(module, dst, &ct, &ct),
     );
     let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n / 2, 1));
     assert_add_refused::<BE>(
         &mut half,
         false,
-        "gbfv_add_into: first operand and destination degrees differ or exceed the module degree",
+        "gbfv_add: first operand and destination degrees differ or exceed the module degree",
         |dst| add_into(module, dst, &ct, &ct),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_add_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
         with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()) - 1, |scratch| {
-            module.gbfv_add_into(dst, &ct, &ct, scratch)
+            module.gbfv_add(dst, &ct, &ct, scratch)
         })
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &mut sources);
@@ -212,8 +209,8 @@ where
 /// Adding a plaintext, scaled once beforehand, encrypts the sum of the messages modulo `t`,
 /// for every test modulus, an unreduced plaintext at the ciphertext degree and one of a
 /// quarter of it:
-/// `gbfv_add_pt_into` into a dirtied destination of the ciphertext's precision,
-/// `gbfv_add_pt_assign`, and `gbfv_add_pt_into` into a destination of a lower precision from
+/// `gbfv_add_pt` into a dirtied destination of the ciphertext's precision,
+/// `gbfv_add_pt_assign`, and `gbfv_add_pt` into a destination of a lower precision from
 /// an unnormalized sum, which it normalizes. Every result records `t` and no noise estimate.
 pub fn test_gbfv_add_pt<BE>(module: &Module<BE>)
 where
@@ -374,45 +371,45 @@ where
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let bytes: usize = module.gbfv_add_tmp_bytes(layout.size());
     let into = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>, bytes: usize| {
-        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt_into(dst, a, pt, scratch))
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt(dst, a, pt, scratch))
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_add_pt_into: the ciphertext records no plaintext modulus",
+        "gbfv_add_pt: the ciphertext records no plaintext modulus",
         |dst| into(dst, &fresh, &pt_scaled, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_add_pt_into: the ciphertext records another plaintext modulus than the plaintext is scaled by",
+        "gbfv_add_pt: the ciphertext records another plaintext modulus than the plaintext is scaled by",
         |dst| into(dst, &ct_seven, &pt_scaled, bytes),
     );
     let pt_unscaled: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared);
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_add_pt_into: plaintext not scaled", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_add_pt: plaintext not scaled", |dst| {
         into(dst, &ct, &pt_unscaled, bytes)
     });
     let pt_scaled_narrow: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared_narrow);
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_add_pt_into: plaintext scaled for another ciphertext layout than the destination's",
+        "gbfv_add_pt: plaintext scaled for another ciphertext layout than the destination's",
         |dst| into(dst, &ct, &pt_scaled_narrow, bytes),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_add_pt_into: ciphertext operand and destination ranks differ",
+        "gbfv_add_pt: ciphertext operand and destination ranks differ",
         |dst| into(dst, &ct, &pt_scaled, bytes),
     );
     let mut narrow_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
     let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     add_into(module, &mut twice, &ct, &ct).unwrap();
     let narrow_bytes: usize = module.gbfv_add_tmp_bytes(narrow.size());
-    assert_add_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
         into(dst, &twice, &pt_scaled_narrow, narrow_bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);

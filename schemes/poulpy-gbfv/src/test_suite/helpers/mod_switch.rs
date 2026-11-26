@@ -25,7 +25,7 @@ where
     BE: GBFVModSwitchImpl,
 {
     let bytes: usize = bytes.unwrap_or_else(|| module.gbfv_mod_switch_tmp_bytes(&*dst, a));
-    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch_into(dst, a, scratch))
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mod_switch(dst, a, scratch))
 }
 
 /// The state of `ct` ([`ciphertext_state`]) on its live limbs, the `ceil(k / base2k)` limbs of

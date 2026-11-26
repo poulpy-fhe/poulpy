@@ -84,11 +84,11 @@ pub unsafe trait GBFVPolynomialImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchIm
         gbfv_polynomial_evaluate_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod, tsk)
     }
 
-    /// Default body: `gbfv_polynomial_evaluate_derived`, the powers by `gbfv_square_into` and
-    /// `gbfv_mul_into`, the baby steps by `gbfv_mul_pt_into` and `gbfv_add_pt_assign`, and the
+    /// Default body: `gbfv_polynomial_evaluate_derived`, the powers by `gbfv_square` and
+    /// `gbfv_mul`, the baby steps by `gbfv_mul_pt` and `gbfv_add_pt_assign`, and the
     /// giant steps by `gbfv_ciphertext_prepare` and `gbfv_mul_prepared_assign`, scheduled by the
     /// core BSGS engine; with a precision drop, the giant-step products by
-    /// `gbfv_mul_prepared_into` and `gbfv_mod_switch_into`, and the baby steps narrowed by
+    /// `gbfv_mul_prepared` and `gbfv_mod_switch`, and the baby steps narrowed by
     /// `gbfv_mod_switch_assign`.
     fn gbfv_polynomial_evaluate<D, A, H>(
         module: &Module<Self>,

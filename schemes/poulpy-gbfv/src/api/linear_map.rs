@@ -72,7 +72,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 /// `dst = sum_g sigma_g(sum_b c_(b, g) sigma_b(a))`,
 ///
 /// with the integer constants `c` of the map and the automorphisms `+-5^j` and `X -> X^-1` of
-/// its schedule, Magma's. As in [`GBFVMulOps::gbfv_mul_pt_into`](crate::api::GBFVMulOps), an integer
+/// its schedule, Magma's. As in [`GBFVMulOps::gbfv_mul_pt`](crate::api::GBFVMulOps), an integer
 /// multiplier needs no scaling, so `dst` decrypts to that integer combination of the
 /// automorphic images of the message, modulo the plaintext modulus `t` of `a`, which it
 /// records; each automorphism must fix `t`, so `t` is an integer in practice, the BFV domain the

@@ -53,7 +53,7 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>;
 
-    /// Scratch bound of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`]; may
+    /// Scratch bound of [`Self::gbfv_mul_pt`] and [`Self::gbfv_mul_pt_assign`]; may
     /// report less than the reference, never less than the body takes.
     fn gbfv_mul_pt_tmp_bytes<R, A, P>(module: &Module<Self>, res_infos: &R, a_infos: &A, pt_infos: &P) -> usize
     where
@@ -62,9 +62,9 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         P: GLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_mul_pt_into_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_pt_into_reference)
+    /// [`gbfv_mul_pt_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_pt_reference)
     /// bit for bit, within [`Self::gbfv_mul_pt_tmp_bytes`].
-    fn gbfv_mul_pt_into<D, A>(
+    fn gbfv_mul_pt<D, A>(
         module: &Module<Self>,
         dst: &mut D,
         a: &A,
@@ -87,7 +87,7 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     where
         D: GBFVCiphertextToBackendMut<Self>;
 
-    /// Scratch bound of [`Self::gbfv_mul_into`] and [`Self::gbfv_mul_assign`]; may report less
+    /// Scratch bound of [`Self::gbfv_mul`] and [`Self::gbfv_mul_assign`]; may report less
     /// than the reference, never less than the body takes.
     fn gbfv_mul_tmp_bytes<R, A, B, T>(
         module: &Module<Self>,
@@ -104,9 +104,9 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         T: GGLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_mul_into_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_into_reference)
+    /// [`gbfv_mul_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_reference)
     /// bit for bit, within [`Self::gbfv_mul_tmp_bytes`].
-    fn gbfv_mul_into<D, A, B, H>(
+    fn gbfv_mul<D, A, B, H>(
         module: &Module<Self>,
         dst: &mut D,
         a: &A,
@@ -137,7 +137,7 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         A: GBFVCiphertextToBackendRef<Self>,
         H: GetTensorKey<Self>;
 
-    /// Scratch bound of [`Self::gbfv_square_into`] and [`Self::gbfv_square_assign`]; may report less than
+    /// Scratch bound of [`Self::gbfv_square`] and [`Self::gbfv_square_assign`]; may report less than
     /// the reference, never less than the body takes.
     fn gbfv_square_tmp_bytes<R, A, T>(
         module: &Module<Self>,
@@ -152,9 +152,9 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         T: GGLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_square_into_reference`](crate::reference::mul::GBFVMulReference::gbfv_square_into_reference)
+    /// [`gbfv_square_reference`](crate::reference::mul::GBFVMulReference::gbfv_square_reference)
     /// bit for bit, within its scratch query.
-    fn gbfv_square_into<D, A, H>(
+    fn gbfv_square<D, A, H>(
         module: &Module<Self>,
         dst: &mut D,
         a: &A,
@@ -204,7 +204,7 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     where
         A: GBFVCiphertextToBackendRef<Self>;
 
-    /// Scratch bound of [`Self::gbfv_mul_prepared_into`] and [`Self::gbfv_mul_prepared_assign`]; may report less than
+    /// Scratch bound of [`Self::gbfv_mul_prepared`] and [`Self::gbfv_mul_prepared_assign`]; may report less than
     /// the reference, never less than the body takes.
     fn gbfv_mul_prepared_tmp_bytes<R, A, T>(
         module: &Module<Self>,
@@ -219,9 +219,9 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
         T: GGLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_mul_prepared_into_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_into_reference)
+    /// [`gbfv_mul_prepared_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_reference)
     /// bit for bit, within its scratch query.
-    fn gbfv_mul_prepared_into<D, A, H>(
+    fn gbfv_mul_prepared<D, A, H>(
         module: &Module<Self>,
         dst: &mut D,
         a: &A,
@@ -311,7 +311,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_pt_tmp_bytes_reference(module, res_infos, a_infos, pt_infos)
             }
 
-            fn gbfv_mul_pt_into<D, A>(
+            fn gbfv_mul_pt<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -322,7 +322,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::mul::GBFVMulReference::gbfv_mul_pt_into_reference(module, dst, a, pt, scratch)
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_pt_reference(module, dst, a, pt, scratch)
             }
 
             fn gbfv_mul_pt_assign<D>(
@@ -356,7 +356,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_mul_into<D, A, B, H>(
+            fn gbfv_mul<D, A, B, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -371,7 +371,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 B: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
-                $crate::reference::mul::GBFVMulReference::gbfv_mul_into_reference(module, dst, a, b, ptxt_mod, tsk, scratch)
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_reference(module, dst, a, b, ptxt_mod, tsk, scratch)
             }
 
             fn gbfv_mul_assign<D, A, H>(
@@ -407,7 +407,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_square_into<D, A, H>(
+            fn gbfv_square<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -420,7 +420,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
-                $crate::reference::mul::GBFVMulReference::gbfv_square_into_reference(module, dst, a, ptxt_mod, tsk, scratch)
+                $crate::reference::mul::GBFVMulReference::gbfv_square_reference(module, dst, a, ptxt_mod, tsk, scratch)
             }
 
             fn gbfv_square_assign<D, H>(
@@ -478,7 +478,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_mul_prepared_into<D, A, H>(
+            fn gbfv_mul_prepared<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -491,7 +491,7 @@ macro_rules! impl_gbfv_mul_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
-                $crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_into_reference(module, dst, a, b, tsk, scratch)
+                $crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_reference(module, dst, a, b, tsk, scratch)
             }
 
             fn gbfv_mul_prepared_assign<D, H>(

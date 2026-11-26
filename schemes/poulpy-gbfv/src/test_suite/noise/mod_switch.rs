@@ -36,7 +36,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModSwitchImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    const OP: &str = "gbfv_mod_switch_into";
+    const OP: &str = "gbfv_mod_switch";
     let mut sources: EncryptionSources = EncryptionSources::new(0xA7);
     let n: usize = module.n();
     let layout: GLWELayout = ct_layout_at(n, 1, 8 * CT_BASE2K);

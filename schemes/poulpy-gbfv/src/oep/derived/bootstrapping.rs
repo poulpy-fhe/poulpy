@@ -214,7 +214,7 @@ where
 
 /// Bootstrapping on the setup's precision schedule `levels`, Magma's `RingBootstrapping`
 /// (`ring`) or `FieldBootstrapping` with each step at its precision: a copy of `a` switched down to
-/// `levels.leading_k` with [`GBFVModSwitchImpl::gbfv_mod_switch_into`](crate::oep::GBFVModSwitchImpl),
+/// `levels.leading_k` with [`GBFVModSwitchImpl::gbfv_mod_switch`](crate::oep::GBFVModSwitchImpl),
 /// which is switched to `p` (`a` is neither written nor relabeled), the SlotToCoeff stages before
 /// the inner product at that precision, the inner product and the trace at the setup's
 /// precision, each CoeffToSlot stage at its precision, the polynomial at `levels.poly_k` (its
@@ -297,7 +297,7 @@ where
 
     // Switch down to the leading precision, then to the BFV domain.
     buf_a.set_k(levels.leading_k);
-    BE::gbfv_mod_switch_into(module, &mut buf_a, a, &mut rest)?;
+    BE::gbfv_mod_switch(module, &mut buf_a, a, &mut rest)?;
     assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
 
     // SlotToCoeff before the inner product, or the field multiplier without any stage.
@@ -345,7 +345,7 @@ where
     // The polynomial, at the precision it is prepared for.
     let current_k: TorusPrecision = if in_b { buf_b.k() } else { buf_a.k() };
     if current_k != levels.poly_k {
-        step!(levels.poly_k, false, |out, inp| BE::gbfv_mod_switch_into(
+        step!(levels.poly_k, false, |out, inp| BE::gbfv_mod_switch(
             module, out, inp, &mut rest
         ));
     }

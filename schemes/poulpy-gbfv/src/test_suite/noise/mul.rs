@@ -46,8 +46,8 @@ use crate::{
 
 /// Multiplying by a plaintext encrypts the product of the messages modulo `t`, for every
 /// test modulus and a plaintext at the ciphertext degree and one of a quarter of it, given
-/// unreduced on 52 bits: `gbfv_mul_pt_into` into a dirtied destination, `gbfv_mul_pt_assign`,
-/// and `gbfv_mul_pt_into` into a destination of a lower precision from an unnormalized sum.
+/// unreduced on 52 bits: `gbfv_mul_pt` into a dirtied destination, `gbfv_mul_pt_assign`,
+/// and `gbfv_mul_pt` into a destination of a lower precision from an unnormalized sum.
 /// The prepared plaintext is the reduced representative: preparing the flattened plaintext
 /// gives the same products digit for digit, and a product costs at most `log2(n |t|_1)` bits
 /// of noise budget, where the unreduced plaintext would cost more than 52 for the small
@@ -236,24 +236,24 @@ where
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let bytes: usize = module.gbfv_mul_pt_tmp_bytes(&layout, &layout, &pt_prepared);
     let into = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextPrepared<BE>, bytes: usize| {
-        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_pt_into(dst, a, pt, scratch))
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_pt(dst, a, pt, scratch))
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_pt_into: the ciphertext records no plaintext modulus",
+        "gbfv_mul_pt: the ciphertext records no plaintext modulus",
         |dst| into(dst, &fresh, &pt_prepared, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_pt_into: the ciphertext records another plaintext modulus than the plaintext is reduced modulo",
+        "gbfv_mul_pt: the ciphertext records another plaintext modulus than the plaintext is reduced modulo",
         |dst| into(dst, &ct_seven, &pt_prepared, bytes),
     );
     let pt_unprepared: GBFVPlaintextPrepared<BE> = module.gbfv_plaintext_prepared_alloc_from_infos(&prepared);
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_pt_into: plaintext not prepared", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_pt: plaintext not prepared", |dst| {
         into(dst, &ct, &pt_unprepared, bytes)
     });
     let half: GLWELayout = ct_layout_at(n / 2, 1, MUL_K);
@@ -263,17 +263,17 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_pt_into: plaintext and ciphertext degrees differ",
+        "gbfv_mul_pt: plaintext and ciphertext degrees differ",
         |dst| into(dst, &ct, &pt_prepared_half, bytes),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_mul_pt_into: ciphertext operand and destination ranks differ",
+        "gbfv_mul_pt: ciphertext operand and destination ranks differ",
         |dst| into(dst, &ct, &pt_prepared, bytes),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_pt_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_pt: scratch below its query", |dst| {
         into(dst, &ct, &pt_prepared, bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
@@ -418,8 +418,8 @@ where
 }
 
 /// Multiplying two ciphertexts encrypts the product of the messages modulo `t`, for every
-/// test modulus and unreduced 52-bit messages: `gbfv_mul_into` into a dirtied destination,
-/// `gbfv_mul_assign`, `gbfv_mul_into` from an unnormalized first operand, and into a
+/// test modulus and unreduced 52-bit messages: `gbfv_mul` into a dirtied destination,
+/// `gbfv_mul_assign`, `gbfv_mul` from an unnormalized first operand, and into a
 /// destination of a lower precision from an unnormalized second operand. Every product is
 /// canonical, records `t` and no noise estimate, and keeps a positive noise budget.
 pub fn test_gbfv_mul<BE>(module: &Module<BE>)
@@ -523,43 +523,39 @@ where
     let ct_seven: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let bytes: usize = module.gbfv_mul_tmp_bytes(&layout, &layout, &layout, &prepared, &tsk);
-    let into = |dst: &mut GBFVCiphertextOwned<BE>,
-                a: &GBFVCiphertextOwned<BE>,
-                b: &GBFVCiphertextOwned<BE>,
-                prepared: &GBFVPlaintextModulusPrepared<BE>,
-                tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
-                bytes: usize| {
-        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_into(dst, a, b, prepared, tsk, scratch))
-    };
+    let into =
+        |dst: &mut GBFVCiphertextOwned<BE>,
+         a: &GBFVCiphertextOwned<BE>,
+         b: &GBFVCiphertextOwned<BE>,
+         prepared: &GBFVPlaintextModulusPrepared<BE>,
+         tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+         bytes: usize| { with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul(dst, a, b, prepared, tsk, scratch)) };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul: an operand records no plaintext modulus", |dst| {
+        into(dst, &ct, &fresh, &prepared, &tsk, bytes)
+    });
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_into: an operand records no plaintext modulus",
-        |dst| into(dst, &ct, &fresh, &prepared, &tsk, bytes),
-    );
-    assert_add_refused::<BE>(
-        &mut dst,
-        false,
-        "gbfv_mul_into: operands record different plaintext moduli",
+        "gbfv_mul: operands record different plaintext moduli",
         |dst| into(dst, &ct, &ct_seven, &prepared, &tsk, bytes),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_mul_into: first operand and destination ranks differ",
+        "gbfv_mul: first operand and destination ranks differ",
         |dst| into(dst, &ct, &ct, &prepared, &tsk, bytes),
     );
     let mut rank2_operand: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
     rank2_operand.set_ptxt_mod(Arc::new(ptxt_mod.clone()));
-    assert_add_refused::<BE>(&mut rank2, false, "gbfv_mul_into: only rank 1 is supported", |dst| {
+    assert_add_refused::<BE>(&mut rank2, false, "gbfv_mul: only rank 1 is supported", |dst| {
         into(dst, &rank2_operand, &rank2_operand, &prepared, &tsk, bytes)
     });
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, pt.encoded_k()));
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_into: plaintext modulus not prepared", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul: plaintext modulus not prepared", |dst| {
         into(dst, &ct, &ct, &unprepared, &tsk, bytes)
     });
     let layout50: GLWELayout = GLWELayout {
@@ -570,23 +566,23 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_into: plaintext modulus prepared for another degree or base2k than the ciphertexts",
+        "gbfv_mul: plaintext modulus prepared for another degree or base2k than the ciphertexts",
         |dst| into(dst, &ct, &ct, &prepared50, &tsk, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_into: the ciphertexts record another plaintext modulus than the prepared one",
+        "gbfv_mul: the ciphertexts record another plaintext modulus than the prepared one",
         |dst| into(dst, &ct, &ct, &prepared_seven, &tsk, bytes),
     );
     let short_tsk = tensor_key(module, &layout, 1, MUL_K);
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_into: the tensor key does not cover the product",
+        "gbfv_mul: the tensor key does not cover the product",
         |dst| into(dst, &ct, &ct, &prepared, &short_tsk, bytes),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul: scratch below its query", |dst| {
         into(dst, &ct, &ct, &prepared, &tsk, bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
@@ -608,8 +604,8 @@ where
 }
 
 /// Multiplying by a prepared ciphertext gives, digit for digit and in its metadata, the
-/// product of [`GBFVMulOps::gbfv_mul_into`] with the prepared ciphertext as its first operand,
-/// for every test modulus: `gbfv_mul_prepared_into` into a dirtied destination, reusing the
+/// product of [`GBFVMulOps::gbfv_mul`] with the prepared ciphertext as its first operand,
+/// for every test modulus: `gbfv_mul_prepared` into a dirtied destination, reusing the
 /// prepared ciphertext for a second product, `gbfv_mul_prepared_assign`, and into a narrower
 /// destination from an unnormalized operand. Every product decrypts to the product of the
 /// messages modulo `t`.
@@ -699,8 +695,8 @@ where
 }
 
 /// Squaring gives, digit for digit and in its metadata, the product of
-/// [`GBFVMulOps::gbfv_mul_into`] of the ciphertext by itself, for every test modulus:
-/// `gbfv_square_into` into a dirtied destination and `gbfv_square_assign`, of a fresh and of an
+/// [`GBFVMulOps::gbfv_mul`] of the ciphertext by itself, for every test modulus:
+/// `gbfv_square` into a dirtied destination and `gbfv_square_assign`, of a fresh and of an
 /// unnormalized ciphertext. Every square decrypts to the square of the message modulo `t`.
 pub fn test_gbfv_square<BE>(module: &Module<BE>)
 where
@@ -844,25 +840,25 @@ where
          a: &GBFVCiphertextOwned<BE>,
          b: &GBFVCiphertextPrepared<BE>,
          tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
-         bytes: usize| { with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_prepared_into(dst, a, b, tsk, scratch)) };
+         bytes: usize| { with_scratch::<BE, _>(bytes, |scratch| module.gbfv_mul_prepared(dst, a, b, tsk, scratch)) };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_prepared_into: the ciphertext records no plaintext modulus",
+        "gbfv_mul_prepared: the ciphertext records no plaintext modulus",
         |dst| into(dst, &fresh, &b, &tsk, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_prepared_into: the ciphertexts record different plaintext moduli",
+        "gbfv_mul_prepared: the ciphertexts record different plaintext moduli",
         |dst| into(dst, &ct_seven, &b, &tsk, bytes),
     );
     let b_unprepared: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(&layout, &prepared);
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_prepared_into: prepared ciphertext not prepared",
+        "gbfv_mul_prepared: prepared ciphertext not prepared",
         |dst| into(dst, &ct, &b_unprepared, &tsk, bytes),
     );
     let half: GLWELayout = ct_layout_at(n / 2, 1, MUL_K);
@@ -873,23 +869,23 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_prepared_into: prepared ciphertext and ciphertext degrees, base2k or ranks differ",
+        "gbfv_mul_prepared: prepared ciphertext and ciphertext degrees, base2k or ranks differ",
         |dst| into(dst, &ct, &b_half, &tsk, bytes),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, MUL_K));
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_mul_prepared_into: ciphertext operand and destination ranks differ",
+        "gbfv_mul_prepared: ciphertext operand and destination ranks differ",
         |dst| into(dst, &ct, &b, &tsk, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_mul_prepared_into: the tensor key does not cover the product",
+        "gbfv_mul_prepared: the tensor key does not cover the product",
         |dst| into(dst, &ct, &b, &short_tsk, bytes),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_prepared_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_mul_prepared: scratch below its query", |dst| {
         into(dst, &ct, &b, &tsk, bytes - 1)
     });
     let mut acc_seven: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
@@ -909,16 +905,16 @@ where
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_square_into: the ciphertexts record another plaintext modulus than the prepared one",
+        "gbfv_square: the ciphertexts record another plaintext modulus than the prepared one",
         |dst| {
             with_scratch::<BE, _>(square_bytes, |scratch| {
-                module.gbfv_square_into(dst, &ct, &prepared_seven, &tsk, scratch)
+                module.gbfv_square(dst, &ct, &prepared_seven, &tsk, scratch)
             })
         },
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_square_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_square: scratch below its query", |dst| {
         with_scratch::<BE, _>(square_bytes - 1, |scratch| {
-            module.gbfv_square_into(dst, &ct, &prepared, &tsk, scratch)
+            module.gbfv_square(dst, &ct, &prepared, &tsk, scratch)
         })
     });
     assert_add_refused::<BE>(

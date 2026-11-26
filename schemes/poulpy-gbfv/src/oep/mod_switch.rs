@@ -12,7 +12,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
 pub unsafe trait GBFVModSwitchImpl: Backend<ZnxWord = i64> {
-    /// Scratch bound of [`Self::gbfv_mod_switch_into`] and [`Self::gbfv_mod_switch_assign`];
+    /// Scratch bound of [`Self::gbfv_mod_switch`] and [`Self::gbfv_mod_switch_assign`];
     /// may report less than the reference, never less than the body takes.
     fn gbfv_mod_switch_tmp_bytes<R, A>(module: &Module<Self>, res_infos: &R, a_infos: &A) -> usize
     where
@@ -20,9 +20,9 @@ pub unsafe trait GBFVModSwitchImpl: Backend<ZnxWord = i64> {
         A: GLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_mod_switch_into_reference`](crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_into_reference)
+    /// [`gbfv_mod_switch_reference`](crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_reference)
     /// bit for bit, within [`Self::gbfv_mod_switch_tmp_bytes`].
-    fn gbfv_mod_switch_into<D, A>(module: &Module<Self>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
+    fn gbfv_mod_switch<D, A>(module: &Module<Self>, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>;
@@ -55,7 +55,7 @@ macro_rules! impl_gbfv_mod_switch_reference_full {
                 )
             }
 
-            fn gbfv_mod_switch_into<D, A>(
+            fn gbfv_mod_switch<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -65,7 +65,7 @@ macro_rules! impl_gbfv_mod_switch_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_into_reference(module, dst, a, scratch)
+                $crate::reference::mod_switch::GBFVModSwitchReference::gbfv_mod_switch_reference(module, dst, a, scratch)
             }
 
             fn gbfv_mod_switch_assign<D>(

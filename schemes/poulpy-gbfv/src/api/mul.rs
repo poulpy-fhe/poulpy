@@ -43,7 +43,7 @@ use crate::layouts::{
 /// A ciphertext that multiplies several others is prepared once by
 /// [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`] into a [`GBFVCiphertextPrepared`]: `t b 2^-t_k`, prepared
 /// as a convolution operand. A product by it then transforms only the other ciphertext and
-/// skips the product by `t`, and gives the bits of [`Self::gbfv_mul_into`] with the prepared
+/// skips the product by `t`, and gives the bits of [`Self::gbfv_mul`] with the prepared
 /// ciphertext as the first operand. Squaring is the product of a ciphertext by itself: its two
 /// factors, `t a 2^-t_k` and `a`, differ, so it shares the cost of a product.
 ///
@@ -70,7 +70,7 @@ use crate::layouts::{
 /// allocated for another layout; the product by a prepared ciphertext refuses one not
 /// prepared, or of another degree, `base2k`, rank or plaintext modulus than the ciphertext.
 pub trait GBFVMulOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_mul_pt_into`] and [`Self::gbfv_mul_pt_assign`] for a
+    /// Scratch of [`Self::gbfv_mul_pt`] and [`Self::gbfv_mul_pt_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and the prepared plaintext of `pt_infos`.
     fn gbfv_mul_pt_tmp_bytes<R, A, P>(&self, res_infos: &R, a_infos: &A, pt_infos: &P) -> usize
@@ -80,7 +80,7 @@ pub trait GBFVMulOps<BE: Backend> {
         P: GLWEInfos;
 
     /// Computes `dst = a pt`.
-    fn gbfv_mul_pt_into<D, A>(
+    fn gbfv_mul_pt<D, A>(
         &self,
         dst: &mut D,
         a: &A,
@@ -101,7 +101,7 @@ pub trait GBFVMulOps<BE: Backend> {
     where
         D: GBFVCiphertextToBackendMut<BE>;
 
-    /// Scratch of [`Self::gbfv_mul_into`] and [`Self::gbfv_mul_assign`] for a destination of
+    /// Scratch of [`Self::gbfv_mul`] and [`Self::gbfv_mul_assign`] for a destination of
     /// the layout of `res_infos`, ciphertexts of the layouts of `a_infos` (the destination's
     /// for the assignment) and `b_infos`, and the tensor key of `tsk`.
     fn gbfv_mul_tmp_bytes<R, A, B, T>(
@@ -120,7 +120,7 @@ pub trait GBFVMulOps<BE: Backend> {
 
     /// Computes `dst = a b`, relinearized with `tsk`, with `ptxt_mod` prepared for the
     /// degree and `base2k` of the ciphertexts.
-    fn gbfv_mul_into<D, A, B, H>(
+    fn gbfv_mul<D, A, B, H>(
         &self,
         dst: &mut D,
         a: &A,
@@ -135,7 +135,7 @@ pub trait GBFVMulOps<BE: Backend> {
         B: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
-    /// Computes `dst *= a` in place, as [`Self::gbfv_mul_into`] does with `dst` as its first
+    /// Computes `dst *= a` in place, as [`Self::gbfv_mul`] does with `dst` as its first
     /// ciphertext.
     fn gbfv_mul_assign<D, A, H>(
         &self,
@@ -150,7 +150,7 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
-    /// Scratch of [`Self::gbfv_square_into`] and [`Self::gbfv_square_assign`] for a destination of the
+    /// Scratch of [`Self::gbfv_square`] and [`Self::gbfv_square_assign`] for a destination of the
     /// layout of `res_infos` and a ciphertext of the layout of `a_infos` (the destination's for
     /// the assignment).
     fn gbfv_square_tmp_bytes<R, A, T>(
@@ -165,8 +165,8 @@ pub trait GBFVMulOps<BE: Backend> {
         A: GLWEInfos,
         T: GGLWEInfos;
 
-    /// Computes `dst = a^2`, as [`Self::gbfv_mul_into`] of `a` by itself.
-    fn gbfv_square_into<D, A, H>(
+    /// Computes `dst = a^2`, as [`Self::gbfv_mul`] of `a` by itself.
+    fn gbfv_square<D, A, H>(
         &self,
         dst: &mut D,
         a: &A,
@@ -191,7 +191,7 @@ pub trait GBFVMulOps<BE: Backend> {
         D: GBFVCiphertextToBackendMut<BE>,
         H: GetTensorKey<BE>;
 
-    /// Scratch of [`Self::gbfv_mul_prepared_into`] and [`Self::gbfv_mul_prepared_assign`] for a
+    /// Scratch of [`Self::gbfv_mul_prepared`] and [`Self::gbfv_mul_prepared_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and the prepared ciphertext `b`.
     fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVCiphertextPrepared<BE>, tsk: &T) -> usize
@@ -201,8 +201,8 @@ pub trait GBFVMulOps<BE: Backend> {
         T: GGLWEInfos;
 
     /// Computes `dst = a b`, `b` prepared by [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`]: the same result as
-    /// [`Self::gbfv_mul_into`] of `b` by `a`, bit for bit, without the product by `t`.
-    fn gbfv_mul_prepared_into<D, A, H>(
+    /// [`Self::gbfv_mul`] of `b` by `a`, bit for bit, without the product by `t`.
+    fn gbfv_mul_prepared<D, A, H>(
         &self,
         dst: &mut D,
         a: &A,

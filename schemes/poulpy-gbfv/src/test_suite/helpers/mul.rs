@@ -70,7 +70,7 @@ where
     BE: GBFVMulImpl,
 {
     with_scratch::<BE, _>(module.gbfv_mul_pt_tmp_bytes(&*dst, a, pt), |scratch| {
-        module.gbfv_mul_pt_into(dst, a, pt, scratch)
+        module.gbfv_mul_pt(dst, a, pt, scratch)
     })
 }
 
@@ -101,7 +101,7 @@ where
     BE: GBFVMulImpl,
 {
     with_scratch::<BE, _>(module.gbfv_mul_tmp_bytes(&*dst, a, b, ptxt_mod, tsk), |scratch| {
-        module.gbfv_mul_into(dst, a, b, ptxt_mod, tsk, scratch)
+        module.gbfv_mul(dst, a, b, ptxt_mod, tsk, scratch)
     })
 }
 
@@ -153,7 +153,7 @@ where
     BE: GBFVMulImpl,
 {
     with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, a, b, tsk), |scratch| {
-        module.gbfv_mul_prepared_into(dst, a, b, tsk, scratch)
+        module.gbfv_mul_prepared(dst, a, b, tsk, scratch)
     })
 }
 
@@ -184,7 +184,7 @@ where
     BE: GBFVMulImpl,
 {
     with_scratch::<BE, _>(module.gbfv_square_tmp_bytes(&*dst, a, ptxt_mod, tsk), |scratch| {
-        module.gbfv_square_into(dst, a, ptxt_mod, tsk, scratch)
+        module.gbfv_square(dst, a, ptxt_mod, tsk, scratch)
     })
 }
 

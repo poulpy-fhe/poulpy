@@ -19,13 +19,13 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         BE::gbfv_add_tmp_bytes(self, res_size)
     }
 
-    fn gbfv_add_into<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_add<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         B: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_add_into(self, dst, a, b, scratch)
+        BE::gbfv_add(self, dst, a, b, scratch)
     }
 
     fn gbfv_add_assign<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
@@ -36,7 +36,7 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         BE::gbfv_add_assign(self, dst, a, scratch)
     }
 
-    fn gbfv_add_pt_into<D, A>(
+    fn gbfv_add_pt<D, A>(
         &self,
         dst: &mut D,
         a: &A,
@@ -47,7 +47,7 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_add_pt_into(self, dst, a, pt, scratch)
+        BE::gbfv_add_pt(self, dst, a, pt, scratch)
     }
 
     fn gbfv_add_pt_assign<D>(&self, dst: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>

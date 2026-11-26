@@ -28,7 +28,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// or not `1` modulo the index `m` of the plaintext modulus, `keys` has no key for `galois`
 /// covering the input or one of another `base2k` or rank, or `scratch` is below the query.
 pub trait GBFVAutomorphismOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_automorphism_into`] and [`Self::gbfv_automorphism_assign`] for a
+    /// Scratch of [`Self::gbfv_automorphism`] and [`Self::gbfv_automorphism_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the
     /// destination's for the assignment) and an automorphism key of the layout of `key_infos`.
     fn gbfv_automorphism_tmp_bytes<R, A, K>(&self, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
@@ -38,7 +38,7 @@ pub trait GBFVAutomorphismOps<BE: Backend> {
         K: GGLWEInfos;
 
     /// Computes `dst = sigma(a)`, `sigma: X -> X^galois`, with the key of `keys` for `galois`.
-    fn gbfv_automorphism_into<D, A, H>(
+    fn gbfv_automorphism<D, A, H>(
         &self,
         galois: i64,
         dst: &mut D,

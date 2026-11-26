@@ -26,7 +26,7 @@ use crate::{
 
 /// An automorphism `X -> X^g` with `g = 1` modulo the index `2 n_t` of the plaintext modulus
 /// encrypts the image of the message modulo `t`, for every test modulus and up to three such
-/// `g` (`-1` among them for an integer `t`): `gbfv_automorphism_into` into a dirtied
+/// `g` (`-1` among them for an integer `t`): `gbfv_automorphism` into a dirtied
 /// destination, `gbfv_automorphism_assign`, and into a narrower destination from an
 /// unnormalized ciphertext. The identity, the only allowed element for a `t` that needs the
 /// whole ring, takes no key. Every result records `t` and no noise estimate.
@@ -111,42 +111,39 @@ where
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let bytes: usize = module.gbfv_automorphism_tmp_bytes(&layout, &layout, &keys[&33]);
     let into = |g: i64, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, bytes: usize| {
-        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_into(g, dst, a, &keys, scratch))
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism(g, dst, a, &keys, scratch))
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_automorphism_into: the ciphertext records no plaintext modulus",
+        "gbfv_automorphism: the ciphertext records no plaintext modulus",
         |dst| into(33, dst, &fresh, bytes),
     );
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_automorphism: the Galois element must be odd", |dst| {
+        into(34, dst, &ct, bytes)
+    });
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_automorphism_into: the Galois element must be odd",
-        |dst| into(34, dst, &ct, bytes),
-    );
-    assert_add_refused::<BE>(
-        &mut dst,
-        false,
-        "gbfv_automorphism_into: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
+        "gbfv_automorphism: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
         |dst| into(17, dst, &ct, bytes),
     );
     assert_add_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_automorphism_into: no automorphism key for X -> X^65 covering the input",
+        "gbfv_automorphism: no automorphism key for X -> X^65 covering the input",
         |dst| into(65, dst, &ct, bytes),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
     assert_add_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_automorphism_into: ciphertext operand and destination ranks differ",
+        "gbfv_automorphism: ciphertext operand and destination ranks differ",
         |dst| into(33, dst, &ct, bytes),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_automorphism_into: scratch below its query", |dst| {
+    assert_add_refused::<BE>(&mut dst, false, "gbfv_automorphism: scratch below its query", |dst| {
         into(33, dst, &ct, bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);

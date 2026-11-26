@@ -591,7 +591,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         let switch = |cur: &GBFVCiphertextOwned<BE>, k: TorusPrecision| {
             let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&at(k));
             with_scratch::<BE, _>(module.gbfv_mod_switch_tmp_bytes(&at(k), cur), |s| {
-                module.gbfv_mod_switch_into(&mut out, cur, s)
+                module.gbfv_mod_switch(&mut out, cur, s)
             })
             .unwrap();
             out

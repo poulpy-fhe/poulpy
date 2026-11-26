@@ -28,7 +28,7 @@ use crate::layouts::{
 /// [`impl_gbfv_mod_switch_reference_full!`](crate::impl_gbfv_mod_switch_reference_full)
 /// forwards to; an override reproduces them bit for bit.
 pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
-    /// Scratch of [`Self::gbfv_mod_switch_into_reference`] for a destination of the layout of
+    /// Scratch of [`Self::gbfv_mod_switch_reference`] for a destination of the layout of
     /// `res_infos` and a ciphertext of the layout of `a_infos`, and of
     /// [`Self::gbfv_mod_switch_assign_reference`] for `res_infos` and `a_infos` the layout of
     /// `dst`: the larger of the two forms, the temporary of the `_assign` form, at most the
@@ -54,15 +54,15 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     /// precision of a narrower destination, ties to even, and copies exactly into a wider one.
     /// `dst` records the plaintext modulus of `a` and no noise estimate. Refuses, before writing,
     /// the operands
-    /// [`GBFVModSwitchOps::gbfv_mod_switch_into`](crate::api::GBFVModSwitchOps::gbfv_mod_switch_into)
+    /// [`GBFVModSwitchOps::gbfv_mod_switch`](crate::api::GBFVModSwitchOps::gbfv_mod_switch)
     /// documents.
-    fn gbfv_mod_switch_into_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mod_switch_reference<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
-        const OP: &str = "gbfv_mod_switch_into";
+        const OP: &str = "gbfv_mod_switch";
         let recorded = check_mod_switch_operands(OP, self.n(), &*dst, a)?.clone();
         check_scratch(OP, self.gbfv_mod_switch_tmp_bytes_reference(&*dst, a), scratch.available())?;
         self.glwe_copy(dst, a, scratch);
@@ -73,7 +73,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
 
     /// Rounds `dst` to the precision `k` in place: the core `glwe_copy` of `dst` into a
     /// temporary at `k`, which rounds it there, ties to even, as
-    /// [`Self::gbfv_mod_switch_into_reference`] does, then `dst` narrowed to `k` within its
+    /// [`Self::gbfv_mod_switch_reference`] does, then `dst` narrowed to `k` within its
     /// allocation and the exact copy of the temporary back. `dst` keeps its plaintext modulus and
     /// records no noise estimate. Refuses, before writing, the operands
     /// [`GBFVModSwitchOps::gbfv_mod_switch_assign`](crate::api::GBFVModSwitchOps::gbfv_mod_switch_assign)

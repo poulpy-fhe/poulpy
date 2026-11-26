@@ -15,22 +15,16 @@ use crate::layouts::{
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
 pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
-    /// Scratch bound of [`Self::gbfv_add_into`], [`Self::gbfv_add_assign`],
-    /// [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] on a destination of
+    /// Scratch bound of [`Self::gbfv_add`], [`Self::gbfv_add_assign`],
+    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of
     /// `res_size` limbs; may report less than the reference, never less than
     /// the body takes.
     fn gbfv_add_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize;
 
     /// Reproduces
-    /// [`gbfv_add_into_reference`](crate::reference::add::GBFVAddReference::gbfv_add_into_reference)
+    /// [`gbfv_add_reference`](crate::reference::add::GBFVAddReference::gbfv_add_reference)
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
-    fn gbfv_add_into<D, A, B>(
-        module: &Module<Self>,
-        dst: &mut D,
-        a: &A,
-        b: &B,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>
+    fn gbfv_add<D, A, B>(module: &Module<Self>, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, Self>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
@@ -68,9 +62,9 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         P: GBFVPlaintextToBackendRef<Self>;
 
     /// Reproduces
-    /// [`gbfv_add_pt_into_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference)
+    /// [`gbfv_add_pt_reference`](crate::reference::add::GBFVAddReference::gbfv_add_pt_reference)
     /// bit for bit, within [`Self::gbfv_add_tmp_bytes`].
-    fn gbfv_add_pt_into<D, A>(
+    fn gbfv_add_pt<D, A>(
         module: &Module<Self>,
         dst: &mut D,
         a: &A,
@@ -103,7 +97,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 $crate::reference::add::GBFVAddReference::gbfv_add_tmp_bytes_reference(module, res_size)
             }
 
-            fn gbfv_add_into<D, A, B>(
+            fn gbfv_add<D, A, B>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -115,7 +109,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 B: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_into_reference(module, dst, a, b, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_reference(module, dst, a, b, scratch)
             }
 
             fn gbfv_add_assign<D, A>(
@@ -155,7 +149,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference(module, res, pt, ptxt_mod, scratch)
             }
 
-            fn gbfv_add_pt_into<D, A>(
+            fn gbfv_add_pt<D, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut D,
                 a: &A,
@@ -166,7 +160,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_add_pt_into_reference(module, dst, a, pt, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_add_pt_reference(module, dst, a, pt, scratch)
             }
 
             fn gbfv_add_pt_assign<D>(

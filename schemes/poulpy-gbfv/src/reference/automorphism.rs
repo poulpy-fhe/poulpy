@@ -26,7 +26,7 @@ use crate::layouts::{
 /// [`impl_gbfv_automorphism_reference_full!`](crate::impl_gbfv_automorphism_reference_full)
 /// forwards to; an override reproduces them bit for bit.
 pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
-    /// Scratch of [`Self::gbfv_automorphism_into_reference`] and
+    /// Scratch of [`Self::gbfv_automorphism_reference`] and
     /// [`Self::gbfv_automorphism_assign_reference`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos` (the destination's for the
     /// assignment) and an automorphism key of the layout of `key_infos`: the larger of the
@@ -50,9 +50,9 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
     /// place, so the key covers the narrower width. The identity, `galois = 1` modulo `2N`,
     /// takes no key: `a` is normalized into `dst`. `dst` records `t` and no noise estimate.
     /// Refuses, before writing, the operands
-    /// [`GBFVAutomorphismOps::gbfv_automorphism_into`](crate::api::GBFVAutomorphismOps::gbfv_automorphism_into)
+    /// [`GBFVAutomorphismOps::gbfv_automorphism`](crate::api::GBFVAutomorphismOps::gbfv_automorphism)
     /// documents.
-    fn gbfv_automorphism_into_reference<D, A, H>(
+    fn gbfv_automorphism_reference<D, A, H>(
         &self,
         galois: i64,
         dst: &mut D,
@@ -66,7 +66,7 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         H: GetAutomorphismKey<BE>,
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {
-        const OP: &str = "gbfv_automorphism_into";
+        const OP: &str = "gbfv_automorphism";
         let recorded = check_automorphism_operands(OP, self.n(), &*dst, a, galois)?.clone();
         if is_identity(galois, dst.n().as_usize()) {
             check_scratch(OP, self.glwe_shift_tmp_bytes(dst.max_size()), scratch.available())?;

@@ -45,13 +45,13 @@ use crate::layouts::{
 /// degree), a scaled plaintext allocated for another layout than it serves, and an arena
 /// below the query.
 pub trait GBFVAddOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_add_into`], [`Self::gbfv_add_assign`],
-    /// [`Self::gbfv_add_pt_into`] and [`Self::gbfv_add_pt_assign`] on a destination of
+    /// Scratch of [`Self::gbfv_add`], [`Self::gbfv_add_assign`],
+    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of
     /// `res_size` limbs.
     fn gbfv_add_tmp_bytes(&self, res_size: usize) -> usize;
 
     /// Computes `dst = a + b`.
-    fn gbfv_add_into<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_add<D, A, B>(&self, dst: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
@@ -64,7 +64,7 @@ pub trait GBFVAddOps<BE: Backend> {
         A: GBFVCiphertextToBackendRef<BE>;
 
     /// Computes `dst = a + pt`, with `pt` scaled for the layout of `dst`.
-    fn gbfv_add_pt_into<D, A>(
+    fn gbfv_add_pt<D, A>(
         &self,
         dst: &mut D,
         a: &A,

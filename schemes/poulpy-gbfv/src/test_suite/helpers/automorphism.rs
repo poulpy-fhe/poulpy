@@ -58,7 +58,7 @@ where
     BE: GBFVAutomorphismImpl,
 {
     let bytes: usize = module.gbfv_automorphism_tmp_bytes(&*dst, a, &automorphism_key_layout(&a.glwe_layout()));
-    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_into(galois, dst, a, keys, scratch))
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism(galois, dst, a, keys, scratch))
 }
 
 /// Computes `dst = sigma(dst)`, in an arena of exactly its query.

@@ -9,7 +9,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// The modulus switch of GBFV, Magma's `ModSwitch`: with no ciphertext modulus to switch, a
 /// ciphertext is rounded to a lower torus precision, the destination's.
 ///
-/// [`Self::gbfv_mod_switch_into`] writes `a` at the precision `k` of `dst`: rounded to it, ties
+/// [`Self::gbfv_mod_switch`] writes `a` at the precision `k` of `dst`: rounded to it, ties
 /// to even, when `dst` is narrower, which adds a rounding error of about `2^-k` times the norm of
 /// the secret to the phase, and copied exactly when it is wider. The message is kept while the
 /// noise stays above that rounding, and every later operation on the narrower ciphertext costs
@@ -31,7 +31,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// above the ciphertext's precision (`_assign`), or `scratch` is below
 /// [`Self::gbfv_mod_switch_tmp_bytes`].
 pub trait GBFVModSwitchOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_mod_switch_into`] for a destination of the layout of `res_infos`
+    /// Scratch of [`Self::gbfv_mod_switch`] for a destination of the layout of `res_infos`
     /// and a ciphertext of the layout of `a_infos`, and of [`Self::gbfv_mod_switch_assign`] for
     /// `res_infos` and `a_infos` the layout of `dst`, at any precision `k`.
     fn gbfv_mod_switch_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
@@ -40,7 +40,7 @@ pub trait GBFVModSwitchOps<BE: Backend> {
         A: GLWEInfos;
 
     /// Writes `a` at the precision of `dst` into `dst`.
-    fn gbfv_mod_switch_into<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
+    fn gbfv_mod_switch<D, A>(&self, dst: &mut D, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;

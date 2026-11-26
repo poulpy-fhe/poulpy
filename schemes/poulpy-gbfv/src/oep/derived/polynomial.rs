@@ -142,7 +142,7 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
         match term(coeffs, idx)? {
-            Some(c) => module.gbfv_mul_pt_into(res, a, c, scratch),
+            Some(c) => module.gbfv_mul_pt(res, a, c, scratch),
             None => {
                 module.glwe_zero(res);
                 res.set_noise(None);
@@ -168,7 +168,7 @@ where
             return Ok(());
         };
         let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
-        module.gbfv_mul_pt_into(&mut product, a, c, &mut rest)?;
+        module.gbfv_mul_pt(&mut product, a, c, &mut rest)?;
         module.gbfv_add_assign(res, &product, &mut rest)
     }
 
@@ -198,9 +198,9 @@ where
         let giant_k: TorusPrecision = TorusPrecision(prepared.scaled_k().as_u32() - prepared.t_k().as_u32());
         let k: TorusPrecision = product_k(dst.k(), giant_k, self.level_drop);
         let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*dst, k));
-        module.gbfv_mul_prepared_into(&mut product, &*dst, prepared, tsk, &mut rest)?;
+        module.gbfv_mul_prepared(&mut product, &*dst, prepared, tsk, &mut rest)?;
         dst.set_k(k);
-        module.gbfv_mod_switch_into(dst, &product, &mut rest)
+        module.gbfv_mod_switch(dst, &product, &mut rest)
     }
 
     fn add_assign(
@@ -422,7 +422,7 @@ where
 
 /// Writes `f(x)` into `dst`, `f` precomputed by [`gbfv_polynomial_prepare_host_derived`]:
 /// the powers of `x` the evaluation reads, each of depth `ceil(log2(power))`, by
-/// `gbfv_square_into` for a power of two and `gbfv_mul_into` of its top power of two by the
+/// `gbfv_square` for a power of two and `gbfv_mul` of its top power of two by the
 /// rest otherwise, scheduled by core's power-basis generator; each baby step by the core
 /// `glwe_eval_baby_step`, with the precomputed
 /// coefficients; and the giant steps by the core `glwe_eval_giant_steps`, which prepares each
@@ -573,10 +573,10 @@ where
         let (mut value, mut scratch) = scratch.take_gbfv_ciphertext_scratch(&layout_at(&x_layout, k));
         if top == rest {
             self.module
-                .gbfv_square_into(&mut value, a, self.ptxt_mod, self.tsk, &mut scratch)?;
+                .gbfv_square(&mut value, a, self.ptxt_mod, self.tsk, &mut scratch)?;
         } else {
             self.module
-                .gbfv_mul_into(&mut value, a, b, self.ptxt_mod, self.tsk, &mut scratch)?;
+                .gbfv_mul(&mut value, a, b, self.ptxt_mod, self.tsk, &mut scratch)?;
         }
         Ok((value, scratch))
     }

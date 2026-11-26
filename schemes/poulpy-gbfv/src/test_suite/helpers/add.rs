@@ -26,7 +26,7 @@ where
     BE: GBFVAddImpl<ZnxWord = i64>,
 {
     with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()), |scratch| {
-        module.gbfv_add_into(dst, a, b, scratch)
+        module.gbfv_add(dst, a, b, scratch)
     })
 }
 
@@ -83,6 +83,6 @@ where
     BE: GBFVAddImpl,
 {
     with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()), |scratch| {
-        module.gbfv_add_pt_into(dst, a, pt, scratch)
+        module.gbfv_add_pt(dst, a, pt, scratch)
     })
 }

@@ -12,7 +12,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
 pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
-    /// Scratch bound of [`Self::gbfv_automorphism_into`] and [`Self::gbfv_automorphism_assign`];
+    /// Scratch bound of [`Self::gbfv_automorphism`] and [`Self::gbfv_automorphism_assign`];
     /// may report less than the reference, never less than the body takes.
     fn gbfv_automorphism_tmp_bytes<R, A, K>(module: &Module<Self>, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
     where
@@ -21,9 +21,9 @@ pub unsafe trait GBFVAutomorphismImpl: Backend<ZnxWord = i64> {
         K: GGLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_automorphism_into_reference`](crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_into_reference)
+    /// [`gbfv_automorphism_reference`](crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_reference)
     /// bit for bit, within [`Self::gbfv_automorphism_tmp_bytes`].
-    fn gbfv_automorphism_into<D, A, H>(
+    fn gbfv_automorphism<D, A, H>(
         module: &Module<Self>,
         galois: i64,
         dst: &mut D,
@@ -72,7 +72,7 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 )
             }
 
-            fn gbfv_automorphism_into<D, A, H>(
+            fn gbfv_automorphism<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 galois: i64,
                 dst: &mut D,
@@ -85,7 +85,7 @@ macro_rules! impl_gbfv_automorphism_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
             {
-                $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_into_reference(
+                $crate::reference::automorphism::GBFVAutomorphismReference::gbfv_automorphism_reference(
                     module, galois, dst, a, keys, scratch,
                 )
             }

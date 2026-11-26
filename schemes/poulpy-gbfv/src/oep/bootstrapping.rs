@@ -54,7 +54,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// Default body: `gbfv_bootstrap_derived`, the checks of every step, then Magma's
     /// `RingBootstrapping` or `FieldBootstrapping`, as the variant of `setup`, on its precision
     /// schedule ([`GBFVBootstrappingSetupPrepared::levels`]) in `gbfv_bootstrap_steps`:
-    /// [`GBFVModSwitchImpl::gbfv_mod_switch_into`] of the input to `leading_k` in the arena,
+    /// [`GBFVModSwitchImpl::gbfv_mod_switch`] of the input to `leading_k` in the arena,
     /// the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// [`GBFVLinearMapImpl::gbfv_linear_map_apply_into`] for the leading SlotToCoeff stages (or,
@@ -66,7 +66,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// [`GBFVPolynomialImpl::gbfv_polynomial_evaluate`] of the digit removal or lookup table
     /// polynomial and, for a ring setup, the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
-    /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch_into`] to `poly_k`
+    /// its precision of the schedule, [`GBFVModSwitchImpl::gbfv_mod_switch`] to `poly_k`
     /// before the polynomial when the precision differs, and the last step into `dst`.
     ///
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`]: crate::oep::GBFVMulImpl::gbfv_mul_pt_assign
