@@ -60,6 +60,10 @@ name = "ckks_hello"
 required-features = ["enable-ckks"]
 
 [[example]]
+name = "gbfv_hello"
+required-features = ["enable-gbfv"]
+
+[[example]]
 name = "blas_pipeline"
 required-features = ["enable-blas"]
 

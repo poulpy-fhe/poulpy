@@ -15,11 +15,14 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The encoding, encryption, decryption, addition, multiplication, automorphism, grid rounding, inner product, scaled trace, polynomial evaluation, modulus switch and bootstrapping operations on `Module`, and the precomputation and evaluation of linear transformations |
-//! | [`bootstrapping`] | The host setup of bootstrapping: its constants (`beta = p / t`, its square and the multipliers folded into the linear transformations and polynomials), the factorized SlotToCoeff and CoeffToSlot maps over `Z / p^e` and the defining moduli of their stages, the lowest digit removal and lookup table polynomials, and the calibration of the precision schedule |
-//! | [`layouts`] | The plaintext modulus, the batch encoder, the bootstrapping moduli and the switch of a ciphertext between them, the bootstrapping setup and keys, the grid of an integer modulus, the plaintext, the scaled and prepared plaintexts, the slot residues and the ciphertext, the prepared ciphertext, the prepared polynomial, and the precomputed and prepared linear transformations |
+//! | [`api`] | The operations on `Module`: encoding, encryption, decryption, addition, multiplication, automorphism, modulus switch, grid rounding, inner product, scaled trace, linear transformation, polynomial evaluation and bootstrapping, and the factories of the prepared operands |
+//! | [`bootstrapping`] | The calibration of the precision schedule of bootstrapping, and its host setup: the constants, the factorized SlotToCoeff and CoeffToSlot maps and the digit removal and lookup table polynomials the setup builds |
+//! | [`encoding`] | Host encodings of plaintext operands: sparse slot matrices and the linear transformations precomputed from them |
+//! | [`layouts`] | The plaintext modulus and its prepared form, the batch encoder, the plaintext with its scaled and prepared forms, the slot residues, the ciphertext and its prepared form, the grid of an integer modulus, the linear transformation and the polynomial with their prepared forms, and the bootstrapping moduli, setup and keys |
 //! | [`oep`] | The backend extension points |
-//! | [`mod@reference`] | The reference encryption, decryption, addition, multiplication and automorphisms, composed of core operations |
+//! | [`prelude`] | One-stop imports for the encode, encrypt, evaluate, decrypt, decode loop |
+//! | [`presets`] | Ready-to-use parameter sets of bootstrapping |
+//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, inner product, scaled trace and linear transformation |
 //! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind
@@ -36,6 +39,28 @@ pub mod bootstrapping;
 mod delegates;
 pub mod encoding;
 pub mod layouts;
+/// One-stop imports for the common GBFV path.
+///
+/// `use poulpy_gbfv::prelude::*;` brings in the op traits (encoding, encryption, decryption,
+/// addition, multiplication, automorphisms, modulus switch, the noise budget), the factories of
+/// the prepared operands, the ciphertext and plaintext containers with their allocators, the
+/// plaintext modulus and the batch encoder: everything the
+/// encode, encrypt, evaluate, decrypt, decode loop needs from this crate. Key material and the
+/// `Module` and scratch machinery come from `poulpy-core` and `poulpy-hal`.
+pub mod prelude {
+    pub use crate::{
+        api::{
+            GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
+            GBFVEncryptOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
+            GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
+        },
+        layouts::{
+            GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintext,
+            GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+            GBFVPlaintextOwned, SetGBFVInfos,
+        },
+    };
+}
 mod numerics;
 pub mod oep;
 pub mod presets;
