@@ -317,7 +317,7 @@ where
             })
             .collect();
         let embedded: Vec<IBig> = slots.iter().cloned().map(IBig::from).collect();
-        module.gbfv_embed_in_slots_host(encoder, &mut pt, &embedded, dim / nb, scratch)?;
+        module.gbfv_encode_slots_host(encoder, &mut pt, &embedded, dim / nb, scratch)?;
 
         // Each seed: a throwaway secret, its keys and an encryption.
         let mut seeds: Vec<CalibrationSeed<BE>> = Vec::with_capacity(calibration.seeds);
@@ -371,7 +371,7 @@ where
                 module.vec_znx_switch_ring(res.data_mut(), 0, a.data(), 0);
             }
             let mut got: Vec<UBig> = vec![UBig::ZERO; nb];
-            module.gbfv_retrieve_slots_host(encoder, &mut got, &subring, dim / nb, &mut rest)?;
+            module.gbfv_decode_slots_host(encoder, &mut got, &subring, dim / nb, &mut rest)?;
             if got.iter().zip(&expected).any(|(got, want)| got % &p != *want) {
                 return Ok(None);
             }

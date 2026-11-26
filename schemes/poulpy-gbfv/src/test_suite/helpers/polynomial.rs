@@ -213,7 +213,7 @@ where
         .collect();
     let mut pt: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 512, CT_BASE2K);
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(512, &encoder), |scratch| {
-        module.gbfv_embed_in_slots_host(&encoder, &mut pt, &values, sparsity, scratch)
+        module.gbfv_encode_slots_host(&encoder, &mut pt, &values, sparsity, scratch)
     })
     .unwrap();
     let layout: GLWELayout = ct_layout_at(512, 1, POLY_K);
@@ -223,7 +223,7 @@ where
     let el_slots: Vec<UBig> = reduced(&el_values, &q);
     let mut el: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 512, CT_BASE2K);
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(512, &encoder), |scratch| {
-        module.gbfv_embed_in_slots_host(&encoder, &mut el, &el_values, sparsity, scratch)
+        module.gbfv_encode_slots_host(&encoder, &mut el, &el_values, sparsity, scratch)
     })
     .unwrap();
     let plain = DigitRemovalPlain {

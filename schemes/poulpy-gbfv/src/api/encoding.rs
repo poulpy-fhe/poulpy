@@ -63,8 +63,8 @@ pub trait GBFVEncodingOps<BE: GBFVEncodingImpl> {
 /// These make the host and backend transfer boundary explicit: embedding uploads the
 /// slots once, and retrieving downloads them once.
 pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
-    /// Standard-arena bytes of [`Self::gbfv_embed_in_slots_host`] and
-    /// [`Self::gbfv_retrieve_slots_host`] at degree `n`.
+    /// Standard-arena bytes of [`Self::gbfv_encode_slots_host`] and
+    /// [`Self::gbfv_decode_slots_host`] at degree `n`.
     fn gbfv_encoding_host_tmp_bytes(&self, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize {
         BE::scratch_aligned(GBFVResidues::<BE::OwnedBuf>::bytes_of(n, encoder.limbs()))
             .checked_add(self.gbfv_encoding_tmp_bytes(n, encoder))
@@ -81,7 +81,7 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
     /// equal the degree of `res`, `res` is narrower than
     /// [`GBFVBatchEncoder::plaintext_min_k`], or `scratch` is below
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
-    fn gbfv_embed_in_slots_host<R>(
+    fn gbfv_encode_slots_host<R>(
         &self,
         encoder: &GBFVBatchEncoder<BE>,
         res: &mut R,
@@ -115,13 +115,13 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
 
     /// Retrieves into `res` the slots modulo `p^e` of `a`, of degree `n'`: the values at
     /// positions `0, sparsity, 2 sparsity, ...` in the order of
-    /// [`Self::gbfv_embed_in_slots_host`], in `[0, p^e)`. The plaintext modulus plays no
+    /// [`Self::gbfv_encode_slots_host`], in `[0, p^e)`. The plaintext modulus plays no
     /// part, and the coefficients of `a` may be signed and unreduced.
     ///
     /// Errors when `n'` is not a power of two at most `n`, `sparsity` is zero or does not
     /// divide `n'`, `res` does not hold `n' / sparsity` values, or `scratch` is below
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
-    fn gbfv_retrieve_slots_host<A>(
+    fn gbfv_decode_slots_host<A>(
         &self,
         encoder: &GBFVBatchEncoder<BE>,
         res: &mut [UBig],

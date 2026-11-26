@@ -99,7 +99,7 @@ where
             upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
             let mut slots: Vec<UBig> = vec![UBig::ZERO; n];
             module
-                .gbfv_retrieve_slots_host(encoder, &mut slots, &pt, 1, scratch)
+                .gbfv_decode_slots_host(encoder, &mut slots, &pt, 1, scratch)
                 .map_err(|e| anyhow!("{OP}: {e}"))?;
             Some(slots)
         }
@@ -122,7 +122,7 @@ where
                 })
                 .collect();
             module
-                .gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)
+                .gbfv_encode_slots_host(encoder, &mut pt, &slots, 1, scratch)
                 .map_err(|e| anyhow!("{OP}: {e}"))?;
             let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
             let b: i64 = hypercube_rotation(baby);

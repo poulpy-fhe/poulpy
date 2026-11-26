@@ -253,13 +253,13 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_embed_in_slots_host_rejects_invalid_operands() {
-                noise::encoding::test_gbfv_embed_in_slots_host_rejects_invalid_operands(&module());
+            fn gbfv_encode_slots_host_rejects_invalid_operands() {
+                noise::encoding::test_gbfv_encode_slots_host_rejects_invalid_operands(&module());
             }
 
             #[test]
-            fn gbfv_retrieve_slots_host_rejects_invalid_operands() {
-                noise::encoding::test_gbfv_retrieve_slots_host_rejects_invalid_operands(&module());
+            fn gbfv_decode_slots_host_rejects_invalid_operands() {
+                noise::encoding::test_gbfv_decode_slots_host_rejects_invalid_operands(&module());
             }
 
             #[test]
@@ -273,13 +273,13 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_embed_in_slots_host_scratch_budget() {
-                noise::encoding::test_gbfv_embed_in_slots_host_scratch_budget(&module());
+            fn gbfv_encode_slots_host_scratch_budget() {
+                noise::encoding::test_gbfv_encode_slots_host_scratch_budget(&module());
             }
 
             #[test]
-            fn gbfv_retrieve_slots_host_scratch_budget() {
-                noise::encoding::test_gbfv_retrieve_slots_host_scratch_budget(&module());
+            fn gbfv_decode_slots_host_scratch_budget() {
+                noise::encoding::test_gbfv_decode_slots_host_scratch_budget(&module());
             }
 
             #[test]
