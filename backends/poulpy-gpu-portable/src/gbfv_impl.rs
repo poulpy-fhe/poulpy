@@ -374,27 +374,10 @@ unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
     }
 }
 
-/// The reference and derived families, on the device.
-macro_rules! impl_gbfv {
-    ($be:ty) => {
-        ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_add_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_mul_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_automorphism_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_linear_map_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_polynomial_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_keyswitch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_mod_switch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_inner_product_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_bootstrapping_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_scaled_trace_reference_full!($be);
-    };
-}
-
+// The reference and derived families, on the device.
 #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
-impl_gbfv!(crate::NTT4x30Wgpu);
+::poulpy_gbfv::impl_gbfv_reference_full!(crate::NTT4x30Wgpu);
 #[cfg(feature = "enable-cuda")]
-impl_gbfv!(crate::NTT4x30Cuda);
+::poulpy_gbfv::impl_gbfv_reference_full!(crate::NTT4x30Cuda);
 #[cfg(feature = "enable-hip")]
-impl_gbfv!(crate::NTT4x30Hip);
+::poulpy_gbfv::impl_gbfv_reference_full!(crate::NTT4x30Hip);

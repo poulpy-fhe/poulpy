@@ -268,23 +268,12 @@ macro_rules! impl_oracle_gbfv_grid {
 }
 
 /// The GBFV families of an oracle type: the encoding and grid rounding hooks and the
-/// encryption, addition, multiplication and automorphism references.
+/// reference and derived families.
 macro_rules! impl_oracle_gbfv {
     ($be:ty) => {
         impl_oracle_gbfv_encoding!($be);
         impl_oracle_gbfv_grid!($be);
-        ::poulpy_gbfv::impl_gbfv_encryption_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_add_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_mul_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_automorphism_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_linear_map_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_polynomial_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_ptxt_mod_switch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_keyswitch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_mod_switch_reference_full!($be);
-        ::poulpy_gbfv::impl_gbfv_inner_product_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_bootstrapping_derived_full!($be);
-        ::poulpy_gbfv::impl_gbfv_scaled_trace_reference_full!($be);
+        ::poulpy_gbfv::impl_gbfv_reference_full!($be);
     };
 }
 
