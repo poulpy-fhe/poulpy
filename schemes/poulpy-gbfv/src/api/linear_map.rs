@@ -19,7 +19,7 @@ use poulpy_hal::{
 
 use crate::{
     api::GBFVEncodingHostOps,
-    eval_map::GBFVSparseMatrix,
+    bootstrapping::eval_map::GBFVSparseMatrix,
     layouts::{
         GBFVBatchEncoder, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
         GBFVPlaintextOwned, SetGBFVInfos,

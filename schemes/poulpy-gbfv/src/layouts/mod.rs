@@ -1,10 +1,7 @@
 //! GBFV layouts.
 
 mod batch_encoder;
-mod bootstrapping_calibration;
-mod bootstrapping_keys;
-mod bootstrapping_moduli;
-mod bootstrapping_setup;
+mod bootstrapping;
 mod ciphertext;
 mod ciphertext_prepared;
 pub(crate) mod coeffs;
@@ -22,16 +19,7 @@ pub(crate) mod validation;
 
 pub use batch_encoder::GBFVBatchEncoder;
 pub(crate) use batch_encoder::is_prime;
-pub use bootstrapping_calibration::{GBFVBootstrappingCalibration, GBFVCalibratedLevels};
-pub use bootstrapping_keys::{
-    GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
-    GBFVBootstrappingSecrets,
-};
-pub use bootstrapping_moduli::{GBFVBootstrappingModuli, GBFVBootstrappingModulus};
-pub use bootstrapping_setup::{
-    GBFVBootstrappingLevels, GBFVBootstrappingParams, GBFVBootstrappingPolynomial, GBFVBootstrappingSetup,
-    GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
-};
+pub use bootstrapping::*;
 pub use ciphertext::*;
 pub use ciphertext_prepared::GBFVCiphertextPrepared;
 pub use grid::GBFVGrid;

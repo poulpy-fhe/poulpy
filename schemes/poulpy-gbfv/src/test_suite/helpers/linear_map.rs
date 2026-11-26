@@ -6,7 +6,7 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVLinearMapHostOps,
-    eval_map::GBFVSparseMatrix,
+    bootstrapping::eval_map::GBFVSparseMatrix,
     layouts::{GBFVBatchEncoder, GBFVLinearMap, GBFVPlaintextModulus},
     oep::GBFVEncodingImpl,
     test_suite::helpers::with_scratch,

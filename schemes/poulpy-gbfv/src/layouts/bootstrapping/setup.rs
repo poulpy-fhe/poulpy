@@ -14,21 +14,23 @@ use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
 };
 
-use super::{
-    GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
-    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
-    GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
-};
 use crate::{
     api::{
         GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory,
         GBFVPlaintextPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
-    bootstrapping_constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
-    eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+    bootstrapping::{
+        constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
+        eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+        polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
+    },
+    layouts::{
+        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
+        GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
+    },
     numerics::{centered_rem, negacyclic_mul},
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
-    polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
 };
 
 /// The variant of GBFV bootstrapping, with the parameters only it takes.
@@ -62,7 +64,7 @@ pub struct GBFVBootstrappingParams {
     /// at least the degree of `t` and at most the encoder's. It has `dim / t.n()` slots.
     pub dim: usize,
     /// The SlotToCoeff group sizes, in evaluation order (see
-    /// [`group_factors`](crate::eval_map::group_factors)).
+    /// [`group_factors`](crate::bootstrapping::eval_map::group_factors)).
     pub stc_decomposition: Vec<usize>,
     /// The CoeffToSlot group sizes, in evaluation order.
     pub cts_decomposition: Vec<usize>,
@@ -134,7 +136,7 @@ impl GBFVBootstrappingPolynomial {
 
     /// The parity of `f`, which the evaluation follows, computing only the powers of a baby step
     /// of that parity: odd for ring bootstrapping, whose digit removal polynomial is odd, and that
-    /// of the table's [`LutSymmetry`](crate::polynomial::LutSymmetry) for field bootstrapping
+    /// of the table's [`LutSymmetry`](crate::bootstrapping::polynomial::LutSymmetry) for field bootstrapping
     /// (full without one).
     pub fn parity(&self) -> Parity {
         self.parity
@@ -168,10 +170,10 @@ impl GBFVBootstrappingPolynomial {
 /// - the SlotToCoeff and CoeffToSlot stages, in evaluation order: the factors of
 ///   [`GBFVEvalMapRoots::gbfv_factors`] grouped by the decompositions, each precomputed by
 ///   [`gbfv_linear_map_precompute_host`](crate::api::GBFVLinearMapHostOps::gbfv_linear_map_precompute_host)
-///   at degree `dim` and flattened modulo its [defining modulus](crate::eval_map::defining_moduli):
+///   at degree `dim` and flattened modulo its [defining modulus](crate::bootstrapping::eval_map::defining_moduli):
 ///   from `t` and `p`, and for the CoeffToSlot stages of ring bootstrapping, which run under
 ///   `p^2`, from `t^2` and `p^2`;
-/// - the constants of [`bootstrapping_constants`](crate::bootstrapping_constants) folded into
+/// - the constants of [`bootstrapping::constants`](crate::bootstrapping::constants) folded into
 ///   the stages: field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage
 ///   and [`beta`] into the last CoeffToSlot stage, ring bootstrapping [`beta_square`] into the
 ///   last CoeffToSlot stage. Without a stage to fold into (one slot, no factors), a constant is

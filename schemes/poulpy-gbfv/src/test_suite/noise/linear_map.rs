@@ -15,7 +15,7 @@ use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVLinearMapPreparedFactory},
-    eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
+    bootstrapping::eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, group_factors, slot_to_coeff_position},
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, coeffs::download_coeffs, reduce,

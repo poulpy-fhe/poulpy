@@ -22,6 +22,7 @@ use crate::{
         GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVModSwitchOps, GBFVMulOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
+    bootstrapping::polynomial::LutSymmetry,
     layouts::{
         GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
         GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams,
@@ -32,7 +33,6 @@ use crate::{
         GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl,
         GBFVScaledTraceImpl,
     },
-    polynomial::LutSymmetry,
     test_suite::helpers::{
         bootstrapping_n14::{BOOT_BASE2K, BOOT_K, GBFVN14Params, MAGMA_K, MAGMA_SPARSE_H},
         encoding::{embed, pseudo_random, reduced, retrieve},

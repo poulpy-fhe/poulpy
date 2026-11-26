@@ -6,8 +6,10 @@ use anyhow::{Result, anyhow, ensure};
 use poulpy_core::layouts::GLWEToBackendMut;
 use poulpy_hal::layouts::Module;
 
-use super::{GBFVBatchEncoder, GBFVPlaintextModulus, SetGBFVInfos};
-use crate::oep::GBFVEncodingImpl;
+use crate::{
+    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, SetGBFVInfos},
+    oep::GBFVEncodingImpl,
+};
 
 /// One of the four plaintext moduli of [`GBFVBootstrappingModuli`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

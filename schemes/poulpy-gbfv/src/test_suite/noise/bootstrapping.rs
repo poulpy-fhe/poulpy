@@ -21,14 +21,13 @@ use crate::{
         GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
         GBFVPolynomialPreparedFactory,
     },
-    eval_map::slot_to_coeff_position,
+    bootstrapping::{eval_map::slot_to_coeff_position, polynomial::LutSymmetry},
     layouts::{
         GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus, GBFVBootstrappingSecrets,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
-    polynomial::LutSymmetry,
     test_suite::helpers::{
         bootstrapping::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_steps, fresh_passes,

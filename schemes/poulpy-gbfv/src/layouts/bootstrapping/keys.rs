@@ -55,9 +55,9 @@ use poulpy_hal::{
     source::Source,
 };
 
-use super::GBFVBootstrappingSetup;
 use crate::{
     api::GBFVScaledTraceOps,
+    layouts::GBFVBootstrappingSetup,
     oep::{GBFVEncodingImpl, GBFVScaledTraceImpl},
 };
 

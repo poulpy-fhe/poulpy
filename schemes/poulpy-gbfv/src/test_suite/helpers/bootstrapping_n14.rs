@@ -13,6 +13,7 @@ use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
     api::{GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    bootstrapping::polynomial::LutSymmetry,
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli,
         GBFVBootstrappingParams, GBFVBootstrappingSecrets, GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared,
@@ -22,7 +23,6 @@ use crate::{
         GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl,
         GBFVScaledTraceImpl,
     },
-    polynomial::LutSymmetry,
     test_suite::helpers::{
         bootstrapping::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_setup,

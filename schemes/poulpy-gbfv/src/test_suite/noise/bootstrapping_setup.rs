@@ -11,15 +11,17 @@ use crate::{
         GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialOps,
         GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
-    bootstrapping_constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
-    eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+    bootstrapping::{
+        constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
+        eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+        polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
+    },
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearMap, GBFVPlaintextAlloc,
         GBFVPlaintextModulus,
     },
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearMapImpl, GBFVPolynomialImpl, GBFVScaledTraceImpl},
-    polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     test_suite::helpers::{
         bootstrapping::{bootstrapping_setup, prepare_setup, setup_moduli},
         encryption::ct_layout,

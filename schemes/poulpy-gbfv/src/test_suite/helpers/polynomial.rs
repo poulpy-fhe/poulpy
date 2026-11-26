@@ -8,12 +8,12 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{GBFVEncodingHostOps, GBFVPolynomialOps, GBFVPolynomialPreparedFactory},
+    bootstrapping::polynomial::lowest_digit_removal_polynomial,
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPolynomialPrepared,
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialImpl},
-    polynomial::lowest_digit_removal_polynomial,
     test_suite::helpers::{
         encoding::{plaintext, pseudo_random, reduced},
         encryption::{CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, encrypt, prepare, secret},

@@ -9,9 +9,9 @@ use crate::{
         GBFVBootstrappingOps, GBFVLinearMapHostOps, GBFVLinearMapOps, GBFVMulOps, GBFVPolynomialOps,
         GBFVPolynomialPreparedFactory,
     },
+    bootstrapping::polynomial::LutSymmetry,
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingVariant, GBFVCiphertextOwned},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
-    polynomial::LutSymmetry,
     test_suite::helpers::{
         bootstrapping::{
             TestBootstrapping, bootstrapped_slots, bootstrapping_input, magma_field_variant, small_bootstrapping_and_keys,
