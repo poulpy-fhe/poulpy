@@ -462,11 +462,9 @@ pub fn test_gglwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::
 /// return key: the secret is ternary of the asked Hamming weight on the subring of the gap and tagged encapsulated,
 /// the keys are bit for bit the two switching keys encrypted under it from the same sources, on exactly the bytes of
 /// the query, and every refusal fires before any draw or write.
-pub fn test_glwe_switching_key_encrypt_sk_encapsulation<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
-    params: &TestParams,
-    module: &Module<BE>,
-) where
-    BE: poulpy_hal::layouts::Backend<ZnxWord = i64>,
+pub fn test_glwe_switching_key_encrypt_sk_encapsulation<BE, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE: crate::test_suite::noise::TestBackend<Rg> + poulpy_hal::layouts::Backend<ZnxWord = i64>,
     BE::OwnedBuf: poulpy_hal::layouts::HostDataMut,
     for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,

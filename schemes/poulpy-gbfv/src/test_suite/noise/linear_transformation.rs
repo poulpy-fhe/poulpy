@@ -826,8 +826,7 @@ where
         module.gbfv_linear_transformation_prepare_host_tmp_bytes(&map, Base2K(16)),
         |scratch| module.gbfv_linear_transformation_prepare_host(&mut narrow_digits, &other_map, scratch),
     )
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     assert_eq!(
         err.to_string(),
         "gbfv_linear_transformation_prepare_host: the prepared linear transformation was allocated for another map"
