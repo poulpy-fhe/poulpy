@@ -23,9 +23,9 @@ use crate::{
     },
     eval_map::slot_to_coeff_position,
     layouts::{
-        GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
-        GBFVBootstrappingSecrets, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
+        GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus, GBFVBootstrappingSecrets,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialImpl},
     polynomial::LutSymmetry,
@@ -36,7 +36,7 @@ use crate::{
             small_worst_case, transfer_key_set,
         },
         bootstrapping_n14::{
-            BOOT_BASE2K, BOOT_K, BOOT_SPARSE_K, GBFVN14Params, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H,
+            BOOT_BASE2K, BOOT_K, GBFVN14Params, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H,
             gbfv_bootstrapping_n14_steps, n14_levels, n14_setup, n14_worst_case,
         },
         encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
@@ -52,24 +52,19 @@ use crate::{
 };
 
 /// Bootstraps `ct` into `dst` on `prepared`, in an arena of `bytes`.
-#[allow(clippy::too_many_arguments)]
 fn magma_bootstrap<BE>(
     module: &Module<BE>,
     prepared: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     ct: &GBFVCiphertextOwned<BE>,
     keys: &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
-    keys_layout: &GBFVBootstrappingKeysLayout,
     bytes: usize,
 ) -> Result<()>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialImpl,
     Module<BE>: GBFVBootstrappingOps<BE>,
 {
-    let sparse_k: TorusPrecision = BOOT_SPARSE_K.into();
-    with_scratch::<BE, _>(bytes, |scratch| {
-        module.gbfv_bootstrap(prepared, dst, ct, sparse_k, keys, keys_layout, scratch)
-    })
+    with_scratch::<BE, _>(bytes, |scratch| module.gbfv_bootstrap(dst, ct, prepared, keys, scratch))
 }
 
 /// Ring bootstrapping with Magma's parameters and its test (`Ring_bootstrapping_test.m`), see
@@ -247,7 +242,7 @@ where
     ct.set_ptxt_mod(moduli.t().clone());
     let before: f64 = noise_budget(module, &ct, &sk).unwrap();
 
-    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, &prepared, BOOT_SPARSE_K.into(), &keys_layout);
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, &prepared, &keys_layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let refused = |dst: &mut GBFVCiphertextOwned<BE>,
                    ct: &GBFVCiphertextOwned<BE>,
@@ -255,7 +250,7 @@ where
                    bytes: usize,
                    message: &str| {
         let (dst_before, ct_before) = (ciphertext_state::<BE>(dst), ciphertext_state::<BE>(ct));
-        let Err(err) = magma_bootstrap(module, &prepared, dst, ct, keys, &keys_layout, bytes) else {
+        let Err(err) = magma_bootstrap(module, &prepared, dst, ct, keys, bytes) else {
             panic!("{message}: the bootstrapping accepted invalid operands");
         };
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
@@ -285,7 +280,7 @@ where
 
     let input = ciphertext_state::<BE>(&ct);
     let start = std::time::Instant::now();
-    magma_bootstrap(module, &prepared, &mut dst, &ct, &keys, &keys_layout, bytes).unwrap();
+    magma_bootstrap(module, &prepared, &mut dst, &ct, &keys, bytes).unwrap();
     eprintln!("{name}: bootstrapped in {:?}", start.elapsed());
     assert!(ciphertext_state::<BE>(&ct) == input, "the ciphertext is unchanged");
     assert!(
@@ -318,11 +313,10 @@ where
         k: levels.deferred_k.last().copied().unwrap_or(levels.poly_k),
         ..layout
     };
-    let leveled_bytes: usize =
-        module.gbfv_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, BOOT_SPARSE_K.into(), &keys_layout);
+    let leveled_bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, &layout, &leveled, &keys_layout);
     let mut leveled_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
     let start = std::time::Instant::now();
-    magma_bootstrap(module, &leveled, &mut leveled_dst, &ct, &keys, &keys_layout, leveled_bytes).unwrap();
+    magma_bootstrap(module, &leveled, &mut leveled_dst, &ct, &keys, leveled_bytes).unwrap();
     eprintln!("{name}: bootstrapped on the precision schedule in {:?}", start.elapsed());
     assert!(
         ciphertext_state::<BE>(&ct) == input,
@@ -351,7 +345,7 @@ where
     // The smallest input budget that still bootstraps: noise of `2^level` added to the body.
     let bootstraps = |input: &GBFVCiphertextOwned<BE>| -> bool {
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        magma_bootstrap(module, &prepared, &mut out, input, &keys, &keys_layout, bytes).unwrap();
+        magma_bootstrap(module, &prepared, &mut out, input, &keys, bytes).unwrap();
         let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K).unwrap();
         let slots: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
             .unwrap()
@@ -425,7 +419,7 @@ where
             for scheduled in [false, true] {
                 let context: String = format!("{variant:?}, dim {dim}, scheduled {scheduled}");
                 if scheduled {
-                    let levels: GBFVBootstrappingLevels = small_levels(ring, dim == 16);
+                    let levels: GBFVBootstrappingLevels = small_levels(ring, dim == 16, boot.sparse_k);
                     boot.prepared = with_scratch::<BE, _>(
                         boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
                         |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
@@ -733,8 +727,11 @@ where
             let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
             let plain_budget: f64 = noise_budget(module, &plain, boot.sk()).unwrap();
 
-            let levels: GBFVBootstrappingLevels =
-                small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), dim == 16);
+            let levels: GBFVBootstrappingLevels = small_levels(
+                matches!(variant, GBFVBootstrappingVariant::Ring { .. }),
+                dim == 16,
+                boot.sparse_k,
+            );
             let leveled = with_scratch::<BE, _>(
                 boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
                 |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),

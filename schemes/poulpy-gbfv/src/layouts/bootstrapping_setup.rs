@@ -89,6 +89,10 @@ pub struct GBFVBootstrappingParams {
 /// no drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
+    /// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q =
+    /// 2^sparse_k`: it must exceed `log2(M)`, `M` the modulus the inner product rounds to, with
+    /// the margin of the error of the sparse ciphertext, and the `dense_to_sparse` key covers it.
+    pub sparse_k: TorusPrecision,
     /// The precision the input is switched down to first, at which the SlotToCoeff stages
     /// before the inner product run: Magma's switch to `sparse_q`, moved before them. The inner
     /// product reads only `sparse_k` bits of its input.
@@ -573,6 +577,7 @@ where
     /// The schedule of [`Self::prepare`]: every step at the precision `k`, with no drop.
     pub(crate) fn full_levels(&self, k: TorusPrecision) -> GBFVBootstrappingLevels {
         GBFVBootstrappingLevels {
+            sparse_k: k,
             leading_k: k,
             cts_k: vec![k; self.cts_maps.len()],
             poly_k: k,
@@ -604,7 +609,7 @@ where
         );
         let k: TorusPrecision = ct_infos.k();
         ensure!(
-            [levels.leading_k, levels.poly_k]
+            [levels.sparse_k, levels.leading_k, levels.poly_k]
                 .iter()
                 .chain(&levels.cts_k)
                 .chain(&levels.deferred_k)

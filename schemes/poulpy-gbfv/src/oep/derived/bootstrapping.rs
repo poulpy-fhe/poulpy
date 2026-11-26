@@ -43,7 +43,6 @@ pub(crate) fn gbfv_bootstrap_tmp_bytes_derived<BE, R, A>(
     _res_infos: &R,
     a_infos: &A,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
-    sparse_k: TorusPrecision,
     keys_layout: &GBFVBootstrappingKeysLayout,
 ) -> usize
 where
@@ -62,7 +61,7 @@ where
         ..layout
     };
     2 * BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
-        + steps_tmp_bytes(module, &layout, &layout, setup, sparse_k, keys_layout)
+        + steps_tmp_bytes(module, &layout, &layout, setup, keys_layout)
             .max(BE::gbfv_mod_switch_tmp_bytes(module, &leading, a_infos))
             .max(BE::gbfv_mod_switch_tmp_bytes(module, &layout, &layout))
 }
@@ -74,7 +73,6 @@ fn steps_tmp_bytes<BE, A>(
     layout: &GLWELayout,
     a_infos: &A,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
-    sparse_k: TorusPrecision,
     keys_layout: &GBFVBootstrappingKeysLayout,
 ) -> usize
 where
@@ -83,6 +81,7 @@ where
     A: GLWEInfos,
 {
     let layout: GLWELayout = *layout;
+    let sparse_k: TorusPrecision = setup.levels().sparse_k;
     let mut steps: usize = 0;
     for key in keys_layout.automorphism_key_layouts() {
         for map in setup.stc_maps().iter().chain(setup.cts_maps()) {
@@ -122,7 +121,7 @@ where
 
 /// Refuses, before any write, the operands of a bootstrapping, ring bootstrapping when `ring`:
 /// a ciphertext not recording the setup's `t`, a destination of another
-/// layout than the setup's or a higher precision, mismatched shapes, a zero `sparse_k`, a key
+/// layout than the setup's or a higher precision, mismatched shapes, a key
 /// that does not cover its step, a constant left unfolded without its multiplier, and an arena
 /// below `tmp_bytes`.
 #[allow(clippy::too_many_arguments)]
@@ -132,7 +131,6 @@ fn check_bootstrap<BE, D, A, K>(
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &D,
     a: &A,
-    sparse_k: TorusPrecision,
     keys: &K,
     ring: bool,
     tmp_bytes: usize,
@@ -160,7 +158,7 @@ where
         a.n() == dst.n() && a.base2k() == dst.base2k() && a.rank() == dst.rank() && dst.n().as_usize() <= module.n(),
         "{op}: the ciphertext and the destination differ in degree, base2k or rank, or exceed the module degree"
     );
-    ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
+    let sparse_k: TorusPrecision = levels.sparse_k;
     // The keys of every step: the automorphisms of the stages and of the trace, the tensor key of
     // the polynomial evaluation and the encapsulation keys of the inner product. No step reads
     // the input but its switch down to the leading precision, and none writes above the setup's
@@ -205,15 +203,12 @@ where
 /// `setup`, through the selected backend, on the setup's precision schedule
 /// ([`gbfv_bootstrap_steps`]). Every step is checked first, so that none refuses after the
 /// first write; `a` is only read.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn gbfv_bootstrap_derived<BE, D, A, K>(
     module: &Module<BE>,
-    setup: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &mut D,
     a: &A,
-    sparse_k: TorusPrecision,
+    setup: &GBFVBootstrappingSetupPrepared<BE>,
     keys: &K,
-    keys_layout: &GBFVBootstrappingKeysLayout,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -227,20 +222,9 @@ where
 {
     const OP: &str = "gbfv_bootstrap";
     let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
-    let tmp_bytes: usize = BE::gbfv_bootstrap_tmp_bytes(module, &*dst, a, setup, sparse_k, keys_layout);
-    check_bootstrap(
-        OP,
-        module,
-        setup,
-        &*dst,
-        a,
-        sparse_k,
-        keys,
-        ring,
-        tmp_bytes,
-        scratch.available(),
-    )?;
-    gbfv_bootstrap_steps(module, setup, dst, a, sparse_k, keys, ring, scratch)
+    let tmp_bytes: usize = BE::gbfv_bootstrap_tmp_bytes(module, &*dst, a, setup, &keys.keys_layout());
+    check_bootstrap(OP, module, setup, &*dst, a, keys, ring, tmp_bytes, scratch.available())?;
+    gbfv_bootstrap_steps(module, setup, dst, a, keys, ring, scratch)
 }
 
 /// Bootstrapping on the setup's precision schedule `levels`, Magma's `RingBootstrapping`
@@ -258,7 +242,6 @@ fn gbfv_bootstrap_steps<BE, D, A, K>(
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     dst: &mut D,
     a: &A,
-    sparse_k: TorusPrecision,
     keys: &K,
     ring: bool,
     scratch: &mut ScratchArena<'_, BE>,
@@ -350,7 +333,7 @@ where
         setup.grid(),
         out,
         inp,
-        sparse_k,
+        levels.sparse_k,
         &dense_to_sparse,
         &sparse_to_dense,
         &mut rest

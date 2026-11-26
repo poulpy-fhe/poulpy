@@ -102,10 +102,10 @@ where
     }
     let scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
         boot.setup
-            .prepare_with_levels_tmp_bytes(module, &boot.layout, &small_levels(true, true)),
+            .prepare_with_levels_tmp_bytes(module, &boot.layout, &small_levels(true, true, boot.sparse_k)),
         |scratch| {
             boot.setup
-                .prepare_with_levels(module, &boot.layout, &small_levels(true, true), scratch)
+                .prepare_with_levels(module, &boot.layout, &small_levels(true, true, boot.sparse_k), scratch)
         },
     )
     .unwrap();
@@ -409,7 +409,7 @@ where
             let p: UBig = boot.moduli.encoder().characteristic().clone();
             let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC1);
             let pinned = GBFVCalibratedLevels {
-                levels: small_levels(ring, one_slot),
+                levels: small_levels(ring, one_slot, boot.sparse_k),
                 worst_case_budget: small_worst_case(ring, one_slot),
             };
             failures.extend(check_calibration(

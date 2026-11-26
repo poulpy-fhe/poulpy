@@ -162,7 +162,7 @@ where
             module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_prepared),
             // The seeds of a round, each on its own share.
             scratch_workers::<BE::TaskExecutor>(calibration.seeds)
-                * self.calibration_seed_tmp_bytes(module, prepared, keys_layout, calibration),
+                * self.calibration_seed_tmp_bytes(module, prepared, keys_layout),
         ]
         .into_iter()
         .max()
@@ -194,12 +194,11 @@ where
         module: &Module<BE>,
         prepared: &GBFVBootstrappingSetupPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
-        calibration: &GBFVBootstrappingCalibration,
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
         let (_, t_prepared) = self.calibration_plaintext(module, &layout);
-        let bootstrap: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, prepared, calibration.sparse_k, keys_layout);
+        let bootstrap: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, prepared, keys_layout);
         let pt_k: TorusPrecision =
             TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
         let plaintext = |n: Degree| {
@@ -281,7 +280,10 @@ where
         );
         let layout: GLWELayout = *prepared.layout();
         let k: TorusPrecision = layout.k;
-        let full: GBFVBootstrappingLevels = self.full_levels(k);
+        let full: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
+            sparse_k: calibration.sparse_k,
+            ..self.full_levels(k)
+        };
         ensure!(
             prepared.levels() == &full,
             "{OP}: the setup must be prepared without a schedule"
@@ -360,15 +362,7 @@ where
             let (mut out, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(out_layout);
             let (mut decrypted, rest) = rest.take_gbfv_plaintext_scratch(layout.n, layout.base2k, pt_k);
             let (mut subring, mut rest) = rest.take_gbfv_plaintext_scratch(Degree(dim as u32), layout.base2k, pt_k);
-            module.gbfv_bootstrap(
-                setup,
-                &mut out,
-                &seed.ct,
-                calibration.sparse_k,
-                &seed.keys,
-                keys_layout,
-                &mut rest,
-            )?;
+            module.gbfv_bootstrap(&mut out, &seed.ct, setup, &seed.keys, &mut rest)?;
             module.gbfv_decrypt(&mut decrypted, &out, t_out, &seed.sk, &mut rest)?;
             // The result lives in the subring of degree `dim`, whose slots it holds.
             {
@@ -390,7 +384,7 @@ where
         // tolerance can no longer be reached, the remaining seeds left out.
         let majority: usize = calibration.seeds / 2 + 1;
         let workers: usize = scratch_workers::<BE::TaskExecutor>(calibration.seeds);
-        let per_seed_bytes: usize = self.calibration_seed_tmp_bytes(module, prepared, keys_layout, calibration);
+        let per_seed_bytes: usize = self.calibration_seed_tmp_bytes(module, prepared, keys_layout);
         let run = |setup: &GBFVBootstrappingSetupPrepared<BE>,
                    out_k: TorusPrecision,
                    reference: Option<(&[f64], f64)>,

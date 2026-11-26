@@ -222,7 +222,7 @@ where
 {
     let out_layout: GLWELayout = run.output_layout();
     let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.sparse_k(), run.keys_layout());
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());
     (dst, ScratchOwned::<BE>::alloc(bytes))
 }
 
@@ -239,15 +239,7 @@ fn bootstrap_once<BE>(
 {
     let scratch = &mut scratch.borrow();
     module
-        .gbfv_bootstrap(
-            run.setup(),
-            dst,
-            run.input(),
-            run.sparse_k(),
-            run.keys(),
-            run.keys_layout(),
-            scratch,
-        )
+        .gbfv_bootstrap(dst, run.input(), run.setup(), run.keys(), scratch)
         .unwrap();
 }
 

@@ -89,6 +89,31 @@ where
     })
 }
 
+/// [`prepare_setup`] with the sparse ciphertext of the inner product at the precision `sparse_k`,
+/// every other step at the precision of `layout`.
+pub(crate) fn prepare_setup_at<BE>(
+    module: &Module<BE>,
+    setup: &GBFVBootstrappingSetup<BE>,
+    layout: &GLWELayout,
+    sparse_k: usize,
+) -> Result<GBFVBootstrappingSetupPrepared<BE>>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl + GBFVLinearMapImpl + GBFVPolynomialImpl + GBFVScaledTraceImpl,
+    Module<BE>: GBFVLinearMapOps<BE>
+        + GBFVPolynomialOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVPlaintextModulusPreparedFactory<BE>
+        + GBFVPlaintextAlloc<BE>,
+{
+    let levels: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
+        sparse_k: sparse_k.into(),
+        ..setup.full_levels(layout.k)
+    };
+    with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, layout, &levels), |scratch| {
+        setup.prepare_with_levels(module, layout, &levels, scratch)
+    })
+}
+
 /// The key layouts of a bootstrapping of the ciphertexts of `layout`: one automorphism key per
 /// element of `galois` covering them, a tensor key covering products of width `k_in`, both
 /// in digits of one limb, and both encapsulation keys at the digit width of `layout`.
@@ -264,11 +289,11 @@ where
     };
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
     let layout: GLWELayout = ct_layout_at(module.n(), 1, BOOT_K);
-    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+    let sparse_k: usize = inner_product_sparse_k(moduli.p());
+    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup_at(module, &setup, &layout, sparse_k).unwrap();
     let galois: Vec<i64> = setup.galois_elements(module, layout.n);
     let keys_layout: GBFVBootstrappingKeysLayout =
         bootstrapping_keys_layout(&galois, &layout, BOOT_K + prepared.polynomial_ptxt_mod().t_k().as_usize());
-    let sparse_k: usize = inner_product_sparse_k(moduli.p());
     TestBootstrapping {
         moduli,
         setup,
@@ -430,15 +455,11 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     where
         Module<BE>: GBFVBootstrappingOps<BE>,
     {
-        let sparse_k: TorusPrecision = self.sparse_k.into();
         let layout: &GLWELayout = &self.layout;
         let dst_layout: GLWELayout = GLWELayout { k, ..*layout };
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&dst_layout);
-        let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, sparse_k, &self.keys_layout);
-        with_scratch::<BE, _>(bytes, |s| {
-            module.gbfv_bootstrap(&self.prepared, &mut dst, ct, sparse_k, self.keys(), &self.keys_layout, s)
-        })
-        .unwrap();
+        let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&dst_layout, layout, &self.prepared, &self.keys_layout);
+        with_scratch::<BE, _>(bytes, |s| module.gbfv_bootstrap(&mut dst, ct, &self.prepared, self.keys(), s)).unwrap();
         dst
     }
 
@@ -751,21 +772,23 @@ pub(crate) fn magma_field_variant(symmetry: LutSymmetry, lut: &[u64]) -> GBFVBoo
     }
 }
 
-/// A precision schedule in limbs of 17 bits (`leading`, `cts`, `poly`, `deferred`) and a drop of
-/// `drop` bits per product of the polynomial.
+/// A precision schedule in limbs of 17 bits (`leading`, `cts`, `poly`, `deferred`), a sparse
+/// precision of `sparse_k` bits and a drop of `drop` bits per product of the polynomial.
 pub(crate) fn levels_in_limbs_of(
+    sparse_k: usize,
     leading: usize,
     cts: &[usize],
     poly: usize,
     drop: u32,
     deferred: &[usize],
 ) -> GBFVBootstrappingLevels {
-    levels_in_limbs_of_width(BOOT_BASE2K, leading, cts, poly, drop, deferred)
+    levels_in_limbs_of_width(BOOT_BASE2K, sparse_k, leading, cts, poly, drop, deferred)
 }
 
 /// [`levels_in_limbs_of`] in limbs of `base2k` bits.
 pub(crate) fn levels_in_limbs_of_width(
     base2k: usize,
+    sparse_k: usize,
     leading: usize,
     cts: &[usize],
     poly: usize,
@@ -774,6 +797,7 @@ pub(crate) fn levels_in_limbs_of_width(
 ) -> GBFVBootstrappingLevels {
     let limbs = |l: &usize| TorusPrecision((l * base2k) as u32);
     GBFVBootstrappingLevels {
+        sparse_k: sparse_k.into(),
         leading_k: limbs(&leading),
         cts_k: cts.iter().map(limbs).collect(),
         poly_k: limbs(&poly),
@@ -797,13 +821,14 @@ pub(crate) fn levels_in_limbs_of_width(
 ///
 /// The leading precision is the floor of the calibration, the 85 bits the inner product reads, but
 /// for field bootstrapping with 4 slots, whose leading precision moves the budget by about the
-/// tolerance.
-pub(crate) fn small_levels(ring: bool, one_slot: bool) -> GBFVBootstrappingLevels {
+/// tolerance. The sparse precision is `sparse_k`, the one the setup was calibrated at
+/// ([`TestBootstrapping::sparse_k`]).
+pub(crate) fn small_levels(ring: bool, one_slot: bool, sparse_k: usize) -> GBFVBootstrappingLevels {
     match (ring, one_slot) {
-        (true, false) => levels_in_limbs_of(5, &[17, 17, 17], 17, 12, &[13, 13]),
-        (false, false) => levels_in_limbs_of(13, &[18, 18, 18], 18, 8, &[]),
-        (true, true) => levels_in_limbs_of(5, &[], 18, 12, &[]),
-        (false, true) => levels_in_limbs_of(5, &[], 19, 8, &[]),
+        (true, false) => levels_in_limbs_of(sparse_k, 5, &[17, 17, 17], 17, 12, &[13, 13]),
+        (false, false) => levels_in_limbs_of(sparse_k, 13, &[18, 18, 18], 18, 8, &[]),
+        (true, true) => levels_in_limbs_of(sparse_k, 5, &[], 18, 12, &[]),
+        (false, true) => levels_in_limbs_of(sparse_k, 5, &[], 19, 8, &[]),
     }
 }
 

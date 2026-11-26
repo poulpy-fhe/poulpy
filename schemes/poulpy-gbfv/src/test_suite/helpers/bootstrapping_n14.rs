@@ -26,7 +26,7 @@ use crate::{
     test_suite::helpers::{
         bootstrapping::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_setup,
-            bootstrapping_steps, levels_in_limbs_of, levels_in_limbs_of_width, prepare_setup, seeded_key_set, seeded_keys,
+            bootstrapping_steps, levels_in_limbs_of, levels_in_limbs_of_width, prepare_setup_at, seeded_key_set, seeded_keys,
             transfer_key_set,
         },
         encryption::{GBFVEncryptionTestModule, noise_budget, transfer_ciphertext},
@@ -276,7 +276,7 @@ where
     };
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
     let layout: GLWELayout = p.layout(n);
-    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup_at(module, &setup, &layout, p.sparse_k).unwrap();
     let keys_layout: GBFVBootstrappingKeysLayout = n14_keys_layout(module, &setup, &prepared, &layout, p);
     // 128 bits of security against core's table: the ciphertexts and every key under the dense
     // secret, the dense-to-sparse key under the sparse one.
@@ -580,9 +580,9 @@ where
 /// The leading precision is the floor of the calibration, the 51 bits the inner product reads.
 pub(crate) fn n14_levels(ring: bool) -> GBFVBootstrappingLevels {
     if ring {
-        levels_in_limbs_of(3, &[17, 16, 16], 16, 16, &[9, 8])
+        levels_in_limbs_of(BOOT_SPARSE_K, 3, &[17, 16, 16], 16, 16, &[9, 8])
     } else {
-        levels_in_limbs_of(3, &[18, 17, 17], 17, 12, &[])
+        levels_in_limbs_of(BOOT_SPARSE_K, 3, &[18, 17, 17], 17, 12, &[])
     }
 }
 
@@ -607,9 +607,9 @@ pub(crate) fn n14_worst_case(ring: bool) -> f64 {
 /// the 51 the inner product reads.
 fn n14_ntt_levels(ring: bool) -> GBFVBootstrappingLevels {
     if ring {
-        levels_in_limbs_of_width(47, 2, &[7, 6, 6], 6, 16, &[4, 4])
+        levels_in_limbs_of_width(47, BOOT_SPARSE_K, 2, &[7, 6, 6], 6, 16, &[4, 4])
     } else {
-        levels_in_limbs_of_width(47, 2, &[7, 7, 7], 6, 12, &[])
+        levels_in_limbs_of_width(47, BOOT_SPARSE_K, 2, &[7, 7, 7], 6, 12, &[])
     }
 }
 

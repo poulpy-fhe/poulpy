@@ -2,7 +2,7 @@ use anyhow::Result;
 use poulpy_core::{
     GLWEShift, GLWEZero,
     api::GLWEPolynomialEvaluation,
-    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision},
+    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef},
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
 
@@ -41,7 +41,6 @@ pub unsafe trait GBFVBootstrappingImpl:
         res_infos: &R,
         a_infos: &A,
         setup: &GBFVBootstrappingSetupPrepared<Self>,
-        sparse_k: TorusPrecision,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
@@ -49,7 +48,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         R: GLWEInfos,
         A: GLWEInfos,
     {
-        gbfv_bootstrap_tmp_bytes_derived(module, res_infos, a_infos, setup, sparse_k, keys_layout)
+        gbfv_bootstrap_tmp_bytes_derived(module, res_infos, a_infos, setup, keys_layout)
     }
 
     /// Default body: `gbfv_bootstrap_derived`, the checks of every step, then Magma's
@@ -71,15 +70,12 @@ pub unsafe trait GBFVBootstrappingImpl:
     /// before the polynomial when the precision differs, and the last step into `dst`.
     ///
     /// [`GBFVMulImpl::gbfv_mul_pt_assign`]: crate::oep::GBFVMulImpl::gbfv_mul_pt_assign
-    #[allow(clippy::too_many_arguments)]
     fn gbfv_bootstrap<D, A, K>(
         module: &Module<Self>,
-        setup: &GBFVBootstrappingSetupPrepared<Self>,
         dst: &mut D,
         a: &A,
-        sparse_k: TorusPrecision,
+        setup: &GBFVBootstrappingSetupPrepared<Self>,
         keys: &K,
-        keys_layout: &GBFVBootstrappingKeysLayout,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
@@ -93,7 +89,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         A: GLWEToBackendRef<Self> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<Self>,
     {
-        gbfv_bootstrap_derived(module, setup, dst, a, sparse_k, keys, keys_layout, scratch)
+        gbfv_bootstrap_derived(module, dst, a, setup, keys, scratch)
     }
 }
 

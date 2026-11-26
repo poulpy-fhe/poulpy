@@ -81,6 +81,9 @@ pub trait GBFVBootstrappingKeys<BE: Backend>: GetAutomorphismKey<BE> + GetTensor
 
     /// The sparse-secret encapsulation keys `(denseToSparse, sparseToDense)` of the inner product.
     fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey);
+
+    /// The layouts of the keys, which size the scratch of the bootstrapping.
+    fn keys_layout(&self) -> GBFVBootstrappingKeysLayout;
 }
 
 /// The layouts of the keys [`GBFVBootstrappingSetup::generate_keys`] generates.
@@ -240,7 +243,7 @@ where
 
 impl<D: Data, BE: Backend> GBFVBootstrappingKeys<BE> for GBFVBootstrappingKeysPrepared<D, BE>
 where
-    GLWEAutomorphismKeyPrepared<D, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE>,
+    GLWEAutomorphismKeyPrepared<D, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE> + GGLWEInfos,
     GLWETensorKeyPrepared<D, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
     GLWESwitchingKeyPrepared<D, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
@@ -253,6 +256,19 @@ where
 
     fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey) {
         (&self.dense_to_sparse, &self.sparse_to_dense)
+    }
+
+    fn keys_layout(&self) -> GBFVBootstrappingKeysLayout {
+        GBFVBootstrappingKeysLayout {
+            automorphism_keys: self
+                .automorphism_keys
+                .iter()
+                .map(|(&galois, key)| (galois, key.gglwe_layout().into()))
+                .collect(),
+            tensor_key: self.tensor_key.gglwe_layout().into(),
+            dense_to_sparse: self.dense_to_sparse.gglwe_layout().into(),
+            sparse_to_dense: self.sparse_to_dense.gglwe_layout().into(),
+        }
     }
 }
 

@@ -2,7 +2,7 @@ use anyhow::Result;
 use poulpy_core::{
     GLWEShift, GLWEZero,
     api::GLWEPolynomialEvaluation,
-    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, TorusPrecision},
+    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef},
 };
 use poulpy_hal::layouts::{Module, ScratchArena};
 
@@ -26,24 +26,21 @@ where
         res_infos: &R,
         a_infos: &A,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
-        sparse_k: TorusPrecision,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
     {
-        BE::gbfv_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, sparse_k, keys_layout)
+        BE::gbfv_bootstrap_tmp_bytes(self, res_infos, a_infos, setup, keys_layout)
     }
 
     fn gbfv_bootstrap<D, A, K>(
         &self,
-        setup: &GBFVBootstrappingSetupPrepared<BE>,
         dst: &mut D,
         a: &A,
-        sparse_k: TorusPrecision,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
         keys: &K,
-        keys_layout: &GBFVBootstrappingKeysLayout,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -51,6 +48,6 @@ where
         A: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos,
         K: GBFVBootstrappingKeys<BE>,
     {
-        BE::gbfv_bootstrap(self, setup, dst, a, sparse_k, keys, keys_layout, scratch)
+        BE::gbfv_bootstrap(self, dst, a, setup, keys, scratch)
     }
 }

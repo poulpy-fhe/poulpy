@@ -74,7 +74,8 @@ where
             assert_eq!(boot.slots(module, &out, nb), expected, "{variant:?}: the bootstrapped slots");
         }
 
-        let levels: GBFVBootstrappingLevels = small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), false);
+        let levels: GBFVBootstrappingLevels =
+            small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), false, boot.sparse_k);
         boot.prepared = with_scratch::<BE, _>(
             boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
             |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
