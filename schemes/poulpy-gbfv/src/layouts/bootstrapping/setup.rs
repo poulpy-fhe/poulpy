@@ -21,9 +21,10 @@ use crate::{
     },
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
-        eval_map::{GBFVEvalMapRoots, GBFVSparseMatrix, defining_moduli, group_factors},
+        eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
         polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
+    encoding::GBFVSparseMatrix,
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,

@@ -1,42 +1,31 @@
-//! Precomputation of GBFV slot-matrix linear maps on the host.
+//! Precomputation and homomorphic evaluation of GBFV slot-matrix linear maps.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use anyhow::{Result, anyhow, ensure};
-use dashu_int::{
-    IBig, UBig,
-    ops::{BitTest, UnsignedAbs},
-};
+use anyhow::Result;
+use dashu_int::IBig;
 use poulpy_core::layouts::{
-    Base2K, BsgsRotations, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
-    GetTensorKey, HypercubeCoordinate, HypercubeSchedule, LWEInfos, LinearTransformation, LinearTransformationDiagonal,
-    LinearTransformationGiantStep, TorusPrecision, hypercube_bsgs_schedule, hypercube_rotation,
+    Base2K, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+    LWEInfos,
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, ScratchArena, galois_element},
+    layouts::{Backend, PrepareHint, ScratchArena},
 };
 
 use crate::{
     api::GBFVEncodingHostOps,
-    bootstrapping::eval_map::GBFVSparseMatrix,
+    encoding::{GBFVSparseMatrix, linear_map_from_matrix},
     layouts::{
         GBFVBatchEncoder, GBFVInfos, GBFVLinearMap, GBFVLinearMapPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
-        GBFVPlaintextOwned, SetGBFVInfos,
-        coeffs::{download_coeffs, upload_coeffs},
-        linear_map_prepared::constant_layout,
-        validation::check_scratch,
+        SetGBFVInfos, linear_map_prepared::constant_layout,
     },
-    numerics::{centered_rem, galois_inverse, ring_automorphism},
     oep::{GBFVEncodingImpl, GBFVLinearMapImpl},
 };
 
-/// The digit width of the staging plaintexts of the precomputation.
-const STAGE_BASE2K: usize = 17;
-
 /// Precomputation of [`GBFVLinearMap`]s on the host, encoding the diagonals with the batch
 /// encoder.
-pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE> {
+pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
+    GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE> + Sized
+{
     /// Standard-arena bytes of [`Self::gbfv_linear_map_precompute_host`] at degree `n`.
     fn gbfv_linear_map_precompute_host_tmp_bytes(&self, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize {
         self.gbfv_encoding_host_tmp_bytes(n, encoder)
@@ -51,7 +40,7 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
     /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
     /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use, core's
-    /// [`hypercube_bsgs_schedule`]. See [`GBFVLinearMap`].
+    /// [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule). See [`GBFVLinearMap`].
     ///
     /// # Errors
     ///
@@ -69,137 +58,8 @@ pub trait GBFVLinearMapHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>: GBFVEncodin
         defining_modulus: Option<&GBFVPlaintextModulus>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVLinearMap> {
-        const OP: &str = "gbfv linear map";
-        let q: &UBig = encoder.modulus();
-        let dim: usize = matrix.dim();
-        ensure!(matrix.modulus() == q, "{OP}: the matrix is not over the encoder's p^e");
-        ensure!(
-            n.is_power_of_two() && n <= encoder.n(),
-            "{OP}: the ring degree must be a power of two at most the encoder's degree"
-        );
-        ensure!(
-            dim.is_power_of_two() && dim >= 2 && dim <= n,
-            "{OP}: the matrix size must be a power of two at least 2 and at most the ring degree"
-        );
-        ensure!(matrix.entries().next().is_some(), "{OP}: the matrix is zero");
-        if let Some(f) = folding {
-            ensure!(
-                f.len().is_power_of_two() && n.is_multiple_of(f.len()),
-                "{OP}: the folding constant must be of a power-of-two degree dividing the ring degree"
-            );
-        }
-        if let Some(dm) = defining_modulus {
-            ensure!(dm.n() <= n, "{OP}: the defining modulus must live in the ring of degree n");
-        }
-        check_scratch(
-            OP,
-            self.gbfv_linear_map_precompute_host_tmp_bytes(n, encoder),
-            scratch.available(),
-        )?;
-
-        let half: usize = dim / 2;
-        let mut diagonals: BTreeMap<HypercubeCoordinate, Vec<UBig>> = BTreeMap::new();
-        for (r, c, value) in matrix.entries() {
-            let i: usize = (c % 2 + 2 - r % 2) % 2;
-            let j: usize = (c / 2 + half - r / 2) % half;
-            diagonals.entry((i as i64, j as i64)).or_insert_with(|| vec![UBig::ZERO; dim])[r] = value.clone();
-        }
-        let schedule: HypercubeSchedule = hypercube_bsgs_schedule(&diagonals.keys().copied().collect(), half as i64);
-
-        let base2k: Base2K = Base2K(STAGE_BASE2K as u32);
-        let stage_k = |bits: usize| TorusPrecision(bits.next_multiple_of(STAGE_BASE2K) as u32);
-        let width: TorusPrecision = stage_k(encoder.plaintext_min_k().as_usize());
-
-        let folding_slots: Option<Vec<UBig>> = match folding {
-            None => None,
-            Some(f) => {
-                let stride: usize = n / f.len();
-                let mut values: Vec<IBig> = vec![IBig::ZERO; n];
-                for (index, c) in f.iter().enumerate() {
-                    values[index * stride] = c.clone();
-                }
-                let bits: usize = values.iter().map(|c| c.unsigned_abs().bit_len()).max().unwrap_or(0) + 2;
-                let mut pt: GBFVPlaintextOwned<BE> =
-                    self.gbfv_plaintext_alloc(n.into(), base2k, stage_k(bits.max(width.as_usize())));
-                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
-                let mut slots: Vec<UBig> = vec![UBig::ZERO; n];
-                self.gbfv_retrieve_slots_host(encoder, &mut slots, &pt, 1, scratch)
-                    .map_err(|e| anyhow!("{OP}: {e}"))?;
-                Some(slots)
-            }
-        };
-
-        let mut pt: GBFVPlaintextOwned<BE> = self.gbfv_plaintext_alloc(n.into(), base2k, width);
-        let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(schedule.len());
-        let mut baby_steps: BTreeSet<i64> = BTreeSet::new();
-        for (giant, covered) in &schedule {
-            let mut diagonals_of_giant: Vec<LinearTransformationDiagonal<Vec<IBig>>> = Vec::with_capacity(covered.len());
-            for &(baby, e) in covered {
-                let diagonal: &[UBig] = &diagonals[&e];
-                let slots: Vec<IBig> = (0..n)
-                    .map(|k| {
-                        let value: UBig = match &folding_slots {
-                            Some(f) => &diagonal[k % dim] * &f[k] % q,
-                            None => diagonal[k % dim].clone(),
-                        };
-                        IBig::from(value)
-                    })
-                    .collect();
-                self.gbfv_embed_in_slots_host(encoder, &mut pt, &slots, 1, scratch)
-                    .map_err(|e| anyhow!("{OP}: {e}"))?;
-                let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
-                let b: i64 = hypercube_rotation(baby);
-                baby_steps.insert(b);
-                diagonals_of_giant.push(LinearTransformationDiagonal {
-                    baby: b,
-                    plaintext: giant_constant(&c_e, e, *giant, defining_modulus, q).map_err(|e| anyhow!("{OP}: {e}"))?,
-                });
-            }
-            giant_steps.push(LinearTransformationGiantStep {
-                rot: hypercube_rotation(*giant),
-                diagonals: diagonals_of_giant,
-            });
-        }
-        Ok(GBFVLinearMap {
-            n,
-            dim,
-            modulus: q.clone(),
-            defining_modulus: defining_modulus.cloned(),
-            transform: LinearTransformation {
-                // Core wants the identity first.
-                baby_steps: [0].into_iter().chain(baby_steps.into_iter().filter(|&b| b != 0)).collect(),
-                giant_steps,
-                rotations: BsgsRotations::PerRotation,
-            },
-        })
+        linear_map_from_matrix(self, encoder, matrix, n, folding, defining_modulus, scratch)
     }
-}
-
-/// Magma's constant of the diagonal `e` for the giant `g`, `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`,
-/// `c_e` the encoded and folded diagonal at degree `n`, `dm` the defining modulus, or the
-/// centered residue modulo `q` without one. As `sigma(Flatten(x, dm)) = Flatten(sigma(x),
-/// sigma(dm))`, it is computed by flattening modulo `dm` itself:
-/// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
-fn giant_constant(
-    c_e: &[IBig],
-    e: HypercubeCoordinate,
-    g: HypercubeCoordinate,
-    defining_modulus: Option<&GBFVPlaintextModulus>,
-    q: &UBig,
-) -> Result<Vec<IBig>> {
-    let n: usize = c_e.len();
-    let two_n: i64 = 2 * n as i64;
-    let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c), two_n).rem_euclid(two_n);
-    let (e, g): (i64, i64) = (galois(e), galois(g));
-    let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
-    let flat: Vec<IBig> = match defining_modulus {
-        Some(dm) => dm.flatten(&u)?,
-        None => {
-            let modulus: IBig = IBig::from(q.clone());
-            u.iter().map(|x| centered_rem(x.clone(), &modulus)).collect()
-        }
-    };
-    Ok(ring_automorphism(&flat, galois_inverse(g, n) * e % two_n))
 }
 
 /// Homomorphic evaluation of precomputed [`GBFVLinearMap`]s.

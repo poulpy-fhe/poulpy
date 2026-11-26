@@ -34,6 +34,7 @@
 pub mod api;
 pub mod bootstrapping;
 mod delegates;
+pub mod encoding;
 pub mod layouts;
 mod numerics;
 pub mod oep;
