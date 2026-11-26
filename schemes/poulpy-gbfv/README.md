@@ -65,16 +65,21 @@ The crate currently exposes:
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
   through the core BSGS engine with GBFV operations, through the extension point
   `GBFVPolynomialEvaluationImpl`, whose default bodies compose the GBFV operations;
-- `polynomial`: bootstrapping polynomials precomputed on the host: the lowest digit removal
-  polynomial modulo `p^2` (ring bootstrapping) and the lookup table polynomial modulo `p`
-  (field bootstrapping);
-- `bootstrapping_constants`: the constants of bootstrapping on the host: `beta = p / t`, its
-  square and the multipliers folded into the linear transformations and polynomials;
-- `eval_map`: sparse matrices over `Z / p^e`, Magma's factorized SlotToCoeff and
-  CoeffToSlot maps, in the natural slot order, and the defining moduli of their stages, on
-  the host;
-- `GBFVLinearTransformationHostOps`: precomputation of slot-matrix linear transformations (`GBFVLinearTransformation`), with
-  an optional folding constant and defining modulus, on Magma's baby-step giant-step schedule;
+- `bootstrapping`: the calibration of the precision schedule (`GBFVBootstrappingCalibration`,
+  `GBFVCalibratedLevels`), and, crate-visible, the host generators the setup builds its material
+  with: the constants (`beta = p / t`, its square and the multipliers folded into the linear
+  transformations and polynomials), Magma's factorized SlotToCoeff and CoeffToSlot maps with
+  the defining moduli of their stages, and the lowest digit removal and lookup table
+  polynomials;
+- `encoding::GBFVSparseMatrix`: sparse matrices over `Z / p^e` on slot vectors, in the natural
+  slot order, on the host;
+- `presets::GBFVBootstrappingPreset`: the `N = 2^14` parameter sets of bootstrapping, with their
+  key layouts validated at 128 bits and their calibrated precision schedules;
+- `prelude`: one-stop imports for the encode, encrypt, evaluate, decrypt, decode loop, which
+  `backends/poulpy-cpu-portable/examples/gbfv_hello.rs` walks through;
+- `GBFVLinearTransformationHostOps`: precomputation of slot-matrix linear transformations
+  (`GBFVLinearTransformation`), with an optional folding constant and defining modulus, on
+  Magma's baby-step giant-step schedule;
 - `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
