@@ -1,5 +1,5 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
-//! automorphism, key switch and scaled trace operations.
+//! automorphism, modulus switch, inner product and scaled trace operations.
 
 use std::sync::Arc;
 
@@ -606,15 +606,16 @@ where
 /// Refuses the operands of the inner product of the ciphertext `a` into `dst` on the grid of
 /// `modulus`: a ciphertext and destination that do not match, as [`check_add_operands`] refuses
 /// them, a ciphertext without a plaintext modulus or with one that is not an integer `p` whose
-/// first or second power is the grid's modulus `M`, and a zero sparse precision.
-pub(crate) fn check_inner_product_operands<D, A>(
+/// first or second power is the grid's modulus `M`, and a zero sparse precision. Returns the
+/// plaintext modulus of the ciphertext otherwise.
+pub(crate) fn check_inner_product_operands<'a, D, A>(
     op: &'static str,
     module_n: usize,
     dst: &D,
-    a: &A,
+    a: &'a A,
     modulus: &GBFVPlaintextModulus,
     sparse_k: TorusPrecision,
-) -> Result<()>
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
@@ -630,7 +631,7 @@ where
         "{op}: the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
     );
     ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
-    Ok(())
+    Ok(recorded)
 }
 
 /// The core trace levels of the scaled trace of a degree-`n` ciphertext onto the subring of
@@ -673,10 +674,10 @@ where
     Ok((recorded, levels))
 }
 
-/// Refuses the operands of a key switch of the ciphertext `a` into `dst`: a ciphertext and
+/// Refuses the operands of a modulus switch of the ciphertext `a` into `dst`: a ciphertext and
 /// destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext without
 /// a plaintext modulus. Returns the plaintext modulus otherwise.
-pub(crate) fn check_keyswitch_operands<'a, D, A>(
+pub(crate) fn check_mod_switch_operands<'a, D, A>(
     op: &'static str,
     module_n: usize,
     dst: &D,

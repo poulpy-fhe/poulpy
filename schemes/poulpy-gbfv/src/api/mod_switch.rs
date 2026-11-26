@@ -25,7 +25,7 @@ use crate::{
 /// (`reference::mod_switch`, selected with
 /// [`impl_gbfv_mod_switch_reference_full!`](crate::impl_gbfv_mod_switch_reference_full)) is the
 /// core copy, whose narrowing is the normalization at the destination's precision with which
-/// the GBFV key switch narrows its input, bit for bit.
+/// the GBFV automorphism and inner product narrow their input, bit for bit.
 ///
 /// # Errors
 ///

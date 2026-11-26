@@ -20,8 +20,8 @@ use crate::{
 /// `sparse_to_dense` that CKKS generates
 /// ([`EncapsulationKeysLayout::generate_keys`](poulpy_ckks::layouts::EncapsulationKeysLayout::generate_keys)):
 /// 1. the switch of `a` with `dense_to_sparse` into a sparse ciphertext of precision `sparse_k`,
-///    Magma's modulus switch to `sparse_q = 2^sparse_k` and key switch
-///    ([`GBFVKeyswitchOps`](crate::api::GBFVKeyswitchOps));
+///    Magma's modulus switch to `sparse_q = 2^sparse_k` and key switch, the core key switch
+///    after the normalization of `a` at `sparse_k`;
 /// 2. its rounding to the grid of `M` into `dst`, Magma's modulus switch to `M` and
 ///    `ScaleAndRound`, which records `M` ([`GBFVGridOps`](crate::api::GBFVGridOps));
 /// 3. the switch of `dst` back to the dense secret with `sparse_to_dense`.

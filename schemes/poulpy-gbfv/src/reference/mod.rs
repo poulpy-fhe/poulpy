@@ -7,7 +7,7 @@
 pub mod add;
 pub mod automorphism;
 pub mod encryption;
-pub mod keyswitch;
+pub mod inner_product;
 pub mod linear_map;
 pub mod mod_switch;
 pub mod mul;
@@ -16,7 +16,7 @@ pub mod scaled_trace;
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;
 pub use encryption::GBFVEncryptionReference;
-pub use keyswitch::GBFVKeyswitchReference;
+pub use inner_product::GBFVInnerProductReference;
 pub use linear_map::GBFVLinearMapReference;
 pub use mod_switch::GBFVModSwitchReference;
 pub use mul::GBFVMulReference;

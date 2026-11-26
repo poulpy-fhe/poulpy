@@ -5,7 +5,8 @@
 //! rounded to the precision of the destination, its phase, and so the message `m / t`, kept up
 //! to that rounding. Switching to a lower precision makes the ciphertext cheaper to compute with
 //! while its noise stays above the rounding. The narrowing is the normalization at the
-//! destination's precision with which the GBFV key switch narrows its input, bit for bit.
+//! destination's precision with which the GBFV automorphism and inner product narrow their
+//! input, bit for bit.
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
@@ -20,7 +21,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVInfos, SetGBFVInfos,
-    validation::{check_keyswitch_operands, check_scratch},
+    validation::{check_mod_switch_operands, check_scratch},
 };
 
 /// Reference bodies of [`GBFVModSwitchImpl`](crate::oep::GBFVModSwitchImpl), which
@@ -62,7 +63,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch_into";
-        let recorded = check_keyswitch_operands(OP, self.n(), &*dst, a)?.clone();
+        let recorded = check_mod_switch_operands(OP, self.n(), &*dst, a)?.clone();
         check_scratch(OP, self.gbfv_mod_switch_tmp_bytes_reference(&*dst, a), scratch.available())?;
         self.glwe_copy(dst, a, scratch);
         dst.set_noise(None);
@@ -88,7 +89,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_switch_assign";
-        let recorded = check_keyswitch_operands(OP, self.n(), &*dst, &*dst)?.clone();
+        let recorded = check_mod_switch_operands(OP, self.n(), &*dst, &*dst)?.clone();
         ensure!(
             k.as_u32() > 0 && k <= dst.k(),
             "{OP}: the precision must be positive and at most the ciphertext's"
