@@ -19,3 +19,9 @@
 
 - **New hooks.** A new hook has a contract block, a portable kernel and an oracle body, as a hal basis operation, with no `reference` module; a composition of hooks is a derived default.
 - **Hooks stay device-ready.** A new hook takes backend operands in a fixed format and keeps its working format private, and a value precondition generic code cannot check is a `domain` line of its contract.
+
+## 4. Tests
+
+- **Two suites.** A new test of one backend against its model is a `pub fn test_<op>[_qualifier]` in `test_suite/noise/<family>.rs`, registered in `gbfv_backend_test_suite!`, and a new comparison of two backends a `test_<op>_parity` in `test_suite/parity/<family>.rs`, registered in `gbfv_parity_test_suite!`, the randomized encryption in `gbfv_encryption_parity_test_suite!`.
+- **One file per family.** `<family>` is the file name of the operation's API family, or of the bootstrapping layout under test (`bootstrapping_setup`), the same in both suites.
+- **Suites share only helpers.** A fixture, model or exact-scratch wrapper used by both suites or by two families is `pub(crate)` in `test_suite/helpers/<family>.rs`, one used by a single test file stays private in it, and `noise` and `parity` never import from each other.
