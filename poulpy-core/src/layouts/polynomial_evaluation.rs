@@ -81,6 +81,14 @@ pub enum SplitStrategy {
     MinMult,
 }
 
+impl SplitStrategy {
+    /// The `log_split`, at least 1, this strategy picks for a polynomial of `degree >= 1`: the
+    /// one [`Polynomial::decompose_bsgs_with`] decomposes with.
+    pub fn log_split(self, degree: usize, parity: Parity, basis: Basis) -> usize {
+        split_for_strategy(self, degree, parity, basis)
+    }
+}
+
 /// Default planner picked by [`Polynomial::decompose_bsgs_with`].
 pub const DEFAULT_SPLIT_STRATEGY: SplitStrategy = SplitStrategy::MinDepth;
 
