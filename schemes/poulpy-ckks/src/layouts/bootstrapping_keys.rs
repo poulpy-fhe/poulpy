@@ -604,191 +604,6 @@ pub struct EncapsulationKeysLayout {
     pub sparse_to_dense: Option<GLWESwitchingKeyLayout>,
 }
 
-impl EncapsulationKeysLayout {
-    /// Scratch of [`Self::generate_keys`]: the sparse secret beside the larger of its subring secret (when
-    /// `log_gap > 0`) and the encryption of each key.
-    pub fn generate_tmp_bytes<BE>(&self, module: &Module<BE>, log_gap: usize) -> usize
-    where
-        BE: Backend,
-        Module<BE>: GLWESwitchingKeyEncryptSk<BE>,
-    {
-        let (n, rank) = (self.dense_to_sparse.n.as_usize(), self.dense_to_sparse.rank_out.as_usize());
-        let secret = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
-        let subring = if log_gap > 0 {
-            BE::scratch_aligned(BE::scalar_znx_bytes_of(n >> log_gap, rank))
-        } else {
-            0
-        };
-        let mut bytes = subring.max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&self.dense_to_sparse));
-        if let Some(sparse_to_dense) = &self.sparse_to_dense {
-            bytes = bytes.max(module.glwe_switching_key_encrypt_sk_tmp_bytes(sparse_to_dense));
-        }
-        secret + bytes
-    }
-
-    /// Generates the **unprepared** sparse-secret encapsulation keys of `sk_dense` at these layouts
-    /// (<https://eprint.iacr.org/2022/024>).
-    ///
-    /// A fresh sparse ternary secret `s(X^g)`, `g = 2^log_gap`, of the degree and rank of `sk_dense`, is sampled
-    /// from `source_xs` with `hamming_weight` non-zero coefficients in the subring of degree `n / g`, so the weight
-    /// is spent on the subring's coefficients, and tagged [`Distribution::ENCAPSULATED`]. Then the `denseToSparse`
-    /// key, and the `sparseToDense` key when the layout has one, are encrypted from `source_xe` and `source_xa`, in
-    /// that order.
-    ///
-    /// The sparse secret lives only in `scratch`, which holds [`Self::generate_tmp_bytes`] and is wiped before
-    /// returning; it never leaves the call, backs no public key and cannot be serialized.
-    ///
-    /// # Errors
-    ///
-    /// Before any draw, when `sk_dense` is not set, the subring degree `n / g` is below 1, `hamming_weight` is zero
-    /// or above it, a key layout has another degree or input or output rank than `sk_dense`, or `scratch` is below
-    /// [`Self::generate_tmp_bytes`].
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "key generation takes the module, the secret, the sparse secret's law, three sources and a scratch arena"
-    )]
-    pub fn generate_keys<BE>(
-        &self,
-        module: &Module<BE>,
-        sk_dense: &BackendGLWESecret<BE>,
-        hamming_weight: usize,
-        log_gap: usize,
-        source_xs: &mut Source,
-        source_xe: &mut Source,
-        source_xa: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<EncapsulationKeys<GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord>>>
-    where
-        BE: Backend,
-        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-            + GLWESwitchingKeyEncryptSk<BE>
-            + GLWESecretSampling<BE>
-            + VecZnxSwitchRing<BE>,
-    {
-        let (keys, ()) = self.generate_keys_with_sparse(
-            module,
-            sk_dense,
-            hamming_weight,
-            log_gap,
-            source_xs,
-            source_xe,
-            source_xa,
-            scratch,
-            |_, _, _, _| (),
-        )?;
-        Ok(keys)
-    }
-
-    /// Refuses, before any draw, the operands [`Self::generate_keys`] documents.
-    fn check_generate_keys<BE>(
-        &self,
-        module: &Module<BE>,
-        sk_dense: &BackendGLWESecret<BE>,
-        hamming_weight: usize,
-        log_gap: usize,
-        available: usize,
-    ) -> Result<()>
-    where
-        BE: Backend,
-        Module<BE>: GLWESwitchingKeyEncryptSk<BE>,
-    {
-        anyhow::ensure!(
-            *sk_dense.dist() != Distribution::NONE,
-            "encapsulation keys: the dense secret is not set"
-        );
-        let n: usize = sk_dense.n().as_usize();
-        anyhow::ensure!(
-            log_gap < usize::BITS as usize && n >> log_gap >= 1,
-            "encapsulation keys: the subring of the sparse secret must have a degree of at least 1"
-        );
-        anyhow::ensure!(
-            (1..=n >> log_gap).contains(&hamming_weight),
-            "encapsulation keys: the sparse secret's Hamming weight must be in 1..=n / 2^log_gap"
-        );
-        for key in std::iter::once(&self.dense_to_sparse).chain(&self.sparse_to_dense) {
-            anyhow::ensure!(
-                key.n == sk_dense.n() && key.rank_in == sk_dense.rank() && key.rank_out == sk_dense.rank(),
-                "encapsulation keys: a key layout's degree or ranks differ from the dense secret's"
-            );
-        }
-        anyhow::ensure!(
-            available >= self.generate_tmp_bytes(module, log_gap),
-            "encapsulation keys: scratch below its query"
-        );
-        Ok(())
-    }
-
-    /// [`Self::generate_keys`], then `with_sparse` with the sparse secret, the error and mask sources and the rest
-    /// of `scratch`, for keys encrypted under the sparse secret (the first-factor keys of a bootstrap); its result is
-    /// returned beside the keys. `scratch` also holds what `with_sparse` takes; the budget of
-    /// [`Self::generate_tmp_bytes`] is wiped before returning.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::type_complexity,
-        reason = "key generation takes the module, the secret, the sparse secret's law, three sources, a scratch arena and the callback, and returns the keys beside the callback's result"
-    )]
-    pub(crate) fn generate_keys_with_sparse<BE, T>(
-        &self,
-        module: &Module<BE>,
-        sk_dense: &BackendGLWESecret<BE>,
-        hamming_weight: usize,
-        log_gap: usize,
-        source_xs: &mut Source,
-        source_xe: &mut Source,
-        source_xa: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-        with_sparse: impl FnOnce(&GLWESecretBackendRef<'_, BE>, &mut Source, &mut Source, &mut ScratchArena<'_, BE>) -> T,
-    ) -> Result<(EncapsulationKeys<GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord>>, T)>
-    where
-        BE: Backend,
-        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-            + GLWESwitchingKeyEncryptSk<BE>
-            + GLWESecretSampling<BE>
-            + VecZnxSwitchRing<BE>,
-    {
-        self.check_generate_keys(module, sk_dense, hamming_weight, log_gap, scratch.available())?;
-        let result = {
-            let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
-            if log_gap == 0 {
-                module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
-            } else {
-                let rank = sk_dense.rank();
-                // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
-                let subring = (sk_dense.n().as_usize() >> log_gap).into();
-                {
-                    let scratch = scratch.borrow();
-                    let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);
-                    module.glwe_secret_fill_ternary_hw(&mut sk_subring, hamming_weight, source_xs);
-                    let sk_subring = GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_subring);
-                    let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_subring.data());
-                    let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_sparse.data_mut());
-                    for col in 0..rank.as_usize() {
-                        module.vec_znx_switch_ring(&mut res, col, &sk, col);
-                    }
-                }
-            }
-            *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
-
-            let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&self.dense_to_sparse);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, &mut scratch);
-            let sparse_to_dense = self.sparse_to_dense.map(|s2d_layout| {
-                let mut key = module.glwe_switching_key_alloc_from_infos(&s2d_layout);
-                module.glwe_switching_key_encrypt_sk(&mut key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
-                key
-            });
-            let under_sparse = with_sparse(
-                &GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_sparse),
-                source_xe,
-                source_xa,
-                &mut scratch,
-            );
-            ((dense_to_sparse, sparse_to_dense), under_sparse)
-        };
-        scratch.wipe(self.generate_tmp_bytes(module, log_gap));
-        Ok(result)
-    }
-}
-
 impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// Generates the **unprepared** [`BootstrappingKeySet`] for `sk_dense`.
     ///
@@ -1135,19 +950,51 @@ impl KeyRecipe {
         // Sparse-secret encapsulation key-switching keys.
         let encapsulation_keys = match (sparse_secret_hamming_weight, &layout.encapsulation) {
             (Some(hamming_weight), Some(encaps)) => {
-                // The raise runs under the sparse secret: so do the first factor's products.
-                let (keys, keys_under_sparse) = encaps.generate_keys_with_sparse(
-                    module,
-                    sk_dense,
-                    hamming_weight,
-                    self.log_gap,
-                    source_xs,
-                    source_xe,
-                    source_xa,
-                    scratch,
-                    first_factor,
-                )?;
-                first_factor_keys = keys_under_sparse;
+                let keys = {
+                    let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
+                    if self.log_gap == 0 {
+                        module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
+                    } else {
+                        let rank = sk_dense.rank();
+                        // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
+                        let subring = (sk_dense.n().as_usize() >> self.log_gap).into();
+                        {
+                            let scratch = scratch.borrow();
+                            let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);
+                            module.glwe_secret_fill_ternary_hw(&mut sk_subring, hamming_weight, source_xs);
+                            let sk_subring = GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_subring);
+                            let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_subring.data());
+                            let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_sparse.data_mut());
+                            for col in 0..rank.as_usize() {
+                                module.vec_znx_switch_ring(&mut res, col, &sk, col);
+                            }
+                        }
+                    }
+                    *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
+
+                    let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&encaps.dense_to_sparse);
+                    module.glwe_switching_key_encrypt_sk(
+                        &mut dense_to_sparse,
+                        sk_dense,
+                        &sk_sparse,
+                        source_xe,
+                        source_xa,
+                        &mut scratch,
+                    );
+                    let sparse_to_dense = encaps.sparse_to_dense.map(|s2d_layout| {
+                        let mut key = module.glwe_switching_key_alloc_from_infos(&s2d_layout);
+                        module.glwe_switching_key_encrypt_sk(&mut key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
+                        key
+                    });
+                    // The raise runs under the sparse secret: so do the first factor's products.
+                    first_factor_keys = first_factor(
+                        &GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_sparse),
+                        source_xe,
+                        source_xa,
+                        &mut scratch,
+                    );
+                    (dense_to_sparse, sparse_to_dense)
+                };
                 Some(keys)
             }
             (None, None) => {

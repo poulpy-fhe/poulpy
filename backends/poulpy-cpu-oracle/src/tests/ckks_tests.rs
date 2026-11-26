@@ -50,16 +50,6 @@ ckks_backend_rank2_test_suite!(
 );
 
 #[test]
-fn fft64_encapsulation_keys_generate_keys() {
-    poulpy_ckks::test_suite::presets::test_encapsulation_keys_generate_keys::<crate::FFT64Oracle>();
-}
-
-#[test]
-fn ntt4x30_encapsulation_keys_generate_keys() {
-    poulpy_ckks::test_suite::presets::test_encapsulation_keys_generate_keys::<crate::NTT4x30Oracle>();
-}
-
-#[test]
 fn ntt4x30_ci_bootstrap_refuses_invalid_inputs() {
     poulpy_ckks::test_suite::presets::ci_bootstrap_refuses_invalid_inputs::<crate::NTT4x30Oracle>();
 }

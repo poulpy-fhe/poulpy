@@ -95,11 +95,6 @@ where
         }
         steps = steps.max(BE::gbfv_scaled_trace_tmp_bytes(module, &layout, &layout, key));
     }
-    let encapsulation = &keys_layout.encapsulation;
-    let sparse_to_dense = encapsulation
-        .sparse_to_dense
-        .as_ref()
-        .unwrap_or(&encapsulation.dense_to_sparse);
     for input in [a_infos.glwe_layout(), layout] {
         steps = steps.max(BE::gbfv_inner_product_tmp_bytes(
             module,
@@ -107,8 +102,8 @@ where
             &input,
             setup.grid(),
             sparse_k,
-            &encapsulation.dense_to_sparse,
-            sparse_to_dense,
+            &keys_layout.dense_to_sparse,
+            &keys_layout.sparse_to_dense,
         ));
     }
     // The polynomial keeps its powers in the arena (`gbfv_polynomial_evaluate_in`).

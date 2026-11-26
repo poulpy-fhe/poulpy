@@ -17,8 +17,8 @@ use crate::{
 /// with `e'` the small rounding error of a sparse secret.
 ///
 /// It runs Magma's steps with the sparse-secret encapsulation keys `dense_to_sparse` and
-/// `sparse_to_dense` that CKKS generates
-/// ([`EncapsulationKeysLayout::generate_keys`](poulpy_ckks::layouts::EncapsulationKeysLayout::generate_keys)):
+/// `sparse_to_dense` of
+/// [`GBFVBootstrappingSetup::generate_keys`](crate::layouts::GBFVBootstrappingSetup::generate_keys):
 /// 1. the switch of `a` with `dense_to_sparse` into a sparse ciphertext of precision `sparse_k`,
 ///    Magma's modulus switch to `sparse_q = 2^sparse_k` and key switch, the core key switch
 ///    after the normalization of `a` at `sparse_k`;

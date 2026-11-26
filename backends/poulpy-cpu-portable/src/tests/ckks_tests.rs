@@ -56,16 +56,6 @@ mod bootstrapping_presets {
     };
 
     #[test]
-    fn fft64_encapsulation_keys_generate_keys() {
-        poulpy_ckks::test_suite::presets::test_encapsulation_keys_generate_keys::<crate::FFT64Portable>();
-    }
-
-    #[test]
-    fn ntt4x30_encapsulation_keys_generate_keys() {
-        poulpy_ckks::test_suite::presets::test_encapsulation_keys_generate_keys::<crate::NTT4x30Portable>();
-    }
-
-    #[test]
     fn ntt4x30_bootstrapping_plan_keys_match_context() {
         bootstrapping_plan_keys_match_context::<crate::NTT4x30Portable>();
     }

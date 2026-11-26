@@ -7,9 +7,8 @@
 //!   stages and those of the scaled trace;
 //! - a **tensor (relinearization) key** for the products of the polynomial evaluation;
 //! - the **sparse-secret encapsulation** key-switching keys `(denseToSparse, sparseToDense)` of
-//!   the inner product, generated with `poulpy-ckks`'s
-//!   [`EncapsulationKeysLayout::generate_keys`], whose sparse ephemeral secret never leaves the
-//!   call.
+//!   the inner product (<https://eprint.iacr.org/2022/024>), whose sparse ephemeral secret is
+//!   sampled inside [`GBFVBootstrappingSetup::generate_keys`] and never leaves it.
 //!
 //! ## Layout, unprepared and prepared
 //!
@@ -33,18 +32,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Result, ensure};
-use poulpy_ckks::layouts::EncapsulationKeysLayout;
 use poulpy_core::{
     Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GetDistribution,
+    GetDistributionMut, ScratchArenaTakeGLWESecret,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
     },
     layouts::{
         BackendGLWESecret, GGLWEInfos, GGLWEPreparedToBackendRef, GGLWEToBackendRef, GLWEAutomorphismKey,
         GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWESwitchingKey,
-        GLWESwitchingKeyDegrees, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc,
-        GLWETensorKeyLayout, GLWETensorKeyPrepared, GetAutomorphismKey, GetGaloisElement, GetTensorKey, LWEInfos,
-        ModuleCoreAlloc, TorusPrecision,
+        GLWESwitchingKeyAlloc, GLWESwitchingKeyDegrees, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey,
+        GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared, GetAutomorphismKey, GetGaloisElement, GetTensorKey,
+        LWEInfos, ModuleCoreAlloc, TorusPrecision,
         prepared::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedBackendRef,
             GLWETensorKeyPreparedToBackendRef,
@@ -53,7 +52,7 @@ use poulpy_core::{
     security::{Modulus, SecretSpec, ValidateSecurity},
 };
 use poulpy_hal::{
-    api::{ModuleN, VecZnxSwitchRing},
+    api::ModuleN,
     layouts::{Backend, Data, Module, ScratchArena, ZnxWord},
     source::Source,
 };
@@ -98,9 +97,12 @@ pub struct GBFVBootstrappingKeysLayout {
     /// The layout of the tensor key of the polynomial evaluation, which must cover the widest
     /// product it relinearizes.
     pub tensor_key: GLWETensorKeyLayout,
-    /// The layouts of the encapsulation keys of the inner product: both keys, as the inner
-    /// product switches to the sparse secret and back (`sparse_to_dense` must be set).
-    pub encapsulation: EncapsulationKeysLayout,
+    /// The layout of the encapsulation key of the inner product from the dense secret to the
+    /// sparse one, sized at the precision the inner product switches at.
+    pub dense_to_sparse: GLWESwitchingKeyLayout,
+    /// The layout of the encapsulation key from the sparse secret back to the dense one, which
+    /// must cover the output of the inner product.
+    pub sparse_to_dense: GLWESwitchingKeyLayout,
 }
 
 /// The secrets the bootstrapping keys are encrypted under, as [`GBFVBootstrappingKeysLayout`]
@@ -129,14 +131,8 @@ impl ValidateSecurity for GBFVBootstrappingKeysLayout {
             .map(|key| Modulus::of("automorphism key", dense, key))
             .collect();
         moduli.push(Modulus::of("tensor key", dense, &self.tensor_key));
-        moduli.push(Modulus::of(
-            "dense-to-sparse key",
-            secrets.sparse,
-            &self.encapsulation.dense_to_sparse,
-        ));
-        if let Some(key) = &self.encapsulation.sparse_to_dense {
-            moduli.push(Modulus::of("sparse-to-dense key", dense, key));
-        }
+        moduli.push(Modulus::of("dense-to-sparse key", secrets.sparse, &self.dense_to_sparse));
+        moduli.push(Modulus::of("sparse-to-dense key", dense, &self.sparse_to_dense));
         moduli
     }
 }
@@ -152,23 +148,30 @@ impl GBFVBootstrappingKeysLayout {
             .map(|(_, layout)| layout)
     }
 
-    /// The encapsulation key layouts, `denseToSparse` then `sparseToDense` when set.
+    /// The encapsulation key layouts, `denseToSparse` then `sparseToDense`.
     fn switching_key_layouts(&self) -> impl Iterator<Item = &GLWESwitchingKeyLayout> {
-        std::iter::once(&self.encapsulation.dense_to_sparse).chain(&self.encapsulation.sparse_to_dense)
+        [&self.dense_to_sparse, &self.sparse_to_dense].into_iter()
     }
 
     /// Scratch of [`GBFVBootstrappingSetup::generate_keys`] for these layouts: the largest of
-    /// the encryption of each automorphism key, of the tensor key, and of the encapsulation keys
-    /// beside their sparse secret ([`EncapsulationKeysLayout::generate_tmp_bytes`]).
+    /// the encryption of each automorphism key, of the tensor key, and of each encapsulation key
+    /// beside their sparse secret.
     pub fn generate_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
     where
         BE: Backend,
         Module<BE>: GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + GLWESwitchingKeyEncryptSk<BE>,
     {
+        let (n, rank) = (self.dense_to_sparse.n.as_usize(), self.dense_to_sparse.rank_out.as_usize());
+        let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
+        let encapsulation: usize = sparse_secret
+            + self
+                .switching_key_layouts()
+                .map(|layout| module.glwe_switching_key_encrypt_sk_tmp_bytes(layout))
+                .fold(0, usize::max);
         self.automorphism_key_layouts()
             .map(|layout| module.glwe_automorphism_key_encrypt_sk_tmp_bytes(layout))
             .fold(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&self.tensor_key), usize::max)
-            .max(self.encapsulation.generate_tmp_bytes(module, 0))
+            .max(encapsulation)
     }
 
     /// Scratch of [`GBFVBootstrappingKeySet::prepare`] for these layouts: the largest
@@ -340,21 +343,20 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     /// - the automorphism keys, by increasing Galois element, those of
     ///   [`Self::galois_elements`] at the degree of `sk`;
     /// - the tensor key;
-    /// - the encapsulation keys, with
-    ///   [`EncapsulationKeysLayout::generate_keys`], after it samples from `source_xs` a fresh
-    ///   sparse ternary secret of the Hamming weight `params.sparse_hamming_weight` over the
-    ///   whole ring, Magma's `SKGen(: h := sparse_h)`.
+    /// - the encapsulation keys, `denseToSparse` then `sparseToDense`, after a fresh sparse
+    ///   ternary secret of the Hamming weight `params.sparse_hamming_weight` over the whole ring
+    ///   is sampled from `source_xs`, Magma's `SKGen(: h := sparse_h)`.
     ///
-    /// The sparse secret never leaves this call and is tagged [`Distribution::ENCAPSULATED`].
-    /// `scratch` holds [`GBFVBootstrappingKeysLayout::generate_tmp_bytes`] and is wiped before
-    /// returning.
+    /// The sparse secret lives only in `scratch`, never leaves this call and is tagged
+    /// [`Distribution::ENCAPSULATED`]. `scratch` holds
+    /// [`GBFVBootstrappingKeysLayout::generate_tmp_bytes`] and is wiped before returning.
     ///
     /// # Errors
     ///
     /// Before any draw, when `sk` is not set or its degree is not a power of two between `dim`
     /// and the module degree; when the automorphism key layouts are not exactly those of the
     /// Galois elements of [`Self::galois_elements`] at that degree; when a key layout has
-    /// another degree or rank than `sk`; when the layout has no `sparseToDense` key; when the
+    /// another degree or rank than `sk`; when the
     /// sparse Hamming weight is zero or above the degree of `sk`; and when `scratch` is below
     /// [`GBFVBootstrappingKeysLayout::generate_tmp_bytes`].
     #[expect(
@@ -379,8 +381,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             + GLWEAutomorphismKeyEncryptSk<BE>
             + GLWETensorKeyEncryptSk<BE>
             + GLWESwitchingKeyEncryptSk<BE>
-            + GLWESecretSampling<BE>
-            + VecZnxSwitchRing<BE>,
+            + GLWESecretSampling<BE>,
     {
         const OP: &str = "gbfv bootstrapping keys";
         ensure!(*sk.dist() != Distribution::NONE, "{OP}: the secret is not set");
@@ -403,10 +404,6 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
                     .all(|key| matches_secret(key) && key.rank_in() == sk.rank()),
             "{OP}: a key layout's degree or ranks differ from the secret's"
         );
-        ensure!(
-            layout.encapsulation.sparse_to_dense.is_some(),
-            "{OP}: the layout has no sparse-to-dense key"
-        );
         let hamming_weight: usize = self.params().sparse_hamming_weight;
         ensure!(
             (1..=n).contains(&hamming_weight),
@@ -423,16 +420,23 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         }
         let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key);
         module.glwe_tensor_key_encrypt_sk(&mut tensor_key, sk, source_xe, source_xa, scratch);
-        let (dense_to_sparse, sparse_to_dense) =
-            layout
-                .encapsulation
-                .generate_keys(module, sk, hamming_weight, 0, source_xs, source_xe, source_xa, scratch)?;
+        // The encapsulation keys, under a sparse secret that lives only in the arena.
+        let (dense_to_sparse, sparse_to_dense) = {
+            let (mut sk_sparse, mut rest) = scratch.borrow().take_glwe_secret_scratch(sk.n(), sk.rank());
+            module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
+            *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
+            let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&layout.dense_to_sparse);
+            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk, &sk_sparse, source_xe, source_xa, &mut rest);
+            let mut sparse_to_dense = module.glwe_switching_key_alloc_from_infos(&layout.sparse_to_dense);
+            module.glwe_switching_key_encrypt_sk(&mut sparse_to_dense, &sk_sparse, sk, source_xe, source_xa, &mut rest);
+            (dense_to_sparse, sparse_to_dense)
+        };
         scratch.wipe(bytes);
         Ok(GBFVBootstrappingKeySet {
             automorphism_keys,
             tensor_key,
             dense_to_sparse,
-            sparse_to_dense: sparse_to_dense.expect("the layout has a sparse-to-dense key"),
+            sparse_to_dense,
         })
     }
 }
@@ -441,7 +445,6 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use poulpy_ckks::layouts::EncapsulationKeysLayout;
     use poulpy_core::{
         CoreError, Distribution,
         layouts::{
@@ -487,10 +490,8 @@ mod tests {
                 rank,
                 k_digit: digit,
             },
-            encapsulation: EncapsulationKeysLayout {
-                dense_to_sparse: switching(sparse_digits, TorusPrecision(17)),
-                sparse_to_dense: Some(switching(dense_digits, digit)),
-            },
+            dense_to_sparse: switching(sparse_digits, TorusPrecision(17)),
+            sparse_to_dense: switching(dense_digits, digit),
         }
     }
 

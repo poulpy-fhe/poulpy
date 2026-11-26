@@ -4,7 +4,7 @@
 //!
 //! A key switch rewrites the mask of a ciphertext from one secret to another and leaves its
 //! phase, so the message `m / t`, in place: both switches are the core key switch, on the
-//! encapsulation keys CKKS generates.
+//! sparse-secret encapsulation keys.
 
 use anyhow::Result;
 use poulpy_core::{
