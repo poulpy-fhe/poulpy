@@ -12,12 +12,13 @@ use crate::{
     bootstrapping::{GBFVBootstrappingCalibration, GBFVCalibratedLevels, polynomial::LutSymmetry},
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextOwned},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping::{
             TestBootstrapping, bootstrapped_slots, bootstrapping_input, fresh_passes, magma_field_variant, seeded_keys,
             small_bootstrapping, small_levels, small_worst_case,
         },
-        bootstrapping_n14::{GBFVN14Params, n14_bootstrapping},
+        bootstrapping_n14::n14_bootstrapping,
         encryption::{GBFVEncryptionTestModule, noise_budget},
         with_scratch,
     },
@@ -323,12 +324,12 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVN14Params::MAGMA);
+    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVBootstrappingPreset::N14_MAGMA);
 }
 
 /// [`test_gbfv_bootstrapping_calibration_n14`] on the parameter set `params`, against its presets
-/// ([`GBFVN14Params::levels`]). [`GBFVN14Params::NTT`] takes an NTT backend.
-pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVN14Params)
+/// ([`GBFVBootstrappingPreset::levels`]). [`GBFVBootstrappingPreset::N14_NTT`] takes an NTT backend.
+pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVBootstrappingPreset)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -355,7 +356,7 @@ where
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
         let p: UBig = boot.moduli.encoder().characteristic().clone();
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xB0);
-        let (levels, worst_case_budget): (GBFVBootstrappingLevels, f64) = params.levels(ring);
+        let (levels, worst_case_budget): (GBFVBootstrappingLevels, f64) = (params.levels(ring), params.worst_case_budget(ring));
         let pinned = GBFVCalibratedLevels {
             levels,
             worst_case_budget,

@@ -1,8 +1,10 @@
 use std::fmt::Display;
 
 use poulpy_ckks::SlotsKind;
-use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, GBFVN14Params, gbfv_bootstrapping_n14_steps};
+use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, gbfv_bootstrapping_n14_steps};
 use serde::{Deserialize, Serialize};
+
+use crate::schemes::suites::GBFVBootstrappingPreset;
 
 /// One point of the CKKS benchmark sweep.
 ///
@@ -212,7 +214,7 @@ pub fn default_bench_params_circuit_bootstrapping() -> Vec<CircuitBootstrappingB
 #[derive(Clone, Copy, Debug)]
 pub struct GbfvBootstrappingBenchParams {
     /// The parameter set: digit width, precision and key gadgets.
-    pub set: GBFVN14Params,
+    pub set: GBFVBootstrappingPreset,
     pub ring: bool,
     pub scheduled: bool,
     pub step: Option<GBFVBootstrappingStep>,
@@ -227,19 +229,19 @@ impl Display for GbfvBootstrappingBenchParams {
             write!(f, ",step={step}")?;
         }
         // The ids of the Magma set keep their form, and with them their baselines.
-        if self.set != GBFVN14Params::MAGMA {
+        if self.set != GBFVBootstrappingPreset::N14_MAGMA {
             write!(f, ",params={}", self.set.name)?;
         }
         write!(f, ")")
     }
 }
 
-/// Ring and field bootstrapping on each parameter set ([`GBFVN14Params::MAGMA`] and
-/// [`GBFVN14Params::NTT`]), each without and with the schedule, and each step of each. A target
+/// Ring and field bootstrapping on each parameter set ([`GBFVBootstrappingPreset::N14_MAGMA`] and
+/// [`GBFVBootstrappingPreset::N14_NTT`]), each without and with the schedule, and each step of each. A target
 /// runs the points of one set, which its marker names (`GBFVBenchSet`).
 pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
     let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
-    for set in [GBFVN14Params::MAGMA, GBFVN14Params::NTT] {
+    for set in [GBFVBootstrappingPreset::N14_MAGMA, GBFVBootstrappingPreset::N14_NTT] {
         for ring in [true, false] {
             for scheduled in [false, true] {
                 sweep.push(GbfvBootstrappingBenchParams {

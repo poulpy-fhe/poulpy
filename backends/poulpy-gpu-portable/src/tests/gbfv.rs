@@ -197,7 +197,8 @@ fn gbfv_bootstrap_replay() {
     use poulpy_gbfv::{
         api::GBFVBootstrappingOps,
         layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned},
-        test_suite::{GBFVBootstrappingRun, GBFVN14Params},
+        presets::GBFVBootstrappingPreset,
+        test_suite::GBFVBootstrappingRun,
     };
     use poulpy_hal::{
         api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -209,7 +210,7 @@ fn gbfv_bootstrap_replay() {
     for ring in [true, false] {
         let module: Module<Gpu> = Module::<Gpu>::new(1 << 14);
         let client = Module::<poulpy_cpu_portable::NTT4x30Portable>::new(1 << 14);
-        let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVN14Params::NTT);
+        let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVBootstrappingPreset::N14_NTT);
         let out_layout: GLWELayout = run.output_layout();
         let dst: RefCell<GBFVCiphertextOwned<Gpu>> = RefCell::new(module.gbfv_ciphertext_alloc_from_infos(&out_layout));
         let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());

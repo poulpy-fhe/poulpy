@@ -14,7 +14,6 @@ use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
 };
 
-use crate::layouts::layout_at;
 use crate::{
     api::{
         GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory, GBFVMulOps,
@@ -30,7 +29,8 @@ use crate::{
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
         GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
-        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, validation::check_scratch,
+        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, layout_at,
+        validation::check_scratch,
     },
     numerics::{centered_rem, negacyclic_mul},
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},

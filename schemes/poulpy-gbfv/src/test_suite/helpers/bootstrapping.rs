@@ -34,8 +34,9 @@ use crate::{
         GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearTransformationImpl,
         GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl,
     },
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
-        bootstrapping_n14::{BOOT_BASE2K, BOOT_K, GBFVN14Params, MAGMA_K, MAGMA_SPARSE_H},
+        bootstrapping_n14::{BOOT_BASE2K, BOOT_K, MAGMA_K, MAGMA_SPARSE_H},
         encoding::{embed, pseudo_random, reduced, retrieve},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, ct_layout_at, decrypt, embedded, encrypt,
@@ -724,9 +725,9 @@ where
         + GBFVMulOps<BE>,
 {
     /// Prepares the setup on the schedule preset of `params` when `scheduled`.
-    pub(crate) fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVN14Params) {
+    pub(crate) fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVBootstrappingPreset) {
         if scheduled {
-            let (levels, _): (GBFVBootstrappingLevels, f64) = params.levels(ring);
+            let levels: GBFVBootstrappingLevels = params.levels(ring);
             self.prepared = with_scratch::<BE, _>(
                 self.setup.prepare_with_levels_tmp_bytes(module, &self.layout, &levels),
                 |scratch| self.setup.prepare_with_levels(module, &self.layout, &levels, scratch),

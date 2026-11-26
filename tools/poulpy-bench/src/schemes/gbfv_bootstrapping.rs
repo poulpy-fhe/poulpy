@@ -1,4 +1,4 @@
-//! GBFV bootstrapping at the `N = 2^14` parameter sets of `poulpy-gbfv` ([`GBFVN14Params`]).
+//! GBFV bootstrapping at the `N = 2^14` parameter sets of `poulpy-gbfv` ([`GBFVBootstrappingPreset`]).
 //!
 //! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set,
 //! and each step they are built from, on the input the bootstrapping computes for it
@@ -25,7 +25,7 @@ use poulpy_gbfv::{
     },
     layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
-    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule, GBFVN14Params},
+    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule},
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -34,7 +34,10 @@ use poulpy_hal::{
 
 use crate::{
     BenchOp, backend_name, bench_ops,
-    schemes::params::{GbfvBootstrappingBenchParams, default_bench_params_gbfv_bootstrapping},
+    schemes::{
+        params::{GbfvBootstrappingBenchParams, default_bench_params_gbfv_bootstrapping},
+        suites::GBFVBootstrappingPreset,
+    },
     timed,
 };
 
@@ -45,21 +48,21 @@ const N: usize = 1 << 14;
 /// of [`default_bench_params_gbfv_bootstrapping`] on `SET`.
 pub trait GBFVBenchSet: 'static {
     /// The parameter set.
-    const SET: GBFVN14Params;
+    const SET: GBFVBootstrappingPreset;
 }
 
-/// [`GBFVN14Params::MAGMA`], which every backend takes.
+/// [`GBFVBootstrappingPreset::N14_MAGMA`], which every backend takes.
 pub struct GBFVMagmaSet;
 
 impl GBFVBenchSet for GBFVMagmaSet {
-    const SET: GBFVN14Params = GBFVN14Params::MAGMA;
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_MAGMA;
 }
 
-/// [`GBFVN14Params::NTT`], for the NTT backends.
+/// [`GBFVBootstrappingPreset::N14_NTT`], for the NTT backends.
 pub struct GBFVNttSet;
 
 impl GBFVBenchSet for GBFVNttSet {
-    const SET: GBFVN14Params = GBFVN14Params::NTT;
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_NTT;
 }
 
 /// The backend a GBFV bootstrapping runner asks for.
@@ -547,7 +550,7 @@ where
     bench_with::<BE, WithClient<BC>>(c, S::SET);
 }
 
-fn bench_with<BE, B>(c: &mut Criterion<WallTime>, set: GBFVN14Params)
+fn bench_with<BE, B>(c: &mut Criterion<WallTime>, set: GBFVBootstrappingPreset)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,

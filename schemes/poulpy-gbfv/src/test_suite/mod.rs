@@ -19,12 +19,14 @@ pub mod parity;
 
 pub use helpers::{
     bootstrapping::GBFVBootstrappingStep,
-    bootstrapping_n14::{GBFVBootstrappingRun, GBFVN14Params, gbfv_bootstrapping_n14_steps},
+    bootstrapping_n14::{GBFVBootstrappingRun, gbfv_bootstrapping_n14_steps},
     encryption::GBFVEncryptionTestModule,
 };
 
 /// Registers the functional suite for the backend `$backend` in a module `$name`. With `ntt`, for
-/// a backend taking the digits of [`GBFVN14Params::NTT`] (an NTT backend), the module also gets
+/// a backend taking the digits of
+/// [`GBFVBootstrappingPreset::N14_NTT`](crate::presets::GBFVBootstrappingPreset::N14_NTT) (an NTT
+/// backend), the module also gets
 /// the ignored `gbfv_bootstrapping_calibration_n14_ntt`, the calibration of that set's presets.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
@@ -35,7 +37,7 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_bootstrapping_calibration_n14_ntt() {
                 noise::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_n14_with(
                     &Module::<$backend>::new(1 << 14),
-                    &$crate::test_suite::GBFVN14Params::NTT,
+                    &$crate::presets::GBFVBootstrappingPreset::N14_NTT,
                 );
             }
         });

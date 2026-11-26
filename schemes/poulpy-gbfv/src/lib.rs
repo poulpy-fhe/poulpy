@@ -38,6 +38,7 @@ pub mod encoding;
 pub mod layouts;
 mod numerics;
 pub mod oep;
+pub mod presets;
 pub mod reference;
 
 /// Dependencies the exported macros reach; no stability promise.

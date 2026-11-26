@@ -28,6 +28,7 @@ use crate::{
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_steps, fresh_passes,
@@ -35,8 +36,7 @@ use crate::{
             small_worst_case, transfer_key_set,
         },
         bootstrapping_n14::{
-            BOOT_BASE2K, BOOT_K, GBFVN14Params, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H,
-            gbfv_bootstrapping_n14_steps, n14_levels, n14_setup, n14_worst_case,
+            BOOT_BASE2K, BOOT_K, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H, gbfv_bootstrapping_n14_steps, n14_setup,
         },
         encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
         encryption::{
@@ -160,7 +160,7 @@ where
     let n: usize = 1 << MAGMA_LOG_N;
     assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
     let start = std::time::Instant::now();
-    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), &GBFVN14Params::MAGMA);
+    let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), &GBFVBootstrappingPreset::N14_MAGMA);
     let t: &GBFVPlaintextModulus = moduli.t();
     let nb_slots: usize = setup.nb_slots();
     assert_eq!(nb_slots, 2048);
@@ -302,7 +302,7 @@ where
     );
 
     // The same bootstrapping on the calibrated precision schedule of these parameters.
-    let levels: GBFVBootstrappingLevels = n14_levels(ring);
+    let levels: GBFVBootstrappingLevels = GBFVBootstrappingPreset::N14_MAGMA.levels(ring);
     let leveled: GBFVBootstrappingSetupPrepared<BE> =
         with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, &layout, &levels), |scratch| {
             setup.prepare_with_levels(module, &layout, &levels, scratch)
@@ -337,7 +337,11 @@ where
     // Within 5 bits of its own budget without a schedule, or of the worst case the calibration
     // measured without one: a ciphertext of lower noise than usual loses a few bits of its own.
     assert!(
-        fresh_passes(leveled_after, after, n14_worst_case(ring)),
+        fresh_passes(
+            leveled_after,
+            after,
+            GBFVBootstrappingPreset::N14_MAGMA.worst_case_budget(ring)
+        ),
         "the schedule keeps the budget: {leveled_after:.1} bits against {after:.1}"
     );
 
