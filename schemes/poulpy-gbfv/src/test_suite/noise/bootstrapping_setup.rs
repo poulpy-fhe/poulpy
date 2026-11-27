@@ -42,13 +42,13 @@ fn assert_same_map(got: &GBFVLinearTransformation, want: &GBFVLinearTransformati
     );
     assert_eq!(got.defining_modulus(), want.defining_modulus(), "{context}: defining modulus");
     let (a, b) = (got.transform(), want.transform());
-    assert_eq!(a.baby_steps, b.baby_steps, "{context}: baby steps");
+    assert_eq!(a.baby_galois, b.baby_galois, "{context}: baby steps");
     assert_eq!(a.giant_steps.len(), b.giant_steps.len(), "{context}: giant steps");
     for (ga, gb) in a.giant_steps.iter().zip(&b.giant_steps) {
-        assert_eq!(ga.rot, gb.rot, "{context}: giant rotation");
+        assert_eq!(ga.galois, gb.galois, "{context}: giant step");
         assert_eq!(ga.diagonals.len(), gb.diagonals.len(), "{context}: diagonals");
         for (da, db) in ga.diagonals.iter().zip(&gb.diagonals) {
-            assert_eq!(da.baby, db.baby, "{context}: baby rotation");
+            assert_eq!(da.baby_galois, db.baby_galois, "{context}: baby step");
             assert_eq!(da.plaintext, db.plaintext, "{context}: constant");
         }
     }
