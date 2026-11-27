@@ -11,9 +11,7 @@
 //! - `enable-hip`: [`NTT4x30Hip`], on CubeCL's HIP runtime.
 //! - `enable-metal`, `enable-vulkan`, `enable-wgpu`: [`NTT4x30Wgpu`], on CubeCL's wgpu runtime with
 //!   the Metal, Vulkan or WebGPU shader compiler.
-//! - `enable-core`, `enable-ckks`: the `poulpy-core` and `poulpy-ckks` families on every backend type,
-//!   with the CKKS encodings (and the PaCo and SHIP coefficient encodings) of the portable encoder
-//!   staged through the host.
+//! - `enable-core`, `enable-ckks`: the `poulpy-core` and `poulpy-ckks` families on every backend type.
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
 //! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type: grid rounding on the device
 //!   for a modulus below `2^62` and an output precision of at least 63 bits, the encoding and
