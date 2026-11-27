@@ -342,6 +342,7 @@ backend_test_suite! {
         test_vec_znx_embed_add_sub => poulpy_hal::test_suite::embed::test_vec_znx_embed_add_sub,
         test_vec_znx_big_embed_add_sub => poulpy_hal::test_suite::embed::test_vec_znx_big_embed_add_sub,
         test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
         test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
         test_cnv_by_const_rejects_degree_mismatch => poulpy_hal::test_suite::convolution::test_cnv_by_const_rejects_degree_mismatch,
     },
@@ -366,6 +367,7 @@ backend_test_suite! {
         test_vec_znx_embed_add_sub => poulpy_hal::test_suite::embed::test_vec_znx_embed_add_sub,
         test_vec_znx_big_embed_add_sub => poulpy_hal::test_suite::embed::test_vec_znx_big_embed_add_sub,
         test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
         test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
         test_cnv_by_const_rejects_degree_mismatch => poulpy_hal::test_suite::convolution::test_cnv_by_const_rejects_degree_mismatch,
     },
@@ -514,6 +516,8 @@ poulpy_core::core_parity_test_suite! {
         glwe_external_product => poulpy_core::test_suite::parity::test_glwe_external_product_parity,
         glwe_copy_zero => poulpy_core::test_suite::parity::test_glwe_copy_zero_parity,
         glwe_multiplication => poulpy_core::test_suite::parity::test_glwe_multiplication_parity,
+        glwe_mul_plain_plaintext_degree => poulpy_core::test_suite::parity::test_glwe_mul_plain_plaintext_degree_parity,
+        glwe_mul_plain_sum => poulpy_core::test_suite::parity::test_glwe_mul_plain_sum_parity,
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
@@ -640,6 +644,8 @@ poulpy_core::core_parity_test_suite! {
         glwe_external_product => poulpy_core::test_suite::parity::test_glwe_external_product_parity,
         glwe_copy_zero => poulpy_core::test_suite::parity::test_glwe_copy_zero_parity,
         glwe_multiplication => poulpy_core::test_suite::parity::test_glwe_multiplication_parity,
+        glwe_mul_plain_plaintext_degree => poulpy_core::test_suite::parity::test_glwe_mul_plain_plaintext_degree_parity,
+        glwe_mul_plain_sum => poulpy_core::test_suite::parity::test_glwe_mul_plain_sum_parity,
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
@@ -690,23 +696,24 @@ mod bin_fhe_tests {
 }
 
 mod zq {
+    use dashu_int::UBig;
     use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length};
 
     use crate::ZqOracle;
 
     #[test]
     fn test_zq_ntt_oracle() {
-        test_zq_ntt::<ZqOracle>();
+        test_zq_ntt::<UBig, ZqOracle>();
     }
 
     #[test]
     fn test_zq_ntt_rejects_wrong_length_oracle() {
-        test_zq_ntt_rejects_wrong_length::<ZqOracle>();
+        test_zq_ntt_rejects_wrong_length::<UBig, ZqOracle>();
     }
 
     #[test]
     fn test_zq_new_rejects_oracle() {
-        test_zq_new_rejects::<ZqOracle>();
+        test_zq_new_rejects::<UBig, ZqOracle>();
     }
 }
 

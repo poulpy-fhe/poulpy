@@ -370,6 +370,9 @@ macro_rules! conjugate_invariant_test_suite {
                         base2k: 10,
                     };
                     ::poulpy_hal::test_suite::convolution::test_convolution_embed::<_, ConjugateInvariant>(&params, &module);
+                    ::poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare::<_, ConjugateInvariant>(
+                        &params, &module,
+                    );
                     ::poulpy_hal::test_suite::convolution::test_convolution_galois::<_, ConjugateInvariant>(&params, &module);
                     ::poulpy_hal::test_suite::embed::test_vec_znx_embed_add_sub::<_, ConjugateInvariant>(&params, &module);
                     ::poulpy_hal::test_suite::embed::test_vec_znx_big_embed_add_sub::<_, ConjugateInvariant>(&params, &module);
@@ -579,6 +582,7 @@ macro_rules! conjugate_invariant_core_test_suite {
                 test_glwe_tensor_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_glwe_multiplication_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_tensor_relinearize_decrypt_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
+                test_glwe_mul_plain_sum_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
             }
 
             $($host_tests)*

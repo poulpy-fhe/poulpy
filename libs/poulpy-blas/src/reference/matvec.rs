@@ -5,7 +5,9 @@ use poulpy_ckks::{
 };
 use poulpy_core::{
     GLWEBytesOf, GLWELinearTransformationBabyStepsBytesOf, ScratchArenaTakeGLWELinearTransformationBabySteps,
-    layouts::{GGLWEInfos, GGLWELayout, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey},
+    layouts::{
+        GGLWEInfos, GGLWELayout, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, galois_parts,
+    },
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, ModuleN},
@@ -620,11 +622,12 @@ where
             module.ckks_left_operand_prepare(&mut left, &rotated, &mut s)?;
         }
         for gs in &mut m.diagonals.giant_steps {
-            let giant = gs.rot;
+            let giant = galois_parts(gs.galois).1;
             for d in &mut gs.diagonals {
+                let baby = galois_parts(d.baby_galois).1;
                 let shift = match axis {
-                    AppendAxis::Row if d.baby == r => -(at + giant),
-                    AppendAxis::Col if -giant == r => d.baby - at,
+                    AppendAxis::Row if baby == r => -(at + giant),
+                    AppendAxis::Col if -giant == r => baby - at,
                     _ => continue,
                 };
                 let galois = module.ckks_galois_element::<Rg>(shift.rem_euclid(slots));
