@@ -18,12 +18,12 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{Module, ScratchArena, VecZnx, ZnxViewMut},
+    layouts::{Module, ScratchArena, VecZnx, ZnxView, ZnxViewMut, transfer_buf_into},
 };
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{column_mut, column_ref, upload_column},
+    hal_impl::{column_mut, column_ref},
     runtime::{GpuMut, GpuRef, GpuRuntime, Label, launch},
 };
 
@@ -44,16 +44,17 @@ fn download<RT: GpuRuntime>(a: &VecZnx<GpuRef<'_, RT>, i64>) -> VecZnx<AlignedBu
     let mut host = host_zeroed(shape.n(), shape.cols(), shape.size());
     if shape.is_dense() {
         let bytes = host.data().len().min(a.data().len());
-        a.data().region(0, bytes).read_prefix(&mut host.data_mut()[..bytes]);
+        transfer_buf_into(&a.data().region(0, bytes), &mut &mut host.data_mut()[..bytes]);
         return host;
     }
     let limb_bytes = shape.n() * size_of::<i64>();
     for col in 0..shape.cols() {
         for limb in 0..shape.size() {
             let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
-            a.data()
-                .region(offset, limb_bytes)
-                .read_prefix(bytemuck::cast_slice_mut(host.at_mut(col, limb)));
+            transfer_buf_into(
+                &a.data().region(offset, limb_bytes),
+                &mut bytemuck::cast_slice_mut::<i64, u8>(host.at_mut(col, limb)),
+            );
         }
     }
     host
@@ -70,13 +71,18 @@ fn upload<RT: GpuRuntime>(res: &mut VecZnx<GpuMut<'_, RT>, i64>, host: &VecZnx<A
     );
     if shape.is_dense() && cols == (0..shape.cols()) {
         let bytes = host.data().len().min(res.data().len());
-        res.data_mut().region_mut(0, bytes).write_prefix(&host.data()[..bytes]);
+        transfer_buf_into(&&host.data()[..bytes], &mut res.data_mut().region_mut(0, bytes));
         return;
     }
+    let limb_bytes = shape.n() * size_of::<i64>();
     for col in cols {
-        upload_column(res, col, |limb| {
-            bytemuck::cast_slice(poulpy_hal::layouts::ZnxView::at(host, col, limb))
-        });
+        for limb in 0..shape.size() {
+            let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
+            transfer_buf_into(
+                &bytemuck::cast_slice::<i64, u8>(host.at(col, limb)),
+                &mut res.data_mut().region_mut(offset, limb_bytes),
+            );
+        }
     }
 }
 
@@ -99,10 +105,9 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
         let base2k: usize = LWEInfos::base2k(res).as_usize();
-        let residues: Vec<u8> = a
-            .data
-            .region(0, GBFVResidues::<AlignedBuf>::bytes_of(a.n(), a.limbs()))
-            .to_host();
+        let bytes: usize = GBFVResidues::<AlignedBuf>::bytes_of(a.n(), a.limbs());
+        let mut residues: Vec<u8> = vec![0u8; bytes];
+        transfer_buf_into(&a.data.region(0, bytes), &mut residues);
         let data = res.data_mut();
         // The encoder writes every limb of column 0: nothing is read back first.
         let mut host = host_zeroed(data.n(), data.cols(), data.size());
@@ -122,7 +127,7 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         let bytes: usize = GBFVResidues::<AlignedBuf>::bytes_of(res.n(), res.limbs());
         let mut residues: Vec<u8> = vec![0u8; bytes];
         plans.decode_slots(&mut residues, &host_a, base2k);
-        res.data.region_mut(0, bytes).write_prefix(&residues);
+        transfer_buf_into(&residues, &mut res.data.region_mut(0, bytes));
     }
 }
 

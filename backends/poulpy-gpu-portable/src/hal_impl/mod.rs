@@ -17,8 +17,6 @@ pub(crate) use convolution::{cnv_pvec_self_prepare_left, glwe_mul_columns};
 pub(crate) use operand::{
     big_column_mut, cnv_left_column, cnv_right_column, column_mut, column_ref, dft_column_mut, scalar_column,
 };
-#[cfg(feature = "enable-gbfv")]
-pub(crate) use vec_znx::upload_column;
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use vec_znx_dft::idft_tail_normalize;
