@@ -11,7 +11,7 @@
 //! | [`test_replicated_round_then_add`] | the finer of two scales, rounded with shaping to the other, adds |
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
 //! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product, multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
-//! | [`test_replicated_product_key_width`] | a shaped product looks its key up at the operands' width on the one-pass path and at its tensor's on the tensor path, and refuses another before any write |
+//! | [`test_replicated_product_key_width`] | a shaped product looks its key up at its tensor's width on either path, and refuses another before any write |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
 //! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared operands, affine maps, linear transformations, inner sums), and layouts or scales without a shaped encoding |
 //! | [`test_replicated_eval_mod_is_shaped`] | EvalMod with masked constants keeps the message far above CKKS: an input above the plan scale rounded at entry with a fused last squaring, and one below it evaluated in place with an inverse and a shaped return; a packed plan refused off a replicated layout of two values, with an inverse, on real slots and past the module's slots |
@@ -1194,6 +1194,15 @@ struct PolynomialSetup<BE: Backend, F, Rg: Ring = Standard> {
     encoding: ScratchOwned<BE>,
 }
 
+/// `params` with its keys `MAX_PASS_BITS` wider: a shaped product looks its tensor key up its shaping depth above its
+/// operands.
+fn shaped_key_params(params: &CKKSTestParams) -> CKKSTestParams {
+    CKKSTestParams {
+        k: params.k + crate::shaping::MAX_PASS_BITS,
+        ..*params
+    }
+}
+
 fn polynomial_setup<BE, F, Rg: Ring>(
     params: &CKKSTestParams,
     module: &Module<BE>,
@@ -1209,8 +1218,9 @@ where
 {
     let len = 1 << LOG_K;
     let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
-    let mut scratch = alloc_scratch(params, module);
-    let tsk = gen_tsk(params, module, &sk_raw, &mut scratch.borrow());
+    let key_params = shaped_key_params(params);
+    let mut scratch = alloc_scratch(&key_params, module);
+    let tsk = gen_tsk(&key_params, module, &sk_raw, &mut scratch.borrow());
     let k = 7 * LOG_DELTA;
     let xs: Vec<F> = (0..len)
         .map(|i| F::from_f64(0.95 * (1.3 * i as f64 + 0.4).cos()).unwrap())
@@ -1219,7 +1229,7 @@ where
     let x = encrypt_batch(params, module, &sk, slot_layout, (&xs, &zero), LOG_DELTA, k, 1)?;
     let out = alloc_ct(params, module, k);
     let coeff_prec = ckks_spec(params.n, params.base2k, LOG_DELTA, 10);
-    let scratch = ScratchOwned::<BE>::alloc(module.ckks_all_ops_tmp_bytes(&x, &coeff_prec, &params.tsk_layout()));
+    let scratch = ScratchOwned::<BE>::alloc(module.ckks_all_ops_tmp_bytes(&x, &coeff_prec, &key_params.tsk_layout()));
     let encoding = ScratchOwned::<BE>::alloc(module.ckks_encoding_host_tmp_bytes(params.n));
     let mut coeff_meta = CoeffsMeta::from(coeff_prec);
     coeff_meta.meta.slot_layout = slot_layout;
@@ -1433,7 +1443,7 @@ where
     })?;
     // Polynomial evaluation has no query of its own: it runs on exactly the shared bound.
     let coeff_prec = ckks_spec(params.n, params.base2k, LOG_DELTA, 10);
-    let bytes = module.ckks_all_ops_tmp_bytes(&setup.x, &coeff_prec, &params.tsk_layout());
+    let bytes = module.ckks_all_ops_tmp_bytes(&setup.x, &coeff_prec, &shaped_key_params(&params).tsk_layout());
     with_scratch::<BE, _>(bytes, |s| {
         module.ckks_eval_poly_real_const_coeffs(&mut setup.out, &setup.x, &bsgs, &setup.tsk, s)
     })?;
@@ -1448,9 +1458,7 @@ where
 }
 
 /// A shaped product looks its tensor key up at the width its relinearization
-/// decomposes: the operands' on the one-pass path, and on the tensor path, which
-/// a key missing at the operands' width forces, its tensor intermediate,
-/// `λ` bits under the result.
+/// decomposes on either path: its tensor's, `λ` bits under the result.
 pub fn test_replicated_product_key_width<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -1479,24 +1487,17 @@ where
     assert!(tensor_k > a.k(), "the shaped tensor is wider than the operands");
     let want = complex_mul((&a_values.0, &a_values.1), (&b_values.0, &b_values.1));
 
-    // Rank 1 takes the one-pass product with a key at the operands' width; a wider rank always takes the tensor path.
-    let accepted = if params.rank == 1 {
-        vec![a.k(), tensor_k]
-    } else {
-        vec![tensor_k]
-    };
-    for key_k in accepted {
-        let key = TensorKeyAt(&tsk, key_k);
-        let mut out = alloc_ct(&params, module, k);
-        with_scratch::<BE, _>(module.ckks_mul_tmp_bytes(&out, &a, &b, &tsk), |s| {
-            module.ckks_mul_into(&mut out, &a, &b, &key, s)
-        })?;
-        let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
-        let bits = precision((&got.0, &got.1), (&want.0, &want.1));
-        assert!(bits >= 35.0, "product with a key at {}: {bits:.2} bits", key_k.as_u32());
-    }
+    // Either path looks its key up at the shaped tensor's width.
+    let key = TensorKeyAt(&tsk, tensor_k);
+    let mut out = alloc_ct(&params, module, k);
+    with_scratch::<BE, _>(module.ckks_mul_tmp_bytes(&out, &a, &b, &tsk), |s| {
+        module.ckks_mul_into(&mut out, &a, &b, &key, s)
+    })?;
+    let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
+    let bits = precision((&got.0, &got.1), (&want.0, &want.1));
+    assert!(bits >= 35.0, "product with a key at {}: {bits:.2} bits", tensor_k.as_u32());
 
-    // A key at neither width is refused at the tensor's, before any write.
+    // A key at another width is refused at the tensor's, before any write.
     let mut out = alloc_ct(&params, module, k);
     let before = snapshot::<BE, _, Rg>(&out);
     let wrong = TensorKeyAt(&tsk, TorusPrecision(tensor_k.as_u32() + 1));
@@ -2498,8 +2499,9 @@ where
     let zero = vec![F::zero(); len];
 
     let (sk_raw, sk) = gen_sk_with_raw(&test_params, module, host_module, [0u8; 32]);
-    let mut scratch = alloc_scratch(&test_params, module);
-    let tsk = gen_tsk(&test_params, module, &sk_raw, &mut scratch.borrow());
+    let key_params = shaped_key_params(&test_params);
+    let mut scratch = alloc_scratch(&key_params, module);
+    let tsk = gen_tsk(&key_params, module, &sk_raw, &mut scratch.borrow());
     let mut pt = module.ckks_plaintext_alloc_from_slots(
         slots_of::<BE, Rg>(module, slot_layout, len),
         Base2K(params.base2k as u32),
@@ -2521,7 +2523,7 @@ where
     let mut compile = ScratchOwned::<BE>::alloc(module.ckks_encoding_host_tmp_bytes(params.n));
     let base2k = Base2K(params.base2k as u32);
     let mut res = alloc_ct(&test_params, module, k);
-    let tsk_layout = test_params.tsk_layout();
+    let tsk_layout = key_params.tsk_layout();
     // The evaluation runs on exactly its query's bytes.
     let packed = matches!(mode, EvalModMode::Packed);
     let eval_mod = ckks_eval_mod_compile::<BE, F, Rg>(
@@ -3147,30 +3149,6 @@ where
         ctx,
         &short_tensor,
         &relinearization(tensor_k),
-    );
-    // A tensor key the lookup at `tensor_k` takes, whose digits stop short of EvalMod's product.
-    let product_k = ctx.plan.tensor_key_max_input_k(raised_k, log_delta);
-    let max_input_k_at = |k_digit: usize| {
-        let mut tensor = key_layouts.tensor_key;
-        tensor.k_digit = k_digit.into();
-        tensor.gglwe_layout().max_input_k().as_usize()
-    };
-    let k_digit = (1..=key_layouts.tensor_key.k_digit.as_usize())
-        .rev()
-        .find(|&k_digit| max_input_k_at(k_digit) < product_k)
-        .unwrap();
-    assert!(
-        max_input_k_at(k_digit) >= tensor_k,
-        "no digit lands between the lookup and the product"
-    );
-    let product_short = shortened(&|layouts| layouts.tensor_key.k_digit = k_digit.into())?;
-    refuses(
-        "tensor key short of the product",
-        out(),
-        input,
-        ctx,
-        &product_short,
-        &relinearization(product_k),
     );
     let lift = ctx.plan.s2c_guard_bits() + ctx.plan.working_bits();
     let raise_input_k = replicated_raise_input_k(&ctx.plan, level);

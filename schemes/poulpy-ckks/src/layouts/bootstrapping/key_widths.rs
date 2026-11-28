@@ -26,8 +26,8 @@ pub struct BootstrappingKeyWidths {
     /// Every rotation key of the plan, by Galois element, the conjugation `-1`
     /// included with EvalMod on the standard ring.
     pub rotation_keys: BTreeMap<i64, usize>,
-    /// The EvalMod relinearization (tensor) key, at its widest lookup; its layout also decomposes
-    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k).
+    /// The EvalMod relinearization (tensor) key, at its widest lookup:
+    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k), EvalMod's widest product.
     pub tensor_key: usize,
     /// The trace and embedding keys, with EvalMod on the conjugate-invariant ring.
     pub conversion_keys: Option<(usize, usize)>,
@@ -94,7 +94,7 @@ impl StageWidths<'_> {
     ) -> Option<BootstrappingKeyWidths> {
         Some(BootstrappingKeyWidths {
             rotation_keys: self.rotation_key_inputs(log_n, bootstrap_k, input_k)?,
-            tensor_key: self.eval_mod_relinearization_k(bootstrap_k, input_log_delta),
+            tensor_key: self.eval_mod_product_k(bootstrap_k, input_log_delta),
             conversion_keys: self.conversions(bootstrap_k),
         })
     }
@@ -260,9 +260,9 @@ impl StageWidths<'_> {
             .relinearization_k(self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta))
     }
 
-    /// Width, in bits, at which EvalMod's widest product decomposes: [`Self::eval_mod_relinearization_k`], wider on a
-    /// replicated layout, whose products are computed their shaping depth under the scale. A tensor key decomposing it
-    /// relinearizes that product whole; the bootstrap entry check refuses one that does not.
+    /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up:
+    /// [`Self::eval_mod_relinearization_k`], wider on a replicated layout, whose products are computed their shaping
+    /// depth under the scale. The bootstrap entry check refuses a tensor key that does not decompose it.
     pub(crate) fn eval_mod_product_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         let log_delta = self.eval_mod.f_mod_log_delta;
         let depth = crate::shaping::product_depth(self.eval_mod.slot_layout(), log_delta).unwrap_or(0);

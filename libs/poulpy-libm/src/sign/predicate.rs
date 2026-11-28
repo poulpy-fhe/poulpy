@@ -20,7 +20,7 @@ use poulpy_ckks::{
     layouts::ScratchArenaTakeCKKSCiphertext,
 };
 
-use super::{SignComposite, SignRingOps, ckks_sign_into, ckks_sign_tmp_bytes};
+use super::{SignComposite, SignRingOps, ckks_sign_into, ckks_sign_tmp_bytes, ensure_ciphertext};
 
 /// Sign-based predicates and select.
 ///
@@ -102,7 +102,8 @@ pub trait CKKSPredicateOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Errors
     ///
-    /// The errors of the difference and of `ckks_step`, with `res` untouched on `Err`.
+    /// `InvalidOperand` for a plaintext `a`, and the errors of the difference and of `ckks_step`, with `res` untouched on
+    /// `Err`.
     #[allow(clippy::too_many_arguments)]
     fn ckks_gt<R, A, B, F, P, H, K>(
         &self,
@@ -142,16 +143,17 @@ pub trait CKKSPredicateOps<BE: Backend, Rg: Ring = Standard> {
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>;
 
-    /// `res <- [a < b] = step(b - a)`. `le` is identical.
+    /// `res <- [a < b] = step(b - a)`, the difference taken as `-(a - b)`. `le` is identical.
     ///
     /// # Metadata
     ///
     /// As [`CKKSSignOps::ckks_step`](crate::comparison::CKKSSignOps::ckks_step) on the difference, computed at the layout
-    /// of `b`.
+    /// of `a`.
     ///
     /// # Errors
     ///
-    /// The errors of the difference and of `ckks_step`, with `res` untouched on `Err`.
+    /// `InvalidOperand` for a plaintext `a`, and the errors of the difference and of `ckks_step`, with `res` untouched on
+    /// `Err`.
     #[allow(clippy::too_many_arguments)]
     fn ckks_lt<R, A, B, F, P, H, K>(
         &self,
@@ -289,8 +291,8 @@ pub trait CKKSPredicateOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Errors
     ///
-    /// The errors of the two signs and of the products. Only the last product writes `res`, so `res` is untouched on
-    /// `Err`.
+    /// `InvalidOperand` for a plaintext `x` or `y`, and the errors of the two signs and of the products. Only the last
+    /// product writes `res`, so `res` is untouched on `Err`.
     #[allow(clippy::too_many_arguments)]
     fn ckks_copysign<R, X, Y, F, P, H, K>(
         &self,
@@ -323,12 +325,12 @@ pub trait CKKSPredicateOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Metadata
     ///
-    /// As `ckks_add_into` of `mask * (a - b)`, computed at the layout of `a`, and `b`.
+    /// As `ckks_add_into` of `mask * (a - b)`, computed at the layout of `a`, or of `b` for a plaintext `a`, and `b`.
     ///
     /// # Errors
     ///
-    /// The errors of the difference, the product and the sum, which is the only write of `res`, so `res` is untouched
-    /// on `Err`.
+    /// `InvalidOperand` for plaintexts `a` and `b`, and the errors of the difference, the product and the sum, which is
+    /// the only write of `res`, so `res` is untouched on `Err`.
     fn ckks_select<R, M, A, B, H>(
         &self,
         res: &mut R,
@@ -449,7 +451,7 @@ where
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {
-        step_of_diff(self, res, a, b, composite, tsk, keys, scratch)
+        step_of_diff(self, res, a, b, false, composite, tsk, keys, scratch)
     }
 
     fn ckks_ge<R, A, B, F, P, H, K>(
@@ -491,8 +493,7 @@ where
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {
-        // a < b  <=>  b > a.
-        step_of_diff(self, res, b, a, composite, tsk, keys, scratch)
+        step_of_diff(self, res, a, b, true, composite, tsk, keys, scratch)
     }
 
     fn ckks_le<R, A, B, F, P, H, K>(
@@ -636,6 +637,8 @@ where
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {
+        ensure_ciphertext("ckks_copysign", x)?;
+        ensure_ciphertext("ckks_copysign", y)?;
         scratch.scope(|scratch_local| {
             let (mut abs, scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(x);
             let (mut sign_x, scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(x);
@@ -656,12 +659,24 @@ where
         B: CKKSCtBounds,
         T: GGLWEInfos,
     {
-        // The difference and the product have the layout of `a`.
-        let _ = b;
-        2 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(a))
+        // The difference and the product have the layout of `a`, or of `b` for a plaintext `a`.
+        let (bytes, size, mul) = if a.rank().as_usize() == 0 {
+            (
+                self.glwe_bytes_of_from_infos(b),
+                b.size(),
+                self.ckks_mul_tmp_bytes(b, mask, b, tsk),
+            )
+        } else {
+            (
+                self.glwe_bytes_of_from_infos(a),
+                a.size(),
+                self.ckks_mul_tmp_bytes(a, mask, a, tsk),
+            )
+        };
+        2 * BE::scratch_aligned(bytes)
             + self
-                .ckks_sub_tmp_bytes(a.size())
-                .max(self.ckks_mul_tmp_bytes(a, mask, a, tsk))
+                .ckks_sub_tmp_bytes(size)
+                .max(mul)
                 .max(self.ckks_add_tmp_bytes(res.size()))
     }
 
@@ -681,10 +696,28 @@ where
         B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
         H: GetTensorKey<BE, Rg>,
     {
+        // A plaintext `a` enters only the difference, as `-(b - a)`, whose terms are then carved like `b`.
+        let plain_a = a.rank().as_usize() == 0;
+        if plain_a {
+            ensure_ciphertext("ckks_select", b)?;
+        }
         scratch.scope(|scratch_local| {
-            let (mut diff, scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(a);
-            let (mut prod, mut scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(a);
-            self.ckks_sub_into(&mut diff, a, b, &mut scratch_local)?;
+            let (mut diff, scratch_local) = if plain_a {
+                scratch_local.take_ckks_ciphertext_like_scratch(b)
+            } else {
+                scratch_local.take_ckks_ciphertext_like_scratch(a)
+            };
+            let (mut prod, mut scratch_local) = if plain_a {
+                scratch_local.take_ckks_ciphertext_like_scratch(b)
+            } else {
+                scratch_local.take_ckks_ciphertext_like_scratch(a)
+            };
+            if plain_a {
+                self.ckks_sub_into(&mut diff, b, a, &mut scratch_local)?;
+                self.ckks_neg_assign(&mut diff)?;
+            } else {
+                self.ckks_sub_into(&mut diff, a, b, &mut scratch_local)?;
+            }
             self.ckks_mul_into(&mut prod, mask, &diff, tsk, &mut scratch_local)?;
             self.ckks_add_into(res, &prod, b, &mut scratch_local)?;
             Ok(())
@@ -692,13 +725,15 @@ where
     }
 }
 
-/// `res <- step(a - b) = (sign(a - b) + 1) / 2`.
+/// `res <- step(a - b) = (sign(a - b) + 1) / 2`, or `step(b - a)` as `step(-(a - b))` when `negate`: `b` may be a
+/// plaintext, which only the right operand takes.
 #[allow(clippy::too_many_arguments)]
 fn step_of_diff<BE, Rg, R, A, B, F, P, H, K>(
     module: &Module<BE>,
     res: &mut R,
     a: &A,
     b: &B,
+    negate: bool,
     composite: &SignComposite<F, P>,
     tsk: &H,
     keys: &K,
@@ -707,7 +742,7 @@ fn step_of_diff<BE, Rg, R, A, B, F, P, H, K>(
 where
     BE: Backend,
     Rg: SignRingOps<BE>,
-    Module<BE>: CKKSSubOps<BE, Rg> + CKKSAddOps<BE, Rg> + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg>,
+    Module<BE>: CKKSSubOps<BE, Rg> + CKKSAddOps<BE, Rg> + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + CKKSNegOps<BE, Rg>,
     Module<BE>: CKKSPolynomialEvaluationOps<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
@@ -716,9 +751,13 @@ where
     H: GetTensorKey<BE, Rg>,
     K: GetAutomorphismKey<BE, Rg>,
 {
+    ensure_ciphertext(if negate { "ckks_lt" } else { "ckks_gt" }, a)?;
     scratch.scope(|scratch_local| {
         let (mut diff, mut scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(a);
         module.ckks_sub_into(&mut diff, a, b, &mut scratch_local)?;
+        if negate {
+            module.ckks_neg_assign(&mut diff)?;
+        }
         ckks_sign_into(module, true, res, &diff, composite, tsk, keys, &mut scratch_local)
     })
 }

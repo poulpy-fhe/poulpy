@@ -239,7 +239,8 @@ pub trait CKKSBootstrapEvalModReference<BE: Backend>: std::borrow::Borrow<Module
         ensure_rank_one(OP, a, res)?;
         ensure_one_degree(OP, module.n(), a, res)?;
         // The full layout relabels the output off the guard bits; a run on a replicated layout takes an input
-        // `working_bits` above the raised scale and rounds the output with shaping to the scale of the message.
+        // `working_bits` above the raised scale, exactly the message ratio above the message, and rounds the output
+        // with shaping to the scale of the message.
         let landing = match replicated_message(plan) {
             None => {
                 ensure_one_base2k(OP, a, res)?;
@@ -250,7 +251,12 @@ pub trait CKKSBootstrapEvalModReference<BE: Backend>: std::borrow::Borrow<Module
                 let w = plan.working_bits();
                 let raised = a.log_delta().saturating_sub(w);
                 let landed = ckks_log_delta(&message) + (plan.c2s_guard_bits() + plan.s2c_guard_bits()).saturating_sub(w);
-                ckks_ensure_operand!(OP, raised >= landed, "takes an input {w} bits under the raised scale");
+                let ratio = eval_mod_plan.log_msg_ratio;
+                ckks_ensure_operand!(
+                    OP,
+                    raised >= landed && raised - landed == ratio,
+                    "takes an input {w} bits under the raised scale and {ratio} bits of message ratio above the message"
+                );
                 let budget = checked_log_budget_sub(OP, a.log_budget(), eval_mod_plan.consumed_bits())?;
                 let k_out = budget + raised - landed + ckks_log_delta(&message);
                 let max_k = res.max_k().as_usize();
@@ -284,7 +290,7 @@ pub trait CKKSBootstrapEvalModReference<BE: Backend>: std::borrow::Borrow<Module
             None => {
                 let eval_mod = eval_mod_standard(OP, plan)?;
                 let tensor_key = required_tensor_key(OP, keys.tensor_key())?;
-                tensor_key_at::<BE, _, Standard>(OP, tensor_key, eval_mod_key_k(a, eval_mod, tensor_key))?;
+                tensor_key_at::<BE, _, Standard>(OP, tensor_key, eval_mod_key_k(a, eval_mod))?;
                 // EvalMod checks this too, past the conjugation.
                 checked_log_budget_sub(OP, a.log_budget(), eval_mod.consumed_bits())?;
                 (Some((eval_mod, tensor_key)), None)

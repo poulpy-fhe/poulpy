@@ -29,9 +29,10 @@ use crate::{
 ///   module of another degree than `2N` with EvalMod on the conjugate-invariant ring, a width too narrow for a stage,
 ///   an input holding fewer bits than its scale plus the plan's message ratio, or a plan whose EvalMod scale is below
 ///   that input scale plus the message ratio (the lifts of a C2S-first raise), a LUT on a plan with the EvalRound+
-///   bypass, a complex message under an [`ExpCmplx`](crate::layouts::eval_mod::EvalModType::ExpCmplx) EvalMod, and an
+///   bypass, a complex message under an [`ExpCmplx`](crate::layouts::eval_mod::EvalModType::ExpCmplx) EvalMod, an
 ///   input off the slot layout of the plan
-///   ([`BootstrappingPlan::with_slot_layout`](crate::layouts::BootstrappingPlan::with_slot_layout)).
+///   ([`BootstrappingPlan::with_slot_layout`](crate::layouts::BootstrappingPlan::with_slot_layout)), and on that
+///   layout an EvalMod input whose raised scale sits another ratio than the plan's above the message.
 /// - [`MissingAutomorphismKey`](crate::CKKSCompositionError::MissingAutomorphismKey) and
 ///   [`MissingRelinearizationKey`](crate::CKKSCompositionError::MissingRelinearizationKey): a key the source lacks,
 ///   `source` being its refusal.
@@ -41,7 +42,7 @@ use crate::{
 ///   of [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k).
 /// - [`InsufficientHomomorphicCapacity`](crate::CKKSCompositionError::InsufficientHomomorphicCapacity): an input
 ///   without the budget of SlotsToCoeffs (S2C first), on a replicated layout with the message ratio of EvalMod above
-///   it, EvalMod or a LUT.
+///   it, EvalMod or a LUT; on a replicated layout an input of more budget than that is `InvalidOperand`.
 /// - `CKKSError::Internal`: an arena under the query of the call, when the keys report their layout.
 pub trait CKKSBootstrappingOps<BE: Backend> {
     /// Scratch upper bound for [`Self::ckks_bootstrap`], whose arguments it takes, `keys_layout` sizing the

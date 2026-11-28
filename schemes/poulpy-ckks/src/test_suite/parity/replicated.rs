@@ -372,7 +372,9 @@ where
     let a = fixture_ciphertext::<B, Rg>(module, &la, 71);
     let rhs = fixture_ciphertext::<B, Rg>(module, &la, 73);
     let before = snapshot::<B, _, Rg>(&a);
-    let (tsk_layout, atk_layout) = rank_keys(params, la.k().as_usize());
+    // The shaped products look the tensor key up their shaping depth above the operands.
+    let (tsk_layout, _) = rank_keys(params, la.k().as_usize() + crate::shaping::MAX_PASS_BITS);
+    let (_, atk_layout) = rank_keys(params, la.k().as_usize());
     let tsk = prepared_tensor_key::<B, Rg>(module, &tsk_layout, 113);
     let shift = 8;
     let rot = prepared_automorphism_key::<B, Rg>(module, &atk_layout, module.ckks_galois_element::<Rg>(shift), 62);

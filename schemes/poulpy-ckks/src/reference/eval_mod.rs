@@ -149,7 +149,7 @@ where
         crate::ensure_operand_degrees(OP, self, [res.n(), ct.n()])?;
         check_eval_mod(self, ct, params)?;
         if relinearizes(params) {
-            let key = tensor_key_at::<BE, _, Rg>(OP, tsk, eval_mod_key_k(ct, params, tsk))?;
+            let key = tensor_key_at::<BE, _, Rg>(OP, tsk, eval_mod_key_k(ct, params))?;
             ensure_scratch(OP, scratch, ckks_eval_mod_tmp_bytes_reference(self, res, ct, params, &key))?;
         } else if shaped_input_round(ct, params) {
             // An evaluation without a product has no key to size its query with, and needs none: the arena is checked
@@ -196,22 +196,15 @@ const OP: &str = "ckks_eval_mod";
 
 /// Width EvalMod's widest product decomposes, at which its key is looked up and pre-checked: the widest ciphertext
 /// it relinearizes ([`EvalModPlan::relinearization_k`](crate::layouts::eval_mod::EvalModPlan::relinearization_k)),
-/// and on a replicated input taking the tensor path, its tensor intermediate, carved `λ` bits under the result
-/// ([`product_key_k`]). A product that wide carries a `cnv_offset` of at least its width.
-pub(crate) fn eval_mod_key_k<BE, C, F, P, H, Rg: Ring>(ct: &C, params: &EvalMod<F, P>, tsk: &H) -> TorusPrecision
-where
-    BE: Backend,
-    C: CKKSCtBounds,
-    H: GetTensorKey<BE, Rg>,
-{
+/// or on a replicated input its shaped tensor, `λ` bits under the result ([`product_key_k`]).
+pub(crate) fn eval_mod_key_k<C: CKKSCtBounds, F, P>(ct: &C, params: &EvalMod<F, P>) -> TorusPrecision {
     let widest = params.plan.relinearization_k(ct.log_budget());
     let log_delta = params.plan.f_mod_log_delta;
-    let lambda = crate::shaping::product_depth(ct.slot_layout(), log_delta);
-    // Either path of an unshaped product decomposes `widest`: no key lookup decides between them.
-    if lambda.is_none() {
-        return widest.into();
-    }
-    product_key_k::<BE, _, _, Rg>(ct, &[ct.base2k()], widest.into(), widest, widest - log_delta, lambda, tsk)
+    product_key_k(
+        widest.into(),
+        widest - log_delta,
+        crate::shaping::product_depth(ct.slot_layout(), log_delta),
+    )
 }
 
 /// Whether EvalMod rounds a replicated input to the plan scale into a carved copy before anything else.

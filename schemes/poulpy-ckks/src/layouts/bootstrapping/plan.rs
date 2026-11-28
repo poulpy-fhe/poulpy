@@ -208,9 +208,9 @@ impl BootstrappingPlan {
     }
 
     /// The `max_input_k` the tensor key's layout reaches at least, for a bootstrap working at `bootstrap_k` bits on an
-    /// input at scale `2^input_log_delta`: the widest lookup of [`key_widths`](Self::key_widths) on the full layout,
-    /// and on a replicated one EvalMod's product, wider by the bits its shaping depth exceeds EvalMod's scale
-    /// `f_mod_log_delta`, which [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks at entry.
+    /// input at scale `2^input_log_delta`: the widest lookup of [`key_widths`](Self::key_widths), EvalMod's widest
+    /// product, wider on a replicated layout by the bits its shaping depth exceeds EvalMod's scale `f_mod_log_delta`,
+    /// which [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks at entry.
     /// A tensor key generated outside the presets' policy takes it for its layout.
     pub fn tensor_key_max_input_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         self.stage_widths().eval_mod_product_k(bootstrap_k, input_log_delta)

@@ -425,7 +425,7 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         let plain = |res: &GLWELayout, _| {
             let b = GLWEPlaintextLayout {
                 n: b.n(),
-                base2k: res.base2k(),
+                base2k: a.base2k(),
                 k: b.max_k(),
             };
             self.glwe_mul_plain_sum_tmp_bytes(res, a, &b)

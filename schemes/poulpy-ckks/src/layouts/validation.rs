@@ -11,8 +11,7 @@ use poulpy_core::{
     LinearTransformationPrepared,
     layouts::{
         Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos,
-        LWEInfos, LinearTransformation, TorusPrecision, ensure_key_covers, galois_is_identity,
-        prepared::GGLWEPreparedToBackendRef,
+        LWEInfos, LinearTransformation, TorusPrecision, galois_is_identity, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -558,8 +557,8 @@ pub(crate) fn ensure_chain_input(op: &'static str, plan: &DFTPlan, slot_layout: 
 /// conjugate-invariant ring, an input the lifts of a C2S-first raise do not fit, a working width without the budget of
 /// the stages, the keys of the plan's ring and their coverage of the run's widths, and, when the keys report their
 /// layout, the arena against the query. An input off the layout SlotsToCoeffs reads ([`ensure_chain_input`]) comes
-/// first, then an S2C-first input without the budget SlotsToCoeffs consumes, and on a replicated layout the message
-/// ratio of EvalMod above it.
+/// first, then an S2C-first input without the budget SlotsToCoeffs consumes, and on a replicated layout one of another
+/// budget than that plus the message ratio of EvalMod.
 pub(crate) fn check_bootstrap_entry<BE, F, K>(
     module: &Module<BE>,
     res: &CKKSCiphertextOwned<BE>,
@@ -579,10 +578,15 @@ where
     if ctx.pipeline() == BootstrappingPipeline::S2CFirst {
         // On a replicated layout the raise reads what SlotsToCoeffs leaves above the scale as EvalMod's message ratio.
         let ratio = match ctx.slots_to_coeffs().plan().slot_layout() {
-            SlotLayout::Full => 0,
-            SlotLayout::Replicated(_) => ctx.plan.eval_mod().log_msg_ratio,
+            SlotLayout::Full => None,
+            SlotLayout::Replicated(_) => Some(ctx.plan.eval_mod().log_msg_ratio),
         };
-        checked_log_budget_sub(OP, a.log_budget(), ctx.slots_to_coeffs().consumed_bits() + ratio)?;
+        let left = checked_log_budget_sub(OP, a.log_budget(), ctx.slots_to_coeffs().consumed_bits() + ratio.unwrap_or(0))?;
+        ckks_ensure_operand!(
+            OP,
+            ratio.is_none() || left == 0,
+            "takes an input holding the SlotsToCoeffs bits and the message ratio above its scale, got {left} bits more"
+        );
     }
     ckks_ensure_operand!(
         OP,
@@ -597,10 +601,8 @@ where
     // A C2S-first raise lifts `a` itself.
     ctx.mod_raise_plan().scale_ups(OP, a.k().as_usize(), a.log_delta())?;
     let stages = ctx.stage_widths();
-    let tensor_k = (
-        stages.eval_mod_relinearization_k(res.k().as_usize(), a.log_delta()),
-        stages.eval_mod_product_k(res.k().as_usize(), a.log_delta()),
-    );
+    // EvalMod's product, wider on a replicated layout, looks its key up where it decomposes.
+    let tensor_k = stages.eval_mod_product_k(res.k().as_usize(), a.log_delta());
     match ctx.eval_mod_ci() {
         Some(_) => {
             let (tensor_key, trace_key, embed_key) = check_eval_mod_on_ci(OP, module, a, keys)?;
@@ -681,7 +683,7 @@ where
         .max()
         .unwrap_or(0);
     // The message ratio and the output contract above bound the LUT step on the raised scale.
-    check_key_widths(OP, &res[0], a, ctx, keys, tensor_key, (tensor_k, tensor_k), 0)?;
+    check_key_widths(OP, &res[0], a, ctx, keys, tensor_key, tensor_k, 0)?;
     if let Some(keys_layout) = keys.keys_layout() {
         let bytes = module.ckks_functional_bootstrap_tmp_bytes(&res[0], a, ctx, luts, keys_layout);
         ckks_ensure!(
@@ -715,7 +717,7 @@ fn narrower_than_stages(op: &'static str, bootstrap_k: usize, input_k: usize) ->
 }
 
 /// Fails before any work unless every key covers the widest ciphertext the bootstrap switches with it, the tensor key
-/// `tensor_k` bits and decomposing at least `product_k`, and with `InvalidOperand` when the working width or the input
+/// `tensor_k` bits, and with `InvalidOperand` when the working width or the input
 /// is narrower than the bits the stages running on it consume, the step after CoeffsToSlots `after_c2s_bits`.
 ///
 /// The bootstrap runs at `ct_out.k()`, which need not be the width the keys
@@ -735,7 +737,7 @@ fn check_key_widths<BE, Rg, F, K, T, C1, C2>(
     ctx: &BootstrappingContextPrepared<BE, F>,
     keys: &K,
     tensor_key: &T,
-    (tensor_k, product_k): (usize, usize),
+    tensor_k: usize,
     after_c2s_bits: usize,
 ) -> CKKSResult<()>
 where
@@ -756,12 +758,9 @@ where
             .map_err(|source| CKKSCompositionError::automorphism_key_lookup(op, key.p, k.into(), source))?;
     }
     let k = TorusPrecision(tensor_k as u32);
-    let key = tensor_key
+    tensor_key
         .get_tensor_key(k)
         .map_err(|source| CKKSCompositionError::tensor_key_lookup(op, k.into(), source))?;
-    // EvalMod's product, wider on a replicated layout, decomposes through the key it looks up at `tensor_k`.
-    let product = TorusPrecision(product_k as u32);
-    ensure_key_covers(op, &key, product).map_err(|source| CKKSCompositionError::tensor_key_lookup(op, product.into(), source))?;
     check_raise_keys(op, ct_out, ct_in, ctx, keys)
 }
 

@@ -749,7 +749,7 @@ pub const REPLICATED_BOOTSTRAP_ROUTES: [(bool, bool, SlotsKind); 4] = [
 
 /// A replicated bootstrapping of `k = 4` values of `U8_40` on a route of [`REPLICATED_BOOTSTRAP_ROUTES`]: its context,
 /// its fixture keys covering its widths and their layout, and the input and output layouts of its bootstraps, an input
-/// at `2^20` of the `k` SlotsToCoeffs takes and one a limb wider.
+/// at `2^20` of the `k` SlotsToCoeffs takes and one a limb wider at a scale a limb finer, of the same budget.
 pub struct ReplicatedBootstrapCase<BE: Backend, F> {
     pub ctx: BootstrappingContextPrepared<BE, F>,
     pub keys_layout: BootstrappingKeysLayout,
@@ -813,7 +813,7 @@ where
         keys_layout,
         layouts: [
             (replicated(k_in, log_delta), output),
-            (replicated(k_in + b, log_delta), output),
+            (replicated(k_in + b, log_delta + b), output),
         ],
         keys,
     }

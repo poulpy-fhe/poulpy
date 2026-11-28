@@ -15,8 +15,8 @@ use crate::{
     reference::mul::{product_key_k, tensor_key_at},
 };
 
-/// Checks the arena against the caller's query `bytes`, then carves a `dst`-shaped temporary in a scratch scope, runs
-/// the product into it and folds it into `dst`. Callers run the product's operand checks first.
+/// Refuses a plaintext `dst`, checks the arena against the caller's query `bytes`, then carves a `dst`-shaped temporary
+/// in a scratch scope, runs the product into it and folds it into `dst`. Callers run the product's operand checks first.
 fn mul_then_combine<BE, Dst, MulF, CombineF, Rg: Ring>(
     op: &'static str,
     bytes: usize,
@@ -31,6 +31,7 @@ where
     MulF: for<'t> FnOnce(&mut CKKSCiphertextViewMut<'t, BE, Rg>, &mut ScratchArena<'t, BE>) -> Result<()>,
     CombineF: for<'t> FnOnce(&mut Dst, &CKKSCiphertextViewMut<'t, BE, Rg>, &mut ScratchArena<'t, BE>) -> Result<()>,
 {
+    crate::layouts::validation::ensure_ciphertext(op, &*dst)?;
     ckks_ensure!(scratch.available() >= bytes, "{op}: scratch below its query");
     scratch.scope(|scratch_local| {
         let (mut tmp, mut scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(dst);
@@ -133,15 +134,11 @@ where
         dst.log_delta(),
         mul_ct_log_delta(a.log_delta(), b.log_delta()),
     )?;
-    let (log_budget, log_delta, cnv_offset) = get_mul_ct_params(OP, &*dst, a, b)?;
+    let (log_budget, log_delta, _) = get_mul_ct_params(OP, &*dst, a, b)?;
     let key_k = product_key_k(
-        &*dst,
-        &[a.base2k(), b.base2k()],
         a.k().max(b.k()),
-        cnv_offset,
         log_budget + log_delta,
         crate::shaping::product_depth(slot_layout, log_delta),
-        tsk,
     );
     let key = tensor_key_at(OP, tsk, key_k)?;
     let bytes = ckks_mul_add_tmp_bytes_derived(module, &*dst, a, b, &key);
@@ -326,15 +323,11 @@ where
         dst.log_delta(),
         mul_ct_log_delta(a.log_delta(), b.log_delta()),
     )?;
-    let (log_budget, log_delta, cnv_offset) = get_mul_ct_params(OP, &*dst, a, b)?;
+    let (log_budget, log_delta, _) = get_mul_ct_params(OP, &*dst, a, b)?;
     let key_k = product_key_k(
-        &*dst,
-        &[a.base2k(), b.base2k()],
         a.k().max(b.k()),
-        cnv_offset,
         log_budget + log_delta,
         crate::shaping::product_depth(slot_layout, log_delta),
-        tsk,
     );
     let key = tensor_key_at(OP, tsk, key_k)?;
     let bytes = ckks_mul_sub_tmp_bytes_derived(module, &*dst, a, b, &key);

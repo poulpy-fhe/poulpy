@@ -89,15 +89,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         let slot_layout = crate::layouts::validation::product_layout(OP, &[a.slot_layout(), b.slot_layout()])?;
         let (res_log_budget, res_log_delta, cnv_offset) = get_mul_ct_params(OP, dst, a, b)?;
         let lambda = crate::shaping::product_depth(slot_layout, res_log_delta);
-        let key_k = product_key_k(
-            dst,
-            &[a.base2k(), b.base2k()],
-            a.k().max(b.k()),
-            cnv_offset,
-            res_log_budget + res_log_delta,
-            lambda,
-            tsk,
-        );
+        let key_k = product_key_k(a.k().max(b.k()), res_log_budget + res_log_delta, lambda);
         let key = tensor_key_at(OP, tsk, key_k)?;
         let stamp = MulStamp {
             log_budget: res_log_budget,
@@ -112,7 +104,16 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             Some(lambda) => {
                 ensure_scratch(OP, scratch, self.ckks_mul_tmp_bytes_reference(dst, a, b, &key))?;
                 let (mut wide, mut scratch) = take_wide(scratch, &*dst, dst.k().as_usize() + lambda);
-                mul_into_at(self, &mut wide, a, b, tsk, cnv_offset, stamp.widen(lambda), &mut scratch)?;
+                mul_into_at(
+                    self,
+                    &mut wide,
+                    a,
+                    b,
+                    &TensorKeyAtLeast(tsk, key_k),
+                    cnv_offset,
+                    stamp.widen(lambda),
+                    &mut scratch,
+                )?;
                 round_into(self, dst, &wide, &stamp, &mut scratch)
             }
         }
@@ -141,15 +142,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         let slot_layout = crate::layouts::validation::product_layout(OP, &[dst.slot_layout(), a.slot_layout()])?;
         let (res_log_budget, res_log_delta, cnv_offset) = get_mul_ct_params(OP, dst, dst, a)?;
         let lambda = crate::shaping::product_depth(slot_layout, res_log_delta);
-        let key_k = product_key_k(
-            dst,
-            &[a.base2k()],
-            dst.k().max(a.k()),
-            cnv_offset,
-            res_log_budget + res_log_delta,
-            lambda,
-            tsk,
-        );
+        let key_k = product_key_k(dst.k().max(a.k()), res_log_budget + res_log_delta, lambda);
         let key = tensor_key_at(OP, tsk, key_k)?;
         if let Some(lambda) = lambda {
             let stamp = MulStamp {
@@ -161,7 +154,16 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             };
             ensure_scratch(OP, scratch, self.ckks_mul_tmp_bytes_reference(dst, dst, a, &key))?;
             let (mut wide, mut scratch) = take_wide(scratch, &*dst, dst.k().as_usize() + lambda);
-            mul_into_at(self, &mut wide, &*dst, a, tsk, cnv_offset, stamp.widen(lambda), &mut scratch)?;
+            mul_into_at(
+                self,
+                &mut wide,
+                &*dst,
+                a,
+                &TensorKeyAtLeast(tsk, key_k),
+                cnv_offset,
+                stamp.widen(lambda),
+                &mut scratch,
+            )?;
             return round_into(self, dst, &wide, &stamp, &mut scratch);
         }
 
@@ -268,15 +270,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         let slot_layout = crate::layouts::validation::product_layout(OP, &[dst.slot_layout(), prepared.slot_layout()])?;
         let (res_log_budget, res_log_delta, cnv_offset, tensor_k) = get_mul_prepared_params(&*dst, prepared)?;
         let lambda = crate::shaping::product_depth(slot_layout, res_log_delta);
-        let key_k = product_key_k(
-            dst,
-            &[prepared.base2k()],
-            tensor_k,
-            cnv_offset,
-            res_log_budget + res_log_delta,
-            lambda,
-            tsk,
-        );
+        let key_k = product_key_k(tensor_k, res_log_budget + res_log_delta, lambda);
         let key = tensor_key_at(OP, tsk, key_k)?;
         if let Some(lambda) = lambda {
             let stamp = MulStamp {
@@ -293,7 +287,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
                 &mut wide,
                 &*dst,
                 prepared,
-                tsk,
+                &TensorKeyAtLeast(tsk, key_k),
                 cnv_offset,
                 tensor_k,
                 stamp.widen(lambda),
@@ -389,15 +383,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         crate::ensure_operand_degrees(OP, self, [dst.n(), a.n()])?;
         let (res_log_budget, res_log_delta, cnv_offset) = get_mul_ct_params(OP, dst, a, a)?;
         let lambda = crate::shaping::product_depth(a.slot_layout(), res_log_delta);
-        let key_k = product_key_k(
-            dst,
-            &[a.base2k()],
-            a.k(),
-            cnv_offset,
-            res_log_budget + res_log_delta,
-            lambda,
-            tsk,
-        );
+        let key_k = product_key_k(a.k(), res_log_budget + res_log_delta, lambda);
         let key = tensor_key_at(OP, tsk, key_k)?;
         let stamp = MulStamp {
             log_budget: res_log_budget,
@@ -411,7 +397,15 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             Some(lambda) => {
                 ensure_scratch(OP, scratch, self.ckks_square_tmp_bytes_reference(dst, a, &key))?;
                 let (mut wide, mut scratch) = take_wide(scratch, &*dst, dst.k().as_usize() + lambda);
-                square_into_at(self, &mut wide, a, tsk, cnv_offset, stamp.widen(lambda), &mut scratch)?;
+                square_into_at(
+                    self,
+                    &mut wide,
+                    a,
+                    &TensorKeyAtLeast(tsk, key_k),
+                    cnv_offset,
+                    stamp.widen(lambda),
+                    &mut scratch,
+                )?;
                 round_into(self, dst, &wide, &stamp, &mut scratch)
             }
         }
@@ -432,7 +426,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         crate::ensure_operand_degrees(OP, self, [dst.n()])?;
         let (res_log_budget, res_log_delta, cnv_offset) = get_mul_ct_params(OP, dst, dst, dst)?;
         let lambda = crate::shaping::product_depth(dst.slot_layout(), res_log_delta);
-        let key_k = product_key_k(dst, &[], dst.k(), cnv_offset, res_log_budget + res_log_delta, lambda, tsk);
+        let key_k = product_key_k(dst.k(), res_log_budget + res_log_delta, lambda);
         let key = tensor_key_at(OP, tsk, key_k)?;
         if let Some(lambda) = lambda {
             let stamp = MulStamp {
@@ -444,7 +438,15 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             };
             ensure_scratch(OP, scratch, self.ckks_square_tmp_bytes_reference(dst, dst, &key))?;
             let (mut wide, mut scratch) = take_wide(scratch, &*dst, dst.k().as_usize() + lambda);
-            square_into_at(self, &mut wide, &*dst, tsk, cnv_offset, stamp.widen(lambda), &mut scratch)?;
+            square_into_at(
+                self,
+                &mut wide,
+                &*dst,
+                &TensorKeyAtLeast(tsk, key_k),
+                cnv_offset,
+                stamp.widen(lambda),
+                &mut scratch,
+            )?;
             return round_into(self, dst, &wide, &stamp, &mut scratch);
         }
 
@@ -484,7 +486,7 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         let plain = |res: &GLWELayout, _: TorusPrecision| {
             let b_infos = GLWEPlaintextLayout {
                 n: b.n(),
-                base2k: res.base2k(),
+                base2k: a.base2k(),
                 k: b.max_k(),
             };
             self.glwe_bytes_of_from_infos(a) + self.glwe_mul_plain_tmp_bytes(res, a, &b_infos)
@@ -726,27 +728,20 @@ where
         && tsk.get_tensor_key(tensor_k).is_ok_and(|key| key.base2k() == dst.base2k())
 }
 
-/// Width the relinearization of a product decomposes, at which its key is looked up and pre-checked: `tensor_k` on
-/// the one-pass path ([`mul_one_pass`]), and on the tensor path the tensor intermediate's, which a shaped product
-/// computes `lambda` bits under the result width `res_k`.
-pub(crate) fn product_key_k<BE, Dst, T, Rg: Ring>(
-    dst: &Dst,
-    operands_base2k: &[poulpy_core::layouts::Base2K],
-    tensor_k: TorusPrecision,
-    cnv_offset: usize,
-    res_k: usize,
-    lambda: Option<usize>,
-    tsk: &T,
-) -> TorusPrecision
-where
-    BE: Backend,
-    Dst: GLWEInfos,
-    T: GetTensorKey<BE, Rg>,
-{
-    if mul_one_pass::<BE, _, _, Rg>(dst, operands_base2k, tensor_k, cnv_offset, tsk) {
-        tensor_k
-    } else {
-        tensor_intermediate_k(tensor_k, res_k + lambda.unwrap_or(0))
+/// Width the relinearization of a product decomposes, at which its key is looked up and pre-checked on either path:
+/// the operands' `tensor_k`, or the result's `res_k` where wider, which a shaped product computes `lambda` bits under its
+/// scale.
+pub(crate) fn product_key_k(tensor_k: TorusPrecision, res_k: usize, lambda: Option<usize>) -> TorusPrecision {
+    tensor_intermediate_k(tensor_k, res_k + lambda.unwrap_or(0))
+}
+
+/// `tsk` answering every lookup with its key at `k` or wider: a shaped product relinearizes at its tensor's width,
+/// which its pre-check looked up, at whatever width the core product asks.
+pub(crate) struct TensorKeyAtLeast<'t, T>(pub(crate) &'t T, pub(crate) TorusPrecision);
+
+impl<BE: Backend, T: GetTensorKey<BE, Rg>, Rg: Ring> GetTensorKey<BE, Rg> for TensorKeyAtLeast<'_, T> {
+    fn lookup_tensor_key(&self, k: TorusPrecision) -> poulpy_core::Result<GLWETensorKeyPreparedBackendRef<'_, BE, Rg>> {
+        self.0.lookup_tensor_key(self.1.max(k))
     }
 }
 
@@ -844,15 +839,7 @@ where
     let k = a.k();
     let max_k = wide.k().as_usize().saturating_sub(lambda);
     let (log_budget, log_delta, cnv_offset) = mul_ct_params_raw(op, max_k, a.log_delta(), k.into(), a.log_delta(), k.into())?;
-    let key_k = product_key_k(
-        &*wide,
-        &[a.base2k()],
-        k,
-        cnv_offset,
-        log_budget + log_delta,
-        Some(lambda),
-        tsk,
-    );
+    let key_k = product_key_k(k, log_budget + log_delta, Some(lambda));
     tensor_key_at(op, tsk, key_k)?;
     let stamp = MulStamp {
         log_budget,
@@ -861,7 +848,15 @@ where
         slots: Some(a.slots()),
         slot_layout: Some(a.slot_layout()),
     };
-    square_into_at(module, wide, a, tsk, cnv_offset, stamp.widen(lambda), scratch)
+    square_into_at(
+        module,
+        wide,
+        a,
+        &TensorKeyAtLeast(tsk, key_k),
+        cnv_offset,
+        stamp.widen(lambda),
+        scratch,
+    )
 }
 
 /// Rounds a product computed under the scale into `dst` at the width `stamp` labels.
