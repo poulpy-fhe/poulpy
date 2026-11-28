@@ -20,8 +20,6 @@ poulpy-hal = {workspace = true}
 itertools = {workspace = true}
 byteorder = {workspace = true}
 bytemuck = {workspace = true}
-once_cell = {workspace = true}
-paste = {workspace = true}
 rand = {workspace = true}
 num-traits = {workspace = true}
 rand_distr = {workspace = true}

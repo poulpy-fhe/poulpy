@@ -28,16 +28,13 @@ poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-cpu-portable = {workspace = true}
 poulpy-cpu-rayon = {workspace = true, optional = true}
-itertools = {workspace = true}
-rand = {workspace = true}
 rand_distr = {workspace = true}
-rand_core = {workspace = true}
-byteorder = {workspace = true}
-once_cell = {workspace = true}
-rand_chacha = {workspace = true}
-paste = {workspace = true}
 
 [dev-dependencies]
+rand = {workspace = true}
+rand_chacha = {workspace = true}
+itertools = {workspace = true}
+once_cell = {workspace = true}
 # Independent arithmetic for the blas parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
 # Shared test helpers and portable comparison backends.

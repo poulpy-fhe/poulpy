@@ -3280,14 +3280,12 @@ dependencies = [
  "poulpy-libm",
  "rand 0.10.3",
  "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "poulpy-bin-fhe"
 version = "0.10.0"
 dependencies = [
- "anyhow",
  "byteorder",
  "itertools 0.15.0",
  "paste",
@@ -3334,8 +3332,6 @@ dependencies = [
  "dashu-int",
  "itertools 0.15.0",
  "num-traits",
- "once_cell",
- "paste",
  "poulpy-hal",
  "rand 0.10.3",
  "rand_distr",
@@ -3346,21 +3342,12 @@ name = "poulpy-cpu-arm"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
- "byteorder",
- "itertools 0.15.0",
- "once_cell",
- "paste",
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
  "poulpy-hal",
- "rand 0.10.3",
- "rand_chacha 0.10.0",
- "rand_core 0.10.1",
- "rand_distr",
- "rayon",
 ]
 
 [[package]]
@@ -3368,19 +3355,12 @@ name = "poulpy-cpu-avx"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
- "byteorder",
- "itertools 0.15.0",
- "once_cell",
- "paste",
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
  "poulpy-hal",
- "rand 0.10.3",
- "rand_chacha 0.10.0",
- "rand_core 0.10.1",
  "rand_distr",
 ]
 
@@ -3389,20 +3369,13 @@ name = "poulpy-cpu-avx512"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
- "byteorder",
- "itertools 0.15.0",
  "libc",
- "once_cell",
- "paste",
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
  "poulpy-hal",
- "rand 0.10.3",
- "rand_chacha 0.10.0",
- "rand_core 0.10.1",
  "rand_distr",
  "rayon",
 ]
@@ -3413,17 +3386,12 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "byteorder",
- "dashu-float",
  "dashu-int",
- "itertools 0.15.0",
- "once_cell",
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-hal",
  "rand 0.10.3",
- "rand_chacha 0.10.0",
  "rand_core 0.10.1",
  "rand_distr",
 ]
@@ -3465,10 +3433,10 @@ dependencies = [
  "bytemuck",
  "byteorder",
  "dashu-float",
+ "dashu-int",
  "itertools 0.15.0",
  "libc",
  "once_cell",
- "paste",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",

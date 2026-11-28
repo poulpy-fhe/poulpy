@@ -86,8 +86,9 @@ criterion = "0.8.2"
 byteorder = "1.5.0"
 once_cell = "1.21.4"
 # The GPU backend pins CubeCL: its kernels and launch geometry follow this release.
-cubecl = "=0.11.3"
-cubecl-environment = "=0.11.3"
+# Default features enable the on-disk autotune cache and its turso database.
+cubecl = { version = "=0.11.3", default-features = false, features = ["std", "stdlib"] }
+cubecl-environment = { version = "=0.11.3", default-features = false, features = ["std"] }
 pollster = "0.4"
 rayon = "1.12.0"
 bytemuck = { version = "1.25.2", features = ["min_const_generics"] }
