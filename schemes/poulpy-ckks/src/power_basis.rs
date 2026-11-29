@@ -209,14 +209,30 @@ where
     CKKSCiphertextViewRef::relabelled(ct, crate::ckks_doubled_meta(ct.meta()))
 }
 
-/// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the doubling counted in the rescale: the product
-/// of operands read one bit coarser lands one bit coarser, which keeps one bit of budget, and is relabelled back, so it
-/// takes one rounding at the scale of its result.
-pub(crate) fn ckks_double_product_into<BE, D, A, B, H, Rg: Ring>(
+/// `ct` read through a borrowed view, one bit coarser with `count_doubling` ([`doubled_view`]).
+fn operand_view<'c, BE, C, Rg: Ring>(ct: &'c C, count_doubling: bool) -> CKKSCiphertextViewRef<'c, BE, Rg>
+where
+    BE: Backend,
+    C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+{
+    if count_doubling {
+        doubled_view(ct)
+    } else {
+        CKKSCiphertextViewRef::relabelled(ct, ct.meta())
+    }
+}
+
+/// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the operands read through borrowed views.
+/// With `count_doubling`, the doubling is counted in the rescale: the product of operands read one bit coarser lands one
+/// bit coarser, which keeps one bit of budget, and is relabelled back, so it takes one rounding at the scale of its
+/// result. Otherwise the product is doubled in place.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ckks_chebyshev_product_into<BE, D, A, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut D,
     a: &A,
     b: Option<&B>,
+    count_doubling: bool,
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
@@ -228,26 +244,35 @@ where
     B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     H: GetTensorKey<BE, Rg>,
 {
-    let a2 = doubled_view::<BE, _, Rg>(a);
+    let a_view = operand_view::<BE, _, Rg>(a, count_doubling);
     match b {
-        None => module.ckks_square_into(dst, &a2, tsk, scratch)?,
-        Some(b) => module.ckks_mul_into(dst, &a2, &doubled_view::<BE, _, Rg>(b), tsk, scratch)?,
+        None => module.ckks_square_into(dst, &a_view, tsk, scratch)?,
+        Some(b) => module.ckks_mul_into(dst, &a_view, &operand_view::<BE, _, Rg>(b, count_doubling), tsk, scratch)?,
     }
-    Ok(module.ckks_div_pow2_assign(1, dst)?)
+    if count_doubling {
+        module.ckks_div_pow2_assign(1, dst)?;
+    } else {
+        module.ckks_mul_pow2_assign(1, dst, scratch)?;
+    }
+    Ok(())
 }
 
-/// `k` of [`ckks_double_product_into`] of `a` by `b`.
-pub(crate) fn double_product_k<BE, A, B, Rg: Ring>(a: &A, b: &B) -> Result<usize>
+/// `k` of [`ckks_chebyshev_product_into`] of `a` by `b` (`a` squared when `b` is `None`).
+pub(crate) fn chebyshev_product_k<BE, A, B, Rg: Ring>(a: &A, b: Option<&B>, count_doubling: bool) -> Result<usize>
 where
     BE: Backend,
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
 {
-    mul_ct_k("ckks_mul_into", &doubled_view::<BE, _, Rg>(a), &doubled_view::<BE, _, Rg>(b))
+    let a_view = operand_view::<BE, _, Rg>(a, count_doubling);
+    match b {
+        None => mul_ct_k("ckks_square_into", &a_view, &a_view),
+        Some(b) => mul_ct_k("ckks_mul_into", &a_view, &operand_view::<BE, _, Rg>(b, count_doubling)),
+    }
 }
 
 /// The CKKS products of a Chebyshev basis, split by [`split_degree`]: `2 T_a T_b - T_|a - b|`, normalized once. With
-/// `count_doubling`, the doubling is counted in the product's rescale ([`ckks_double_product_into`]).
+/// `count_doubling`, the doubling is counted in the product's rescale ([`ckks_chebyshev_product_into`]).
 struct ChebyshevProducts<'m, BE: Backend, H, Rg> {
     module: &'m Module<BE>,
     tsk: &'m H,
@@ -276,29 +301,14 @@ where
         let (module, tsk) = (self.module, self.tsk);
         let a_val = basis.get_stored(a).expect("the generator stores a first");
         let b_val = basis.get_stored(b).expect("the generator stores b first");
-        let k = if self.count_doubling {
-            double_product_k::<BE, _, _, Rg>(a_val, b_val)?
-        } else {
-            mul_ct_k(if a == b { "ckks_square_into" } else { "ckks_mul_into" }, a_val, b_val)?
-        };
+        let other = (a != b).then_some(b_val);
+        let k = chebyshev_product_k::<BE, _, _, Rg>(a_val, other, self.count_doubling)?;
         let layout = power_layout(a_val, k);
         let (mut result, mut scratch) = A::carve(module, &layout, scratch);
 
         // `2·T_a·T_b − T_c`, normalized once at the end.
         scratch.scope(|mut scratch| -> Result<()> {
-            if self.count_doubling {
-                ckks_double_product_into(module, &mut result, a_val, (a != b).then_some(b_val), tsk, &mut scratch)?;
-            } else {
-                scratch.scope(|scratch| -> Result<()> {
-                    let (mut product, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, GLWEPlaintextMeta::default());
-                    if a == b {
-                        module.ckks_square_into(&mut product, a_val, tsk, &mut scratch)?;
-                    } else {
-                        module.ckks_mul_into(&mut product, a_val, b_val, tsk, &mut scratch)?;
-                    }
-                    Ok(module.ckks_double_into(&mut result, &product, &mut scratch)?)
-                })?;
-            }
+            ckks_chebyshev_product_into(module, &mut result, a_val, other, self.count_doubling, tsk, &mut scratch)?;
 
             if a == b {
                 module.ckks_sub_one_assign(&mut result, &mut scratch)?;
@@ -457,8 +467,8 @@ impl<BE: Backend, Rg: Ring> CKKSPowerBasisGen<BE, Rg> for PowerBasis<CKKSCiphert
     }
 }
 
-/// Scratch of one product a basis takes for ciphertexts of the layout of `ct`: the product carved beside its
-/// multiplication, then the doubling and the subtraction of the Chebyshev recurrence.
+/// Scratch of one product a basis takes for ciphertexts of the layout of `ct`: its multiplication into the power, then
+/// the doubling and the subtraction of the Chebyshev recurrence.
 pub(crate) fn ckks_power_product_tmp_bytes<BE, C, T, Rg: Ring>(module: &Module<BE>, ct: &C, tsk: &T) -> usize
 where
     BE: Backend,
@@ -466,14 +476,13 @@ where
     C: CKKSCtBounds,
     T: GGLWEInfos,
 {
-    BE::scratch_aligned(BE::vec_znx_bytes_of(ct.n().into(), (ct.rank() + 1).into(), ct.max_size()))
-        + module
-            .ckks_mul_tmp_bytes(ct, ct, ct, tsk)
-            .max(module.ckks_square_tmp_bytes(ct, ct, tsk))
-            .max(module.ckks_double_tmp_bytes(ct.max_size()))
-            .max(module.ckks_sub_one_tmp_bytes(ct.max_size()))
-            .max(module.ckks_sub_tmp_bytes(ct.max_size()))
-            .max(module.glwe_normalize_tmp_bytes())
+    module
+        .ckks_mul_tmp_bytes(ct, ct, ct, tsk)
+        .max(module.ckks_square_tmp_bytes(ct, ct, tsk))
+        .max(module.ckks_double_tmp_bytes(ct.max_size()))
+        .max(module.ckks_sub_one_tmp_bytes(ct.max_size()))
+        .max(module.ckks_sub_tmp_bytes(ct.max_size()))
+        .max(module.glwe_normalize_tmp_bytes())
 }
 
 /// `k` of a ciphertext square, shared with the input-transform path.
