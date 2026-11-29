@@ -887,16 +887,6 @@ impl<'a, K, T, C> LoggedBootstrappingKeys<'a, K, T, C> {
     /// exactly that width at the widest. Returns how many times the stages looked the tensor
     /// key up.
     pub(crate) fn assert_lookups_at(&self, widths: &BootstrappingKeyWidths, label: &str) -> usize {
-        self.assert_lookups(widths, label, true)
-    }
-
-    /// [`Self::assert_lookups_at`] with a tensor key that `widths` covers: the entry check looks it up at the widest
-    /// width the stages use, at most its width in `widths`, as a plan that cannot tell its LUTs apart gives it.
-    pub(crate) fn assert_lookups_covered(&self, widths: &BootstrappingKeyWidths, label: &str) -> usize {
-        self.assert_lookups(widths, label, false)
-    }
-
-    fn assert_lookups(&self, widths: &BootstrappingKeyWidths, label: &str, exact: bool) -> usize {
         let rotations: Vec<(i64, usize)> = self
             .rotation_keys
             .take()
@@ -911,20 +901,16 @@ impl<'a, K, T, C> LoggedBootstrappingKeys<'a, K, T, C> {
             (None, None) => panic!("{label}: the keys hold no tensor key"),
         };
         let tensor: Vec<usize> = tensor_log.into_iter().map(|(_, k)| k.as_usize()).collect();
-        let entry = tensor.first().copied();
         assert_eq!(
-            tensor[1..].iter().max().copied(),
-            entry,
-            "{label}: the entry check did not look up the tensor key at its widest use"
+            tensor.first(),
+            Some(&widths.tensor_key),
+            "{label}: the entry check did not look up the tensor key at its width"
         );
-        if exact {
-            assert_eq!(entry, Some(widths.tensor_key), "{label}: the tensor key's width");
-        } else {
-            assert!(
-                entry.is_some_and(|k| k <= widths.tensor_key),
-                "{label}: the tensor key's width"
-            );
-        }
+        assert_eq!(
+            tensor[1..].iter().max(),
+            Some(&widths.tensor_key),
+            "{label}: widest use of the tensor key"
+        );
         tensor.len() - 1
     }
 }

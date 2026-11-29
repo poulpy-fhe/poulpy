@@ -6,7 +6,7 @@ use poulpy_hal::layouts::galois_element;
 
 use crate::{
     SlotLayout,
-    layouts::{DFTPlan, EvalModPlan},
+    layouts::{DFTPlan, EvalModPlan, validation::lut_product_k},
 };
 
 use super::{BootstrappingPipeline, CIConversion, EvalModRing};
@@ -73,6 +73,8 @@ pub(crate) struct StageWidths<'a> {
     pub(super) pipeline: BootstrappingPipeline,
     /// The message ratio of a functional plan's LUTs, `None` off a functional plan.
     pub(super) functional_log_msg_ratio: Option<usize>,
+    /// Whether a functional plan's LUT runs EvalMod.
+    pub(super) functional_eval_mod: bool,
     pub(super) c2s_guard_bits: usize,
     pub(super) working_bits: usize,
     pub(super) s2c_guard_bits: usize,
@@ -95,7 +97,7 @@ impl StageWidths<'_> {
     ) -> Option<BootstrappingKeyWidths> {
         Some(BootstrappingKeyWidths {
             rotation_keys: self.rotation_key_inputs(log_n, bootstrap_k, input_k)?,
-            tensor_key: self.eval_mod_product_k(bootstrap_k, input_log_delta),
+            tensor_key: self.tensor_key_k(bootstrap_k, input_log_delta),
             conversion_keys: self.conversions(bootstrap_k),
         })
     }
@@ -254,14 +256,33 @@ impl StageWidths<'_> {
     /// bits (S2C-first), the ratio of the LUTs on a functional plan, whose LUT step reads its EvalMod at that budget.
     pub(crate) fn eval_mod_relinearization_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         let f_mod_log_delta = self.eval_mod.f_mod_log_delta;
-        let log_msg_ratio = self.functional_log_msg_ratio.unwrap_or(self.eval_mod.log_msg_ratio);
         let raised_log_delta = match self.pipeline {
             BootstrappingPipeline::C2SFirst => f_mod_log_delta,
-            BootstrappingPipeline::S2CFirst => input_log_delta + self.s2c_guard_bits + log_msg_ratio + self.c2s_guard_bits,
+            BootstrappingPipeline::S2CFirst => self.raised_log_delta(input_log_delta),
         };
         // On a non-functional plan, `stage_starts` refuses a `bootstrap_k` too narrow for EvalMod before any key lookup.
         self.eval_mod
             .relinearization_k(self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta))
+    }
+
+    /// The scale an S2C-first raise labels for an input of scale `2^input_log_delta`: the input scale, the message ratio
+    /// (the LUTs' on a functional plan) and both guard bits.
+    fn raised_log_delta(&self, input_log_delta: usize) -> usize {
+        let log_msg_ratio = self.functional_log_msg_ratio.unwrap_or(self.eval_mod.log_msg_ratio);
+        input_log_delta + self.s2c_guard_bits + log_msg_ratio + self.c2s_guard_bits
+    }
+
+    /// Width at which the plan's widest product looks its tensor key up: EvalMod's ([`Self::eval_mod_product_k`]), or on
+    /// a functional plan whose LUT runs no EvalMod, the LUT's own at the phase, both guard bits gone
+    /// (`lut_product_k`).
+    fn tensor_key_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
+        if self.functional_log_msg_ratio.is_none() || self.functional_eval_mod {
+            return self.eval_mod_product_k(bootstrap_k, input_log_delta);
+        }
+        let raised_log_delta = self.raised_log_delta(input_log_delta);
+        let log_budget = self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta);
+        let phase_log_delta = raised_log_delta - self.c2s_guard_bits - self.s2c_guard_bits;
+        lut_product_k(self.eval_mod, false, self.eval_mod.slot_layout(), log_budget, phase_log_delta)
     }
 
     /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up:

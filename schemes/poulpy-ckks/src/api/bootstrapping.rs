@@ -240,8 +240,6 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
     /// [`BootstrappingPlan::with_functional_bootstrap`](crate::layouts::BootstrappingPlan::with_functional_bootstrap).
     ///
     /// The batch shares the stages up to the LUT step, so `n` LUTs cost one bootstrap plus `n` polynomial evaluations.
-    /// On a [replicated layout](crate::layouts::BootstrappingPlan::with_slot_layout), the LUT step rounds the working
-    /// bits off its input with shaping and evaluates at the phase, both guard bits gone.
     ///
     /// # Errors
     ///

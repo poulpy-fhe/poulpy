@@ -706,12 +706,30 @@ pub(crate) fn lut_relinearization_k<P: crate::GLWEPlaintextInfos>(
     log_budget: usize,
     log_delta: usize,
 ) -> usize {
-    let (k, log_delta) = if lut.requires_eval_mod() {
+    lut_product_k(
+        eval_mod,
+        lut.requires_eval_mod(),
+        lut.coeffs().slot_layout(),
+        log_budget,
+        log_delta,
+    )
+}
+
+/// [`lut_relinearization_k`] of a LUT that runs EvalMod when `eval_mod_runs`, its constants on `slot_layout`: the width
+/// the plan's key widths give the tensor key of a functional plan.
+pub(crate) fn lut_product_k(
+    eval_mod: &EvalModPlan,
+    eval_mod_runs: bool,
+    slot_layout: SlotLayout,
+    log_budget: usize,
+    log_delta: usize,
+) -> usize {
+    let (k, log_delta) = if eval_mod_runs {
         (eval_mod.relinearization_k(log_budget), eval_mod.f_mod_log_delta)
     } else {
         (log_budget + log_delta, log_delta)
     };
-    let depth = crate::shaping::product_depth(lut.coeffs().slot_layout(), log_delta).unwrap_or(0);
+    let depth = crate::shaping::product_depth(slot_layout, log_delta).unwrap_or(0);
     k + depth.saturating_sub(log_delta)
 }
 

@@ -485,13 +485,8 @@ fn run_case<BE, F, E>(
             module.ckks_functional_bootstrap(&mut outputs, &ct, &ctx, &backend_luts, &logged, s)
         })
         .unwrap();
-        // A plan gives the tensor key of the EvalMod its general LUTs run, which covers the binary ones.
         let widths = plan.key_widths(tp.log_n(), k_boot, k_in, INPUT_LOG_DELTA);
-        if backend_luts.iter().all(EncodedLut::requires_eval_mod) {
-            logged.assert_lookups_at(&widths, "functional bootstrap");
-        } else {
-            logged.assert_lookups_covered(&widths, "functional bootstrap");
-        }
+        logged.assert_lookups_at(&widths, "functional bootstrap");
 
         // The steps by hand give the whole op, labels included, and stamp nothing.
         let run = ctx.run(ct.meta());

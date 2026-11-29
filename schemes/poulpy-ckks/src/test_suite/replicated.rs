@@ -12,7 +12,7 @@
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
 //! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product (prepared or not, bit for bit), multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
 //! | [`test_replicated_product_key_width`] | a shaped product and the dot products, prepared or not, look their key up at the tensor's width on either path, and refuse another before any write |
-//! | [`test_replicated_linear_transformations_are_shaped`] | a map of the batch with diagonals quantized with the layout's shaping keeps the data slots far above CKKS, into a destination as wide and one narrower, in place and out of place bit for bit, every key at the source's or the result's width plus the shaping depth, and refuses an empty arena and a rotation off the period |
+//! | [`test_replicated_linear_transformations_are_shaped`] | a map of the batch with diagonals quantized with the layout's shaping keeps the data slots far above CKKS, into a destination as wide and one narrower, in place and out of place bit for bit, every key at the source's or the result's width plus the shaping depth, and refuses an empty arena, one byte under the working copy, a rotation off the period, a source without the diagonals' budget, a destination under its scale and ciphertext diagonals |
 //! | [`test_replicated_inner_sums_are_shaped`] | inner sums, means and replicates by multiples of the period keep the data slots far above CKKS, in place and out of place bit for bit, into a narrower destination, every key at the switched width plus the shaping depth, and refuse a short arena |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
 //! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations), an inner sum by a slot count that is not a multiple of the period, and layouts or scales without a shaped encoding |
@@ -27,7 +27,7 @@
 //! | [`test_replicated_masked_constants`] | a masked constant fills the data slots only and adds to a ciphertext, fills every slot of a full-layout plaintext, and a plaintext of half a period is refused |
 //! | [`test_ckks_to_and_from_replicated`] | CKKS to the replicated layout and back keeps the input's precision, with dense and factored maps, and one value maps onto the layout with no key |
 //! | [`test_ckks_bootstrap_replicated`] | the bootstrapping of a replicated layout per unit, period and maps, and every refusal of it and of its steps |
-//! | [`test_ckks_functional_bootstrap_replicated`] | general LUTs, alone on complex messages and two sharing a power basis on real ones, and a binary LUT, on exactly the query, every key at the plan's width, at the output's scale and layout |
+//! | [`test_ckks_functional_bootstrap_replicated`] | general LUTs, alone on complex messages and two sharing a power basis on real ones, and a binary LUT, on exactly the query, every key at the plan's width, at the output's scale and layout, and refuses LUT constants above the output scale and a general LUT on the binary LUT's plan |
 //! | [`test_ckks_dft_matrices_gen_replicated_matches_the_encoder`] | the dense maps of a replicated layout against the encoder's slots |
 //! | [`test_ckks_bootstrap_replicated_ci`] | the bootstrapping of a conjugate-invariant replicated layout through the standard ring |
 //! | [`test_ckks_to_and_from_replicated_apply_matrices`] | a complex matrix onto the data slots, and gathered then traced back to period `k` |
@@ -1868,7 +1868,9 @@ fn batch_weight<F: TestScalar>(d: usize, i: usize) -> F {
 /// on a replicated layout with diagonals quantized with its shaping, into a destination as wide as the source and one
 /// narrower than the result. On the replicated layout each map is also checked in place, bit for bit, at the metadata
 /// of the full layout's rule, every key looked up at the source's width plus the shaping depth and, for a giant step,
-/// at the result's, and refused on an empty arena and for a map rotating by a slot count off the period.
+/// at the result's, and refused on an empty arena, one byte under the working copy, for a map rotating by a slot count
+/// off the period, a source without the diagonals' budget, a destination under the source's scale and ciphertext
+/// diagonals.
 fn transform_chain<BE, F, Rg: Ring>(
     params: &CKKSTestParams,
     module: &Module<BE>,
@@ -1988,6 +1990,55 @@ where
             module.ckks_linear_transformation_eval_self_into(&mut refused, &ct, &skewed, &atks, &mut scratch.borrow()),
             [refused]
         );
+        // One byte under the working copy, a source without the diagonals' budget, a destination under the source's
+        // scale and ciphertext diagonals, each before any write.
+        const SELF_INTO: &str = "ckks_linear_transformation_eval_self_into";
+        let wide = crate::layouts::replicated::layout_at(&ct, k + lambda);
+        let copy_bytes = BE::scratch_aligned(poulpy_core::GLWEBytesOf::glwe_bytes_of_from_infos(module, &wide));
+        refused!(
+            Rg,
+            "one byte under the working copy",
+            with_scratch::<BE, _>(copy_bytes - 1, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [refused],
+            message = "ckks_linear_transformation_eval_self_into: scratch below its working copy"
+        );
+        let capacity = |e: &crate::CKKSCompositionError| matches!(e, crate::CKKSCompositionError::InsufficientHomomorphicCapacity { op, .. } if *op == SELF_INTO);
+        let mut spent = ct.clone();
+        spent.set_log_budget(LOG_DELTA_DIAG - 1);
+        refused!(
+            Rg,
+            "a source without the diagonals' budget",
+            module.ckks_linear_transformation_eval_self_into(&mut refused, &spent, &lt, &atks, &mut scratch.borrow()),
+            [refused],
+            capacity
+        );
+        let mut narrow = alloc_ct(params, module, LOG_DELTA - 1);
+        refused!(
+            Rg,
+            "a destination under the source's scale",
+            module.ckks_linear_transformation_eval_self_into(&mut narrow, &ct, &lt, &atks, &mut scratch.borrow()),
+            [narrow],
+            capacity
+        );
+        let encrypted = batch_map::<F>(LOG_K, log_r, 0).build_transform(
+            LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r },
+            |re, im| {
+                encrypt_batch(params, module, &sk, SlotLayout::Full, (re, im), LOG_DELTA_DIAG, k, 2)
+                    .expect("an encrypted diagonal")
+            },
+        );
+        refused!(
+            Rg,
+            SELF_INTO,
+            module.ckks_linear_transformation_eval_self_into(&mut refused, &ct, &encrypted, &atks, &mut scratch.borrow()),
+            [refused]
+        );
     }
     Ok(worst)
 }
@@ -2007,8 +2058,10 @@ where
 {
     let full = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
     let shaped = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    // A gap of 33.99 bits measured at least on the portable backends, both rings, both scalars and rank 2: 8.99 bits of
+    // margin.
     assert!(
-        shaped >= full + 15.0,
+        shaped >= full + 25.0,
         "maps at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
     );
     Ok(())
@@ -2029,8 +2082,10 @@ where
 {
     let full = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
     let shaped = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    // A gap of 35.08 bits measured at least on the portable backends, both rings, both scalars and rank 2: 10.08 bits of
+    // margin.
     assert!(
-        shaped >= full + 15.0,
+        shaped >= full + 25.0,
         "inner sums at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
     );
     Ok(())
@@ -3228,11 +3283,12 @@ where
     Ok(())
 }
 
-/// Functional bootstrapping of 8 values of `U16_40`, with the maps of [`replicated_plan`] and the complex exponential at
+/// Functional bootstrapping of 8 values of `U16_40`, with the maps of `replicated_plan` and the complex exponential at
 /// `2^50`: a general LUT of 4 entries on complex messages, through the split halves and the working bits, two sharing
 /// one power basis on real messages, and a binary LUT. Each runs on exactly its query and refuses one byte less before
-/// any write, looks every key up at the width the plan gives it, the binary LUT's tensor key within it, and lands at the
-/// input scale plus the message ratio in the input's layout.
+/// any write, looks every key up at the width the plan gives it, and lands at the input scale plus the message ratio in
+/// the input's layout. A LUT with its constants above the output scale, and a general LUT on the binary LUT's plan, are
+/// refused before any write.
 pub fn test_ckks_functional_bootstrap_replicated<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -3369,10 +3425,33 @@ where
             module.ckks_functional_bootstrap(&mut outs, &input, &ctx, &luts, &logged, s)
         })?;
         let label = format!("{} LUTs of {p} entries", luts.len());
-        if luts.iter().all(EncodedLut::requires_eval_mod) {
-            logged.assert_lookups_at(&widths, &label);
-        } else {
-            logged.assert_lookups_covered(&widths, &label);
+        logged.assert_lookups_at(&widths, &label);
+        if luts.len() == 1 {
+            // A LUT with its constants a bit above the output scale, and a general LUT on a plan configured with a
+            // binary one, whose EvalMod the output width does not hold, each refused before any write.
+            let (other, reason) = if host_luts[0].requires_eval_mod() {
+                let table: Vec<F> = tables[0].iter().map(|&x| value(x)).collect();
+                let mut coarse = CoeffsMeta::from_delta_budget(INPUT_LOG_DELTA + p.ilog2() as usize + 1, 4);
+                coarse.meta.slot_layout = slot_layout;
+                let lut = EncodedLut::general(host_module, &table, params.base2k.into(), coarse, SplitStrategy::MinDepth)?;
+                (lut, "a replicated LUT takes constants at most at its output scale")
+            } else {
+                (general(&tables[0])?, "post-ModUp cost")
+            };
+            let others = vec![other.transfer_to(module)];
+            let mut fresh = vec![alloc_ct::<_, Standard>(&params, module, functional_k)];
+            let before = snapshot::<BE, _, Standard>(&fresh[0]);
+            let refused = with_scratch::<BE, _>(bytes, |s| {
+                module.ckks_functional_bootstrap(&mut fresh, &input, &ctx, &others, &keys, s)
+            })
+            .unwrap_err();
+            assert_invalid(&refused, "ckks_functional_bootstrap");
+            assert!(refused.to_string().contains(reason), "{label}: {refused}");
+            assert_eq!(
+                snapshot::<BE, _, Standard>(&fresh[0]),
+                before,
+                "{label}: a refused LUT wrote res"
+            );
         }
         for (out, table) in outs.iter().zip(&tables) {
             assert_eq!((out.slot_layout(), out.log_delta()), (slot_layout, INPUT_LOG_DELTA + ratio));

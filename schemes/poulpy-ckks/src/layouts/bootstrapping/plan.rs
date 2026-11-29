@@ -91,7 +91,9 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// - `techniques` ([`BootstrappingTechniques`]): [`SparseSecretEncapsulation`] around the raise and [`EvalRoundPlus`]
 ///   around EvalMod. A first CoeffsToSlots factor on the raise excludes EvalRound+.
 /// - `functional_message_modulus` ([`Self::with_functional_bootstrap`], S2C-first): turns the bootstrap into a LUT
-///   evaluation on integer messages, on the standard ring, without EvalRound+.
+///   evaluation on integer messages, on the standard ring, without EvalRound+. SlotsToCoeffs is scaled by `q/(2p)` on
+///   the full layout and by `q/p` on a replicated layout, which [`Self::with_slot_layout`] sets first and whose EvalMod
+///   is unpacked.
 /// - `log_gap` ([`Self::with_log_gap`], S2C-first): plaintexts in a subring, whose transforms fill fewer slots and whose
 ///   raise projects on the subring, on the standard ring, with the first CoeffsToSlots factor on the raise and a sparse
 ///   secret.
@@ -136,14 +138,17 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// # LUTs
 ///
 /// [`ckks_eval_lut`](crate::api::CKKSBootstrappingOps::ckks_eval_lut) runs no bypass, refuses a plan with one, and
-/// removes the guard bits itself, before the exponential. Real slots of an S2C-first plan take the real part of `a` and
-/// skip the imaginary half, and any other input is split, each half evaluated and the halves recombined. General LUTs
-/// of a batch share the power basis of each half.
+/// removes the guard bits itself, before the exponential: the CoeffsToSlots guard bits, and on a replicated layout the
+/// SlotsToCoeffs guard bits too, each part of its input first rounded with shaping `working_bits` under its scale. Real
+/// slots of an S2C-first plan take the real part of `a` and skip the imaginary half, and any other input is split, each
+/// half evaluated and the halves recombined. General LUTs of a batch share the power basis of each half.
 ///
 /// Each LUT spends `bits`, EvalMod's when it needs it and its own series', of the budget of `a`. A run gives an output
-/// `k_out = a.k() - c2s_guard_bits - bits`, `log_delta_out = log_delta + log_msg_ratio` from the `log_delta` of the
-/// message, and the slot kind and sparsity of the message. A plain [`EvalMod`] reads the slots of `a` and leaves the
-/// outputs what the evaluation gives them. The split route leaves the canonical flag clear.
+/// `k_out = a.k() - c2s_guard_bits - s2c_guard_bits - bits`, `log_delta_out = log_delta + log_msg_ratio` from the
+/// `log_delta` of the message, and the slot kind and sparsity of the message. On a replicated layout, the LUT's
+/// constants sit at most at `log_delta_out` and at most `k_out - log_delta_out` bits of budget. A plain [`EvalMod`]
+/// reads the slots of `a` and leaves the outputs what the evaluation gives them. The split route leaves the canonical
+/// flag clear.
 ///
 /// [`BootstrappingRun`]: crate::layouts::BootstrappingRun
 /// [`EvalMod`]: crate::layouts::EvalMod
@@ -153,6 +158,8 @@ pub struct BootstrappingPlan {
     c2s_guard_bits: usize,
     log_gap: usize,
     pub(super) functional_message_modulus: Option<usize>,
+    /// Whether the LUT a functional plan was configured with runs EvalMod, which sets its tensor key.
+    functional_eval_mod: bool,
     eval_mod_ring: EvalModRing,
 
     techniques: BootstrappingTechniques,
@@ -180,6 +187,7 @@ impl BootstrappingPlan {
             functional_log_msg_ratio: self
                 .functional_message_modulus
                 .map(|p| crate::layouts::functional_bootstrapping::table_log_msg_ratio(p).unwrap_or(0)),
+            functional_eval_mod: self.functional_eval_mod,
             c2s_guard_bits: self.c2s_guard_bits,
             working_bits: self.working_bits,
             s2c_guard_bits: self.s2c_guard_bits,
@@ -312,6 +320,7 @@ impl BootstrappingPlan {
             c2s_guard_bits: 0,
             log_gap: 0,
             functional_message_modulus: None,
+            functional_eval_mod: true,
             eval_mod_ring: EvalModRing::Standard,
             techniques,
             coeffs_to_slots,
@@ -461,7 +470,9 @@ impl BootstrappingPlan {
     /// Configures S2C-first functional bootstrapping of integer messages modulo the LUT length.
     /// The initial transform includes the normalization to the LUT's unit-circle phase: SlotsToCoeffs scaled by
     /// `q/(2p)` for a message ratio `q` and `p` LUT entries, on a doubled input, or by `q/p` on a replicated layout,
-    /// whose input it does not double, set by [`Self::with_slot_layout`] first.
+    /// whose input it does not double, set by [`Self::with_slot_layout`] first. The plan's tensor key covers the widest
+    /// product of `lut`: the EvalMod it runs, or its own when it runs none (a binary LUT), so that a batch holding a LUT
+    /// that runs EvalMod takes a plan configured with one.
     ///
     /// # Errors
     ///
@@ -492,6 +503,7 @@ impl BootstrappingPlan {
             .slots_to_coeffs
             .with_scaling(q / (doubled * lut.message_modulus() as f64))?;
         self.functional_message_modulus = Some(lut.message_modulus());
+        self.functional_eval_mod = lut.requires_eval_mod();
         self.check_layout()?;
         Ok(self)
     }
