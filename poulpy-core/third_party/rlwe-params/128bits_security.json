@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "target": 128,
   "error": {
     "kind": "gaussian",
@@ -13,7 +13,8 @@
     "shape_model": "GSA",
     "backends": [
       "malb",
-      "tabog"
+      "tabog",
+      "pulles"
     ]
   },
   "cells": [
@@ -30,7 +31,7 @@
       "security_bits": "128.9131245084633454300842101396519506608",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -46,7 +47,7 @@
       "security_bits": "128.2551449232824245089000032647796539518",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -62,7 +63,7 @@
       "security_bits": "128.3732198044956648033906622315458252587",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -78,7 +79,7 @@
       "security_bits": "128.0335807182241685178116379864638214190",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -94,7 +95,7 @@
       "security_bits": "128.2053778840710169399143070117961509854",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -110,7 +111,7 @@
       "security_bits": "128.0917798137585304156416383698829823573",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -126,7 +127,7 @@
       "security_bits": "129.0058022506312078423937403123308594396",
       "binding_attack": "malb/lattice-estimator / dual_hybrid",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -142,7 +143,7 @@
       "security_bits": "128.2942969754788845031133811543021023573",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -158,7 +159,7 @@
       "security_bits": "128.1400325177355749000848543594833837379",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -174,7 +175,7 @@
       "security_bits": "128.0389488440238310263547229660044034957",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -190,7 +191,7 @@
       "security_bits": "128.1978892138765461993786370938721943454",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -206,7 +207,7 @@
       "security_bits": "128.0928557706935952325409994300479183678",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -221,7 +222,7 @@
       "security_bits": "128.9231348828981955692233225046149471554",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -236,7 +237,7 @@
       "security_bits": "128.1598247142207953164833362018924963343",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -251,7 +252,7 @@
       "security_bits": "128.2988468432139415125711945509378749120",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -266,7 +267,7 @@
       "security_bits": "128.0360889157538946009412491649687089018",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -281,7 +282,7 @@
       "security_bits": "128.2066938419626970280500431414948788111",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
@@ -296,664 +297,626 @@
       "security_bits": "128.0925086240842532072626395995582150887",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 19,
+      "max_log_q": 17,
       "upper": 256,
-      "security_bits": "128.6017793716791431133125116417089977546",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.3045529806231057866864642135965618372",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 37,
+      "max_log_q": 31,
       "upper": 512,
-      "security_bits": "128.3052105492316375053764015015539900899",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.2256546331106327911134561886049282310",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 77,
+      "max_log_q": 62,
       "upper": 1024,
-      "security_bits": "128.0494452082478865423075743040431911524",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.331752101126",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 162,
+      "max_log_q": 128,
       "upper": 2048,
-      "security_bits": "128.0224526923846309022847307785095196608",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.224781835959",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 342,
+      "max_log_q": 265,
       "upper": 4096,
-      "security_bits": "128.1435642664370695885597727330393062778",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.069827199009",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 32,
-        "ones": 16,
-        "minus_ones": 16
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 744,
+      "max_log_q": 555,
       "upper": 8192,
-      "security_bits": "128.0048080029726101249282074465628154074",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.053429525382",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 57,
+      "max_log_q": 51,
       "upper": 256,
-      "security_bits": "128.6758762123654763549044855898570709485",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.4101787920763458789520130035212562313",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
-      },
-      "status": "boundary",
-      "max_log_q": 112,
-      "upper": 512,
-      "security_bits": "128.5579290957650002275771564775704474511",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 14,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
-      },
-      "status": "boundary",
-      "max_log_q": 227,
-      "upper": 1024,
-      "security_bits": "128.1402049264228403101825617969066429222",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 15,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
-      },
-      "status": "boundary",
-      "max_log_q": 464,
-      "upper": 2048,
-      "security_bits": "128.0986760774708436548317384213004175068",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 16,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
-      },
-      "status": "boundary",
-      "max_log_q": 954,
-      "upper": 4096,
-      "security_bits": "128.0273583399815537889157705314103747170",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 17,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 64,
-        "ones": 32,
-        "minus_ones": 32
-      },
-      "status": "boundary",
-      "max_log_q": 1963,
-      "upper": 8192,
-      "security_bits": "128.0013132240789433177765838769042720725",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 12,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 85,
-      "upper": 256,
-      "security_bits": "129.1157488459416819790430498686036011307",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 13,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 167,
-      "upper": 512,
-      "security_bits": "128.0041610138436720641573411733171444596",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 14,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 332,
-      "upper": 1024,
-      "security_bits": "128.0485279271721711554616343041151484284",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 15,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 665,
-      "upper": 2048,
-      "security_bits": "128.1215454762052776874147926450596641083",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 16,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 1345,
-      "upper": 4096,
-      "security_bits": "128.0188634946423635298692213686033737054",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 17,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 128,
-        "ones": 64,
-        "minus_ones": 64
-      },
-      "status": "boundary",
-      "max_log_q": 2721,
-      "upper": 8192,
-      "security_bits": "128.0192481765587776309525000248566709029",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 12,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 96,
-      "upper": 256,
-      "security_bits": "128.3413785892815434341149704160816167291",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 13,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 186,
-      "upper": 512,
-      "security_bits": "128.2140966448415803010855954248605389233",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 14,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 367,
-      "upper": 1024,
-      "security_bits": "128.3146298938431516287328955668385435639",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 15,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 737,
-      "upper": 2048,
-      "security_bits": "128.2498754376274943552280305636738059073",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 16,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 1475,
-      "upper": 4096,
-      "security_bits": "128.1068674339372524521806112547704859486",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 17,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 192,
-        "ones": 96,
-        "minus_ones": 96
-      },
-      "status": "boundary",
-      "max_log_q": 2982,
-      "upper": 8192,
-      "security_bits": "128.1064348699660420652695724862657425918",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 12,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
+        "h": 64
       },
       "status": "boundary",
       "max_log_q": 100,
-      "upper": 256,
-      "security_bits": "128.2105406412793481097188415550470336711",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 13,
-      "secret": {
-        "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
-      },
-      "status": "boundary",
-      "max_log_q": 196,
       "upper": 512,
-      "security_bits": "128.2738842183514615535085618110937291800",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.5763482374297550339880551390584080911",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 387,
+      "max_log_q": 202,
       "upper": 1024,
-      "security_bits": "128.0532933539709342004148177670937429675",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.3061673432072503161083702879205876551",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 771,
+      "max_log_q": 416,
       "upper": 2048,
-      "security_bits": "128.0411827326878641325375168010045046247",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.0314893889387218152698033915321870995",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 1545,
+      "max_log_q": 853,
       "upper": 4096,
-      "security_bits": "128.2652554524795184244055030161739866400",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.0642426716943605395734720596312092033",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 256,
-        "ones": 128,
-        "minus_ones": 128
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 3101,
+      "max_log_q": 1740,
       "upper": 8192,
-      "security_bits": "128.1763998803674034872598144077447798030",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.020329874189",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 104,
+      "max_log_q": 79,
       "upper": 256,
-      "security_bits": "129.0057266825311386997503689960288601197",
-      "binding_attack": "malb/lattice-estimator / dual_hybrid",
+      "security_bits": "128.7237844690442054235203372253330352601",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 208,
+      "max_log_q": 157,
       "upper": 512,
-      "security_bits": "128.2233575505705980899493638873006729493",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
+      "security_bits": "128.0632992415580675264035789999585395596",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 415,
+      "max_log_q": 314,
       "upper": 1024,
-      "security_bits": "128.1262982122052114477683973883822952102",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
+      "security_bits": "128.2094551113322702690652619072676685798",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 826,
+      "max_log_q": 635,
       "upper": 2048,
-      "security_bits": "128.2343003448550574076290418991855705360",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.0103429677664451582540018714534066810",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 1651,
+      "max_log_q": 1284,
       "upper": 4096,
-      "security_bits": "128.1716012778968383719013193102110901771",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.0033866682246578075951992348440476608",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 512,
-        "ones": 256,
-        "minus_ones": 256
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 3315,
+      "max_log_q": 2601,
       "upper": 8192,
-      "security_bits": "128.0643839435034038110548843786771299473",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.0018342407096809747866336144709226950",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 89,
+      "upper": 256,
+      "security_bits": "129.0261072962939346428358792512803922936",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 13,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 177,
+      "upper": 512,
+      "security_bits": "128.3316081851346174082581289161614324521",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 14,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 353,
+      "upper": 1024,
+      "security_bits": "128.2566245577792054875310855876500078680",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 15,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 712,
+      "upper": 2048,
+      "security_bits": "128.0842021277707856550724818069646064426",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 16,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 1436,
+      "upper": 4096,
+      "security_bits": "128.0462939077457818305280268054763959135",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 17,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 2909,
+      "upper": 8192,
+      "security_bits": "128.0269396329921847603458918873975781742",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 12,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 95,
+      "upper": 256,
+      "security_bits": "128.2966811768833012301907045740750663999",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 13,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 187,
+      "upper": 512,
+      "security_bits": "128.4702576565112941458311748148337566531",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 14,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 375,
+      "upper": 1024,
+      "security_bits": "128.0208256126248255801935128364877299202",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 15,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 753,
+      "upper": 2048,
+      "security_bits": "128.1383190605811913493305713140203807005",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 16,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 1519,
+      "upper": 4096,
+      "security_bits": "128.0557550899527190861758742364277516988",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 17,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 256
+      },
+      "status": "boundary",
+      "max_log_q": 3070,
+      "upper": 8192,
+      "security_bits": "128.0008287125341622335349730345497469146",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 12,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 103,
+      "upper": 256,
+      "security_bits": "128.5531620359634893741686898133893232958",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 13,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 204,
+      "upper": 512,
+      "security_bits": "128.0937431071806543550755888811459625880",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 14,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 407,
+      "upper": 1024,
+      "security_bits": "128.0942289384529136253100953696232291395",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 15,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 816,
+      "upper": 2048,
+      "security_bits": "128.1300152705319347182817514614960931229",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 16,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 1645,
+      "upper": 4096,
+      "security_bits": "128.0032681082718510788061147702495696168",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 17,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 512
+      },
+      "status": "boundary",
+      "max_log_q": 3310,
+      "upper": 8192,
+      "security_bits": "128.1606600926019531468815926230168918674",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 12,
+      "secret": {
+        "kind": "sparse_ternary",
+        "h": 1024
       },
       "status": "boundary",
       "max_log_q": 105,
@@ -961,107 +924,101 @@
       "security_bits": "129.0058022506312078423937403123308594396",
       "binding_attack": "malb/lattice-estimator / dual_hybrid",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 1024
       },
       "status": "boundary",
       "max_log_q": 211,
       "upper": 512,
-      "security_bits": "128.5279070781254062552054251158741554169",
+      "security_bits": "128.5268748511324065871475901662459335028",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 424,
+      "max_log_q": 423,
       "upper": 1024,
-      "security_bits": "128.1549621777760727729753057563731781713",
+      "security_bits": "128.1675899312260132976493019124078066065",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 851,
+      "max_log_q": 850,
       "upper": 2048,
-      "security_bits": "128.0532993319563280842222802857684726974",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-without-mitm",
+      "security_bits": "128.1240104591442943344629083062977506588",
+      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 1024
       },
       "status": "boundary",
       "max_log_q": 1707,
       "upper": 4096,
-      "security_bits": "128.2161107285435396217275305924463715531",
+      "security_bits": "128.2117064554207186954225736816546055159",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 1024,
-        "ones": 512,
-        "minus_ones": 512
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 3423,
+      "max_log_q": 3422,
       "upper": 8192,
-      "security_bits": "128.1085876685939200263299623816998554560",
+      "security_bits": "128.1083979178893581549905105058053647786",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 106,
@@ -1069,89 +1026,84 @@
       "security_bits": "128.6363288161390467309234101119887422793",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 213,
       "upper": 512,
-      "security_bits": "128.2942969754788845031133811543021023573",
-      "binding_attack": "malb/lattice-estimator / bdd",
+      "security_bits": "128.2879333724303022558878592888586508148",
+      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 428,
       "upper": 1024,
-      "security_bits": "128.1731141781496976894035650526944500866",
+      "security_bits": "128.1718623910352044655385058578888944363",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
-      "max_log_q": 861,
+      "max_log_q": 860,
       "upper": 2048,
-      "security_bits": "128.0700738565951002289751337241268417068",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-without-mitm",
+      "security_bits": "128.0710060970885978616603485401235526308",
+      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
-      "max_log_q": 1730,
+      "max_log_q": 1729,
       "upper": 4096,
-      "security_bits": "128.2433754108243218778814452581676423834",
+      "security_bits": "128.2429516134078101583631580408836159453",
       "binding_attack": "TabOg/mlwe-hybrids / primal-without-mitm",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_ternary",
-        "h": 2048,
-        "ones": 1024,
-        "minus_ones": 1024
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 3480,
@@ -1159,17 +1111,16 @@
       "security_bits": "128.1315854287247046159895412014158244661",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
       "status": "error",
       "max_log_q": null,
@@ -1178,648 +1129,611 @@
       "binding_attack": null,
       "error": "malb attack bdd failed: Incorrect bounds 4096 > 1778.",
       "revisions": {
-        "malb/lattice-estimator": "sha256:cf2ea8801004d69acbd9ce992df1460d5477cba76ea50c020c6aeb992b7b0343",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:44349ab495b40eb3f64ad3f64570de55db76133348bebc55c1ae5c2cd67974aa"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 31,
+      "max_log_q": 28,
       "upper": 512,
-      "security_bits": "128.6444459651511343134164148000253887955",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "129.002800996566",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 67,
+      "max_log_q": 58,
       "upper": 1024,
-      "security_bits": "128.1680629503551019979663507511830504165",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.121455868215",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 146,
+      "max_log_q": 124,
       "upper": 2048,
-      "security_bits": "128.1255541862104253514926154052819625396",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.216835794545",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
       "status": "boundary",
-      "max_log_q": 321,
+      "max_log_q": 261,
       "upper": 4096,
-      "security_bits": "128.0687789524428955456344650466129376762",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.008822645918",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 32,
-        "ones": 32,
-        "minus_ones": 0
+        "h": 32
       },
-      "status": "error",
-      "max_log_q": null,
+      "status": "boundary",
+      "max_log_q": 547,
       "upper": 8192,
-      "security_bits": null,
-      "binding_attack": null,
-      "error": "malb attack dual_mitm_hybrid failed: \u03b2 = 487 > d = 367",
+      "security_bits": "128.031236674028",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:cf2ea8801004d69acbd9ce992df1460d5477cba76ea50c020c6aeb992b7b0343",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:44349ab495b40eb3f64ad3f64570de55db76133348bebc55c1ae5c2cd67974aa"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 53,
+      "max_log_q": 49,
       "upper": 256,
-      "security_bits": "128.3701563333101275343687976870667901728",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.250966856957",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 106,
+      "max_log_q": 97,
       "upper": 512,
-      "security_bits": "128.0850926062748388127146543341335598263",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.239261064967",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 216,
+      "max_log_q": 198,
       "upper": 1024,
-      "security_bits": "128.1243423951186948607440144249745329834",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.106235102394",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 446,
+      "max_log_q": 405,
       "upper": 2048,
-      "security_bits": "128.0711182652414734892350854551385240616",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.136564357779",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 923,
+      "max_log_q": 841,
       "upper": 4096,
-      "security_bits": "128.0135613805033228351098947634750387600",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.049976220610",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 64,
-        "ones": 64,
-        "minus_ones": 0
+        "h": 64
       },
       "status": "boundary",
-      "max_log_q": 1909,
+      "max_log_q": 1726,
       "upper": 8192,
-      "security_bits": "128.0243059785993268976041626613396397299",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.034799482811",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 82,
+      "max_log_q": 77,
       "upper": 256,
-      "security_bits": "128.6226234735112243870404835662370558704",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.843501457966",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 161,
+      "max_log_q": 154,
       "upper": 512,
-      "security_bits": "128.5211988966223957709047739868659302526",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.106541418843",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 323,
+      "max_log_q": 309,
       "upper": 1024,
-      "security_bits": "128.1956481378615689342569564939280676298",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.231581547518",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 653,
+      "max_log_q": 626,
       "upper": 2048,
-      "security_bits": "128.7790036450469269690156314377357749931",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.103751221179",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 1323,
+      "max_log_q": 1272,
       "upper": 4096,
-      "security_bits": "128.0884296956455263130838137004084799948",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.021818635682",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 128,
-        "ones": 128,
-        "minus_ones": 0
+        "h": 128
       },
       "status": "boundary",
-      "max_log_q": 2683,
+      "max_log_q": 2584,
       "upper": 8192,
-      "security_bits": "128.1640172404128915325601078719337315923",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.019259642262",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 88,
+      "upper": 256,
+      "security_bits": "128.300926792099",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 13,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 174,
+      "upper": 512,
+      "security_bits": "128.621116617107",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 14,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 350,
+      "upper": 1024,
+      "security_bits": "128.156749924495",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 15,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 708,
+      "upper": 2048,
+      "security_bits": "128.031470520817",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 16,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 1432,
+      "upper": 4096,
+      "security_bits": "128.030895247592",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 17,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 192
+      },
+      "status": "boundary",
+      "max_log_q": 2902,
+      "upper": 8192,
+      "security_bits": "128.036690154024",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
+      "revisions": {
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
+      }
+    },
+    {
+      "log_n": 12,
+      "secret": {
+        "kind": "sparse_binary",
+        "h": 256
       },
       "status": "boundary",
       "max_log_q": 93,
       "upper": 256,
-      "security_bits": "128.6174265892422330918872988994077022028",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.833946158906",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 256
       },
       "status": "boundary",
-      "max_log_q": 182,
+      "max_log_q": 185,
       "upper": 512,
-      "security_bits": "128.0842693249985949481514997881525391099",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.454694397895",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 256
       },
       "status": "boundary",
-      "max_log_q": 361,
+      "max_log_q": 371,
       "upper": 1024,
-      "security_bits": "128.1740206399020826572645588035034965052",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.271700589208",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 256
       },
       "status": "boundary",
-      "max_log_q": 726,
+      "max_log_q": 748,
       "upper": 2048,
-      "security_bits": "128.2752295367405572504193266697104771641",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.065284712386",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 256
       },
       "status": "boundary",
-      "max_log_q": 1460,
+      "max_log_q": 1510,
       "upper": 4096,
-      "security_bits": "128.0221277620691142320396872129142834233",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.051971641543",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 192,
-        "ones": 192,
-        "minus_ones": 0
+        "h": 256
       },
       "status": "boundary",
-      "max_log_q": 2956,
+      "max_log_q": 3052,
       "upper": 8192,
-      "security_bits": "128.0017631834192977406496664372354600579",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.030252483374",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 99,
+      "max_log_q": 102,
       "upper": 256,
-      "security_bits": "128.2018494421763923497866435445236085762",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
+      "security_bits": "128.280415554733",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 193,
+      "max_log_q": 202,
       "upper": 512,
-      "security_bits": "128.0412850071157259987496257379428203426",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.410611833605",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 381,
+      "max_log_q": 405,
       "upper": 1024,
-      "security_bits": "128.0956290612989163868241398071821197575",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.081435102693",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 761,
+      "max_log_q": 813,
       "upper": 2048,
-      "security_bits": "128.1864086527727620246634037407019503377",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.132535418429",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 1529,
+      "max_log_q": 1640,
       "upper": 4096,
-      "security_bits": "128.1698595377095764878293952582315965999",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
+      "security_bits": "128.015031816909",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 256,
-        "ones": 256,
-        "minus_ones": 0
+        "h": 512
       },
       "status": "boundary",
-      "max_log_q": 3081,
+      "max_log_q": 3300,
       "upper": 8192,
-      "security_bits": "128.0676523104742445214097254745086061018",
+      "security_bits": "128.0865283427751840481666018390287150912",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 103,
-      "upper": 256,
-      "security_bits": "128.8883488794571093362140202474120699757",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 13,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 206,
-      "upper": 512,
-      "security_bits": "128.5025776720979264927726826895037675324",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 14,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 413,
-      "upper": 1024,
-      "security_bits": "128.1159246883051411513643939638419907885",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 15,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 821,
-      "upper": 2048,
-      "security_bits": "128.1880093385527671472339698113183117265",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 16,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 1643,
-      "upper": 4096,
-      "security_bits": "128.1412518412346843566163722030893647668",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 17,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 512,
-        "ones": 512,
-        "minus_ones": 0
-      },
-      "status": "boundary",
-      "max_log_q": 3304,
-      "upper": 8192,
-      "security_bits": "128.0572789214538296285665702594556210625",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
-      "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
-      }
-    },
-    {
-      "log_n": 12,
-      "secret": {
-        "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
       "max_log_q": 105,
@@ -1827,71 +1741,67 @@
       "security_bits": "128.4338680632490998026430551095065711270",
       "binding_attack": "malb/lattice-estimator / dual_hybrid",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 212,
+      "max_log_q": 211,
       "upper": 512,
-      "security_bits": "128.2779402102095414279051669177113016215",
+      "security_bits": "128.0116750030539180601742345775298032414",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 423,
+      "max_log_q": 422,
       "upper": 1024,
-      "security_bits": "128.1555705597871366483179491870012199555",
+      "security_bits": "128.2137802500082810428183866189080074437",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 849,
+      "max_log_q": 848,
       "upper": 2048,
-      "security_bits": "128.0676636776281885989318775988475455658",
-      "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
+      "security_bits": "128.145975550906",
+      "binding_attack": "ludopulles/lattice-estimator / rotated-primal-meet",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
       "max_log_q": 1702,
@@ -1899,35 +1809,33 @@
       "security_bits": "128.0779835624248189117048181537918506560",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 1024,
-        "ones": 1024,
-        "minus_ones": 0
+        "h": 1024
       },
       "status": "boundary",
-      "max_log_q": 3414,
+      "max_log_q": 3412,
       "upper": 8192,
-      "security_bits": "128.1086148407913148856119577400560690884",
+      "security_bits": "128.1083593429796584123787138339627992647",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 12,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 105,
@@ -1935,17 +1843,16 @@
       "security_bits": "129.0058022506312078423937403123308594396",
       "binding_attack": "malb/lattice-estimator / dual_hybrid",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 13,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 213,
@@ -1953,53 +1860,50 @@
       "security_bits": "128.2582494198167827727698813734714616936",
       "binding_attack": "malb/lattice-estimator / bdd",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 14,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 427,
       "upper": 1024,
-      "security_bits": "128.1755362371151975923873758000472707790",
+      "security_bits": "128.1747046054170806293815374783413295771",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 15,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
-      "max_log_q": 860,
+      "max_log_q": 859,
       "upper": 2048,
-      "security_bits": "128.0684778378907243318268028184240360983",
+      "security_bits": "128.0694859829408112025648087310098065621",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 16,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
       "max_log_q": 1728,
@@ -2007,26 +1911,26 @@
       "security_bits": "128.2048030012517079214997524448674118392",
       "binding_attack": "TabOg/mlwe-hybrids / primal-projected-cvp",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     },
     {
       "log_n": 17,
       "secret": {
         "kind": "sparse_binary",
-        "h": 2048,
-        "ones": 2048,
-        "minus_ones": 0
+        "h": 2048
       },
       "status": "boundary",
-      "max_log_q": 3477,
+      "max_log_q": 3475,
       "upper": 8192,
-      "security_bits": "128.1300249043887735359885046799874585066",
+      "security_bits": "128.1296260803346205708408413434341913275",
       "binding_attack": "TabOg/mlwe-hybrids / primal-mitm-square-root",
       "revisions": {
-        "malb/lattice-estimator": "sha256:780c700c4839a95a4243d676f164400fd2523bef76895b961cede79d5230fb56",
-        "TabOg/mlwe-hybrids": "tabog=sha256:441e93713654ab307628a5913654059efd2e22f74fb4e18c9962c6374f68de30|malb=sha256:5931f4aefcc97da2580618512cb8b2f2569f34499506c3e3e3ded09cdd215cee"
+        "malb/lattice-estimator": "sha256:2df7ad970868a9e71de69679c5c934f49a2dbfa20b16953a1684c31d3fb67044",
+        "TabOg/mlwe-hybrids": "tabog=sha256:9cd953980e7397cae15859b2c6848da6b72c19708f953701d995291036a153ed|malb=sha256:cad00a3d86ec62732a7c71c67cfbb88bf24847937986eb50bdeb4ee391eb671a",
+        "ludopulles/lattice-estimator": "pulles=sha256:b79603978aa0da2bfe604d095bd0995b97c50ef4a67335968f4b3086e151e445|estimator=sha256:141682b2d9a8419c86b0380af7505b47063278b122e7305e2b51106cd8d54856"
       }
     }
   ]

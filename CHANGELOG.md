@@ -97,6 +97,7 @@
 - Add the program types `Factor`, `FactorUpdate`, `FactorStep`, `FactoredPolynomial` (with `FactoredPolynomial::temporary`, the temporary its construction assigns to each step's value, and `FactoredPolynomial::prepared_operands`, the prepared slots an evaluation takes), `BSGSProgram` (with `program` and `powers`) and `EncodedFactoredPolynomial`, whose constants are opaque pre-encoded plaintexts.
 - **Breaking:** `BSGSPolynomial` compiles its programs at decomposition and returns them from `BSGSPolynomial::program`, and `BSGSPolynomialInfos` gains the required `program(folded)`.
   Migration: an implementation of `BSGSPolynomialInfos` wrapping a `BSGSPolynomial` forwards `program(folded)` to it.
+- **Breaking, behaviour:** `RlweParams` holds the 128-bit table of rlwe-params v0.3.0 in place of v0.2.0. The dense columns are unchanged and every sparse cell is lower, most at small weights: weight 32 drops from 342 to 265 bits at logN16, from 162 to 128 at logN15 and from 77 to 62 at logN14. The table's sparse ternary secrets draw each sign independently, as `TernaryFixed` does. A modulus under a sparse secret that validated against v0.2.0 may now be refused.
 
 ### `poulpy-ckks`
 
@@ -224,6 +225,7 @@
 - Add `oep::check_unit_shift`, the refusals of the default `ckks_add_one_assign` and `ckks_sub_one_assign` bodies under the caller's `op`, their arena check against the query it is given included, for an override that keeps its unit plaintext.
 - **Behaviour:** an operation whose key source holds a key too narrow for the width it uses it at refuses with the new `CKKSCompositionError::AutomorphismKeyTooNarrow` or `RelinearizationKeyTooNarrow` (`op`, `k`, the key's `max_input_k` and the lookup's `source`), where it returned `MissingAutomorphismKey` or `MissingRelinearizationKey`, which now name a key the source lacks; `ckks_bootstrap` refuses a tensor key whose layout stops short of EvalMod's product with `RelinearizationKeyTooNarrow`. Add `CKKSCompositionError::automorphism_key_lookup` and `tensor_key_lookup`, which pick the variant from a lookup's error, for an override or a library refusing like the references, and `BootstrappingPlan::tensor_key_max_input_k`, the `max_input_k` the tensor key's layout reaches at least, the widest lookup of `key_widths`, from which the presets' policy shapes it and a key generated outside that policy takes its layout.
 - **Behaviour:** `ckks_linear_transformation_encode_into` refuses a `meta` whose scale exceeds a diagonal's `k` (`LimbReallocationShrinksBelowMetadata`) before writing any diagonal, where it wrote the diagonals before it.
+- **Behaviour:** at rlwe-params v0.3.0 the bounds of the bootstrapping presets are 1707 and 265 bits at logN16, 850 and 128 bits at logN15, 423 and 62 bits at logN14. `n14_d20_k109_p22_s2c` shapes its dense-to-sparse key in 9 rows of 6-bit digits in place of 3 of 17, and its other keys keep one bit less of `k_aux`. The keys of the other presets are unchanged.
 
 ### `poulpy-bin-fhe`
 

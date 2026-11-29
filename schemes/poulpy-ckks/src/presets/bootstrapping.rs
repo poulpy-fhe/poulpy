@@ -40,13 +40,13 @@
 //! 128 bits of security against [`RlweParams`], the rlwe-params table vendored in
 //! poulpy-core (see [`poulpy_core::security`]). The bound of each secret, the
 //! largest modulus any object under it may use, is the one at the degree of the
-//! ring the secret lives in. At rlwe-params v0.2.0:
+//! ring the secret lives in. At rlwe-params v0.3.0:
 //!
 //! | `N` | dense secret, weight 1024 | sparse secret, weight 32 |
 //! | --- | ---: | ---: |
-//! | `2^16` | 1707 | 342 |
-//! | `2^15` | 851 | 162 |
-//! | `2^14` | 424 | 77 |
+//! | `2^16` | 1707 | 265 |
+//! | `2^15` | 850 | 128 |
+//! | `2^14` | 423 | 62 |
 //!
 //! The bounds shape the keys: each key takes the digit of fewest rows whose
 //! modulus, auxiliary guard included, fits the bound of its secret (see
@@ -59,7 +59,7 @@
 //! The secret the keys are generated under is the caller's, and key generation
 //! checks nothing. A caller drawing another secret validates the preset under it,
 //! `preset.validate_security_128(&SecretSpec::of(&sk), &RlweParams)`: a ternary
-//! secret of weight 192 at `N = 2^16` is bounded at 1475 bits, below the 1680-bit
+//! secret of weight 192 at `N = 2^16` is bounded at 1436 bits, below the 1680-bit
 //! keys of the logN16 presets, and does not validate.
 //!
 //! The keys of a fold ([`CKKSFoldKeysLayout`](crate::layouts::CKKSFoldKeysLayout)), whose
@@ -938,7 +938,7 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
 ///
 /// The input and raised widths are 40 and 780 bits. The output has 140 usable
 /// bits (four levels) at the input scale. Total key moduli are bounded by
-/// 851 bits for the weight-1024 dense secret and 162 bits for the weight-32 sparse secret.
+/// 850 bits for the weight-1024 dense secret and 128 bits for the weight-32 sparse secret.
 pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
     build(
         "n15_d35_k180_p18_c2s",
@@ -1103,7 +1103,7 @@ pub fn all() -> Result<Vec<BootstrappingPreset>> {
 }
 
 /// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 109 bits, at least 22
-/// bits of precision on the data slots. The input and raised widths are 59 and 386 bits. It measures 22.96 bits at
+/// bits of precision on the data slots. The input and raised widths are 59 and 386 bits. It measures 22.97 bits at
 /// least, on 64 values of `U32_45`, the unit it was measured on: the other units of 30 bits of suppression or more that
 /// its check admits, and the batch sizes the precision test does not run, are not measured.
 ///
@@ -1491,11 +1491,11 @@ mod tests {
         );
         assert_eq!(
             (preset.dense_secret_hamming_weight(), preset.max_dense_modulus()),
-            (1024, 851)
+            (1024, 850)
         );
         assert_eq!(
             (preset.sparse_secret_hamming_weight(), preset.max_sparse_modulus()),
-            (32, 162)
+            (32, 128)
         );
 
         let keys = preset.keys_layout();
@@ -1609,7 +1609,7 @@ mod tests {
         };
         assert_eq!(
             err.to_string(),
-            "rotation key: a digit of 52 bits on a 1155-bit input needs a modulus of 1248 bits, above 851"
+            "rotation key: a digit of 52 bits on a 1155-bit input needs a modulus of 1248 bits, above 850"
         );
         // The table has no row at degree 2^11, which schedules of ten layers fill.
         const C2S_11: &[(usize, usize)] = &[(3, 1), (3, 64), (2, 8), (2, 2)];
@@ -1651,7 +1651,7 @@ mod tests {
         let narrow = narrow.with_output_k(narrow.input_k() + 5 * narrow.log_delta()).unwrap();
         let halved = narrow.with_log_n(15, C2S, S2C).unwrap();
         assert_eq!(halved.n(), 1 << 15);
-        assert_eq!((halved.max_dense_modulus(), halved.max_sparse_modulus()), (851, 162));
+        assert_eq!((halved.max_dense_modulus(), halved.max_sparse_modulus()), (850, 128));
         assert_eq!(
             (halved.input_k(), halved.output_k(), halved.bootstrap_k()),
             (narrow.input_k(), narrow.output_k(), narrow.bootstrap_k())
@@ -1699,7 +1699,7 @@ mod tests {
         );
 
         // The keys of the raised width, under the dense bound.
-        assert_eq!((preset.max_dense_modulus(), preset.max_sparse_modulus()), (1707, 342));
+        assert_eq!((preset.max_dense_modulus(), preset.max_sparse_modulus()), (1707, 265));
         let keys = preset.keys_layout();
         let wide = preset.widest_rotation_key();
         assert_eq!(
@@ -1766,7 +1766,7 @@ mod tests {
         let keys = preset.keys_layout();
         let encapsulation = keys.encapsulation.as_ref().unwrap();
 
-        assert_eq!((preset.max_dense_modulus(), preset.max_sparse_modulus()), (1707, 342));
+        assert_eq!((preset.max_dense_modulus(), preset.max_sparse_modulus()), (1707, 265));
         let key = preset.widest_rotation_key();
         assert_eq!(
             (
@@ -1879,14 +1879,14 @@ mod tests {
     fn a_gap_below_the_sparse_bound_of_its_keys_is_refused() {
         const C2S: &[(usize, usize)] = &[(3, 1), (3, 256), (2, 32), (2, 8), (2, 2)];
         const S2C: &[(usize, usize)] = &[(3, 4), (3, 32), (6, 2048)];
-        // The weight-32 secret of degree 2^13 is bounded at 37 bits, below the 48-bit input of the dense-to-sparse key,
+        // The weight-32 secret of degree 2^13 is bounded at 31 bits, below the 48-bit input of the dense-to-sparse key,
         // which no digit fits. The shaping refuses it before the validation sees a key.
         let Err(err) = n16_d35_k733_p20_s2c().unwrap().with_log_gap(3, C2S, S2C) else {
-            panic!("the dense-to-sparse key fits a 37-bit bound");
+            panic!("the dense-to-sparse key fits a 31-bit bound");
         };
         assert_eq!(
             err.to_string(),
-            "dense-to-sparse key: a digit of 52 bits on a 48-bit input needs a modulus of 104 bits, above 37"
+            "dense-to-sparse key: a digit of 52 bits on a 48-bit input needs a modulus of 104 bits, above 31"
         );
     }
 
@@ -1919,7 +1919,7 @@ mod tests {
     #[test]
     fn fold_keys_are_checked_under_the_secret_of_their_samples() {
         // Inputs of degree 2^14 folded into the logN16 C2S-first preset: the outbound key covers the
-        // 636-bit output under the input secret, bounded at 424 bits at that degree.
+        // 636-bit output under the input secret, bounded at 423 bits at that degree.
         let preset = n16_d35_k636_p20_c2s().unwrap();
         let key = |n: u32, dnum: u32| GGLWELayout {
             n: Degree(n),
@@ -1949,7 +1949,7 @@ mod tests {
                 secret: input,
                 what: "outbound ring-switch key".into(),
                 log_q: 13 * 52 + 68,
-                max_log_q: 424,
+                max_log_q: 423,
             })
         );
         // Under that bound, every key validates.
@@ -2013,8 +2013,8 @@ mod tests {
                 target_bits: 128,
                 secret: secrets.dense,
                 what: "rotation key".into(),
-                log_q: 852,
-                max_log_q: 851,
+                log_q: 851,
+                max_log_q: 850,
             })
         );
         // A dense secret the table has no cell for, such as a structured one, validates nothing.
@@ -2032,7 +2032,7 @@ mod tests {
         let light = SecretSpec::new(preset.n(), Distribution::TernaryFixed(192));
         assert!(matches!(
             preset.validate_security_128(&light, &RlweParams),
-            Err(CoreError::SecurityBoundExceeded { max_log_q: 1475, .. })
+            Err(CoreError::SecurityBoundExceeded { max_log_q: 1436, .. })
         ));
     }
 
