@@ -4,7 +4,7 @@ use poulpy_core::{
     GLWEBytesOf, GLWECopy, GLWENormalize,
     layouts::{
         BSGSMeta, GGLWEInfos, GLWELayout, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos,
-        SetBSGSMeta, SetK, prepared::GLWETensorKeyPreparedToBackendRef,
+        Rank, SetBSGSMeta, SetK, prepared::GLWETensorKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
@@ -16,7 +16,10 @@ use crate::{
         CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
     checked_log_budget_sub, ckks_ensure, ckks_ensure_operand,
-    eval_lut::{ckks_eval_lut, ckks_eval_lut_binary, ckks_eval_lut_from_basis, ckks_lut_power_basis},
+    eval_lut::{
+        ckks_eval_lut, ckks_eval_lut_binary, ckks_eval_lut_from_basis, ckks_lut_power_basis, lut_batch_shares_basis,
+        lut_power_basis_count,
+    },
     layouts::{
         BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys, CKKSCiphertextOwned, CKKSEvalModInfos,
         CKKSPlaintextOwned, EncodedLut, EncodedLutKind, ScratchArenaTakeCKKSCiphertext,
@@ -37,7 +40,8 @@ const EVAL_LUT_OP: &str = "ckks_eval_lut";
 /// [`impl_ckks_bootstrapping_reference_full`](crate::oep::impl_ckks_bootstrapping_reference_full).
 pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
     /// Scratch upper bound for [`Self::ckks_eval_lut_reference`]: the halves and accumulator beside one
-    /// LUT-evaluation temporary, so the bound does not grow with `luts.len()`.
+    /// LUT-evaluation temporary, and for a batch sharing one power basis, its exponential and powers, so the bound
+    /// grows with `luts.len()` only through the union of their schedules.
     fn ckks_eval_lut_tmp_bytes_reference<R, A, P, F>(
         &self,
         res: &R,
@@ -62,8 +66,19 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         let (boot_layout, a_layout) = bootstrap_layouts(res, a);
         let boot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&boot_layout));
         let a_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&a_layout));
-        // The two halves of `a` and the accumulator, beside one LUT-evaluation temporary.
-        let carved = 2 * a_bytes + 2 * boot_bytes;
+        // The two halves of `a` and the accumulator, beside one LUT-evaluation temporary, and a shared power basis.
+        let basis = if lut_batch_shares_basis(luts) {
+            let power = |layout: &GLWELayout| {
+                BE::scratch_aligned(module.glwe_bytes_of_from_infos(&GLWELayout {
+                    rank: Rank(1),
+                    ..*layout
+                }))
+            };
+            lut_power_basis_count(luts) * power(&boot_layout.glwe_layout).max(power(&res.glwe_layout()))
+        } else {
+            0
+        };
+        let carved = 2 * a_bytes + 2 * boot_bytes + basis;
         let tsk = &keys_layout.tensor_key;
         let mut nested = 0;
         if let Some(eval_mod) = plan
@@ -182,7 +197,7 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
                 scratch.available()
             );
         }
-        let shared = luts.len() > 1 && luts.iter().all(|lut| lut.general_series().is_some());
+        let shared = lut_batch_shares_basis(luts);
         let boot_layout = bootstrap_layouts(&res[0], a).0.glwe_layout;
         let message_slots = plan.message().map_or(a.slots(), |message| message.slots);
         scratch.scope(|scratch| {
@@ -208,14 +223,14 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
             // otherwise the first LUT's consumption would clamp every later one.
             let acc_meta = acc.meta();
             if shared {
-                let basis = ckks_lut_power_basis(
+                let (basis, mut scratch) = ckks_lut_power_basis(
                     module,
                     &mut i0,
                     &boot_layout,
                     eval_mod_standard(OP, plan)?,
                     luts,
                     tensor_key,
-                    &mut scratch,
+                    scratch.borrow(),
                 )?;
                 for (ct_out, lut) in res.iter_mut().zip(luts) {
                     acc.set_meta(acc_meta);
@@ -371,17 +386,17 @@ where
             k: outs[0].k(),
             rank: outs[0].rank(),
         };
-        let basis = ckks_lut_power_basis(
+        let (basis, mut scratch) = ckks_lut_power_basis(
             module,
             ct,
             &layout,
             eval_mod_standard(EVAL_LUT_OP, plan)?,
             luts,
             tensor_key,
-            scratch,
+            scratch.borrow(),
         )?;
         for (out, lut) in outs.iter_mut().zip(luts) {
-            ckks_eval_lut_from_basis(module, out, lut, &basis, keys, tensor_key, scratch)?;
+            ckks_eval_lut_from_basis(module, out, lut, &basis, keys, tensor_key, &mut scratch)?;
         }
         return Ok(());
     }
