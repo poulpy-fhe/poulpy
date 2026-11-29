@@ -9,7 +9,7 @@
 //! [`CKKSEvalModOps`](crate::api::CKKSEvalModOps).
 
 use crate::layouts::validation::ensure_baby_steps;
-use crate::{CKKSResult as Result, Scale, checked_log_budget_sub, ckks_ensure_operand};
+use crate::{CKKSResult as Result, checked_log_budget_sub, ckks_ensure_operand};
 use poulpy_core::layouts::{GetTensorKey, IntPolyInfos};
 use poulpy_core::oep::GLWEMulPlainImpl;
 use poulpy_core::{
@@ -392,9 +392,7 @@ where
         let (mut wide, mut nested) = scratch_local.take_ckks_ciphertext_scratch(&wide_layout, res.meta());
         square_wide_into(OP, module, &mut wide, &*res, tsk, lambda, &mut nested)?;
         if let Some(constant) = step {
-            let mut meta = wide.meta();
-            meta.scale = Scale::Log(wide.log_delta() - 1);
-            wide.set_meta(meta);
+            wide.set_meta(crate::ckks_doubled_meta(wide.meta()));
             module.ckks_sub_assign(&mut wide, constant, &mut nested)?;
         }
         res.set_k((wide.log_budget() + log_delta_out).into());

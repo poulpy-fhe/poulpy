@@ -1049,8 +1049,11 @@ impl<F, P> EvalMod<F, P> {
     /// `log_budget` bits consumed evaluating the pipeline on an input ciphertext
     /// of scale `input_log_delta`: base polynomial (heaviest BSGS chain) + the
     /// `f_mod_log_interval_reduction` range-extension squarings (`ct×ct`,
-    /// `input_log_delta` each) + the optional arcsine inverse. Matches the actual
-    /// runtime consumption and [`EvalModPlan::consumed_bits`].
+    /// `input_log_delta` each) + the optional arcsine inverse. A plan that counts
+    /// its doubling, on a replicated layout, builds each Chebyshev power, its `T₂`
+    /// fold included, and each range-extension squaring one bit cheaper, from the
+    /// weighted replay of its base. Matches the actual runtime consumption and
+    /// [`EvalModPlan::consumed_bits`].
     pub fn consumed_bits(&self) -> usize {
         let coeff = ckks_log_delta(&self.plan.coeffs_meta.meta);
         let log_delta = self.plan.f_mod_log_delta;

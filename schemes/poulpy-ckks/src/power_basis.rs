@@ -6,7 +6,7 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, power_basis_gen_count, split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -206,9 +206,7 @@ where
     BE: Backend,
     C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
 {
-    let mut meta = ct.meta();
-    meta.scale = Scale::Log(ct.log_delta() - 1);
-    CKKSCiphertextViewRef::relabelled(ct, meta)
+    CKKSCiphertextViewRef::relabelled(ct, crate::ckks_doubled_meta(ct.meta()))
 }
 
 /// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the doubling counted in the rescale: the product

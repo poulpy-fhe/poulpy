@@ -2884,6 +2884,17 @@ impl EvalModCase {
         }
     }
 
+    /// The even cosine on `T_2` of its input, whose fold counts its doubling on a replicated layout.
+    fn even() -> Self {
+        Self {
+            plan: EvalModPlan {
+                eval_mod_type: EvalModType::CosHKEven,
+                ..eval_mod_plan()
+            },
+            log_delta_in: 36,
+        }
+    }
+
     /// The complex exponential, whose last complex squaring is fused.
     fn complex() -> Self {
         Self {
@@ -2996,9 +3007,16 @@ where
         module,
         &mut compile.borrow(),
     )?;
+    let in_log_budget = ct.log_budget();
     with_scratch::<BE, _>(module.ckks_eval_mod_tmp_bytes(&res, &ct, &eval_mod, &tsk_layout), |s| {
         module.ckks_eval_mod(&mut res, &mut ct, &eval_mod, &tsk, s)
     })?;
+    assert_eq!(
+        in_log_budget - res.log_budget(),
+        eval_mod.consumed_bits(),
+        "EvalMod {:?} consumed bits",
+        plan.eval_mod_type
+    );
     let scale = eval_mod.range_extension_scale();
     let (f_mod_poly, f_mod_inv_poly) = (eval_mod.f_mod_poly, eval_mod.f_mod_inv_poly);
     assert_eq!(res.slot_layout(), slot_layout);
@@ -3085,6 +3103,8 @@ where
         shaped >= 30.0 && shaped >= full + 25.0,
         "EvalMod with an inverse from 2^24: {shaped:.2} bits against {full:.2} for a full layout"
     );
+    // The even cosine on `T_2`, for its budget use, which `eval_mod_precision` asserts.
+    eval_mod_gain::<BE, F, Rg>(&params, module, host_module, EvalModCase::even())?;
     // A packed plan off a replicated layout of two values or more, or other than a cosine without inverse.
     let mut compile = ScratchOwned::<BE>::alloc(module.ckks_encoding_host_tmp_bytes(params.n));
     let mut compiled = |plan: EvalModPlan| {

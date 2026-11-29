@@ -1495,6 +1495,23 @@ mod tests {
         }
     }
 
+    /// With power-basis build steps one bit cheaper than the giant-step products, the replay of a degree-15 Chebyshev
+    /// polynomial at `(Δ_power, Δ_in, Δ_coeff) = (27, 28, 26)` keeps one bit on its heaviest chain, 111 bits against 112,
+    /// and 136 against 138 under `MinMult`: the base of the replicated presets' EvalMod at `2^28`.
+    #[test]
+    fn consumed_bits_with_cheaper_power_steps() {
+        let bits =
+            |strategy, power| bsgs_consumed_bits_with_power_steps(15, strategy, Parity::Full, Basis::Chebyshev, power, 28, 26);
+        assert_eq!(
+            (bits(SplitStrategy::MinDepth, 28), bits(SplitStrategy::MinDepth, 27)),
+            (112, 111)
+        );
+        assert_eq!(
+            (bits(SplitStrategy::MinMult, 28), bits(SplitStrategy::MinMult, 27)),
+            (138, 136)
+        );
+    }
+
     #[test]
     fn change_of_basis_maps_interval_endpoints() {
         // Monomial: identity regardless of interval.
