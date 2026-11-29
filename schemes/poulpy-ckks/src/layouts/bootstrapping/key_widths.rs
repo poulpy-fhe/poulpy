@@ -246,23 +246,18 @@ impl StageWidths<'_> {
         }
     }
 
-    /// Widest ciphertext EvalMod relinearizes, in bits, for an input of scale `2^input_log_delta`: the `k` its
-    /// products look the tensor key up at. EvalMod reads the low-precision CoeffsToSlots alone, with or without the
-    /// EvalRound+ bypass.
-    ///
-    /// EvalMod relabels its input at its own scale and keeps its budget, so its widest product is at that budget plus
-    /// `f_mod_log_delta`. The budget is what CoeffsToSlots and the product by `u` leave of the raised width above the
-    /// scale the raise labels: EvalMod's own scale (C2S-first), or the input scale, the message ratio and both guard
-    /// bits (S2C-first), the ratio of the LUTs on a functional plan, whose LUT step reads its EvalMod at that budget.
-    pub(crate) fn eval_mod_relinearization_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        let f_mod_log_delta = self.eval_mod.f_mod_log_delta;
+    /// Budget of EvalMod's input, for an input of scale `2^input_log_delta`. EvalMod reads the low-precision
+    /// CoeffsToSlots alone, with or without the EvalRound+ bypass, relabels its input at its own scale and keeps its
+    /// budget: what CoeffsToSlots and the product by `u` leave of the raised width above the scale the raise labels,
+    /// EvalMod's own scale (C2S-first), or the input scale, the message ratio and both guard bits (S2C-first), the ratio
+    /// of the LUTs on a functional plan, whose LUT step reads its EvalMod at that budget.
+    pub(crate) fn eval_mod_log_budget(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         let raised_log_delta = match self.pipeline {
-            BootstrappingPipeline::C2SFirst => f_mod_log_delta,
+            BootstrappingPipeline::C2SFirst => self.eval_mod.f_mod_log_delta,
             BootstrappingPipeline::S2CFirst => self.raised_log_delta(input_log_delta),
         };
         // On a non-functional plan, `stage_starts` refuses a `bootstrap_k` too narrow for EvalMod before any key lookup.
-        self.eval_mod
-            .relinearization_k(self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta))
+        self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta)
     }
 
     /// The scale an S2C-first raise labels for an input of scale `2^input_log_delta`: the input scale, the message ratio
@@ -279,18 +274,16 @@ impl StageWidths<'_> {
         if self.functional_log_msg_ratio.is_none() || self.functional_eval_mod {
             return self.eval_mod_product_k(bootstrap_k, input_log_delta);
         }
-        let raised_log_delta = self.raised_log_delta(input_log_delta);
-        let log_budget = self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta);
-        let phase_log_delta = raised_log_delta - self.c2s_guard_bits - self.s2c_guard_bits;
+        let log_budget = self.eval_mod_log_budget(bootstrap_k, input_log_delta);
+        let phase_log_delta = self.raised_log_delta(input_log_delta) - self.c2s_guard_bits - self.s2c_guard_bits;
         lut_product_k(self.eval_mod, false, self.eval_mod.slot_layout(), log_budget, phase_log_delta)
     }
 
-    /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up:
-    /// [`Self::eval_mod_relinearization_k`], wider on a replicated layout, whose products are computed their shaping
-    /// depth under the scale. The bootstrap entry check refuses a tensor key that does not decompose it.
+    /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up, on the budget
+    /// [`Self::eval_mod_log_budget`] (`EvalModPlan::product_key_k`). The bootstrap entry check refuses a tensor key that
+    /// does not decompose it.
     pub(crate) fn eval_mod_product_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        let log_delta = self.eval_mod.f_mod_log_delta;
-        let depth = crate::shaping::product_depth(self.eval_mod.slot_layout(), log_delta).unwrap_or(0);
-        self.eval_mod_relinearization_k(bootstrap_k, input_log_delta) + depth.saturating_sub(log_delta)
+        self.eval_mod
+            .product_key_k(self.eval_mod_log_budget(bootstrap_k, input_log_delta))
     }
 }

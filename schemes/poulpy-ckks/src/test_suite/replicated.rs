@@ -3211,7 +3211,7 @@ where
         let log_n = params.n.ilog2() as usize;
         let (factored, first_factor_on_raise) = transforms;
         let packed = pack && 4 << (layout.log_k() + layout.log_r()) <= params.n;
-        let eval_mod = paper_eval_mod(&layout).with_packed(packed);
+        let eval_mod = paper_eval_mod(&layout, log_n).with_packed(packed);
         // The first factor on the raise at a scale whose diagonals' headroom adds a limb to its keys' terms.
         let raised = first_factor_on_raise.then(|| limb_crossing_log_delta(params.base2k));
         let plan = replicated_plan_with(layout, log_n, factored, raised, eval_mod, Some(16))?;
@@ -3498,7 +3498,7 @@ where
     let mut k = 2;
     while k <= max_slots {
         let log_k = k.trailing_zeros() as usize;
-        let eval_mod = paper_eval_mod(&ShapingUnit::U4_15.layout(log_k as u8)?);
+        let eval_mod = paper_eval_mod(&ShapingUnit::U4_15.layout(log_k as u8)?, module.n().ilog2() as usize);
         let meta = CoeffsMeta::from_delta_budget(26, 0);
         let dft = |kind| DFTPlan::new(kind, vec![(log_k, 1)], DFTOutputFormat::SplitRealAndImag, meta);
         let decode = one_factor_matrix::<F>(&dft(DFTType::Decode)?);
@@ -3614,7 +3614,7 @@ pub(crate) fn replicated_plan(
     hamming_weight: Option<usize>,
 ) -> Result<BootstrappingPlan> {
     let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
-    let eval_mod = paper_eval_mod(&layout).with_packed(packed);
+    let eval_mod = paper_eval_mod(&layout, log_n).with_packed(packed);
     replicated_plan_with(layout, log_n, factored, None, eval_mod, hamming_weight)
 }
 

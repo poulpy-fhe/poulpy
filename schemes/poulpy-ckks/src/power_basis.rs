@@ -6,7 +6,7 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, power_basis_gen_count, split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -14,7 +14,9 @@ use crate::{
     CKKSCtBounds, CKKSInfos, SetCKKSInfos,
     api::{CKKSMulOps, CKKSPow2Ops, CKKSSubOps},
     checked_mul_ct_log_budget,
-    layouts::{CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
+    layouts::{
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextViewMut, CKKSCiphertextViewRef, ScratchArenaTakeCKKSCiphertext,
+    },
 };
 
 pub use crate::api::{Basis, Parity};
@@ -197,10 +199,61 @@ where
     .gen_power(basis, n, scratch)
 }
 
-/// The CKKS products of a Chebyshev basis, split by [`split_degree`]: `2 T_a T_b - T_|a - b|`, normalized once.
+/// `ct` read one bit coarser, its value doubled, its data borrowed: the operand of a product whose doubling is counted
+/// in its rescale.
+pub(crate) fn doubled_view<'c, BE, C, Rg: Ring>(ct: &'c C) -> CKKSCiphertextViewRef<'c, BE, Rg>
+where
+    BE: Backend,
+    C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+{
+    let mut meta = ct.meta();
+    meta.scale = Scale::Log(ct.log_delta() - 1);
+    CKKSCiphertextViewRef::relabelled(ct, meta)
+}
+
+/// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the doubling counted in the rescale: the product
+/// of operands read one bit coarser lands one bit coarser, which keeps one bit of budget, and is relabelled back, so it
+/// takes one rounding at the scale of its result.
+pub(crate) fn ckks_double_product_into<BE, D, A, B, H, Rg: Ring>(
+    module: &Module<BE>,
+    dst: &mut D,
+    a: &A,
+    b: Option<&B>,
+    tsk: &H,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<()>
+where
+    BE: Backend,
+    Module<BE>: CKKSMulOps<BE, Rg> + CKKSPow2Ops<BE, Rg>,
+    D: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+    A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    H: GetTensorKey<BE, Rg>,
+{
+    let a2 = doubled_view::<BE, _, Rg>(a);
+    match b {
+        None => module.ckks_square_into(dst, &a2, tsk, scratch)?,
+        Some(b) => module.ckks_mul_into(dst, &a2, &doubled_view::<BE, _, Rg>(b), tsk, scratch)?,
+    }
+    Ok(module.ckks_div_pow2_assign(1, dst)?)
+}
+
+/// `k` of [`ckks_double_product_into`] of `a` by `b`.
+pub(crate) fn double_product_k<BE, A, B, Rg: Ring>(a: &A, b: &B) -> Result<usize>
+where
+    BE: Backend,
+    A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+{
+    mul_ct_k("ckks_mul_into", &doubled_view::<BE, _, Rg>(a), &doubled_view::<BE, _, Rg>(b))
+}
+
+/// The CKKS products of a Chebyshev basis, split by [`split_degree`]: `2 T_a T_b - T_|a - b|`, normalized once. With
+/// `count_doubling`, the doubling is counted in the product's rescale ([`ckks_double_product_into`]).
 struct ChebyshevProducts<'m, BE: Backend, H, Rg> {
     module: &'m Module<BE>,
     tsk: &'m H,
+    count_doubling: bool,
     ring: PhantomData<Rg>,
 }
 
@@ -225,19 +278,29 @@ where
         let (module, tsk) = (self.module, self.tsk);
         let a_val = basis.get_stored(a).expect("the generator stores a first");
         let b_val = basis.get_stored(b).expect("the generator stores b first");
-        let k = mul_ct_k(if a == b { "ckks_square_into" } else { "ckks_mul_into" }, a_val, b_val)?;
+        let k = if self.count_doubling {
+            double_product_k::<BE, _, _, Rg>(a_val, b_val)?
+        } else {
+            mul_ct_k(if a == b { "ckks_square_into" } else { "ckks_mul_into" }, a_val, b_val)?
+        };
         let layout = power_layout(a_val, k);
         let (mut result, mut scratch) = A::carve(module, &layout, scratch);
 
         // `2·T_a·T_b − T_c`, normalized once at the end.
-        scratch.scope(|scratch| -> Result<()> {
-            let (mut product, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, GLWEPlaintextMeta::default());
-            if a == b {
-                module.ckks_square_into(&mut product, a_val, tsk, &mut scratch)?;
+        scratch.scope(|mut scratch| -> Result<()> {
+            if self.count_doubling {
+                ckks_double_product_into(module, &mut result, a_val, (a != b).then_some(b_val), tsk, &mut scratch)?;
             } else {
-                module.ckks_mul_into(&mut product, a_val, b_val, tsk, &mut scratch)?;
+                scratch.scope(|scratch| -> Result<()> {
+                    let (mut product, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, GLWEPlaintextMeta::default());
+                    if a == b {
+                        module.ckks_square_into(&mut product, a_val, tsk, &mut scratch)?;
+                    } else {
+                        module.ckks_mul_into(&mut product, a_val, b_val, tsk, &mut scratch)?;
+                    }
+                    Ok(module.ckks_double_into(&mut result, &product, &mut scratch)?)
+                })?;
             }
-            module.ckks_double_into(&mut result, &product, &mut scratch)?;
 
             if a == b {
                 module.ckks_sub_one_assign(&mut result, &mut scratch)?;
@@ -257,6 +320,7 @@ fn gen_chebyshev<'a, BE, A, H, Rg: Ring>(
     n: usize,
     module: &Module<BE>,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -272,6 +336,7 @@ where
     ChebyshevProducts {
         module,
         tsk,
+        count_doubling,
         ring: PhantomData::<Rg>,
     }
     .gen_power(basis, n, scratch)
@@ -319,7 +384,8 @@ pub(crate) fn populated_powers_union(schedules: impl IntoIterator<Item = (usize,
 }
 
 /// Computes every power of a polynomial of `degree` into `basis`, in the storage of its entries, and returns what is left
-/// of `scratch`.
+/// of `scratch`. With `count_doubling`, a Chebyshev basis counts the doubling of each product in its rescale.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn populate_in<'a, BE, A, H, Rg: Ring>(
     basis: &mut PowerBasis<A>,
     degree: usize,
@@ -327,6 +393,7 @@ pub(crate) fn populate_in<'a, BE, A, H, Rg: Ring>(
     parity: Parity,
     module: &Module<BE>,
     tsk: &H,
+    count_doubling: bool,
     mut scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -348,7 +415,7 @@ where
     for n in populate_targets(degree, log_split, parity) {
         scratch = match basis.basis() {
             Basis::Monomial => gen_monomial(basis, n, module, tsk, scratch)?,
-            Basis::Chebyshev => gen_chebyshev(basis, n, module, tsk, scratch)?,
+            Basis::Chebyshev => gen_chebyshev(basis, n, module, tsk, count_doubling, scratch)?,
         };
     }
     Ok(scratch)
@@ -371,7 +438,7 @@ impl<BE: Backend, Rg: Ring> CKKSPowerBasisGen<BE, Rg> for PowerBasis<CKKSCiphert
         CKKSCiphertextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetTensorKey<BE, Rg>,
     {
-        gen_chebyshev(self, n, module, tsk, scratch.borrow()).map(|_| ())
+        gen_chebyshev(self, n, module, tsk, false, scratch.borrow()).map(|_| ())
     }
 
     fn populate<H>(
@@ -388,7 +455,7 @@ impl<BE: Backend, Rg: Ring> CKKSPowerBasisGen<BE, Rg> for PowerBasis<CKKSCiphert
         CKKSCiphertextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetTensorKey<BE, Rg>,
     {
-        populate_in(self, degree, log_split, parity, module, tsk, scratch.borrow()).map(|_| ())
+        populate_in(self, degree, log_split, parity, module, tsk, false, scratch.borrow()).map(|_| ())
     }
 }
 

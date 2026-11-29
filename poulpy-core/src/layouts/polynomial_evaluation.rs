@@ -82,6 +82,18 @@ impl PolynomialInputTransform {
             Self::SquareTimesInput | Self::ChebyshevT2TimesInput => 2,
         }
     }
+
+    /// Bits the transform consumes, its square `input_log_delta` and its `T₂` `power_log_delta`, the weight of a
+    /// Chebyshev power step, then its product by the input `input_log_delta`.
+    fn consumed_bits(self, input_log_delta: usize, power_log_delta: usize) -> usize {
+        match self {
+            Self::Identity => 0,
+            Self::Square => input_log_delta,
+            Self::SquareTimesInput => 2 * input_log_delta,
+            Self::ChebyshevT2 => power_log_delta,
+            Self::ChebyshevT2TimesInput => power_log_delta + input_log_delta,
+        }
+    }
 }
 
 // ── BSGS split-strategy planning ─────────────────────────────────────────────
@@ -401,16 +413,42 @@ pub fn bsgs_consumed_bits(
     (pure_depth * input_log_delta).max(ctpt_depth * input_log_delta + coeff_log_delta)
 }
 
-/// Faithful replay of the homomorphic BSGS schedule: flat baby-step list,
-/// iterative giant-step pairing (`b = b·Xᵍˢᵖ + a`), trailing-constant fold.
-/// It computes the same heaviest-chain weight as [`bsgs_consumed_bits`] and is kept as the
-/// structure-exact reference the closed form is tested against.
-#[cfg(test)]
-fn bsgs_consumed_bits_reference(
+/// [`bsgs_consumed_bits`] when each power-basis build step consumes `power_log_delta` bits and each giant-step `ct×ct`
+/// `input_log_delta`: a Chebyshev basis that counts the doubling of `2·T_a·T_b − T_c` in its rescale builds each power
+/// one bit cheaper. Equal weights take the closed form, others the schedule replay.
+pub fn bsgs_consumed_bits_with_power_steps(
     degree: usize,
     strategy: SplitStrategy,
     parity: Parity,
     basis: Basis,
+    power_log_delta: usize,
+    input_log_delta: usize,
+    coeff_log_delta: usize,
+) -> usize {
+    if power_log_delta == input_log_delta {
+        return bsgs_consumed_bits(degree, strategy, parity, basis, input_log_delta, coeff_log_delta);
+    }
+    bsgs_consumed_bits_replay(
+        degree,
+        strategy,
+        parity,
+        basis,
+        power_log_delta,
+        input_log_delta,
+        coeff_log_delta,
+    )
+}
+
+/// Faithful replay of the homomorphic BSGS schedule: flat baby-step list,
+/// iterative giant-step pairing (`b = b·Xᵍˢᵖ + a`), trailing-constant fold, each power-basis build step weighing
+/// `power_log_delta` and each giant-step `ct×ct` `input_log_delta`.
+/// With equal weights it computes the same heaviest-chain weight as [`bsgs_consumed_bits`], which is tested against it.
+fn bsgs_consumed_bits_replay(
+    degree: usize,
+    strategy: SplitStrategy,
+    parity: Parity,
+    basis: Basis,
+    power_log_delta: usize,
     input_log_delta: usize,
     coeff_log_delta: usize,
 ) -> usize {
@@ -444,7 +482,7 @@ fn bsgs_consumed_bits_reference(
         if highest == 0 {
             0
         } else {
-            power_basis_depth(highest) * input_log_delta + coeff_log_delta
+            power_basis_depth(highest) * power_log_delta + coeff_log_delta
         }
     };
 
@@ -459,7 +497,7 @@ fn bsgs_consumed_bits_reference(
             let is_last = i + 1 == active.len();
             if !is_last && active[i].0 == active[i + 1].0 {
                 let gsp = (active[i].0 + 1).next_power_of_two();
-                let x_pow = power_basis_depth(gsp) * input_log_delta;
+                let x_pow = power_basis_depth(gsp) * power_log_delta;
                 // b = b·Xᵍˢᵖ (ct×ct) then + a.
                 let combined = (x_pow.max(active[i + 1].1) + input_log_delta).max(active[i].1);
                 next.push((2 * gsp - 1, combined));
@@ -479,7 +517,7 @@ fn bsgs_consumed_bits_reference(
     let mut consumed = active[0].1;
     if can_fold {
         // res += X^degree · last_const (build `ct×ct`s + one `ct×pt`).
-        consumed = consumed.max(power_basis_depth(degree) * input_log_delta + coeff_log_delta);
+        consumed = consumed.max(power_basis_depth(degree) * power_log_delta + coeff_log_delta);
     }
     consumed
 }
@@ -487,7 +525,6 @@ fn bsgs_consumed_bits_reference(
 /// Degree-only replay of [`decompose_bsgs_coeffs`] collecting the flat baby-step
 /// degree list (basis-independent: both monomial and Chebyshev factorizations
 /// split at the same `next_power`). Honors the `MinDepth` leading-split recursion.
-#[cfg(test)]
 fn collect_baby_step_degrees(
     degree: usize,
     log_split: usize,
@@ -519,7 +556,6 @@ fn collect_baby_step_degrees(
 /// Multiplicative depth (chained `ct×ct`) to build the power-basis element of
 /// index `i`, via the same balanced [`split_degree`] recursion the evaluator
 /// uses. `X¹` (the input) has depth 0.
-#[cfg(test)]
 fn power_basis_depth(i: usize) -> usize {
     if i <= 1 {
         0
@@ -1062,14 +1098,26 @@ impl<C> BSGSPolynomial<C> {
     ///   split): the deepest chain includes the baby-step `ct×pt`, so the top
     ///   weight is `coeff`.
     pub fn consumed_bits(&self, input_log_delta: usize, coeff_log_delta: usize) -> usize {
-        bsgs_consumed_bits(
+        self.consumed_bits_with_power_steps(input_log_delta, input_log_delta, coeff_log_delta)
+    }
+
+    /// [`Self::consumed_bits`] with each Chebyshev power step, the input transform's `T₂` included, consuming
+    /// `power_log_delta` bits ([`bsgs_consumed_bits_with_power_steps`]).
+    pub fn consumed_bits_with_power_steps(
+        &self,
+        input_log_delta: usize,
+        power_log_delta: usize,
+        coeff_log_delta: usize,
+    ) -> usize {
+        bsgs_consumed_bits_with_power_steps(
             self.degree,
             self.split_strategy,
             self.parity,
             self.basis,
+            power_log_delta,
             input_log_delta,
             coeff_log_delta,
-        ) + self.input_transform.extra_depth() * input_log_delta
+        ) + self.input_transform.consumed_bits(input_log_delta, power_log_delta)
     }
 
     /// Returns the encoded coefficients of every baby step.
@@ -1410,7 +1458,7 @@ mod tests {
     }
 
     /// The closed-form [`bsgs_consumed_bits`] must equal the structure-exact
-    /// schedule replay [`bsgs_consumed_bits_reference`] for every degree, both
+    /// schedule replay [`bsgs_consumed_bits_replay`] for every degree, both
     /// strategies, both bases, and a spread of `(Δ_in, Δ_coeff)` orderings
     /// (including `Δ_in < Δ_coeff`, equal, and zeros).
     #[test]
@@ -1421,7 +1469,7 @@ mod tests {
                 for degree in 2..=511usize {
                     for &(din, dco) in &deltas {
                         let got = bsgs_consumed_bits(degree, strategy, Parity::Full, basis, din, dco);
-                        let want = bsgs_consumed_bits_reference(degree, strategy, Parity::Full, basis, din, dco);
+                        let want = bsgs_consumed_bits_replay(degree, strategy, Parity::Full, basis, din, din, dco);
                         assert_eq!(got, want, "degree {degree} {strategy:?} {basis:?} din={din} dco={dco}");
                     }
                 }
@@ -1439,7 +1487,7 @@ mod tests {
                 for degree in (3..=511usize).step_by(2) {
                     for &(din, dco) in &deltas {
                         let got = bsgs_consumed_bits(degree, strategy, Parity::Odd, basis, din, dco);
-                        let want = bsgs_consumed_bits_reference(degree, strategy, Parity::Odd, basis, din, dco);
+                        let want = bsgs_consumed_bits_replay(degree, strategy, Parity::Odd, basis, din, din, dco);
                         assert_eq!(got, want, "degree {degree} {strategy:?} {basis:?} din={din} dco={dco}");
                     }
                 }

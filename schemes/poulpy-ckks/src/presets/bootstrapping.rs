@@ -1103,15 +1103,14 @@ pub fn all() -> Result<Vec<BootstrappingPreset>> {
 }
 
 /// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 109 bits, at least 21
-/// bits of precision on the data slots. The input and raised widths are 59 and 391 bits, 407 on `U8_40`. It measures
-/// 21.39 bits at least, on 64 values of `U8_40` (22.93 on `U32_45`), the units it was measured on: the other units of 29
-/// bits of suppression or more that its check admits, and the batch sizes the precision test does not run, are not
-/// measured.
+/// bits of precision on the data slots. The input and raised widths are 59 and 386 bits. It measures 22.96 bits at
+/// least, on 64 values of `U32_45`, the unit it was measured on: the other units of 29 bits of suppression or more that
+/// its check admits, and the batch sizes the precision test does not run, are not measured.
 ///
 /// # Errors
 ///
 /// When the unit of `layout` suppresses fewer than 29 bits, the plan refuses `layout` at `N = 2^14`
-/// ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed the modulus bounds of the secrets.
+/// ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed the modulus bounds of the secrets, as for `U8_40`.
 pub fn n14_d20_k109_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
     build(
         "n14_d20_k109_p21_s2c",
@@ -1120,8 +1119,8 @@ pub fn n14_d20_k109_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 }
 
 /// Replicated preset at `N = 2^15`: 16 levels at `2^20`, outputs of 389 bits, at least 21 bits of precision. The input
-/// and raised widths are 59 and 671 bits, 687 on `U8_40`. It measures 21.61 bits at least, on 64 values of `U8_40`
-/// (22.99 on `U32_45`), the units it was measured on: the other units of 29 bits of suppression or more that its check
+/// and raised widths are 59 and 666 bits, 714 on `U8_40`. It measures 21.58 bits at least, on 64 values of `U8_40`
+/// (23.00 on `U32_45`), the units it was measured on: the other units of 29 bits of suppression or more that its check
 /// admits, and the batch sizes the precision test does not run, are not measured.
 ///
 /// # Errors
@@ -1138,8 +1137,8 @@ pub fn n15_d20_k389_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 /// Replicated preset at `N = 2^16`: 30 levels at `2^20`, outputs of 763 bits, at least 22 bits of precision. Each map
 /// is factored into two DFT factors and two placement factors, the `SlotsToCoeffs` diagonals at `2^30` and the inner
 /// `CoeffsToSlots` ones at `2^54`, the first `CoeffsToSlots` factor on the raise, whose keys replace the return key, for
-/// batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are 153 and 1153 bits, 1169 on `U8_40`.
-/// It measures 22.42 bits at least, on `2^10` values of `U32_45` (23.02 on 64 values of `U8_40`), the units it was
+/// batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are 153 and 1148 bits, 1196 on `U8_40`.
+/// It measures 22.27 bits at least, on `2^10` values of `U32_45` (23.07 on 64 values of `U8_40`), the units it was
 /// measured on: the other units of 30 bits of suppression or more that its check
 /// admits, and the batch sizes the precision test does not run, are not measured.
 ///
@@ -1206,7 +1205,7 @@ pub(crate) fn paper_spec(
         log_gap: 0,
         eval_mod: EvalModSpec {
             packed: 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n,
-            ..paper_eval_mod_spec(&layout)
+            ..paper_eval_mod_spec(&layout, log_n)
         },
         slot_layout: SlotLayout::Replicated(layout),
         transform_factors: 1,
@@ -1217,18 +1216,30 @@ pub(crate) fn paper_spec(
     }
 }
 
-/// The EvalMod of [`paper_spec`] for `layout`: the even cosine of degree 30 on `K = 16` with 3 double angles at `2^28`,
-/// or at `ceil(guard_bits) + 15` bits for a unit whose guards grow by more than 13 bits (`U4_15`, `U8_40`), constants at
-/// `2^26`. Entering EvalMod rounds with shaping at this scale, which leaves noise of about
-/// `2^(guard_bits + log2(sqrt(N)))` units on the guard slots; the polynomial and the double angles square the guards,
-/// which must stay well below one.
-pub(crate) fn paper_eval_mod_spec(layout: &ReplicatedLayout) -> EvalModSpec {
-    let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
+/// The EvalMod of [`paper_spec`] for `layout` at degree `2^log_n`: the even cosine of degree 30 on `K = 16` with 3 double
+/// angles at the scale [`guard_log_delta`], constants at `2^26`.
+pub(crate) fn paper_eval_mod_spec(layout: &ReplicatedLayout, log_n: usize) -> EvalModSpec {
     EvalModSpec {
         coeffs_log_delta: 26,
-        log_delta: 28.max(guard_bits.ceil() as usize + 15),
+        log_delta: guard_log_delta(layout, log_n),
         ..optimized_han_ki()
     }
+}
+
+/// Bits above the guard growth and `log2(N/12)/2` at which the guards of [`paper_eval_mod_spec`] stay below 8 after its
+/// last double angle with probability at least `1 - 2^-128` per bootstrapping, over a dense ternary secret of weight
+/// 1024 and the shaped roundings.
+const GUARD_MARGIN_BITS: f64 = 12.91;
+
+/// EvalMod scale of a replicated preset at degree `2^log_n`: the least `d >= 28` with
+/// `d >= guard_bits + log2(N/12)/2 + GUARD_MARGIN_BITS`, for the guard growth `guard_bits` of the unit of `layout`. Each
+/// shaped rounding at `2^d` adds to a guard slot `t` an error of standard deviation
+/// `u_j sqrt(N (1 + |s(ζ_t)|^2) / 12) / 2^d` for its class magnitude `u_j` and the secret `s`, and EvalMod's masked
+/// constants leave its guards to squarings `x -> 2x^2` plus those errors, bounded while they stay below about `1/2`.
+pub(crate) fn guard_log_delta(layout: &ReplicatedLayout, log_n: usize) -> usize {
+    let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
+    let degree_bits = (log_n as f64 - 12f64.ckks_log2()) / 2.0;
+    28.max((guard_bits + degree_bits + GUARD_MARGIN_BITS).ceil() as usize)
 }
 
 /// Bits by which a unit's suppression must exceed a replicated preset's precision. The bootstrapping falls short of

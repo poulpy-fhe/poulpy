@@ -209,6 +209,7 @@ where
             lut.parity(),
             module,
             tsk,
+            false,
             scratch,
         )?;
     }

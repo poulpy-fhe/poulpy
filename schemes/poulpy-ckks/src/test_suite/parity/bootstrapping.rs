@@ -784,7 +784,7 @@ where
     let layout = ShapingUnit::U8_40.layout(2).unwrap();
     let log_n = n.ilog2() as usize;
     let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= n;
-    let eval_mod = crate::test_suite::presets::paper_eval_mod(&layout).with_packed(packed);
+    let eval_mod = crate::test_suite::presets::paper_eval_mod(&layout, log_n).with_packed(packed);
     let raised = first_factor_on_raise.then(|| crate::test_suite::replicated::limb_crossing_log_delta(b));
     let plan = replicated_plan_with(layout, log_n, factored, raised, eval_mod, Some(16)).unwrap();
     let ctx = compile_context::<BE, F>(module, b.into(), &plan);

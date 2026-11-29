@@ -20,7 +20,8 @@ use crate::{
     },
     layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
     power_basis::{
-        PowerBasis, PowerStorage, ckks_power_product_tmp_bytes, populate_in, populated_powers, power_layout, square_ct_k,
+        PowerBasis, PowerStorage, ckks_double_product_into, ckks_power_product_tmp_bytes, double_product_k, populate_in,
+        populated_powers, power_layout, square_ct_k,
     },
     reference::{factored_polynomial::ensure_budget, mul::tensor_key_at},
     shaping::MAX_PASS_BITS,
@@ -79,12 +80,14 @@ where
 }
 
 /// The folded input (`x`, `x²`, or `T₂(x)`) of `src` for one-shot evaluation, in the storage of `A`, with what is left
-/// of `scratch`. The prepared-basis kernels are selected through the backend contract.
+/// of `scratch`. The prepared-basis kernels are selected through the backend contract. With `count_doubling`, `T₂`
+/// counts its doubling in the rescale of its square ([`ckks_double_product_into`]).
 pub(crate) fn polynomial_input_in<'a, BE, A, S, H, Rg: Ring>(
     module: &Module<BE>,
     src: &S,
     transform: PolynomialInputTransform,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<(A, ScratchArena<'a, BE>)>
 where
@@ -107,6 +110,13 @@ where
             module.ckks_square_into(&mut squared, src, tsk, &mut scratch)?;
             Ok((squared, scratch))
         }
+        PolynomialInputTransform::ChebyshevT2 | PolynomialInputTransform::ChebyshevT2TimesInput if count_doubling => {
+            let layout = power_layout(src, double_product_k::<BE, _, _, Rg>(src, src)?);
+            let (mut doubled, mut scratch) = A::carve(module, &layout, scratch);
+            ckks_double_product_into(module, &mut doubled, src, None::<&S>, tsk, &mut scratch)?;
+            module.ckks_sub_one_assign(&mut doubled, &mut scratch)?;
+            Ok((doubled, scratch))
+        }
         PolynomialInputTransform::ChebyshevT2 | PolynomialInputTransform::ChebyshevT2TimesInput => {
             let layout = power_layout(src, square_ct_k(src)?);
             let (mut doubled, mut scratch) = A::carve(module, &layout, scratch);
@@ -122,13 +132,15 @@ where
 }
 
 /// `bsgs` on the power basis of `x1`, its first power, into `dst`: the powers in the storage of `A`, then the
-/// evaluation from them. Returns what is left of `scratch`.
+/// evaluation from them, the power products counting their doubling with `count_doubling`. Returns what is left of
+/// `scratch`.
 pub(crate) fn eval_poly_on_power<'a, BE, A, R, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut R,
     x1: A,
     bsgs: &B,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -152,6 +164,7 @@ where
         bsgs.parity(),
         module,
         tsk,
+        count_doubling,
         scratch,
     )?;
     module.ckks_eval_poly_from_power_basis(dst, &power_basis, bsgs, tsk, &mut scratch)?;
@@ -160,13 +173,16 @@ where
 
 /// The polynomial `bsgs` of `src` into `dst`, its powers in the storage of `A`: the input transform of `bsgs`, its
 /// power basis, the evaluation from it, and the product by `src` of a transform times the input. The caller checks
-/// the baby steps and their constants.
+/// the baby steps and their constants. With `count_doubling`, the Chebyshev products count their doubling in their
+/// rescale.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn eval_poly_in<'a, BE, A, R, S, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut R,
     src: &S,
     bsgs: &B,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<()>
 where
@@ -185,8 +201,8 @@ where
     H: GetTensorKey<BE, Rg>,
 {
     let transform = bsgs.input_transform();
-    let (x1, scratch) = polynomial_input_in::<_, A, _, _, Rg>(module, src, transform, tsk, scratch)?;
-    let mut scratch = eval_poly_on_power(module, dst, x1, bsgs, tsk, scratch)?;
+    let (x1, scratch) = polynomial_input_in::<_, A, _, _, Rg>(module, src, transform, tsk, count_doubling, scratch)?;
+    let mut scratch = eval_poly_on_power(module, dst, x1, bsgs, tsk, count_doubling, scratch)?;
     if matches!(
         transform,
         PolynomialInputTransform::SquareTimesInput | PolynomialInputTransform::ChebyshevT2TimesInput
@@ -235,7 +251,7 @@ where
         module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &unkeyed_layout(src))
     };
     ensure_scratch(OP, scratch, bytes)?;
-    eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, scratch.borrow())
+    eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, false, scratch.borrow())
 }
 
 /// Public for counting probes of the hook, which has no reference to forward to; it carries no stability promise.

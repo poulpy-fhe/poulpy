@@ -970,7 +970,7 @@ mod tests {
         use BootstrappingPipeline::{C2SFirst, S2CFirst};
         let layout = ShapingUnit::U16_40.layout(3).unwrap();
         let replicated = SlotLayout::Replicated(layout);
-        let unpacked = paper_eval_mod_spec(&layout).plan(13);
+        let unpacked = paper_eval_mod_spec(&layout, 14).plan(13);
         let packed = unpacked.with_packed(true);
         let sparse = BootstrappingTechniques {
             sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 32 }),

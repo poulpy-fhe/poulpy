@@ -44,7 +44,9 @@
 use crate::{numerics::CKKSFloat, shaping::conjugate_invariant};
 use anyhow::{Context, Result, anyhow, ensure};
 use num_traits::FloatConst;
-use poulpy_core::layouts::{Base2K, GLWELayout, Rank, bsgs_consumed_bits, bsgs_eval_depth, bsgs_op_counts};
+use poulpy_core::layouts::{
+    Base2K, GLWELayout, Rank, bsgs_consumed_bits, bsgs_consumed_bits_with_power_steps, bsgs_eval_depth, bsgs_op_counts,
+};
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
 use crate::{
@@ -400,6 +402,28 @@ impl EvalModPlan {
         log_budget + self.f_mod_log_delta
     }
 
+    /// Whether the Chebyshev products and the double angles count their doubling in their rescale: on a replicated
+    /// layout, for every type but [`EvalModType::ExpCmplx`], whose squarings double nothing. Each such product doubles
+    /// before its one shaped rounding, which keeps one bit of budget.
+    pub(crate) fn counts_doubling(&self) -> bool {
+        matches!(self.slot_layout(), SlotLayout::Replicated(_)) && self.eval_mod_type != EvalModType::ExpCmplx
+    }
+
+    /// Bits a Chebyshev product or a double angle consumes: `f_mod_log_delta`, one less when it counts its doubling.
+    pub(crate) fn power_step_log_delta(&self) -> usize {
+        self.f_mod_log_delta - usize::from(self.counts_doubling())
+    }
+
+    /// Width at which EvalMod's widest product, the first one on its input, looks its tensor key up, on an input of
+    /// `log_budget` bits of budget: the input's width, or the result's kept its shaping depth under its scale where
+    /// wider. A product that counts its doubling lands one bit coarser, with one more bit of budget.
+    pub(crate) fn product_key_k(&self, log_budget: usize) -> usize {
+        let power = self.power_step_log_delta();
+        let lambda = crate::shaping::product_depth(self.slot_layout(), power).unwrap_or(0);
+        self.relinearization_k(log_budget)
+            .max(log_budget + usize::from(self.counts_doubling()) + lambda)
+    }
+
     /// Widths of the ciphertexts the conversions of the conjugate-invariant ring switch around
     /// this EvalMod, from the `traced` bits of its input: to that ring, and back at what it leaves.
     pub(crate) fn conversion_widths(&self, traced: usize) -> (usize, usize) {
@@ -411,7 +435,9 @@ impl EvalModPlan {
     /// ([`poulpy_core::layouts::bsgs_consumed_bits`] with the
     /// coefficient scale [`Self::coeffs_meta`]`.meta.log_delta`), plus
     /// `f_mod_log_interval_reduction` range-extension squarings (each a `ct×ct`
-    /// consuming `input_log_delta`), plus the optional arcsine inverse. Computed
+    /// consuming `input_log_delta`), plus the optional arcsine inverse. A plan that
+    /// counts its doubling, on a replicated layout, builds each Chebyshev power,
+    /// its `T₂` fold included, and each double angle one bit cheaper. Computed
     /// analytically; matches the compiled [`EvalMod::consumed_bits`].
     pub fn consumed_bits(&self) -> usize {
         let coeff = ckks_log_delta(&self.coeffs_meta.meta);
@@ -421,16 +447,18 @@ impl EvalModPlan {
         // compiled polynomials carry their real parity (`ckks_eval_mod_compile` pins
         // Full for the phase-shifted Sin/CosCheby, CosHK keeps auto-detection).
         let (degree, fold) = self.encoded_base_degree();
-        let base = usize::from(fold) * input_log_delta
-            + bsgs_consumed_bits(
+        let power = self.power_step_log_delta();
+        let base = usize::from(fold) * power
+            + bsgs_consumed_bits_with_power_steps(
                 degree,
                 self.split_strategy,
                 Parity::Full,
                 Basis::Chebyshev,
+                power,
                 input_log_delta,
                 coeff,
             );
-        let range_ext = self.f_mod_log_interval_reduction * input_log_delta;
+        let range_ext = self.f_mod_log_interval_reduction * power;
         let inv = self.f_mod_inv_degree.map_or(0, |d| {
             bsgs_consumed_bits(d, self.split_strategy, Parity::Odd, Basis::Monomial, input_log_delta, coeff)
         });
@@ -1026,8 +1054,9 @@ impl<F, P> EvalMod<F, P> {
     pub fn consumed_bits(&self) -> usize {
         let coeff = ckks_log_delta(&self.plan.coeffs_meta.meta);
         let log_delta = self.plan.f_mod_log_delta;
-        let base = self.f_mod_bsgs.consumed_bits(log_delta, coeff);
-        let range_ext = self.plan.f_mod_log_interval_reduction * log_delta;
+        let power = self.plan.power_step_log_delta();
+        let base = self.f_mod_bsgs.consumed_bits_with_power_steps(log_delta, power, coeff);
+        let range_ext = self.plan.f_mod_log_interval_reduction * power;
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.consumed_bits(log_delta, coeff));
         base + range_ext + inv
     }

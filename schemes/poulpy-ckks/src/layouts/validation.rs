@@ -724,13 +724,11 @@ pub(crate) fn lut_product_k(
     log_budget: usize,
     log_delta: usize,
 ) -> usize {
-    let (k, log_delta) = if eval_mod_runs {
-        (eval_mod.relinearization_k(log_budget), eval_mod.f_mod_log_delta)
-    } else {
-        (log_budget + log_delta, log_delta)
-    };
+    if eval_mod_runs {
+        return eval_mod.product_key_k(log_budget);
+    }
     let depth = crate::shaping::product_depth(slot_layout, log_delta).unwrap_or(0);
-    k + depth.saturating_sub(log_delta)
+    log_budget + log_delta.max(depth)
 }
 
 /// The refusal of a bootstrap at `bootstrap_k` bits of an input of `input_k` bits that its stages do not fit.
