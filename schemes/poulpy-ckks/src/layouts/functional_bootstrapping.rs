@@ -227,7 +227,8 @@ impl<P> EncodedLut<P> {
     }
 }
 
-fn table_log_msg_ratio(len: usize) -> Result<usize> {
+/// The message ratio of a table of `len` entries, the bits of its binary span.
+pub(crate) fn table_log_msg_ratio(len: usize) -> Result<usize> {
     ensure!(len > 0, "LUT length must be nonzero");
     let binary_span = len
         .checked_next_power_of_two()

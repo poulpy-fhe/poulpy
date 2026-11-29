@@ -27,6 +27,7 @@
 //! | [`test_replicated_masked_constants`] | a masked constant fills the data slots only and adds to a ciphertext, fills every slot of a full-layout plaintext, and a plaintext of half a period is refused |
 //! | [`test_ckks_to_and_from_replicated`] | CKKS to the replicated layout and back keeps the input's precision, with dense and factored maps, and one value maps onto the layout with no key |
 //! | [`test_ckks_bootstrap_replicated`] | the bootstrapping of a replicated layout per unit, period and maps, and every refusal of it and of its steps |
+//! | [`test_ckks_functional_bootstrap_replicated`] | general LUTs, alone on complex messages and two sharing a power basis on real ones, and a binary LUT, on exactly the query, every key at the plan's width, at the output's scale and layout |
 //! | [`test_ckks_dft_matrices_gen_replicated_matches_the_encoder`] | the dense maps of a replicated layout against the encoder's slots |
 //! | [`test_ckks_bootstrap_replicated_ci`] | the bootstrapping of a conjugate-invariant replicated layout through the standard ring |
 //! | [`test_ckks_to_and_from_replicated_apply_matrices`] | a complex matrix onto the data slots, and gathered then traced back to period `k` |
@@ -3205,6 +3206,176 @@ where
     Ok(())
 }
 
+/// Functional bootstrapping of 8 values of `U16_40`, with the maps of [`replicated_plan`] and the complex exponential at
+/// `2^50`: a general LUT of 4 entries on complex messages, through the split halves and the working bits, two sharing
+/// one power basis on real messages, and a binary LUT. Each runs on exactly its query and refuses one byte less before
+/// any write, looks every key up at the width the plan gives it, the binary LUT's tensor key within it, and lands at the
+/// input scale plus the message ratio in the input's layout.
+pub fn test_ckks_functional_bootstrap_replicated<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend,
+    Module<BE>: ReplicatedBootstrapModule<BE, F>,
+    F: TestScalar + DftScalar,
+{
+    use crate::layouts::EncodedLut;
+    const LOG_K: u8 = 3;
+    let layout = ShapingUnit::U16_40.layout(LOG_K)?;
+    let slot_layout = SlotLayout::Replicated(layout);
+    let log_n = params.n.ilog2() as usize;
+    const INPUT_LOG_DELTA: usize = 40;
+    let k = 1usize << LOG_K;
+    // Constants at the output scale, the input's and the message ratio, on a budget their values fit, which a replicated
+    // LUT takes at most.
+    let coeffs_meta = |log_p: usize| {
+        let mut coeffs_meta = CoeffsMeta::from_delta_budget(INPUT_LOG_DELTA + log_p, 4);
+        coeffs_meta.meta.slot_layout = slot_layout;
+        coeffs_meta
+    };
+    let exponential = EvalModPlan::complex_exponential(
+        31,
+        16,
+        3,
+        SplitStrategy::MinDepth,
+        CoeffsMeta::from_delta_budget(50, params.base2k),
+        50,
+    );
+    let value = |x: usize| F::from_usize(x).unwrap();
+    let general = |table: &[usize]| {
+        let table: Vec<F> = table.iter().map(|&x| value(x)).collect();
+        EncodedLut::general(
+            host_module,
+            &table,
+            params.base2k.into(),
+            coeffs_meta(table.len().next_power_of_two().ilog2() as usize),
+            SplitStrategy::MinDepth,
+        )
+    };
+    let binary = EncodedLut::binary(
+        host_module,
+        value(3),
+        value(1),
+        31,
+        16,
+        3,
+        params.base2k.into(),
+        coeffs_meta(1),
+        SplitStrategy::MinDepth,
+    )?;
+    let (sk_raw, sk) = gen_sk_with_raw::<_, Standard>(&params, module, host_module, [0u8; 32]);
+    for (tables, host_luts, real) in [
+        (vec![vec![3, 1, 0, 2]], vec![general(&[3, 1, 0, 2])?], false),
+        (
+            vec![vec![3, 1, 0, 2], vec![0, 1, 2, 3]],
+            vec![general(&[3, 1, 0, 2])?, general(&[0, 1, 2, 3])?],
+            true,
+        ),
+        (vec![vec![3, 1]], vec![binary], true),
+    ] {
+        let p = tables[0].len();
+        let plan = replicated_plan_with(layout, log_n, false, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
+        let ratio = host_luts[0].log_msg_ratio();
+        let k_in = plan.input_k(INPUT_LOG_DELTA + plan.s2c_guard_bits() + plan.working_bits() + ratio);
+        let functional_k = plan.functional_bootstrap_k(2 * INPUT_LOG_DELTA + ratio, INPUT_LOG_DELTA, &host_luts[0])?;
+        let ctx = compile_context::<BE, F>(module, Base2K(params.base2k as u32), &plan);
+        let policy = BootstrappingKeyPolicy {
+            log_n,
+            base2k: params.base2k,
+            rank: 1,
+            dense_log_modulus: 1 << 12,
+            sparse_log_modulus: 1 << 12,
+            max_dsize: None,
+            dense_to_sparse_dsize: 1,
+        };
+        let layouts = policy.keys_layout(&plan, functional_k, k_in, INPUT_LOG_DELTA)?;
+        let widths = plan.key_widths(log_n, functional_k, k_in, INPUT_LOG_DELTA);
+        let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
+        let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
+        let keys = ctx
+            .generate_keys(module, &sk_raw, &layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
+            .prepare(module, &mut keygen.borrow())?;
+        let messages: (Vec<usize>, Vec<usize>) = ((0..k).map(|i| i % p).collect(), (0..k).map(|i| (i + 1) % p).collect());
+        let values = (
+            messages.0.iter().map(|&m| value(m)).collect::<Vec<F>>(),
+            messages
+                .1
+                .iter()
+                .map(|&m| if real { F::zero() } else { value(m) })
+                .collect::<Vec<F>>(),
+        );
+        // Encrypted wider than the plaintext precision, then dropped to the input width, which the messages fit.
+        let wide = encrypt_batch(
+            &params,
+            module,
+            &sk,
+            slot_layout,
+            (&values.0, &values.1),
+            INPUT_LOG_DELTA,
+            2 * INPUT_LOG_DELTA,
+            1,
+        )?;
+        let mut input = alloc_ct::<_, Standard>(&params, module, k_in);
+        with_scratch::<BE, _>(CKKSCopyOps::<BE, Standard>::ckks_copy_tmp_bytes(module, &input, &wide), |s| {
+            module.ckks_copy(&mut input, &wide, s)
+        })?;
+        if real {
+            input.set_slots(SlotsKind::Real);
+        }
+        let luts: Vec<_> = host_luts.iter().map(|lut| lut.transfer_to(module)).collect();
+        let mut outs: Vec<_> = luts
+            .iter()
+            .map(|_| alloc_ct::<_, Standard>(&params, module, functional_k))
+            .collect();
+        let bytes = module.ckks_functional_bootstrap_tmp_bytes(&outs[0], &input, &ctx, &luts, &layouts);
+        let before: Vec<_> = outs.iter().map(snapshot::<BE, _, Standard>).collect();
+        let short = with_scratch::<BE, _>(bytes - 1, |s| {
+            module.ckks_functional_bootstrap(&mut outs, &input, &ctx, &luts, &keys, s)
+        })
+        .unwrap_err();
+        assert!(short.to_string().contains("needs a scratch arena"), "{short}");
+        assert_eq!(
+            outs.iter().map(snapshot::<BE, _, Standard>).collect::<Vec<_>>(),
+            before,
+            "a short arena wrote res"
+        );
+        let logged = LoggedBootstrappingKeys::new::<BE>(&keys);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_functional_bootstrap(&mut outs, &input, &ctx, &luts, &logged, s)
+        })?;
+        let label = format!("{} LUTs of {p} entries", luts.len());
+        if luts.iter().all(EncodedLut::requires_eval_mod) {
+            logged.assert_lookups_at(&widths, &label);
+        } else {
+            logged.assert_lookups_covered(&widths, &label);
+        }
+        for (out, table) in outs.iter().zip(&tables) {
+            assert_eq!((out.slot_layout(), out.log_delta()), (slot_layout, INPUT_LOG_DELTA + ratio));
+            let want = (
+                messages.0.iter().map(|&m| value(table[m])).collect::<Vec<F>>(),
+                messages
+                    .1
+                    .iter()
+                    .map(|&m| if real { F::zero() } else { value(table[m]) })
+                    .collect::<Vec<F>>(),
+            );
+            let got = decrypt_batch::<BE, F, Standard>(&params, module, &sk, out, k);
+            let bits = precision((&got.0, &got.1), (&want.0, &want.1));
+            // Least precision on the portable backends: 29.05 bits for the general LUTs (2.05 bits of margin), 27.46 for
+            // the binary one (2.46).
+            let floor = if p == 2 { 25.0 } else { 27.0 };
+            assert!(
+                bits >= floor,
+                "{} LUTs of {p} entries, real {real}: {bits:.2} bits",
+                luts.len()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The dense maps of a replicated layout against the slots the encoder decodes from each monomial `Y'^j` of the
 /// subring of degree `2k`, `V[c][j]`: `SlotsToCoeffs` is `V·BR`, the generator's one-factor `Decode`, and
 /// `CoeffsToSlots` is `BR·V^H/(2Kk)`, its `Encode` scaled by `1/(2K)`, at every degree `2k` from 4 to the module's.
@@ -3340,6 +3511,19 @@ pub(crate) fn replicated_plan(
     packed: bool,
     hamming_weight: Option<usize>,
 ) -> Result<BootstrappingPlan> {
+    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
+    let eval_mod = paper_eval_mod(&layout).with_packed(packed);
+    replicated_plan_with(layout, log_n, factored, eval_mod, hamming_weight)
+}
+
+/// [`replicated_plan`] with the EvalMod `eval_mod`.
+fn replicated_plan_with(
+    layout: ReplicatedLayout,
+    log_n: usize,
+    factored: bool,
+    eval_mod: EvalModPlan,
+    hamming_weight: Option<usize>,
+) -> Result<BootstrappingPlan> {
     let factors = 1 + usize::from(factored);
     let dft = |kind, log_delta| -> Result<DFTPlan> {
         let schedule: Vec<_> = split_depth(layout.log_k(), factors)
@@ -3357,12 +3541,10 @@ pub(crate) fn replicated_plan(
         true => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
         false => dft(DFTType::Encode, 34)?,
     };
-    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
     let techniques = BootstrappingTechniques {
         sparse_secret_encapsulation: hamming_weight.map(|hamming_weight| SparseSecretEncapsulation { hamming_weight }),
         eval_round_plus: None,
     };
-    let eval_mod = paper_eval_mod(&layout).with_packed(packed);
     BootstrappingPlan::new(
         BootstrappingPipeline::S2CFirst,
         techniques,

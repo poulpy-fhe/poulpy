@@ -76,6 +76,13 @@ Factoring trades levels and rotation keys for fewer diagonals: at `N = 2^16` and
 `BootstrappingContextPrepared::compile` compiles the plan on a module of at least its degree `2^log_n`, which the bootstrap takes its ciphertexts at: the transforms through `ckks_dft_matrix_new` and the masked EvalMod constants through `ckks_eval_mod_compile`, as on the full layout.
 `BootstrappingPlan::galois_elements` lists the keys of the plan's traces, maps and packed rotation, and `key_widths` the `k` at which a bootstrapping uses each, its widest use, from the index-only replay of the transforms, which shares the generator's geometry. The entry check reads these `k`, `BootstrappingKeyPolicy::keys_layout` shapes keys from them with the digits of fewest rows under the caller's modulus bounds, and `generate_keys` generates them, from the plan or the compiled context.
 
+### Functional bootstrapping
+
+`ckks_functional_bootstrap` applies LUTs to a replicated batch of integer messages with a plan set on its layout first, then `with_functional_bootstrap`, which scales `SlotsToCoeffs` by `q/p` for `p` LUT entries and a message ratio `q`, on an input it does not double. The plan takes the complex exponential for general LUTs, unpacked.
+The LUT step rounds the working bits off each part of its input with shaping, as EvalMod does, and evaluates the exponential and the LUT at the phase, both guard bits gone, each product and conjugation shaped; general LUTs of a batch share one power basis, and binary LUTs run their double-angle chain on masked constants.
+A replicated addition takes no plaintext finer or wider than the ciphertext, so a LUT's constants take at most the output's scale, the input's plus the message ratio, and its budget, which the entry check refuses otherwise.
+On 8 values of `U16_40`, LUTs of 4 entries keep 29.05 bits on the data slots and a binary LUT 27.46 bits.
+
 ### Presets
 
 `poulpy_ckks::presets::bootstrapping` provides three replicated parameter sets for 128-bit security, with dense secrets of weight 1024 and an ephemeral ModUp secret of weight 32.

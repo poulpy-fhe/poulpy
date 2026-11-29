@@ -71,7 +71,8 @@ impl StageStarts {
 /// width it runs at and its input.
 pub(crate) struct StageWidths<'a> {
     pub(super) pipeline: BootstrappingPipeline,
-    pub(super) functional: bool,
+    /// The message ratio of a functional plan's LUTs, `None` off a functional plan.
+    pub(super) functional_log_msg_ratio: Option<usize>,
     pub(super) c2s_guard_bits: usize,
     pub(super) working_bits: usize,
     pub(super) s2c_guard_bits: usize,
@@ -103,7 +104,11 @@ impl StageWidths<'_> {
     /// [`Self::stage_starts`].
     fn rotation_key_inputs(&self, log_n: usize, bootstrap_k: usize, input_k: usize) -> Option<BTreeMap<i64, usize>> {
         // A functional bootstrap checks the bits of its LUTs, which may not run EvalMod.
-        let after_c2s_bits = if self.functional { 0 } else { self.eval_mod_bits() };
+        let after_c2s_bits = if self.functional_log_msg_ratio.is_some() {
+            0
+        } else {
+            self.eval_mod_bits()
+        };
         let starts = self.stage_starts(bootstrap_k, input_k, after_c2s_bits)?;
         Some(
             self.rotation_key_offsets(log_n)
@@ -246,14 +251,13 @@ impl StageWidths<'_> {
     /// EvalMod relabels its input at its own scale and keeps its budget, so its widest product is at that budget plus
     /// `f_mod_log_delta`. The budget is what CoeffsToSlots and the product by `u` leave of the raised width above the
     /// scale the raise labels: EvalMod's own scale (C2S-first), or the input scale, the message ratio and both guard
-    /// bits (S2C-first).
+    /// bits (S2C-first), the ratio of the LUTs on a functional plan, whose LUT step reads its EvalMod at that budget.
     pub(crate) fn eval_mod_relinearization_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         let f_mod_log_delta = self.eval_mod.f_mod_log_delta;
+        let log_msg_ratio = self.functional_log_msg_ratio.unwrap_or(self.eval_mod.log_msg_ratio);
         let raised_log_delta = match self.pipeline {
             BootstrappingPipeline::C2SFirst => f_mod_log_delta,
-            BootstrappingPipeline::S2CFirst => {
-                input_log_delta + self.s2c_guard_bits + self.eval_mod.log_msg_ratio + self.c2s_guard_bits
-            }
+            BootstrappingPipeline::S2CFirst => input_log_delta + self.s2c_guard_bits + log_msg_ratio + self.c2s_guard_bits,
         };
         // On a non-functional plan, `stage_starts` refuses a `bootstrap_k` too narrow for EvalMod before any key lookup.
         self.eval_mod

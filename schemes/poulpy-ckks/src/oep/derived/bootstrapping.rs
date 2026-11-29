@@ -121,15 +121,20 @@ where
     C1: CKKSCtBounds,
     C2: CKKSCtBounds,
 {
-    let (boot_layout, in_layout) = bootstrap_layouts(res, a);
+    let run = ctx.run(a.meta());
+    let (boot_layout, in_layout) = s2c_layouts(res, a, &run);
     let boot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&boot_layout));
     let in_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&in_layout));
+    let input = match ctx.slots_to_coeffs().plan().slot_layout() {
+        SlotLayout::Full => module.ckks_double_tmp_bytes(in_layout.size()),
+        SlotLayout::Replicated(_) => module.ckks_copy_tmp_bytes(&in_layout, a),
+    };
     let before_raise = dft_tmp_bytes(module, &in_layout, &in_layout, ctx.slots_to_coeffs(), keys_layout)
-        .max(module.ckks_double_tmp_bytes(in_layout.size()))
+        .max(input)
         .max(module.ckks_mod_raise_tmp_bytes(&boot_layout, &in_layout, ctx, keys_layout));
     boot_bytes
         + dft_tmp_bytes(module, &boot_layout, &boot_layout, ctx.coeffs_to_slots(), keys_layout)
-            .max(module.ckks_eval_lut_tmp_bytes(res, &boot_layout, &ctx.run(a.meta()), luts, keys_layout))
+            .max(module.ckks_eval_lut_tmp_bytes(res, &boot_layout, &run, luts, keys_layout))
             .max(in_bytes + before_raise)
 }
 
@@ -267,7 +272,7 @@ where
 {
     check_functional_entry(module, res, a, ctx, luts, keys, scratch.available())?;
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = bootstrap_layouts(&res[0], a);
+    let (boot_layout, in_layout) = s2c_layouts(&res[0], a, &run);
     scratch.scope(|scratch| {
         let (mut z, mut scratch) = scratch.take_ckks_ciphertext_scratch(&boot_layout, a.meta());
         slots_to_coeffs_and_raise(module, &mut z, a, &in_layout, &run, keys, &mut scratch)?;

@@ -628,8 +628,8 @@ where
     Ok(())
 }
 
-/// What `ckks_functional_bootstrap_derived` refuses before its first step, as [`check_bootstrap_entry`], an input or a
-/// SlotsToCoeffs plan off the full layout first, with the batch of LUTs, the message ratio, a plan with the EvalRound+ bypass, and the tensor key at the widths the LUTs
+/// What `ckks_functional_bootstrap_derived` refuses before its first step, as [`check_bootstrap_entry`], an input off
+/// the layout of the SlotsToCoeffs plan first, with the batch of LUTs, the message ratio, a plan with the EvalRound+ bypass, and the tensor key at the widths the LUTs
 /// relinearize at.
 pub(crate) fn check_functional_entry<BE, F, K>(
     module: &Module<BE>,
@@ -646,8 +646,7 @@ where
     K: BootstrappingKeys<BE>,
 {
     const OP: &str = "ckks_functional_bootstrap";
-    ensure_full_layout(OP, crate::GLWEPlaintextInfos::slot_layout(a))?;
-    // SlotsToCoeffs, which runs first, reads its plan's layout: a replicated plan refuses the full-layout input.
+    // SlotsToCoeffs, which runs first, reads its plan's layout.
     ensure_chain_input(OP, ctx.slots_to_coeffs().plan(), crate::GLWEPlaintextInfos::slot_layout(a))?;
     ckks_ensure_operand!(
         OP,
@@ -674,11 +673,13 @@ where
     for (ct_out, lut) in res.iter().zip(luts) {
         functional_output_contract(OP, a.meta(), ctx, lut, ct_out.k().as_usize())?;
     }
-    // The LUT step runs on what CoeffsToSlots leaves of the raise, at the scale of the raised modulus, guard bits gone.
+    // The LUT step runs on what CoeffsToSlots leaves of the raise, at the budget above the scale the raise labels, at the
+    // phase: that scale, both guard bits gone.
     let stages = ctx.stage_widths();
-    let (log_delta, _) = stages.raise(a.k().as_usize());
+    let (_, raised) = stages.raise(a.k().as_usize());
     let k = res[0].k().as_usize().saturating_sub(ctx.coeffs_to_slots().consumed_bits());
-    let log_budget = k.saturating_sub(log_delta + ctx.c2s_guard_bits());
+    let log_budget = k.saturating_sub(raised);
+    let log_delta = raised.saturating_sub(ctx.c2s_guard_bits() + ctx.plan.s2c_guard_bits());
     let tensor_k = luts
         .iter()
         .map(|lut| lut_relinearization_k(ctx.eval_mod_plan(), lut, log_budget, log_delta))
@@ -697,18 +698,21 @@ where
 }
 
 /// Widest ciphertext the LUT step relinearizes for `lut`, on an input of `log_budget` bits of budget at scale
-/// `log_delta`, the guard bits gone: EvalMod's widest product when the LUT needs it, its own series' otherwise.
-pub(crate) fn lut_relinearization_k<P>(
+/// `log_delta`, the guard bits gone: EvalMod's widest product when the LUT needs it, its own series' otherwise, each
+/// wider on a replicated layout by the shaping depth its products are computed under their scale.
+pub(crate) fn lut_relinearization_k<P: crate::GLWEPlaintextInfos>(
     eval_mod: &EvalModPlan,
     lut: &EncodedLut<P>,
     log_budget: usize,
     log_delta: usize,
 ) -> usize {
-    if lut.requires_eval_mod() {
-        eval_mod.relinearization_k(log_budget)
+    let (k, log_delta) = if lut.requires_eval_mod() {
+        (eval_mod.relinearization_k(log_budget), eval_mod.f_mod_log_delta)
     } else {
-        log_budget + log_delta
-    }
+        (log_budget + log_delta, log_delta)
+    };
+    let depth = crate::shaping::product_depth(lut.coeffs().slot_layout(), log_delta).unwrap_or(0);
+    k + depth.saturating_sub(log_delta)
 }
 
 /// The refusal of a bootstrap at `bootstrap_k` bits of an input of `input_k` bits that its stages do not fit.
@@ -1124,7 +1128,9 @@ where
     ensure_one_degree(op, module_n, a, head)
 }
 
-/// What the output of `lut` carries from a raise at `bootstrap_k` bits of `message`: its metadata and width.
+/// What the output of `lut` carries from a raise at `bootstrap_k` bits of `message`: its metadata and width. On a
+/// replicated layout, which adds a plaintext no finer and no wider than the ciphertext, the LUT's constants take at most
+/// the output's scale and budget.
 pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
     op: &'static str,
     message: GLWEPlaintextMeta,
@@ -1140,10 +1146,12 @@ pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
     } else {
         0
     };
+    // A replicated layout's S2C guard bits are charged to the raised width and removed from the scale by the LUT step.
     let consumed = ctx
         .coeffs_to_slots()
         .consumed_bits()
         .checked_add(ctx.c2s_guard_bits())
+        .and_then(|bits| bits.checked_add(ctx.plan.s2c_guard_bits()))
         .and_then(|bits| bits.checked_add(eval_mod))
         .and_then(|bits| bits.checked_add(lut.consumed_bits(log_delta)))
         .ok_or_else(|| crate::CKKSError::Internal(anyhow::anyhow!("functional bootstrap budget overflow")))?;
@@ -1157,6 +1165,13 @@ pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
         op,
         output_k >= log_delta,
         "functional bootstrap leaves output k={output_k} below log_delta={log_delta}"
+    );
+    let (coeffs_log_delta, coeffs_log_budget) = (lut.coeffs().log_delta(), lut.coeffs().log_budget());
+    ckks_ensure_operand!(
+        op,
+        message.slot_layout == SlotLayout::Full || (coeffs_log_delta <= log_delta && coeffs_log_budget <= output_k - log_delta),
+        "a replicated LUT takes constants at most at its output scale 2^{log_delta} and budget {}, got 2^{coeffs_log_delta} and {coeffs_log_budget}",
+        output_k - log_delta
     );
     Ok((
         GLWEPlaintextMeta {

@@ -852,6 +852,10 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::replicated::test_ckks_bootstrap_replicated
             );
             run_test_result!(
+                ckks_functional_bootstrap_replicated,
+                $crate::test_suite::replicated::test_ckks_functional_bootstrap_replicated
+            );
+            run_test_result!(
                 ckks_dft_matrices_gen_replicated_matches_the_encoder,
                 $crate::test_suite::replicated::test_ckks_dft_matrices_gen_replicated_matches_the_encoder
             );

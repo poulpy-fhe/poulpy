@@ -32,7 +32,8 @@ use crate::{
 ///   bypass, a complex message under an [`ExpCmplx`](crate::layouts::eval_mod::EvalModType::ExpCmplx) EvalMod, an
 ///   input off the slot layout of the plan
 ///   ([`BootstrappingPlan::with_slot_layout`](crate::layouts::BootstrappingPlan::with_slot_layout)), and on that
-///   layout an EvalMod input whose raised scale sits another ratio than the plan's above the message.
+///   layout an EvalMod input whose raised scale sits another ratio than the plan's above the message, and LUT constants
+///   finer than the output's scale or wider than its budget.
 /// - [`MissingAutomorphismKey`](crate::CKKSCompositionError::MissingAutomorphismKey) and
 ///   [`MissingRelinearizationKey`](crate::CKKSCompositionError::MissingRelinearizationKey): a key the source lacks,
 ///   `source` being its refusal.
@@ -239,6 +240,8 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
     /// [`BootstrappingPlan::with_functional_bootstrap`](crate::layouts::BootstrappingPlan::with_functional_bootstrap).
     ///
     /// The batch shares the stages up to the LUT step, so `n` LUTs cost one bootstrap plus `n` polynomial evaluations.
+    /// On a [replicated layout](crate::layouts::BootstrappingPlan::with_slot_layout), the LUT step rounds the working
+    /// bits off its input with shaping and evaluates at the phase, both guard bits gone.
     ///
     /// # Errors
     ///

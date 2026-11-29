@@ -35,8 +35,9 @@ use crate::{
     test_suite::{
         CKKSTestParams,
         helpers::{
-            TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, assert_ckks_error,
-            assert_invalid_operand, ckks_decrypt_decode, ckks_encrypt_with_prec, ckks_spec, gen_sk_with_raw, precision_stats,
+            LoggedBootstrappingKeys, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar,
+            assert_ckks_error, assert_invalid_operand, ckks_decrypt_decode, ckks_encrypt_with_prec, ckks_spec, gen_sk_with_raw,
+            precision_stats,
         },
         parity::helpers::{fixture_ciphertext, snapshot, with_scratch},
         presets::compile_context,
@@ -479,10 +480,18 @@ fn run_case<BE, F, E>(
             .iter()
             .map(|_| module.ckks_ciphertext_alloc(params.base2k.into(), k_boot.into()))
             .collect();
+        let logged = LoggedBootstrappingKeys::new::<BE>(&keys);
         with_scratch::<BE, _>(boot_tmp, |s| {
-            module.ckks_functional_bootstrap(&mut outputs, &ct, &ctx, &backend_luts, &keys, s)
+            module.ckks_functional_bootstrap(&mut outputs, &ct, &ctx, &backend_luts, &logged, s)
         })
         .unwrap();
+        // A plan gives the tensor key of the EvalMod its general LUTs run, which covers the binary ones.
+        let widths = plan.key_widths(tp.log_n(), k_boot, k_in, INPUT_LOG_DELTA);
+        if backend_luts.iter().all(EncodedLut::requires_eval_mod) {
+            logged.assert_lookups_at(&widths, "functional bootstrap");
+        } else {
+            logged.assert_lookups_covered(&widths, "functional bootstrap");
+        }
 
         // The steps by hand give the whole op, labels included, and stamp nothing.
         let run = ctx.run(ct.meta());
