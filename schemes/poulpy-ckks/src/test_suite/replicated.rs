@@ -3130,11 +3130,12 @@ where
         hw: params.hw.min(params.n / 4),
         ..params
     };
-    let (dense, factored) = (false, true);
+    let (dense, factored, raised) = ((false, false), (true, false), (true, true));
     let (packed, unpacked, real_messages) = ((true, false), (false, false), (false, true));
     // Least precision on the portable and oracle backends over both key sets, against each row's floor: `U16_40` 23.26
     // bits (4.26 bits of margin), 23.27 at half the degree (4.27), 23.26 unpacked (4.26), 23.33 unpacked on real
-    // messages (4.33) and 23.33 factored (4.33), and `U8_40` 23.11 (4.11), the 40-bit units bounded alike by the
+    // messages (4.33), 23.33 factored (4.33) and 22.92 with its first factor on the raise (3.92, one key set), and `U8_40`
+    // 23.11 (4.11), the 40-bit units bounded alike by the
     // bootstrapping; `U4_15`, whose 15.26 bits of suppression bound it, 18.21 on 8 values (3.71) and 19.39 on 2 (4.89).
     for (params, host_module, unit, log_k, transforms, (pack, real), refusals) in [
         (params, host_module, ShapingUnit::U16_40, 3, dense, packed, true),
@@ -3145,13 +3146,18 @@ where
         (params, host_module, ShapingUnit::U4_15, 3, dense, packed, false),
         (params, host_module, ShapingUnit::U4_15, 1, dense, packed, false),
         (params, host_module, ShapingUnit::U16_40, 3, factored, packed, false),
+        (params, host_module, ShapingUnit::U16_40, 3, raised, packed, false),
     ] {
         let (min_bits, min_agreement) = match unit.target_bits {
             15 => (14.5, 16.0),
             _ => (19.0, 28.0),
         };
         let layout = unit.layout(log_k)?;
-        let plan = replicated_plan(layout, params.n.ilog2() as usize, transforms, pack, Some(16))?;
+        let log_n = params.n.ilog2() as usize;
+        let (factored, first_factor_on_raise) = transforms;
+        let packed = pack && 4 << (layout.log_k() + layout.log_r()) <= params.n;
+        let eval_mod = paper_eval_mod(&layout).with_packed(packed);
+        let plan = replicated_plan_with(layout, log_n, factored, first_factor_on_raise, eval_mod, Some(16))?;
         let ctx = compile_context::<BE, F>(module, Base2K(params.base2k as u32), &plan);
         let (k, r) = (1usize << log_k, 1usize << layout.log_r());
         assert_eq!(ctx.eval_mod_plan().packed, pack && 4 * k * r <= params.n);
@@ -3170,12 +3176,23 @@ where
         if real {
             input.set_slots(SlotsKind::Real);
         }
+        // Offset-free return keys beside the offset ones, but on the raise of the first factor, whose keys replace the
+        // return key.
         let mut full_layouts = key_layouts.clone();
-        let full = full_layouts.encapsulation.as_mut().unwrap().sparse_to_dense.as_mut().unwrap();
-        full.k_offset = 0usize.into();
-        full.dnum = GGLWELayout::dnum_for_input(plan.bootstrap_k(k_out, 0).into(), full.k_digit);
+        if let Some(full) = full_layouts
+            .encapsulation
+            .as_mut()
+            .and_then(|keys| keys.sparse_to_dense.as_mut())
+        {
+            full.k_offset = 0usize.into();
+            full.dnum = GGLWELayout::dnum_for_input(plan.bootstrap_k(k_out, 0).into(), full.k_digit);
+        }
+        let key_sets = match first_factor_on_raise {
+            false => vec![(false, &full_layouts), (true, &key_layouts)],
+            true => vec![(true, &key_layouts)],
+        };
         let mut decoded = Vec::new();
-        for (offset_keys, layouts) in [(false, &full_layouts), (true, &key_layouts)] {
+        for (offset_keys, layouts) in key_sets {
             let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
             let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
             let keys = ctx
@@ -3197,7 +3214,10 @@ where
                 replicated_bootstrap_refusals(&params, module, &ctx, &sk_raw, &keys, layouts, &input, k_out)?;
             }
         }
-        let bits = precision((&decoded[0].0, &decoded[0].1), (&decoded[1].0, &decoded[1].1));
+        let [offset_free, offset] = &decoded[..] else {
+            continue;
+        };
+        let bits = precision((&offset_free.0, &offset_free.1), (&offset.0, &offset.1));
         // Least agreement on the same backends: `U16_40` 31.23 bits, 32.38 at half the degree, 31.64 unpacked, 32.25
         // unpacked on real messages and 30.42 factored, `U8_40` 31.97, and `U4_15` 17.79 on 8 values and 19.35 on 2,
         // floored at 28 and 16 bits.
@@ -3276,7 +3296,8 @@ where
         (vec![vec![3, 1]], vec![binary], true),
     ] {
         let p = tables[0].len();
-        let plan = replicated_plan_with(layout, log_n, false, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
+        let plan =
+            replicated_plan_with(layout, log_n, false, false, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
         let ratio = host_luts[0].log_msg_ratio();
         let k_in = plan.input_k(INPUT_LOG_DELTA + plan.s2c_guard_bits() + plan.working_bits() + ratio);
         let functional_k = plan.functional_bootstrap_k(2 * INPUT_LOG_DELTA + ratio, INPUT_LOG_DELTA, &host_luts[0])?;
@@ -3513,14 +3534,16 @@ pub(crate) fn replicated_plan(
 ) -> Result<BootstrappingPlan> {
     let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
     let eval_mod = paper_eval_mod(&layout).with_packed(packed);
-    replicated_plan_with(layout, log_n, factored, eval_mod, hamming_weight)
+    replicated_plan_with(layout, log_n, factored, false, eval_mod, hamming_weight)
 }
 
-/// [`replicated_plan`] with the EvalMod `eval_mod`.
-fn replicated_plan_with(
+/// [`replicated_plan`] with the EvalMod `eval_mod`, the first factored CoeffsToSlots factor on the raise when
+/// `first_factor_on_raise`.
+pub(crate) fn replicated_plan_with(
     layout: ReplicatedLayout,
     log_n: usize,
     factored: bool,
+    first_factor_on_raise: bool,
     eval_mod: EvalModPlan,
     hamming_weight: Option<usize>,
 ) -> Result<BootstrappingPlan> {
@@ -3537,9 +3560,12 @@ fn replicated_plan_with(
             false => plan,
         })
     };
-    let coeffs_to_slots = match factored {
-        true => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
-        false => dft(DFTType::Encode, 34)?,
+    let coeffs_to_slots = match (factored, first_factor_on_raise) {
+        (true, false) => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
+        (true, true) => dft(DFTType::Encode, 44)?
+            .with_last_factor_log_delta(34)
+            .with_first_factor_on_raise(),
+        (false, _) => dft(DFTType::Encode, 34)?,
     };
     let techniques = BootstrappingTechniques {
         sparse_secret_encapsulation: hamming_weight.map(|hamming_weight| SparseSecretEncapsulation { hamming_weight }),

@@ -26,7 +26,7 @@ use crate::{
     oep::{CKKSBootstrappingImpl, CKKSEncapsulatedModUpImpl},
     polynomial::SplitStrategy,
     shaping::ShapingUnit,
-    test_suite::{CKKSTestParams, presets::compile_context, replicated::replicated_plan},
+    test_suite::{CKKSTestParams, presets::compile_context, replicated::replicated_plan_with},
 };
 use poulpy_core::{
     GLWEAdd, GLWEDiagonalProd, GLWEFill, GLWELinearTransformationBabyStepsBytesOf,
@@ -738,13 +738,15 @@ where
     (results, steps)
 }
 
-/// The routes of a replicated bootstrapping parity sweeps, `(factored, packed, slots)`: dense maps with a packed EvalMod,
-/// unpacked, unpacked on real messages, and factored maps.
-pub const REPLICATED_BOOTSTRAP_ROUTES: [(bool, bool, SlotsKind); 4] = [
-    (false, true, SlotsKind::Complex),
-    (false, false, SlotsKind::Complex),
-    (false, false, SlotsKind::Real),
-    (true, true, SlotsKind::Complex),
+/// The routes of a replicated bootstrapping parity sweeps, `(factored, first_factor_on_raise, packed, slots)`: dense maps
+/// with a packed EvalMod, unpacked, unpacked on real messages, and factored maps, with their first CoeffsToSlots factor
+/// on the raise or not.
+pub const REPLICATED_BOOTSTRAP_ROUTES: [(bool, bool, bool, SlotsKind); 5] = [
+    (false, false, true, SlotsKind::Complex),
+    (false, false, false, SlotsKind::Complex),
+    (false, false, false, SlotsKind::Real),
+    (true, false, true, SlotsKind::Complex),
+    (true, true, true, SlotsKind::Complex),
 ];
 
 /// A replicated bootstrapping of `k = 4` values of `U8_40` on a route of [`REPLICATED_BOOTSTRAP_ROUTES`]: its context,
@@ -761,7 +763,7 @@ pub struct ReplicatedBootstrapCase<BE: Backend, F> {
 pub fn replicated_bootstrap_case<BE, F>(
     params: CKKSTestParams,
     module: &Module<BE>,
-    (factored, packed, slots): (bool, bool, SlotsKind),
+    (factored, first_factor_on_raise, packed, slots): (bool, bool, bool, SlotsKind),
 ) -> ReplicatedBootstrapCase<BE, F>
 where
     BE: Backend<ZnxWord = i64>,
@@ -780,7 +782,10 @@ where
 {
     let (n, b) = (params.n, params.base2k);
     let layout = ShapingUnit::U8_40.layout(2).unwrap();
-    let plan = replicated_plan(layout, n.ilog2() as usize, factored, packed, Some(16)).unwrap();
+    let log_n = n.ilog2() as usize;
+    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= n;
+    let eval_mod = crate::test_suite::presets::paper_eval_mod(&layout).with_packed(packed);
+    let plan = replicated_plan_with(layout, log_n, factored, first_factor_on_raise, eval_mod, Some(16)).unwrap();
     let ctx = compile_context::<BE, F>(module, b.into(), &plan);
     let log_delta = 20;
     let raise_input_k = crate::test_suite::replicated::replicated_raise_input_k(&plan, log_delta);
@@ -791,6 +796,17 @@ where
     let atk = key_layout(n, b, widest, 1, 1, 1);
     let d2s = key_layout(n, b, raise_input_k + b, 1, 1, 1);
     let s2d = key_layout(n, b, raised, 1, 1, 1);
+    // The first factor's keys replace the return key on the raise, covering the wider input.
+    let first = first_factor_on_raise.then(|| {
+        CKKSTestParams {
+            n,
+            k: raised,
+            rank: 1,
+            ..params
+        }
+        .first_factor_key_layout(&plan, raised, raise_input_k + b)
+        .gglwe_layout()
+    });
     let elements = widths.rotation_keys.keys().copied().collect::<Vec<_>>();
     let keys = FixtureKeys {
         rotation_keys: elements
@@ -798,10 +814,19 @@ where
             .map(|&p| (p, prepared_automorphism_key(module, &atk, p, (p as u8).wrapping_add(71))))
             .collect(),
         tensor_key: prepared_tensor_key(module, &atk, 73),
-        encapsulation_keys: Some((prepared_gglwe(module, &d2s, 79), Some(prepared_gglwe(module, &s2d, 83)))),
-        first_factor_keys: HashMap::new(),
+        encapsulation_keys: Some((
+            prepared_gglwe(module, &d2s, 79),
+            first.is_none().then(|| prepared_gglwe(module, &s2d, 83)),
+        )),
+        first_factor_keys: first.as_ref().map_or_else(HashMap::new, |key| {
+            plan.coeffs_to_slots()
+                .first_factor_galois(log_n)
+                .into_iter()
+                .map(|galois| (galois, prepared_gglwe(module, key, (galois as u8).wrapping_add(113))))
+                .collect()
+        }),
     };
-    let keys_layout = keys_layout(elements.into_iter(), &atk, &d2s, &s2d, None, true);
+    let keys_layout = keys_layout(elements.into_iter(), &atk, &d2s, &s2d, first.as_ref(), true);
     let replicated = |k: usize, log_delta: usize| {
         let mut layout_at = ct_layout(n, b, k, log_delta, slots);
         layout_at.meta.slot_layout = SlotLayout::Replicated(layout);
