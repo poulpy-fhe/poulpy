@@ -24,7 +24,7 @@ use std::{marker::PhantomData, sync::OnceLock};
 use anyhow::Context;
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{GLWEToBackendRef, ReplicatedLayout, TorusPrecision},
+    layouts::{GLWEToBackendRef, LWEInfos, ReplicatedLayout, TorusPrecision},
 };
 use poulpy_hal::layouts::{Backend, HostDataMut, Ring, ScratchArena, Standard, VecZnx, ZnxViewMut, encode_i128_by_limb};
 
@@ -32,9 +32,9 @@ use num_traits::{FromPrimitive, ToPrimitive, Zero};
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSLayout, CKKSResult, Quad, SetCKKSInfos, SlotLayout,
-    api::CKKSCopyOps,
-    ckks_offset_unary,
-    layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext, replicated::layout_at},
+    api::{CKKSCopyOps, CKKSRoundOps},
+    checked_log_budget_sub, ckks_offset_unary,
+    layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext, replicated::layout_at, validation::ensure_scratch},
     numerics::CKKSFloat,
 };
 
@@ -610,6 +610,62 @@ pub(crate) fn ckks_wide_copy<'s, BE: Backend + 's, Rg: Ring, M: CKKSCopyOps<BE, 
     module.ckks_copy(&mut x, a, &mut rest)?;
     x.set_log_delta(a.log_delta() + lambda);
     Ok((x, rest))
+}
+
+/// `InsufficientHomomorphicCapacity` for `op` unless a result of `log_budget` bits at scale `2^log_delta` lands at
+/// `res.k()`, a narrower `res` taking it through a modulus drop: the check of [`ckks_round_landing`] before any work.
+pub(crate) fn ensure_landing<R: CKKSCtBounds>(op: &'static str, res: &R, log_budget: usize, log_delta: usize) -> CKKSResult<()> {
+    let landed = CKKSLayout {
+        glwe_layout: poulpy_core::layouts::GLWELayout {
+            k: (log_budget + log_delta).into(),
+            ..res.glwe_layout()
+        },
+        meta: res.meta(),
+    };
+    checked_log_budget_sub(op, log_budget, ckks_offset_unary(res, &landed))?;
+    Ok(())
+}
+
+/// Scratch of [`ckks_round_landing`] from a ciphertext of layout `x`, into a result of any width: the rounded copy a
+/// narrower result takes beside the rounding and the modulus drop, which the rounding into a result that holds it
+/// bounds.
+pub(crate) fn ckks_round_landing_tmp_bytes<BE: Backend, Rg: Ring, M>(module: &M, x: &CKKSLayout) -> usize
+where
+    M: CKKSRoundOps<BE, Rg> + CKKSCopyOps<BE, Rg> + GLWEBytesOf<BE> + ?Sized,
+{
+    BE::scratch_aligned(module.glwe_bytes_of_from_infos(x))
+        + module.ckks_round_tmp_bytes(x, x).max(module.ckks_copy_tmp_bytes(x, x))
+}
+
+/// Rounds `x`, a result labelled under its scale, into `res` at scale `2^log_delta` with shaping, at the
+/// `x.log_budget() + log_delta` bits of the result when `res` holds them, else into a copy of `x`'s layout first, then
+/// through a modulus drop into `res`, after the scratch of that copy for `op`. [`ensure_landing`] checks its budget.
+pub(crate) fn ckks_round_landing<BE: Backend, Rg: Ring, M, R>(
+    op: &'static str,
+    module: &M,
+    res: &mut R,
+    x: &CKKSCiphertextViewMut<'_, BE, Rg>,
+    log_delta: usize,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> CKKSResult<()>
+where
+    M: CKKSRoundOps<BE, Rg> + CKKSCopyOps<BE, Rg> + GLWEBytesOf<BE> + ?Sized,
+    R: poulpy_core::layouts::GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+{
+    let k = x.log_budget() + log_delta;
+    if k <= res.k().as_usize() {
+        res.set_k(k.into());
+        return module.ckks_round(res, x, scratch);
+    }
+    ensure_scratch(
+        op,
+        scratch,
+        ckks_round_landing_tmp_bytes(module, &layout_at(x, x.k().as_usize())),
+    )?;
+    let (mut rounded, mut scratch) = scratch.borrow().take_ckks_ciphertext_like_scratch::<_, Rg>(x);
+    rounded.set_log_delta(log_delta);
+    module.ckks_round(&mut rounded, x, &mut scratch)?;
+    module.ckks_copy(res, &rounded, &mut scratch)
 }
 
 /// Coefficient `t` of the constant `(re + i·im)·π_S` of a plaintext of degree `n` in `slot_layout`, `π_S = 1` on the

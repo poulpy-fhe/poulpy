@@ -23,7 +23,9 @@ use crate::{
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSLinearTransformationImpl<Rg: Ring = Standard>: Backend + super::CKKSCopyImpl<Rg> {
+pub unsafe trait CKKSLinearTransformationImpl<Rg: Ring = Standard>:
+    Backend + super::CKKSCopyImpl<Rg> + super::CKKSRoundImpl<Rg>
+{
     /// Scratch bound of [`Self::ckks_linear_transformation_rhs_prepare`]; may report less than the reference, never
     /// less than the body takes.
     fn ckks_linear_transformation_rhs_prepare_tmp_bytes<P: GLWEInfos>(module: &Module<Self>, pt_infos: &P) -> usize;
@@ -202,7 +204,10 @@ pub unsafe trait CKKSLinearTransformationImpl<Rg: Ring = Standard>: Backend + su
     /// Default body: `ckks_linear_transformation_eval_self_into_derived`, a baby cache for `src` carved from
     /// `scratch`, [`Self::ckks_linear_transformation_baby_steps_prepare`] into it, then
     /// [`Self::ckks_linear_transformation_eval_into`] over it. An unprepared `lt` streams its diagonals inside the
-    /// evaluation. Bounded by [`Self::ckks_linear_transformation_eval_self_tmp_bytes`].
+    /// evaluation. On a replicated `src`, a copy of `src` the shaping depth wider carved from `scratch`, relabelled on
+    /// the full layout, [`Self::ckks_linear_transformation_eval_self_assign`] on it, then the selected `ckks_round` of
+    /// it into `dst`, through a modulus drop for a narrower `dst`. Bounded by
+    /// [`Self::ckks_linear_transformation_eval_self_tmp_bytes`].
     fn ckks_linear_transformation_eval_self_into<Dst, Src, P, H>(
         module: &Module<Self>,
         dst: &mut Dst,

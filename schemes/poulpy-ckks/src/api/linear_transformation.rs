@@ -224,7 +224,9 @@ pub trait CKKSLinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
     /// schedule `plan` (its [`index`](LinearTransformation::index)) with diagonals of the layout `diagonal`, streamed
     /// when `streamed`, else resident, `diagonal`, `tsk` and `key` as in
     /// [`Self::ckks_linear_transformation_eval_tmp_bytes`]: a working copy of `ct` and the baby-step cache beside the
-    /// larger of the baby-step and evaluation queries, the `_into` form using no working copy.
+    /// larger of the baby-step and evaluation queries, the `_into` form using no working copy. On a replicated `ct`, the
+    /// working copy beside the copy of `ct` the shaping depth wider and, beside it, the larger of this query on that copy
+    /// relabelled on the full layout and of its rounding into a result of any width.
     #[allow(clippy::too_many_arguments)]
     fn ckks_linear_transformation_eval_self_tmp_bytes<C, D, K, T>(
         &self,
@@ -422,11 +424,22 @@ pub trait CKKSLinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
     /// method. An unprepared `lt` takes the streamed path; a prepared `lt` the
     /// resident path.
     ///
+    /// On a replicated `src`, `M` is evaluated on a copy of `src` `ShapingProfile::shaping_depth(src.log_delta)`
+    /// bits under its scale and on the full layout, with keys covering that wider copy, and rounded into `dst` with
+    /// shaping, at the metadata of the full layout's rule and `src`'s slot layout. Its rotations must be multiples of
+    /// the period `R`, and its diagonals plaintexts. A diagonal quantized with the shaping of `src`'s layout
+    /// ([`ckks_linear_transformation_encode_from_diagonals`](crate::encoding::linear_transformation::ckks_linear_transformation_encode_from_diagonals)
+    /// at a `coeffs_meta` of that layout) keeps its quantization error off the data slots, which the caller ensures.
+    ///
     /// # Errors
     ///
     /// [`CKKSError::Internal`](crate::CKKSError::Internal) for an arena below the baby-step cache, before any
     /// write, then the errors of [`Self::ckks_linear_transformation_baby_steps_prepare`] and
-    /// [`Self::ckks_linear_transformation_eval_into`], which they return as they do.
+    /// [`Self::ckks_linear_transformation_eval_into`], which they return as they do. On a replicated `src`, before any
+    /// write: `InvalidOperand` for a rotation that is not a multiple of the period or ciphertext diagonals,
+    /// `InsufficientHomomorphicCapacity` for a budget below the diagonals' scale or the landing into a narrower `dst`,
+    /// [`CKKSError::Internal`](crate::CKKSError::Internal) for an arena below the wider copy, then the errors of
+    /// [`Self::ckks_linear_transformation_eval_self_assign`] on that copy and of the rounding into `dst`.
     fn ckks_linear_transformation_eval_self_into<Dst, Src, P, H>(
         &self,
         dst: &mut Dst,

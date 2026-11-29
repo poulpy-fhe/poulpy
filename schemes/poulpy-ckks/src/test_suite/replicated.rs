@@ -12,6 +12,7 @@
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
 //! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product (prepared or not, bit for bit), multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
 //! | [`test_replicated_product_key_width`] | a shaped product and the dot products, prepared or not, look their key up at the tensor's width on either path, and refuse another before any write |
+//! | [`test_replicated_linear_transformations_are_shaped`] | a map of the batch with diagonals quantized with the layout's shaping keeps the data slots far above CKKS, into a destination as wide and one narrower, in place and out of place bit for bit, every key at the source's or the result's width plus the shaping depth, and refuses an empty arena and a rotation off the period |
 //! | [`test_replicated_inner_sums_are_shaped`] | inner sums, means and replicates by multiples of the period keep the data slots far above CKKS, in place and out of place bit for bit, into a narrower destination, every key at the switched width plus the shaping depth, and refuse a short arena |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
 //! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations), an inner sum by a slot count that is not a multiple of the period, and layouts or scales without a shaped encoding |
@@ -31,6 +32,9 @@
 //! | [`test_ckks_to_and_from_replicated_apply_matrices`] | a complex matrix onto the data slots, and gathered then traced back to period `k` |
 
 use std::collections::HashMap;
+
+use poulpy_core::layouts::{Diagonals, LinearTransformationStrategy, galois_of_rotation};
+use poulpy_hal::layouts::CyclotomicOrder;
 
 use anyhow::Result;
 use poulpy_core::{
@@ -1835,6 +1839,178 @@ where
         }
     }
     Ok(worst)
+}
+
+/// Bits of scale of the diagonals of [`transform_chain`].
+pub(crate) const LOG_DELTA_DIAG: usize = 24;
+
+/// The map `y_i = sum_d m(d, i)·x_(i + d mod 2^log_k)` on the batch as diagonals of the slots of a layout of period
+/// `2^log_r`, every diagonal zero off the data slots, offset by `d·2^log_r` slots plus `skew`.
+pub(crate) fn batch_map<F: TestScalar>(log_k: u8, log_r: usize, skew: usize) -> crate::layouts::ComplexDiagonals<F> {
+    let (len, r) = (1usize << log_k, 1usize << log_r);
+    let (mut re, mut im) = (Diagonals::<F>::new(len * r), Diagonals::<F>::new(len * r));
+    for d in 0..len {
+        let values: Vec<F> = (0..len * r)
+            .map(|s| if s % r == 0 { batch_weight::<F>(d, s / r) } else { F::zero() })
+            .collect();
+        re.set(galois_of_rotation((d * r + skew) as i64), values);
+        im.set(galois_of_rotation((d * r + skew) as i64), vec![F::zero(); len * r]);
+    }
+    crate::layouts::ComplexDiagonals::new(re, im)
+}
+
+fn batch_weight<F: TestScalar>(d: usize, i: usize) -> F {
+    F::from_f64(0.25 * (d as f64 + 1.0) / (1.0 + i as f64)).unwrap()
+}
+
+/// The smallest precision of `M·x` for the map of [`batch_map`], a BSGS schedule of two baby and two giant steps,
+/// on a replicated layout with diagonals quantized with its shaping, into a destination as wide as the source and one
+/// narrower than the result. On the replicated layout each map is also checked in place, bit for bit, at the metadata
+/// of the full layout's rule, every key looked up at the source's width plus the shaping depth and, for a giant step,
+/// at the result's, and refused on an empty arena and for a map rotating by a slot count off the period.
+fn transform_chain<BE, F, Rg: Ring>(
+    params: &CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+    slot_layout: SlotLayout,
+) -> Result<f64>
+where
+    BE: TestContextBackend + crate::oep::CKKSLinearTransformationImpl<Rg>,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+{
+    let len = 1usize << LOG_K;
+    let (log_r, lambda, shaping) = match slot_layout {
+        SlotLayout::Replicated(layout) => (
+            layout.log_r(),
+            crate::shaping::ShapingProfile::<Rg>::try_new(&layout)?.shaping_depth(LOG_DELTA),
+            Some(layout),
+        ),
+        SlotLayout::Full => (0, 0, None),
+    };
+    let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
+    let mut scratch = alloc_scratch(params, module);
+    let values = unit_batch::<Rg, F>(len, 0);
+    let k = 3 * LOG_DELTA;
+    let ct = encrypt_batch(params, module, &sk, slot_layout, (&values.0, &values.1), LOG_DELTA, k, 1)?;
+    let encode = |skew: usize, scratch: &mut ScratchArena<'_, BE>| {
+        let diagonals = batch_map::<F>(LOG_K, log_r, skew);
+        let coeffs_meta = crate::layouts::replicated::factor_coeffs_meta(&diagonals, LOG_DELTA_DIAG, shaping);
+        let strategy = LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r };
+        crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+            module,
+            params.base2k.into(),
+            coeffs_meta,
+            &diagonals,
+            strategy,
+            false,
+            scratch,
+        )
+    };
+    let lt = encode(0, &mut scratch.borrow())?;
+    let plan = lt.index();
+    let order = module.cyclotomic_order::<Rg>();
+    let atks: HashMap<_, _> = lt
+        .galois_elements(order)
+        .into_iter()
+        .map(|p| (p, gen_atk(params, module, p, &sk_raw, &mut scratch.borrow())))
+        .collect();
+    let key = atks.values().next().expect("a map with a rotation");
+    let logged = QueryLog::new(&atks);
+    let bytes = crate::test_suite::helpers::pt_self_into_tmp_bytes::<BE, _, _, Rg>(module, true, &ct, &plan, key);
+    let natural = k - LOG_DELTA_DIAG;
+    let mut want = (vec![F::zero(); len], vec![F::zero(); len]);
+    for i in 0..len {
+        for d in 0..len {
+            let w = batch_weight::<F>(d, i);
+            want.0[i] = want.0[i] + w * values.0[(i + d) % len];
+            want.1[i] = want.1[i] + w * values.1[(i + d) % len];
+        }
+    }
+    let mut worst = f64::INFINITY;
+    for width in [k, natural - 5] {
+        let mut out = alloc_ct(params, module, width);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_into(&mut out, &ct, &lt, &logged, s)
+        })?;
+        assert_eq!(
+            (out.k().as_usize(), out.log_delta(), out.slot_layout()),
+            (natural.min(width), ct.log_delta(), slot_layout),
+            "a map into {width} bits"
+        );
+        if slot_layout != SlotLayout::Full {
+            let (source, result) = (k + lambda, k + lambda - LOG_DELTA_DIAG);
+            let seen = logged.take();
+            assert!(
+                seen.iter().any(|&(_, w)| w.as_usize() == source)
+                    && seen.iter().all(|&(_, w)| w.as_usize() == source || w.as_usize() == result),
+                "lookups {seen:?}, at {source} or {result}"
+            );
+        }
+        let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
+        worst = worst.min(precision((&got.0, &got.1), (&want.0, &want.1)));
+        if slot_layout == SlotLayout::Full || width != k {
+            continue;
+        }
+        let mut assigned = alloc_ct(params, module, k);
+        with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&assigned, &ct), |s| {
+            module.ckks_copy(&mut assigned, &ct, s)
+        })?;
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_assign(&mut assigned, &lt, &atks, s)
+        })?;
+        assert_eq!(
+            snapshot::<BE, _, Rg>(&assigned),
+            snapshot::<BE, _, Rg>(&out),
+            "a map in place against out of place"
+        );
+        let mut refused = alloc_ct(params, module, k);
+        refused!(
+            Rg,
+            "empty arena",
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [refused],
+            message = "ckks_linear_transformation_eval_self_into: scratch below its working copy"
+        );
+        let skewed = encode(1, &mut scratch.borrow())?;
+        refused!(
+            Rg,
+            "ckks_linear_transformation_eval_self_into",
+            module.ckks_linear_transformation_eval_self_into(&mut refused, &ct, &skewed, &atks, &mut scratch.borrow()),
+            [refused]
+        );
+    }
+    Ok(worst)
+}
+
+/// Linear transformations of a replicated layout keep the data slots far above CKKS, on either ring.
+pub fn test_replicated_linear_transformations_are_shaped<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend + crate::oep::CKKSLinearTransformationImpl<Rg>,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    let full = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
+    let shaped = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    assert!(
+        shaped >= full + 15.0,
+        "maps at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    Ok(())
 }
 
 /// Inner sums, means and replicates of a replicated layout keep the data slots far above CKKS, on either ring.

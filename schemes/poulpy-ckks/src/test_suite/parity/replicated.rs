@@ -10,16 +10,17 @@ use crate::{
     CKKSInfos, CKKSLayout, CKKSModuleInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingHostOps,
-        CKKSEncodingScalar, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSPolynomialEvaluationOps,
-        CKKSReplicatedOps, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
+        CKKSEncodingScalar, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory, CKKSLinearTransformationOps, CKKSMulOps,
+        CKKSPolynomialEvaluationOps, CKKSReplicatedOps, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
     },
     layouts::{
         CKKSCiphertextOwned, CKKSPlaintextAlloc, ReplicatedConversionPrepared, eval_mod::encode_bsgs_with,
         masked::encode_masked_constants, replicated::ReplicatedConversionModule,
     },
     oep::{
-        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSInnerSumImpl, CKKSMulImpl,
-        CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
+        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSInnerSumImpl,
+        CKKSLinearTransformationImpl, CKKSMulImpl, CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl,
+        CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
     },
     polynomial::{Basis, Polynomial, SplitStrategy},
     reference::encoding::CKKSSlotEmbedding,
@@ -34,7 +35,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, ConjugateInvariant, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard},
+    layouts::{Backend, ConjugateInvariant, CyclotomicOrder, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard},
     source::Source,
 };
 use std::collections::HashMap;
@@ -51,6 +52,7 @@ pub trait ReplicatedRingImpl<Rg: Ring>:
     + CKKSMulImpl<Rg>
     + CKKSDotProductImpl<Rg>
     + CKKSInnerSumImpl<Rg>
+    + CKKSLinearTransformationImpl<Rg>
     + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -66,6 +68,7 @@ impl<B, Rg: Ring> ReplicatedRingImpl<Rg> for B where
         + CKKSMulImpl<Rg>
         + CKKSDotProductImpl<Rg>
         + CKKSInnerSumImpl<Rg>
+        + CKKSLinearTransformationImpl<Rg>
         + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -360,7 +363,7 @@ where
     results
 }
 
-/// The shaped products, dot products, automorphisms, inner sums, masked constants and polynomial
+/// The shaped products, dot products, automorphisms, inner sums, linear transformations, masked constants and polynomial
 /// evaluation of the ring `Rg`.
 fn shaped_ops<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<(&'static str, Snapshot)>
 where
@@ -520,6 +523,61 @@ where
         .unwrap();
         results.push((label, snapshot::<B, _, Rg>(&out)));
     }
+
+    // A map of the batch with shaped diagonals, into a narrower destination and in place.
+    let diagonals = crate::test_suite::replicated::batch_map::<F>(layout.log_k() as u8, log_batch, 0);
+    let coeffs_meta =
+        crate::layouts::replicated::factor_coeffs_meta(&diagonals, crate::test_suite::replicated::LOG_DELTA_DIAG, Some(layout));
+    let strategy = poulpy_core::layouts::LinearTransformationStrategy::Bsgs {
+        giant_step: 2 << log_batch,
+    };
+    let lt = with_scratch::<B, _>(
+        crate::encoding::linear_transformation::ckks_linear_transformation_encode_tmp_bytes::<B, _, F, Rg>(
+            module,
+            diagonals.period(),
+        ),
+        |s| {
+            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<B, F, Rg>(
+                module,
+                b.into(),
+                coeffs_meta,
+                &diagonals,
+                strategy,
+                false,
+                s,
+            )
+        },
+    )
+    .unwrap();
+    let plan = lt.index();
+    let lt_keys: HashMap<_, _> = lt
+        .galois_elements(module.cyclotomic_order::<Rg>())
+        .into_iter()
+        .zip(140u8..)
+        .map(|(p, seed)| (p, prepared_automorphism_key::<B, Rg>(module, &sum_layout, p, seed)))
+        .collect();
+    let diagonal = crate::api::ckks_plaintext_diagonal_layout(&la);
+    let bytes = CKKSLinearTransformationOps::<B, Rg>::ckks_linear_transformation_eval_self_tmp_bytes(
+        module,
+        true,
+        &la,
+        &diagonal,
+        &plan,
+        &sum_layout,
+        &sum_layout,
+    );
+    let mut out = fixture_ciphertext::<B, Rg>(module, &lr, 99);
+    with_scratch::<B, _>(bytes, |s| {
+        module.ckks_linear_transformation_eval_self_into(&mut out, &a, &lt, &lt_keys, s)
+    })
+    .unwrap();
+    results.push(("linear_transformation_eval_self_into", snapshot::<B, _, Rg>(&out)));
+    let mut out = fixture_ciphertext::<B, Rg>(module, &la, 71);
+    with_scratch::<B, _>(bytes, |s| {
+        module.ckks_linear_transformation_eval_self_assign(&mut out, &lt, &lt_keys, s)
+    })
+    .unwrap();
+    results.push(("linear_transformation_eval_self_assign", snapshot::<B, _, Rg>(&out)));
 
     for (label, add) in [("add_one_assign", true), ("sub_one_assign", false)] {
         let mut out = fixture_ciphertext::<B, Rg>(module, &la, 71);
@@ -751,7 +809,7 @@ where
 /// on both backends, on the ring `Rg` and at the suite's rank, each within its
 /// queried arena: rounding of replicated and full layouts, of a source with its
 /// canonical flag clear, to another radix and past the largest shaping pass;
-/// the shaped encoding; products, dot products, rotations, inner sums, the masked one and polynomial
+/// the shaped encoding; products, dot products, rotations, inner sums, linear transformations, the masked one and polynomial
 /// evaluation; the conversions; and, on the standard ring, the conjugations, on
 /// the conjugate-invariant ring, the ring maps of a replicated source.
 pub fn test_replicated_parity<BR, BT, F, Rg>(params: CKKSTestParams, reference: &Module<BR>, tested: &Module<BT>)
