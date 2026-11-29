@@ -72,7 +72,7 @@ The presets run EvalMod at `2^max(28, ceil(G) + 15)`: the paper's `2^28` for uni
 - factored: each map is the DFT on period `k` in the factors of its schedule and the move between consecutive slots and the data slots in `placement_factors` factors of 0/1 masks, each factor a BSGS transform, the DFT factors on the giant steps of the schedule and the placement factors on a square-root one, unless `DFTPlan::with_optimal_bsgs` fits every factor's to its offsets, as the factored preset does. Every `SlotsToCoeffs` factor consumes the scale of its plan. The last `CoeffsToSlots` factor is quantized with shaping at `with_last_factor_log_delta` bits and the others plainly at the scale of its plan. Factored maps take at least `2^f` values for `f` factors. The first factor of a factored `CoeffsToSlots`, the DFT on period `k`, can run on the raise (`DFTPlan::with_first_factor_on_raise`), before the normalized trace, with which it commutes: it consumes no modulus, and its keys replace the return key of the raise. On 8 values of `U16_40` at `N = 2^11`, it takes the raised modulus from 581 to 537 bits, for 22.92 bits against 23.33.
 
 A packed EvalMod needs its two batches to fit the ring, `4kR <= N`, which `with_slot_layout` checks with the other settings the layout takes.
-Factoring trades levels and rotation keys for fewer diagonals: at `N = 2^16` and `k = 2^10`, the dense maps take 69 rotation keys and the factored maps of `n16_d20_k763_p22_s2c_factored` 83, for a raised modulus of 1207 bits against 955 at the same levels.
+Factoring trades levels and rotation keys for fewer diagonals: at `N = 2^16` and `k = 2^10`, the dense maps take 69 rotation keys and the factored maps of `n16_d20_k763_p22_s2c_factored`, its first `CoeffsToSlots` factor on the raise, 81, for a raised modulus of 1153 bits against 955 at the same levels.
 `BootstrappingContextPrepared::compile` compiles the plan on a module of at least its degree `2^log_n`, which the bootstrap takes its ciphertexts at: the transforms through `ckks_dft_matrix_new` and the masked EvalMod constants through `ckks_eval_mod_compile`, as on the full layout.
 `BootstrappingPlan::galois_elements` lists the keys of the plan's traces, maps and packed rotation, and `key_widths` the `k` at which a bootstrapping uses each, its widest use, from the index-only replay of the transforms, which shares the generator's geometry. The entry check reads these `k`, `BootstrappingKeyPolicy::keys_layout` shapes keys from them with the digits of fewest rows under the caller's modulus bounds, and `generate_keys` generates them, from the plan or the compiled context.
 
@@ -89,18 +89,18 @@ On 8 values of `U16_40`, LUTs of 4 entries keep 29.05 bits on the data slots and
 Each constructor takes the caller's layout, its batch size and shaping unit, and returns a `BootstrappingPreset`.
 The input and output `k` do not depend on the layout, while the raised modulus and the keys follow the unit's EvalMod scale.
 A preset refuses a unit whose suppression is less than 8 bits above its precision: the units of `R = 2` and those targeting 20 bits.
-The logN16 preset factors its maps into two DFT factors and two placement factors each, with `SlotsToCoeffs` diagonals at `2^30` and inner `CoeffsToSlots` diagonals at `2^54`, for batches of `2^4` to `2^10` values at `R = 16`.
+The logN16 preset factors its maps into two DFT factors and two placement factors each, with `SlotsToCoeffs` diagonals at `2^30` and inner `CoeffsToSlots` diagonals at `2^54`, its first `CoeffsToSlots` factor on the raise, for batches of `2^4` to `2^10` values at `R = 16`.
 The keys come from `BootstrappingKeyPolicy` under the bounds of the Security section of the bootstrapping presets, each covering its widest use with whole-limb digits, or a digit off a limb boundary where no whole limb fits the bound. The tensor key covers the result of EvalMod's widest product, which a replicated layout computes its shaping depth under the scale.
-The sparse-to-dense key covers the 57-bit lifted ModUp input, with a row offset ending its gadget at the raised modulus. Its full modulus includes that offset, the gadget and the auxiliary bits.
+The sparse-to-dense key covers the 57-bit lifted ModUp input, with a row offset ending its gadget at the raised modulus. Its full modulus includes that offset, the gadget and the auxiliary bits. The logN16 preset takes none: the keys of its first `CoeffsToSlots` factor switch the raise back to the dense secret.
 
 | preset | ring | levels at `2^20` | widest rotation key (digits x `k_digit` + aux) | tensor key | ephemeral key | sparse-to-dense key (offset + gadget + aux) | min precision, k = 16 / 64 |
 |---|---|---|---|---|---|---|---|
 | `n14_d20_k109_p21_s2c` | `2^14` | 2 | 14 x 28 + 32 | 7 x 52 + 60 | 3 x 17 + 26 | 333 + 2 x 29 + 33 | 23.26 / 22.93 bits |
 | `n15_d20_k389_p21_s2c` | `2^15` | 16 | 7 x 104 + 119 | 7 x 104 + 119 | 1 x 52 + 67 | 567 + 1 x 104 + 119 | 23.30 / 22.99 bits |
-| `n16_d20_k763_p22_s2c_factored` | `2^16` | 30 | 3 x 416 + 432 | 2 x 520 + 536 | 1 x 52 + 68 | 1103 + 1 x 104 + 120 | 23.23 / 23.33 bits |
+| `n16_d20_k763_p22_s2c_factored` | `2^16` | 30 | 3 x 416 + 432 | 2 x 520 + 536 | 1 x 52 + 68 | first-factor keys 1 x 208 + 224 | 23.27 / 23.36 bits |
 
 The logN14 and logN15 presets advertise 21 bits of precision on the data slots and the logN16 preset 22 bits, their floors measured on `U8_40` and `U32_45`, which the precision test asserts; the other units a preset admits are not measured.
-On the rows of `replicated_presets`, with its own keys, the logN16 preset measures 22.95 bits at `k = 2^8` and 22.30 bits at `k = 2^10`, against 23.02 and 23.00 bits with dense maps. The test covers these rows with offset and offset-free return keys, and `U8_40` at `k = 64`.
+On the rows of `replicated_presets`, with its own keys, the logN16 preset measures 22.83 bits at `k = 2^8` and 22.42 bits at `k = 2^10`, against 23.02 and 23.00 bits with dense maps. The test covers these rows with offset and offset-free return keys, but the logN16 preset, which has no return key, and `U8_40` at `k = 64`.
 The dense rows of `replicated_presets`, `n16_d20_k673_p23_s2c` in the test suite, keep the levels of the logN16 preset and advertise their measured 23 bits; a preset refuses every re-derivation but its radix, key digits and output `k`.
 
 With `U8_40`, EvalMod at `2^30` raises the modulus by 16 bits:
@@ -109,7 +109,7 @@ With `U8_40`, EvalMod at `2^30` raises the modulus by 16 bits:
 |---|---|---|---|---|
 | `n14_d20_k109_p21_s2c` | 407 bits | 34 x 12 + 16 | 7 x 53 + 53 | 21.39 bits |
 | `n15_d20_k389_p21_s2c` | 687 bits | 7 x 104 + 119 | 7 x 104 + 119 | 21.61 bits |
-| `n16_d20_k763_p22_s2c_factored` | 1223 bits | 3 x 416 + 432 | 2 x 520 + 536 | 23.00 bits |
+| `n16_d20_k763_p22_s2c_factored` | 1169 bits | 3 x 416 + 432 | 2 x 520 + 536 | 23.02 bits |
 
 Under the logN14 bound of 424 bits, its key switches take 34 digits of 12 bits instead of 14, and its tensor key digits of 53 bits.
 

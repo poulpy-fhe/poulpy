@@ -1137,9 +1137,10 @@ pub fn n15_d20_k389_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 
 /// Replicated preset at `N = 2^16`: 30 levels at `2^20`, outputs of 763 bits, at least 22 bits of precision. Each map
 /// is factored into two DFT factors and two placement factors, the `SlotsToCoeffs` diagonals at `2^30` and the inner
-/// `CoeffsToSlots` ones at `2^54`, for batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are
-/// 153 and 1207 bits, 1223 on `U8_40`. It measures 22.30 bits at least, on `2^10` values of `U32_45` (23.00 on 64
-/// values of `U8_40`), the units it was measured on: the other units of 30 bits of suppression or more that its check
+/// `CoeffsToSlots` ones at `2^54`, the first `CoeffsToSlots` factor on the raise, whose keys replace the return key, for
+/// batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are 153 and 1153 bits, 1169 on `U8_40`.
+/// It measures 22.42 bits at least, on `2^10` values of `U32_45` (23.02 on 64 values of `U8_40`), the units it was
+/// measured on: the other units of 30 bits of suppression or more that its check
 /// admits, and the batch sizes the precision test does not run, are not measured.
 ///
 /// # Errors
@@ -1154,6 +1155,7 @@ pub fn n16_d20_k763_p22_s2c_factored(layout: ReplicatedLayout) -> Result<Bootstr
         PresetSpec {
             transform_factors: 2,
             placement_factors: 2,
+            c2s_first_factor_on_raise: true,
             c2s_log_delta: 54,
             c2s_last_log_delta: Some(paper.c2s_log_delta),
             s2c_log_delta: 30,

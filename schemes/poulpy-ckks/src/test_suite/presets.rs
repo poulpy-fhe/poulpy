@@ -624,8 +624,9 @@ fn all_replicated(layout: ReplicatedLayout) -> anyhow::Result<Vec<BootstrappingP
 }
 
 /// `preset`, a replicated preset, re-derived with dense maps at the same levels, each transform one factor merged with
-/// the placement, CoeffsToSlots at the scale of its last factor: the output `k` moves with the bits SlotsToCoeffs
-/// consumes, without a name or an advertised precision. Fails on a preset of the full layout.
+/// the placement, CoeffsToSlots at the scale of its last factor and none of its factors on the raise, which a dense map
+/// does not take: the output `k` moves with the bits SlotsToCoeffs consumes, without a name or an advertised precision.
+/// Fails on a preset of the full layout.
 fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<BootstrappingPreset> {
     anyhow::ensure!(
         preset.spec.slot_layout != SlotLayout::Full,
@@ -637,6 +638,7 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
         placement_factors: 0,
         c2s_log_delta: preset.spec.c2s_last_log_delta.unwrap_or(preset.spec.c2s_log_delta),
         c2s_last_log_delta: None,
+        c2s_first_factor_on_raise: false,
         ..preset.spec
     };
     let s2c_bits = build("with_dense_maps", spec)?.plan().slots_to_coeffs().consumed_bits();
@@ -721,7 +723,10 @@ where
         let mut full = preset.clone();
         let wide = full.keys_layout.tensor_key;
         let encapsulation = full.keys_layout.encapsulation.as_mut().unwrap();
-        let return_key = encapsulation.sparse_to_dense.as_mut().unwrap();
+        // A first factor on the raise switches with keys of its own, in place of a return key.
+        let Some(return_key) = encapsulation.sparse_to_dense.as_mut() else {
+            continue;
+        };
         (return_key.k_offset, return_key.k_digit, return_key.k_aux) = (0usize.into(), wide.k_digit, wide.k_aux);
         return_key.dnum = preset.bootstrap_k().div_ceil(wide.k_digit.as_usize()).into();
         BootstrappingPresetRun::<BE, BC>::setup(full).check(&format!("{backend} full-width"));
@@ -2495,9 +2500,9 @@ mod tests {
                     (391, [(14, 28, 32), (7, 52, 60), (3, 17, 26), (2, 29, 33)], [26, 224, 34]),
                     (671, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 224, 34]),
                     (
-                        1207,
-                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 104, 120)],
-                        [120, 224, 196],
+                        1153,
+                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 208, 224)],
+                        [120, 224, 142],
                     ),
                 ],
             ),
@@ -2507,9 +2512,9 @@ mod tests {
                     (407, [(34, 12, 16), (7, 53, 53), (3, 17, 26), (4, 15, 17)], [26, 240, 34]),
                     (687, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 240, 34]),
                     (
-                        1223,
-                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 104, 120)],
-                        [120, 240, 196],
+                        1169,
+                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 156, 172)],
+                        [120, 240, 142],
                     ),
                 ],
             ),
@@ -2521,7 +2526,12 @@ mod tests {
                     gadget(preset.widest_rotation_key()),
                     gadget(&keys.tensor_key),
                     gadget(&encapsulation.dense_to_sparse),
-                    gadget(&encapsulation.sparse_to_dense.unwrap()),
+                    // The return key, or the first factor's keys that replace it on the raise.
+                    match (&encapsulation.sparse_to_dense, &keys.first_factor_key) {
+                        (Some(key), _) => gadget(key),
+                        (None, Some(key)) => gadget(key),
+                        (None, None) => panic!("{:?}: no key returns from the raise", preset.name()),
+                    },
                 ];
                 let plan = preset.plan();
                 let stages = [
@@ -2565,7 +2575,7 @@ mod tests {
     }
 
     /// With dense maps, the logN16 replicated preset on `2^10` values keeps its levels on a narrower input: 69 rotation
-    /// keys and a raised width of 955 bits, against 83 and 1207 factored, without a name or an advertised precision
+    /// keys and a raised width of 955 bits, against 81 and 1153 factored, without a name or an advertised precision
     /// unless named as `n16_d20_k673_p23_s2c`.
     #[test]
     fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_factored() {
@@ -2574,7 +2584,7 @@ mod tests {
         let derived = with_dense_maps(&factored).unwrap();
         let named = n16_d20_k673_p23_s2c(layout).unwrap();
         for (preset, rotation_keys, raised, precision) in [
-            (&factored, 83, 1207, Some(22)),
+            (&factored, 81, 1153, Some(22)),
             (&derived, 69, 955, None),
             (&named, 69, 955, Some(23)),
         ] {
@@ -2588,7 +2598,13 @@ mod tests {
     /// raised width: the raise of the preset takes it, and a raise one bit wider does not.
     #[test]
     fn replicated_offset_keys_cover_the_raise() {
-        for preset in [ShapingUnit::U32_45, ShapingUnit::U8_40].into_iter().flat_map(replicated) {
+        // The presets that return from the raise with a key, not with the first factor's.
+        let returning = |preset: &BootstrappingPreset| !preset.plan().coeffs_to_slots().first_factor_on_raise();
+        for preset in [ShapingUnit::U32_45, ShapingUnit::U8_40]
+            .into_iter()
+            .flat_map(replicated)
+            .filter(returning)
+        {
             for base2k in [18, 19, 28, 52, 54] {
                 let preset = preset.with_base2k(base2k).unwrap();
                 let return_key = preset.keys_layout().encapsulation.unwrap().sparse_to_dense.unwrap();
