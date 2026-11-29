@@ -33,11 +33,12 @@ The other operations build on it:
 - `ckks_encode_slots_host_into` and `ckks_decode_slots_host_into` take the `2^log_k` values of the batch, decoding every replica and averaging them;
 - products (`ckks_mul_*`, `ckks_square_*`, `ckks_mul_pt_*`) and automorphisms (`ckks_rotate_*`, `ckks_conjugate_*`) are computed `ShapingProfile::shaping_depth(log_delta)` bits under the scale, `min(log_delta + 24, max_pass_bits)` (`SHAPED_WORKING_BITS`), and rounded with shaping; a ciphertext product that takes the tensor path needs a tensor key covering that wider intermediate;
 - dot products (`ckks_dot_product`, `ckks_dot_product_prepared`, `ckks_dot_product_pt`) of pairs that share one layout and scale per side sum every product at that depth and round once with shaping, the ciphertext pairs relinearizing once;
+- inner sums and replicates (`ckks_inner_sum*`, `ckks_replicate*`) of batches of a multiple of `R` slots run their trace and division on a copy taken at that depth and round once with shaping;
 - constants are multiplied as masked plaintexts `c·π_S`, constant on the data slots and zero on the guards (`ckks_encode_masked_constant_host_into`), the full layout being the case `π_S = 1`; `ckks_{add,sub}_one_assign` add the masked one;
 - polynomial evaluation and EvalMod take each constant as its own plaintext in the layout of their input (`encode_bsgs` on the host module with `coeff_meta` of that layout, each constant of degree `2R`, `R` on the conjugate-invariant ring, and `ckks_eval_mod_compile` of a plan `with_slot_layout`), refusing constants of another layout before any work, and evaluate each baby step as one shaped linear combination, each power prepared once per polynomial.
 
 Sums and differences of one slot layout and one scale add exactly.
-Operations that would round plainly or write the guard slots return `InvalidOperand` on a replicated layout: rotations by a slot count that is not a multiple of `R`, dot products by prepared plaintexts, inner sums, the full-layout linear transformations and DFT, ModUp, a bootstrapping plan of the full layout, PaCo and SHIP.
+Operations that would round plainly or write the guard slots return `InvalidOperand` on a replicated layout: rotations by a slot count that is not a multiple of `R`, dot products by prepared plaintexts, the full-layout linear transformations and DFT, ModUp, a bootstrapping plan of the full layout, PaCo and SHIP.
 
 ## Conversions
 

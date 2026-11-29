@@ -1,9 +1,10 @@
 //! The inner sum and the replicate: poulpy-core's summed trace over a window of levels, forward or reversed, on a copy
-//! of the input, then the inner sum's optional division by `ckks_div_pow2_assign`.
+//! of the input, then the inner sum's optional division by `ckks_div_pow2_assign`, on a replicated layout on a copy
+//! the shaping depth wider, rounded once into the result with shaping.
 use std::ops::Range;
 
 use poulpy_core::{
-    GLWETrace,
+    GLWEBytesOf, GLWETrace,
     layouts::{
         Degree, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, TorusPrecision,
         prepared::GLWEAutomorphismKeyPreparedBackendRef,
@@ -16,9 +17,11 @@ use poulpy_hal::{
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSResult as Result, SetCKKSInfos, SlotsKind,
-    api::{CKKSCopyOps, CKKSModuleInfos, CKKSPow2Ops},
+    api::{CKKSCopyOps, CKKSModuleInfos, CKKSPow2Ops, CKKSRoundOps},
     ckks_ensure,
     error::checked_log_budget_sub,
+    layouts::validation::ensure_admissible_rotation,
+    shaping::{ckks_wide_copy, ckks_wide_copy_tmp_bytes, product_depth},
 };
 
 /// Reference bodies of [`CKKSInnerSumImpl`](crate::oep::CKKSInnerSumImpl), forwarded by
@@ -59,10 +62,11 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
     }
 
     /// The larger of the selected `ckks_copy_tmp_bytes` from `a` to `res` and poulpy-core's
-    /// `glwe_trace_assign_tmp_bytes` of `res` under `key`.
+    /// `glwe_trace_assign_tmp_bytes` of `res` under `key`, or on a replicated layout those of the copy the shaping
+    /// depth wider beside it, and of the selected `ckks_round_tmp_bytes` from it into `res`.
     fn ckks_inner_sum_tmp_bytes_reference<R, A, K>(&self, res: &R, a: &A, key: &K) -> usize
     where
-        Self: CKKSCopyOps<BE, Rg> + GLWETrace<BE, Rg>,
+        Self: CKKSCopyOps<BE, Rg> + CKKSRoundOps<BE, Rg> + GLWEBytesOf<BE> + GLWETrace<BE, Rg>,
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         K: GGLWEInfos,
@@ -70,12 +74,15 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         sum_tmp_bytes(self, res, a, key)
     }
 
-    /// Refuses, before any write and in this order, a window exceeding the slots of `res`, a mean of `Integer` slots,
-    /// a missing key of a rotation at the width `min(a.k(), res.k())` (`MissingAutomorphismKey` or `AutomorphismKeyTooNarrow`), the budget of the
-    /// copy into `res` and of the mean's division (`InsufficientHomomorphicCapacity`), then an arena below
-    /// [`Self::ckks_inner_sum_tmp_bytes_reference`] at the widest key layout. Then the selected `ckks_copy` of `a` into
-    /// `res`, poulpy-core's summed `glwe_trace_assign` over the levels of the window, and, for a mean, the selected
-    /// `ckks_div_pow2_assign`. Refusals carry `op: "ckks_inner_sum"`.
+    /// Refuses, before any write and in this order, a rotation that is not a multiple of a replicated layout's period, a
+    /// window exceeding the slots of `res`, a mean of `Integer` slots, a missing key of a rotation at the width
+    /// `min(a.k(), res.k())`, plus the shaping depth on a replicated layout (`MissingAutomorphismKey` or
+    /// `AutomorphismKeyTooNarrow`), the budget of the copy into `res` and of the mean's division
+    /// (`InsufficientHomomorphicCapacity`), then an arena below [`Self::ckks_inner_sum_tmp_bytes_reference`] at the
+    /// widest key layout. Then the selected `ckks_copy` of `a` into `res`, poulpy-core's summed `glwe_trace_assign` over
+    /// the levels of the window, and, for a mean, the selected `ckks_div_pow2_assign`, on a replicated layout on a copy
+    /// the shaping depth under the scale, rounded into `res` by the selected `ckks_round`. Refusals carry
+    /// `op: "ckks_inner_sum"`.
     #[expect(
         clippy::too_many_arguments,
         reason = "the sum's operands, batch, count and normalization, keys and scratch"
@@ -91,7 +98,12 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg>,
+        Self: CKKSModuleInfos
+            + CKKSCopyOps<BE, Rg>
+            + CKKSPow2Ops<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETrace<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
         H: GetAutomorphismKey<BE, Rg>,
@@ -110,7 +122,12 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg>,
+        Self: CKKSModuleInfos
+            + CKKSCopyOps<BE, Rg>
+            + CKKSPow2Ops<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETrace<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetAutomorphismKey<BE, Rg>,
     {
@@ -129,7 +146,12 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg>,
+        Self: CKKSModuleInfos
+            + CKKSCopyOps<BE, Rg>
+            + CKKSPow2Ops<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETrace<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
         H: GetAutomorphismKey<BE, Rg>,
@@ -147,7 +169,12 @@ pub trait CKKSInnerSumReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg>,
+        Self: CKKSModuleInfos
+            + CKKSCopyOps<BE, Rg>
+            + CKKSPow2Ops<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETrace<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetAutomorphismKey<BE, Rg>,
     {
@@ -159,14 +186,22 @@ impl<BE: Backend, Rg: Ring> CKKSInnerSumReference<BE, Rg> for Module<BE> {}
 
 fn sum_tmp_bytes<BE: Backend, M, R, A, K, Rg: Ring>(module: &M, res: &R, a: &A, key: &K) -> usize
 where
-    M: CKKSCopyOps<BE, Rg> + GLWETrace<BE, Rg> + ?Sized,
+    M: CKKSCopyOps<BE, Rg> + CKKSRoundOps<BE, Rg> + GLWEBytesOf<BE> + GLWETrace<BE, Rg> + ?Sized,
     R: CKKSCtBounds,
     A: CKKSCtBounds,
     K: GGLWEInfos,
 {
-    module
-        .ckks_copy_tmp_bytes(res, a)
-        .max(module.glwe_trace_assign_tmp_bytes(res, key))
+    let Some(lambda) = product_depth(a.slot_layout(), a.log_delta()) else {
+        return module
+            .ckks_copy_tmp_bytes(res, a)
+            .max(module.glwe_trace_assign_tmp_bytes(res, key));
+    };
+    let offset = a.k().as_usize().saturating_sub(res.k().as_usize());
+    ckks_wide_copy_tmp_bytes(module, a, lambda, a.log_budget().saturating_sub(offset), |wide| {
+        module
+            .glwe_trace_assign_tmp_bytes(wide, key)
+            .max(module.ckks_round_tmp_bytes(res, wide))
+    })
 }
 
 /// An inner sum (`reverse` clear) or a replicate of `2^log_count` batches of `2^log_batch` slots.
@@ -212,6 +247,11 @@ impl Sum {
         module.glwe_trace_galois_elements(n, self.levels(), self.reverse)
     }
 
+    /// The shaping depth of the sum of `a`, `None` on the full layout or for no level, a copy, exact on any layout.
+    fn depth(self, a: &impl CKKSCtBounds) -> Option<usize> {
+        product_depth(a.slot_layout(), a.log_delta()).filter(|_| self.log_count > 0)
+    }
+
     /// The trace levels of the sum, once [`Self::fits`] holds.
     fn levels(self) -> Range<usize> {
         self.log_batch + 1..self.log_batch + 1 + self.log_count
@@ -229,8 +269,10 @@ impl Sum {
     }
 
     /// The checks before any write of a sum of `a` on a degree-`n` result at width `k`, in the documented order: the
-    /// slot layout, the degrees of `a` and the result, the window, the division of `a`'s slots, the key of every rotation, then the budget of the copy from `a.k` to `k`
-    /// and of the division. Returns the largest scratch `bytes` gives for those keys' layouts, if any key is looked up.
+    /// rotations against a replicated layout's period, the degrees of `a` and the result, the window, the division of
+    /// `a`'s slots, the key of every rotation at `k` plus the sum's shaping depth, then the budget of the copy from
+    /// `a.k` to `k` and of the division. Returns the budget of the copy and the largest scratch `bytes` gives for those
+    /// keys' layouts, if any key is looked up.
     fn validate<BE: Backend, M, A, H, Rg: Ring>(
         self,
         module: &M,
@@ -239,15 +281,16 @@ impl Sum {
         k: TorusPrecision,
         keys: &H,
         bytes: impl Fn(&GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>) -> usize,
-    ) -> Result<Option<usize>>
+    ) -> Result<(usize, Option<usize>)>
     where
         M: CKKSModuleInfos + GLWETrace<BE, Rg> + ModuleN + ?Sized,
         A: CKKSCtBounds,
         H: GetAutomorphismKey<BE, Rg>,
     {
         let op = self.op;
-        // The traces key-switch with plain rounding, which a replicated layout forbids.
-        crate::layouts::validation::ensure_full_layout(op, crate::GLWEPlaintextInfos::slot_layout(a))?;
+        for rotation in self.rotations() {
+            ensure_admissible_rotation(op, a.slot_layout(), rotation)?;
+        }
         crate::ensure_operand_degrees(op, module, [n, a.n()])?;
         if !self.fits::<_, Rg>(module, n) {
             return Err(CKKSCompositionError::InvalidOperand {
@@ -273,17 +316,18 @@ impl Sum {
             .into());
         }
         let mut most = None;
+        let switched = TorusPrecision((k.as_usize() + self.depth(a).unwrap_or(0)) as u32);
         for (rotation, element) in self.rotations().zip(self.galois_elements(module, n)) {
             let key = keys
-                .get_automorphism_key(element, k)
-                .map_err(|source| CKKSCompositionError::automorphism_key_lookup(op, rotation, k.into(), source))?;
+                .get_automorphism_key(element, switched)
+                .map_err(|source| CKKSCompositionError::automorphism_key_lookup(op, rotation, switched.into(), source))?;
             most = most.max(Some(bytes(&key)));
         }
         let log_budget = checked_log_budget_sub(op, a.log_budget(), a.k().as_usize() - k.as_usize())?;
         if divides {
             checked_log_budget_sub(op, log_budget, self.log_count)?;
         }
-        Ok(most)
+        Ok((log_budget, most))
     }
 }
 
@@ -296,24 +340,31 @@ fn sum_into<BE: Backend, M, R, A, H, Rg: Ring>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    M: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg> + ModuleN + ?Sized,
+    M: CKKSModuleInfos
+        + CKKSCopyOps<BE, Rg>
+        + CKKSPow2Ops<BE, Rg>
+        + CKKSRoundOps<BE, Rg>
+        + GLWEBytesOf<BE>
+        + GLWETrace<BE, Rg>
+        + ModuleN
+        + ?Sized,
     R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     H: GetAutomorphismKey<BE, Rg>,
 {
     // The copy narrows the sum to `res`'s width, at which every rotation then switches.
     let k = a.k().min(res.k());
-    let bytes = sum.validate(module, a, res.n(), k, keys, |key| sum_tmp_bytes(module, &*res, a, key))?;
-    // A sum that looks up no key has no key layout to size its query with; its constituents check their own.
-    if let Some(bytes) = bytes {
-        ckks_ensure!(
-            scratch.available() >= bytes,
-            "{}: scratch below CKKSInnerSumOps::ckks_inner_sum_tmp_bytes",
-            sum.op
-        );
-    }
-    module.ckks_copy(res, a, scratch)?;
-    trace(module, res, sum, keys, scratch)
+    let lambda = sum.depth(a);
+    let (log_budget, bytes) = sum.validate(module, a, res.n(), k, keys, |key| sum_tmp_bytes(module, &*res, a, key))?;
+    ensure_sum_scratch(sum, scratch, bytes)?;
+    let Some(lambda) = lambda else {
+        module.ckks_copy(res, a, scratch)?;
+        return trace(module, res, sum, keys, scratch);
+    };
+    let (mut wide, mut scratch) = ckks_wide_copy(module, a, lambda, log_budget, scratch)?;
+    trace(module, &mut wide, sum, keys, &mut scratch)?;
+    res.set_k(k);
+    module.ckks_round(res, &wide, &mut scratch)
 }
 
 fn sum_assign<BE: Backend, M, R, H, Rg: Ring>(
@@ -324,13 +375,33 @@ fn sum_assign<BE: Backend, M, R, H, Rg: Ring>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    M: CKKSModuleInfos + CKKSCopyOps<BE, Rg> + CKKSPow2Ops<BE, Rg> + GLWETrace<BE, Rg> + ModuleN + ?Sized,
+    M: CKKSModuleInfos
+        + CKKSCopyOps<BE, Rg>
+        + CKKSPow2Ops<BE, Rg>
+        + CKKSRoundOps<BE, Rg>
+        + GLWEBytesOf<BE>
+        + GLWETrace<BE, Rg>
+        + ModuleN
+        + ?Sized,
     R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     H: GetAutomorphismKey<BE, Rg>,
 {
-    let bytes = sum.validate(module, &*res, res.n(), res.k(), keys, |key| {
+    let lambda = sum.depth(&*res);
+    let (log_budget, bytes) = sum.validate(module, &*res, res.n(), res.k(), keys, |key| {
         sum_tmp_bytes(module, &*res, &*res, key)
     })?;
+    ensure_sum_scratch(sum, scratch, bytes)?;
+    let Some(lambda) = lambda else {
+        return trace(module, res, sum, keys, scratch);
+    };
+    let (mut wide, mut scratch) = ckks_wide_copy(module, &*res, lambda, log_budget, scratch)?;
+    trace(module, &mut wide, sum, keys, &mut scratch)?;
+    module.ckks_round(res, &wide, &mut scratch)
+}
+
+/// The arena check of a validated sum, which a sum that looks up no key skips: it has no key layout to size its query
+/// with, and its constituents check their own.
+fn ensure_sum_scratch<BE: Backend>(sum: Sum, scratch: &ScratchArena<'_, BE>, bytes: Option<usize>) -> Result<()> {
     if let Some(bytes) = bytes {
         ckks_ensure!(
             scratch.available() >= bytes,
@@ -338,7 +409,7 @@ where
             sum.op
         );
     }
-    trace(module, res, sum, keys, scratch)
+    Ok(())
 }
 
 /// The summed trace of a validated sum on `res`, then the inner sum's division.

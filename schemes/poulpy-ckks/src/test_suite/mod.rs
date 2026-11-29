@@ -344,6 +344,10 @@ macro_rules! ckks_backend_rank2_test_suite {
                 $crate::test_suite::replicated::test_replicated_product_key_width
             );
             run_ring_test_result!(
+                replicated_inner_sums_are_shaped,
+                $crate::test_suite::replicated::test_replicated_inner_sums_are_shaped
+            );
+            run_ring_test_result!(
                 replicated_units_shape_products,
                 $crate::test_suite::replicated::test_replicated_units_shape_products
             );
@@ -770,6 +774,10 @@ macro_rules! ckks_backend_test_suite {
             run_ring_test_result!(
                 replicated_product_key_width,
                 $crate::test_suite::replicated::test_replicated_product_key_width
+            );
+            run_ring_test_result!(
+                replicated_inner_sums_are_shaped,
+                $crate::test_suite::replicated::test_replicated_inner_sums_are_shaped
             );
             run_ring_test_result!(
                 replicated_units_shape_products,

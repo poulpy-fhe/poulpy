@@ -12,8 +12,9 @@
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
 //! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product (prepared or not, bit for bit), multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
 //! | [`test_replicated_product_key_width`] | a shaped product and the dot products, prepared or not, look their key up at the tensor's width on either path, and refuse another before any write |
+//! | [`test_replicated_inner_sums_are_shaped`] | inner sums, means and replicates by multiples of the period keep the data slots far above CKKS, in place and out of place bit for bit, into a narrower destination, every key at the switched width plus the shaping depth, and refuse a short arena |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
-//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations, inner sums), and layouts or scales without a shaped encoding |
+//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations), an inner sum by a slot count that is not a multiple of the period, and layouts or scales without a shaped encoding |
 //! | [`test_replicated_eval_mod_is_shaped`] | EvalMod with masked constants keeps the message far above CKKS: an input above the plan scale rounded at entry with a fused last squaring, and one below it evaluated in place with an inverse and a shaped return; a packed plan refused off a replicated layout of two values, with an inverse, on real slots and past the module's slots |
 //! | [`test_replicated_complex_eval_mod_is_shaped`] | the complex EvalMod with a fused last squaring keeps the message far above CKKS |
 //! | [`test_replicated_polynomials_are_shaped`] | monomial and Chebyshev polynomials keep the data slots far above CKKS, on either ring, and constants of another layout are refused at entry |
@@ -52,7 +53,7 @@ use poulpy_hal::{
 use super::helpers::{
     LoggedBootstrappingKeys, PT_PREC, QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar,
     alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal, assert_entry_then_widest, ckks_pt_cst, ckks_spec, dirty_ct,
-    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, upload_pt,
+    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, upload_pt, want_rotate,
 };
 use super::parity::helpers::{fixture_ciphertext, fixture_plaintext, snapshot, with_scratch};
 use super::presets::{assert_refused, compile_context, paper_eval_mod};
@@ -1096,7 +1097,7 @@ where
         [shaped]
     );
 
-    // The inner sum's traces key-switch with plain rounding.
+    // A rotation by one slot moves the guards onto the data.
     refused!(
         Rg,
         "ckks_inner_sum",
@@ -1714,6 +1715,148 @@ where
     let want_im: Vec<F> = (0..len).map(|i| values.1[(i + 2) % len]).collect();
     let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
     Ok(precision((&got.0, &got.1), (&want_re, &want_im)))
+}
+
+/// The smallest precision of the inner sums, means and replicates of a batch over windows of one, two and a whole
+/// batch of values, rotating by `R` slots per value on a replicated layout and by one on the full layout. On the
+/// replicated layout each sum is also checked in place, bit for bit, into a destination 11 bits narrower, at
+/// the metadata of its input, every key looked up at the width it switches plus the shaping depth, and on a short
+/// arena.
+fn inner_sum_chain<BE, F, Rg: Ring>(
+    params: &CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+    slot_layout: SlotLayout,
+) -> Result<f64>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+{
+    let len = 1usize << LOG_K;
+    let (log_step, lambda) = match slot_layout {
+        SlotLayout::Replicated(layout) => (
+            layout.log_r(),
+            crate::shaping::ShapingProfile::<Rg>::try_new(&layout)?.shaping_depth(LOG_DELTA),
+        ),
+        SlotLayout::Full => (0, 0),
+    };
+    let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
+    let mut scratch = alloc_scratch(params, module);
+    let values = unit_batch::<Rg, F>(len, 0);
+    let k = 3 * LOG_DELTA;
+    let ct = encrypt_batch(params, module, &sk, slot_layout, (&values.0, &values.1), LOG_DELTA, k, 1)?;
+    let n = ct.n();
+    let windows = [(0, LOG_K as usize), (1, 1), (LOG_K as usize, 1)];
+    let mut atks = HashMap::new();
+    for &(log_batch, log_count) in &windows {
+        let log_batch = log_batch + log_step;
+        let elements = module
+            .ckks_inner_sum_galois_elements(n, log_batch, log_count)
+            .into_iter()
+            .chain(module.ckks_replicate_galois_elements(n, log_batch, log_count));
+        for p in elements {
+            atks.entry(p)
+                .or_insert_with(|| gen_atk(params, module, p, &sk_raw, &mut scratch.borrow()));
+        }
+    }
+    let key = atks.values().next().expect("a window with a level");
+    let logged = QueryLog::new(&atks);
+    let mut worst = f64::INFINITY;
+    for (log_batch, log_count) in windows {
+        for (kind, sign) in [("sum", 1i64), ("mean", 1), ("replicate", -1)] {
+            let mean = kind == "mean";
+            let run =
+                |res: &mut CKKSCiphertextOwned<BE, Rg>, a: Option<&CKKSCiphertextOwned<BE, Rg>>, s: &mut ScratchArena<'_, BE>| {
+                    let lb = log_batch + log_step;
+                    match (kind, a) {
+                        ("replicate", Some(a)) => module.ckks_replicate(lb, log_count, res, a, &logged, s),
+                        ("replicate", None) => module.ckks_replicate_assign(lb, log_count, res, &logged, s),
+                        (_, Some(a)) => module.ckks_inner_sum(lb, log_count, mean, res, a, &logged, s),
+                        (_, None) => module.ckks_inner_sum_assign(lb, log_count, mean, res, &logged, s),
+                    }
+                };
+            let mut want = (vec![F::zero(); len], vec![F::zero(); len]);
+            for j in 0..1i64 << log_count {
+                let (re, im) = want_rotate(&values.0, &values.1, sign * (j << log_batch), len);
+                for t in 0..len {
+                    want.0[t] = want.0[t] + re[t];
+                    want.1[t] = want.1[t] + im[t];
+                }
+            }
+            if mean {
+                let scale = F::from_f64(1.0 / (1u64 << log_count) as f64).unwrap();
+                want.0.iter_mut().chain(want.1.iter_mut()).for_each(|x| *x = *x * scale);
+            }
+            let shift = if mean { log_count } else { 0 };
+            for width in [k, k - 11] {
+                let mut out = alloc_ct(params, module, width);
+                let bytes = module.ckks_inner_sum_tmp_bytes(&out, &ct, key);
+                if slot_layout != SlotLayout::Full && width == k {
+                    let before = snapshot::<BE, _, Rg>(&out);
+                    let short = with_scratch::<BE, _>(bytes - 1, |s| run(&mut out, Some(&ct), s)).unwrap_err();
+                    assert_ckks_internal(kind, &short, "scratch below CKKSInnerSumOps::ckks_inner_sum_tmp_bytes");
+                    assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a short arena wrote res");
+                    logged.take();
+                }
+                with_scratch::<BE, _>(bytes, |s| run(&mut out, Some(&ct), s))?;
+                let offset = k - width.min(k);
+                assert_eq!(
+                    (out.k().as_usize(), out.log_delta(), out.log_budget(), out.slot_layout()),
+                    (width, ct.log_delta() + shift, ct.log_budget() - offset - shift, slot_layout),
+                    "{kind} of 2^{log_count} batches of 2^{log_batch} into {width} bits"
+                );
+                if slot_layout != SlotLayout::Full {
+                    let switched = TorusPrecision((width + lambda) as u32);
+                    let seen = logged.take();
+                    assert!(
+                        !seen.is_empty() && seen.iter().all(|&(_, k)| k == switched),
+                        "{kind}: lookups {seen:?}, all at {}",
+                        switched.as_u32()
+                    );
+                    let mut assigned = alloc_ct(params, module, width);
+                    with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&assigned, &ct), |s| {
+                        module.ckks_copy(&mut assigned, &ct, s)
+                    })?;
+                    let bytes = module.ckks_inner_sum_tmp_bytes(&assigned, &assigned, key);
+                    with_scratch::<BE, _>(bytes, |s| run(&mut assigned, None, s))?;
+                    logged.take();
+                    assert_eq!(
+                        snapshot::<BE, _, Rg>(&assigned),
+                        snapshot::<BE, _, Rg>(&out),
+                        "{kind} in place against out of place"
+                    );
+                }
+                let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
+                worst = worst.min(precision((&got.0, &got.1), (&want.0, &want.1)));
+            }
+        }
+    }
+    Ok(worst)
+}
+
+/// Inner sums, means and replicates of a replicated layout keep the data slots far above CKKS, on either ring.
+pub fn test_replicated_inner_sums_are_shaped<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    let full = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
+    let shaped = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    assert!(
+        shaped >= full + 15.0,
+        "inner sums at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    Ok(())
 }
 
 /// The rotations of [`test_replicated_automorphisms_are_shaped`], on any ring.

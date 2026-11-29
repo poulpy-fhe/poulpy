@@ -10,16 +10,16 @@ use crate::{
     CKKSInfos, CKKSLayout, CKKSModuleInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingHostOps,
-        CKKSEncodingScalar, CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSPolynomialEvaluationOps, CKKSReplicatedOps,
-        CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
+        CKKSEncodingScalar, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSPolynomialEvaluationOps,
+        CKKSReplicatedOps, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
     },
     layouts::{
         CKKSCiphertextOwned, CKKSPlaintextAlloc, ReplicatedConversionPrepared, eval_mod::encode_bsgs_with,
         masked::encode_masked_constants, replicated::ReplicatedConversionModule,
     },
     oep::{
-        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSMulImpl, CKKSPlaintextVecImpl,
-        CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
+        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSInnerSumImpl, CKKSMulImpl,
+        CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
     },
     polynomial::{Basis, Polynomial, SplitStrategy},
     reference::encoding::CKKSSlotEmbedding,
@@ -50,6 +50,7 @@ pub trait ReplicatedRingImpl<Rg: Ring>:
     + CKKSRotateImpl<Rg>
     + CKKSMulImpl<Rg>
     + CKKSDotProductImpl<Rg>
+    + CKKSInnerSumImpl<Rg>
     + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -64,6 +65,7 @@ impl<B, Rg: Ring> ReplicatedRingImpl<Rg> for B where
         + CKKSRotateImpl<Rg>
         + CKKSMulImpl<Rg>
         + CKKSDotProductImpl<Rg>
+        + CKKSInnerSumImpl<Rg>
         + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -358,7 +360,7 @@ where
     results
 }
 
-/// The shaped products, dot products, automorphisms, masked constants and polynomial
+/// The shaped products, dot products, automorphisms, inner sums, masked constants and polynomial
 /// evaluation of the ring `Rg`.
 fn shaped_ops<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<(&'static str, Snapshot)>
 where
@@ -475,6 +477,49 @@ where
         &mut results,
         |module, dst, src, key, scratch| module.ckks_rotate_into(8, dst, src, key, scratch),
     );
+
+    // Inner sums, means and replicates of two batches of `R` slots, into a narrower destination and in place, with keys
+    // covering the destination's width plus the shaping depth.
+    let crate::SlotLayout::Replicated(layout) = la.meta.slot_layout else {
+        unreachable!("a replicated ciphertext layout")
+    };
+    let (n, log_batch) = (la.n(), layout.log_r());
+    let (_, sum_layout) = rank_keys(params, la.k().as_usize() + crate::shaping::MAX_PASS_BITS);
+    let sum_keys: HashMap<_, _> = module
+        .ckks_inner_sum_galois_elements(n, log_batch, 1)
+        .into_iter()
+        .chain(module.ckks_replicate_galois_elements(n, log_batch, 1))
+        .zip(120u8..)
+        .map(|(p, seed)| (p, prepared_automorphism_key::<B, Rg>(module, &sum_layout, p, seed)))
+        .collect();
+    for (label, mean, replicate) in [
+        ("inner_sum", false, false),
+        ("inner_sum mean", true, false),
+        ("replicate", false, true),
+    ] {
+        let mut out = fixture_ciphertext::<B, Rg>(module, &lr, 99);
+        let bytes = CKKSInnerSumOps::<B, Rg>::ckks_inner_sum_tmp_bytes(module, &out, &a, &sum_layout);
+        with_scratch::<B, _>(bytes, |s| {
+            if replicate {
+                module.ckks_replicate(log_batch, 1, &mut out, &a, &sum_keys, s)
+            } else {
+                module.ckks_inner_sum(log_batch, 1, mean, &mut out, &a, &sum_keys, s)
+            }
+        })
+        .unwrap();
+        results.push((label, snapshot::<B, _, Rg>(&out)));
+        let mut out = fixture_ciphertext::<B, Rg>(module, &la, 71);
+        let bytes = CKKSInnerSumOps::<B, Rg>::ckks_inner_sum_tmp_bytes(module, &out, &out, &sum_layout);
+        with_scratch::<B, _>(bytes, |s| {
+            if replicate {
+                module.ckks_replicate_assign(log_batch, 1, &mut out, &sum_keys, s)
+            } else {
+                module.ckks_inner_sum_assign(log_batch, 1, mean, &mut out, &sum_keys, s)
+            }
+        })
+        .unwrap();
+        results.push((label, snapshot::<B, _, Rg>(&out)));
+    }
 
     for (label, add) in [("add_one_assign", true), ("sub_one_assign", false)] {
         let mut out = fixture_ciphertext::<B, Rg>(module, &la, 71);
@@ -706,7 +751,7 @@ where
 /// on both backends, on the ring `Rg` and at the suite's rank, each within its
 /// queried arena: rounding of replicated and full layouts, of a source with its
 /// canonical flag clear, to another radix and past the largest shaping pass;
-/// the shaped encoding; products, dot products, rotations, the masked one and polynomial
+/// the shaped encoding; products, dot products, rotations, inner sums, the masked one and polynomial
 /// evaluation; the conversions; and, on the standard ring, the conjugations, on
 /// the conjugate-invariant ring, the ring maps of a replicated source.
 pub fn test_replicated_parity<BR, BT, F, Rg>(params: CKKSTestParams, reference: &Module<BR>, tested: &Module<BT>)
