@@ -4,8 +4,8 @@ use poulpy_core::{
     GLWETensorBytesOf, GLWETensoring, ScratchArenaTakeGLWETensor,
     gadget::cnv_offset_to_limb_offset,
     layouts::{
-        GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWETensorViewMut, GLWEToBackendMut, GLWEToBackendRef,
-        GetTensorKey, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
+        GGLWEInfos, GLWEBackendMut, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWETensorKeyPreparedBackendRef,
+        GLWETensorViewMut, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -20,11 +20,14 @@ use crate::{
     ckks_ensure, ckks_ensure_operand, ckks_mul_pt_checks, ensure_plaintext_degree_embeds, get_mul_ct_params,
     layouts::{
         CKKSCiphertextViewMut, CKKSLeftOperandPrepared, CKKSRightOperandPrepared, ScratchArenaTakeCKKSCiphertext,
-        validation::{ensure_scratch, factor_layout, product_layout, reject_replicated_scales},
+        validation::{
+            ensure_scratch, factor_layout, product_key_k, product_layout, reject_replicated_scales, tensor_intermediate_k,
+        },
     },
     mul_pt_params_raw,
     reference::mul::{
-        MulStamp, StampOrder, check_prepared_layout, is_replicated, mul_one_pass, round_into, tensor_mul_core, with_shaped_bytes,
+        MulStamp, StampOrder, TensorKeyAtLeast, check_prepared_layout, is_replicated, mul_one_pass, round_into, tensor_key_at,
+        tensor_mul_core, with_shaped_bytes,
     },
     shaping::{product_depth, take_wide},
 };
@@ -36,6 +39,7 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
     where
         Self: CKKSMulOps<BE, Rg>
             + CKKSAddOps<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
             + GLWEBytesOf<BE>
             + GLWETensorBytesOf<BE>
             + GLWETensoring<BE, Rg>
@@ -51,34 +55,36 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         // intermediate and the apply scratch scale with the operand widths, not
         // only with `res` (which may legitimately be narrower).
         let mul_scratch: usize = self.ckks_mul_tmp_bytes(res, a, b, tsk);
-        // The path that relinearizes once, over ciphertexts or prepared operands: an accumulator at this layout,
-        // and a term for a sum.
-        let tensor_layout = GLWELayout {
-            n: res.n(),
-            base2k: res.base2k(),
-            k: a.k().max(b.k()),
-            rank: res.rank(),
+        // The path that relinearizes once, over ciphertexts or prepared operands, into `res` or on a replicated layout
+        // into a wider ciphertext rounded into `res`: an accumulator at this layout, and a term for a sum.
+        let lazy = |res: &GLWELayout, tensor_k: TorusPrecision| {
+            let tensor_layout = GLWELayout { k: tensor_k, ..*res };
+            let tensor_bytes: usize = BE::scratch_aligned(self.glwe_tensor_bytes_of_from_infos(&tensor_layout));
+            let apply: usize = self
+                .glwe_tensor_apply_tmp_bytes(&tensor_layout, a, b)
+                .max(self.glwe_tensor_apply_prepared_tmp_bytes(&tensor_layout, a.size(), b.size(), a.base2k()));
+            let relinearize: usize = self.glwe_tensor_relinearize_tmp_bytes(res, &tensor_layout, tsk);
+            let size: usize = tensor_k.as_usize().div_ceil(res.base2k.as_usize());
+            if n <= 1 {
+                // One prepared pair: in one pass, or one tensor, not normalized.
+                let one_pass: usize = self.glwe_mul_relinearize_tmp_bytes(res, size, size, tensor_k, tsk);
+                return one_pass.max(tensor_bytes + apply.max(relinearize));
+            }
+            let fast: usize = 2 * tensor_bytes + apply.max(self.glwe_normalize_tmp_bytes()).max(relinearize);
+            // Its one-pass form, whatever the number of pairs.
+            let one_pass: usize = self
+                .glwe_mul_relinearize_sum_tmp_bytes(res, size, size, tensor_k, tsk)
+                .max(self.glwe_mul_prepared_relinearize_sum_tmp_bytes(res, size, size, tensor_k, tsk));
+            fast.max(one_pass)
         };
-        let tensor_bytes: usize = BE::scratch_aligned(self.glwe_tensor_bytes_of_from_infos(&tensor_layout));
-        let apply: usize = self
-            .glwe_tensor_apply_tmp_bytes(&tensor_layout, a, b)
-            .max(self.glwe_tensor_apply_prepared_tmp_bytes(&tensor_layout, a.size(), b.size(), a.base2k()));
-        let relinearize: usize = self.glwe_tensor_relinearize_tmp_bytes(res, &tensor_layout, tsk);
-        let size: usize = tensor_layout.k.as_usize().div_ceil(res.base2k().as_usize());
+        let lazy: usize = with_shaped_bytes(self, res, a.k().max(b.k()), is_replicated(a) || is_replicated(b), lazy);
         if n <= 1 {
-            // `ckks_mul_into`, or one prepared pair: in one pass, which fits a single product's scratch, or one
-            // tensor, not normalized.
-            let one_pass: usize = self.glwe_mul_relinearize_tmp_bytes(res, size, size, tensor_layout.k, tsk);
-            return mul_scratch.max(one_pass).max(tensor_bytes + apply.max(relinearize));
+            // `ckks_mul_into`, or one prepared pair.
+            return mul_scratch.max(lazy);
         }
         let ct_bytes: usize = self.glwe_bytes_of_from_infos(res);
         let fallback: usize = ct_bytes + mul_scratch.max(self.ckks_add_tmp_bytes(res.size()));
-        let fast: usize = 2 * tensor_bytes + apply.max(self.glwe_normalize_tmp_bytes()).max(relinearize);
-        // Its one-pass form, whatever the number of pairs.
-        let one_pass: usize = self
-            .glwe_mul_relinearize_sum_tmp_bytes(res, size, size, tensor_layout.k, tsk)
-            .max(self.glwe_mul_prepared_relinearize_sum_tmp_bytes(res, size, size, tensor_layout.k, tsk));
-        fallback.max(fast).max(one_pass)
+        fallback.max(lazy)
     }
 
     fn ckks_dot_product_reference<Dst, A, B, H>(
@@ -92,8 +98,12 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
     where
         Self: CKKSMulOps<BE, Rg>
             + CKKSAddOps<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETensorBytesOf<BE>
             + GLWETensoring<BE, Rg>
             + GLWEMulRelinearizeSum<BE, Rg>
+            + GLWEPreparedTensoring<BE, Rg>
             + GLWEAdd<BE, Rg>
             + GLWENormalize<BE, Rg>,
         Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
@@ -107,9 +117,7 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         let n: usize = a.len();
         // Past base2k 62, two canonical tensor digits can overflow an `i64`, and no backend models a
         // product there (`Module::max_base2k`): such pairs keep the eager path.
-        // A replicated layout rounds each product with shaping before the sum.
-        let full = a.iter().all(|ct| ct.slot_layout() == SlotLayout::Full);
-        if full && n > 1 && dst.base2k().as_usize() <= 62 && share_layout(a) && share_layout(b) {
+        if n > 1 && dst.base2k().as_usize() <= 62 && share_layout(a) && share_layout(b) {
             return dot_product_lazy(
                 self,
                 "ckks_dot_product",
@@ -118,7 +126,8 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
                 b,
                 tsk,
                 scratch,
-                |dst, cnv_offset, res_k, s| self.glwe_mul_relinearize_sum(cnv_offset, dst, res_k, a, b, tsk, s),
+                |dst, key| self.ckks_dot_product_tmp_bytes_reference(n, dst, a[0], b[0], key),
+                |mut out, cnv_offset, res_k, tsk, s| self.glwe_mul_relinearize_sum(cnv_offset, &mut out, res_k, a, b, tsk, s),
                 |term, i, cnv_offset, s| self.glwe_tensor_apply(cnv_offset, term, a[i], b[i], s),
             );
         }
@@ -135,7 +144,16 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: GLWEPreparedTensoring<BE, Rg> + GLWETensoring<BE, Rg> + GLWEAdd<BE, Rg> + GLWENormalize<BE, Rg>,
+        Self: CKKSMulOps<BE, Rg>
+            + CKKSAddOps<BE, Rg>
+            + CKKSRoundOps<BE, Rg>
+            + GLWEBytesOf<BE>
+            + GLWETensorBytesOf<BE>
+            + GLWETensoring<BE, Rg>
+            + GLWEMulRelinearizeSum<BE, Rg>
+            + GLWEPreparedTensoring<BE, Rg>
+            + GLWEAdd<BE, Rg>
+            + GLWENormalize<BE, Rg>,
         Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetTensorKey<BE, Rg>,
     {
@@ -152,10 +170,8 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         if !share_layout(a) || !share_layout(b) {
             return invalid("every a[i] must share one layout and scale, and every b[i] one".into());
         }
-        if a.iter().any(|ct| ct.slot_layout() != SlotLayout::Full) {
-            return invalid("prepared dot products round plainly, which a replicated slot layout forbids".into());
-        }
         check_lazy_base2k(OP, dst)?;
+        let n: usize = a.len();
         dot_product_lazy(
             self,
             OP,
@@ -164,10 +180,11 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
             b,
             tsk,
             scratch,
-            |dst, cnv_offset, res_k, s| {
+            |dst, key| self.ckks_dot_product_tmp_bytes_reference(n, dst, a[0], b[0], key),
+            |mut out, cnv_offset, res_k, tsk, s| {
                 self.glwe_mul_prepared_relinearize_sum(
                     cnv_offset,
-                    dst,
+                    &mut out,
                     res_k,
                     a.iter().map(|a| a.cnv()),
                     a[0].size(),
@@ -635,13 +652,17 @@ fn share_layout<C: CKKSCtBounds>(cts: &[&C]) -> bool {
 /// [`tensor_mul_core`], with `one_pass` and `tensor` forming the products of every pair.
 ///
 /// Checks the tensor key and the rule before writing `dst`. Where `ckks_mul_into` takes its one-pass product, the
-/// sum is `one_pass(dst, cnv_offset, res_k)`, which adds the products in the transform domain. Otherwise
+/// sum is `one_pass(out, cnv_offset, res_k, tsk)`, which adds the products in the transform domain. Otherwise
 /// `tensor(t, i, cnv_offset)` writes pair `i`'s tensor product into `t`, canonical at the tensor width, and the terms
 /// are added without normalizing, as other lazy additions: the sum is exact, and it is normalized once, right before
 /// the relinearization reads it through a DFT. One pair is no sum: one tensor, not normalized, as in `ckks_mul_into`.
+///
+/// On a replicated layout the sum is taken as `ckks_mul_into` takes a product, the shaping depth under the scale into
+/// a wider ciphertext with the tensor key of that width, which it checks with the scratch against `bytes` before any
+/// write, and rounded once into `dst` with shaping.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two product forms of the pairs and the operation's operands"
+    reason = "the two product forms of the pairs, their query and the operation's operands"
 )]
 fn dot_product_lazy<BE, M, Dst, A, B, H, Rg: Ring>(
     module: &M,
@@ -651,25 +672,24 @@ fn dot_product_lazy<BE, M, Dst, A, B, H, Rg: Ring>(
     b: &[&B],
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
-    one_pass: impl FnOnce(&mut Dst, usize, TorusPrecision, &mut ScratchArena<'_, BE>),
-    mut tensor: impl for<'t> FnMut(&mut GLWETensorViewMut<'t, BE, Rg>, usize, usize, &mut ScratchArena<'t, BE>),
+    bytes: impl FnOnce(&Dst, &GLWETensorKeyPreparedBackendRef<'_, BE, Rg>) -> usize,
+    one_pass: impl FnOnce(&mut GLWEBackendMut<'_, BE, Rg>, usize, TorusPrecision, &TensorKeyAtLeast<'_, H>, &mut ScratchArena<'_, BE>),
+    tensor: impl for<'t> FnMut(&mut GLWETensorViewMut<'t, BE, Rg>, usize, usize, &mut ScratchArena<'t, BE>),
 ) -> Result<()>
 where
     BE: Backend,
-    M: GLWETensoring<BE, Rg> + GLWEAdd<BE, Rg> + GLWENormalize<BE, Rg>,
+    M: GLWETensoring<BE, Rg> + GLWEAdd<BE, Rg> + GLWENormalize<BE, Rg> + CKKSRoundOps<BE, Rg>,
     Dst: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     A: CKKSCtBounds,
     B: CKKSCtBounds,
     H: GetTensorKey<BE, Rg>,
 {
-    // `ckks_mul_into`'s tensor width, and so its key width, whatever `dst`'s width.
-    let tensor_layout = GLWELayout {
-        n: dst.n(),
-        base2k: dst.base2k(),
-        k: a[0].k().max(b[0].k()),
-        rank: dst.rank(),
-    };
-    crate::reference::mul::tensor_key_at(op, tsk, tensor_layout.k)?;
+    // `ckks_mul_into`'s tensor width, and so its key width, whatever `dst`'s width, which a replicated layout widens
+    // once the rule gives its scale.
+    let tensor_k = a[0].k().max(b[0].k());
+    if !is_replicated(a[0]) {
+        tensor_key_at(op, tsk, tensor_k)?;
+    }
     let (log_budget, log_delta, cnv_offset) = get_mul_ct_params(op, dst, a[0], b[0])?;
     // The eager sum's label and slot kind: the smallest label and the join over every operand.
     let metas = || a.iter().map(|ct| ct.meta()).chain(b.iter().map(|ct| ct.meta()));
@@ -688,21 +708,83 @@ where
         slots: metas().map(|meta| meta.slots).reduce(SlotsKind::join),
         slot_layout: Some(slot_layout),
     };
-    let one_pass = mul_one_pass(dst, &[a[0].base2k(), b[0].base2k()], tensor_layout.k, cnv_offset, tsk)
-        .then_some(|dst: &mut Dst, res_k, s: &mut ScratchArena<'_, BE>| one_pass(dst, cnv_offset, res_k, s));
+    let Some(lambda) = crate::shaping::product_depth(slot_layout, log_delta) else {
+        // A floor of zero bits looks every key up at the width core asks.
+        let tsk = TensorKeyAtLeast(tsk, TorusPrecision(0));
+        return sum_at(
+            module, dst, a, b, &tsk, tensor_k, cnv_offset, stamp, scratch, one_pass, tensor,
+        );
+    };
+    let key_k = product_key_k(tensor_k, log_budget + log_delta, Some(lambda));
+    let key = tensor_key_at(op, tsk, key_k)?;
+    ensure_scratch(op, scratch, bytes(&*dst, &key))?;
+    let (mut wide, mut scratch) = take_wide(scratch, &*dst, dst.k().as_usize() + lambda);
+    let tsk = TensorKeyAtLeast(tsk, key_k);
+    sum_at(
+        module,
+        &mut wide,
+        a,
+        b,
+        &tsk,
+        tensor_k,
+        cnv_offset,
+        stamp.widen(lambda),
+        &mut scratch,
+        one_pass,
+        tensor,
+    )?;
+    round_into(module, dst, &wide, &stamp, &mut scratch)
+}
+
+/// The sum of [`dot_product_lazy`] into `out` at `stamp`, with the tensor key `tsk`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the two product forms of the pairs, the operation's operands and the rule"
+)]
+fn sum_at<BE, M, Out, A, B, H, Rg: Ring>(
+    module: &M,
+    out: &mut Out,
+    a: &[&A],
+    b: &[&B],
+    tsk: &TensorKeyAtLeast<'_, H>,
+    tensor_k: TorusPrecision,
+    cnv_offset: usize,
+    stamp: MulStamp,
+    scratch: &mut ScratchArena<'_, BE>,
+    one_pass: impl FnOnce(&mut GLWEBackendMut<'_, BE, Rg>, usize, TorusPrecision, &TensorKeyAtLeast<'_, H>, &mut ScratchArena<'_, BE>),
+    mut tensor: impl for<'t> FnMut(&mut GLWETensorViewMut<'t, BE, Rg>, usize, usize, &mut ScratchArena<'t, BE>),
+) -> Result<()>
+where
+    BE: Backend,
+    M: GLWETensoring<BE, Rg> + GLWEAdd<BE, Rg> + GLWENormalize<BE, Rg>,
+    Out: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+    A: CKKSCtBounds,
+    B: CKKSCtBounds,
+    H: GetTensorKey<BE, Rg>,
+{
+    // Every term at the accumulator's width, wider than the operands on a replicated layout.
+    let term_layout = GLWELayout {
+        n: out.n(),
+        base2k: out.base2k(),
+        k: tensor_intermediate_k(tensor_k, stamp.log_budget + stamp.log_delta),
+        rank: out.rank(),
+    };
+    let one_pass = mul_one_pass(out, &[a[0].base2k(), b[0].base2k()], tensor_k, cnv_offset, tsk).then_some(
+        |out: &mut Out, res_k, s: &mut ScratchArena<'_, BE>| one_pass(&mut out.to_backend_mut(), cnv_offset, res_k, tsk, s),
+    );
     tensor_mul_core(
         module,
-        dst,
+        out,
         tsk,
-        tensor_layout.k,
+        tensor_k,
         stamp,
         StampOrder::BeforeApply,
         scratch,
         one_pass,
-        |acc, _dst, scratch| {
+        |acc, _out, scratch| {
             tensor(acc, 0, cnv_offset, scratch);
             if a.len() > 1 {
-                let (mut term, mut scratch) = scratch.borrow().take_glwe_tensor_scratch(&tensor_layout);
+                let (mut term, mut scratch) = scratch.borrow().take_glwe_tensor_scratch(&term_layout);
                 for i in 1..a.len() {
                     tensor(&mut term, i, cnv_offset, &mut scratch);
                     module.glwe_add_assign(acc, &term);

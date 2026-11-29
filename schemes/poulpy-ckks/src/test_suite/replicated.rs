@@ -10,10 +10,10 @@
 //! | [`test_replicated_encryption_refuses_before_drawing`] | a short arena, and on the conjugate-invariant ring a `U` without an invariant shift, refuse before any draw |
 //! | [`test_replicated_round_then_add`] | the finer of two scales, rounded with shaping to the other, adds |
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
-//! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product, multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
-//! | [`test_replicated_product_key_width`] | a shaped product looks its key up at its tensor's width on either path, and refuses another before any write |
+//! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product (prepared or not, bit for bit), multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
+//! | [`test_replicated_product_key_width`] | a shaped product and the dot products, prepared or not, look their key up at the tensor's width on either path, and refuse another before any write |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
-//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared operands, affine maps, linear transformations, inner sums), and layouts or scales without a shaped encoding |
+//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations, inner sums), and layouts or scales without a shaped encoding |
 //! | [`test_replicated_eval_mod_is_shaped`] | EvalMod with masked constants keeps the message far above CKKS: an input above the plan scale rounded at entry with a fused last squaring, and one below it evaluated in place with an inverse and a shaped return; a packed plan refused off a replicated layout of two values, with an inverse, on real slots and past the module's slots |
 //! | [`test_replicated_complex_eval_mod_is_shaped`] | the complex EvalMod with a fused last squaring keeps the message far above CKKS |
 //! | [`test_replicated_polynomials_are_shaped`] | monomial and Chebyshev polynomials keep the data slots far above CKKS, on either ring, and constants of another layout are refused at entry |
@@ -508,6 +508,8 @@ enum Product {
     Dot,
     /// `acc·b + acc·b` with a plaintext `b`, two pairs summed and rounded once.
     DotPt,
+    /// `acc·b + acc·b` of prepared operands, two pairs summed and rounded once, bit for bit the unprepared sum.
+    DotPrepared,
     /// `c ± acc·b` into a fresh accumulator `c`.
     MulAdd,
     MulSub,
@@ -521,7 +523,7 @@ enum Product {
 }
 
 impl Product {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Mul,
         Self::MulAssign,
         Self::MulPrepared,
@@ -533,6 +535,7 @@ impl Product {
         Self::ConstAssign,
         Self::Dot,
         Self::DotPt,
+        Self::DotPrepared,
         Self::MulAdd,
         Self::MulSub,
         Self::MulAddPt,
@@ -756,6 +759,42 @@ where
                 acc = out;
                 let operand_times_constant = complex_mul((&operand.0, &operand.1), (&constant.0, &constant.1));
                 add(times_operand, &operand_times_constant, one)
+            }
+            Product::DotPrepared => {
+                let left = with_scratch::<BE, _>(module.ckks_left_operand_prepare_tmp_bytes(&acc), |s| {
+                    module.ckks_left_operand_prepare_alloc(&acc, PrepareHint::OneShot, s)
+                })?;
+                let right = with_scratch::<BE, _>(module.ckks_right_operand_prepare_tmp_bytes(&fresh), |s| {
+                    module.ckks_right_operand_prepare_alloc(&fresh, PrepareHint::OneShot, s)
+                })?;
+                let bytes = module.ckks_dot_product_prepared_tmp_bytes(2, &out, &left, &right, &tsk);
+                if slot_layout != SlotLayout::Full {
+                    let before = snapshot::<BE, _, Rg>(&out);
+                    let short = with_scratch::<BE, _>(bytes - 1, |s| {
+                        module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &tsk, s)
+                    })
+                    .unwrap_err();
+                    assert_ckks_internal(
+                        "prepared dot product one byte short",
+                        &short,
+                        "ckks_dot_product_prepared needs a scratch arena",
+                    );
+                    assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a short arena wrote dst");
+                }
+                with_scratch::<BE, _>(bytes, |s| {
+                    module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &tsk, s)
+                })?;
+                let mut unprepared = alloc_ct(params, module, k);
+                with_scratch::<BE, _>(module.ckks_dot_product_tmp_bytes(2, &unprepared, &acc, &fresh, &tsk), |s| {
+                    module.ckks_dot_product(&mut unprepared, &[&acc, &acc], &[&fresh, &fresh], &tsk, s)
+                })?;
+                assert_eq!(
+                    snapshot::<BE, _, Rg>(&unprepared),
+                    snapshot::<BE, _, Rg>(&out),
+                    "prepared dot product against the unprepared one"
+                );
+                acc = out;
+                add(times_operand.clone(), &times_operand, one)
             }
             Product::MulAdd | Product::MulSub => {
                 let bytes = module.ckks_mul_add_tmp_bytes(&accumulator, &acc, &fresh, &tsk);
@@ -1496,6 +1535,37 @@ where
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
     let bits = precision((&got.0, &got.1), (&want.0, &want.1));
     assert!(bits >= 35.0, "product with a key at {}: {bits:.2} bits", tensor_k.as_u32());
+    // The dot products of two pairs, prepared or not, at the same width.
+    let left = with_scratch::<BE, _>(module.ckks_left_operand_prepare_tmp_bytes(&a), |s| {
+        module.ckks_left_operand_prepare_alloc(&a, PrepareHint::OneShot, s)
+    })?;
+    let right = with_scratch::<BE, _>(module.ckks_right_operand_prepare_tmp_bytes(&b), |s| {
+        module.ckks_right_operand_prepare_alloc(&b, PrepareHint::OneShot, s)
+    })?;
+    let twice: (Vec<F>, Vec<F>) = (
+        want.0.iter().map(|&x| x + x).collect(),
+        want.1.iter().map(|&x| x + x).collect(),
+    );
+    for prepared in [false, true] {
+        let mut out = alloc_ct(&params, module, k);
+        if prepared {
+            with_scratch::<BE, _>(
+                module.ckks_dot_product_prepared_tmp_bytes(2, &out, &left, &right, &tsk),
+                |s| module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &key, s),
+            )?;
+        } else {
+            with_scratch::<BE, _>(module.ckks_dot_product_tmp_bytes(2, &out, &a, &b, &tsk), |s| {
+                module.ckks_dot_product(&mut out, &[&a, &a], &[&b, &b], &key, s)
+            })?;
+        }
+        let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
+        let bits = precision((&got.0, &got.1), (&twice.0, &twice.1));
+        assert!(
+            bits >= 35.0,
+            "dot product (prepared: {prepared}) with a key at {}: {bits:.2} bits",
+            tensor_k.as_u32()
+        );
+    }
 
     // A key at another width is refused at the tensor's, before any write.
     let mut out = alloc_ct(&params, module, k);
@@ -1511,6 +1581,25 @@ where
         tensor_k.as_u32()
     );
     assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a refused product wrote its destination");
+    for op in ["ckks_dot_product", "ckks_dot_product_prepared"] {
+        let err = with_scratch::<BE, _>(0, |s| {
+            if op == "ckks_dot_product" {
+                module.ckks_dot_product(&mut out, &[&a, &a], &[&b, &b], &wrong, s)
+            } else {
+                module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &wrong, s)
+            }
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                err.composition(),
+                Some(crate::CKKSCompositionError::MissingRelinearizationKey { op: got, k, .. }) if *got == op && *k == tensor_k.as_u32()
+            ),
+            "expected MissingRelinearizationKey at {} from {op}, got {err}",
+            tensor_k.as_u32()
+        );
+        assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a refused {op} wrote its destination");
+    }
     Ok(())
 }
 

@@ -9,8 +9,9 @@ use super::{
 use crate::{
     CKKSInfos, CKKSLayout, CKKSModuleInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{
-        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSEncodingHostOps, CKKSEncodingScalar, CKKSMulOps,
-        CKKSPolynomialEvaluationOps, CKKSReplicatedOps, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
+        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingHostOps,
+        CKKSEncodingScalar, CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSPolynomialEvaluationOps, CKKSReplicatedOps,
+        CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
     },
     layouts::{
         CKKSCiphertextOwned, CKKSPlaintextAlloc, ReplicatedConversionPrepared, eval_mod::encode_bsgs_with,
@@ -33,7 +34,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, ScratchOwned, Standard},
+    layouts::{Backend, ConjugateInvariant, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard},
     source::Source,
 };
 use std::collections::HashMap;
@@ -357,7 +358,7 @@ where
     results
 }
 
-/// The shaped products, automorphisms, masked constants and polynomial
+/// The shaped products, dot products, automorphisms, masked constants and polynomial
 /// evaluation of the ring `Rg`.
 fn shaped_ops<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<(&'static str, Snapshot)>
 where
@@ -387,6 +388,34 @@ where
     )
     .unwrap();
     results.push(("mul_into", snapshot::<B, _, Rg>(&out)));
+
+    // Pairs of one layout per side, summed at the shaping depth and rounded once, prepared or not, bit for bit, one pair
+    // being the product.
+    let left = with_scratch::<B, _>(module.ckks_left_operand_prepare_tmp_bytes(&a), |s| {
+        module.ckks_left_operand_prepare_alloc(&a, PrepareHint::Reuse, s)
+    })
+    .unwrap();
+    let right = with_scratch::<B, _>(module.ckks_right_operand_prepare_tmp_bytes(&rhs), |s| {
+        module.ckks_right_operand_prepare_alloc(&rhs, PrepareHint::OneShot, s)
+    })
+    .unwrap();
+    for pairs in [1, 2] {
+        let mut want = fixture_ciphertext::<B, Rg>(module, &lr, 99);
+        with_scratch::<B, _>(
+            CKKSDotProductOps::<B, Rg>::ckks_dot_product_tmp_bytes(module, pairs, &want, &a, &rhs, &tsk_layout),
+            |s| module.ckks_dot_product(&mut want, &vec![&a; pairs], &vec![&rhs; pairs], &tsk, s),
+        )
+        .unwrap();
+        let mut have = fixture_ciphertext::<B, Rg>(module, &lr, 99);
+        with_scratch::<B, _>(
+            CKKSDotProductOps::<B, Rg>::ckks_dot_product_prepared_tmp_bytes(module, pairs, &have, &left, &right, &tsk_layout),
+            |s| module.ckks_dot_product_prepared(&mut have, &vec![&left; pairs], &vec![&right; pairs], &tsk, s),
+        )
+        .unwrap();
+        let want = snapshot::<B, _, Rg>(&want);
+        assert_eq!(snapshot::<B, _, Rg>(&have), want, "prepared dot product of {pairs} pairs");
+        results.push(("dot_product", want));
+    }
 
     let mut out = fixture_ciphertext::<B, Rg>(module, &lr, 99);
     with_scratch::<B, _>(
@@ -677,7 +706,7 @@ where
 /// on both backends, on the ring `Rg` and at the suite's rank, each within its
 /// queried arena: rounding of replicated and full layouts, of a source with its
 /// canonical flag clear, to another radix and past the largest shaping pass;
-/// the shaped encoding; products, rotations, the masked one and polynomial
+/// the shaped encoding; products, dot products, rotations, the masked one and polynomial
 /// evaluation; the conversions; and, on the standard ring, the conjugations, on
 /// the conjugate-invariant ring, the ring maps of a replicated source.
 pub fn test_replicated_parity<BR, BT, F, Rg>(params: CKKSTestParams, reference: &Module<BR>, tested: &Module<BT>)
