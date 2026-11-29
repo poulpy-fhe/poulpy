@@ -3157,7 +3157,9 @@ where
         let (factored, first_factor_on_raise) = transforms;
         let packed = pack && 4 << (layout.log_k() + layout.log_r()) <= params.n;
         let eval_mod = paper_eval_mod(&layout).with_packed(packed);
-        let plan = replicated_plan_with(layout, log_n, factored, first_factor_on_raise, eval_mod, Some(16))?;
+        // The first factor on the raise at a scale whose diagonals' headroom adds a limb to its keys' terms.
+        let raised = first_factor_on_raise.then(|| limb_crossing_log_delta(params.base2k));
+        let plan = replicated_plan_with(layout, log_n, factored, raised, eval_mod, Some(16))?;
         let ctx = compile_context::<BE, F>(module, Base2K(params.base2k as u32), &plan);
         let (k, r) = (1usize << log_k, 1usize << layout.log_r());
         assert_eq!(ctx.eval_mod_plan().packed, pack && 4 * k * r <= params.n);
@@ -3297,7 +3299,7 @@ where
     ] {
         let p = tables[0].len();
         let plan =
-            replicated_plan_with(layout, log_n, false, false, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
+            replicated_plan_with(layout, log_n, false, None, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
         let ratio = host_luts[0].log_msg_ratio();
         let k_in = plan.input_k(INPUT_LOG_DELTA + plan.s2c_guard_bits() + plan.working_bits() + ratio);
         let functional_k = plan.functional_bootstrap_k(2 * INPUT_LOG_DELTA + ratio, INPUT_LOG_DELTA, &host_luts[0])?;
@@ -3534,16 +3536,22 @@ pub(crate) fn replicated_plan(
 ) -> Result<BootstrappingPlan> {
     let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
     let eval_mod = paper_eval_mod(&layout).with_packed(packed);
-    replicated_plan_with(layout, log_n, factored, false, eval_mod, hamming_weight)
+    replicated_plan_with(layout, log_n, factored, None, eval_mod, hamming_weight)
 }
 
-/// [`replicated_plan`] with the EvalMod `eval_mod`, the first factored CoeffsToSlots factor on the raise when
-/// `first_factor_on_raise`.
+/// The scale of inner CoeffsToSlots diagonals whose three bits of headroom cross a limb boundary at radix `base2k`,
+/// at least `2^44`: the first-factor keys of a raise must count the limb the headroom adds.
+pub(crate) fn limb_crossing_log_delta(base2k: usize) -> usize {
+    46usize.div_ceil(base2k) * base2k - 2
+}
+
+/// [`replicated_plan`] with the EvalMod `eval_mod`, and with `first_factor_on_raise` the first factored CoeffsToSlots
+/// factor on the raise, the inner factors at its scale.
 pub(crate) fn replicated_plan_with(
     layout: ReplicatedLayout,
     log_n: usize,
     factored: bool,
-    first_factor_on_raise: bool,
+    first_factor_on_raise: Option<usize>,
     eval_mod: EvalModPlan,
     hamming_weight: Option<usize>,
 ) -> Result<BootstrappingPlan> {
@@ -3561,8 +3569,8 @@ pub(crate) fn replicated_plan_with(
         })
     };
     let coeffs_to_slots = match (factored, first_factor_on_raise) {
-        (true, false) => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
-        (true, true) => dft(DFTType::Encode, 44)?
+        (true, None) => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
+        (true, Some(log_delta)) => dft(DFTType::Encode, log_delta)?
             .with_last_factor_log_delta(34)
             .with_first_factor_on_raise(),
         (false, _) => dft(DFTType::Encode, 34)?,

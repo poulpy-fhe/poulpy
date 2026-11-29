@@ -620,6 +620,18 @@ impl DFTPlan {
         rotations.into_iter().map(galois_of_rotation).collect()
     }
 
+    /// The metadata the first factor's diagonals are encoded at, whose width sizes a raise that applies it
+    /// ([`Self::with_first_factor_on_raise`]): the plan's on the full layout, and on a replicated layout that of its
+    /// generated diagonals, whose budget holds their largest weight, as the compilation encodes them.
+    pub(crate) fn first_factor_coeffs_meta(&self) -> CoeffsMeta {
+        if self.slot_layout() == SlotLayout::Full {
+            return self.coeffs_meta;
+        }
+        let diagonals = crate::layouts::dft_matrices::ckks_dft_matrices_gen::<f64>(self, 0);
+        let (_, log_delta) = self.factor_encodings()[0];
+        crate::layouts::replicated::factor_coeffs_meta(&diagonals[0], log_delta, None)
+    }
+
     /// Applies the transform bit-reversed (and expects bit-reversed inputs).
     /// Default `false`.
     pub fn with_bit_reversed(mut self, bit_reversed: bool) -> Self {

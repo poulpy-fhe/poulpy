@@ -143,7 +143,7 @@ impl CKKSTestParams {
             self.n.ilog2() as usize,
             k_boot,
             plan.raised_window(log_modulus_in),
-            first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().coeffs_meta()),
+            first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta()),
         );
         let small = term_bits.div_ceil(self.base2k);
         GLWESwitchingKeyLayout {

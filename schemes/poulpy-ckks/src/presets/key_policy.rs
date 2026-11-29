@@ -185,7 +185,7 @@ impl BootstrappingKeyPolicy {
     ) -> Result<GLWESwitchingKeyLayout> {
         let (work, _) = first_factor_work(self.base2k, bootstrap_k);
         let raised = plan.raised_window(log_modulus);
-        let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().coeffs_meta());
+        let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta());
         let bits = first_factor_small_bits(self.base2k, self.log_n, bootstrap_k, raised, growth);
         let small = bits.div_ceil(self.base2k);
         ensure!(
