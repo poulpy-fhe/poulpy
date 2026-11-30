@@ -33,7 +33,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 pub trait GBFVModSwitchOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_mod_switch`] for a destination of the layout of `res_infos`
     /// and a ciphertext of the layout of `a_infos`, and of [`Self::gbfv_mod_switch_assign`] for
-    /// `res_infos` and `a_infos` the layout of `res`, at any precision `k`.
+    /// `res_infos` the layout of `res` at the precision `k` and `a_infos` the layout of `res`.
     fn gbfv_mod_switch_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,

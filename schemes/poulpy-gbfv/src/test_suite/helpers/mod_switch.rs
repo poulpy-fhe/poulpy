@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use poulpy_core::{
-    layouts::{GLWEInfos, LWEInfos},
+    layouts::{GLWEInfos, GLWELayout, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module};
@@ -37,7 +37,15 @@ impl<BE: Backend> ModSwitchTestOps<BE> for Module<BE> {
     where
         BE: GBFVModSwitchImpl,
     {
-        let bytes: usize = bytes.unwrap_or_else(|| self.gbfv_mod_switch_tmp_bytes(&*dst, &*dst));
+        let bytes: usize = bytes.unwrap_or_else(|| {
+            self.gbfv_mod_switch_tmp_bytes(
+                &GLWELayout {
+                    k: k.into(),
+                    ..dst.glwe_layout()
+                },
+                &*dst,
+            )
+        });
         with_scratch::<BE, _>(bytes, |scratch| self.gbfv_mod_switch_assign(dst, k.into(), scratch))
     }
 }

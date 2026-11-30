@@ -12,8 +12,9 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md`
 /// apply.
 pub unsafe trait GBFVModSwitchImpl: Backend<ZnxWord = i64> {
-    /// Scratch bound of [`Self::gbfv_mod_switch`] and [`Self::gbfv_mod_switch_assign`];
-    /// may report less than the reference, never less than the body takes.
+    /// Scratch bound of [`Self::gbfv_mod_switch`] and [`Self::gbfv_mod_switch_assign`], the
+    /// latter for `res_infos` the layout of `res` at the precision `k` and `a_infos` the layout of
+    /// `res`; may report less than the reference, never less than the body takes.
     fn gbfv_mod_switch_tmp_bytes<R, A>(module: &Module<Self>, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,

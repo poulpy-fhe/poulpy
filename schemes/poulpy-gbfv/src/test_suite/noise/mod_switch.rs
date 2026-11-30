@@ -140,6 +140,6 @@ where
     let precision: &str = "the precision must be positive and at most the ciphertext's";
     refused_assign(&mut a, 0, Some(1 << 20), precision);
     refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(1 << 20), precision);
-    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&a, &a);
+    let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&TestLayouts::ct_at(n, 1, 5 * CT_BASE2K), &a);
     refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
 }

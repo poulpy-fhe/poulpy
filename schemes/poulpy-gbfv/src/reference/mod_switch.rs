@@ -30,22 +30,18 @@ use crate::layouts::{
 pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_mod_switch_reference`] for a destination of the layout of
     /// `res_infos` and a ciphertext of the layout of `a_infos`, and of
-    /// [`Self::gbfv_mod_switch_assign_reference`] for `res_infos` and `a_infos` the layout of
-    /// `res`: the larger of the two forms, the temporary of the `_assign` form, at most the
-    /// layout of `res_infos`, and the core copies into it at any lower precision and out of it.
+    /// [`Self::gbfv_mod_switch_assign_reference`] for `res_infos` the layout of `res` at the
+    /// precision `k` and `a_infos` the layout of `res`: the larger of the two forms, the
+    /// temporary of the `_assign` form at the layout of `res_infos` beside the larger of the
+    /// core copies into it and out of it.
     fn gbfv_mod_switch_tmp_bytes_reference<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
         Self: GLWECopy<BE> + GLWEBytesOf<BE>,
     {
-        let narrowest: GLWELayout = GLWELayout {
-            k: TorusPrecision(1),
-            ..res_infos.glwe_layout()
-        };
         let copies: usize = self
             .glwe_copy_tmp_bytes(res_infos, a_infos)
-            .max(self.glwe_copy_tmp_bytes(&narrowest, res_infos))
             .max(self.glwe_copy_tmp_bytes(res_infos, res_infos));
         BE::scratch_aligned(self.glwe_bytes_of_from_infos(res_infos))
             .checked_add(copies)
@@ -99,7 +95,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         let layout: GLWELayout = GLWELayout { k, ..res.glwe_layout() };
         check_scratch(
             OP,
-            self.gbfv_mod_switch_tmp_bytes_reference(&*res, &*res),
+            self.gbfv_mod_switch_tmp_bytes_reference(&layout, &*res),
             scratch.available(),
         )?;
         let (mut tmp, mut rest) = scratch.borrow().take_glwe_scratch(&layout);
