@@ -16,7 +16,7 @@ use poulpy_hal::{
 use crate::{
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
+        GBFVPlaintextScaled, GBFVPlaintextScaledToBackendMut, GBFVPlaintextToBackendRef,
         validation::{check_add_operands, check_add_pt_operands, check_plaintext_prepare_operands, check_scratch},
     },
     reference::encryption::{scale, scale_tmp_bytes},
@@ -108,14 +108,15 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     /// writing, the operands
     /// [`GBFVAddOps::gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale)
     /// documents.
-    fn gbfv_plaintext_scale_reference<P>(
+    fn gbfv_plaintext_scale_reference<R, P>(
         &self,
-        res: &mut GBFVPlaintextScaled<BE>,
+        res: &mut R,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVPlaintextScaledToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
@@ -126,8 +127,8 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
             self.gbfv_plaintext_scale_tmp_bytes_reference(pt, ptxt_mod),
             scratch.available(),
         )?;
-        scale(self, res.inner_mut(), pt, ptxt_mod, scratch);
-        res.set_ptxt_mod(recorded);
+        scale(self, res, pt, ptxt_mod, scratch);
+        res.record_ptxt_mod(recorded);
         Ok(())
     }
 

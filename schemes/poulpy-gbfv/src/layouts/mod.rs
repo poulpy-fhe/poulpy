@@ -33,7 +33,22 @@ pub(crate) use plaintext_modulus_prepared::SPARSE_T_MAX_TERMS;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
-pub use plaintext_scaled::{GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf};
+pub use plaintext_scaled::{
+    GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf, GBFVPlaintextScaledToBackendMut,
+    GBFVPlaintextScaledToBackendRef, GBFVPlaintextScaledViewMut, ScratchArenaTakeGBFVPlaintextScaled,
+};
 pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
 pub use residues::*;
 pub use right_operand_prepared::GBFVRightOperandPrepared;
+
+pub(crate) mod sealed {
+    use std::sync::Arc;
+
+    use super::GBFVPlaintextModulus;
+
+    /// Records `t` once a prepared left operand holds a ciphertext scaled by it, or a scaled
+    /// plaintext a message scaled by its inverse: only the preparation and the scaling do.
+    pub trait RecordPtxtMod {
+        fn record_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>);
+    }
+}

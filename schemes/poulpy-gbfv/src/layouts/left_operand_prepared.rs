@@ -11,7 +11,7 @@ use poulpy_hal::{
     },
 };
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
+use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, sealed};
 
 /// A GBFV ciphertext `b` prepared once as the left operand of ciphertext multiplications.
 ///
@@ -98,18 +98,6 @@ pub trait GBFVLeftOperandPreparedToBackendMut<BE: Backend>:
 impl<BE: Backend, T> GBFVLeftOperandPreparedToBackendMut<BE> for T where
     T: GBFVLeftOperandPreparedToBackendRef<BE> + CnvPVecLToBackendMut<BE> + sealed::RecordPtxtMod
 {
-}
-
-pub(crate) mod sealed {
-    use std::sync::Arc;
-
-    use crate::layouts::GBFVPlaintextModulus;
-
-    /// Records `t` once a prepared operand holds a ciphertext scaled by it: only the preparation
-    /// does.
-    pub trait RecordPtxtMod {
-        fn record_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>);
-    }
 }
 
 impl<BE: Backend> GBFVLeftOperandPrepared<BE> {

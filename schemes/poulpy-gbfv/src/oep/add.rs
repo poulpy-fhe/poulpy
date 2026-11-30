@@ -4,7 +4,7 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
+    GBFVPlaintextScaled, GBFVPlaintextScaledToBackendMut, GBFVPlaintextToBackendRef,
 };
 
 /// Backend contract of [`GBFVAddOps`](crate::api::GBFVAddOps).
@@ -49,14 +49,15 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_plaintext_scale_reference`](crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference)
     /// bit for bit, within [`Self::gbfv_plaintext_scale_tmp_bytes`].
-    fn gbfv_plaintext_scale<P>(
+    fn gbfv_plaintext_scale<R, P>(
         module: &Module<Self>,
-        res: &mut GBFVPlaintextScaled<Self>,
+        res: &mut R,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
+        R: GBFVPlaintextScaledToBackendMut<Self>,
         P: GBFVPlaintextToBackendRef<Self>;
 
     /// Reproduces
@@ -142,14 +143,15 @@ macro_rules! impl_gbfv_add_reference_full {
                 )
             }
 
-            fn gbfv_plaintext_scale<P>(
+            fn gbfv_plaintext_scale<R, P>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                res: &mut $crate::layouts::GBFVPlaintextScaled<Self>,
+                res: &mut R,
                 pt: &P,
                 ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
+                R: $crate::layouts::GBFVPlaintextScaledToBackendMut<Self>,
                 P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
             {
                 $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference(module, res, pt, ptxt_mod, scratch)

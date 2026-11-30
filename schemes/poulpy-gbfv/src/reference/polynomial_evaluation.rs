@@ -5,7 +5,7 @@
 //! steps as a binary tree that prepares each giant power once per level. Every operation
 //! is a GBFV one: a coefficient multiplies a ciphertext as its flattened representative,
 //! prepared beforehand ([`GBFVRightOperandPrepared`](crate::layouts::GBFVRightOperandPrepared));
-//! a constant term is added as its scaled message ([`GBFVPlaintextScaled`]); a giant power is
+//! a constant term is added as its scaled message ([`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled)); a giant power is
 //! prepared with `t` in it ([`GBFVLeftOperandPrepared`](crate::layouts::GBFVLeftOperandPrepared)).
 
 use std::cell::{Cell, RefCell};
@@ -29,11 +29,13 @@ use crate::{
     api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut, GBFVInfos, GBFVLeftOperandPreparedViewMut,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc,
-        GBFVPlaintextToBackendRef, GBFVPlaintextViewMut, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
-        ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVLeftOperandPrepared, ScratchArenaTakeGBFVPlaintext, SetGBFVInfos,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendRef, GBFVPlaintextViewMut,
+        GBFVPolynomialCoefficient, GBFVPolynomialPrepared, ScratchArenaTakeGBFVCiphertext,
+        ScratchArenaTakeGBFVLeftOperandPrepared, ScratchArenaTakeGBFVPlaintext, ScratchArenaTakeGBFVPlaintextScaled,
+        SetGBFVInfos,
         coeffs::upload_coeffs,
         layout_at,
+        sealed::RecordPtxtMod,
         validation::{
             check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands,
             check_polynomial_prepare_operands, check_scratch,
@@ -47,9 +49,11 @@ use crate::{
 /// compose through the public API of the module, so through the selected backend.
 pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
     /// Scratch of [`Self::gbfv_polynomial_prepare_host_reference`] through a plaintext modulus
-    /// prepared at the layout of `ptxt_mod_infos`: the largest of the scaling of `el`, sized at
-    /// the ciphertext degree, which covers an `el` of any degree dividing it, the product of its
-    /// message by a coefficient and the preparation of a multiplier from it.
+    /// prepared at the layout of `ptxt_mod_infos`: the scaled message of `el`, carved through
+    /// the preparation, beside the larger of its scaling, sized at the ciphertext degree, which
+    /// covers an `el` of any degree dividing it, and, with a staged coefficient and the scaled
+    /// message of their product, the larger of that product and the preparation of a multiplier
+    /// from it.
     fn gbfv_polynomial_prepare_host_tmp_bytes_reference<M>(&self, ptxt_mod_infos: &M) -> usize
     where
         M: GBFVPlaintextModulusPreparedInfos,
@@ -79,11 +83,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendRef<BE>,
-        Self: GBFVRightOperandPreparedFactory<BE>
-            + GBFVPlaintextScaledAlloc<BE>
-            + GBFVAddOps<BE>
-            + GLWEMulPlain<BE>
-            + GLWEPlaintextBytesOf<BE>;
+        Self: GBFVRightOperandPreparedFactory<BE> + GBFVAddOps<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>;
 
     /// Scratch of [`Self::gbfv_polynomial_eval_reference`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly`, a plaintext
@@ -158,15 +158,20 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             element_layout(ptxt_mod_infos),
             constant_layout(ptxt_mod_infos),
         );
+        let message: usize = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&scaled));
         let scale: Option<usize> = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&element))
             .checked_add(self.gbfv_plaintext_scale_tmp_bytes(&element, ptxt_mod_infos));
-        let coefficients: Option<usize> = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&constant)).checked_add(
-            self.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant)
-                .max(self.gbfv_right_operand_prepare_scaled_tmp_bytes(ptxt_mod_infos)),
-        );
+        let coefficients: Option<usize> = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&constant))
+            .checked_add(message)
+            .and_then(|staged| {
+                staged.checked_add(
+                    self.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant)
+                        .max(self.gbfv_right_operand_prepare_scaled_tmp_bytes(ptxt_mod_infos)),
+                )
+            });
         scale
             .zip(coefficients)
-            .map(|(scale, coefficients)| scale.max(coefficients))
+            .and_then(|(scale, coefficients)| message.checked_add(scale.max(coefficients)))
             .expect("gbfv polynomial preparation: scratch size overflows usize")
     }
 
@@ -180,11 +185,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
     ) -> Result<()>
     where
         P: GBFVPlaintextToBackendRef<BE>,
-        Self: GBFVRightOperandPreparedFactory<BE>
-            + GBFVPlaintextScaledAlloc<BE>
-            + GBFVAddOps<BE>
-            + GLWEMulPlain<BE>
-            + GLWEPlaintextBytesOf<BE>,
+        Self: GBFVRightOperandPreparedFactory<BE> + GBFVAddOps<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>,
     {
         const OP: &str = "gbfv_polynomial_prepare_host";
         let (recorded, degree) = check_polynomial_coefficients(OP, coeffs, res.parity(), ptxt_mod)?;
@@ -200,9 +201,9 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         )?;
 
         // `y_el = round_k(el tau)`, `el = 1` when absent, staged in the arena.
-        let mut y_el: GBFVPlaintextScaled<BE> = self.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
+        let (mut y_el, mut scratch) = scratch.borrow().take_gbfv_plaintext_scaled_scratch(ptxt_mod);
         match el {
-            Some(el) => self.gbfv_plaintext_scale(&mut y_el, el, ptxt_mod, scratch)?,
+            Some(el) => self.gbfv_plaintext_scale(&mut y_el, el, ptxt_mod, &mut scratch)?,
             None => {
                 let layout: GLWEPlaintextLayout = element_layout(ptxt_mod);
                 let (mut one, mut rest) = scratch
@@ -217,16 +218,14 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
 
         let constant: GLWEPlaintextLayout = constant_layout(ptxt_mod);
         let offset: usize = constant.k.as_usize();
-        let (mut staged, mut scratch) = scratch
-            .borrow()
-            .take_gbfv_plaintext_scratch(constant.n, constant.base2k, constant.k);
+        let (mut staged, scratch) = scratch.take_gbfv_plaintext_scratch(constant.n, constant.base2k, constant.k);
+        let (mut y_c, mut scratch) = scratch.take_gbfv_plaintext_scaled_scratch(ptxt_mod);
         let mut values: Vec<IBig> = vec![IBig::ZERO; constant.n.as_usize()];
         let mut stage = |staged: &mut GBFVPlaintextViewMut<'_, BE>, c: &IBig| {
             values[0] = c.clone();
             upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(staged), &values);
         };
 
-        let mut y_c: GBFVPlaintextScaled<BE> = self.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
         let base: usize = res.base();
         for (block, start) in res.baby_steps.iter_mut().zip((0..=degree).step_by(base)) {
             for (coeff, c) in block.coeffs.iter_mut().zip(&coeffs[start..]) {
@@ -234,13 +233,13 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
                     GBFVPolynomialCoefficient::Zero => {}
                     GBFVPolynomialCoefficient::Constant(scaled) => {
                         stage(&mut staged, c);
-                        self.glwe_mul_plain(offset, scaled.inner_mut(), &y_el, &staged, &mut scratch);
-                        scaled.set_ptxt_mod(recorded.clone());
+                        self.glwe_mul_plain(offset, scaled, &y_el, &staged, &mut scratch);
+                        scaled.record_ptxt_mod(recorded.clone());
                     }
                     GBFVPolynomialCoefficient::Term(prepared) => {
                         stage(&mut staged, c);
-                        self.glwe_mul_plain(offset, y_c.inner_mut(), &y_el, &staged, &mut scratch);
-                        y_c.set_ptxt_mod(recorded.clone());
+                        self.glwe_mul_plain(offset, &mut y_c, &y_el, &staged, &mut scratch);
+                        y_c.record_ptxt_mod(recorded.clone());
                         self.gbfv_right_operand_prepare_scaled(prepared, &y_c, ptxt_mod, &mut scratch)?;
                     }
                 }

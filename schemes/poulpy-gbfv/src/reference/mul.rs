@@ -40,7 +40,7 @@ use crate::{
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
         GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared, SPARSE_T_MAX_TERMS,
+        GBFVPlaintextScaledToBackendRef, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared, SPARSE_T_MAX_TERMS,
         validation::{
             check_left_operand_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
             check_plaintext_prepare_operands, check_right_operand_prepare_scaled_operands, check_scratch, check_tensor_key,
@@ -138,14 +138,15 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// operand. `res` records `t`. Refuses, before writing, the operands
     /// [`GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare_scaled`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare_scaled)
     /// documents.
-    fn gbfv_right_operand_prepare_scaled_reference(
+    fn gbfv_right_operand_prepare_scaled_reference<P>(
         &self,
         res: &mut GBFVRightOperandPrepared<BE>,
-        pt: &GBFVPlaintextScaled<BE>,
+        pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        P: GBFVPlaintextScaledToBackendRef<BE>,
         Self: GLWEMulPreparedPlainSum<BE>
             + CnvOps<BE>
             + CnvPVecBytesOf

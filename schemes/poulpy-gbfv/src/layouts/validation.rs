@@ -370,12 +370,16 @@ where
 /// ciphertext layout than the plaintext modulus serves or by another plaintext modulus, or a
 /// destination of another degree, `base2k` or width than the multipliers it serves. Returns the
 /// plaintext modulus otherwise.
-pub(crate) fn check_right_operand_prepare_scaled_operands<'a, BE: Backend>(
+pub(crate) fn check_right_operand_prepare_scaled_operands<'a, BE, P>(
     op: &'static str,
     res: &GBFVRightOperandPrepared<BE>,
-    pt: &GBFVPlaintextScaled<BE>,
+    pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<&'a Arc<GBFVPlaintextModulus>> {
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
+where
+    BE: Backend,
+    P: GLWEInfos + GBFVInfos,
+{
     let prepared = ptxt_mod
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;

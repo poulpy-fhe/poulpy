@@ -9,8 +9,8 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVLeftOperandPreparedToBackendMut,
-    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
-    GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaledToBackendRef, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
 };
 
 /// Ciphertext multiplication, by a plaintext or by a ciphertext.
@@ -285,14 +285,18 @@ where
     /// the plaintext modulus `t` of `ptxt_mod`, into `res` as the multiplier of the ciphertexts
     /// under `t`: the last step of [`Self::gbfv_right_operand_prepare`], `round(t y)` prepared as a
     /// convolution operand, for a message formed on the torus instead of scaled from a
-    /// plaintext. `res` records `t`.
-    fn gbfv_right_operand_prepare_scaled(
+    /// plaintext. `pt` is a [`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled) or one
+    /// carved from an arena ([`GBFVPlaintextScaledViewMut`](crate::layouts::GBFVPlaintextScaledViewMut)).
+    /// `res` records `t`.
+    fn gbfv_right_operand_prepare_scaled<P>(
         &self,
         res: &mut GBFVRightOperandPrepared<BE>,
-        pt: &GBFVPlaintextScaled<BE>,
+        pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>;
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextScaledToBackendRef<BE>;
 }
 
 /// Allocates, sizes and prepares [`GBFVLeftOperandPrepared`] on a module. The preparation goes

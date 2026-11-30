@@ -10,7 +10,7 @@ use crate::{
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
         GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+        GBFVPlaintextScaledToBackendRef, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
     },
     oep::GBFVMulImpl,
 };
@@ -206,13 +206,16 @@ where
         BE::gbfv_right_operand_prepare_scaled_tmp_bytes(self, ptxt_mod_infos)
     }
 
-    fn gbfv_right_operand_prepare_scaled(
+    fn gbfv_right_operand_prepare_scaled<P>(
         &self,
         res: &mut GBFVRightOperandPrepared<BE>,
-        pt: &GBFVPlaintextScaled<BE>,
+        pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextScaledToBackendRef<BE>,
+    {
         BE::gbfv_right_operand_prepare_scaled(self, res, pt, ptxt_mod, scratch)
     }
 }

@@ -4,8 +4,8 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
-    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
-    GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaledToBackendRef, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
 };
 
 /// Backend contract of [`GBFVMulOps`](crate::api::GBFVMulOps).
@@ -45,13 +45,15 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_right_operand_prepare_scaled_reference`](crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_scaled_reference)
     /// bit for bit, within [`Self::gbfv_right_operand_prepare_scaled_tmp_bytes`].
-    fn gbfv_right_operand_prepare_scaled(
+    fn gbfv_right_operand_prepare_scaled<P>(
         module: &Module<Self>,
         res: &mut GBFVRightOperandPrepared<Self>,
-        pt: &GBFVPlaintextScaled<Self>,
+        pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>;
+    ) -> Result<()>
+    where
+        P: GBFVPlaintextScaledToBackendRef<Self>;
 
     /// Scratch bound of [`Self::gbfv_mul_pt`] and [`Self::gbfv_mul_pt_assign`]; may
     /// report less than the reference, never less than the body takes.
@@ -295,13 +297,16 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_right_operand_prepare_scaled(
+            fn gbfv_right_operand_prepare_scaled<P>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut $crate::layouts::GBFVRightOperandPrepared<Self>,
-                pt: &$crate::layouts::GBFVPlaintextScaled<Self>,
+                pt: &P,
                 ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::__private::anyhow::Result<()> {
+            ) -> $crate::__private::anyhow::Result<()>
+            where
+                P: $crate::layouts::GBFVPlaintextScaledToBackendRef<Self>,
+            {
                 $crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_scaled_reference(
                     module, res, pt, ptxt_mod, scratch,
                 )

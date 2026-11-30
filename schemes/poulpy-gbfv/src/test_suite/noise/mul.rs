@@ -16,11 +16,15 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVRightOperandPreparedFactory},
+    api::{
+        GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVRightOperandPreparedFactory,
+    },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextModulus,
         GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextScaled,
-        GBFVPlaintextScaledAlloc, GBFVRightOperandPrepared, SetGBFVInfos,
+        GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf, GBFVRightOperandPrepared, ScratchArenaTakeGBFVPlaintextScaled,
+        SetGBFVInfos,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl, GBFVMulImpl},
     test_suite::helpers::{
@@ -325,7 +329,8 @@ where
 /// Preparing a scaled plaintext is the last step of preparing a plaintext: for every test
 /// modulus and a plaintext at the ciphertext degree and one of a quarter of it, unreduced on 52
 /// bits, scaling it with `gbfv_plaintext_scale` and preparing the scaled plaintext gives the
-/// multiplier `gbfv_right_operand_prepare` gives, digit for digit in the products, and records `t`.
+/// multiplier `gbfv_right_operand_prepare` gives, digit for digit in the products, and records `t`;
+/// so do both steps through a scaled plaintext carved from the arena, which records `t`.
 /// It refuses, before writing: a plaintext modulus not prepared, a plaintext not scaled,
 /// scaled for another ciphertext layout or by another plaintext modulus, a prepared plaintext
 /// allocated for another layout, and an arena below its query.
@@ -365,6 +370,29 @@ where
             assert!(
                 CiphertextState::of::<BE>(&got) == CiphertextState::of::<BE>(&want),
                 "{context}: the scaled plaintext must prepare to the multiplier of the plaintext"
+            );
+
+            // Both steps through a scaled plaintext carved beside their queries.
+            let mut from_view: GBFVRightOperandPrepared<BE> = module.gbfv_right_operand_prepared_alloc_from_infos(&prepared);
+            let carved: usize = BE::scratch_aligned(module.gbfv_plaintext_scaled_bytes_of_from_infos(&prepared));
+            let steps: usize = module
+                .gbfv_plaintext_scale_tmp_bytes(&pt_b, &prepared)
+                .max(module.gbfv_right_operand_prepare_scaled_tmp_bytes(&prepared));
+            with_scratch::<BE, _>(carved + steps, |scratch| -> Result<()> {
+                let (mut scaled, mut rest) = scratch.borrow().take_gbfv_plaintext_scaled_scratch(&prepared);
+                module.gbfv_plaintext_scale(&mut scaled, &pt_b, &prepared, &mut rest)?;
+                assert_eq!(
+                    scaled.ptxt_mod(),
+                    prepared.ptxt_mod(),
+                    "{context}: the carved scaled plaintext records t"
+                );
+                module.gbfv_right_operand_prepare_scaled(&mut from_view, &scaled, &prepared, &mut rest)
+            })
+            .unwrap();
+            module.mul_pt_into(&mut got, &ct_a, &from_view).unwrap();
+            assert!(
+                CiphertextState::of::<BE>(&got) == CiphertextState::of::<BE>(&want),
+                "{context}: the carved scaled plaintext must prepare to the multiplier of the plaintext"
             );
         }
     }

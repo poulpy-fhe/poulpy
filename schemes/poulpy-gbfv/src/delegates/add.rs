@@ -6,7 +6,7 @@ use crate::{
     api::GBFVAddOps,
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
+        GBFVPlaintextScaled, GBFVPlaintextScaledToBackendMut, GBFVPlaintextToBackendRef,
     },
     oep::GBFVAddImpl,
 };
@@ -65,14 +65,15 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
         BE::gbfv_plaintext_scale_tmp_bytes(self, pt_infos, ptxt_mod_infos)
     }
 
-    fn gbfv_plaintext_scale<P>(
+    fn gbfv_plaintext_scale<R, P>(
         &self,
-        res: &mut GBFVPlaintextScaled<BE>,
+        res: &mut R,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVPlaintextScaledToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>,
     {
         BE::gbfv_plaintext_scale(self, res, pt, ptxt_mod, scratch)

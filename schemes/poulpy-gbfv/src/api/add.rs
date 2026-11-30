@@ -6,7 +6,7 @@ use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
+    GBFVPlaintextScaled, GBFVPlaintextScaledToBackendMut, GBFVPlaintextToBackendRef,
 };
 
 /// Ciphertext and plaintext addition.
@@ -95,15 +95,17 @@ pub trait GBFVAddOps<BE: Backend> {
     /// Scales the plaintext `pt` into `res` as the addend of the ciphertexts of the layout
     /// `ptxt_mod` is prepared for: `round_k(pt tau)`, as encryption scales it. As in
     /// encryption, `pt` may be any representative at most `pt_k` bits wide, of a degree
-    /// dividing the ciphertext degree, standing for its embedding `X -> X^(N/n)`. `res`
-    /// records `t`.
-    fn gbfv_plaintext_scale<P>(
+    /// dividing the ciphertext degree, standing for its embedding `X -> X^(N/n)`. `res`, a
+    /// [`GBFVPlaintextScaled`] or one carved from an arena
+    /// ([`GBFVPlaintextScaledViewMut`](crate::layouts::GBFVPlaintextScaledViewMut)), records `t`.
+    fn gbfv_plaintext_scale<R, P>(
         &self,
-        res: &mut GBFVPlaintextScaled<BE>,
+        res: &mut R,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVPlaintextScaledToBackendMut<BE>,
         P: GBFVPlaintextToBackendRef<BE>;
 }
