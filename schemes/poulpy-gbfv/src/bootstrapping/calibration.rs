@@ -18,6 +18,8 @@
 //! the secret: the calibration never sees the application's secret, and its result can be stored
 //! and passed to [`GBFVBootstrappingSetup::prepare`] again.
 
+use std::sync::Arc;
+
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
@@ -259,8 +261,8 @@ where
     ///
     /// When `calibration` has no seed, a negative tolerance or a dense distribution it cannot draw
     /// at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a weight above the degree, a
-    /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` is not on the full
-    /// schedule of `calibration.sparse_k`, the
+    /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` was not prepared
+    /// from this setup or not on the full schedule of `calibration.sparse_k`, the
     /// bootstrapping without a schedule does not decrypt to the expected slots, the combined
     /// schedule loses more than `calibration.combined_tolerance_bits` on most seeds, a step of the
     /// calibration refuses its operands, or `scratch` is below [`Self::calibrate_levels_tmp_bytes`].
@@ -292,6 +294,10 @@ where
         );
         let layout: GLWELayout = *prepared.layout();
         let k: TorusPrecision = layout.k;
+        ensure!(
+            Arc::ptr_eq(prepared.moduli(), self.moduli()) && prepared.params() == self.params(),
+            "{OP}: the setup was prepared from another setup"
+        );
         let full: GBFVBootstrappingLevels = self.full_levels(k, calibration.sparse_k);
         ensure!(
             prepared.levels() == &full,

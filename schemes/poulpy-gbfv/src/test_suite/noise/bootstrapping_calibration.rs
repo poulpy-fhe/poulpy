@@ -21,8 +21,8 @@ use crate::{
 
 /// The calibration of a precision schedule refuses, before any draw, a calibration without seeds,
 /// a negative tolerance (per point or combined), a dense distribution it cannot draw (none, zero, a weight above the
-/// degree, a probability outside `[0, 1]`), a setup prepared with a schedule and an arena below
-/// its query.
+/// degree, a probability outside `[0, 1]`), a setup prepared from another setup or on another
+/// schedule than the full one of the calibration's sparse precision, and an arena below its query.
 pub fn test_gbfv_bootstrapping_calibration_rejects_invalid_parameters<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -102,6 +102,9 @@ where
         bytes,
         "the setup must be prepared on the full schedule of the calibration's sparse precision",
     );
+    let other: TestBootstrapping<BE> =
+        small_bootstrapping(module, 16, &[], &[], magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]));
+    refused(&other.prepared, &valid, bytes, "the setup was prepared from another setup");
     refused(&boot.prepared, &valid, bytes - 1, "scratch below its query");
 }
 
