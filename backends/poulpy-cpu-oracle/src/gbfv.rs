@@ -1,19 +1,18 @@
 //! The GBFV encoding extension point over [`ZqOracle`], and the reference GBFV encryption,
 //! which runs on the oracle's independent core operations.
 //!
-//! The working format is a limb-plane workspace carved from the scratch arena: limb `l` of
-//! residue `i` sits at byte `(l * n + i) * 8`. It differs from the fixed residue format on
-//! purpose, so the hooks exercise a nonzero query and the arena path.
+//! The hooks read and write the fixed residue format through the oracle's own codec,
+//! [`ResidueCodec`], and work on heap temporaries, reporting a query of 0.
+
+use std::ops::Range;
 
 use dashu_int::{
     IBig, UBig,
-    ops::{DivEuclid, RemEuclid},
+    ops::{BitTest, DivEuclid, RemEuclid},
 };
 use poulpy_core::layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos};
 use poulpy_gbfv::{
-    layouts::{
-        GBFVResidues, GBFVResiduesBackendMut, GBFVResiduesBackendRef, GBFVResiduesToBackendMut, ScratchArenaTakeGBFVResidues,
-    },
+    layouts::{GBFVResiduesBackendMut, GBFVResiduesBackendRef},
     oep::GBFVEncodingImpl,
 };
 use poulpy_hal::{
@@ -23,8 +22,36 @@ use poulpy_hal::{
 
 use crate::{FFT64Oracle, NTT4x30Oracle, ZqOracle};
 
-/// Bytes of one 64-bit word of a residue.
-const WORD_BYTES: usize = 8;
+/// The fixed residue format of the encoding hooks, from its definition: residue `index` is
+/// `limbs` little-endian 64-bit words from byte `index * limbs * 8`, with
+/// `limbs = ceil(bits(q) / 64)` for the modulus `q`.
+struct ResidueCodec {
+    limbs: usize,
+}
+
+impl ResidueCodec {
+    fn of(q: &UBig) -> Self {
+        Self {
+            limbs: q.bit_len().div_ceil(64),
+        }
+    }
+
+    fn residue(&self, index: usize) -> Range<usize> {
+        let width: usize = self.limbs * 8;
+        index * width..(index + 1) * width
+    }
+
+    fn read(&self, bytes: &[u8], index: usize) -> UBig {
+        UBig::from_le_bytes(&bytes[self.residue(index)])
+    }
+
+    fn write(&self, bytes: &mut [u8], index: usize, value: &UBig) {
+        let residue: &mut [u8] = &mut bytes[self.residue(index)];
+        let le: Box<[u8]> = value.to_le_bytes();
+        residue[..le.len()].copy_from_slice(&le);
+        residue[le.len()..].fill(0);
+    }
+}
 
 /// Writes `value` modulo `2^(base2k * size)` as coefficient `index` of column `col` of `res`, in
 /// balanced digits, dividing out one digit per limb from the least significant.
@@ -72,7 +99,7 @@ fn slot_indices(log_n: usize) -> Vec<usize> {
 pub struct GBFVEncodingPlans {
     transforms: Vec<ZqOracle>,
     slot_indices: Vec<Vec<usize>>,
-    limbs: usize,
+    codec: ResidueCodec,
     modulus: IBig,
 }
 
@@ -85,41 +112,17 @@ impl GBFVEncodingPlans {
                 .map(|(log_degree, root)| ZqOracle::new(1 << log_degree, q, root))
                 .collect(),
             slot_indices: (0..roots.len()).map(slot_indices).collect(),
-            limbs: GBFVResidues::<&[u8]>::residue_limbs(q),
+            codec: ResidueCodec::of(q),
             modulus: IBig::from(q.clone()),
         }
     }
 
-    /// Word `limb` of residue `index` in `planes`, for `n` residues.
-    fn plane_word(n: usize, limb: usize, index: usize) -> std::ops::Range<usize> {
-        let start: usize = (limb * n + index) * WORD_BYTES;
-        start..start + WORD_BYTES
-    }
-
-    fn write_plane(&self, planes: &mut [u8], n: usize, index: usize, value: &UBig) {
-        let mut word: Vec<u8> = vec![0; self.limbs * WORD_BYTES];
-        GBFVResidues::<&[u8]>::write_residue(&mut word, 0, self.limbs, value);
-        for (limb, bytes) in word.chunks_exact(WORD_BYTES).enumerate() {
-            planes[Self::plane_word(n, limb, index)].copy_from_slice(bytes);
-        }
-    }
-
-    fn read_plane(&self, planes: &[u8], n: usize, index: usize) -> UBig {
-        let word: Vec<u8> = (0..self.limbs)
-            .flat_map(|limb| planes[Self::plane_word(n, limb, index)].iter().copied())
-            .collect();
-        GBFVResidues::<&[u8]>::read_residue(&word, 0, self.limbs)
-    }
-
-    fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8], planes: &mut [u8]) {
+    fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8]) {
         let n: usize = res.n();
         let log_n: usize = n.trailing_zeros() as usize;
-        for pos in 0..n {
-            self.write_plane(planes, n, pos, &GBFVResidues::<&[u8]>::read_residue(a, pos, self.limbs));
-        }
         let mut work: Vec<UBig> = vec![UBig::ZERO; n];
         for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
-            work[index] = self.read_plane(planes, n, pos);
+            work[index] = self.codec.read(a, pos);
         }
         self.transforms[log_n].zq_intt(&mut work);
         for (index, value) in work.into_iter().enumerate() {
@@ -127,7 +130,7 @@ impl GBFVEncodingPlans {
         }
     }
 
-    fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize, planes: &mut [u8]) {
+    fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize) {
         let n: usize = a.n();
         let log_n: usize = n.trailing_zeros() as usize;
         let mut work: Vec<UBig> = (0..n)
@@ -135,10 +138,7 @@ impl GBFVEncodingPlans {
             .collect();
         self.transforms[log_n].zq_ntt(&mut work);
         for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
-            self.write_plane(planes, n, pos, &work[index]);
-        }
-        for pos in 0..n {
-            GBFVResidues::<&[u8]>::write_residue(res, pos, self.limbs, &self.read_plane(planes, n, pos));
+            self.codec.write(res, pos, &work[index]);
         }
     }
 }
@@ -152,8 +152,8 @@ macro_rules! impl_oracle_gbfv_encoding {
                 GBFVEncodingPlans::new(q, roots)
             }
 
-            fn gbfv_encoding_with_plan_tmp_bytes(_module: &Module<$be>, n: usize, plans: &Self::Plans) -> usize {
-                GBFVResidues::<&[u8]>::bytes_of(n, plans.limbs)
+            fn gbfv_encoding_with_plan_tmp_bytes(_module: &Module<$be>, _n: usize, _plans: &Self::Plans) -> usize {
+                0
             }
 
             fn gbfv_encode_slots_with_plan(
@@ -161,13 +161,10 @@ macro_rules! impl_oracle_gbfv_encoding {
                 plans: &Self::Plans,
                 res: &mut GLWEBackendMut<'_, $be>,
                 a: &GBFVResiduesBackendRef<'_, $be>,
-                scratch: &mut ScratchArena<'_, $be>,
+                _scratch: &mut ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = res.base2k().as_usize();
-                let n: usize = res.n().as_usize();
-                let (mut planes, _) = scratch.borrow().take_gbfv_residues_scratch(n, plans.limbs);
-                let mut planes = GBFVResiduesToBackendMut::<$be>::to_backend_mut(&mut planes);
-                plans.encode_slots(res.data_mut(), base2k, a.data(), planes.data_mut());
+                plans.encode_slots(res.data_mut(), base2k, a.data());
             }
 
             fn gbfv_decode_slots_with_plan(
@@ -175,13 +172,10 @@ macro_rules! impl_oracle_gbfv_encoding {
                 plans: &Self::Plans,
                 res: &mut GBFVResiduesBackendMut<'_, $be>,
                 a: &GLWEBackendRef<'_, $be>,
-                scratch: &mut ScratchArena<'_, $be>,
+                _scratch: &mut ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = a.base2k().as_usize();
-                let n: usize = a.n().as_usize();
-                let (mut planes, _) = scratch.borrow().take_gbfv_residues_scratch(n, plans.limbs);
-                let mut planes = GBFVResiduesToBackendMut::<$be>::to_backend_mut(&mut planes);
-                plans.decode_slots(res.data_mut(), a.data(), base2k, planes.data_mut());
+                plans.decode_slots(res.data_mut(), a.data(), base2k);
             }
         }
     };
