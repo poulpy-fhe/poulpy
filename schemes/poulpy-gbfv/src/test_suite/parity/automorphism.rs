@@ -22,7 +22,8 @@ use crate::{
 /// destination of the ciphertext's precision, in place, and into a narrower one from an
 /// unnormalized ciphertext. The ciphertext is encrypted and the keys generated once, on the
 /// reference, and transferred to the tested backend, which prepares its own: the test is independent
-/// of encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
+/// of encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite). A
+/// plaintext modulus that needs the whole ring is skipped, as only the identity fixes it.
 pub fn test_gbfv_automorphism_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
@@ -89,6 +90,15 @@ where
     }
 
     for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
+        // Only the identity, which takes no key, fixes a `t` that needs the whole ring.
+        if ptxt_mod.n() == module_ref.n() {
+            continue;
+        }
+        assert!(
+            !Host::allowed_galois(module_ref.n(), 2 * ptxt_mod.n()).is_empty(),
+            "t={:?}: no Galois element to compare",
+            ptxt_mod.ptxt_mod()
+        );
         let (ct_ref, keys_ref) = fixtures(module_ref, ptxt_mod, index);
         let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
         let keys_test = module_test.transfer_automorphism_keys::<BR>(&keys_ref);
