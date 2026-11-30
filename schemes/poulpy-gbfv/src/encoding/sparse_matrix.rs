@@ -1,13 +1,16 @@
 //! Sparse matrices over `Z / p^e` on slot vectors, on the host.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use dashu_int::{IBig, UBig};
 
 use crate::numerics::reduce;
 
 /// A square sparse matrix over `Z / q`, its entries `(row, column) -> value` in `[1, q)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GBFVSparseMatrix {
     pub(crate) dim: usize,
     pub(crate) modulus: UBig,
@@ -68,11 +71,6 @@ impl GBFVSparseMatrix {
         self.entries.iter().map(|(&(row, col), value)| (row, col, value))
     }
 
-    /// The entry at `(row, col)`.
-    pub fn get(&self, row: usize, col: usize) -> UBig {
-        self.entries.get(&(row, col)).cloned().unwrap_or(UBig::ZERO)
-    }
-
     /// The product `self rhs`.
     ///
     /// # Panics
@@ -114,20 +112,6 @@ impl GBFVSparseMatrix {
         let mut res: Self = Self::new(self.dim, &self.modulus);
         for (&(row, col), value) in &self.entries {
             res.add_entry(row, col, (value * s) % &self.modulus);
-        }
-        res
-    }
-
-    /// `self v`, with the values of `v` taken modulo `q`.
-    ///
-    /// # Panics
-    ///
-    /// When `v` does not have `dim` values.
-    pub fn apply(&self, v: &[UBig]) -> Vec<UBig> {
-        assert_eq!(v.len(), self.dim, "sparse matrix applied to a vector of another size");
-        let mut res: Vec<UBig> = vec![UBig::ZERO; self.dim];
-        for (&(row, col), value) in &self.entries {
-            res[row] = (&res[row] + value * &v[col]) % &self.modulus;
         }
         res
     }
@@ -200,5 +184,124 @@ impl GBFVSparseMatrix {
                 .map(|(&key, value)| (key, value.clone()))
                 .collect(),
         }
+    }
+}
+
+/// The size, modulus and number of entries, and at most the first 16 entries.
+impl fmt::Debug for GBFVSparseMatrix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVSparseMatrix")
+            .field("dim", &self.dim)
+            .field("modulus", &self.modulus)
+            .field("len", &self.entries.len())
+            .field("entries", &self.entries.iter().take(16).collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl GBFVSparseMatrix {
+        /// `self v`, with the values of `v` taken modulo `q`: the model the unit tests apply a
+        /// matrix with.
+        pub(crate) fn apply(&self, v: &[UBig]) -> Vec<UBig> {
+            assert_eq!(v.len(), self.dim, "sparse matrix applied to a vector of another size");
+            let mut res: Vec<UBig> = vec![UBig::ZERO; self.dim];
+            for (&(row, col), value) in &self.entries {
+                res[row] = (&res[row] + value * &v[col]) % &self.modulus;
+            }
+            res
+        }
+
+        /// The entry at `(row, col)`.
+        fn at(&self, row: usize, col: usize) -> UBig {
+            self.entries.get(&(row, col)).cloned().unwrap_or(UBig::ZERO)
+        }
+    }
+
+    fn q() -> UBig {
+        UBig::from(17u8)
+    }
+
+    /// `[[1, 2], [3, 4]]` modulo 17.
+    fn small() -> GBFVSparseMatrix {
+        GBFVSparseMatrix::from_entries(
+            2,
+            &q(),
+            [(0, 0, 1), (0, 1, 2), (1, 0, 3), (1, 1, 4)].map(|(r, c, v)| (r, c, IBig::from(v))),
+        )
+    }
+
+    #[test]
+    fn entries_reduce_and_add_up() {
+        let m: GBFVSparseMatrix = GBFVSparseMatrix::from_entries(
+            3,
+            &q(),
+            [(0, 1, 20), (0, 1, -3), (2, 2, -1), (1, 0, 17)].map(|(r, c, v)| (r, c, IBig::from(v))),
+        );
+        // `20 - 3 = 17` and `17` vanish modulo 17: no entry is kept for them.
+        assert_eq!(
+            m.entries().map(|(r, c, v)| (r, c, v.clone())).collect::<Vec<_>>(),
+            vec![(2, 2, UBig::from(16u8))]
+        );
+        assert_eq!(m.dim(), 3);
+        assert_eq!(*m.modulus(), q());
+    }
+
+    #[test]
+    #[should_panic(expected = "sparse matrix entry outside the matrix")]
+    fn entries_outside_the_matrix_panic() {
+        GBFVSparseMatrix::from_entries(2, &q(), [(2, 0, IBig::ONE)]);
+    }
+
+    #[test]
+    fn products_and_transposes_act_on_vectors() {
+        let (a, b): (GBFVSparseMatrix, GBFVSparseMatrix) = (small(), small().transpose());
+        let v: Vec<UBig> = vec![UBig::from(5u8), UBig::from(7u8)];
+        assert_eq!(a.mul(&b).apply(&v), a.apply(&b.apply(&v)));
+        assert_eq!(b.at(0, 1), UBig::from(3u8));
+        assert_eq!(GBFVSparseMatrix::identity(2, &q()).apply(&v), v);
+        assert_eq!(
+            a.scale(&UBig::from(2u8)).apply(&v),
+            a.apply(&v).iter().map(|x| x * 2u8 % q()).collect::<Vec<UBig>>()
+        );
+    }
+
+    #[test]
+    fn block_constructions_place_their_blocks() {
+        let (a, id): (GBFVSparseMatrix, GBFVSparseMatrix) = (small(), GBFVSparseMatrix::identity(2, &q()));
+        let joined: GBFVSparseMatrix = GBFVSparseMatrix::diagonal_join(&a, &id);
+        assert_eq!(
+            (joined.at(1, 0), joined.at(2, 2), joined.at(0, 2)),
+            (UBig::from(3u8), UBig::ONE, UBig::ZERO)
+        );
+        let blocks: GBFVSparseMatrix = GBFVSparseMatrix::blocks(&a, &id, &id, &a);
+        assert_eq!(
+            (blocks.at(0, 3), blocks.at(3, 0), blocks.at(3, 3)),
+            (UBig::ZERO, UBig::ZERO, UBig::from(4u8))
+        );
+        assert_eq!(blocks.at(1, 3), UBig::ONE);
+        let repeated: GBFVSparseMatrix = a.repeat(2);
+        assert_eq!(
+            (repeated.dim(), repeated.at(2, 3), repeated.at(0, 3)),
+            (4, UBig::from(2u8), UBig::ZERO)
+        );
+        let interleaved: GBFVSparseMatrix = a.interleave(2);
+        assert_eq!((interleaved.at(2, 2), interleaved.at(1, 1)), (UBig::from(4u8), UBig::ZERO));
+        // `P a P^T` with `P` swapping the two rows and columns.
+        let conjugated: GBFVSparseMatrix = a.conjugate(|i| 1 - i);
+        assert_eq!((conjugated.at(0, 0), conjugated.at(0, 1)), (UBig::from(4u8), UBig::from(3u8)));
+        let kept: GBFVSparseMatrix = a.keep_rows(&BTreeSet::from([1]));
+        assert_eq!((kept.at(0, 0), kept.at(1, 1)), (UBig::ZERO, UBig::from(4u8)));
+    }
+
+    #[test]
+    fn debug_prints_at_most_sixteen_entries() {
+        let m: GBFVSparseMatrix = GBFVSparseMatrix::identity(64, &q());
+        let printed: String = format!("{m:?}");
+        assert!(printed.contains("len: 64"), "{printed}");
+        assert_eq!(printed.matches("((").count(), 16, "{printed}");
     }
 }

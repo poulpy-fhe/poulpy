@@ -122,6 +122,18 @@ where
         .collect()
 }
 
+impl Host {
+    /// `matrix v`, the values of `v` taken modulo the modulus of `matrix`.
+    fn matrix_apply(matrix: &GBFVSparseMatrix, v: &[UBig]) -> Vec<UBig> {
+        let q: &UBig = matrix.modulus();
+        let mut res: Vec<UBig> = vec![UBig::ZERO; matrix.dim()];
+        for (row, col, value) in matrix.entries() {
+            res[row] = (&res[row] + value * &v[col]) % q;
+        }
+        res
+    }
+}
+
 /// A random sparse matrix of size `dim` modulo `q`, about `density` entries per row.
 fn random_sparse_matrix(dim: usize, density: usize, q: &UBig, seed: u64) -> GBFVSparseMatrix {
     let positions: Vec<IBig> = Host::pseudo_random(dim * density, seed, 20);
@@ -154,7 +166,7 @@ where
             let matrix: GBFVSparseMatrix = random_sparse_matrix(dim, 3, &q, 1000 + 10 * index as u64);
             let v: Vec<UBig> = Host::reduced(&Host::pseudo_random(dim, 2000 + index as u64, q.bit_len()), &q);
             let x: Vec<IBig> = encode_periodic(module, &encoder, &v);
-            let mv: Vec<UBig> = matrix.apply(&v);
+            let mv: Vec<UBig> = Host::matrix_apply(&matrix, &v);
             let folding: Vec<IBig> = Host::pseudo_random(64, 3000 + index as u64, 8);
             let folding_slots: Vec<UBig> = module.retrieve(&encoder, &Host::embedded(&folding, n), 1).unwrap();
             for (fold, form) in [(None, "without folding"), (Some(folding.as_slice()), "with folding")] {
@@ -503,7 +515,7 @@ where
             let v: Vec<UBig> = Host::reduced(&Host::pseudo_random(dim, 8500 + index as u64, 40), &q);
             let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
             let random: Vec<IBig> = Host::pseudo_random(n, 8600 + index as u64, 40);
-            let mv: Vec<UBig> = matrix.apply(&v);
+            let mv: Vec<UBig> = Host::matrix_apply(matrix, &v);
             for (map_n, fold) in [n, n / 4]
                 .into_iter()
                 .flat_map(|map_n| [(map_n, None), (map_n, Some(folding.as_slice()))])
@@ -554,7 +566,7 @@ where
     let matrix: GBFVSparseMatrix = random_sparse_matrix(4, 3, &q, 8650);
     let v: Vec<UBig> = Host::reduced(&Host::pseudo_random(4, 8651, 40), &q);
     let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
-    let mv: Vec<UBig> = matrix.apply(&v);
+    let mv: Vec<UBig> = Host::matrix_apply(&matrix, &v);
     let map: GBFVLinearTransformation = module
         .precompute_linear_transformation_at(&encoder, &matrix, 4, None, None)
         .unwrap();
