@@ -137,11 +137,13 @@ pub(crate) fn lut_batch_shares_basis<P>(luts: &[EncodedLut<P>]) -> bool {
 /// The ciphertexts [`ckks_lut_power_basis`] carves for `luts`: the exponential and every power the union of their
 /// schedules adds to it.
 pub(crate) fn lut_power_basis_count<P>(luts: &[EncodedLut<P>]) -> usize {
-    let series: Vec<_> = luts.iter().filter_map(EncodedLut::general_series).collect();
-    let Some(head) = series.first() else {
+    let Some(head) = luts.iter().find_map(EncodedLut::general_series) else {
         return 0;
     };
-    let schedules = series.iter().map(|s| (s.degree(), s.log_split(), s.parity()));
+    let schedules = luts
+        .iter()
+        .filter_map(EncodedLut::general_series)
+        .map(|s| (s.degree(), s.log_split(), s.parity()));
     1 + crate::power_basis::populated_powers_union(schedules, head.basis())
 }
 

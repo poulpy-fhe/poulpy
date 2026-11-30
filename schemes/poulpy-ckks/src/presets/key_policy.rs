@@ -97,7 +97,7 @@ impl BootstrappingKeyPolicy {
             .iter()
             .map(|(&p, &k)| Ok((p, shape("rotation", k)?.into())))
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let tensor_key = shape("tensor", plan.tensor_key_max_input_k(bootstrap_k, log_delta))?;
+        let tensor_key = shape("tensor", widths.tensor_key)?;
         // The conversion keys are of degree 2N, under secrets of degree-N subrings
         // (`s(X²)`, the embedded CI secret), so the bounds of degree N apply.
         let wide = Self {

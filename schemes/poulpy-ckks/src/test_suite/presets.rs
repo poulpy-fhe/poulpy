@@ -49,8 +49,8 @@ use crate::{
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
     presets::bootstrapping::{
-        BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p21_s2c,
-        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_factored, paper_eval_mod_spec, paper_spec,
+        BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c,
+        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
@@ -616,7 +616,7 @@ pub fn preset_label(preset: &BootstrappingPreset) -> String {
 
 /// Every replicated preset, in a stable order.
 const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] =
-    [n14_d20_k109_p21_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_factored];
+    [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored];
 
 /// Every replicated preset, for `layout`, in a stable order.
 fn all_replicated(layout: ReplicatedLayout) -> anyhow::Result<Vec<BootstrappingPreset>> {
@@ -651,10 +651,10 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
     )
 }
 
-/// The levels of `n16_d20_k763_p22_s2c_factored` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
+/// The levels of `n16_d20_k763_p22_s2c_ffr_factored` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
 /// bits of precision. It measures 22.98 bits at least, on `2^10` values of `U32_45`.
 fn n16_d20_k673_p22_s2c(layout: ReplicatedLayout) -> anyhow::Result<BootstrappingPreset> {
-    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_factored(layout)?)?;
+    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_ffr_factored(layout)?)?;
     build(
         "n16_d20_k673_p22_s2c",
         PresetSpec {
@@ -671,7 +671,7 @@ pub(crate) fn paper_eval_mod(layout: &ReplicatedLayout, log_n: usize) -> EvalMod
     paper_eval_mod_spec(layout, log_n).plan(13)
 }
 
-/// Insecure replicated preset at `N = 2^11`: the circuit of `n14_d20_k109_p21_s2c` on a ring small enough for a default
+/// Insecure replicated preset at `N = 2^11`: the circuit of `n14_d20_k109_p22_s2c` on a ring small enough for a default
 /// test run, under the placeholder secret bounds of `insecure_n11_d35_k180_p20_s2c`. It measures 23.28 bits on 8 values
 /// of `U16_40` at radix 52, 0.28 bit above the 23 it advertises.
 fn insecure_n11_d20_k109_p23_s2c(layout: ReplicatedLayout) -> anyhow::Result<BootstrappingPreset> {
@@ -694,7 +694,7 @@ pub fn replicated_presets(fixture_base2k: usize) -> Vec<BootstrappingPreset> {
     let layout = |log_k| ShapingUnit::U32_45.layout(log_k).unwrap();
     let mut presets = [4, 6].map(|log_k| all_replicated(layout(log_k)).unwrap()).concat();
     for log_k in [8, 10] {
-        let factored = n16_d20_k763_p22_s2c_factored(layout(log_k)).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout(log_k)).unwrap();
         presets.extend([factored, n16_d20_k673_p22_s2c(layout(log_k)).unwrap()]);
     }
     let capped = presets.iter().map(|p| preset_with_max_base2k(p, fixture_base2k).unwrap());
@@ -2598,9 +2598,9 @@ mod tests {
     /// keys and a raised width of 950 bits, against 81 and 1148 factored, without a name or an advertised precision
     /// unless named as `n16_d20_k673_p22_s2c`.
     #[test]
-    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_factored() {
+    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_ffr_factored() {
         let layout = ShapingUnit::U32_45.layout(10).unwrap();
-        let factored = n16_d20_k763_p22_s2c_factored(layout).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout).unwrap();
         let derived = with_dense_maps(&factored).unwrap();
         let named = n16_d20_k673_p22_s2c(layout).unwrap();
         for (preset, rotation_keys, raised, precision) in [

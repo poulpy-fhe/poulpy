@@ -107,7 +107,7 @@ where
 }
 
 /// `ckks_functional_bootstrap_derived`: the raised ciphertext beside every stage, the copy of the input beside the
-/// stages up to the raise. The bytes of the LUT step do not grow with the batch.
+/// stages up to the raise.
 pub(crate) fn ckks_functional_bootstrap_tmp_bytes_derived<BE, C1, C2, F>(
     module: &Module<BE>,
     res: &C1,

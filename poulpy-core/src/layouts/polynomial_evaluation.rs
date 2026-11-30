@@ -85,7 +85,7 @@ impl PolynomialInputTransform {
 
     /// Bits the transform consumes, its square `input_log_delta` and its `T₂` `power_log_delta`, the weight of a
     /// Chebyshev power step, then its product by the input `input_log_delta`.
-    fn consumed_bits(self, input_log_delta: usize, power_log_delta: usize) -> usize {
+    fn consumed_bits(self, power_log_delta: usize, input_log_delta: usize) -> usize {
         match self {
             Self::Identity => 0,
             Self::Square => input_log_delta,
@@ -1105,8 +1105,8 @@ impl<C> BSGSPolynomial<C> {
     /// `power_log_delta` bits ([`bsgs_consumed_bits_with_power_steps`]).
     pub fn consumed_bits_with_power_steps(
         &self,
-        input_log_delta: usize,
         power_log_delta: usize,
+        input_log_delta: usize,
         coeff_log_delta: usize,
     ) -> usize {
         bsgs_consumed_bits_with_power_steps(
@@ -1117,7 +1117,7 @@ impl<C> BSGSPolynomial<C> {
             power_log_delta,
             input_log_delta,
             coeff_log_delta,
-        ) + self.input_transform.consumed_bits(input_log_delta, power_log_delta)
+        ) + self.input_transform.consumed_bits(power_log_delta, input_log_delta)
     }
 
     /// Returns the encoded coefficients of every baby step.

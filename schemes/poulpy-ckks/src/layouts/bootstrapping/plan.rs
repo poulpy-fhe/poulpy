@@ -221,10 +221,13 @@ impl BootstrappingPlan {
     /// The `max_input_k` the tensor key's layout reaches at least, for a bootstrap working at `bootstrap_k` bits on an
     /// input at scale `2^input_log_delta`: the widest lookup of [`key_widths`](Self::key_widths), EvalMod's widest
     /// product, wider on a replicated layout by the bits its shaping depth exceeds EvalMod's scale `f_mod_log_delta`,
-    /// which [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks at entry.
+    /// or on a functional plan configured with a LUT that runs no EvalMod, that LUT's widest product.
+    /// [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks it at entry, and
+    /// [`ckks_functional_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_functional_bootstrap) the width of each LUT
+    /// of its batch.
     /// A tensor key generated outside the presets' policy takes it for its layout.
     pub fn tensor_key_max_input_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        self.stage_widths().eval_mod_product_k(bootstrap_k, input_log_delta)
+        self.stage_widths().tensor_key_k(bootstrap_k, input_log_delta)
     }
 
     /// Validated constructor for a complete bootstrapping recipe.
@@ -1155,6 +1158,73 @@ mod tests {
                 .with_functional_bootstrap(&lut5)
                 .is_err()
         );
+    }
+
+    /// On a functional plan, on the full and a replicated layout, the tensor key covers EvalMod's widest product for a
+    /// general LUT, of 4 and of 8 entries, at the budget the raise leaves above the input scale, the LUT's message ratio
+    /// and both guard bits, and for a binary LUT that LUT's own product at the phase. `tensor_key_max_input_k` gives the
+    /// same width.
+    #[test]
+    fn functional_tensor_key_covers_the_widest_lut_product() {
+        let module = Module::<poulpy_hal::layouts::HostBytesBackend>::new(16);
+        let meta = CoeffsMeta::from_delta_budget(22, 4);
+        let general =
+            |p: usize| EncodedLut::general(&module, &vec![1.0f64; p], 12usize.into(), meta, SplitStrategy::MinDepth).unwrap();
+        let binary = || EncodedLut::binary(&module, 1.0f64, 0.0, 8, 4, 1, 12usize.into(), meta, SplitStrategy::MinDepth).unwrap();
+        let exp = EvalModPlan::complex_exponential(31, 16, 3, SplitStrategy::MinDepth, CoeffsMeta::from_delta_budget(50, 2), 50);
+        let on_k = |kind, log_delta| {
+            let meta = CoeffsMeta::from_delta_budget(log_delta, 0);
+            DFTPlan::new(kind, vec![(3, 1)], DFTOutputFormat::SplitRealAndImag, meta).unwrap()
+        };
+        let new = || {
+            let techniques = BootstrappingTechniques::default();
+            BootstrappingPlan::new(
+                BootstrappingPipeline::S2CFirst,
+                techniques,
+                on_k(DFTType::Encode, 34),
+                exp,
+                on_k(DFTType::Decode, 26),
+            )
+            .unwrap()
+        };
+        let replicated = new()
+            .with_slot_layout(SlotLayout::Replicated(ShapingUnit::U16_40.layout(3).unwrap()), 8)
+            .and_then(|plan| plan.with_c2s_guard_bits(14))
+            .and_then(|plan| plan.with_working_bits(8))
+            .and_then(|plan| plan.with_s2c_guard_bits(10))
+            .unwrap();
+        let (bootstrap_k, input_k, input_log_delta) = (1200, 200, 20);
+        for (plan, log_n) in [(new(), 4), (replicated, 8)] {
+            for lut in [general(4), general(8), binary()] {
+                let plan = plan.clone().with_functional_bootstrap(&lut).unwrap();
+                let ratio = lut.log_msg_ratio();
+                let raised_log_delta = input_log_delta + ratio + plan.c2s_guard_bits() + plan.s2c_guard_bits();
+                let log_budget = bootstrap_k - plan.coeffs_to_slots().consumed_bits() - raised_log_delta;
+                let want = if lut.requires_eval_mod() {
+                    plan.eval_mod().product_key_k(log_budget)
+                } else {
+                    let eval_mod = plan.eval_mod();
+                    crate::layouts::validation::lut_product_k(
+                        eval_mod,
+                        false,
+                        eval_mod.slot_layout(),
+                        log_budget,
+                        input_log_delta + ratio,
+                    )
+                };
+                let label = format!(
+                    "{} entries, {:?}",
+                    lut.message_modulus(),
+                    plan.slots_to_coeffs().slot_layout()
+                );
+                assert_eq!(
+                    plan.key_widths(log_n, bootstrap_k, input_k, input_log_delta).tensor_key,
+                    want,
+                    "{label}"
+                );
+                assert_eq!(plan.tensor_key_max_input_k(bootstrap_k, input_log_delta), want, "{label}");
+            }
+        }
     }
 
     #[test]

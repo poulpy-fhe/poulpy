@@ -26,7 +26,7 @@
 //!
 //! ## Replicated layouts
 //!
-//! [`n14_d20_k109_p21_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_factored`] bootstrap the caller's
+//! [`n14_d20_k109_p22_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_ffr_factored`] bootstrap the caller's
 //! [replicated layout](crate::SlotLayout::Replicated) with the circuit of
 //! [ePrint 2026/2513](https://eprint.iacr.org/2026/2513) ([`BootstrappingPlan::with_slot_layout`]), whose input and output
 //! widths do not depend on the layout, and whose raised modulus and keys follow the unit's EvalMod scale, the tensor key
@@ -1102,19 +1102,19 @@ pub fn all() -> Result<Vec<BootstrappingPreset>> {
     PRESETS.iter().map(|build| build()).collect()
 }
 
-/// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 109 bits, at least 21
+/// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 109 bits, at least 22
 /// bits of precision on the data slots. The input and raised widths are 59 and 386 bits. It measures 22.96 bits at
-/// least, on 64 values of `U32_45`, the unit it was measured on: the other units of 29 bits of suppression or more that
+/// least, on 64 values of `U32_45`, the unit it was measured on: the other units of 30 bits of suppression or more that
 /// its check admits, and the batch sizes the precision test does not run, are not measured.
 ///
 /// # Errors
 ///
-/// When the unit of `layout` suppresses fewer than 29 bits, the plan refuses `layout` at `N = 2^14`
+/// When the unit of `layout` suppresses fewer than 30 bits, the plan refuses `layout` at `N = 2^14`
 /// ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed the modulus bounds of the secrets, as for `U8_40`.
-pub fn n14_d20_k109_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
+pub fn n14_d20_k109_p22_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
     build(
-        "n14_d20_k109_p21_s2c",
-        paper_spec("n14_d20_k109_p21_s2c", 14, 109, 21, layout),
+        "n14_d20_k109_p22_s2c",
+        paper_spec("n14_d20_k109_p22_s2c", 14, 109, 22, layout),
     )
 }
 
@@ -1147,10 +1147,10 @@ pub fn n15_d20_k389_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 /// When the unit of `layout` suppresses fewer than 30 bits, `layout` holds fewer than the 4 values two placement
 /// factors take, the plan refuses `layout` at `N = 2^16` ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed
 /// the modulus bounds of the secrets.
-pub fn n16_d20_k763_p22_s2c_factored(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
-    let paper = paper_spec("n16_d20_k763_p22_s2c_factored", 16, 763, 22, layout);
+pub fn n16_d20_k763_p22_s2c_ffr_factored(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
+    let paper = paper_spec("n16_d20_k763_p22_s2c_ffr_factored", 16, 763, 22, layout);
     build(
-        "n16_d20_k763_p22_s2c_factored",
+        "n16_d20_k763_p22_s2c_ffr_factored",
         PresetSpec {
             transform_factors: 2,
             placement_factors: 2,
@@ -1235,8 +1235,8 @@ const GUARD_MARGIN_BITS: f64 = 12.91;
 /// `d >= guard_bits + log2(N/12)/2 + GUARD_MARGIN_BITS`, for the guard growth `guard_bits` of the unit of `layout`. Each
 /// shaped rounding at `2^d` adds to a guard slot `t` an error of standard deviation
 /// `u_j sqrt(N (1 + |s(ζ_t)|^2) / 12) / 2^d` for its class magnitude `u_j` and the secret `s`, and EvalMod's masked
-/// constants leave its guards to squarings `x -> 2x^2` plus those errors, bounded while they stay below about `1/2`.
-pub(crate) fn guard_log_delta(layout: &ReplicatedLayout, log_n: usize) -> usize {
+/// constants leave its guards to squarings `x -> 2x^2` plus those errors, which [`GUARD_MARGIN_BITS`] bounds.
+fn guard_log_delta(layout: &ReplicatedLayout, log_n: usize) -> usize {
     let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
     let degree_bits = (log_n as f64 - 12f64.ckks_log2()) / 2.0;
     28.max((guard_bits + degree_bits + GUARD_MARGIN_BITS).ceil() as usize)

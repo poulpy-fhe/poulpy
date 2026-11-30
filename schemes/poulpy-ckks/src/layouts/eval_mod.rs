@@ -152,7 +152,9 @@ pub enum EvalModType {
 /// 2. **Base polynomial.** `eval_mod_type` picks `f` and how it is fitted over `[-K/2^r, K/2^r]`, at degree
 ///    `f_mod_degree` with coefficients at `coeffs_meta`, and `split_strategy` trades depth against rotations.
 /// 3. **Range extension.** `r` squarings, each consuming `f_mod_log_delta` bits, extend the range back to `[-K, K]`: a
-///    larger `r` allows a lower `f_mod_degree` for more depth.
+///    larger `r` allows a lower `f_mod_degree` for more depth. On a replicated layout, every type but
+///    [`EvalModType::ExpCmplx`] counts the doubling of each double angle and Chebyshev product in its rescale, which
+///    then consumes one bit less.
 /// 4. **Inverse.** `f_mod_inv_degree` composes `f⁻¹`, which makes the result linear in `m` across the interval.
 /// 5. **Output.** `scaling` sets the amplitude, `scaling/(2π)`, and the result is relabelled at the input's scale,
 ///    which keeps its budget and lowers `k` by the difference.
@@ -442,17 +444,20 @@ impl EvalModPlan {
     pub fn consumed_bits(&self) -> usize {
         let coeff = ckks_log_delta(&self.coeffs_meta.meta);
         let input_log_delta = self.f_mod_log_delta;
-        // `bsgs_consumed_bits`'s depth model is parity-independent (the parameter
-        // is documentation-only), so no per-family parity is threaded here; the
-        // compiled polynomials carry their real parity (`ckks_eval_mod_compile` pins
-        // Full for the phase-shifted Sin/CosCheby, CosHK keeps auto-detection).
+        // The parity of the compiled base polynomial, which a `MinMult` split reads: an unfolded `CosHKEven` keeps
+        // its even coefficients only, a folded one and every other family keep all of them.
         let (degree, fold) = self.encoded_base_degree();
+        let parity = if self.eval_mod_type == EvalModType::CosHKEven && !fold {
+            Parity::Even
+        } else {
+            Parity::Full
+        };
         let power = self.power_step_log_delta();
         let base = usize::from(fold) * power
             + bsgs_consumed_bits_with_power_steps(
                 degree,
                 self.split_strategy,
-                Parity::Full,
+                parity,
                 Basis::Chebyshev,
                 power,
                 input_log_delta,
@@ -1058,7 +1063,7 @@ impl<F, P> EvalMod<F, P> {
         let coeff = ckks_log_delta(&self.plan.coeffs_meta.meta);
         let log_delta = self.plan.f_mod_log_delta;
         let power = self.plan.power_step_log_delta();
-        let base = self.f_mod_bsgs.consumed_bits_with_power_steps(log_delta, power, coeff);
+        let base = self.f_mod_bsgs.consumed_bits_with_power_steps(power, log_delta, coeff);
         let range_ext = self.plan.f_mod_log_interval_reduction * power;
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.consumed_bits(log_delta, coeff));
         base + range_ext + inv

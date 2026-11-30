@@ -20,14 +20,15 @@ use super::{BootstrappingPipeline, CIConversion, EvalModRing};
 /// A rotation key's width is that of the widest ciphertext it switches: a baby
 /// rotation switches the input of its factor, and a giant rotation the factor's
 /// product, one factor scale narrower. The tensor key's width is that of the
-/// widest product EvalMod relinearizes.
+/// widest product EvalMod relinearizes, or on a functional plan configured with a LUT that runs no EvalMod, that
+/// LUT's widest product.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootstrappingKeyWidths {
     /// Every rotation key of the plan, by Galois element, the conjugation `-1`
     /// included with EvalMod on the standard ring.
     pub rotation_keys: BTreeMap<i64, usize>,
-    /// The EvalMod relinearization (tensor) key, at its widest lookup:
-    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k), EvalMod's widest product.
+    /// The relinearization (tensor) key, at its widest lookup:
+    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k).
     pub tensor_key: usize,
     /// The trace and embedding keys, with EvalMod on the conjugate-invariant ring.
     pub conversion_keys: Option<(usize, usize)>,
@@ -270,7 +271,7 @@ impl StageWidths<'_> {
     /// Width at which the plan's widest product looks its tensor key up: EvalMod's ([`Self::eval_mod_product_k`]), or on
     /// a functional plan whose LUT runs no EvalMod, the LUT's own at the phase, both guard bits gone
     /// (`lut_product_k`).
-    fn tensor_key_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
+    pub(crate) fn tensor_key_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         if self.functional_log_msg_ratio.is_none() || self.functional_eval_mod {
             return self.eval_mod_product_k(bootstrap_k, input_log_delta);
         }

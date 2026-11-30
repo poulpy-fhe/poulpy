@@ -276,8 +276,10 @@ where
     let (work_layout, work_meta) = params.plan.work_layout(ct);
     let replicated = matches!(ct.slot_layout(), SlotLayout::Replicated(_));
     // The last squaring of a replicated layout rounds straight to the input
-    // scale when no inverse follows it.
-    let fused = replicated && params.f_mod_inv_bsgs.is_none() && 2 * params.plan.f_mod_log_delta >= log_delta;
+    // scale when no inverse follows it and its square, one bit coarser when it
+    // counts its doubling, sits at that scale or above.
+    let square_log_delta = 2 * params.plan.f_mod_log_delta - usize::from(params.plan.counts_doubling());
+    let fused = replicated && params.f_mod_inv_bsgs.is_none() && square_log_delta >= log_delta;
     let mut returned = false;
     if shaped_input_round(&*ct, params) {
         // A replicated layout drops bits to the plan scale with a shaped rounding.

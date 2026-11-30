@@ -59,7 +59,8 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
             + CKKSPolynomialEvaluationOps<BE>
             + CKKSMulOps<BE>
             + CKKSAddOps<BE>
-            + CKKSSubOps<BE>,
+            + CKKSSubOps<BE>
+            + CKKSRoundOps<BE>,
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         P: CKKSEvalModInfos<BE, F>,
@@ -99,7 +100,11 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         let rounded = if plan.working_bits() > 0 { a_bytes } else { 0 };
         let carved = 2 * a_bytes + 2 * boot_bytes + basis + rounded;
         let tsk = &keys_layout.tensor_key;
-        let mut nested = 0;
+        let mut nested = if plan.working_bits() > 0 {
+            module.ckks_round_tmp_bytes(&a_layout, &a_layout)
+        } else {
+            0
+        };
         if let Some(eval_mod) = plan
             .eval_mod_standard()
             .filter(|_| luts.iter().any(EncodedLut::requires_eval_mod))

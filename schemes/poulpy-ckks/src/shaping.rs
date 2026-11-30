@@ -612,6 +612,26 @@ pub(crate) fn ckks_wide_copy<'s, BE: Backend + 's, Rg: Ring, M: CKKSCopyOps<BE, 
     Ok((x, rest))
 }
 
+/// `InvalidOperand` for `op` unless `ckks_round` rounds a ciphertext like `a` into `res` with shaping: equal ranks, and
+/// on a replicated layout a shaping the ring `Rg` takes, of a period within the degree. Its checks before any work.
+pub(crate) fn ensure_shaped_round<Rg: Ring, R: CKKSCtBounds, A: CKKSCtBounds>(
+    op: &'static str,
+    res: &R,
+    a: &A,
+) -> CKKSResult<()> {
+    crate::ckks_ensure_operand!(op, res.rank() == a.rank(), "source and destination ranks differ");
+    if let SlotLayout::Replicated(layout) = a.slot_layout() {
+        let profile = ShapingProfile::<Rg>::for_op(op, &layout)?;
+        crate::ckks_ensure_operand!(
+            op,
+            profile.period() <= a.n().as_usize(),
+            "period 2^{} exceeds the ring",
+            profile.log_r()
+        );
+    }
+    Ok(())
+}
+
 /// `InsufficientHomomorphicCapacity` for `op` unless a result of `log_budget` bits at scale `2^log_delta` lands at
 /// `res.k()`, a narrower `res` taking it through a modulus drop: the check of [`ckks_round_landing`] before any work.
 pub(crate) fn ensure_landing<R: CKKSCtBounds>(op: &'static str, res: &R, log_budget: usize, log_delta: usize) -> CKKSResult<()> {

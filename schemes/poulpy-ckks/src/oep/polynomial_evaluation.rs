@@ -40,8 +40,8 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
 
     /// Default body: `ckks_eval_poly_tmp_bytes_derived`: the transformed input and every power the basis computes, each
     /// at the carve width of `src`, beside the larger, at a power as wide as `src`, of the selected query of the input
-    /// transform (`ckks_copy`, `ckks_square_into`, or a carved square beside `ckks_square_into`, `ckks_double_into`
-    /// and `ckks_sub_one_assign`), of one power product for a degree of two or more, of
+    /// transform (`ckks_copy`, `ckks_square_into`, or `ckks_square_into`, `ckks_mul_pow2_assign` and
+    /// `ckks_sub_one_assign`), of one power product for a degree of two or more, of
     /// [`Self::ckks_eval_poly_from_power_basis_tmp_bytes`] and, for a transform times the input, of
     /// `ckks_mul_assign` of `dst` by `src`. An override reports any bound that covers its body.
     fn ckks_eval_poly_tmp_bytes<R, S, B, T>(module: &Module<Self>, dst: &R, src: &S, poly: &B, tsk: &T) -> usize
@@ -89,7 +89,7 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
     /// Default body: `ckks_eval_poly_derived`, after the refusals the API documents, the arena checked against
     /// [`Self::ckks_eval_poly_tmp_bytes`]: the folded input of the polynomial's input transform, carved from `scratch`
     /// with the powers (a copy through `ckks_copy` for the identity, `ckks_square_into` for the square forms,
-    /// `ckks_square_into`, `ckks_double_into` and `ckks_sub_one_assign` for the Chebyshev `T2` forms), a power basis of
+    /// `ckks_square_into`, `ckks_mul_pow2_assign` and `ckks_sub_one_assign` for the Chebyshev `T2` forms), a power basis of
     /// it populated to the polynomial's degree, log split and parity through the selected operations, then
     /// [`Self::ckks_eval_poly_from_power_basis`]. The two times-input transforms end with
     /// `ckks_mul_assign` of `dst` by `src`. An override replaces this composition and keeps the values, metadata and

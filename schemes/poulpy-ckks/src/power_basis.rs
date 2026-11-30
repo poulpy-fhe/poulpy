@@ -6,7 +6,7 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, power_basis_gen_count, split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -199,34 +199,25 @@ where
     .gen_power(basis, n, scratch)
 }
 
-/// `ct` read one bit coarser, its value doubled, its data borrowed: the operand of a product whose doubling is counted
-/// in its rescale.
-pub(crate) fn doubled_view<'c, BE, C, Rg: Ring>(ct: &'c C) -> CKKSCiphertextViewRef<'c, BE, Rg>
-where
-    BE: Backend,
-    C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-{
-    CKKSCiphertextViewRef::relabelled(ct, crate::ckks_doubled_meta(ct.meta()))
-}
-
-/// `ct` read through a borrowed view, one bit coarser with `count_doubling` ([`doubled_view`]).
+/// `ct` read through a borrowed view, with `count_doubling` one bit coarser, its value doubled: the operand of a
+/// product whose doubling is counted in its rescale.
 fn operand_view<'c, BE, C, Rg: Ring>(ct: &'c C, count_doubling: bool) -> CKKSCiphertextViewRef<'c, BE, Rg>
 where
     BE: Backend,
     C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
 {
-    if count_doubling {
-        doubled_view(ct)
+    let meta = if count_doubling {
+        crate::ckks_doubled_meta(ct.meta())
     } else {
-        CKKSCiphertextViewRef::relabelled(ct, ct.meta())
-    }
+        ct.meta()
+    };
+    CKKSCiphertextViewRef::relabelled(ct, meta)
 }
 
 /// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the operands read through borrowed views.
 /// With `count_doubling`, the doubling is counted in the rescale: the product of operands read one bit coarser lands one
-/// bit coarser, which keeps one bit of budget, and is relabelled back, so it takes one rounding at the scale of its
-/// result. Otherwise the product is doubled in place.
-#[allow(clippy::too_many_arguments)]
+/// bit coarser, which keeps one bit of budget, and its scale is relabelled back, so it takes one rounding at the scale
+/// of its result and keeps its slot kind. Otherwise the product is doubled in place.
 pub(crate) fn ckks_chebyshev_product_into<BE, D, A, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut D,
@@ -250,7 +241,7 @@ where
         Some(b) => module.ckks_mul_into(dst, &a_view, &operand_view::<BE, _, Rg>(b, count_doubling), tsk, scratch)?,
     }
     if count_doubling {
-        module.ckks_div_pow2_assign(1, dst)?;
+        dst.set_scale(Scale::Log(dst.log_delta() + 1));
     } else {
         module.ckks_mul_pow2_assign(1, dst, scratch)?;
     }
@@ -479,7 +470,7 @@ where
     module
         .ckks_mul_tmp_bytes(ct, ct, ct, tsk)
         .max(module.ckks_square_tmp_bytes(ct, ct, tsk))
-        .max(module.ckks_double_tmp_bytes(ct.max_size()))
+        .max(module.ckks_mul_pow2_tmp_bytes(ct.max_size()))
         .max(module.ckks_sub_one_tmp_bytes(ct.max_size()))
         .max(module.ckks_sub_tmp_bytes(ct.max_size()))
         .max(module.glwe_normalize_tmp_bytes())

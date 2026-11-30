@@ -15,7 +15,8 @@ use crate::{
     layouts::{ScratchArenaTakeCKKSCiphertext, validation::ensure_admissible_rotation},
     oep::CKKSLinearTransformationImpl,
     shaping::{
-        ckks_round_landing, ckks_round_landing_tmp_bytes, ckks_wide_copy, ckks_wide_copy_tmp_bytes, ensure_landing, product_depth,
+        ckks_round_landing, ckks_round_landing_tmp_bytes, ckks_wide_copy, ckks_wide_copy_tmp_bytes, ensure_landing,
+        ensure_shaped_round, product_depth,
     },
 };
 
@@ -81,7 +82,8 @@ where
     BE::ckks_linear_transformation_eval_into(module, dst, src, &babies, lt, keys, &mut scratch)
 }
 
-/// The evaluation of a replicated `src`: the rotations of `plan` against its period, plaintext diagonals, the budget of
+/// The evaluation of a replicated `src`: the rotations of `plan` against its period, the rank of `dst` and the shaping
+/// of the layout on the ring, plaintext diagonals, the budget of
 /// the diagonals' scale and of the landing into `dst`, the arena against the wide copy, then `M` on a copy of `src`
 /// `lambda` bits under its scale and on the full layout, rounded into `dst` with shaping.
 #[expect(clippy::too_many_arguments, reason = "the evaluation's operands, its schedule and depth")]
@@ -107,6 +109,7 @@ where
     for &p in plan.baby_galois.iter().chain(&plan.giant_galois) {
         ensure_admissible_rotation(op, slot_layout, poulpy_core::layouts::galois_parts(p).1 as i64)?;
     }
+    ensure_shaped_round::<Rg, _, _>(op, dst, src)?;
     let scale = match lt.first_diagonal_plaintext() {
         Some(first) => {
             ckks_ensure_operand!(

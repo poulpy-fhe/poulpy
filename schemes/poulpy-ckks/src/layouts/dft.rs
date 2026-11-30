@@ -493,9 +493,9 @@ impl DFTPlan {
         Some(period + 1..log_n.max(period + 1))
     }
 
-    /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: on the
-    /// full layout the factors of the schedule but one left to the raise, on a replicated layout the trace, then the
-    /// factors [`Self::with_slot_layout`] orders. Each factor consumes the plan's scale, the last
+    /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: the
+    /// factors of the schedule, on a replicated layout after the trace and in the order [`Self::with_slot_layout`]
+    /// gives, on either layout without the first when it runs on the raise. Each factor consumes the plan's scale, the last
     /// [`Self::with_last_factor_log_delta`]'s.
     fn steps(&self, log_n: usize) -> Vec<DFTStep> {
         let factors: Vec<LinearTransformationLayout> = match self.slot_layout() {

@@ -43,7 +43,8 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 ///
 /// In this order, before any write: `InvalidOperand` for a rotation that is not a multiple of a replicated layout's
 /// period, when `2^log_count` batches of `2^log_batch` slots exceed the
-/// slots of `res`'s degree, or when `normalize` divides `Integer` slots; `MissingAutomorphismKey` or `AutomorphismKeyTooNarrow` for the first key `keys` lacks at
+/// slots of `res`'s degree, when `normalize` divides `Integer` slots, or on a replicated layout for a `res` of another
+/// rank than `a` or a shaping the ring does not take; `MissingAutomorphismKey` or `AutomorphismKeyTooNarrow` for the first key `keys` lacks at
 /// the width the sum switches at, `k_out`, plus the shaping depth on a replicated layout; `InsufficientHomomorphicCapacity` when the copy into `res` needs more than
 /// `a.log_budget`, or the division more than the budget the copy leaves; `CKKSError::Internal` with less scratch than
 /// [`Self::ckks_inner_sum_tmp_bytes`] reports for the keys the sum looks up.

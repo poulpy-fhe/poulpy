@@ -59,7 +59,8 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
         C1: CKKSCtBounds,
         C2: CKKSCtBounds;
 
-    /// Scratch upper bound for [`Self::ckks_functional_bootstrap`], which does not grow with the number of LUTs.
+    /// Scratch upper bound for [`Self::ckks_functional_bootstrap`], which grows with the number of LUTs only through
+    /// [`Self::ckks_eval_lut_tmp_bytes`].
     fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
         &self,
         ct_out: &C1,
@@ -161,7 +162,8 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
         K::TensorKey: Sync;
 
     /// Scratch bytes for [`Self::ckks_eval_lut`] of `luts` into outputs like `res` from `a`, with the plan and the key
-    /// layout of the step. The bytes do not grow with the number of LUTs.
+    /// layout of the step. The bytes grow with the number of LUTs only through the union of the schedules of the
+    /// general LUTs that share one power basis.
     fn ckks_eval_lut_tmp_bytes<R, A, P, F>(
         &self,
         res: &R,

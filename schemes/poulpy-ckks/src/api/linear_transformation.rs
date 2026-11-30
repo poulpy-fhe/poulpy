@@ -436,7 +436,8 @@ pub trait CKKSLinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
     /// [`CKKSError::Internal`](crate::CKKSError::Internal) for an arena below the baby-step cache, before any
     /// write, then the errors of [`Self::ckks_linear_transformation_baby_steps_prepare`] and
     /// [`Self::ckks_linear_transformation_eval_into`], which they return as they do. On a replicated `src`, before any
-    /// write: `InvalidOperand` for a rotation that is not a multiple of the period or ciphertext diagonals,
+    /// write: `InvalidOperand` for a rotation that is not a multiple of the period, a `dst` of another rank than `src`, a
+    /// shaping the ring does not take or ciphertext diagonals,
     /// `InsufficientHomomorphicCapacity` for a budget below the diagonals' scale or the landing into a narrower `dst`,
     /// [`CKKSError::Internal`](crate::CKKSError::Internal) for an arena below the wider copy, then the errors of
     /// [`Self::ckks_linear_transformation_eval_self_assign`] on that copy and of the rounding into `dst`.

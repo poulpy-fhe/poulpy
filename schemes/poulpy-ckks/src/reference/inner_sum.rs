@@ -16,12 +16,12 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSResult as Result, SetCKKSInfos, SlotsKind,
+    CKKSCompositionError, CKKSCtBounds, CKKSResult as Result, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{CKKSCopyOps, CKKSModuleInfos, CKKSPow2Ops, CKKSRoundOps},
     ckks_ensure,
     error::checked_log_budget_sub,
     layouts::validation::ensure_admissible_rotation,
-    shaping::{ckks_wide_copy, ckks_wide_copy_tmp_bytes, product_depth},
+    shaping::{ckks_wide_copy, ckks_wide_copy_tmp_bytes, ensure_shaped_round, product_depth},
 };
 
 /// Reference bodies of [`CKKSInnerSumImpl`](crate::oep::CKKSInnerSumImpl), forwarded by
@@ -268,28 +268,34 @@ impl Sum {
         })
     }
 
-    /// The checks before any write of a sum of `a` on a degree-`n` result at width `k`, in the documented order: the
-    /// rotations against a replicated layout's period, the degrees of `a` and the result, the window, the division of
-    /// `a`'s slots, the key of every rotation at `k` plus the sum's shaping depth, then the budget of the copy from
-    /// `a.k` to `k` and of the division. Returns the budget of the copy and the largest scratch `bytes` gives for those
-    /// keys' layouts, if any key is looked up.
-    fn validate<BE: Backend, M, A, H, Rg: Ring>(
+    /// The checks before any write of a sum of `a` into `res` at width `k`, in the documented order: the rotations
+    /// against a replicated layout's period, the degrees of `a` and `res`, the window, the division of `a`'s slots, on
+    /// a replicated layout the rank of `res` and the shaping on the ring, the key of every rotation at `k` plus the
+    /// sum's shaping depth, then the budget of the copy from `a.k` to `k` and of the division. Returns the budget of
+    /// the copy and the largest scratch `bytes` gives for those keys' layouts, if any key is looked up.
+    fn validate<BE: Backend, M, R, A, H, Rg: Ring>(
         self,
         module: &M,
+        res: &R,
         a: &A,
-        n: Degree,
         k: TorusPrecision,
         keys: &H,
         bytes: impl Fn(&GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>) -> usize,
     ) -> Result<(usize, Option<usize>)>
     where
         M: CKKSModuleInfos + GLWETrace<BE, Rg> + ModuleN + ?Sized,
+        R: CKKSCtBounds,
         A: CKKSCtBounds,
         H: GetAutomorphismKey<BE, Rg>,
     {
         let op = self.op;
-        for rotation in self.rotations() {
-            ensure_admissible_rotation(op, a.slot_layout(), rotation)?;
+        let n = res.n();
+        // Every rotation is a multiple of the smallest, `2^log_batch`, which the period divides once `log_r <= log_batch`.
+        if self.log_count > 0
+            && let SlotLayout::Replicated(layout) = a.slot_layout()
+            && self.log_batch < layout.log_r()
+        {
+            ensure_admissible_rotation(op, a.slot_layout(), 1i64 << self.log_batch)?;
         }
         crate::ensure_operand_degrees(op, module, [n, a.n()])?;
         if !self.fits::<_, Rg>(module, n) {
@@ -314,6 +320,9 @@ impl Sum {
                 ),
             }
             .into());
+        }
+        if self.depth(a).is_some() {
+            ensure_shaped_round::<Rg, _, _>(op, res, a)?;
         }
         let mut most = None;
         let switched = TorusPrecision((k.as_usize() + self.depth(a).unwrap_or(0)) as u32);
@@ -355,7 +364,7 @@ where
     // The copy narrows the sum to `res`'s width, at which every rotation then switches.
     let k = a.k().min(res.k());
     let lambda = sum.depth(a);
-    let (log_budget, bytes) = sum.validate(module, a, res.n(), k, keys, |key| sum_tmp_bytes(module, &*res, a, key))?;
+    let (log_budget, bytes) = sum.validate(module, &*res, a, k, keys, |key| sum_tmp_bytes(module, &*res, a, key))?;
     ensure_sum_scratch(sum, scratch, bytes)?;
     let Some(lambda) = lambda else {
         module.ckks_copy(res, a, scratch)?;
@@ -387,7 +396,7 @@ where
     H: GetAutomorphismKey<BE, Rg>,
 {
     let lambda = sum.depth(&*res);
-    let (log_budget, bytes) = sum.validate(module, &*res, res.n(), res.k(), keys, |key| {
+    let (log_budget, bytes) = sum.validate(module, &*res, &*res, res.k(), keys, |key| {
         sum_tmp_bytes(module, &*res, &*res, key)
     })?;
     ensure_sum_scratch(sum, scratch, bytes)?;
