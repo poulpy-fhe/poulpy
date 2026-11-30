@@ -24,10 +24,9 @@ use crate::{
         bootstrapping::{bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys, setup_moduli},
         encoding::pseudo_random,
         encryption::{
-            CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt,
-            encrypt, flattened_plaintext, prepare,
+            CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, PreparedSwitchingKey, RawSecret, assert_decrypts_to,
+            automorphism_key_layout, ct_layout, ct_layout_at, decrypt, encrypt, flattened_plaintext, prepare, secret_pair,
         },
-        keys::{PreparedSwitchingKey, RawSecret, automorphism_key_layout, secret_pair},
         mul::{MUL_K, negacyclic_product, square_into},
         scaled_trace::{project_subring, scaled_trace_bytes},
     },

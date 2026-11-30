@@ -14,13 +14,12 @@ use crate::{
     oep::{GBFVEncryptionImpl, GBFVGridImpl},
     test_suite::helpers::{
         BASE2K,
-        encoding::pseudo_random,
+        encoding::{magma_modulus, pseudo_random},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, ciphertext_digits, ciphertext_state,
             ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, prepare, secret,
         },
         grid::{grid_moduli, random_digits, round_to_grid, upload_ciphertext_digits},
-        magma_modulus,
     },
 };
 

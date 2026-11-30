@@ -1,8 +1,10 @@
-//! Encoding fixtures: host plaintexts and residues, and slot embedding and retrieval on exactly their query.
+//! Encoding fixtures: the test encoders and the Magma modulus, host plaintexts and residues, and slot embedding and
+//! retrieval on exactly their query.
 
 use anyhow::Result;
 use dashu_int::{
     IBig, UBig,
+    fast_div::ConstDivisor,
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
@@ -14,14 +16,38 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena, ZnxView};
 use crate::{
     api::GBFVEncodingHostOps,
     layouts::{
-        GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
-        GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
+        GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
+        GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
         coeffs::{download_coeffs, upload_coeffs},
     },
     numerics::reduce,
     oep::GBFVEncodingImpl,
-    test_suite::helpers::{BASE2K, pow_mod},
+    test_suite::helpers::BASE2K,
 };
+
+/// `X^32 - 2` at degree 512, as in the Magma reference parameters, of characteristic `2^16 + 1`.
+pub(crate) fn magma_modulus() -> GBFVPlaintextModulus {
+    let mut coeffs: Vec<i64> = vec![0; 512];
+    coeffs[0] = -2;
+    coeffs[32] = 1;
+    GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
+}
+
+/// `w^k mod m`.
+pub(crate) fn pow_mod(w: &UBig, k: &UBig, m: &UBig) -> UBig {
+    ConstDivisor::new(m.clone()).reduce(w.clone()).pow(k).residue()
+}
+
+/// The encoder of the Magma modulus with `e = 3` and `n = 512`.
+pub(crate) fn magma_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<BE> {
+    GBFVBatchEncoder::new(module, &magma_modulus(), 3, 9).expect("valid encoder parameters")
+}
+
+/// The encoder of `t = 29 * 2^57 + 1` with `e = 3` and `n = 64`: `p^e` has 186 bits.
+pub(crate) fn wide_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<BE> {
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
+    GBFVBatchEncoder::new(module, &t, 3, 6).expect("valid encoder parameters")
+}
 
 /// Deterministic signed values of at least `bits + 8` bits, in whole 32-bit words above
 /// that.

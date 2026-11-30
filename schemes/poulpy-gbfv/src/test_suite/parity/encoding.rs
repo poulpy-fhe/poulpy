@@ -9,8 +9,10 @@ use crate::{
     oep::GBFVEncodingImpl,
     test_suite::helpers::{
         BASE2K,
-        encoding::{digits, download_host_residues, plaintext, pseudo_random, reduced, upload_host_plaintext, with_residues},
-        magma_encoder, wide_encoder,
+        encoding::{
+            digits, download_host_residues, magma_encoder, plaintext, pseudo_random, reduced, upload_host_plaintext,
+            wide_encoder, with_residues,
+        },
     },
 };
 

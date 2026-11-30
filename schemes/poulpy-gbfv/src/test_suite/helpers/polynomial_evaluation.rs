@@ -18,10 +18,10 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
-        encoding::{plaintext, pseudo_random, reduced},
-        encryption::{CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, encrypt, prepare, secret},
-        keys::tensor_key,
-        magma_modulus,
+        encoding::{magma_modulus, plaintext, pseudo_random, reduced},
+        encryption::{
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, encrypt, prepare, secret, tensor_key,
+        },
     },
 };
 

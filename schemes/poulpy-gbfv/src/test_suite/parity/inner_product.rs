@@ -11,14 +11,11 @@ use crate::{
     test_suite::helpers::{
         encoding::pseudo_random,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, encrypt,
-            flattened_plaintext, prepare, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, RawSwitchingKey, ciphertext_state, ct_layout_at, dirty,
+            encapsulation_keys_raw, encrypt, flattened_plaintext, prepare, prepare_switching_key, secret_pair,
+            switching_key_layout, transfer_ciphertext, transfer_switching_key,
         },
         inner_product::{inner_product, inner_product_sparse_k},
-        keys::{
-            RawSwitchingKey, encapsulation_keys_raw, prepare_switching_key, secret_pair, switching_key_layout,
-            transfer_switching_key,
-        },
     },
 };
 

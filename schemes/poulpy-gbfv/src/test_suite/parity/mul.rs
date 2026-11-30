@@ -14,9 +14,8 @@ use crate::{
         encoding::{plaintext_holding, pseudo_random},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, encrypt,
-            encryption_moduli, prepare, secret, transfer_ciphertext,
+            encryption_moduli, prepare, prepare_tensor_key, secret, tensor_key_raw, transfer_ciphertext, transfer_tensor_key,
         },
-        keys::{prepare_tensor_key, tensor_key_raw, transfer_tensor_key},
         mul::{
             MUL_K, copy_ciphertext, mul_assign, mul_into, mul_prepared_assign, mul_prepared_into, mul_pt_assign, mul_pt_into,
             prepare_ciphertext, prepare_plaintext, square_assign, square_into,

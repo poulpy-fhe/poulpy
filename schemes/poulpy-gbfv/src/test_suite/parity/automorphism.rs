@@ -13,10 +13,10 @@ use crate::{
         automorphism::{allowed_galois, automorphism_assign, automorphism_into},
         encoding::{plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, dirty, encrypt,
-            encryption_moduli, prepare, secret, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, automorphism_keys_raw, ciphertext_state, ct_layout,
+            ct_layout_at, dirty, encrypt, encryption_moduli, prepare, prepare_automorphism_keys, secret,
+            transfer_automorphism_keys, transfer_ciphertext,
         },
-        keys::{automorphism_keys_raw, prepare_automorphism_keys, transfer_automorphism_keys},
         mul::copy_ciphertext,
     },
 };

@@ -31,16 +31,13 @@ use crate::{
     test_suite::helpers::{
         add::sum,
         automorphism::ring_automorphism,
-        encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
+        encoding::{embed, magma_modulus, plaintext_holding, pseudo_random, reduced, retrieve, wide_encoder},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout_at, decrypt, dirty, embedded,
-            encrypt, prepare, secret, wide_characteristic_modulus,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, automorphism_keys, ct_layout_at, decrypt,
+            dirty, embedded, encrypt, prepare, secret, wide_characteristic_modulus,
         },
-        keys::automorphism_keys,
         linear_transformation::precompute_linear_transformation_at,
-        magma_modulus,
         mul::negacyclic_product,
-        wide_encoder,
     },
 };
 

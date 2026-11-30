@@ -12,7 +12,7 @@ use crate::{
     api::GBFVInnerProductOps,
     layouts::{GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVInnerProductImpl,
-    test_suite::helpers::{encryption::CT_BASE2K, keys::PreparedSwitchingKey},
+    test_suite::helpers::encryption::{CT_BASE2K, PreparedSwitchingKey},
 };
 
 /// Runs the inner product of `a` into `dst` on `grid` at the sparse precision `sparse_k`, in an

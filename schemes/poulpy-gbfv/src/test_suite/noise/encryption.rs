@@ -23,14 +23,14 @@ use crate::{
     test_suite::helpers::{
         BASE2K,
         encoding::{
-            download_host_plaintext, plaintext, plaintext_holding, pseudo_random, reduced, retrieve, upload_host_plaintext,
+            download_host_plaintext, magma_modulus, plaintext, plaintext_holding, pseudo_random, reduced, retrieve,
+            upload_host_plaintext,
         },
         encryption::{
             CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_digits,
             ciphertext_state, ct_layout, ct_layout_at, decrypt, dirty, embedded, encrypt, encryption_moduli, flattened_plaintext,
             noise_budget, prepare, prepare_into, secret, wide_characteristic_modulus,
         },
-        magma_modulus,
     },
 };
 

@@ -41,11 +41,10 @@ use crate::{
         },
         encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_digits, ciphertext_state, decrypt, embedded,
-            encrypt, flattened_plaintext, noise_budget, prepare, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, PreparedSecret, RawSecret, ciphertext_digits,
+            ciphertext_state, decrypt, embedded, encrypt, flattened_plaintext, noise_budget, prepare, transfer_ciphertext,
         },
         grid::upload_ciphertext_digits,
-        keys::{PreparedSecret, RawSecret},
         mul::copy_ciphertext,
     },
 };

@@ -13,12 +13,11 @@ use crate::{
     },
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
-        encoding::pseudo_random,
+        encoding::{magma_modulus, pseudo_random},
         encryption::{
             CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_digits,
             ciphertext_state, ct_layout, ct_layout_at, decrypt, dirty, embedded, encrypt, flattened_plaintext, prepare, secret,
         },
-        magma_modulus,
         mul::negacyclic_product,
     },
 };

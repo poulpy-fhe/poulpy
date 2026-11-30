@@ -13,7 +13,7 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVAutomorphismOps, layouts::GBFVCiphertextOwned, oep::GBFVAutomorphismImpl,
-    test_suite::helpers::keys::automorphism_key_layout,
+    test_suite::helpers::encryption::automorphism_key_layout,
 };
 
 /// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()`.

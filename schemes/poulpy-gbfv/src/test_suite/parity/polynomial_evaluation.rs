@@ -8,8 +8,10 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPreparedInfos, GBFVPolynomialPrepared},
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
-        encryption::{EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, transfer_ciphertext},
-        keys::{prepare_tensor_key, tensor_key_raw, transfer_tensor_key},
+        encryption::{
+            EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, prepare_tensor_key,
+            tensor_key_raw, transfer_ciphertext, transfer_tensor_key,
+        },
         polynomial_evaluation::{
             DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain, evaluate_polynomial,
             prepare_polynomial,

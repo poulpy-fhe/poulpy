@@ -10,13 +10,12 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextOwned},
     oep::{GBFVEncryptionImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
-        encoding::{plaintext_holding, pseudo_random},
+        encoding::{magma_modulus, plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, dirty, encrypt,
-            prepare, secret, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, automorphism_keys_raw, ciphertext_state, ct_layout,
+            ct_layout_at, dirty, encrypt, prepare, prepare_automorphism_keys, secret, transfer_automorphism_keys,
+            transfer_ciphertext,
         },
-        keys::{automorphism_keys_raw, prepare_automorphism_keys, transfer_automorphism_keys},
-        magma_modulus,
         mul::copy_ciphertext,
         scaled_trace::{scaled_trace, scaled_trace_assign, scaled_trace_subrings},
     },

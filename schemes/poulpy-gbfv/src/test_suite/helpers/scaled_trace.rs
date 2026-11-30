@@ -15,7 +15,7 @@ use crate::{
     api::GBFVScaledTraceOps,
     layouts::{GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVScaledTraceImpl,
-    test_suite::helpers::keys::automorphism_key_layout,
+    test_suite::helpers::encryption::automorphism_key_layout,
 };
 
 /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `dst`, in an arena of

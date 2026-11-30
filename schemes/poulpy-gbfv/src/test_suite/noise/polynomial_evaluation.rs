@@ -17,9 +17,8 @@ use crate::{
         encoding::{plaintext_holding, pseudo_random, retrieve},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, embedded, encrypt,
-            noise_budget, prepare, secret,
+            noise_budget, prepare, secret, tensor_key,
         },
-        keys::tensor_key,
         polynomial_evaluation::{
             DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain,
             evaluate_polynomial, prepare_polynomial,

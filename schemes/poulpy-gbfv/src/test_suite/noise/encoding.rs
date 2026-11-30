@@ -16,10 +16,9 @@ use crate::{
     test_suite::helpers::{
         BASE2K,
         encoding::{
-            digits, download_host_plaintext, download_host_residues, embed, evaluate, plaintext, plaintext_holding,
-            pseudo_random, reduced, retrieve, upload_host_plaintext, with_residues,
+            digits, download_host_plaintext, download_host_residues, embed, evaluate, magma_encoder, magma_modulus, plaintext,
+            plaintext_holding, pseudo_random, reduced, retrieve, upload_host_plaintext, wide_encoder, with_residues,
         },
-        magma_encoder, magma_modulus, wide_encoder,
     },
 };
 

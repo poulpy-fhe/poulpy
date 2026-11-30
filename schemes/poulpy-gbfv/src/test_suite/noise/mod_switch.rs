@@ -11,12 +11,11 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVModSwitchImpl},
     test_suite::helpers::{
-        encoding::pseudo_random,
+        encoding::{magma_modulus, pseudo_random},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_digits, ciphertext_state,
             ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, noise_budget, prepare, secret,
         },
-        magma_modulus,
         mod_switch::{live_state, mod_switch, mod_switch_assign},
         mul::copy_ciphertext,
     },

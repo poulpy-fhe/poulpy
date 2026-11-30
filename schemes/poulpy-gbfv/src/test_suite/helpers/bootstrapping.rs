@@ -38,17 +38,13 @@ use crate::{
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping_n14::{BOOT_BASE2K, BOOT_K, MAGMA_K, MAGMA_SPARSE_H},
-        encoding::{embed, pseudo_random, reduced, retrieve},
+        encoding::{embed, magma_modulus, pseudo_random, reduced, retrieve},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, ct_layout_at, decrypt, embedded, encrypt,
-            flattened_plaintext_at, prepare,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, PreparedSecret, RawSecret,
+            automorphism_key_layout, ct_layout_at, decrypt, embedded, encrypt, flattened_plaintext_at, prepare, secret_pair,
+            switching_key_layout, transfer_automorphism_keys, transfer_switching_key, transfer_tensor_key,
         },
         inner_product::inner_product_sparse_k,
-        keys::{
-            PreparedSecret, RawSecret, automorphism_key_layout, secret_pair, switching_key_layout, transfer_automorphism_keys,
-            transfer_switching_key, transfer_tensor_key,
-        },
-        magma_modulus,
     },
 };
 

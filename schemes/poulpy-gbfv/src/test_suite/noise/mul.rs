@@ -26,14 +26,12 @@ use crate::{
     test_suite::helpers::{
         BASE2K,
         add::{add_into, assert_add_refused, scale_plaintext, sum},
-        encoding::{plaintext_holding, pseudo_random},
+        encoding::{magma_modulus, plaintext_holding, pseudo_random},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_digits, ciphertext_state,
             ct_layout_at, decrypt, dirty, embedded, encrypt, encryption_moduli, flattened_plaintext, noise_budget, prepare,
-            secret,
+            secret, tensor_key,
         },
-        keys::tensor_key,
-        magma_modulus,
         mul::{
             MUL_K, copy_ciphertext, mul_assign, mul_into, mul_prepared_assign, mul_prepared_into, mul_pt_assign, mul_pt_into,
             negacyclic_product, prepare_ciphertext, prepare_plaintext, square_assign, square_into,

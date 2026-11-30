@@ -14,13 +14,11 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
-        encoding::pseudo_random,
+        encoding::{magma_modulus, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_state, ct_layout,
-            ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, prepare, secret,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, automorphism_keys, ciphertext_state,
+            ct_layout, ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, prepare, secret,
         },
-        keys::automorphism_keys,
-        magma_modulus,
         mul::copy_ciphertext,
         scaled_trace::{project_subring, scaled_trace, scaled_trace_assign, scaled_trace_bytes, scaled_trace_subrings},
     },

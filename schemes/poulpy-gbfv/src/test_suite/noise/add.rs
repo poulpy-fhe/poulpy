@@ -18,12 +18,11 @@ use crate::{
     test_suite::helpers::{
         BASE2K,
         add::{add_into, add_pt_into, assert_add_refused, scale_plaintext, sum},
-        encoding::{plaintext_holding, pseudo_random},
+        encoding::{magma_modulus, plaintext_holding, pseudo_random},
         encryption::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt, dirty,
             embedded, encrypt, encryption_moduli, prepare, secret,
         },
-        magma_modulus,
     },
 };
 

@@ -17,13 +17,11 @@ use crate::{
     test_suite::helpers::{
         add::{add_into, assert_add_refused, sum},
         automorphism::{allowed_galois, automorphism_assign, automorphism_into, ring_automorphism},
-        encoding::{plaintext_holding, pseudo_random},
+        encoding::{magma_modulus, plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt, dirty,
-            encrypt, encryption_moduli, prepare, secret,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, automorphism_keys, ct_layout,
+            ct_layout_at, decrypt, dirty, encrypt, encryption_moduli, prepare, secret,
         },
-        keys::automorphism_keys,
-        magma_modulus,
     },
 };
 
