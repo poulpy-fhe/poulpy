@@ -22,8 +22,9 @@ pub(crate) fn download_coeffs<BE: Backend<ZnxWord = i64>>(a: &GLWE<BE::BufRef<'_
     let (n, base2k): (usize, usize) = (a.n().as_usize(), a.base2k().as_usize());
     let (cols, size): (usize, usize) = (a.data().cols(), a.data().size());
     let rows: usize = size.saturating_sub(1) * cols + usize::from(size > 0);
-    let mut stage: AlignedBuf = alloc_aligned::<u8>(VecZnx::<&[u8], i64>::bytes_of(n, 1, rows));
-    BE::copy_view_to_host(a.data().data(), &mut stage[..]);
+    let bytes: usize = VecZnx::<&[u8], i64>::bytes_of(n, 1, rows);
+    let mut stage: AlignedBuf = alloc_aligned::<u8>(bytes);
+    BE::copy_view_to_host(a.data().data(), &mut stage[..bytes]);
     let host: VecZnx<&[u8], i64> = VecZnx::from_data(&stage[..], n, 1, rows);
     let mut coeffs: Vec<IBig> = vec![IBig::ZERO; n];
     for limb in 0..size {
@@ -40,7 +41,8 @@ pub(crate) fn upload_coeffs<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::BufMu
     let (n, base2k): (usize, usize) = (res.n().as_usize(), res.base2k().as_usize());
     let (cols, size): (usize, usize) = (res.data().cols(), res.data().size());
     debug_assert!(values.len() <= n, "more values than coefficients");
-    let mut stage: AlignedBuf = alloc_aligned::<u8>(VecZnx::<&[u8], i64>::bytes_of(n, cols, size));
+    let bytes: usize = VecZnx::<&[u8], i64>::bytes_of(n, cols, size);
+    let mut stage: AlignedBuf = alloc_aligned::<u8>(bytes);
     {
         let mut host: VecZnx<&mut [u8], i64> = VecZnx::from_data(&mut stage[..], n, cols, size);
         let modulus: UBig = UBig::ONE << (base2k * size);
@@ -60,7 +62,8 @@ pub(crate) fn upload_coeffs<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::BufMu
             }
         }
     }
-    BE::copy_host_to_view(res.data_mut().data_mut(), &stage[..]);
+    // The aligned stage may be longer than an exact view of `res` carved from an arena.
+    BE::copy_host_to_view(res.data_mut().data_mut(), &stage[..bytes]);
 }
 
 #[cfg(test)]
