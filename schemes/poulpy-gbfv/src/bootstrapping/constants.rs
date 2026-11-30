@@ -16,8 +16,8 @@ use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 
 use crate::{
-    layouts::{GBFVPlaintextModulus, is_prime},
-    numerics::{negacyclic_mul, poly_inverse_mod, poly_reduced, poly_scaled},
+    layouts::GBFVPlaintextModulus,
+    numerics::{is_prime, negacyclic_mul, poly_inverse_mod, poly_reduced, poly_scaled},
 };
 
 /// `beta = p / t`, `p` the characteristic of `t`, in the subring of `t`, of degree `t.n()`:

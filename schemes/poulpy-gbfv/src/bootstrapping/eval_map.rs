@@ -20,13 +20,14 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
+use poulpy_core::layouts::{galois_at, galois_inverse};
 use poulpy_hal::layouts::{Module, Ring, ScratchArena, Standard};
 
 use crate::{
     api::GBFVLinearTransformationHostOps,
     encoding::GBFVSparseMatrix,
     layouts::{GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVLinearTransformation, GBFVPlaintextModulus},
-    numerics::{galois_inverse, negacyclic_mul, ring_automorphism},
+    numerics::{negacyclic_mul, ring_automorphism},
     oep::GBFVEncodingImpl,
 };
 
@@ -131,7 +132,7 @@ pub(crate) fn defining_moduli(
         }
         for index in 1..=last - log_nb_slots {
             let rotation: i64 = (0..nb_perm - 1 - index).fold(5i64, |g, _| g * g % order);
-            let conjugate: Vec<IBig> = ring_automorphism(&current, galois_inverse(rotation, dim));
+            let conjugate: Vec<IBig> = ring_automorphism(&current, galois_at(galois_inverse(rotation), order));
             current = negacyclic_mul(&current, &conjugate);
             products.push(current.clone());
         }

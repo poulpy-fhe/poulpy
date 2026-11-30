@@ -11,7 +11,7 @@ use dashu_int::{
 use poulpy_core::{
     layouts::{
         Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, galois_at,
-        galois_from_parts, galois_parts,
+        galois_compose, galois_from_parts, galois_inverse, galois_parts,
     },
     test_suite::with_scratch,
 };
@@ -26,7 +26,7 @@ use crate::{
         GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned,
         coeffs::download_coeffs,
     },
-    numerics::{galois_inverse, reduce},
+    numerics::reduce,
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearTransformationImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
@@ -292,7 +292,7 @@ where
             // up to the powers `5^order`.
             let (cb, cg) = (step_coordinate(dc.baby_galois, order), step_coordinate(gc.galois, order));
             let e: i64 = step_galois(galois_from_parts((cb.0 + cg.0) % 2 == 1, (cb.1 + cg.1) % order), 512);
-            let shift: i64 = galois_inverse(e, 512) * step_galois(gc.galois, 512) % 1024;
+            let shift: i64 = galois_at(galois_compose(galois_inverse(e), step_galois(gc.galois, 512)), 1024);
             let back: Vec<IBig> = Host::ring_automorphism(&dc.plaintext, shift);
             assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
         }

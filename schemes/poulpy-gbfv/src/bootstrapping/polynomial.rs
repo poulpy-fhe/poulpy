@@ -7,10 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, ops::RemEuclid};
 
-use crate::{
-    layouts::is_prime,
-    numerics::{poly_div_monic, poly_interpolate, poly_mul, poly_pow_mod, trimmed},
-};
+use crate::numerics::{is_prime, poly_div_monic, poly_interpolate, poly_mul, poly_pow_mod, trimmed};
 
 /// The lowest digit removal polynomial modulo `p^2` for inputs with noise in `[-B, B]`: an
 /// integer polynomial `f` with `f(p m + e) = p m` modulo `p^2` for every integer `m` and every

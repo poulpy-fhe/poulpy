@@ -6,6 +6,7 @@ use dashu_int::{
     fast_div::ConstDivisor,
     ops::{BitTest, RemEuclid},
 };
+use poulpy_hal::layouts::{Ring, Standard};
 
 /// `x mod m` in `[0, m)`.
 pub(crate) fn reduce(x: &IBig, m: &UBig) -> UBig {
@@ -53,30 +54,15 @@ pub(crate) fn negacyclic_mul(a: &[IBig], b: &[IBig]) -> Vec<IBig> {
 /// automorphism, a signed permutation of the coefficients.
 pub(crate) fn ring_automorphism(a: &[IBig], galois: i64) -> Vec<IBig> {
     let n: usize = a.len();
-    let two_n: i64 = 2 * n as i64;
+    let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * n as i64;
     let mut res: Vec<IBig> = vec![IBig::ZERO; n];
     for (j, c) in a.iter().enumerate() {
-        let e: usize = (j as i64 * galois).rem_euclid(two_n) as usize;
+        let e: usize = (j as i64 * galois).rem_euclid(order) as usize;
         if e < n {
             res[e] += c;
         } else {
             res[e - n] -= c;
         }
-    }
-    res
-}
-
-/// The inverse of the odd `galois` modulo `2n`, `n` a power of two: `galois^(n - 1)`, as the
-/// units modulo `2n` form a group of order `n`.
-pub(crate) fn galois_inverse(galois: i64, n: usize) -> i64 {
-    let two_n: i64 = 2 * n as i64;
-    let (mut base, mut exponent, mut res): (i64, usize, i64) = (galois.rem_euclid(two_n), n - 1, 1);
-    while exponent > 0 {
-        if exponent & 1 == 1 {
-            res = res * base % two_n;
-        }
-        base = base * base % two_n;
-        exponent >>= 1;
     }
     res
 }
@@ -282,6 +268,87 @@ pub(crate) fn poly_interpolate(xs: &[UBig], ys: &[UBig], p: &UBig) -> Vec<UBig> 
     f
 }
 
+/// Deterministic Miller-Rabin over the first 13 prime bases: exact below
+/// `3.317 * 10^24`, a strong probable-prime test above.
+pub(crate) fn is_prime(n: &UBig) -> bool {
+    const BASES: [u8; 13] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41];
+    if *n < UBig::from(2u8) {
+        return false;
+    }
+    for b in BASES {
+        let b: UBig = UBig::from(b);
+        if *n == b {
+            return true;
+        }
+        if n % &b == UBig::ZERO {
+            return false;
+        }
+    }
+    let n_minus_one: UBig = n - UBig::ONE;
+    let s: usize = n_minus_one.trailing_zeros().unwrap_or(0);
+    let d: UBig = &n_minus_one >> s;
+    let ring: ConstDivisor = ConstDivisor::new(n.clone());
+    let one = ring.reduce(1u8);
+    let minus_one = ring.reduce(n_minus_one);
+    BASES.iter().all(|&b| {
+        let mut x = ring.reduce(b).pow(&d);
+        if x == one || x == minus_one {
+            return true;
+        }
+        (1..s).any(|_| {
+            x = &x * &x;
+            x == minus_one
+        })
+    })
+}
+
+/// Norm `N(t)` and adjugate `adj(t)`, the product of the automorphisms of `t` other than
+/// the identity, of `t` in `Z[X]/(X^n + 1)`, `n = t.len()`, so that `t * adj(t) = N(t)`.
+///
+/// Descends the tower of subrings: the relative norm of `t` to the subring of half the
+/// degree is `t(X) t(-X) = e(Y)^2 - Y o(Y)^2`, with `Y = X^2` and `t = e(X^2) + X o(X^2)`.
+/// Climbing back, `adj(t)(X) = t(-X) adj(t(X) t(-X))(X^2)`. Quadratic in `n`.
+pub(crate) fn norm_and_adjugate(t: &[IBig]) -> (IBig, Vec<IBig>) {
+    let mut level: Vec<IBig> = t.to_vec();
+    // `t_i(-X)` at each level `i` of the descent.
+    let mut conjugates: Vec<Vec<IBig>> = Vec::new();
+    while level.len() > 1 {
+        let half: usize = level.len() / 2;
+        let even: Vec<IBig> = level.iter().step_by(2).cloned().collect();
+        let odd: Vec<IBig> = level.iter().skip(1).step_by(2).cloned().collect();
+        let even_sq: Vec<IBig> = negacyclic_mul(&even, &even);
+        let odd_sq: Vec<IBig> = negacyclic_mul(&odd, &odd);
+        let next: Vec<IBig> = (0..half)
+            .map(|i| {
+                // `Y * odd_sq` in `Z[Y]/(Y^half + 1)`.
+                let y_odd_sq: IBig = if i == 0 { -&odd_sq[half - 1] } else { odd_sq[i - 1].clone() };
+                &even_sq[i] - y_odd_sq
+            })
+            .collect();
+        let conjugate: Vec<IBig> = level
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| if i % 2 == 1 { -c } else { c })
+            .collect();
+        conjugates.push(conjugate);
+        level = next;
+    }
+    let norm: IBig = level.pop().unwrap_or(IBig::ZERO);
+
+    let mut adjugate: Vec<IBig> = vec![IBig::ONE];
+    for conjugate in conjugates.iter().rev() {
+        adjugate = negacyclic_mul(conjugate, &adjugate);
+    }
+    (norm, adjugate)
+}
+
+/// `log2(x)` for `x >= 1`, from its 53 leading bits.
+pub(crate) fn log2(x: &UBig) -> f64 {
+    let shift: usize = x.bit_len().saturating_sub(53);
+    let top: u64 = u64::try_from(x >> shift).expect("53 bits fit a word");
+    (top as f64).log2() + shift as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +359,28 @@ mod tests {
         assert_eq!(reduce(&IBig::from(10), &m), UBig::from(3u8));
         assert_eq!(reduce(&IBig::from(-1), &m), UBig::from(6u8));
         assert_eq!(reduce(&IBig::from(-7), &m), UBig::ZERO);
+    }
+
+    #[test]
+    fn primality() {
+        let primes: [UBig; 6] = [
+            UBig::from(2u8),
+            UBig::from(65537u32),
+            UBig::from((1u64 << 61) - 1),
+            UBig::from(4_179_340_454_199_820_289u64),
+            UBig::from(18_446_744_073_709_551_557u64),
+            (UBig::ONE << 89) - UBig::ONE,
+        ];
+        let composites: [UBig; 6] = [
+            UBig::ZERO,
+            UBig::ONE,
+            UBig::from(561u32),
+            UBig::from(3_215_031_751u64),
+            UBig::from(18_446_744_073_709_551_615u64),
+            (UBig::ONE << 64) + UBig::ONE,
+        ];
+        assert!(primes.iter().all(is_prime));
+        assert!(composites.iter().all(|c| !is_prime(c)));
     }
 
     #[test]

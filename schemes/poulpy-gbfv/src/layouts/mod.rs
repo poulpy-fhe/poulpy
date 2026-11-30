@@ -18,7 +18,6 @@ mod right_operand_prepared;
 pub(crate) mod validation;
 
 pub use batch_encoder::GBFVBatchEncoder;
-pub(crate) use batch_encoder::is_prime;
 pub use bootstrapping::*;
 pub use ciphertext::*;
 pub use grid::GBFVGrid;

@@ -12,7 +12,7 @@ use poulpy_core::layouts::TorusPrecision;
 use poulpy_hal::layouts::Module;
 
 use super::{GBFVPlaintextModulus, GBFVResidues, validation::check_module_degree};
-use crate::oep::GBFVEncodingImpl;
+use crate::{numerics::is_prime, oep::GBFVEncodingImpl};
 
 /// GBFV batch encoder over a prime characteristic `p`, with the negacyclic transform over
 /// `Z/p^e` of the backend `BE`.
@@ -278,40 +278,6 @@ fn root_of_unity(p: &UBig, log_n: usize, t: &[IBig]) -> Result<UBig> {
     anyhow::bail!("batch encoder: plaintext modulus has no root of order 2n")
 }
 
-/// Deterministic Miller-Rabin over the first 13 prime bases: exact below
-/// `3.317 * 10^24`, a strong probable-prime test above.
-pub(crate) fn is_prime(n: &UBig) -> bool {
-    const BASES: [u8; 13] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41];
-    if *n < UBig::from(2u8) {
-        return false;
-    }
-    for b in BASES {
-        let b: UBig = UBig::from(b);
-        if *n == b {
-            return true;
-        }
-        if n % &b == UBig::ZERO {
-            return false;
-        }
-    }
-    let n_minus_one: UBig = n - UBig::ONE;
-    let s: usize = n_minus_one.trailing_zeros().unwrap_or(0);
-    let d: UBig = &n_minus_one >> s;
-    let ring: ConstDivisor = ConstDivisor::new(n.clone());
-    let one = ring.reduce(1u8);
-    let minus_one = ring.reduce(n_minus_one);
-    BASES.iter().all(|&b| {
-        let mut x = ring.reduce(b).pow(&d);
-        if x == one || x == minus_one {
-            return true;
-        }
-        (1..s).any(|_| {
-            x = &x * &x;
-            x == minus_one
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use dashu_int::IBig;
@@ -503,27 +469,5 @@ mod tests {
         let product: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap();
         assert_eq!(*product.characteristic(), UBig::from(17u8));
         assert!(batch_root(&product, 1, 2).is_err());
-    }
-
-    #[test]
-    fn primality() {
-        let primes: [UBig; 6] = [
-            UBig::from(2u8),
-            UBig::from(65537u32),
-            UBig::from((1u64 << 61) - 1),
-            UBig::from(4_179_340_454_199_820_289u64),
-            UBig::from(18_446_744_073_709_551_557u64),
-            (UBig::ONE << 89) - UBig::ONE,
-        ];
-        let composites: [UBig; 6] = [
-            UBig::ZERO,
-            UBig::ONE,
-            UBig::from(561u32),
-            UBig::from(3_215_031_751u64),
-            UBig::from(18_446_744_073_709_551_615u64),
-            (UBig::ONE << 64) + UBig::ONE,
-        ];
-        assert!(primes.iter().all(is_prime));
-        assert!(composites.iter().all(|c| !is_prime(c)));
     }
 }

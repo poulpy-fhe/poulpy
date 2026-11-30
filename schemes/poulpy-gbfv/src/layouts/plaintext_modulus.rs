@@ -9,7 +9,7 @@ use dashu_int::{
 };
 use poulpy_core::layouts::TorusPrecision;
 
-use crate::numerics::{centered_rem, negacyclic_mul};
+use crate::numerics::{centered_rem, log2, negacyclic_mul, norm_and_adjugate};
 
 /// GBFV plaintext modulus: a non-zero, non-unit element `t(X)` of a power-of-two
 /// cyclotomic ring, together with its inverse.
@@ -220,53 +220,6 @@ impl GBFVPlaintextModulus {
             .map(|c| c / &characteristic)
             .collect())
     }
-}
-
-/// Norm `N(t)` and adjugate `adj(t)`, the product of the automorphisms of `t` other than
-/// the identity, of `t` in `Z[X]/(X^n + 1)`, `n = t.len()`, so that `t * adj(t) = N(t)`.
-///
-/// Descends the tower of subrings: the relative norm of `t` to the subring of half the
-/// degree is `t(X) t(-X) = e(Y)^2 - Y o(Y)^2`, with `Y = X^2` and `t = e(X^2) + X o(X^2)`.
-/// Climbing back, `adj(t)(X) = t(-X) adj(t(X) t(-X))(X^2)`. Quadratic in `n`.
-fn norm_and_adjugate(t: &[IBig]) -> (IBig, Vec<IBig>) {
-    let mut level: Vec<IBig> = t.to_vec();
-    // `t_i(-X)` at each level `i` of the descent.
-    let mut conjugates: Vec<Vec<IBig>> = Vec::new();
-    while level.len() > 1 {
-        let half: usize = level.len() / 2;
-        let even: Vec<IBig> = level.iter().step_by(2).cloned().collect();
-        let odd: Vec<IBig> = level.iter().skip(1).step_by(2).cloned().collect();
-        let even_sq: Vec<IBig> = negacyclic_mul(&even, &even);
-        let odd_sq: Vec<IBig> = negacyclic_mul(&odd, &odd);
-        let next: Vec<IBig> = (0..half)
-            .map(|i| {
-                // `Y * odd_sq` in `Z[Y]/(Y^half + 1)`.
-                let y_odd_sq: IBig = if i == 0 { -&odd_sq[half - 1] } else { odd_sq[i - 1].clone() };
-                &even_sq[i] - y_odd_sq
-            })
-            .collect();
-        let conjugate: Vec<IBig> = level
-            .into_iter()
-            .enumerate()
-            .map(|(i, c)| if i % 2 == 1 { -c } else { c })
-            .collect();
-        conjugates.push(conjugate);
-        level = next;
-    }
-    let norm: IBig = level.pop().unwrap_or(IBig::ZERO);
-
-    let mut adjugate: Vec<IBig> = vec![IBig::ONE];
-    for conjugate in conjugates.iter().rev() {
-        adjugate = negacyclic_mul(conjugate, &adjugate);
-    }
-    (norm, adjugate)
-}
-
-/// `log2(x)` for `x >= 1`, from its 53 leading bits.
-fn log2(x: &UBig) -> f64 {
-    let shift: usize = x.bit_len().saturating_sub(53);
-    let top: u64 = u64::try_from(x >> shift).expect("53 bits fit a word");
-    (top as f64).log2() + shift as f64
 }
 
 #[cfg(test)]
