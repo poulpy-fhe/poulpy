@@ -8,8 +8,9 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVLeftOperandPreparedToBackendMut,
+    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
+    GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
 };
 
 /// Ciphertext multiplication, by a plaintext or by a ciphertext.
@@ -209,29 +210,18 @@ pub trait GBFVMulOps<BE: Backend> {
 
     /// Computes `res = a b`, `b` prepared by [`GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare`]: the same result as
     /// [`Self::gbfv_mul`] of `b` by `a`, bit for bit, without the product by `t`.
-    fn gbfv_mul_prepared<D, A, H>(
-        &self,
-        res: &mut D,
-        a: &A,
-        b: &GBFVLeftOperandPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_mul_prepared<D, A, B, H>(&self, res: &mut D, a: &A, b: &B, tsk: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>;
 
     /// Computes `res *= b` in place, `b` prepared by [`GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare`].
-    fn gbfv_mul_prepared_assign<D, H>(
-        &self,
-        res: &mut D,
-        b: &GBFVLeftOperandPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_mul_prepared_assign<D, B, H>(&self, res: &mut D, b: &B, tsk: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>;
 }
 
@@ -344,16 +334,18 @@ where
         C: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos;
 
-    /// Prepares the ciphertext `a` into `res` as a factor of ciphertext multiplications: `t a 2^-t_k`,
-    /// prepared once as a convolution operand, with `ptxt_mod` prepared for the degree and
-    /// `base2k` of `a`. `res` records `t`.
-    fn gbfv_left_operand_prepare<A>(
+    /// Prepares the ciphertext `a` into `res`, a [`GBFVLeftOperandPrepared`] or one carved from an
+    /// arena, as a factor of ciphertext multiplications: `t a 2^-t_k`, prepared once as a
+    /// convolution operand, with `ptxt_mod` prepared for the degree and `base2k` of `a`. `res`
+    /// records `t`.
+    fn gbfv_left_operand_prepare<R, A>(
         &self,
-        res: &mut GBFVLeftOperandPrepared<BE>,
+        res: &mut R,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVLeftOperandPreparedToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>;
 }

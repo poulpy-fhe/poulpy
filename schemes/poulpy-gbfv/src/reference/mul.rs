@@ -38,9 +38,9 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
-        SPARSE_T_MAX_TERMS,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
+        GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared, SPARSE_T_MAX_TERMS,
         validation::{
             check_left_operand_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
             check_plaintext_prepare_operands, check_right_operand_prepare_scaled_operands, check_scratch, check_tensor_key,
@@ -542,14 +542,15 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// Refuses, before writing, the operands
     /// [`GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare`](crate::api::GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare)
     /// documents.
-    fn gbfv_left_operand_prepare_reference<A>(
+    fn gbfv_left_operand_prepare_reference<R, A>(
         &self,
-        res: &mut GBFVLeftOperandPrepared<BE>,
+        res: &mut R,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVLeftOperandPreparedToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
@@ -564,7 +565,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_left_operand_prepare";
-        let recorded = check_left_operand_prepare_operands(OP, self.n(), res, a, ptxt_mod)?.clone();
+        let recorded = check_left_operand_prepare_operands(OP, self.n(), &*res, a, ptxt_mod)?.clone();
         check_scratch(
             OP,
             self.gbfv_left_operand_prepare_tmp_bytes_reference(a, ptxt_mod),
@@ -573,8 +574,8 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         let (mut scaled, mut rest) = scratch.borrow().take_glwe_scratch(&ptxt_mod.scaled_by_t_layout(a));
         scale_by_t(self, &mut scaled, a, ptxt_mod, &mut rest.borrow());
         let scaled_k: usize = scaled.k().as_usize();
-        glwe_left_operand_prepare(self, res.cnv_mut(), &scaled, scaled_k, &mut rest);
-        res.set_ptxt_mod(recorded);
+        glwe_left_operand_prepare(self, res, &scaled, scaled_k, &mut rest);
+        res.record_ptxt_mod(recorded);
         Ok(())
     }
 
@@ -611,22 +612,23 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// noise estimate. Refuses, before writing, the operands
     /// [`GBFVMulOps::gbfv_mul_prepared`](crate::api::GBFVMulOps::gbfv_mul_prepared)
     /// documents.
-    fn gbfv_mul_prepared_reference<D, A, H>(
+    fn gbfv_mul_prepared_reference<D, A, B, H>(
         &self,
         res: &mut D,
         a: &A,
-        b: &GBFVLeftOperandPrepared<BE>,
+        b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN + GLWEPreparedTensoring<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_prepared";
-        let recorded = check_mul_prepared_operands(OP, self.n(), &*res, a, b)?.clone();
+        let recorded = check_mul_prepared_operands::<BE, _, _, _>(OP, self.n(), &*res, a, b)?.clone();
         let key = check_tensor_key(OP, &*res, tsk, b.scaled_k().max(a.k()))?;
         check_scratch(
             OP,
@@ -645,20 +647,21 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// before writing, the operands
     /// [`GBFVMulOps::gbfv_mul_prepared_assign`](crate::api::GBFVMulOps::gbfv_mul_prepared_assign)
     /// documents.
-    fn gbfv_mul_prepared_assign_reference<D, H>(
+    fn gbfv_mul_prepared_assign_reference<D, B, H>(
         &self,
         res: &mut D,
-        b: &GBFVLeftOperandPrepared<BE>,
+        b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>,
         Self: ModuleN + GLWEPreparedTensoring<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_prepared_assign";
-        check_mul_prepared_operands(OP, self.n(), &*res, &*res, b)?;
+        check_mul_prepared_operands::<BE, _, _, _>(OP, self.n(), &*res, &*res, b)?;
         let key = check_tensor_key(OP, &*res, tsk, b.scaled_k().max(res.k()))?;
         check_scratch(
             OP,
@@ -1083,18 +1086,13 @@ fn mul<BE, M, D, A, B, H>(
 /// Writes `a b` into `res`: `a` prepared as a right operand into the arena, then the one-pass
 /// product of the one pair, the prepared `b` on the left, at the offset `t_k`, rounded at the
 /// precision of `res`.
-fn mul_prepared<BE, M, D, A, H>(
-    module: &M,
-    res: &mut D,
-    a: &A,
-    b: &GBFVLeftOperandPrepared<BE>,
-    tsk: &H,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
+fn mul_prepared<BE, M, D, A, B, H>(module: &M, res: &mut D, a: &A, b: &B, tsk: &H, scratch: &mut ScratchArena<'_, BE>)
+where
     BE: Backend<ZnxWord = i64>,
     M: GLWEPreparedTensoring<BE> + CnvOps<BE> + GLWENormalize<BE>,
     D: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
+    B: GBFVLeftOperandPreparedToBackendRef<BE>,
     H: GetTensorKey<BE>,
 {
     let a_size: usize = a.size();

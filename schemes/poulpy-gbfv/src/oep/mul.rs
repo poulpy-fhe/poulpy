@@ -3,8 +3,9 @@ use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GetTensorKey};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
+    GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
+    GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
 };
 
 /// Backend contract of [`GBFVMulOps`](crate::api::GBFVMulOps).
@@ -186,14 +187,15 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_left_operand_prepare_reference`](crate::reference::mul::GBFVMulReference::gbfv_left_operand_prepare_reference)
     /// bit for bit, within its scratch query.
-    fn gbfv_left_operand_prepare<A>(
+    fn gbfv_left_operand_prepare<R, A>(
         module: &Module<Self>,
-        res: &mut GBFVLeftOperandPrepared<Self>,
+        res: &mut R,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
+        R: GBFVLeftOperandPreparedToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>;
 
     /// Scratch bound of [`Self::gbfv_mul_prepared`] and [`Self::gbfv_mul_prepared_assign`]; may report less than
@@ -216,31 +218,33 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     /// Reproduces
     /// [`gbfv_mul_prepared_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_reference)
     /// bit for bit, within its scratch query.
-    fn gbfv_mul_prepared<D, A, H>(
+    fn gbfv_mul_prepared<D, A, B, H>(
         module: &Module<Self>,
         res: &mut D,
         a: &A,
-        b: &GBFVLeftOperandPrepared<Self>,
+        b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
+        B: GBFVLeftOperandPreparedToBackendRef<Self>,
         H: GetTensorKey<Self>;
 
     /// Reproduces
     /// [`gbfv_mul_prepared_assign_reference`](crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_assign_reference)
     /// bit for bit, within its scratch query.
-    fn gbfv_mul_prepared_assign<D, H>(
+    fn gbfv_mul_prepared_assign<D, B, H>(
         module: &Module<Self>,
         res: &mut D,
-        b: &GBFVLeftOperandPrepared<Self>,
+        b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<Self>,
+        B: GBFVLeftOperandPreparedToBackendRef<Self>,
         H: GetTensorKey<Self>;
 }
 
@@ -470,14 +474,15 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_left_operand_prepare<A>(
+            fn gbfv_left_operand_prepare<R, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                res: &mut $crate::layouts::GBFVLeftOperandPrepared<Self>,
+                res: &mut R,
                 a: &A,
                 ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
+                R: $crate::layouts::GBFVLeftOperandPreparedToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_left_operand_prepare_reference(module, res, a, ptxt_mod, scratch)
@@ -508,31 +513,33 @@ macro_rules! impl_gbfv_mul_reference_full {
                 )
             }
 
-            fn gbfv_mul_prepared<D, A, H>(
+            fn gbfv_mul_prepared<D, A, B, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut D,
                 a: &A,
-                b: &$crate::layouts::GBFVLeftOperandPrepared<Self>,
+                b: &B,
                 tsk: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
+                B: $crate::layouts::GBFVLeftOperandPreparedToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_reference(module, res, a, b, tsk, scratch)
             }
 
-            fn gbfv_mul_prepared_assign<D, H>(
+            fn gbfv_mul_prepared_assign<D, B, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut D,
-                b: &$crate::layouts::GBFVLeftOperandPrepared<Self>,
+                b: &B,
                 tsk: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
             where
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
+                B: $crate::layouts::GBFVLeftOperandPreparedToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_assign_reference(module, res, b, tsk, scratch)

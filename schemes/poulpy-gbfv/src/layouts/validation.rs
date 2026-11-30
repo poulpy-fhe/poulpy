@@ -15,7 +15,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 
 use super::{
-    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPrepared, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
+    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialPrepared,
     GBFVResiduesInfos, GBFVRightOperandPrepared,
 };
@@ -491,15 +491,16 @@ where
 /// rank other than 1, a plaintext modulus not prepared, prepared for another degree or
 /// `base2k` or another than the ciphertext records, or a destination allocated for another
 /// ciphertext layout or width of `t`. Returns the plaintext modulus otherwise.
-pub(crate) fn check_left_operand_prepare_operands<'a, BE, A>(
+pub(crate) fn check_left_operand_prepare_operands<'a, BE, R, A>(
     op: &'static str,
     module_n: usize,
-    res: &GBFVLeftOperandPrepared<BE>,
+    res: &R,
     a: &'a A,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
+    R: GBFVLeftOperandPreparedInfos,
     A: GLWEInfos + GBFVInfos,
 {
     let recorded = check_mul_operands(op, module_n, a, a, a, ptxt_mod)?;
@@ -515,17 +516,18 @@ where
 /// refuses them, a rank other than 1, a ciphertext without a plaintext modulus, a prepared
 /// ciphertext not prepared, of another degree, `base2k` or rank, or under another plaintext
 /// modulus. Returns the plaintext modulus otherwise.
-pub(crate) fn check_mul_prepared_operands<'a, BE, D, A>(
+pub(crate) fn check_mul_prepared_operands<'a, BE, D, A, B>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &'a A,
-    b: &GBFVLeftOperandPrepared<BE>,
+    b: &B,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
+    B: GLWEInfos + GBFVInfos,
 {
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     check_transform_degree::<BE, _>(op, res)?;

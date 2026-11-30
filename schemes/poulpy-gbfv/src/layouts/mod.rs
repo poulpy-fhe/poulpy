@@ -21,7 +21,10 @@ pub use batch_encoder::GBFVBatchEncoder;
 pub use bootstrapping::*;
 pub use ciphertext::*;
 pub use grid::GBFVGrid;
-pub use left_operand_prepared::GBFVLeftOperandPrepared;
+pub use left_operand_prepared::{
+    GBFVLeftOperandPrepared, GBFVLeftOperandPreparedInfos, GBFVLeftOperandPreparedToBackendMut,
+    GBFVLeftOperandPreparedToBackendRef, GBFVLeftOperandPreparedViewMut, ScratchArenaTakeGBFVLeftOperandPrepared,
+};
 pub use linear_transformation::GBFVLinearTransformation;
 pub use linear_transformation_prepared::GBFVLinearTransformationPrepared;
 pub use plaintext::*;

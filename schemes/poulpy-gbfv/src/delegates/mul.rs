@@ -8,8 +8,9 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPreparedToBackendMut,
+        GBFVLeftOperandPreparedToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
     },
     oep::GBFVMulImpl,
 };
@@ -153,31 +154,20 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         BE::gbfv_mul_prepared_tmp_bytes(self, res_infos, a_infos, b_infos, ptxt_mod_infos, tsk)
     }
 
-    fn gbfv_mul_prepared<D, A, H>(
-        &self,
-        res: &mut D,
-        a: &A,
-        b: &GBFVLeftOperandPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_mul_prepared<D, A, B, H>(&self, res: &mut D, a: &A, b: &B, tsk: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_prepared(self, res, a, b, tsk, scratch)
     }
 
-    fn gbfv_mul_prepared_assign<D, H>(
-        &self,
-        res: &mut D,
-        b: &GBFVLeftOperandPrepared<BE>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
+    fn gbfv_mul_prepared_assign<D, B, H>(&self, res: &mut D, b: &B, tsk: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
+        B: GBFVLeftOperandPreparedToBackendRef<BE>,
         H: GetTensorKey<BE>,
     {
         BE::gbfv_mul_prepared_assign(self, res, b, tsk, scratch)
@@ -239,14 +229,15 @@ where
         BE::gbfv_left_operand_prepare_tmp_bytes(self, ct_infos, ptxt_mod_infos)
     }
 
-    fn gbfv_left_operand_prepare<A>(
+    fn gbfv_left_operand_prepare<R, A>(
         &self,
-        res: &mut GBFVLeftOperandPrepared<BE>,
+        res: &mut R,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        R: GBFVLeftOperandPreparedToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
         BE::gbfv_left_operand_prepare(self, res, a, ptxt_mod, scratch)

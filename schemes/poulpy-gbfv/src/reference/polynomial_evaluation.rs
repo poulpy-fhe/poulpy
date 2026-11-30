@@ -511,8 +511,7 @@ where
         }
         // The product at the lower precision of its factors less the drop, into a temporary,
         // then copied exactly into `res` narrowed to it.
-        let giant_k: TorusPrecision = TorusPrecision(prepared.scaled_k().as_u32() - prepared.t_k().as_u32());
-        let k: TorusPrecision = product_k(res.k(), giant_k, self.level_drop);
+        let k: TorusPrecision = product_k(res.k(), prepared.k(), self.level_drop);
         let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*res, k));
         module.gbfv_mul_prepared(&mut product, &*res, prepared, tsk, &mut rest)?;
         res.set_k(k);
