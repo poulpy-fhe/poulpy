@@ -36,10 +36,31 @@ pub unsafe trait GBFVEncodingImpl: Backend {
     /// Builds the plans for the modulus `q` and the roots `roots`, `roots[d]` being the
     /// root of degree `2^d`, for `d < roots.len()`. Host values are fine here: this is
     /// setup. Panics like a transform constructor on a modulus or a root it cannot serve.
+    ///
+    /// ```text
+    /// op         gbfv_encoding_plans_create(q, roots)
+    /// class      support
+    /// mutation   none
+    /// domain     q: odd and greater than one; roots[d]: psi with psi^(2^d) = -1 mod q, for
+    ///            d < roots.len(); 2^(roots.len() - 1) at most the module's degree
+    /// ensures    returns the plans of every degree 2^d, d < roots.len(); panics on a modulus
+    ///            wider than the backend serves
+    /// test       test_gbfv_encode_slots, test_gbfv_decode_slots
+    /// ```
     fn gbfv_encoding_plans_create(module: &Module<Self>, q: &UBig, roots: &[UBig]) -> Self::Plans;
 
     /// Hook without an API twin. The arena bytes [`Self::gbfv_encode_slots_with_plan`]
     /// and [`Self::gbfv_decode_slots_with_plan`] carve at degree `n`.
+    ///
+    /// ```text
+    /// op         gbfv_encoding_with_plan_tmp_bytes(n, plans)
+    /// class      support
+    /// mutation   none
+    /// domain     n: a power of two among the degrees of plans
+    /// ensures    returns the scratch bytes gbfv_encode_slots_with_plan and
+    ///            gbfv_decode_slots_with_plan require at degree n under plans
+    /// test       test_gbfv_encode_slots_scratch_budget, test_gbfv_decode_slots_scratch_budget
+    /// ```
     fn gbfv_encoding_with_plan_tmp_bytes(module: &Module<Self>, n: usize, plans: &Self::Plans) -> usize;
 
     /// Hook without an API twin, on operands [`Self::gbfv_encode_slots`] validated.
@@ -54,6 +75,7 @@ pub unsafe trait GBFVEncodingImpl: Backend {
     /// domain     a: residues of the plans' limbs, each in [0, q), a precondition no
     ///            generic code can check; res: a plaintext of degree n at least two bits
     ///            wider than q
+    /// requires   scratch >= gbfv_encoding_with_plan_tmp_bytes(n, plans)
     /// ensures    every coefficient of res lies in [0, q), in canonical digits on every
     ///            limb; a is unchanged
     /// test       test_gbfv_encode_slots
@@ -75,6 +97,7 @@ pub unsafe trait GBFVEncodingImpl: Backend {
     /// definition res[pos] = a(w^(e(pos))) mod q, reading each coefficient of a as a
     ///            signed integer, with w and e as in gbfv_encode_slots_with_plan
     /// domain     a: any plaintext of degree n = res.n(); res: residues of the plans' limbs
+    /// requires   scratch >= gbfv_encoding_with_plan_tmp_bytes(n, plans)
     /// ensures    every residue of res lies in [0, q); a is unchanged
     /// test       test_gbfv_decode_slots
     /// ```

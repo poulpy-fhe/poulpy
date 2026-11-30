@@ -28,10 +28,29 @@ pub unsafe trait GBFVGridImpl: Backend<ZnxWord = i64> {
 
     /// Builds the plan of the modulus `m`, at least 2. Host values are fine here: this is
     /// setup.
+    ///
+    /// ```text
+    /// op         gbfv_grid_plan_create(m)
+    /// class      support
+    /// mutation   none
+    /// domain     m: an integer at least 2
+    /// ensures    returns the plan of the grid (1 / m) Z
+    /// test       test_gbfv_round_to_grid
+    /// ```
     fn gbfv_grid_plan_create(module: &Module<Self>, m: &UBig) -> Self::GridPlan;
 
     /// Hook without an API twin. The arena bytes [`Self::gbfv_round_to_grid_with_plan`]
     /// carves at degree `n`.
+    ///
+    /// ```text
+    /// op         gbfv_round_to_grid_with_plan_tmp_bytes(n, plan)
+    /// class      support
+    /// mutation   none
+    /// domain     n: a power of two at most the module's degree
+    /// ensures    returns the scratch bytes gbfv_round_to_grid_with_plan requires at degree n
+    ///            under plan
+    /// test       test_gbfv_round_to_grid
+    /// ```
     fn gbfv_round_to_grid_with_plan_tmp_bytes(module: &Module<Self>, n: usize, plan: &Self::GridPlan) -> usize;
 
     /// Hook without an API twin, on operands [`Self::gbfv_round_to_grid`] validated.
@@ -47,8 +66,9 @@ pub unsafe trait GBFVGridImpl: Backend<ZnxWord = i64> {
     ///            Y = rnd(y 2^k / M, 0), k the precision of res; res holds Y 2^(W_r - k) modulo
     ///            2^W_r, W_r = b_r s_r, b_r the base2k and s_r the limbs of res; rnd rounds to
     ///            the nearest integer, ties to the even one, as in poulpy_hal::api
-    /// domain     M the modulus of plan; res and a of the same degree and column count;
+    /// domain     M the modulus of plan; res and a of the same degree n and column count;
     ///            k <= W_r
+    /// requires   scratch >= gbfv_round_to_grid_with_plan_tmp_bytes(n, plan)
     /// ensures    every digit of res lies in [-2^(b_r - 1), 2^(b_r - 1)); a is unchanged
     /// test       test_gbfv_round_to_grid
     /// ```
