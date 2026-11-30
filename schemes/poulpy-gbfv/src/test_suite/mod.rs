@@ -244,7 +244,7 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_encode_slots_rejects_invalid_operands() {
                 noise::encoding::test_gbfv_encode_slots_rejects_invalid_operands(
                     &module(),
-                    &Module::<$backend>::new(16),
+                    &Module::<$backend>::new(<$backend as ::poulpy_hal::layouts::Backend>::MIN_DEGREE as u64),
                 );
             }
 
@@ -252,7 +252,7 @@ macro_rules! gbfv_backend_test_suite {
             fn gbfv_decode_slots_rejects_invalid_operands() {
                 noise::encoding::test_gbfv_decode_slots_rejects_invalid_operands(
                     &module(),
-                    &Module::<$backend>::new(16),
+                    &Module::<$backend>::new(<$backend as ::poulpy_hal::layouts::Backend>::MIN_DEGREE as u64),
                 );
             }
 

@@ -345,12 +345,17 @@ pub fn test_gbfv_decode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Modu
 }
 
 /// Encoding refuses mismatched operands before writing `res`. `small` is a module below
-/// the encoder's degree.
+/// half the encoder's degree, at the backend's minimum degree.
 pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(
     module: &Module<BE>,
     small: &Module<BE>,
 ) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let above_small: usize = 2 * small.n();
+    assert!(
+        above_small <= encoder.n(),
+        "the small module must lie below half the encoder degree"
+    );
     let (base2k, limbs): (usize, usize) = (BASE2K[0], encoder.limbs());
     let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, a_limbs: usize, k: Option<(usize, u32)>, message: &str| {
         let (res_base2k, width): (usize, u32) = k.unwrap_or((base2k, encoder.plaintext_min_k().0));
@@ -369,19 +374,25 @@ pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     refuses(module, 16, 8, limbs, None, SAME_DEGREE);
     refuses(module, 6, 6, limbs, None, POWER_OF_TWO);
     refuses(module, 128, 128, limbs, None, POWER_OF_TWO);
-    refuses(small, 32, 32, limbs, None, ABOVE_MODULE);
+    refuses(small, above_small, above_small, limbs, None, ABOVE_MODULE);
     // Residues of another width.
     refuses(module, 8, 8, limbs + 1, None, RESIDUE_WIDTH);
     // A plaintext one bit narrower than the encoder's minimum.
     refuses(module, 8, 8, limbs, Some(narrow_layout(&encoder)), NARROW);
 }
 
-/// Decoding refuses mismatched operands before writing `res`.
+/// Decoding refuses mismatched operands before writing `res`. `small` is a module below half
+/// the encoder's degree, at the backend's minimum degree.
 pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(
     module: &Module<BE>,
     small: &Module<BE>,
 ) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let above_small: usize = 2 * small.n();
+    assert!(
+        above_small <= encoder.n(),
+        "the small module must lie below half the encoder degree"
+    );
     let limbs: usize = encoder.limbs();
     let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, res_limbs: usize, message: &str| {
         let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, a_n, BASE2K[0]);
@@ -398,7 +409,7 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     refuses(module, 16, 8, limbs, SAME_DEGREE);
     refuses(module, 6, 6, limbs, POWER_OF_TWO);
     refuses(module, 128, 128, limbs, POWER_OF_TWO);
-    refuses(small, 32, 32, limbs, ABOVE_MODULE);
+    refuses(small, above_small, above_small, limbs, ABOVE_MODULE);
     refuses(module, 8, 8, limbs + 1, RESIDUE_WIDTH);
 }
 
