@@ -284,13 +284,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEBytesOf<BE>
             + Sized,
     {
-        let scaled: GLWELayout = ptxt_mod_infos.scaled_by_t_layout(a_infos);
-        let tensor_k: TorusPrecision = scaled.k().max(b_infos.k());
-        let one_pass: usize =
-            self.glwe_mul_relinearize_tmp_bytes(res_infos, scaled.size(), prepared_size(b_infos), tensor_k, tsk);
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&scaled))
-            .checked_add(scale_by_t_tmp_bytes(self, a_infos, ptxt_mod_infos).max(one_pass))
-            .expect("gbfv multiplication: scratch size overflows usize")
+        mul_tmp_bytes(self, res_infos, a_infos, b_infos, ptxt_mod_infos, tsk, true)
     }
 
     /// Writes `a b` into `res`, on the backend: `a' = t a 2^-t_k`, the core
@@ -390,7 +384,9 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     }
 
     /// Scratch of [`Self::gbfv_square_reference`] and
-    /// [`Self::gbfv_square_assign_reference`]: that of the product of `a` by itself.
+    /// [`Self::gbfv_square_assign_reference`]: that of the product of `a` by itself, with the
+    /// scaled copy of `a` as the left factor of the one-pass product, as the square takes it, or
+    /// as the right one, as the assignment takes it, whichever is larger.
     fn gbfv_square_tmp_bytes_reference<R, A, M, T>(&self, res_infos: &R, a_infos: &A, ptxt_mod_infos: &M, tsk: &T) -> usize
     where
         R: GLWEInfos,
@@ -409,7 +405,15 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEBytesOf<BE>
             + Sized,
     {
-        self.gbfv_mul_tmp_bytes_reference(res_infos, a_infos, a_infos, ptxt_mod_infos, tsk)
+        mul_tmp_bytes(self, res_infos, a_infos, a_infos, ptxt_mod_infos, tsk, true).max(mul_tmp_bytes(
+            self,
+            res_infos,
+            a_infos,
+            a_infos,
+            ptxt_mod_infos,
+            tsk,
+            false,
+        ))
     }
 
     /// Writes `a^2` into `res`: [`Self::gbfv_mul_reference`] of `a` by itself. The two
@@ -1006,6 +1010,47 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     }
     drop(res_ref);
     res.set_canonical(true);
+}
+
+/// Scratch of [`mul`] for a destination of the layout of `res_infos`, ciphertexts of the layouts
+/// of `a_infos` and `b_infos`, a plaintext modulus prepared at the layout of `ptxt_mod_infos` and
+/// the tensor key of `tsk`: the scaled first ciphertext beside the larger of its product by `t`
+/// and the one-pass product, with the scaled ciphertext as its left factor when `scaled_left`,
+/// as its right one otherwise, as the core query is not symmetric in the factor sizes.
+fn mul_tmp_bytes<BE, M, R, A, B, Q, T>(
+    module: &M,
+    res_infos: &R,
+    a_infos: &A,
+    b_infos: &B,
+    ptxt_mod_infos: &Q,
+    tsk: &T,
+    scaled_left: bool,
+) -> usize
+where
+    BE: Backend<ZnxWord = i64>,
+    M: GLWEMulPreparedPlainSum<BE>
+        + VecZnxBigNormalizeTmpBytes
+        + GLWETensoring<BE>
+        + CnvOps<BE>
+        + CnvPVecBytesOf
+        + GLWENormalize<BE>
+        + GLWEBytesOf<BE>,
+    R: GLWEInfos,
+    A: GLWEInfos,
+    B: GLWEInfos,
+    Q: GBFVPlaintextModulusPreparedInfos,
+    T: GGLWEInfos,
+{
+    let scaled: GLWELayout = ptxt_mod_infos.scaled_by_t_layout(a_infos);
+    let tensor_k: TorusPrecision = scaled.k().max(b_infos.k());
+    let (left, right): (usize, usize) = match scaled_left {
+        true => (scaled.size(), prepared_size(b_infos)),
+        false => (prepared_size(b_infos), scaled.size()),
+    };
+    let one_pass: usize = module.glwe_mul_relinearize_tmp_bytes(res_infos, left, right, tensor_k, tsk);
+    BE::scratch_aligned(module.glwe_bytes_of_from_infos(&scaled))
+        .checked_add(scale_by_t_tmp_bytes(module, a_infos, ptxt_mod_infos).max(one_pass))
+        .expect("gbfv multiplication: scratch size overflows usize")
 }
 
 /// Writes `a b` into `res`: [`scale_by_t`] of `a` into the arena, then the one-pass product

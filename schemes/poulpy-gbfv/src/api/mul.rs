@@ -151,7 +151,8 @@ pub trait GBFVMulOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_square`] and [`Self::gbfv_square_assign`] for a destination of the
     /// layout of `res_infos`, a ciphertext of the layout of `a_infos` (the destination's for
     /// the assignment), a plaintext modulus prepared at the layout of `ptxt_mod_infos` and the
-    /// tensor key of `tsk`: that of [`Self::gbfv_mul_tmp_bytes`] of `a_infos` by itself.
+    /// tensor key of `tsk`: that of [`Self::gbfv_mul_tmp_bytes`] of `a_infos` by itself, and of
+    /// the assignment, which takes the scaled copy of `res` as the other factor.
     fn gbfv_square_tmp_bytes<R, A, M, T>(&self, res_infos: &R, a_infos: &A, ptxt_mod_infos: &M, tsk: &T) -> usize
     where
         R: GLWEInfos,
