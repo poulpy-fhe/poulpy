@@ -23,7 +23,8 @@ use crate::{
     layouts::{
         GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
-        GBFVInfos, GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext, layout_at,
+        GBFVInfos, GBFVLinearTransformationPrepared, GBFVPlaintextModulusPreparedInfos, ScratchArenaTakeGBFVCiphertext,
+        layout_at,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
     oep::{GBFVEncodingImpl, GBFVGridImpl},
@@ -35,12 +36,12 @@ use crate::{
 /// selected implementations of the GBFV operations.
 pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_bootstrap_reference`]: two ciphertexts carved at the setup's
-    /// layout beside the largest query of the steps, the automorphism keys at each layout of
-    /// `keys_layout`, and the modulus switches of the setup's precision schedule. The
-    /// destination, at most the setup's layout, sizes nothing of its own.
+    /// layout beside the largest query of the steps, each at the layouts it reads and writes on
+    /// the setup's precision schedule, the last one into the destination, with the automorphism
+    /// keys at each layout of `keys_layout`.
     fn gbfv_bootstrap_tmp_bytes_reference<R, A>(
         &self,
-        _res_infos: &R,
+        res_infos: &R,
         a_infos: &A,
         setup: &GBFVBootstrappingSetupPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
@@ -56,16 +57,8 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
             + GBFVPolynomialEvaluationOps<BE>
             + GLWEBytesOf<BE>,
     {
-        // Two ciphertexts carved at the setup's layout, the largest, beside the largest step at
-        // that layout and the switches of the schedule: of the input down to the leading
-        // precision, and before the polynomial.
-        let levels: &GBFVBootstrappingLevels = setup.levels();
-        let layout: GLWELayout = *setup.layout();
-        let leading: GLWELayout = layout_at(&layout, levels.leading_k);
-        let steps: usize = steps_tmp_bytes(self, &layout, &layout, setup, keys_layout)
-            .max(self.gbfv_mod_switch_tmp_bytes(&leading, a_infos))
-            .max(self.gbfv_mod_switch_tmp_bytes(&layout, &layout));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&layout))
+        let steps: usize = steps_tmp_bytes(self, res_infos, a_infos, setup, keys_layout);
+        BE::scratch_aligned(self.glwe_bytes_of_from_infos(setup.layout()))
             .checked_mul(2)
             .and_then(|buffers| buffers.checked_add(steps))
             .expect("gbfv_bootstrap: scratch size overflows usize")
@@ -119,11 +112,17 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
 
 impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingReference<BE> for Module<BE> {}
 
-/// The largest query of the steps of a bootstrapping writing ciphertexts of the layout of
-/// `layout` from one of the layout of `a_infos`.
-fn steps_tmp_bytes<BE, M, A>(
+/// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
+/// into a destination of the layout of `res_infos`, each step at the layouts it reads and writes on
+/// the setup's schedule: the switch of the input down to the leading precision, the SlotToCoeff
+/// stages before the inner product (or the field multiplier) at that precision, the inner product
+/// from it to the setup's precision, the trace there, each CoeffToSlot stage from the precision of
+/// its input to its own (or the folded constant), the switch to the polynomial's precision when it
+/// differs, the polynomial and each deferred SlotToCoeff stage, the last step into the
+/// destination.
+fn steps_tmp_bytes<BE, M, R, A>(
     module: &M,
-    layout: &GLWELayout,
+    res_infos: &R,
     a_infos: &A,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     keys_layout: &GBFVBootstrappingKeysLayout,
@@ -131,48 +130,76 @@ fn steps_tmp_bytes<BE, M, A>(
 where
     BE: GBFVEncodingImpl + GBFVGridImpl,
     M: ?Sized
+        + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
         + GBFVInnerProductOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>,
+    R: GLWEInfos,
     A: GLWEInfos,
 {
-    let layout: GLWELayout = *layout;
-    let sparse_k: TorusPrecision = setup.levels().sparse_k;
-    let mut steps: usize = 0;
+    let levels: &GBFVBootstrappingLevels = setup.levels();
+    let layout: GLWELayout = *setup.layout();
+    let at = |k: TorusPrecision| layout_at(&layout, k);
+    let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
+    let deferred: usize = setup.stc_deferred();
+    let stage = |res: &GLWELayout, a: &GLWELayout, map: &GBFVLinearTransformationPrepared<BE>| {
+        keys_layout
+            .automorphism_key_layouts()
+            .map(|key| module.gbfv_linear_transformation_eval_tmp_bytes(res, a, map, key))
+            .max()
+            .unwrap_or(0)
+    };
+    let leading: GLWELayout = at(levels.leading_k);
+    let mut bytes: usize = module.gbfv_mod_switch_tmp_bytes(&leading, a_infos);
+    for map in &setup.stc_maps()[deferred..] {
+        bytes = bytes.max(stage(&leading, &leading, map));
+    }
+    if let (true, Some(multiplier)) = (!ring && setup.stc_maps().is_empty(), setup.stc_multiplier()) {
+        bytes = bytes.max(module.gbfv_mul_pt_tmp_bytes(&leading, &leading, multiplier));
+    }
+    bytes = bytes.max(module.gbfv_inner_product_tmp_bytes(
+        levels.sparse_k,
+        &layout,
+        &leading,
+        setup.grid(),
+        &keys_layout.dense_to_sparse,
+        &keys_layout.sparse_to_dense,
+    ));
     for key in keys_layout.automorphism_key_layouts() {
-        for map in setup.stc_maps().iter().chain(setup.cts_maps()) {
-            steps = steps
-                .max(module.gbfv_linear_transformation_eval_tmp_bytes(&layout, a_infos, map, key))
-                .max(module.gbfv_linear_transformation_eval_tmp_bytes(&layout, &layout, map, key));
-        }
-        steps = steps.max(module.gbfv_scaled_trace_tmp_bytes(&layout, &layout, key));
+        bytes = bytes.max(module.gbfv_scaled_trace_tmp_bytes(&layout, &layout, key));
     }
-    for input in [a_infos.glwe_layout(), layout] {
-        steps = steps.max(module.gbfv_inner_product_tmp_bytes(
-            sparse_k,
-            &layout,
-            &input,
-            setup.grid(),
-            &keys_layout.dense_to_sparse,
-            &keys_layout.sparse_to_dense,
-        ));
+    let mut current: GLWELayout = layout;
+    for (map, &k) in setup.cts_maps().iter().zip(&levels.cts_k) {
+        let res: GLWELayout = at(k);
+        bytes = bytes.max(stage(&res, &current, map));
+        current = res;
     }
-    steps = steps.max(module.gbfv_polynomial_eval_tmp_bytes(
-        &layout,
-        &layout,
+    if let (true, Some(multiplier)) = (setup.cts_maps().is_empty(), setup.cts_multiplier()) {
+        bytes = bytes.max(module.gbfv_mul_pt_tmp_bytes(&current, &current, multiplier));
+    }
+    if current.k != levels.poly_k {
+        let res: GLWELayout = at(levels.poly_k);
+        bytes = bytes.max(module.gbfv_mod_switch_tmp_bytes(&res, &current));
+        current = res;
+    }
+    let last: GLWELayout = res_infos.glwe_layout();
+    let res: GLWELayout = if deferred == 0 { last } else { at(levels.poly_k) };
+    bytes = bytes.max(module.gbfv_polynomial_eval_tmp_bytes(
+        &res,
+        &current,
         setup.polynomial(),
         setup.polynomial_ptxt_mod(),
         &keys_layout.tensor_key,
     ));
-    if let Some(multiplier) = setup.stc_multiplier() {
-        steps = steps.max(module.gbfv_mul_pt_tmp_bytes(&layout, a_infos, multiplier));
+    current = res;
+    for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
+        let res: GLWELayout = if index + 1 == deferred { last } else { at(k) };
+        bytes = bytes.max(stage(&res, &current, map));
+        current = res;
     }
-    if let Some(multiplier) = setup.cts_multiplier() {
-        steps = steps.max(module.gbfv_mul_pt_tmp_bytes(&layout, &layout, multiplier));
-    }
-    steps
+    bytes
 }
 
 /// The keys of a bootstrapping its checks resolved, which its steps use as resolved: the tensor key
