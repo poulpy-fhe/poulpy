@@ -168,6 +168,7 @@ pub fn criterion_config() -> criterion::Criterion {
 
 /// The configuration of the GBFV bootstrapping group: ten samples, since one bootstrapping at `N = 2^14` takes seconds.
 pub fn gbfv_criterion_config() -> criterion::Criterion {
+    // Called by the `gbfv_bootstrapping` bench binaries of the backend crates.
     criterion_config().sample_size(10)
 }
 

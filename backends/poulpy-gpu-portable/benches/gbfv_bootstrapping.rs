@@ -10,7 +10,13 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-#[allow(unused_macros)]
+#[cfg(any(
+    feature = "enable-cuda",
+    feature = "enable-hip",
+    feature = "enable-metal",
+    feature = "enable-vulkan",
+    feature = "enable-wgpu"
+))]
 macro_rules! bootstrapping {
     ($c:expr, $backend:ty, $runtime:ty) => {{
         use poulpy_bench::schemes::suites::{
@@ -32,14 +38,13 @@ macro_rules! bootstrapping {
     }};
 }
 
-#[allow(unused_variables)]
-fn runtimes(c: &mut Criterion) {
+fn runtimes(_c: &mut Criterion) {
     #[cfg(feature = "enable-cuda")]
-    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Cuda, poulpy_gpu_portable::Cuda);
+    bootstrapping!(_c, poulpy_gpu_portable::NTT4x30Cuda, poulpy_gpu_portable::Cuda);
     #[cfg(feature = "enable-hip")]
-    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Hip, poulpy_gpu_portable::Hip);
+    bootstrapping!(_c, poulpy_gpu_portable::NTT4x30Hip, poulpy_gpu_portable::Hip);
     #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
-    bootstrapping!(c, poulpy_gpu_portable::NTT4x30Wgpu, poulpy_gpu_portable::Wgpu);
+    bootstrapping!(_c, poulpy_gpu_portable::NTT4x30Wgpu, poulpy_gpu_portable::Wgpu);
 }
 
 criterion_group! {

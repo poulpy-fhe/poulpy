@@ -44,7 +44,7 @@ pub use super::{
     },
     gbfv_bootstrapping::{
         GBFVBenchSet, GBFVMagmaSet, GBFVNttSet, bench_gbfv_bootstrapping, bench_gbfv_bootstrapping_replayed_with_client,
-        bench_gbfv_bootstrapping_with_client, gbfv_bootstrap_ops, gbfv_bootstrapping_step_ops,
+        bench_gbfv_bootstrapping_with_client,
     },
 };
 /// The parameter sets of the GBFV bootstrapping benchmarks.

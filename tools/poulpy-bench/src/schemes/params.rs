@@ -240,6 +240,7 @@ impl Display for GbfvBootstrappingBenchParams {
 /// [`GBFVBootstrappingPreset::N14_NTT`]), each without and with the schedule, and each step of each. A target
 /// runs the points of one set, which its marker names (`GBFVBenchSet`).
 pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
+    // Public as every sweep: the GBFV bootstrapping targets filter it by parameter set.
     let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
     for set in [GBFVBootstrappingPreset::N14_MAGMA, GBFVBootstrappingPreset::N14_NTT] {
         for ring in [true, false] {
