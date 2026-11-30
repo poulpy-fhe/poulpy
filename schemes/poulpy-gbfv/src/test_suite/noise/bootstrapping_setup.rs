@@ -815,7 +815,7 @@ where
 /// library's calibration ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed
 /// source, 1 bit per point), reports the schedules and checks them against the pinned presets of
 /// the `N = 2^14` tests as floors (`check_calibration`): the worst case may not fall more than
-/// [`WORST_CASE_FLOOR_BITS`] below the pinned one, a change that grows the noise past that fails
+/// `WORST_CASE_FLOOR_BITS` below the pinned one, a change that grows the noise past that fails
 /// here until the presets are re-calibrated and re-pinned, and the pinned schedule, and the
 /// calibrated one when it differs, keep on ten fresh secrets, none of the calibration's, a noise
 /// budget within 5 bits of their own without a schedule or of the worst case.

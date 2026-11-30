@@ -592,7 +592,7 @@ where
 /// of the subring of degree `nb_slots`, encrypted under the modulus CoeffToSlot runs under,
 /// `p^2` for ring bootstrapping and `p` for field bootstrapping, becomes, once switched to `t^2`
 /// or `t`, one whose slot `sp k` holds its coefficient at `sp j(k)` modulo `p^2` or `p`,
-/// `sp = dim / nb_slots`, `j` [`Host::slot_to_coeff_position`]. The constant folded into the last
+/// `sp = dim / nb_slots`, `j` the position SlotToCoeff moves a slot to. The constant folded into the last
 /// stage, `beta^2` or `beta`, cancels the switch: a plaintext `x` modulo `p` is `x / beta`
 /// modulo `t`. For ring bootstrapping this checks the lifted defining moduli, from `t^2` and
 /// `p^2`: their flattening of the constants keeps these slots modulo `p^2`.
@@ -680,7 +680,7 @@ where
 /// one slot, against the same bootstrapping without a schedule. Each decrypts to the expected slots
 /// into a destination at the precision of its last step, with a noise budget within 5 bits of the
 /// run without a schedule or of the worst case the calibration measured without one, and the run
-/// without a schedule keeps its budget above that worst case less [`WORST_CASE_FLOOR_BITS`]; the
+/// without a schedule keeps its budget above that worst case less the 2-bit floor of the pins; the
 /// input is left unchanged. The preparation refuses a schedule with another number of stages or
 /// with a precision of zero or above the ciphertexts'.
 pub fn test_gbfv_bootstrap_levels<BE>(module: &Module<BE>)
