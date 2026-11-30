@@ -41,6 +41,16 @@ pub(crate) trait AddTestOps<BE: Backend> {
     ) -> Result<()>
     where
         BE: GBFVAddImpl;
+
+    /// Computes `dst += a`, in an arena of exactly its query.
+    fn add_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
+    where
+        BE: GBFVAddImpl;
+
+    /// Computes `dst += pt`, in an arena of exactly its query.
+    fn add_pt_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>) -> Result<()>
+    where
+        BE: GBFVAddImpl;
 }
 
 impl<BE: Backend> AddTestOps<BE> for Module<BE> {
@@ -76,6 +86,24 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     {
         with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
             self.gbfv_add_pt(dst, a, pt, scratch)
+        })
+    }
+
+    fn add_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
+    where
+        BE: GBFVAddImpl,
+    {
+        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
+            self.gbfv_add_assign(dst, a, scratch)
+        })
+    }
+
+    fn add_pt_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>) -> Result<()>
+    where
+        BE: GBFVAddImpl,
+    {
+        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
+            self.gbfv_add_pt_assign(dst, pt, scratch)
         })
     }
 }

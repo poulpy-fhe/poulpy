@@ -23,15 +23,17 @@ use crate::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
             decrypt,
         },
+        mul::MulTestOps,
     },
 };
 
 /// An automorphism `X -> X^g` with `g = 1` modulo the index `2 n_t` of the plaintext modulus
 /// encrypts the image of the message modulo `t`, for every test modulus and up to three such
 /// `g` (`-1` among them for an integer `t`): `gbfv_automorphism` into a dirtied
-/// destination, `gbfv_automorphism_assign`, and into a narrower destination from an
-/// unnormalized ciphertext. The identity, the only allowed element for a `t` that needs the
-/// whole ring, takes no key. Every result records `t` and no noise estimate.
+/// destination and into a narrower destination from an unnormalized ciphertext, and
+/// `gbfv_automorphism_assign`, which gives the bits and metadata of the former. The identity, the
+/// only allowed element for a `t` that needs the whole ring, takes no key. Every result records
+/// `t` and no noise estimate.
 pub fn test_gbfv_automorphism<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
@@ -72,10 +74,13 @@ where
             module.automorphism_into(g, &mut res, &ct, &keys).unwrap();
             check(&res, &prepared, &image, &format!("g={g}, into"));
 
-            let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            module.encrypt(&mut acc, &pt, &prepared, &sk, &mut sources);
+            let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
             module.automorphism_assign(g, &mut acc, &keys).unwrap();
-            check(&acc, &prepared, &image, &format!("g={g}, assign"));
+            assert!(
+                CiphertextState::of::<BE>(&acc) == CiphertextState::of::<BE>(&res),
+                "t={:?}, g={g}: the automorphism in place differs from the one into a destination",
+                ptxt_mod.ptxt_mod()
+            );
 
             let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
             HostCiphertext::dirty::<BE>(&mut res_narrow, 0xA5);

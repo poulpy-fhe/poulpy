@@ -1,6 +1,5 @@
 //! Ciphertext and plaintext addition and their refusals.
 
-use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
@@ -23,23 +22,15 @@ use crate::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
             decrypt,
         },
+        mul::MulTestOps,
     },
 };
 
-/// Computes `dst += a`, in an arena of exactly its query.
-fn add_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
-where
-    BE: GBFVAddImpl<ZnxWord = i64>,
-{
-    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst), |scratch| {
-        module.gbfv_add_assign(dst, a, scratch)
-    })
-}
-
 /// Addition encrypts the sum of the messages modulo `t`, for every test modulus and unreduced
 /// messages: `gbfv_add` into a dirtied destination of the operands' precision, where the
-/// limbs add as they are, and `gbfv_add_assign`; then, into destinations of a lower precision,
-/// both from the unnormalized sum, which they normalize. Every result records `t` and no noise
+/// limbs add as they are; then, into destinations of a lower precision, both forms from the
+/// unnormalized sum, which they normalize. `gbfv_add_assign` gives the bits and metadata of
+/// `gbfv_add` into a destination of its layout. Every result records `t` and no noise
 /// estimate.
 pub fn test_gbfv_add<BE>(module: &Module<BE>)
 where
@@ -89,9 +80,13 @@ where
         module.add_into(&mut res, &ct_a, &ct_b).unwrap();
         check(&res, &prepared, &Host::sum(&m_a, &m_b), "into");
 
-        let mut acc: GBFVCiphertextOwned<BE> = encrypted(&pt_a, &mut sources);
-        add_assign(module, &mut acc, &ct_b).unwrap();
-        check(&acc, &prepared, &Host::sum(&m_a, &m_b), "assign");
+        let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct_a);
+        module.add_assign(&mut acc, &ct_b).unwrap();
+        assert!(
+            CiphertextState::of::<BE>(&acc) == CiphertextState::of::<BE>(&res),
+            "t={:?}: the sum in place differs from the sum into a destination",
+            ptxt_mod.ptxt_mod()
+        );
 
         // `res` is unnormalized and has more limbs than the narrow destinations.
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&res));
@@ -107,12 +102,20 @@ where
 
         let mut acc_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
         module.encrypt(&mut acc_narrow, &pt_b, &prepared_narrow, &sk, &mut sources);
-        add_assign(module, &mut acc_narrow, &res).unwrap();
+        let mut into_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+        HostCiphertext::dirty::<BE>(&mut into_narrow, 0x5A);
+        module.add_into(&mut into_narrow, &acc_narrow, &res).unwrap();
+        module.add_assign(&mut acc_narrow, &res).unwrap();
         check(
             &acc_narrow,
             &prepared_narrow,
             &Host::sum(&Host::sum(&m_a, &m_b), &m_b),
             "assign into a narrower destination",
+        );
+        assert!(
+            CiphertextState::of::<BE>(&acc_narrow) == CiphertextState::of::<BE>(&into_narrow),
+            "t={:?}: the narrow sum in place differs from the sum into a destination",
+            ptxt_mod.ptxt_mod()
         );
     }
 }
@@ -155,14 +158,14 @@ where
         &mut dst,
         false,
         "gbfv_add_assign: operands record different plaintext moduli",
-        |dst| add_assign(module, dst, &ct),
+        |dst| module.add_assign(dst, &ct),
     );
     let mut fresh_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     CiphertextState::assert_refused::<BE>(
         &mut fresh_dst,
         true,
         "gbfv_add_assign: an operand records no plaintext modulus",
-        |dst| add_assign(module, dst, &ct),
+        |dst| module.add_assign(dst, &ct),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     CiphertextState::assert_refused::<BE>(
@@ -212,22 +215,13 @@ where
     }
 }
 
-/// Computes `dst += pt`, in an arena of exactly its query.
-fn add_pt_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>) -> Result<()>
-where
-    BE: GBFVAddImpl,
-{
-    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst), |scratch| {
-        module.gbfv_add_pt_assign(dst, pt, scratch)
-    })
-}
-
 /// Adding a plaintext, scaled once beforehand, encrypts the sum of the messages modulo `t`,
 /// for every test modulus, an unreduced plaintext at the ciphertext degree, one of a quarter
 /// of it and ones of degrees 4 and 1, below the backend's minimum degree:
-/// `gbfv_add_pt` into a dirtied destination of the ciphertext's precision,
-/// `gbfv_add_pt_assign`, and `gbfv_add_pt` into a destination of a lower precision from
-/// an unnormalized sum, which it normalizes. Every result records `t` and no noise estimate.
+/// `gbfv_add_pt` into a dirtied destination of the ciphertext's precision, and into a
+/// destination of a lower precision from an unnormalized sum, which it normalizes;
+/// `gbfv_add_pt_assign` gives the bits and metadata of `gbfv_add_pt` into a destination of its
+/// layout. Every result records `t` and no noise estimate.
 pub fn test_gbfv_add_pt<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl,
@@ -277,10 +271,13 @@ where
             module.add_pt_into(&mut res, &ct_a, &pt_b_scaled).unwrap();
             check(&res, &prepared, &m_ab, "into");
 
-            let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            module.encrypt(&mut acc, &pt_a, &prepared, &sk, &mut sources);
-            add_pt_assign(module, &mut acc, &pt_b_scaled).unwrap();
-            check(&acc, &prepared, &m_ab, "assign");
+            let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct_a);
+            module.add_pt_assign(&mut acc, &pt_b_scaled).unwrap();
+            assert!(
+                CiphertextState::of::<BE>(&acc) == CiphertextState::of::<BE>(&res),
+                "t={:?}, pt_n={pt_n}: the sum in place differs from the sum into a destination",
+                ptxt_mod.ptxt_mod()
+            );
 
             // `twice` is unnormalized and has more limbs than the narrow destination.
             let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);

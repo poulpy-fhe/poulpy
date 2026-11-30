@@ -11,12 +11,13 @@ use crate::{
         add::AddTestOps,
         encoding::EncodingTestOps,
         encryption::{CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule},
+        mul::MulTestOps,
     },
 };
 
 /// Ciphertext and plaintext addition agree on two backends, digit for digit and in their
-/// metadata, into a destination of the operands' precision and into a narrower one from an
-/// unnormalized operand. The ciphertexts are encrypted once, on the reference, and transferred to the
+/// metadata, into a destination of the operands' precision, into a narrower one from an
+/// unnormalized operand and in place. The ciphertexts are encrypted once, on the reference, and transferred to the
 /// tested backend: the test is independent of encryption, so it runs under
 /// [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_add_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
@@ -55,7 +56,7 @@ where
         index: usize,
         [ct_a, ct_b]: &[GBFVCiphertextOwned<BE>; 2],
         fill: u8,
-    ) -> [GBFVCiphertextOwned<BE>; 4]
+    ) -> [GBFVCiphertextOwned<BE>; 6]
     where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -71,17 +72,20 @@ where
         let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n / 4, 200 + index as u64, 52), CT_BASE2K);
         let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt.encoded_k());
         let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &narrow, pt.encoded_k());
+        let scaled = module.scale_plaintext(&pt, &prepared);
         let mut res_pt: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         HostCiphertext::dirty::<BE>(&mut res_pt, fill);
-        module
-            .add_pt_into(&mut res_pt, ct_a, &module.scale_plaintext(&pt, &prepared))
-            .unwrap();
+        module.add_pt_into(&mut res_pt, ct_a, &scaled).unwrap();
+        let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
+        module.add_assign(&mut acc, ct_b).unwrap();
+        let mut acc_pt: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
+        module.add_pt_assign(&mut acc_pt, &scaled).unwrap();
         let mut res_pt_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
         HostCiphertext::dirty::<BE>(&mut res_pt_narrow, fill);
         module
             .add_pt_into(&mut res_pt_narrow, &res, &module.scale_plaintext(&pt, &prepared_narrow))
             .unwrap();
-        [res, res_narrow, res_pt, res_pt_narrow]
+        [res, res_narrow, res_pt, res_pt_narrow, acc, acc_pt]
     }
 
     for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
@@ -94,6 +98,8 @@ where
             "into a narrower destination",
             "plaintext into",
             "plaintext into a narrower destination",
+            "in place",
+            "plaintext in place",
         ]) {
             assert!(
                 ct_ref.noise().is_none(),
