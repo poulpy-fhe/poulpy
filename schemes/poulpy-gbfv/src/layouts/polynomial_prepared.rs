@@ -1,6 +1,6 @@
 //! A polynomial with integer coefficients, precomputed for its homomorphic evaluation.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use dashu_int::IBig;
 use poulpy_core::layouts::{Basis, GLWEPlaintextAlloc, ModuleCoreAlloc, Parity, SplitStrategy, TorusPrecision};
@@ -204,5 +204,20 @@ impl<BE: Backend> GBFVInfos for GBFVPolynomialPrepared<BE> {
     /// The plaintext modulus the coefficients are precomputed for, once prepared.
     fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
         self.ptxt_mod.as_ref()
+    }
+}
+
+/// The degree, split, parity, precision drop and whether it is prepared; the prepared
+/// coefficients are opaque.
+impl<BE: Backend> fmt::Debug for GBFVPolynomialPrepared<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVPolynomialPrepared")
+            .field("degree", &self.degree)
+            .field("base", &self.base())
+            .field("parity", &self.parity)
+            .field("level_drop", &self.level_drop.as_usize())
+            .field("baby_steps", &self.baby_steps.len())
+            .field("prepared", &self.ptxt_mod.is_some())
+            .finish()
     }
 }

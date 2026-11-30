@@ -127,8 +127,7 @@ where
     let refused = |coeffs: &[IBig], parity: Parity, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>, message: &str| {
         let err = module
             .prepare_polynomial(coeffs, None, parity, ptxt_mod)
-            .err()
-            .expect("refused");
+            .expect_err("refused");
         assert_eq!(err.to_string(), message);
     };
     let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
@@ -168,8 +167,7 @@ where
     let el50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(512, 3, 20), BASE2K[1]);
     let err = module
         .prepare_polynomial(&case.f, Some(&el50), Parity::Odd, &case.prepared)
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert_eq!(
         err.to_string(),
         "gbfv_polynomial_prepare_host: plaintext and ciphertext base2k differ"

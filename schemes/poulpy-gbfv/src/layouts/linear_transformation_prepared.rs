@@ -1,5 +1,7 @@
 //! A slot-matrix linear transformation, prepared for its homomorphic evaluation.
 
+use std::fmt;
+
 use dashu_int::ops::{BitTest, UnsignedAbs};
 use poulpy_core::{
     LinearTransformationPrepared,
@@ -121,5 +123,20 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
     /// applies: those of [`GBFVLinearTransformation::galois_elements`](super::GBFVLinearTransformation::galois_elements).
     pub fn galois_elements(&self, n: Degree) -> Vec<i64> {
         GBFVLinearTransformation::transform_galois_elements(&self.transform, n)
+    }
+}
+
+/// The degrees, digit width, width of the constants and schedule sizes; the prepared constants
+/// are opaque.
+impl<BE: Backend> fmt::Debug for GBFVLinearTransformationPrepared<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVLinearTransformationPrepared")
+            .field("n", &self.n)
+            .field("dim", &self.dim)
+            .field("base2k", &self.base2k.as_usize())
+            .field("width", &self.width.as_usize())
+            .field("baby_steps", &self.plan.baby_galois.len())
+            .field("giant_steps", &self.plan.giant_galois.len())
+            .finish()
     }
 }

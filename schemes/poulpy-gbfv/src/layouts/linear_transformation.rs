@@ -1,5 +1,7 @@
 //! A slot-matrix linear transformation, precomputed for its evaluation by automorphisms.
 
+use std::fmt;
+
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::{Degree, LinearTransformation};
 use poulpy_hal::layouts::{Ring, Standard};
@@ -78,5 +80,26 @@ impl GBFVLinearTransformation {
     /// [`Self::galois_elements`] of the schedule `transform`, which the prepared map shares.
     pub(crate) fn transform_galois_elements<T>(transform: &LinearTransformation<T>, n: Degree) -> Vec<i64> {
         transform.galois_elements(Standard::CYCLOTOMIC_ORDER_FACTOR * n.as_usize() as i64)
+    }
+}
+
+/// The degrees, moduli and schedule sizes; the constants are not printed.
+impl fmt::Debug for GBFVLinearTransformation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVLinearTransformation")
+            .field("n", &self.n)
+            .field("dim", &self.dim)
+            .field("modulus", &self.modulus)
+            .field(
+                "defining_modulus_n",
+                &self.defining_modulus.as_ref().map(GBFVPlaintextModulus::n),
+            )
+            .field("baby_steps", &self.transform.baby_galois.len())
+            .field("giant_steps", &self.transform.giant_steps.len())
+            .field(
+                "diagonals",
+                &self.transform.giant_steps.iter().map(|gs| gs.diagonals.len()).sum::<usize>(),
+            )
+            .finish()
     }
 }

@@ -1,6 +1,6 @@
 //! The GBFV plaintext prepared as the right operand of a ciphertext multiplication.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use poulpy_core::layouts::{Base2K, Degree, GLWEInfos, GLWEPlaintextLayout, LWEInfos, Rank, TorusPrecision};
 use poulpy_hal::{
@@ -107,5 +107,15 @@ impl<BE: Backend> GLWEInfos for GBFVRightOperandPrepared<BE> {
 impl<BE: Backend> CnvPVecRToBackendRef<BE> for GBFVRightOperandPrepared<BE> {
     fn to_backend_ref(&self) -> CnvPVecRBackendRef<'_, BE> {
         self.prep.to_backend_ref()
+    }
+}
+
+/// The layout and whether it is prepared; the prepared operand is opaque.
+impl<BE: Backend> fmt::Debug for GBFVRightOperandPrepared<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVRightOperandPrepared")
+            .field("layout", &self.layout)
+            .field("prepared", &self.ptxt_mod.is_some())
+            .finish()
     }
 }
