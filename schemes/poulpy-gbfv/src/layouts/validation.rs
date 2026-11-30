@@ -456,7 +456,7 @@ where
 {
     let key = tsk
         .get_tensor_key(tensor_k)
-        .map_err(|_| anyhow::anyhow!("{op}: the tensor key does not cover the product"))?;
+        .map_err(|e| anyhow::Error::new(e).context(format!("{op}: the tensor key does not cover the product")))?;
     ensure!(key.base2k() == res.base2k(), "{op}: tensor key and ciphertext base2k differ");
     ensure!(key.rank_out() == res.rank(), "{op}: tensor key and ciphertext ranks differ");
     Ok(key)
@@ -754,9 +754,9 @@ where
     D: GLWEInfos,
     H: GetAutomorphismKey<BE>,
 {
-    let key = keys
-        .get_automorphism_key(galois, k)
-        .map_err(|_| anyhow::anyhow!("{op}: no automorphism key for X -> X^{galois} covering the input"))?;
+    let key = keys.get_automorphism_key(galois, k).map_err(|e| {
+        anyhow::Error::new(e).context(format!("{op}: no automorphism key for X -> X^{galois} covering the input"))
+    })?;
     ensure!(
         key.base2k() == res.base2k(),
         "{op}: automorphism key and ciphertext base2k differ"
