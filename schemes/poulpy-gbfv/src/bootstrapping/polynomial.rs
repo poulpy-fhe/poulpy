@@ -9,7 +9,7 @@ use dashu_int::{IBig, UBig, ops::RemEuclid};
 
 use crate::{
     layouts::is_prime,
-    numerics::{poly_div_monic, poly_mul, poly_pow_mod, pow_mod},
+    numerics::{poly_div_monic, poly_interpolate, poly_mul, poly_pow_mod, trimmed},
 };
 
 /// The lowest digit removal polynomial modulo `p^2` for inputs with noise in `[-B, B]`: an
@@ -86,10 +86,7 @@ pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<
     for (k, c) in remainder.into_iter().enumerate() {
         f[k] = (&f[k] + c) % &q;
     }
-    while f.len() > 1 && f.last() == Some(&UBig::ZERO) {
-        f.pop();
-    }
-    Ok(f)
+    Ok(trimmed(f))
 }
 
 /// Symmetry of a lookup table that `lut_polynomial` also imposes on the negated inputs,
@@ -108,7 +105,7 @@ pub enum LutSymmetry {
 /// `[-B, B]`: an integer polynomial `f` with `f(scale m + e) = lut[m]` modulo `p` for every
 /// message `m` in `[0, lut.len())` and every `e` in `[-B, B]`, Magma's
 /// `GetLutPolynomialOverField`. Its coefficients, lowest degree first, lie in `[0, p)`, without
-/// trailing zeros.
+/// trailing zeros: none for a table of zeros modulo `p`.
 ///
 /// The auxiliary modulus is `lut.len()`. Magma's defaults are `scale = floor(p / lut.len())` and
 /// the identity table `lut[m] = m`, which removes the noise only; the table entries are taken
@@ -169,65 +166,7 @@ pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], sym
     }
 
     let (xs, ys): (Vec<UBig>, Vec<UBig>) = points.into_iter().unzip();
-    let mut f: Vec<UBig> = interpolate(&xs, &ys, p);
-    while f.len() > 1 && f.last() == Some(&UBig::ZERO) {
-        f.pop();
-    }
-    Ok(f)
-}
-
-/// The polynomial of degree below `xs.len()` through the points `(xs[i], ys[i])` modulo the
-/// prime `p`, the `xs` distinct and reduced, on `xs.len()` coefficients.
-///
-/// Lagrange's formula over `M(x) = prod_i (x - x_i)`: the weights `1 / M'(x_i)`, with
-/// `M'(x_i) = prod_{j != i} (x_i - x_j)`, are inverted together by Montgomery's trick, and each
-/// `M(x) / (x - x_i)` comes from `M` by synthetic division: `O(k^2)` products and one inversion.
-fn interpolate(xs: &[UBig], ys: &[UBig], p: &UBig) -> Vec<UBig> {
-    let k: usize = xs.len();
-    let sub = |a: &UBig, b: &UBig| -> UBig { if a >= b { a - b } else { a + p - b } };
-
-    // `M(x)`, monic of degree `k`.
-    let mut master: Vec<UBig> = vec![UBig::ONE];
-    for x in xs {
-        master = poly_mul(&master, &[sub(&UBig::ZERO, x), UBig::ONE], p);
-    }
-
-    // `M'(x_i)`, then their inverses: prefix products, one inversion, then back.
-    let derivatives: Vec<UBig> = (0..k)
-        .map(|i| {
-            (0..k)
-                .filter(|&j| j != i)
-                .fold(UBig::ONE, |acc, j| acc * sub(&xs[i], &xs[j]) % p)
-        })
-        .collect();
-    let mut prefix: Vec<UBig> = Vec::with_capacity(k + 1);
-    prefix.push(UBig::ONE);
-    for d in &derivatives {
-        let last: UBig = prefix[prefix.len() - 1].clone();
-        prefix.push(last * d % p);
-    }
-    let mut inverse: UBig = pow_mod(&prefix[k], &(p - UBig::from(2u8)), p);
-    let mut weights: Vec<UBig> = vec![UBig::ZERO; k];
-    for i in (0..k).rev() {
-        weights[i] = &inverse * &prefix[i] % p;
-        inverse = inverse * &derivatives[i] % p;
-    }
-
-    // `sum_i y_i w_i M(x) / (x - x_i)`.
-    let mut f: Vec<UBig> = vec![UBig::ZERO; k];
-    for i in 0..k {
-        let c: UBig = &ys[i] * &weights[i] % p;
-        if c == UBig::ZERO {
-            continue;
-        }
-        // Synthetic division of `M` by `x - x_i`: `q_{k-1} = 1`, `q_{j-1} = m_j + x_i q_j`.
-        let mut q: UBig = UBig::ZERO;
-        for j in (1..=k).rev() {
-            q = (&master[j] + &xs[i] * q) % p;
-            f[j - 1] = (&f[j - 1] + &c * &q) % p;
-        }
-    }
-    f
+    Ok(trimmed(poly_interpolate(&xs, &ys, p)))
 }
 
 #[cfg(test)]

@@ -13,11 +13,11 @@
 //!   the lowest digit removal polynomial by [`ring_post_multiplier`].
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, ops::RemEuclid};
+use dashu_int::{IBig, UBig};
 
 use crate::{
     layouts::{GBFVPlaintextModulus, is_prime},
-    numerics::{negacyclic_mul, poly_inverse_mod, trimmed},
+    numerics::{negacyclic_mul, poly_inverse_mod, poly_reduced, poly_scaled},
 };
 
 /// `beta = p / t`, `p` the characteristic of `t`, in the subring of `t`, of degree `t.n()`:
@@ -78,7 +78,7 @@ pub(crate) fn field_multiplier(
     let scale: UBig = field_scale(t, auxiliary_modulus)?;
     let factor: UBig = trace_factor(t, n, nb_slots)? * scale;
     let inverse: Vec<UBig> = inverse_mod_t(t, &beta(t)?)?;
-    Ok(scaled(&inverse, &factor, t.n()))
+    Ok(poly_scaled(&inverse, &factor, t.n()))
 }
 
 /// The post-multiplier of ring bootstrapping, the factor of every coefficient of its lowest
@@ -94,7 +94,7 @@ pub(crate) fn field_multiplier(
 pub(crate) fn ring_post_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<Vec<IBig>> {
     let factor: UBig = trace_factor(t, n, nb_slots)?;
     let inverse: Vec<UBig> = inverse_mod_t(t, &beta_square(t)?)?;
-    Ok(scaled(&inverse, &factor, t.n()))
+    Ok(poly_scaled(&inverse, &factor, t.n()))
 }
 
 /// The prime characteristic `p` of `t`, refusing a `t` that is not a prime of degree one.
@@ -121,15 +121,6 @@ fn trace_factor(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<U
     Ok(UBig::from(n / nb_slots))
 }
 
-/// `a` times `factor`, on `n` coefficients.
-fn scaled(a: &[UBig], factor: &UBig, n: usize) -> Vec<IBig> {
-    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
-    for (r, c) in res.iter_mut().zip(a) {
-        *r = IBig::from(c * factor);
-    }
-    res
-}
-
 /// The inverse of `a` modulo `t` over `F_p[X]`, `p` the characteristic of `t`, as Magma's
 /// `InverseMod(Fpz!a, Fpz!t)`, its coefficients in `[0, p)`; `[1]` for an integer `t`, as Magma
 /// takes it.
@@ -138,20 +129,16 @@ fn inverse_mod_t(t: &GBFVPlaintextModulus, a: &[IBig]) -> Result<Vec<UBig>> {
         return Ok(vec![UBig::ONE]);
     }
     let p: &UBig = t.characteristic();
-    let modulus: Vec<UBig> = reduce_poly(t.ptxt_mod(), p);
-    poly_inverse_mod(&reduce_poly(a, p), &modulus, p)
+    let modulus: Vec<UBig> = poly_reduced(t.ptxt_mod(), p);
+    poly_inverse_mod(&poly_reduced(a, p), &modulus, p)
         .ok_or_else(|| anyhow::anyhow!("bootstrapping constants: beta is not invertible modulo t"))
-}
-
-/// `a` with its coefficients reduced into `[0, p)` and its leading zeros removed.
-fn reduce_poly(a: &[IBig], p: &UBig) -> Vec<UBig> {
-    let modulus: IBig = IBig::from(p.clone());
-    trimmed(a.iter().map(|c| c.rem_euclid(&modulus)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dashu_int::ops::RemEuclid;
+
     use crate::numerics::{inverse_mod_p, poly_div_rem, poly_mul};
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
@@ -180,8 +167,8 @@ mod tests {
     /// defines its inverse, `p` the characteristic of `t` (modulo `p` alone for an integer `t`).
     fn mul_mod_t(t: &GBFVPlaintextModulus, a: &[IBig], b: &[IBig]) -> Vec<UBig> {
         let p: &UBig = t.characteristic();
-        let product: Vec<UBig> = poly_mul(&reduce_poly(a, p), &reduce_poly(b, p), p);
-        let modulus: Vec<UBig> = reduce_poly(t.ptxt_mod(), p);
+        let product: Vec<UBig> = poly_mul(&poly_reduced(a, p), &poly_reduced(b, p), p);
+        let modulus: Vec<UBig> = poly_reduced(t.ptxt_mod(), p);
         if modulus.len() <= 1 {
             return product;
         }
@@ -226,7 +213,7 @@ mod tests {
             assert_eq!(multiplier.len(), t.n(), "{context}: in the subring of t");
             let want: IBig = IBig::from(scale) * &factor;
             let beta: Vec<IBig> = beta(&t).unwrap();
-            let want_mod_p: Vec<UBig> = reduce_poly(std::slice::from_ref(&want), t.characteristic());
+            let want_mod_p: Vec<UBig> = poly_reduced(std::slice::from_ref(&want), t.characteristic());
             assert_eq!(mul_mod_t(&t, &beta, &multiplier), want_mod_p, "{context}: multiplier");
             assert!(
                 congruent_in_ring(&t, &beta, &multiplier, &want),
@@ -234,7 +221,7 @@ mod tests {
             );
             let post: Vec<IBig> = ring_post_multiplier(&t, n, nb_slots).unwrap();
             let beta_square: Vec<IBig> = beta_square(&t).unwrap();
-            let want_mod_p: Vec<UBig> = reduce_poly(std::slice::from_ref(&factor), t.characteristic());
+            let want_mod_p: Vec<UBig> = poly_reduced(std::slice::from_ref(&factor), t.characteristic());
             assert_eq!(mul_mod_t(&t, &beta_square, &post), want_mod_p, "{context}: post-multiplier");
             assert!(
                 congruent_in_ring(&t, &beta_square, &post, &factor),

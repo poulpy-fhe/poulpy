@@ -21,9 +21,12 @@ use std::{collections::BTreeSet, sync::Arc};
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
 
+use poulpy_hal::layouts::{Module, ScratchArena};
+
 use crate::{
+    api::GBFVLinearTransformationHostOps,
     encoding::GBFVSparseMatrix,
-    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus},
+    layouts::{GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVLinearTransformation, GBFVPlaintextModulus},
     numerics::{galois_inverse, negacyclic_mul, ring_automorphism},
     oep::GBFVEncodingImpl,
 };
@@ -360,6 +363,47 @@ impl GBFVEvalMapRoots {
         }
         Ok(factors)
     }
+}
+
+/// Precomputes the stages `groups` at degree `dim`, each flattened modulo its defining modulus,
+/// `first` folded into the first and `last` into the last (their product into a single one),
+/// as Magma's `AddLinearTransformations` folds `first_folding_const` and `last_folding_const`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn precompute_stages<BE>(
+    module: &Module<BE>,
+    moduli: &GBFVBootstrappingModuli<BE>,
+    groups: &[GBFVSparseMatrix],
+    defining: &[Arc<GBFVPlaintextModulus>],
+    dim: usize,
+    first: Option<&[IBig]>,
+    last: Option<&[IBig]>,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<Vec<GBFVLinearTransformation>>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    Module<BE>: GBFVLinearTransformationHostOps<BE>,
+{
+    let stages: usize = groups.len();
+    groups
+        .iter()
+        .zip(defining)
+        .enumerate()
+        .map(|(index, (matrix, modulus))| {
+            let folding: Option<Vec<IBig>> = match (first.filter(|_| index == 0), last.filter(|_| index + 1 == stages)) {
+                (Some(a), Some(b)) => Some(negacyclic_mul(a, b)),
+                (Some(a), None) | (None, Some(a)) => Some(a.to_vec()),
+                (None, None) => None,
+            };
+            module.gbfv_linear_transformation_encode_host(
+                matrix,
+                dim,
+                folding.as_deref(),
+                Some(modulus),
+                moduli.encoder(),
+                scratch,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

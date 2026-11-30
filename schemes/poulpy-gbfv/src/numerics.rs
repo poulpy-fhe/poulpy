@@ -1,7 +1,11 @@
 //! Host arithmetic of the setup: integers and polynomials with big-integer coefficients, in
 //! `Z[X] / (X^n + 1)`, over `Z / q` and over a prime field.
 
-use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
+use dashu_int::{
+    IBig, UBig,
+    fast_div::ConstDivisor,
+    ops::{BitTest, RemEuclid},
+};
 
 /// `x mod m` in `[0, m)`.
 pub(crate) fn reduce(x: &IBig, m: &UBig) -> UBig {
@@ -201,6 +205,81 @@ pub(crate) fn poly_inverse_mod(a: &[UBig], m: &[UBig], p: &UBig) -> Option<Vec<U
     let c: UBig = inverse_mod_p(&r0[0], p);
     let (_, inverse) = poly_div_rem(&trimmed(poly_mul(&s0, &[c], p)), m, p);
     Some(inverse)
+}
+
+/// The coefficients of `f`, in `[0, q)`, as their centered representatives modulo the odd `q`.
+pub(crate) fn poly_centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
+    let modulus: IBig = IBig::from(q.clone());
+    f.iter().map(|c| centered_rem(IBig::from(c.clone()), &modulus)).collect()
+}
+
+/// `a` with its coefficients reduced into `[0, p)` and its leading zeros removed.
+pub(crate) fn poly_reduced(a: &[IBig], p: &UBig) -> Vec<UBig> {
+    let modulus: IBig = IBig::from(p.clone());
+    trimmed(a.iter().map(|c| c.rem_euclid(&modulus)).collect())
+}
+
+/// `a` times `factor`, on `n` coefficients.
+pub(crate) fn poly_scaled(a: &[UBig], factor: &UBig, n: usize) -> Vec<IBig> {
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (r, c) in res.iter_mut().zip(a) {
+        *r = IBig::from(c * factor);
+    }
+    res
+}
+
+/// The polynomial of degree below `xs.len()` through the points `(xs[i], ys[i])` modulo the
+/// prime `p`, the `xs` distinct and reduced, on `xs.len()` coefficients.
+///
+/// Lagrange's formula over `M(x) = prod_i (x - x_i)`: the weights `1 / M'(x_i)`, with
+/// `M'(x_i) = prod_{j != i} (x_i - x_j)`, are inverted together by Montgomery's trick, and each
+/// `M(x) / (x - x_i)` comes from `M` by synthetic division: `O(k^2)` products and one inversion.
+pub(crate) fn poly_interpolate(xs: &[UBig], ys: &[UBig], p: &UBig) -> Vec<UBig> {
+    let k: usize = xs.len();
+    let sub = |a: &UBig, b: &UBig| -> UBig { if a >= b { a - b } else { a + p - b } };
+
+    // `M(x)`, monic of degree `k`.
+    let mut master: Vec<UBig> = vec![UBig::ONE];
+    for x in xs {
+        master = poly_mul(&master, &[sub(&UBig::ZERO, x), UBig::ONE], p);
+    }
+
+    // `M'(x_i)`, then their inverses: prefix products, one inversion, then back.
+    let derivatives: Vec<UBig> = (0..k)
+        .map(|i| {
+            (0..k)
+                .filter(|&j| j != i)
+                .fold(UBig::ONE, |acc, j| acc * sub(&xs[i], &xs[j]) % p)
+        })
+        .collect();
+    let mut prefix: Vec<UBig> = Vec::with_capacity(k + 1);
+    prefix.push(UBig::ONE);
+    for d in &derivatives {
+        let last: UBig = prefix[prefix.len() - 1].clone();
+        prefix.push(last * d % p);
+    }
+    let mut inverse: UBig = pow_mod(&prefix[k], &(p - UBig::from(2u8)), p);
+    let mut weights: Vec<UBig> = vec![UBig::ZERO; k];
+    for i in (0..k).rev() {
+        weights[i] = &inverse * &prefix[i] % p;
+        inverse = inverse * &derivatives[i] % p;
+    }
+
+    // `sum_i y_i w_i M(x) / (x - x_i)`.
+    let mut f: Vec<UBig> = vec![UBig::ZERO; k];
+    for i in 0..k {
+        let c: UBig = &ys[i] * &weights[i] % p;
+        if c == UBig::ZERO {
+            continue;
+        }
+        // Synthetic division of `M` by `x - x_i`: `q_{k-1} = 1`, `q_{j-1} = m_j + x_i q_j`.
+        let mut q: UBig = UBig::ZERO;
+        for j in (1..=k).rev() {
+            q = (&master[j] + &xs[i] * q) % p;
+            f[j - 1] = (&f[j - 1] + &c * &q) % p;
+        }
+    }
+    f
 }
 
 #[cfg(test)]

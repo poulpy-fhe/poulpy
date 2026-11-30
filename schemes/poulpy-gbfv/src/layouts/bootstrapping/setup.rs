@@ -22,7 +22,7 @@ use crate::{
     },
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
-        eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
+        eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors, precompute_stages},
         polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
     encoding::GBFVSparseMatrix,
@@ -32,7 +32,7 @@ use crate::{
         GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, coeffs::upload_coeffs, layout_at,
         validation::check_scratch,
     },
-    numerics::{centered_rem, negacyclic_mul},
+    numerics::poly_centered,
     oep::{GBFVEncodingImpl, GBFVGridImpl},
 };
 
@@ -292,7 +292,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
             GBFVBootstrappingVariant::Ring { .. } => {
                 let p_square: UBig = p * p;
                 let f: Vec<UBig> = lowest_digit_removal_polynomial(p, params.noise_bound)?;
-                let coeffs: Vec<IBig> = centered(&f, &p_square);
+                let coeffs: Vec<IBig> = poly_centered(&f, &p_square);
                 // The digit removal polynomial is odd, so the evaluation computes only the odd
                 // powers of a baby step and the factors they are made of.
                 ensure!(
@@ -314,7 +314,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
                 // The table's symmetry, which the interpolation imposes, is the polynomial's
                 // parity: the evaluation computes only the powers of that parity.
                 let polynomial = GBFVBootstrappingPolynomial {
-                    coeffs: centered(&f, p),
+                    coeffs: poly_centered(&f, p),
                     el: None,
                     parity: match symmetry {
                         LutSymmetry::None => Parity::Full,
@@ -823,53 +823,6 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
     pub fn galois_elements(&self) -> &[i64] {
         &self.galois_elements
     }
-}
-
-/// Precomputes the stages `groups` at degree `dim`, each flattened modulo its defining modulus,
-/// `first` folded into the first and `last` into the last (their product into a single one),
-/// as Magma's `AddLinearTransformations` folds `first_folding_const` and `last_folding_const`.
-#[allow(clippy::too_many_arguments)]
-fn precompute_stages<BE>(
-    module: &Module<BE>,
-    moduli: &GBFVBootstrappingModuli<BE>,
-    groups: &[GBFVSparseMatrix],
-    defining: &[Arc<GBFVPlaintextModulus>],
-    dim: usize,
-    first: Option<&[IBig]>,
-    last: Option<&[IBig]>,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<Vec<GBFVLinearTransformation>>
-where
-    BE: GBFVEncodingImpl<ZnxWord = i64>,
-    Module<BE>: GBFVLinearTransformationHostOps<BE>,
-{
-    let stages: usize = groups.len();
-    groups
-        .iter()
-        .zip(defining)
-        .enumerate()
-        .map(|(index, (matrix, modulus))| {
-            let folding: Option<Vec<IBig>> = match (first.filter(|_| index == 0), last.filter(|_| index + 1 == stages)) {
-                (Some(a), Some(b)) => Some(negacyclic_mul(a, b)),
-                (Some(a), None) | (None, Some(a)) => Some(a.to_vec()),
-                (None, None) => None,
-            };
-            module.gbfv_linear_transformation_encode_host(
-                matrix,
-                dim,
-                folding.as_deref(),
-                Some(modulus),
-                moduli.encoder(),
-                scratch,
-            )
-        })
-        .collect()
-}
-
-/// The coefficients of `f`, in `[0, q)`, as their centered representatives modulo the odd `q`.
-fn centered(f: &[UBig], q: &UBig) -> Vec<IBig> {
-    let modulus: IBig = IBig::from(q.clone());
-    f.iter().map(|c| centered_rem(IBig::from(c.clone()), &modulus)).collect()
 }
 
 /// The plaintext of `layout` holding the ring element `values`, of a degree dividing that of the
