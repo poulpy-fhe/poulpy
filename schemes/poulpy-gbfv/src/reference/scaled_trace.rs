@@ -94,7 +94,8 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
 
     /// Replaces `res` by its scaled trace onto the subring of degree `subring_n`: the core
     /// `glwe_trace_assign` over the levels `log2(subring_n)..log2(N)`, forward and normalized,
-    /// its keys read at the precision of `res`. `res` keeps its plaintext modulus and no noise
+    /// its keys read at the precision of `res`, within the query it shares with
+    /// [`Self::gbfv_scaled_trace_reference`]. `res` keeps its plaintext modulus and no noise
     /// estimate. Refuses, before writing, the operands
     /// [`GBFVScaledTraceOps::gbfv_scaled_trace_assign`](crate::api::GBFVScaledTraceOps::gbfv_scaled_trace_assign)
     /// documents.
@@ -113,10 +114,10 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_scaled_trace_assign";
         let (_, levels) = check_scaled_trace_operands(OP, self.n(), &*res, &*res, subring_n)?;
         let galois: Vec<i64> = self.glwe_trace_galois_elements(res.n(), levels.clone(), false);
-        let mut bytes: usize = 0;
+        let mut bytes: usize = self.glwe_copy_tmp_bytes(&*res, &*res);
         for &g in &galois {
             let key = check_automorphism_key(OP, &*res, keys, g, res.k())?;
-            bytes = bytes.max(self.glwe_trace_assign_tmp_bytes(&*res, &key));
+            bytes = bytes.max(self.gbfv_scaled_trace_tmp_bytes_reference(&*res, &*res, &key));
         }
         check_scratch(OP, bytes, scratch.available())?;
         self.glwe_trace_assign(res, levels, false, true, keys, scratch);

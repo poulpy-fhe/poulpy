@@ -171,4 +171,16 @@ where
         err.to_string(),
         "gbfv_scaled_trace_assign: the ciphertext records no plaintext modulus"
     );
+    // The in-place form checks the query it shares with the out-of-place form.
+    let mut in_place: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
+    let before = CiphertextState::of::<BE>(&in_place);
+    let err = with_scratch::<BE, _>(bytes - 1, |scratch| {
+        module.gbfv_scaled_trace_assign(Degree(16), &mut in_place, &keys, scratch)
+    })
+    .unwrap_err();
+    assert_eq!(err.to_string(), "gbfv_scaled_trace_assign: scratch below its query");
+    assert!(
+        CiphertextState::of::<BE>(&in_place) == before,
+        "scratch below its query: a refused call wrote the ciphertext"
+    );
 }
