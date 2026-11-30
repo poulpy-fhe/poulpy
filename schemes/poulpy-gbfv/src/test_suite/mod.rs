@@ -407,6 +407,16 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_right_operand_prepared_bytes_of_from_infos() {
+                noise::mul::test_gbfv_right_operand_prepared_bytes_of_from_infos(&module());
+            }
+
+            #[test]
+            fn gbfv_left_operand_prepared_bytes_of_from_infos() {
+                noise::mul::test_gbfv_left_operand_prepared_bytes_of_from_infos(&module());
+            }
+
+            #[test]
             fn gbfv_mul_prepared_rejects_invalid_operands() {
                 noise::mul::test_gbfv_mul_prepared_rejects_invalid_operands(&module());
             }
