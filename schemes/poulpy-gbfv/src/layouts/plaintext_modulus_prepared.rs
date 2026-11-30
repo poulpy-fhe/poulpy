@@ -14,9 +14,8 @@ use poulpy_hal::{
 use super::GBFVPlaintextModulus;
 
 /// The most terms of a plaintext modulus multiplied in the coefficient domain: a sparser `t`
-/// multiplies a ciphertext term by term, a denser one through the transform domain.
-// TODO (Robin): a third path uses the observation that t is often in a relatively small subring: we
-// can use partial FFT to compute the product.
+/// multiplies a ciphertext term by term, a denser one through the transform domain at the
+/// ciphertext degree, even when `t` lies in a small subring.
 pub(crate) const SPARSE_T_MAX_TERMS: usize = 3;
 
 /// Guard bits of the inverse of `t` on the torus, beyond the ciphertext precision and the
