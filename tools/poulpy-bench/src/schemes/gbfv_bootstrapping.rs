@@ -23,7 +23,7 @@ use poulpy_gbfv::{
         GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
         GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
-    layouts::{GBFVBootstrappingKeySource, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
     test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVBootstrappingTestModule, GBFVEncryptionTestModule},
 };
@@ -344,7 +344,7 @@ where
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
         let bytes: usize = {
-            let (dense_to_sparse, sparse_to_dense) = run.keys().encapsulation_keys();
+            let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
             module.gbfv_inner_product_tmp_bytes(
                 run.sparse_k(),
                 &out_layout,
@@ -356,7 +356,7 @@ where
         };
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
         let mut call = move || {
-            let (dense_to_sparse, sparse_to_dense) = run.keys().encapsulation_keys();
+            let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
             module
                 .gbfv_inner_product(
                     run.sparse_k(),

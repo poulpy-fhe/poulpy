@@ -3,12 +3,16 @@
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
+    ComponentNoise,
     api::GLWEBytesOf,
-    layouts::{Degree, GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, LWEInfos, SetK, TorusPrecision},
+    layouts::{
+        Base2K, Degree, Dnum, GGLWEInfos, GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, GetTensorKey, LWEInfos, Rank, SetK,
+        TorusPrecision, prepared::GLWETensorKeyPreparedBackendRef,
+    },
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
 };
 
 use crate::{
@@ -107,8 +111,9 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
         const OP: &str = "gbfv_bootstrap";
         let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
         let tmp_bytes: usize = self.gbfv_bootstrap_tmp_bytes_reference(&*res, a, setup, &keys.keys_layout());
-        check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
-        bootstrap_steps(self, setup, res, a, keys, ring, scratch)
+        let resolved: ResolvedKeys<'_, BE, K> =
+            check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
+        bootstrap_steps(self, setup, res, a, keys, &resolved, ring, scratch)
     }
 }
 
@@ -170,24 +175,109 @@ where
     steps
 }
 
+/// The keys of a bootstrapping its checks resolved, which its steps use as resolved: the tensor key
+/// of the polynomial evaluation and the encapsulation keys of the inner product.
+struct ResolvedKeys<'k, BE: Backend + 'k, K: GBFVBootstrappingKeySource<BE>> {
+    tensor_key: ResolvedTensorKey<'k, BE, K>,
+    dense_to_sparse: &'k K::SwitchingKey,
+    sparse_to_dense: &'k K::SwitchingKey,
+}
+
+/// The tensor key the checks resolved, as the polynomial evaluation reads it: of its layout, and
+/// looked up again from the same source, at the precision of the products the checks resolved it
+/// at, as a prepared key's view cannot be borrowed again.
+struct ResolvedTensorKey<'k, BE: Backend + 'k, K> {
+    keys: &'k K,
+    key: GLWETensorKeyPreparedBackendRef<'k, BE>,
+}
+
+impl<BE: Backend, K: GetTensorKey<BE>> GetTensorKey<BE> for ResolvedTensorKey<'_, BE, K> {
+    fn lookup_tensor_key(&self, k: TorusPrecision) -> poulpy_core::Result<GLWETensorKeyPreparedBackendRef<'_, BE>> {
+        self.keys.lookup_tensor_key(k)
+    }
+}
+
+impl<BE: Backend, K> LWEInfos for ResolvedTensorKey<'_, BE, K> {
+    fn noise(&self) -> Option<ComponentNoise> {
+        self.key.noise()
+    }
+
+    fn n(&self) -> Degree {
+        self.key.n()
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.key.k()
+    }
+
+    fn size(&self) -> usize {
+        self.key.size()
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.key.base2k()
+    }
+
+    fn max_size(&self) -> usize {
+        self.key.max_size()
+    }
+}
+
+impl<BE: Backend, K> GLWEInfos for ResolvedTensorKey<'_, BE, K> {
+    fn rank(&self) -> Rank {
+        self.key.rank()
+    }
+}
+
+impl<BE: Backend, K> GGLWEInfos for ResolvedTensorKey<'_, BE, K> {
+    fn k_aux(&self) -> TorusPrecision {
+        self.key.k_aux()
+    }
+
+    fn dnum(&self) -> Dnum {
+        self.key.dnum()
+    }
+
+    fn k_digit(&self) -> TorusPrecision {
+        self.key.k_digit()
+    }
+
+    fn rank_in(&self) -> Rank {
+        self.key.rank_in()
+    }
+
+    fn rank_out(&self) -> Rank {
+        self.key.rank_out()
+    }
+
+    fn k_offset(&self) -> TorusPrecision {
+        self.key.k_offset()
+    }
+
+    fn stride(&self) -> usize {
+        self.key.stride()
+    }
+}
+
 /// Refuses, before any write, the operands of a bootstrapping, ring bootstrapping when `ring`:
 /// a ciphertext not recording the setup's `t`, a destination of another layout than the setup's
 /// or a higher precision, mismatched shapes, a key that does not cover its step, a constant left
-/// unfolded without its multiplier, and an arena below `tmp_bytes`.
+/// unfolded without its multiplier, and an arena below `tmp_bytes`. Returns the keys it resolved
+/// otherwise.
 #[allow(clippy::too_many_arguments)]
-fn check_bootstrap<BE, D, A, K>(
+fn check_bootstrap<'k, BE, D, A, K>(
     op: &'static str,
     module_n: usize,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     res: &D,
     a: &A,
-    keys: &K,
+    keys: &'k K,
     ring: bool,
     tmp_bytes: usize,
     available: usize,
-) -> Result<()>
+) -> Result<ResolvedKeys<'k, BE, K>>
 where
-    BE: GBFVEncodingImpl + GBFVGridImpl,
+    BE: GBFVEncodingImpl + GBFVGridImpl + 'k,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeySource<BE>,
@@ -219,11 +309,19 @@ where
     }
     let poly_k: TorusPrecision = GBFVPlaintextModulusPreparedInfos::k(setup.polynomial_ptxt_mod());
     let tensor_k: TorusPrecision = TorusPrecision(poly_k.as_u32() + setup.polynomial_ptxt_mod().t_k().as_u32());
-    check_tensor_key(op, res, keys, tensor_k)?;
-    let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
-    let inner_input_k: TorusPrecision = levels.leading_k;
+    let tensor_key = ResolvedTensorKey {
+        keys,
+        key: check_tensor_key(op, res, keys, tensor_k)?,
+    };
+    let sparse_input_k: TorusPrecision = levels.leading_k.min(sparse_k);
     let inner_k: TorusPrecision = layout.k;
-    check_keyswitch_key(op, &layout_at(res, sparse_k), dense_to_sparse, inner_input_k.min(sparse_k))?;
+    let dense_to_sparse = keys.get_dense_to_sparse_key(sparse_input_k).map_err(|e| {
+        anyhow::Error::new(e).context(format!("{op}: the dense-to-sparse key does not cover the sparse ciphertext"))
+    })?;
+    let sparse_to_dense = keys
+        .get_sparse_to_dense_key(inner_k)
+        .map_err(|e| anyhow::Error::new(e).context(format!("{op}: the sparse-to-dense key does not cover the inner product")))?;
+    check_keyswitch_key(op, &layout_at(res, sparse_k), dense_to_sparse, sparse_input_k)?;
     check_keyswitch_key(op, &layout_at(res, inner_k), sparse_to_dense, inner_k)?;
     ensure!(
         !setup.cts_maps().is_empty() || setup.cts_multiplier().is_some(),
@@ -233,7 +331,12 @@ where
         ring || !setup.stc_maps().is_empty() || setup.stc_multiplier().is_some(),
         "{op}: the setup has neither SlotToCoeff stages nor their multiplier"
     );
-    check_scratch(op, tmp_bytes, available)
+    check_scratch(op, tmp_bytes, available)?;
+    Ok(ResolvedKeys {
+        tensor_key,
+        dense_to_sparse,
+        sparse_to_dense,
+    })
 }
 
 /// Bootstrapping on the setup's precision schedule, Magma's `RingBootstrapping` (`ring`) or
@@ -244,12 +347,14 @@ where
 /// `levels.poly_k` (its input switched to it if needed) and each deferred SlotToCoeff stage at
 /// its precision. The steps alternate between two ciphertexts carved at the setup's layout and
 /// narrowed in place; the last one writes `res`. The operands are checked by the caller.
+#[allow(clippy::too_many_arguments)]
 fn bootstrap_steps<BE, M, D, A, K>(
     module: &M,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     res: &mut D,
     a: &A,
     keys: &K,
+    resolved: &ResolvedKeys<'_, BE, K>,
     ring: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
@@ -269,8 +374,10 @@ where
     let moduli = setup.moduli();
     let levels: &GBFVBootstrappingLevels = setup.levels();
     let layout: GLWELayout = *setup.layout();
-    let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys();
-    let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
+    let (dense_to_sparse, sparse_to_dense) = (
+        resolved.dense_to_sparse.to_backend_ref(),
+        resolved.sparse_to_dense.to_backend_ref(),
+    );
     let (buf_a, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout);
     let (mut buf_b, mut rest) = rest.take_gbfv_ciphertext_scratch(&layout);
     let mut buf_a = buf_a;
@@ -375,7 +482,7 @@ where
         inp,
         setup.polynomial(),
         setup.polynomial_ptxt_mod(),
-        keys.tensor_key(),
+        &resolved.tensor_key,
         &mut rest
     ));
 

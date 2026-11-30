@@ -113,8 +113,11 @@ where
     let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
         with_scratch::<BE, _>(bytes, |scratch| set.prepare(module, scratch)).unwrap();
     assert_eq!(keys.automorphism_keys.len(), galois.len());
-    let (dense_to_sparse, sparse_to_dense) = GBFVBootstrappingKeySource::<BE>::encapsulation_keys(&keys);
-    assert!(std::ptr::eq(dense_to_sparse, &keys.dense_to_sparse) && std::ptr::eq(sparse_to_dense, &keys.sparse_to_dense));
+    let (dense_to_sparse, sparse_to_dense) = (
+        GBFVBootstrappingKeySource::<BE>::get_dense_to_sparse_key(&keys, layout.k).unwrap(),
+        GBFVBootstrappingKeySource::<BE>::get_sparse_to_dense_key(&keys, layout.k).unwrap(),
+    );
+    assert!(std::ptr::eq(dense_to_sparse, keys.dense_to_sparse()) && std::ptr::eq(sparse_to_dense, keys.sparse_to_dense()));
 
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);

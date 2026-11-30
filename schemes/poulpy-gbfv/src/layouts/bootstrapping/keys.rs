@@ -43,7 +43,7 @@ use poulpy_core::{
         GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWESwitchingKey,
         GLWESwitchingKeyAlloc, GLWESwitchingKeyDegrees, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey,
         GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared, GetAutomorphismKey, GetGaloisElement, GetTensorKey,
-        LWEInfos, ModuleCoreAlloc, TorusPrecision,
+        LWEInfos, ModuleCoreAlloc, TorusPrecision, ensure_key_covers,
         prepared::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedBackendRef,
             GLWETensorKeyPreparedToBackendRef,
@@ -63,22 +63,37 @@ use crate::{api::GBFVScaledTraceOps, layouts::GBFVBootstrappingSetup, oep::GBFVE
 ///
 /// As a [`GetAutomorphismKey`] it answers with the automorphism keys of the stages and of the
 /// scaled trace, and as a [`GetTensorKey`] with the tensor key of the polynomial evaluation, so
-/// the linear transformations, the scaled trace and the polynomial evaluation take these keys directly.
-/// The key types are associated, so an implementation may back them with any representation and
-/// prepare them on the fly. [`GBFVBootstrappingKeysPrepared`] is the eager in-memory one.
+/// the linear transformations, the scaled trace and the polynomial evaluation take these keys
+/// directly; the encapsulation keys of the inner product come from its own lookups, a required
+/// `lookup_*` and a provided `get_*` that checks the answer covers the input, as core's key
+/// sources split them. The switching key type is associated, so an implementation may back it
+/// with any representation and prepare it on the fly. [`GBFVBootstrappingKeysPrepared`] is the
+/// eager in-memory source.
 pub trait GBFVBootstrappingKeySource<BE: Backend>: GetAutomorphismKey<BE> + GetTensorKey<BE> {
     /// The prepared key-switching key type of the sparse-secret encapsulation.
     type SwitchingKey: GGLWEPreparedToBackendRef<BE> + GGLWEInfos;
 
-    /// The prepared tensor key type of the polynomial evaluation.
-    type TensorKey: GetTensorKey<BE> + GGLWEInfos;
+    /// Answers with the encapsulation key from the dense secret to the sparse one, for an input of
+    /// `k` bits. Which key and which decomposition is the implementor's business.
+    fn lookup_dense_to_sparse_key(&self, k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey>;
 
-    /// The tensor (relinearization) key of the polynomial evaluation, whose layout sizes its
-    /// scratch.
-    fn tensor_key(&self) -> &Self::TensorKey;
+    /// Answers with the encapsulation key from the sparse secret back to the dense one, for an
+    /// input of `k` bits.
+    fn lookup_sparse_to_dense_key(&self, k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey>;
 
-    /// The sparse-secret encapsulation keys `(denseToSparse, sparseToDense)` of the inner product.
-    fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey);
+    /// The answer to [`Self::lookup_dense_to_sparse_key`], checked to cover an input of `k` bits.
+    fn get_dense_to_sparse_key(&self, k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey> {
+        let key = self.lookup_dense_to_sparse_key(k)?;
+        ensure_key_covers("get_dense_to_sparse_key", key, k)?;
+        Ok(key)
+    }
+
+    /// The answer to [`Self::lookup_sparse_to_dense_key`], checked to cover an input of `k` bits.
+    fn get_sparse_to_dense_key(&self, k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey> {
+        let key = self.lookup_sparse_to_dense_key(k)?;
+        ensure_key_covers("get_sparse_to_dense_key", key, k)?;
+        Ok(key)
+    }
 
     /// The layouts of the keys, which size the scratch of the bootstrapping.
     fn keys_layout(&self) -> GBFVBootstrappingKeysLayout;
@@ -244,14 +259,13 @@ where
     GLWESwitchingKeyPrepared<D, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
     type SwitchingKey = GLWESwitchingKeyPrepared<D, BE>;
-    type TensorKey = GLWETensorKeyPrepared<D, BE>;
 
-    fn tensor_key(&self) -> &Self::TensorKey {
-        &self.tensor_key
+    fn lookup_dense_to_sparse_key(&self, _k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey> {
+        Ok(&self.dense_to_sparse)
     }
 
-    fn encapsulation_keys(&self) -> (&Self::SwitchingKey, &Self::SwitchingKey) {
-        (&self.dense_to_sparse, &self.sparse_to_dense)
+    fn lookup_sparse_to_dense_key(&self, _k: TorusPrecision) -> poulpy_core::Result<&Self::SwitchingKey> {
+        Ok(&self.sparse_to_dense)
     }
 
     fn keys_layout(&self) -> GBFVBootstrappingKeysLayout {
