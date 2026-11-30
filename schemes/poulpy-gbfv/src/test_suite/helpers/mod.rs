@@ -4,7 +4,6 @@
 pub(crate) mod add;
 pub(crate) mod automorphism;
 pub(crate) mod bootstrapping;
-pub(crate) mod bootstrapping_n14;
 pub(crate) mod encoding;
 pub(crate) mod encryption;
 pub(crate) mod grid;

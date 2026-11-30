@@ -9,7 +9,6 @@
 pub mod add;
 pub mod automorphism;
 pub mod bootstrapping;
-pub mod bootstrapping_calibration;
 pub mod bootstrapping_keys;
 pub mod bootstrapping_moduli;
 pub mod bootstrapping_setup;

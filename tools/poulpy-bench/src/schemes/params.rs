@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use poulpy_ckks::SlotsKind;
-use poulpy_gbfv::test_suite::{GBFVBootstrappingStep, gbfv_bootstrapping_n14_steps};
+use poulpy_gbfv::test_suite::GBFVBootstrappingStep;
 use serde::{Deserialize, Serialize};
 
 use crate::schemes::suites::GBFVBootstrappingPreset;
@@ -252,7 +252,7 @@ pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchPa
                     step: None,
                 });
                 sweep.extend(
-                    gbfv_bootstrapping_n14_steps(ring)
+                    GBFVBootstrappingStep::n14(ring)
                         .into_iter()
                         .map(|step| GbfvBootstrappingBenchParams {
                             set,

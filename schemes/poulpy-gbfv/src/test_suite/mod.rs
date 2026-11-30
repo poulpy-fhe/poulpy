@@ -14,15 +14,14 @@
 //! here: [`GBFVEncryptionTestModule`] and [`GBFVBootstrappingTestModule`], the bounds the suite functions place on a
 //! backend's module, and the
 //! bootstrapping runs and steps the bootstrapping benchmarks time ([`GBFVBootstrappingRun`], [`GBFVBootstrappingStep`],
-//! [`gbfv_bootstrapping_n14_steps`]).
+//! [`GBFVBootstrappingStep::n14`]).
 
 pub(crate) mod helpers;
 pub mod noise;
 pub mod parity;
 
 pub use helpers::{
-    bootstrapping::{GBFVBootstrappingStep, GBFVBootstrappingTestModule},
-    bootstrapping_n14::{GBFVBootstrappingRun, gbfv_bootstrapping_n14_steps},
+    bootstrapping::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVBootstrappingTestModule},
     encryption::GBFVEncryptionTestModule,
 };
 
@@ -38,7 +37,7 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_ntt() {
-                noise::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_n14_with(
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_NTT,
                 );
@@ -178,8 +177,18 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrapping_calibration_one_seed() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_seed(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrap_rejects_invalid_operands() {
+                noise::bootstrapping::test_gbfv_bootstrap_rejects_invalid_operands(&module());
+            }
+
+            #[test]
             fn gbfv_bootstrapping_calibration_rejects_invalid_parameters() {
-                noise::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_rejects_invalid_parameters(&module());
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_rejects_invalid_parameters(&module());
             }
 
             #[test]
@@ -217,13 +226,13 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14() {
-                noise::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_n14(&Module::<$backend>::new(1 << 14));
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
             #[ignore = "calibration over five seeds; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_small() {
-                noise::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_small(&module());
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_small(&module());
             }
 
             #[test]

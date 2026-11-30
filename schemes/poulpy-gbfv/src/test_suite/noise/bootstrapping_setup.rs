@@ -1,17 +1,20 @@
-//! The bootstrapping setup: its stages, constants and polynomial against their definition, and its refusals.
+//! The bootstrapping setup: its stages, constants and polynomial against their definition, the
+//! calibration of its precision schedule, and their refusals.
 
 use std::{collections::BTreeSet, sync::Arc};
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
-    layouts::{Degree, GLWELayout, Parity},
+    Distribution,
+    layouts::{Degree, GLWELayout, Parity, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::Module;
+use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     bootstrapping::{
+        GBFVBootstrappingCalibration, GBFVCalibratedLevels,
         constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
         polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
@@ -19,13 +22,15 @@ use crate::{
     encoding::GBFVSparseMatrix,
     layouts::{
         GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams,
-        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation,
-        GBFVPlaintextModulus,
+        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextOwned, GBFVInfos,
+        GBFVLinearTransformation, GBFVPlaintextModulus,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{GBFVBootstrappingTestModule, bootstrapping_setup, prepare_setup, setup_moduli},
+        bootstrapping::{BootstrappingTestOps, GBFVBootstrappingTestModule, MAGMA_LUT, TestBootstrapping, WORST_CASE_FLOOR_BITS},
+        encryption::noise_budget,
         linear_transformation::LinearTransformationTestOps,
     },
 };
@@ -109,7 +114,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
+    let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS);
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
     let p: UBig = moduli.encoder().characteristic().clone();
     let (dim, nb_slots, noise_bound): (usize, usize, usize) = (64, 4, 2);
@@ -146,7 +151,7 @@ where
                 sparse_hamming_weight: 32,
                 variant: variant.clone(),
             };
-            let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params.clone()).unwrap();
+            let setup: GBFVBootstrappingSetup<BE> = module.bootstrapping_setup(&moduli, params.clone()).unwrap();
             assert!(Arc::ptr_eq(setup.moduli(), &moduli), "{context}: the moduli are shared");
             assert_eq!(setup.params(), &params, "{context}");
             assert_eq!(setup.nb_slots(), nb_slots, "{context}");
@@ -228,7 +233,9 @@ where
                 }
             }
 
-            let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+            let prepared: GBFVBootstrappingSetupPrepared<BE> = module
+                .prepare_bootstrapping_setup(&setup, &layout, &setup.full_levels(layout.k, layout.k))
+                .unwrap();
             assert!(Arc::ptr_eq(prepared.moduli(), &moduli), "{context}: the moduli are shared");
             assert_eq!(prepared.nb_slots(), nb_slots, "{context}");
             assert_eq!(prepared.stc_maps().len(), stc.len(), "{context}");
@@ -275,7 +282,7 @@ where
     assert!(below_floor.n() < BE::MIN_DEGREE);
     // `X - 2` of degree 4 has the characteristic 17, whose roots of unity serve degrees up to 8.
     for moduli in [
-        setup_moduli(module),
+        module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS),
         Arc::new(GBFVBootstrappingModuli::new(module, &below_floor, 2, 3).unwrap()),
     ] {
         setup_one_slot(module, &moduli);
@@ -307,7 +314,7 @@ where
             sparse_hamming_weight: 32,
             variant: variant.clone(),
         };
-        let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, moduli, params).unwrap();
+        let setup: GBFVBootstrappingSetup<BE> = module.bootstrapping_setup(moduli, params).unwrap();
         assert_eq!(setup.nb_slots(), 1);
         assert!(setup.stc_maps().is_empty() && setup.cts_maps().is_empty());
         assert_eq!(setup.stc_deferred(), 0);
@@ -322,7 +329,9 @@ where
                 assert_eq!(setup.cts_multiplier(), Some(beta(t).unwrap().as_slice()));
             }
         }
-        let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup(module, &setup, &layout).unwrap();
+        let prepared: GBFVBootstrappingSetupPrepared<BE> = module
+            .prepare_bootstrapping_setup(&setup, &layout, &setup.full_levels(layout.k, layout.k))
+            .unwrap();
         assert!(prepared.stc_maps().is_empty() && prepared.cts_maps().is_empty());
         // Each unfolded constant is prepared as the multiplier under its modulus: the
         // SlotToCoeff one under `p`, the CoeffToSlot one under `p^2` (ring) or `p` (field).
@@ -367,7 +376,7 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping setup";
-    let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
+    let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS);
     let params = GBFVBootstrappingParams {
         dim: 64,
         stc_decomposition: vec![2, 2],
@@ -376,8 +385,11 @@ where
         sparse_hamming_weight: 32,
         variant: GBFVBootstrappingVariant::Ring { stc_first: true },
     };
+    // Every refusal precedes the scratch check: on a zero-byte arena.
     let error = |params: GBFVBootstrappingParams| {
-        let Err(err) = bootstrapping_setup(module, &moduli, params) else {
+        let Err(err) = with_scratch::<BE, _>(0, |scratch| {
+            GBFVBootstrappingSetup::new(module, moduli.clone(), params, scratch)
+        }) else {
             panic!("the setup accepted invalid parameters");
         };
         err.to_string()
@@ -443,7 +455,7 @@ where
     assert_eq!(err.to_string(), format!("{OP}: scratch below its query"));
 
     const PREP: &str = "gbfv bootstrapping setup preparation";
-    let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
+    let setup: GBFVBootstrappingSetup<BE> = module.bootstrapping_setup(&moduli, params).unwrap();
     let prepare_error = |layout: &GLWELayout, bytes: usize| {
         let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, layout.k);
         let Err(err) = with_scratch::<BE, _>(bytes, |scratch| setup.prepare(module, layout, &levels, scratch)) else {
@@ -460,4 +472,390 @@ where
     let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
     let bytes: usize = setup.prepare_tmp_bytes(module, &layout, &setup.full_levels(layout.k, layout.k));
     assert_eq!(prepare_error(&layout, bytes - 1), format!("{PREP}: scratch below its query"));
+}
+
+/// The calibration of a precision schedule refuses, before any draw and on a zero-byte arena as
+/// these precede the scratch check, a calibration without seeds or threads, a negative tolerance
+/// (per point or combined), a dense distribution it cannot draw (none, zero, a weight above the
+/// degree, a probability outside `[0, 1]`), a setup prepared from another setup or on another
+/// schedule than the full one of the calibration's sparse precision, and an arena below its query.
+pub fn test_gbfv_bootstrapping_calibration_rejects_invalid_parameters<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    const OP: &str = "gbfv bootstrapping calibration";
+    let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT;
+    let boot: TestBootstrapping<BE> =
+        TestBootstrapping::without_keys(module, preset, GBFVBootstrappingVariant::Ring { stc_first: false });
+    let valid = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), preset.sparse_k());
+    let bytes: usize = boot
+        .setup
+        .calibrate_levels_tmp_bytes(module, &boot.prepared, &boot.keys_layout, &valid);
+    let refused = |prepared: &GBFVBootstrappingSetupPrepared<BE>,
+                   calibration: &GBFVBootstrappingCalibration,
+                   bytes: usize,
+                   message: &str| {
+        let mut source = Source::new([0x5E; 32]);
+        let first: [u8; 32] = Source::new([0x5E; 32]).new_seed();
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            boot.setup
+                .calibrate_levels(module, prepared, &boot.keys_layout, calibration, &mut source, scratch)
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        assert_eq!(source.new_seed(), first, "{message}: drew from the source");
+    };
+    let n: usize = boot.layout.n.as_usize();
+    refused(
+        &boot.prepared,
+        &GBFVBootstrappingCalibration { seeds: 0, ..valid },
+        0,
+        "the calibration needs a seed",
+    );
+    refused(
+        &boot.prepared,
+        &GBFVBootstrappingCalibration { threads: 0, ..valid },
+        0,
+        "the calibration needs a thread",
+    );
+    for calibration in [
+        GBFVBootstrappingCalibration {
+            tolerance_bits: -1.0,
+            ..valid
+        },
+        GBFVBootstrappingCalibration {
+            combined_tolerance_bits: -1.0,
+            ..valid
+        },
+    ] {
+        refused(&boot.prepared, &calibration, 0, "the tolerances must not be negative");
+    }
+    for dense in [
+        Distribution::NONE,
+        Distribution::ZERO,
+        Distribution::TernaryFixed(n + 1),
+        Distribution::TernaryProb(1.5),
+    ] {
+        refused(
+            &boot.prepared,
+            &GBFVBootstrappingCalibration { dense, ..valid },
+            0,
+            &format!("the calibration cannot draw a dense secret of {dense:?} at degree {n}"),
+        );
+    }
+    let other: TestBootstrapping<BE> =
+        TestBootstrapping::without_keys(module, preset, Host::field_variant(LutSymmetry::None, &MAGMA_LUT));
+    refused(&other.prepared, &valid, 0, "the setup was prepared from another setup");
+    let scheduled: GBFVBootstrappingSetupPrepared<BE> = module
+        .prepare_bootstrapping_setup(&boot.setup, &boot.layout, &preset.levels(true))
+        .unwrap();
+    refused(
+        &scheduled,
+        &valid,
+        0,
+        "the setup must be prepared on the full schedule of the calibration's sparse precision",
+    );
+    refused(&boot.prepared, &valid, bytes - 1, "scratch below its query");
+}
+
+/// The calibration of ring bootstrapping with one slot (no stages, so the leading precision, the
+/// polynomial's and its drop), over one seed: it succeeds, every precision of its schedule lies
+/// between the sparse precision and the ciphertexts' and the bootstrapping on it decrypts to the
+/// expected slots.
+pub fn test_gbfv_bootstrapping_calibration_one_seed<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT;
+    let mut boot: TestBootstrapping<BE> =
+        TestBootstrapping::new(module, preset, GBFVBootstrappingVariant::Ring { stc_first: false }, 0x3E);
+    let calibration = GBFVBootstrappingCalibration {
+        seeds: 1,
+        ..GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), preset.sparse_k())
+    };
+    let levels: GBFVBootstrappingLevels = calibrate(module, &boot, &calibration, 0x3F).levels;
+    let (sparse_k, k): (TorusPrecision, TorusPrecision) = (preset.sparse_k(), boot.layout.k);
+    assert!(
+        [levels.leading_k, levels.poly_k]
+            .iter()
+            .chain(&levels.cts_k)
+            .chain(&levels.deferred_k)
+            .all(|level| (sparse_k..=k).contains(level)),
+        "a precision of the schedule leaves [sparse_k, k]: {levels:?}"
+    );
+    boot.schedule(module, &levels);
+    let vector: Vec<UBig> = boot.input(0x40);
+    let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x41);
+    let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, levels.deferred_k.last().copied().unwrap_or(levels.poly_k));
+    assert_eq!(boot.slots(module, &out), boot.expected(&vector), "the schedule decrypts");
+}
+
+/// The fresh secrets of `seeds`, none of the calibration's, each with its own keys and encryption
+/// of `vector`, bootstrapped without a schedule and on `levels`: each must decrypt to the expected
+/// slots both ways and keep its budget ([`Host::fresh_passes`] against `worst_case`). Returns the
+/// seeds that do not keep it, after reporting every one.
+fn fresh_failures<BE>(
+    module: &Module<BE>,
+    boot: &mut TestBootstrapping<BE>,
+    levels: &GBFVBootstrappingLevels,
+    worst_case: f64,
+    vector: &[UBig],
+    seeds: std::ops::Range<u8>,
+) -> Vec<String>
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let full: GBFVBootstrappingLevels = boot.prepared.levels().clone();
+    let expected: Vec<UBig> = boot.expected(vector);
+    let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
+    let mut failures: Vec<String> = Vec::new();
+    for seed in seeds {
+        let set = boot.key_set(module, seed);
+        boot.receive(module, &set);
+        let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, seed);
+        boot.schedule(module, &full);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
+        assert_eq!(boot.slots(module, &out), expected, "seed {seed:#x}: without a schedule");
+        let plain: f64 = noise_budget(module, &out, boot.sk());
+        boot.schedule(module, levels);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
+        assert_eq!(boot.slots(module, &out), expected, "seed {seed:#x}: on the schedule");
+        let leveled: f64 = noise_budget(module, &out, boot.sk());
+        let passes: bool = Host::fresh_passes(leveled, plain, worst_case);
+        eprintln!(
+            "  seed {seed:#x}: {plain:.1} bits without a schedule, {leveled:.1} on it{}",
+            if passes { "" } else { " FAILS" }
+        );
+        if !passes {
+            failures.push(format!("{seed:#x}: {plain:.1} -> {leveled:.1} bits"));
+        }
+    }
+    boot.schedule(module, &full);
+    failures
+}
+
+/// The precision schedule of `boot`, calibrated by the library with `calibration` from the
+/// source of `seed` ([`GBFVBootstrappingSetup::calibrate_levels`]).
+///
+/// [`GBFVBootstrappingSetup::calibrate_levels`]: crate::layouts::GBFVBootstrappingSetup::calibrate_levels
+fn calibrate<BE>(
+    module: &Module<BE>,
+    boot: &TestBootstrapping<BE>,
+    calibration: &GBFVBootstrappingCalibration,
+    seed: u8,
+) -> GBFVCalibratedLevels
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    with_scratch::<BE, _>(
+        boot.setup
+            .calibrate_levels_tmp_bytes(module, &boot.prepared, &boot.keys_layout, calibration),
+        |scratch| {
+            boot.setup.calibrate_levels(
+                module,
+                &boot.prepared,
+                &boot.keys_layout,
+                calibration,
+                &mut Source::new([seed; 32]),
+                scratch,
+            )
+        },
+    )
+    .unwrap()
+}
+
+/// The calibration of five seeds, on as many threads, of [`GBFVBootstrappingCalibration::new`]
+/// for `boot`.
+fn calibrate_five<BE>(module: &Module<BE>, boot: &TestBootstrapping<BE>) -> GBFVCalibratedLevels
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let new = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
+    let calibration = GBFVBootstrappingCalibration {
+        threads: new.seeds,
+        ..new
+    };
+    calibrate(module, boot, &calibration, 0xCA)
+}
+
+/// `levels` in limbs of `base2k` bits, the drop in bits, for the calibration's report.
+fn levels_in_limbs(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
+    let limbs = |k: &TorusPrecision| (k.as_usize() / base2k).to_string();
+    format!(
+        "leading {}, cts [{}], poly {} (drop {}), deferred [{}]",
+        limbs(&levels.leading_k),
+        levels.cts_k.iter().map(limbs).collect::<Vec<_>>().join(", "),
+        limbs(&levels.poly_k),
+        levels.poly_level_drop.as_u32(),
+        levels.deferred_k.iter().map(limbs).collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// The failures of the calibration checks ([`check_calibration`]), labelled.
+#[derive(Default)]
+struct CalibrationFailures {
+    /// Worst cases fallen below the floor of their pinned preset.
+    below: Vec<String>,
+    /// Schedules losing more than the tolerance on fresh secrets.
+    lost: Vec<String>,
+}
+
+impl CalibrationFailures {
+    fn extend(&mut self, other: Self) {
+        self.below.extend(other.below);
+        self.lost.extend(other.lost);
+    }
+
+    /// Panics if any check failed.
+    fn assert_none(self) {
+        let Self { below, lost } = self;
+        assert!(
+            below.is_empty(),
+            "the worst case fell below the floor of the preset for {below:?}: the noise grew, re-calibrate and re-pin the presets"
+        );
+        assert!(
+            lost.is_empty(),
+            "a preset loses more than the tolerance on fresh seeds: {lost:?}"
+        );
+    }
+}
+
+/// The checks of a calibration against its pinned preset `pinned` (the schedule and its worst
+/// case): the calibration's worst case stays above the floor ([`WORST_CASE_FLOOR_BITS`]), and the
+/// pinned schedule, then the calibrated one when it differs, keep their budget on the fresh
+/// secrets of `seeds` ([`fresh_failures`]). A calibrated schedule other than the pinned one is
+/// reported, not refused: it follows the draws of the backend's sampler. Returns the failures,
+/// labelled `label`.
+fn check_calibration<BE>(
+    module: &Module<BE>,
+    boot: &mut TestBootstrapping<BE>,
+    calibrated: &GBFVCalibratedLevels,
+    pinned: &GBFVCalibratedLevels,
+    vector: &[UBig],
+    seeds: std::ops::Range<u8>,
+    label: &str,
+) -> CalibrationFailures
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let mut failures = CalibrationFailures::default();
+    let (worst_case, pinned_worst): (f64, f64) = (calibrated.worst_case_budget, pinned.worst_case_budget);
+    if worst_case < pinned_worst - WORST_CASE_FLOOR_BITS {
+        failures
+            .below
+            .push(format!("{label}: {worst_case:.1} bits, pinned {pinned_worst:.1}"));
+    }
+    let lost: Vec<String> = fresh_failures(module, boot, &pinned.levels, pinned_worst, vector, seeds.clone());
+    failures
+        .lost
+        .extend(lost.into_iter().map(|f| format!("{label}, the preset: {f}")));
+    if calibrated.levels != pinned.levels {
+        eprintln!(
+            "  the preset differs: {}",
+            levels_in_limbs(&pinned.levels, boot.layout.base2k.as_usize())
+        );
+        let lost: Vec<String> = fresh_failures(module, boot, &calibrated.levels, worst_case, vector, seeds);
+        failures
+            .lost
+            .extend(lost.into_iter().map(|f| format!("{label}, calibrated: {f}")));
+    }
+    failures
+}
+
+/// The calibration of the precision schedules of `presets` for ring and field bootstrapping, with
+/// the library's calibration (five seeds from a fixed source, 1 bit per point), reported and checked
+/// against their pins as floors ([`check_calibration`]) on the fresh secrets of `seeds`.
+fn calibrate_presets<BE>(module: &Module<BE>, presets: &[&GBFVBootstrappingPreset], seeds: std::ops::Range<u8>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let mut failures = CalibrationFailures::default();
+    for &preset in presets {
+        for variant in [
+            GBFVBootstrappingVariant::Ring { stc_first: false },
+            Host::field_variant(LutSymmetry::None, &MAGMA_LUT),
+        ] {
+            let mut boot: TestBootstrapping<BE> = TestBootstrapping::new(module, preset, variant.clone(), 0x40);
+            let calibrated: GBFVCalibratedLevels = calibrate_five(module, &boot);
+            eprintln!(
+                "calibrated {} {variant:?}: {}, worst case {:.1} bits",
+                preset.name(),
+                levels_in_limbs(&calibrated.levels, preset.base2k()),
+                calibrated.worst_case_budget
+            );
+            let ring: bool = boot.ring();
+            let vector: Vec<UBig> = boot.input(0xB0);
+            let pinned = GBFVCalibratedLevels {
+                levels: preset.levels(ring),
+                worst_case_budget: preset.worst_case_budget(ring),
+            };
+            failures.extend(check_calibration(
+                module,
+                &mut boot,
+                &calibrated,
+                &pinned,
+                &vector,
+                seeds.clone(),
+                &format!("{} {variant:?}", preset.name()),
+            ));
+        }
+    }
+    failures.assert_none();
+}
+
+/// Calibrates the precision schedules of ring and field bootstrapping at the parameters of the
+/// `N = 2^14` tests ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]) with the
+/// library's calibration ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed
+/// source, 1 bit per point), reports the schedules and checks them against the pinned presets of
+/// the `N = 2^14` tests as floors (`check_calibration`): the worst case may not fall more than
+/// [`WORST_CASE_FLOOR_BITS`] below the pinned one, a change that grows the noise past that fails
+/// here until the presets are re-calibrated and re-pinned, and the pinned schedule, and the
+/// calibrated one when it differs, keep on ten fresh secrets, none of the calibration's, a noise
+/// budget within 5 bits of their own without a schedule or of the worst case.
+///
+/// [`test_gbfv_bootstrap_ring`]: super::bootstrapping::test_gbfv_bootstrap_ring
+/// [`test_gbfv_bootstrap_field`]: super::bootstrapping::test_gbfv_bootstrap_field
+/// [`GBFVBootstrappingSetup::calibrate_levels`]: crate::layouts::GBFVBootstrappingSetup::calibrate_levels
+pub fn test_gbfv_bootstrapping_calibration_n14<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVBootstrappingPreset::N14_MAGMA);
+}
+
+/// [`test_gbfv_bootstrapping_calibration_n14`] on the parameter set `params`, against its presets
+/// ([`GBFVBootstrappingPreset::levels`]). [`GBFVBootstrappingPreset::N14_NTT`] takes an NTT backend.
+pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVBootstrappingPreset)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    calibrate_presets(module, &[params], 0x90..0x9A);
+}
+
+/// Calibrates the precision schedules of ring and field bootstrapping at the insecure test
+/// parameters (`N = 512`, `t = X^32 - 2`), with 4 slots in the subring of degree 64 and with one
+/// slot, as [`test_gbfv_bootstrapping_calibration_n14`] does, reports them and checks them against
+/// the pinned presets of the small-parameter tests as floors, on twenty fresh secrets.
+pub fn test_gbfv_bootstrapping_calibration_small<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    calibrate_presets(
+        module,
+        &[
+            &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+            &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+        ],
+        0x90..0xA4,
+    );
 }

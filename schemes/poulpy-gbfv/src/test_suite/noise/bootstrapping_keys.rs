@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use poulpy_core::{
     GLWEKeyswitch,
-    layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, IntPolyInfos},
+    layouts::{
+        Degree, Dnum, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, GLWETensorKeyLayout, IntPolyInfos, TorusPrecision,
+    },
     test_suite::with_scratch,
 };
 use poulpy_hal::{
@@ -13,19 +15,17 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
+    api::GBFVScaledTraceOps,
     layouts::{
         GBFVBootstrappingKeySource, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
         GBFVBootstrappingParams, GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
         GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVMulImpl, GBFVScaledTraceImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{
-            GBFVBootstrappingTestModule, bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys,
-            setup_moduli,
-        },
+        bootstrapping::{BootstrappingTestOps, GBFVBootstrappingTestModule},
         encryption::{
             CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, PreparedSwitchingKey, RawSecret, assert_decrypts_to, decrypt,
         },
@@ -33,6 +33,28 @@ use crate::{
         scaled_trace::ScaledTraceTestOps,
     },
 };
+
+/// The tag of the sources the keys of these tests are generated from.
+const KEYS_TAG: u8 = 0x71;
+
+/// The key layouts of a bootstrapping of the ciphertexts of `layout`: one automorphism key per
+/// element of `galois` covering them, a tensor key covering products of width `k_in`, both
+/// in digits of one limb, and both encapsulation keys at the digit width of `layout`.
+fn bootstrapping_keys_layout(galois: &[i64], layout: &GLWELayout, k_in: usize) -> GBFVBootstrappingKeysLayout {
+    GBFVBootstrappingKeysLayout {
+        automorphism_keys: galois.iter().map(|&g| (g, TestLayouts::automorphism_key(layout))).collect(),
+        tensor_key: GLWETensorKeyLayout {
+            n: layout.n,
+            base2k: layout.base2k,
+            dnum: Dnum(k_in.div_ceil(CT_BASE2K) as u32),
+            k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+            rank: layout.rank,
+            k_digit: TorusPrecision(CT_BASE2K as u32),
+        },
+        dense_to_sparse: TestLayouts::switching_key(layout, CT_BASE2K),
+        sparse_to_dense: TestLayouts::switching_key(layout, CT_BASE2K),
+    }
+}
 
 /// Switches `a` into `dst` with `key` by the core key switch, in an arena of exactly its query;
 /// `dst` records the plaintext modulus of `a`.
@@ -54,8 +76,8 @@ fn keyswitch_into<BE>(
 /// 64, two stages per direction.
 fn keys_test_setup<BE>(module: &Module<BE>, sparse_hamming_weight: usize) -> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>,
-    Module<BE>: GBFVLinearTransformationHostOps<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let params = GBFVBootstrappingParams {
         dim: 64,
@@ -65,7 +87,12 @@ where
         sparse_hamming_weight,
         variant: GBFVBootstrappingVariant::Ring { stc_first: true },
     };
-    bootstrapping_setup(module, &setup_moduli(module), params).unwrap()
+    module
+        .bootstrapping_setup(
+            &module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS),
+            params,
+        )
+        .unwrap()
 }
 
 /// The bootstrapping keys of a ring bootstrapping setup: one automorphism key per Galois
@@ -90,12 +117,12 @@ where
 
     let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
     let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, MUL_K + prepared.t_k().as_usize());
-    let set = generate_bootstrapping_keys(
-        module,
+    let set = module.bootstrapping_keys(
         &setup,
         &raw,
         &keys_layout,
         setup.generate_keys_tmp_bytes(module, &keys_layout),
+        KEYS_TAG,
     );
     assert_eq!(
         set.automorphism_keys.keys().copied().collect::<BTreeSet<i64>>(),
@@ -229,7 +256,7 @@ where
     refused(&setup, &raw, &keys_layout, bytes - 1, "scratch below its query");
 
     // A backend whose preparation takes no scratch has no short arena to refuse.
-    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, bytes);
+    let set = module.bootstrapping_keys(&setup, &raw, &keys_layout, bytes, KEYS_TAG);
     let prepare_bytes: usize = set.prepare_tmp_bytes(module);
     if prepare_bytes > 0 {
         let Err(err) = with_scratch::<BE, _>(prepare_bytes - 1, |scratch| set.prepare(module, scratch)) else {
