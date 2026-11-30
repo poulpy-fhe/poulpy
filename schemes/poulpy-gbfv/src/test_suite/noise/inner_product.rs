@@ -166,7 +166,7 @@ where
         &grid,
         sparse_k,
         keys,
-        None,
+        Some(0),
         "the ciphertext records no plaintext modulus",
     );
     let wide: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap());
@@ -177,17 +177,25 @@ where
         &other,
         sparse_k,
         keys,
-        None,
+        Some(0),
         "the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext",
     );
-    refused(&mut dst, &ct, &grid, 0, keys, None, "the sparse precision must be positive");
+    refused(
+        &mut dst,
+        &ct,
+        &grid,
+        0,
+        keys,
+        Some(0),
+        "the sparse precision must be positive",
+    );
     refused(
         &mut dst,
         &ct,
         &grid,
         sparse_k + CT_BASE2K,
         keys,
-        None,
+        Some(0),
         "the switching key does not cover the input",
     );
     refused(
@@ -196,7 +204,7 @@ where
         &grid,
         sparse_k,
         (&dense_to_sparse, &dense_to_sparse),
-        None,
+        Some(0),
         "the switching key does not cover the input",
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 8 * CT_BASE2K));
@@ -206,7 +214,7 @@ where
         &grid,
         sparse_k,
         keys,
-        None,
+        Some(0),
         "ciphertext operand and destination ranks differ",
     );
     let bytes: usize = module.gbfv_inner_product_tmp_bytes(

@@ -111,11 +111,11 @@ where
     };
     let a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 5 * CT_BASE2K));
-    refused(&mut dst, &a, None, "the ciphertext records no plaintext modulus");
+    refused(&mut dst, &a, Some(0), "the ciphertext records no plaintext modulus");
     let mut a = a;
     a.set_ptxt_mod(t);
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 5 * CT_BASE2K));
-    refused(&mut rank2, &a, None, "ciphertext operand and destination ranks differ");
+    refused(&mut rank2, &a, Some(0), "ciphertext operand and destination ranks differ");
     let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&dst, &a);
     if bytes > 0 {
         refused(&mut dst, &a, Some(bytes - 1), "scratch below its query");
@@ -145,12 +145,12 @@ where
     refused_assign(
         &mut unrecorded,
         5 * CT_BASE2K,
-        None,
+        Some(0),
         "the ciphertext records no plaintext modulus",
     );
     let precision: &str = "the precision must be positive and at most the ciphertext's";
-    refused_assign(&mut a, 0, Some(1 << 20), precision);
-    refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(1 << 20), precision);
+    refused_assign(&mut a, 0, Some(0), precision);
+    refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(0), precision);
     let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&TestLayouts::ct_at(n, 1, 5 * CT_BASE2K), &a);
     refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
 }

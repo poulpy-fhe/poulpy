@@ -6,10 +6,14 @@ use dashu_int::{
     IBig, UBig,
     ops::{BitTest, DivEuclid, RemEuclid, UnsignedAbs},
 };
-use poulpy_core::layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision};
+use poulpy_core::{
+    layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
+    api::GBFVGridOps,
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVGridImpl},
     test_suite::helpers::{
@@ -202,13 +206,12 @@ where
         "grid: the modulus must be an integer"
     );
     let grid: GBFVGrid<BE> = GBFVGrid::new(module, &TestModuli::grid()[1]).unwrap();
+    // Every refusal is placed before the scratch check: it runs on an empty arena.
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, message: &str| {
         HostCiphertext::dirty::<BE>(dst, 0x3C);
         let before = CiphertextState::of::<BE>(dst);
-        assert_eq!(
-            module.round_to_grid(&grid, dst, a).unwrap_err().to_string(),
-            format!("{OP}: {message}")
-        );
+        let err = with_scratch::<BE, _>(0, |scratch| module.gbfv_round_to_grid(dst, a, &grid, scratch)).unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
             CiphertextState::of::<BE>(dst) == before,
             "{message}: a refused call wrote the destination"

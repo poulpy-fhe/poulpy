@@ -126,29 +126,29 @@ where
         &mut dst,
         false,
         "gbfv_automorphism: the ciphertext records no plaintext modulus",
-        |dst| into(33, dst, &fresh, bytes),
+        |dst| into(33, dst, &fresh, 0),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_automorphism: the Galois element must be odd", |dst| {
-        into(34, dst, &ct, bytes)
+        into(34, dst, &ct, 0)
     });
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_automorphism: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
-        |dst| into(17, dst, &ct, bytes),
+        |dst| into(17, dst, &ct, 0),
     );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_automorphism: no automorphism key for X -> X^65 covering the input",
-        |dst| into(65, dst, &ct, bytes),
+        |dst| into(65, dst, &ct, 0),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_automorphism: ciphertext operand and destination ranks differ",
-        |dst| into(33, dst, &ct, bytes),
+        |dst| into(33, dst, &ct, 0),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_automorphism: scratch below its query", |dst| {
         into(33, dst, &ct, bytes - 1)
@@ -170,7 +170,7 @@ where
         &mut acc,
         true,
         "gbfv_automorphism_assign: X -> X^17 does not fix the plaintext modulus: the Galois element must be 1 modulo 32",
-        |dst| with_scratch::<BE, _>(bytes, |scratch| module.gbfv_automorphism_assign(17, dst, &keys, scratch)),
+        |dst| with_scratch::<BE, _>(0, |scratch| module.gbfv_automorphism_assign(17, dst, &keys, scratch)),
     );
     CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_automorphism_assign: scratch below its query", |dst| {
         with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_automorphism_assign(33, dst, &keys, scratch))

@@ -382,7 +382,7 @@ pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
         let before: Vec<IBig> = Host::pseudo_random(res_n, 5, 8);
         HostPlaintext::upload::<BE>(&mut res, &before);
         let values: Vec<UBig> = vec![UBig::ONE; a_n];
-        let refused: String = HostResidues::with::<BE, _>(a_limbs, &values, 1 << 16, |a, rest| {
+        let refused: String = HostResidues::with::<BE, _>(a_limbs, &values, 0, |a, rest| {
             module.gbfv_encode_slots(&mut res, a, &encoder, rest).unwrap_err().to_string()
         });
         assert_eq!(refused, message, "res_n={res_n}, a_n={a_n}, a_limbs={a_limbs}, k={k:?}");
@@ -415,7 +415,7 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, res_limbs: usize, message: &str| {
         let a: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); res_n];
-        HostResidues::with::<BE, _>(res_limbs, &before, 1 << 16, |res, rest| {
+        HostResidues::with::<BE, _>(res_limbs, &before, 0, |res, rest| {
             assert_eq!(
                 module.gbfv_decode_slots(res, &a, &encoder, rest).unwrap_err().to_string(),
                 message,
@@ -435,13 +435,19 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
 /// a degree the encoder does not serve, a plaintext of another degree or too narrow.
 pub fn test_gbfv_encode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
+    // A refusal before the scratch check runs on an empty arena, one of the inner encoding on the query.
     let refuses = |slots: usize, sparsity: usize, res_n: usize, (base2k, width): (usize, u32), message: &str| {
         let mut res: GBFVPlaintextOwned<BE> =
             module.gbfv_plaintext_alloc(Degree(res_n as u32), Base2K(base2k as u32), TorusPrecision(width));
         let before: Vec<IBig> = Host::pseudo_random(res_n, 5, 8);
         HostPlaintext::upload::<BE>(&mut res, &before);
         let slots: Vec<IBig> = vec![IBig::ONE; slots];
-        let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(res_n, &encoder), |scratch| {
+        let bytes: usize = if message == SAME_DEGREE || message == NARROW {
+            module.gbfv_encoding_host_tmp_bytes(res_n, &encoder)
+        } else {
+            0
+        };
+        let refused = with_scratch::<BE, _>(bytes, |scratch| {
             module.gbfv_encode_slots_host(&mut res, &slots, sparsity, &encoder, scratch)
         });
         assert_eq!(
@@ -477,7 +483,7 @@ pub fn test_gbfv_decode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl
         let a: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); len];
         let mut res: Vec<UBig> = before.clone();
-        let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(a_n, &encoder), |scratch| {
+        let refused = with_scratch::<BE, _>(0, |scratch| {
             module.gbfv_decode_slots_host(&mut res, &a, sparsity, &encoder, scratch)
         });
         assert_eq!(

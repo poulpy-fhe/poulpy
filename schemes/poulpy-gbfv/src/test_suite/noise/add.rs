@@ -143,36 +143,43 @@ where
     let other: GBFVCiphertextOwned<BE> = encrypted(&GBFVPlaintextModulus::new(&[-7]).unwrap(), &mut sources);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    // Every refusal placed before the scratch check runs on an empty arena.
+    let add = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, b: &GBFVCiphertextOwned<BE>| {
+        with_scratch::<BE, _>(0, |scratch| module.gbfv_add(dst, a, b, scratch))
+    };
+    let add_assign = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>| {
+        with_scratch::<BE, _>(0, |scratch| module.gbfv_add_assign(dst, a, scratch))
+    };
 
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add: operands record different plaintext moduli",
-        |dst| module.add_into(dst, &ct, &other),
+        |dst| add(dst, &ct, &other),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: an operand records no plaintext modulus", |dst| {
-        module.add_into(dst, &fresh, &ct)
+        add(dst, &fresh, &ct)
     });
     // `dirty` records `X + 7`, another plaintext modulus than `ct`'s.
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_assign: operands record different plaintext moduli",
-        |dst| module.add_assign(dst, &ct),
+        |dst| add_assign(dst, &ct),
     );
     let mut fresh_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     CiphertextState::assert_refused::<BE>(
         &mut fresh_dst,
         true,
         "gbfv_add_assign: an operand records no plaintext modulus",
-        |dst| module.add_assign(dst, &ct),
+        |dst| add_assign(dst, &ct),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_add: first operand and destination ranks differ",
-        |dst| module.add_into(dst, &ct, &ct),
+        |dst| add(dst, &ct, &ct),
     );
     let mut base2k16: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&GLWELayout {
         base2k: Base2K(16),
@@ -182,14 +189,14 @@ where
         &mut base2k16,
         false,
         "gbfv_add: first operand and destination base2k differ",
-        |dst| module.add_into(dst, &ct, &ct),
+        |dst| add(dst, &ct, &ct),
     );
     let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n / 2, 1));
     CiphertextState::assert_refused::<BE>(
         &mut half,
         false,
         "gbfv_add: first operand and destination degrees differ or exceed the module degree",
-        |dst| module.add_into(dst, &ct, &ct),
+        |dst| add(dst, &ct, &ct),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
         with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst) - 1, |scratch| {
@@ -210,7 +217,7 @@ where
             &mut small_dst,
             false,
             "gbfv_add: the destination degree is below the backend's minimum degree",
-            |dst| with_scratch::<BE, _>(0, |scratch| module.gbfv_add(dst, &small, &small, scratch)),
+            |dst| add(dst, &small, &small),
         );
     }
 }
@@ -337,7 +344,7 @@ where
         &mut res,
         &pt,
         &unprepared,
-        scale_bytes,
+        0,
         "gbfv_plaintext_scale: plaintext modulus not prepared",
     );
     let wide_pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 2, 52), CT_BASE2K);
@@ -345,7 +352,7 @@ where
         &mut res,
         &wide_pt,
         &prepared,
-        scale_bytes,
+        0,
         "gbfv_plaintext_scale: plaintext wider than the plaintext modulus is prepared for",
     );
     let pt50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 20), BASE2K[1]);
@@ -353,7 +360,7 @@ where
         &mut res,
         &pt50,
         &prepared,
-        scale_bytes,
+        0,
         "gbfv_plaintext_scale: plaintext and ciphertext base2k differ",
     );
     let mut res_narrow: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared_narrow);
@@ -361,7 +368,7 @@ where
         &mut res_narrow,
         &pt,
         &prepared,
-        scale_bytes,
+        0,
         "gbfv_plaintext_scale: scaled plaintext allocated for another layout than the plaintext modulus serves",
     );
     assert_scale_refused(
@@ -382,7 +389,6 @@ where
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
     let ct_seven: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    let bytes: usize = module.gbfv_add_tmp_bytes(&layout);
     let into = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>, bytes: usize| {
         with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt(dst, a, pt, scratch))
     };
@@ -392,31 +398,31 @@ where
         &mut dst,
         false,
         "gbfv_add_pt: the ciphertext records no plaintext modulus",
-        |dst| into(dst, &fresh, &pt_scaled, bytes),
+        |dst| into(dst, &fresh, &pt_scaled, 0),
     );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_pt: the ciphertext records another plaintext modulus than the plaintext is scaled by",
-        |dst| into(dst, &ct_seven, &pt_scaled, bytes),
+        |dst| into(dst, &ct_seven, &pt_scaled, 0),
     );
     let pt_unscaled: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared);
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add_pt: plaintext not scaled", |dst| {
-        into(dst, &ct, &pt_unscaled, bytes)
+        into(dst, &ct, &pt_unscaled, 0)
     });
     let pt_scaled_narrow: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt, &prepared_narrow);
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_pt: plaintext scaled for another ciphertext layout than the destination's",
-        |dst| into(dst, &ct, &pt_scaled_narrow, bytes),
+        |dst| into(dst, &ct, &pt_scaled_narrow, 0),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_add_pt: ciphertext operand and destination ranks differ",
-        |dst| into(dst, &ct, &pt_scaled, bytes),
+        |dst| into(dst, &ct, &pt_scaled, 0),
     );
     let mut narrow_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
     let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -431,12 +437,12 @@ where
         &mut acc,
         true,
         "gbfv_add_pt_assign: the ciphertext records another plaintext modulus than the plaintext is scaled by",
-        |dst| with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_seven, scratch)),
+        |dst| with_scratch::<BE, _>(0, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_seven, scratch)),
     );
     CiphertextState::assert_refused::<BE>(
         &mut acc,
         true,
         "gbfv_add_pt_assign: plaintext scaled for another ciphertext layout than the destination's",
-        |dst| with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_narrow, scratch)),
+        |dst| with_scratch::<BE, _>(0, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_narrow, scratch)),
     );
 }

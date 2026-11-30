@@ -130,27 +130,20 @@ where
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    refused(
-        &mut dst,
-        &fresh,
-        16,
-        &keys,
-        bytes,
-        "the ciphertext records no plaintext modulus",
-    );
+    refused(&mut dst, &fresh, 16, &keys, 0, "the ciphertext records no plaintext modulus");
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     refused(
         &mut rank2,
         &ct,
         16,
         &keys,
-        bytes,
+        0,
         "ciphertext operand and destination ranks differ",
     );
     let degree: &str = "the subring degree must be a power of two at most the ciphertext degree";
-    refused(&mut dst, &ct, 24, &keys, bytes, degree);
-    refused(&mut dst, &ct, 2 * n, &keys, bytes, degree);
-    refused(&mut dst, &ct, 8, &keys, bytes, "the subring must hold the plaintext modulus");
+    refused(&mut dst, &ct, 24, &keys, 0, degree);
+    refused(&mut dst, &ct, 2 * n, &keys, 0, degree);
+    refused(&mut dst, &ct, 8, &keys, 0, "the subring must hold the plaintext modulus");
     let mut partial = module.automorphism_keys(&layout, 1, &galois);
     partial.remove(&galois[1]);
     refused(
@@ -158,7 +151,7 @@ where
         &ct,
         16,
         &partial,
-        bytes,
+        0,
         &format!("no automorphism key for X -> X^{} covering the input", galois[1]),
     );
     refused(&mut dst, &ct, 16, &keys, bytes - 1, "scratch below its query");
@@ -176,7 +169,7 @@ where
         );
     }
     let mut unrecorded: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    let err = with_scratch::<BE, _>(bytes, |scratch| {
+    let err = with_scratch::<BE, _>(0, |scratch| {
         module.gbfv_scaled_trace_assign(Degree(16), &mut unrecorded, &keys, scratch)
     })
     .unwrap_err();

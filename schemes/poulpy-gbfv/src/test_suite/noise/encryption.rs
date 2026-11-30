@@ -208,13 +208,20 @@ where
     above_coeffs[0] = -2;
     above_coeffs[1] = 1;
     let above: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&above_coeffs).unwrap();
+    let refused = |res: &mut GBFVPlaintextModulusPrepared<BE>, ptxt_mod: &GBFVPlaintextModulus| {
+        with_scratch::<BE, _>(0, |scratch| {
+            module.gbfv_plaintext_modulus_prepare_host(res, ptxt_mod, scratch)
+        })
+        .unwrap_err()
+        .to_string()
+    };
     assert_eq!(
-        module.prepare_ptxt_mod_into(&mut small, &above).unwrap_err().to_string(),
+        refused(&mut small, &above),
         "gbfv plaintext modulus preparation: t must live in the ciphertext ring"
     );
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
     assert_eq!(
-        module.prepare_ptxt_mod_into(&mut refilled, &wide).unwrap_err().to_string(),
+        refused(&mut refilled, &wide),
         "gbfv plaintext modulus preparation: t is wider than the layout holds"
     );
     let short: usize = module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&refilled) - 1;
@@ -357,7 +364,7 @@ where
     let wide: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 128), CT_BASE2K);
     assert_encrypt_sk_refused(
         module,
-        module.gbfv_encrypt_sk_tmp_bytes(&ct, &wide, &narrow),
+        0,
         &mut ct,
         &wide,
         &narrow,
@@ -368,7 +375,7 @@ where
     let other_base2k: GBFVPlaintextOwned<BE> = module.plaintext_holding(&flat, BASE2K[1]);
     assert_encrypt_sk_refused(
         module,
-        bytes,
+        0,
         &mut ct,
         &other_base2k,
         &prepared,
@@ -379,7 +386,7 @@ where
         module.prepare_ptxt_mod(&ptxt_mod, &TestLayouts::ct_at(n, 1, 5 * CT_BASE2K), TorusPrecision(128));
     assert_encrypt_sk_refused(
         module,
-        bytes,
+        0,
         &mut ct,
         &pt,
         &elsewhere,
@@ -390,7 +397,7 @@ where
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(128)));
     assert_encrypt_sk_refused(
         module,
-        bytes,
+        0,
         &mut ct,
         &pt,
         &unprepared,
@@ -400,7 +407,7 @@ where
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     assert_encrypt_sk_refused(
         module,
-        module.gbfv_encrypt_sk_tmp_bytes(&rank2, &pt, &prepared),
+        0,
         &mut rank2,
         &pt,
         &prepared,
@@ -410,7 +417,7 @@ where
     let sk_small = module.secret(&TestLayouts::ct(min_n, 1), 1);
     assert_encrypt_sk_refused(
         module,
-        bytes,
+        0,
         &mut ct,
         &pt,
         &prepared,
@@ -420,7 +427,7 @@ where
     let unset: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
     assert_encrypt_sk_refused(
         module,
-        bytes,
+        0,
         &mut ct,
         &pt,
         &prepared,
@@ -453,13 +460,12 @@ where
 
     // A plaintext above the ring of a ciphertext at the minimum degree.
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
-    let (pt_small, _) = module.flattened_plaintext(&seven, &Host::pseudo_random(min_n, 1, 20));
     let prepared_small: GBFVPlaintextModulusPrepared<BE> =
         module.prepare_ptxt_mod(&seven, &TestLayouts::ct(min_n, 1), TorusPrecision(128));
     let mut ct_small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(min_n, 1));
     assert_encrypt_sk_refused(
         module,
-        module.gbfv_encrypt_sk_tmp_bytes(&ct_small, &pt_small, &prepared_small),
+        0,
         &mut ct_small,
         &pt,
         &prepared_small,
@@ -493,7 +499,7 @@ where
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &fresh,
         &prepared,
@@ -504,7 +510,7 @@ where
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(128)));
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &ct,
         &unprepared,
@@ -515,7 +521,7 @@ where
         module.prepare_ptxt_mod(&ptxt_mod, &TestLayouts::ct_at(n, 1, 5 * CT_BASE2K), TorusPrecision(128));
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &ct,
         &elsewhere,
@@ -526,7 +532,7 @@ where
     let other: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&seven, &layout, TorusPrecision(128));
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &ct,
         &other,
@@ -538,7 +544,7 @@ where
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &above,
         &prepared,
@@ -548,7 +554,7 @@ where
     let mut narrow: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), (min_k - 1).into(), (min_k - 1).into());
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut narrow,
         &ct,
         &prepared,
@@ -558,7 +564,7 @@ where
     let mut half: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc((n / 2).into(), min_k.into(), min_k.into());
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut half,
         &ct,
         &prepared,
@@ -568,7 +574,7 @@ where
     let sk_rank2 = module.secret(&TestLayouts::ct(n, 2), 1);
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &ct,
         &prepared,
@@ -578,7 +584,7 @@ where
     let sk_small = module.secret(&TestLayouts::ct(BE::MIN_DEGREE, 1), 1);
     assert_decrypt_refused(
         module,
-        bytes,
+        0,
         &mut res,
         &ct,
         &prepared,
@@ -689,30 +695,25 @@ where
     };
 
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    refuses(
-        &fresh,
-        &sk,
-        bytes,
-        "gbfv noise budget: ciphertext records no plaintext modulus",
-    );
+    refuses(&fresh, &sk, 0, "gbfv noise budget: ciphertext records no plaintext modulus");
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(&mut above, &pt, &prepared, &sk, &mut sources);
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     refuses(
         &above,
         &sk,
-        bytes,
+        0,
         "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring",
     );
     let sk_small = module.secret(&TestLayouts::ct(BE::MIN_DEGREE, 1), 1);
     refuses(
         &ct,
         &sk_small,
-        bytes,
+        0,
         "gbfv noise budget: ciphertext and secret degrees differ or exceed the module degree",
     );
     let sk_rank2 = module.secret(&TestLayouts::ct(n, 2), 1);
-    refuses(&ct, &sk_rank2, bytes, "gbfv noise budget: ciphertext and secret ranks differ");
+    refuses(&ct, &sk_rank2, 0, "gbfv noise budget: ciphertext and secret ranks differ");
     refuses(&ct, &sk, bytes - 1, "gbfv noise budget: scratch below its query");
     if BE::MIN_DEGREE > 1 {
         let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
