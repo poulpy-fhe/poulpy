@@ -30,8 +30,8 @@ use crate::{
 ///
 /// # Errors
 ///
-/// When `p` is not an odd prime, `B` is zero, or `2B >= p`, so that `[-B, B]` does not hold
-/// distinct residues modulo `p`.
+/// When `p` is not an odd prime, `B` is zero, or `2B + 1 > p`, so that `[-B, B]` does not hold
+/// distinct residues modulo `p`, which is checked before any computation.
 pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<UBig>> {
     ensure!(
         *p != UBig::from(2u8) && is_prime(p),
@@ -39,7 +39,7 @@ pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<
     );
     ensure!(b >= 1, "digit removal polynomial: the noise bound must be positive");
     ensure!(
-        UBig::from(2 * b) < *p,
+        UBig::from(b) * 2u8 < *p,
         "digit removal polynomial: the noise interval [-B, B] must hold distinct residues modulo p"
     );
     let q: UBig = p * p;
@@ -51,7 +51,7 @@ pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<
             magnitude
         }
     };
-    let bound: i64 = b as i64;
+    let bound: i64 = i64::try_from(b)?;
 
     // `b(x)`, monic of degree `2B + 1`, and `b(x)^2`, monic of degree `2 (2B + 1)`.
     let mut base: Vec<UBig> = vec![UBig::ONE];
@@ -121,15 +121,19 @@ pub enum LutSymmetry {
 /// # Errors
 ///
 /// When `p` is not an odd prime, `B` is zero, the table has fewer than two entries, `scale` is
-/// zero, or two inputs are congruent modulo `p` with different outputs, so that the noise
-/// intervals of different messages overlap (Magma's field bootstrapping asks for
-/// `2B + 1 <= scale`) or, under a symmetry, an input is its own negation with a non-zero odd
-/// output or meets the negation of another message's interval.
+/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap (Magma's
+/// field bootstrapping asks for `2B + 1 <= scale`), all before any computation, or, under a
+/// symmetry, two inputs are congruent modulo `p` with different outputs: an input is its own
+/// negation with a non-zero odd output or meets the negation of another message's interval.
 pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
     ensure!(*p != UBig::from(2u8) && is_prime(p), "lut polynomial: p must be an odd prime");
     ensure!(b >= 1, "lut polynomial: the noise bound must be positive");
     ensure!(lut.len() >= 2, "lut polynomial: the table must have at least two entries");
     ensure!(*scale != UBig::ZERO, "lut polynomial: the scale must be positive");
+    ensure!(
+        UBig::from(b) * 2u8 < *scale,
+        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
+    );
 
     let modulus: IBig = IBig::from(p.clone());
     let reduce = |x: IBig| -> UBig { x.rem_euclid(&modulus) };
@@ -334,16 +338,18 @@ mod tests {
             error(65_537, 1, &UBig::ZERO, &lut, LutSymmetry::None),
             "lut polynomial: the scale must be positive"
         );
-        let conflict: &str = "lut polynomial: two inputs congruent modulo p have different outputs";
-        // Intervals of different messages overlap: `2B + 1 > scale`.
-        assert_eq!(error(65_537, 50, &scale, &lut, LutSymmetry::None), conflict);
-        // An odd table with a non-zero output at `0`.
-        assert_eq!(error(65_537, 1, &scale, &lut, LutSymmetry::Odd), conflict);
-        // Equal outputs on overlapping intervals are no conflict.
+        // Intervals of different messages overlap, `2B + 1 > scale`, whatever the outputs, and a
+        // bound past `usize::MAX / 2` is refused before any walk.
+        let overlap: &str = "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale";
+        assert_eq!(error(65_537, 50, &scale, &lut, LutSymmetry::None), overlap);
         let constant: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
+        assert_eq!(error(65_537, 50, &scale, &constant, LutSymmetry::None), overlap);
+        assert_eq!(error(65_537, usize::MAX, &scale, &lut, LutSymmetry::None), overlap);
+        assert!(lut_polynomial(&p, 49, &UBig::from(99u8), &constant, LutSymmetry::None).is_ok());
+        // An odd table with a non-zero output at `0`.
         assert_eq!(
-            lut_polynomial(&p, 50, &scale, &constant, LutSymmetry::None).unwrap(),
-            vec![UBig::ONE]
+            error(65_537, 1, &scale, &lut, LutSymmetry::Odd),
+            "lut polynomial: two inputs congruent modulo p have different outputs"
         );
     }
 
@@ -356,6 +362,11 @@ mod tests {
             (
                 7,
                 4,
+                "digit removal polynomial: the noise interval [-B, B] must hold distinct residues modulo p",
+            ),
+            (
+                7,
+                usize::MAX,
                 "digit removal polynomial: the noise interval [-B, B] must hold distinct residues modulo p",
             ),
         ] {

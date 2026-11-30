@@ -402,7 +402,7 @@ where
     let four: Vec<UBig> = (0..4u8).map(UBig::from).collect();
     assert_eq!(
         error(field(four.clone(), 8_192)),
-        "lut polynomial: two inputs congruent modulo p have different outputs"
+        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
     );
     assert_eq!(
         error(field(vec![UBig::ZERO], 2)),

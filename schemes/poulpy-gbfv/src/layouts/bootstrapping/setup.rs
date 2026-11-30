@@ -263,8 +263,8 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// degree; when `t` is not a prime of degree one; when a decomposition has a zero size or
     /// sizes that do not add up to the number of factors, `log2(nb_slots) +
     /// log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one slot; when the
-    /// noise intervals overlap, `2B >= p` for ring bootstrapping or `2B + 1 > floor(p /
-    /// lut.len())` for field bootstrapping (see `lut_polynomial`); when the lookup table has
+    /// noise intervals overlap, `2B + 1 > p` for ring bootstrapping or `2B + 1 > floor(p /
+    /// lut.len())` for field bootstrapping, refused before any computation; when the lookup table has
     /// fewer than two or more than `p` entries; and when `scratch` is below [`Self::new_tmp_bytes`].
     pub fn new(
         module: &Module<BE>,
