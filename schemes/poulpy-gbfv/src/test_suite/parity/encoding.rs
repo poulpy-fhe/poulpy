@@ -16,7 +16,7 @@ use crate::{
 
 /// `gbfv_encode_slots` and `gbfv_decode_slots` agree on two backends, on values, at both
 /// widths and every degree.
-pub fn test_gbfv_encoding_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+pub fn test_gbfv_encode_decode_slots_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncodingImpl<ZnxWord = i64>,
     BT: GBFVEncodingImpl<ZnxWord = i64>,

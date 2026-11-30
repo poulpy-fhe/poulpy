@@ -85,7 +85,7 @@ fn host_budgets_refused<BE: GBFVEncodingImpl>(module: &Module<BE>, encoder: &GBF
 
 /// Encoding then decoding returns the slots modulo `p^e`, for every degree up to the
 /// maximum and every sparsity, at 49 and 186 bits, as Magma's "SIMD batching" test.
-pub fn test_gbfv_slots_round_trip<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+pub fn test_gbfv_encode_decode_slots_host_round_trip<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     for encoder in [magma_encoder(module), wide_encoder(module)] {
         let q: UBig = encoder.modulus().clone();
         for log_n in 0..=encoder.log_n() {
@@ -109,7 +109,7 @@ pub fn test_gbfv_slots_round_trip<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &
 
 /// The encoding of degree 16 at sparsity 2 takes slot `k` at the root of position `2k`,
 /// `w'^(5^k mod 32)`, and zero at the roots `w'^(-5^i)` of the odd positions.
-pub fn test_gbfv_embedding_takes_slot_values<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
     let q: UBig = encoder.modulus().clone();
     let slots: Vec<IBig> = pseudo_random(8, 3, q.bit_len());
@@ -125,7 +125,7 @@ pub fn test_gbfv_embedding_takes_slot_values<BE: GBFVEncodingImpl<ZnxWord = i64>
 /// Magma's automorphism tests: at sparsity 1, `X -> X^(-1)` swaps the slot pairs and
 /// `X -> X^(5^(-1))` rotates by one pair; at sparsity 4, `X -> X^(25^(-1))` rotates by one
 /// slot.
-pub fn test_gbfv_automorphisms_rotate_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+pub fn test_gbfv_encode_decode_slots_host_automorphisms<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
     let q: UBig = encoder.modulus().clone();
     for log_n in 2..=9 {
@@ -152,7 +152,7 @@ pub fn test_gbfv_automorphisms_rotate_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>
 
 /// The negacyclic product of two encodings has the pointwise product as its slots, at 186
 /// bits.
-pub fn test_gbfv_slots_multiply_pointwise<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+pub fn test_gbfv_encode_decode_slots_host_pointwise_product<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
     let q: UBig = encoder.modulus().clone();
     let (u, v): (Vec<IBig>, Vec<IBig>) = (pseudo_random(16, 1, q.bit_len()), pseudo_random(16, 2, q.bit_len()));
@@ -175,7 +175,7 @@ pub fn test_gbfv_slots_multiply_pointwise<BE: GBFVEncodingImpl<ZnxWord = i64>>(m
 
 /// Encoding and decoding refuse a zero sparsity, a sparsity that does not divide the
 /// degree, and a degree that is not a power of two at most `n`.
-pub fn test_gbfv_encoding_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
+pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
     let one: Vec<IBig> = vec![IBig::ONE];
     assert!(embed(module, &encoder, &one, 0, BASE2K[0]).is_err());
@@ -215,7 +215,7 @@ pub fn test_gbfv_encoding_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = 
 }
 
 /// An encoder of a degree above the module's is refused.
-pub fn test_gbfv_encoder_new_rejects_degree_above_module<BE: GBFVEncodingImpl>(module: &Module<BE>) {
+pub fn test_gbfv_batch_encoder_new_rejects_degree_above_module<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let log_n: usize = module.log_n() + 1;
     assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, log_n).is_err());
     assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, 1000).is_err());

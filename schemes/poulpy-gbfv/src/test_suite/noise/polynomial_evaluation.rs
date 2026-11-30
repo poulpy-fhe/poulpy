@@ -33,7 +33,7 @@ use crate::{
 /// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
 /// slots `s p m` and `s (p m + 7)`. Every result records `t`, has
 /// no noise estimate and a positive noise budget.
-pub fn test_gbfv_polynomial_digit_removal<BE>(module: &Module<BE>)
+pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
@@ -89,7 +89,7 @@ where
 /// below 1, coefficients that break the parity, one wider than the plaintexts the modulus
 /// serves, and an `el` of another digit width; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
 /// prepared for another layout, and a polynomial precomputed for another plaintext modulus.
-pub fn test_gbfv_polynomial_rejects_invalid_operands<BE>(module: &Module<BE>)
+pub fn test_gbfv_polynomial_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
@@ -179,7 +179,7 @@ where
 /// products at the lower precision of their factors less the drop, gives the same slots as
 /// without one and keeps its noise budget within 2 bits: the digit removal polynomial, times
 /// `el`, for both moduli of the digit removal tests, with drops of 4 and 8 bits.
-pub fn test_gbfv_polynomial_level_drop<BE>(module: &Module<BE>)
+pub fn test_gbfv_polynomial_eval_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,

@@ -39,8 +39,8 @@ macro_rules! gbfv_parity_test_suite {
             use ::poulpy_hal::layouts::Module;
 
             #[test]
-            fn gbfv_encoding() {
-                $crate::test_suite::parity::test_gbfv_encoding_parity(
+            fn gbfv_encode_decode_slots() {
+                $crate::test_suite::parity::test_gbfv_encode_decode_slots_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );
@@ -95,8 +95,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial() {
-                $crate::test_suite::parity::test_gbfv_polynomial_parity(
+            fn gbfv_polynomial_eval() {
+                $crate::test_suite::parity::test_gbfv_polynomial_eval_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );
@@ -119,8 +119,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_bootstrapping() {
-                $crate::test_suite::parity::test_gbfv_bootstrapping_parity(
+            fn gbfv_bootstrap() {
+                $crate::test_suite::parity::test_gbfv_bootstrap_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

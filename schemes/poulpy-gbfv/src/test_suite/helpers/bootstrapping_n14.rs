@@ -86,12 +86,14 @@ where
 }
 
 /// A [`TestBootstrapping`] at the parameters of the `N = 2^14` tests
-/// ([`test_magma_bootstrapping`]): the whole ring of degree `2^14`, `t = X^2048 - 4`, the
-/// decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming weight 1024 and 32,
+/// ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]): the whole ring of degree `2^14`,
+/// `t = X^2048 - 4`, the decompositions `[5, 5, 4]` and `[4, 5, 5]`, `K = 15`, secrets of Hamming
+/// weight 1024 and 32,
 /// the digits and precisions of `p` ([`n14_keys_layout`]); the secret and keys of `seed`
 /// ([`TestBootstrapping::seeded_keys`]).
 ///
-/// [`test_magma_bootstrapping`]: crate::test_suite::noise::bootstrapping::test_magma_bootstrapping
+/// [`test_gbfv_bootstrap_ring`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_ring
+/// [`test_gbfv_bootstrap_field`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_field
 pub(crate) fn n14_bootstrapping<BE>(
     module: &Module<BE>,
     variant: GBFVBootstrappingVariant,
@@ -154,17 +156,18 @@ where
     (vector, expected)
 }
 
-/// The ring or field bootstrapping of the `N = 2^14` tests ([`test_magma_bootstrapping`]), built
-/// once for a benchmark: the setup, prepared on the schedule preset of the tests or without a
-/// schedule, the keys of a seeded secret, an encryption of random slots and the slots its
-/// bootstrapping returns. [`Self::check`] verifies a bootstrapping's result, and
+/// The ring or field bootstrapping of the `N = 2^14` tests ([`test_gbfv_bootstrap_ring`],
+/// [`test_gbfv_bootstrap_field`]), built once for a benchmark: the setup, prepared on the schedule
+/// preset of the tests or without a schedule, the keys of a seeded secret, an encryption of random
+/// slots and the slots its bootstrapping returns. [`Self::check`] verifies a bootstrapping's result, and
 /// [`Self::step_input`] gives the input of each step, as the bootstrapping computes it.
 ///
 /// [`Self::n14_with_client`] splits the run as an application does: a client backend holds the
 /// secret, generates the keys and encrypts, and the evaluated backend holds only the setup, the
 /// prepared keys and the ciphertexts.
 ///
-/// [`test_magma_bootstrapping`]: crate::test_suite::noise::bootstrapping::test_magma_bootstrapping
+/// [`test_gbfv_bootstrap_ring`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_ring
+/// [`test_gbfv_bootstrap_field`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_field
 pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> {
     boot: TestBootstrapping<BE>,
     input: GBFVCiphertextOwned<BE>,

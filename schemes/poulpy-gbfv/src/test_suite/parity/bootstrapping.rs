@@ -28,7 +28,7 @@ use crate::{
 /// with its precision drop included), and the reference's decrypt to the expected slots. The
 /// keys are generated and the input encrypted once, on the reference, and moved to the tested
 /// backend, which prepares its own keys and setup and never holds the secret.
-pub fn test_gbfv_bootstrapping_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+pub fn test_gbfv_bootstrap_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,

@@ -55,33 +55,33 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_slots_round_trip() {
-                noise::encoding::test_gbfv_slots_round_trip(&module());
+            fn gbfv_encode_decode_slots_host_round_trip() {
+                noise::encoding::test_gbfv_encode_decode_slots_host_round_trip(&module());
             }
 
             #[test]
-            fn gbfv_embedding_takes_slot_values() {
-                noise::encoding::test_gbfv_embedding_takes_slot_values(&module());
+            fn gbfv_encode_slots_host_takes_slot_values() {
+                noise::encoding::test_gbfv_encode_slots_host_takes_slot_values(&module());
             }
 
             #[test]
-            fn gbfv_automorphisms_rotate_slots() {
-                noise::encoding::test_gbfv_automorphisms_rotate_slots(&module());
+            fn gbfv_encode_decode_slots_host_automorphisms() {
+                noise::encoding::test_gbfv_encode_decode_slots_host_automorphisms(&module());
             }
 
             #[test]
-            fn gbfv_slots_multiply_pointwise() {
-                noise::encoding::test_gbfv_slots_multiply_pointwise(&module());
+            fn gbfv_encode_decode_slots_host_pointwise_product() {
+                noise::encoding::test_gbfv_encode_decode_slots_host_pointwise_product(&module());
             }
 
             #[test]
-            fn gbfv_encoding_rejects_invalid_shapes() {
-                noise::encoding::test_gbfv_encoding_rejects_invalid_shapes(&module());
+            fn gbfv_encode_decode_slots_host_rejects_invalid_shapes() {
+                noise::encoding::test_gbfv_encode_decode_slots_host_rejects_invalid_shapes(&module());
             }
 
             #[test]
-            fn gbfv_encoder_new_rejects_degree_above_module() {
-                noise::encoding::test_gbfv_encoder_new_rejects_degree_above_module(&module());
+            fn gbfv_batch_encoder_new_rejects_degree_above_module() {
+                noise::encoding::test_gbfv_batch_encoder_new_rejects_degree_above_module(&module());
             }
 
             #[test]
@@ -160,18 +160,18 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_bootstrapping_one_slot() {
-                noise::bootstrapping::test_gbfv_bootstrapping_one_slot(&module());
+            fn gbfv_bootstrap_one_slot() {
+                noise::bootstrapping::test_gbfv_bootstrap_one_slot(&module());
             }
 
             #[test]
-            fn gbfv_bootstrapping_levels() {
-                noise::bootstrapping::test_gbfv_bootstrapping_levels(&module());
+            fn gbfv_bootstrap_levels() {
+                noise::bootstrapping::test_gbfv_bootstrap_levels(&module());
             }
 
             #[test]
-            fn gbfv_bootstrapping_steps() {
-                noise::bootstrapping::test_gbfv_bootstrapping_steps(&module());
+            fn gbfv_bootstrap_steps() {
+                noise::bootstrapping::test_gbfv_bootstrap_steps(&module());
             }
 
             #[test]
@@ -185,30 +185,30 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_level_drop() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_level_drop(&module());
+            fn gbfv_polynomial_eval_level_drop() {
+                noise::polynomial_evaluation::test_gbfv_polynomial_eval_level_drop(&module());
             }
 
             #[test]
-            fn gbfv_field_bootstrapping_lut_symmetry() {
-                noise::bootstrapping::test_gbfv_field_bootstrapping_lut_symmetry(&module());
+            fn gbfv_bootstrap_field_lut_symmetry() {
+                noise::bootstrapping::test_gbfv_bootstrap_field_lut_symmetry(&module());
             }
 
             #[test]
-            fn gbfv_bootstrapping_defining_moduli_on_ciphertexts() {
-                noise::bootstrapping::test_gbfv_bootstrapping_defining_moduli_on_ciphertexts(&module());
-            }
-
-            #[test]
-            #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
-            fn gbfv_ring_bootstrapping() {
-                noise::bootstrapping::test_gbfv_ring_bootstrapping(&Module::<$backend>::new(1 << 14));
+            fn gbfv_bootstrap_defining_moduli_on_ciphertexts() {
+                noise::bootstrapping::test_gbfv_bootstrap_defining_moduli_on_ciphertexts(&module());
             }
 
             #[test]
             #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
-            fn gbfv_field_bootstrapping() {
-                noise::bootstrapping::test_gbfv_field_bootstrapping(&Module::<$backend>::new(1 << 14));
+            fn gbfv_bootstrap_ring() {
+                noise::bootstrapping::test_gbfv_bootstrap_ring(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrap_field() {
+                noise::bootstrapping::test_gbfv_bootstrap_field(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
@@ -370,8 +370,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_scale_by_t_paths() {
-                noise::mul::test_gbfv_scale_by_t_paths(&module());
+            fn gbfv_mul_scale_by_t_paths() {
+                noise::mul::test_gbfv_mul_scale_by_t_paths(&module());
             }
 
             #[test]
@@ -400,33 +400,33 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_digit_removal() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_digit_removal(&module());
+            fn gbfv_polynomial_eval_digit_removal() {
+                noise::polynomial_evaluation::test_gbfv_polynomial_eval_digit_removal(&module());
             }
 
             #[test]
-            fn gbfv_polynomial_rejects_invalid_operands() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_rejects_invalid_operands(&module());
+            fn gbfv_polynomial_eval_rejects_invalid_operands() {
+                noise::polynomial_evaluation::test_gbfv_polynomial_eval_rejects_invalid_operands(&module());
             }
 
             #[test]
-            fn gbfv_linear_transformation() {
-                noise::linear_transformation::test_gbfv_linear_transformation(&module());
+            fn gbfv_linear_transformation_encode_host() {
+                noise::linear_transformation::test_gbfv_linear_transformation_encode_host(&module());
             }
 
             #[test]
-            fn gbfv_linear_transformation_slot_to_coeff() {
-                noise::linear_transformation::test_gbfv_linear_transformation_slot_to_coeff(&module());
+            fn gbfv_linear_transformation_encode_host_slot_to_coeff() {
+                noise::linear_transformation::test_gbfv_linear_transformation_encode_host_slot_to_coeff(&module());
             }
 
             #[test]
-            fn gbfv_linear_transformation_defining_modulus() {
-                noise::linear_transformation::test_gbfv_linear_transformation_defining_modulus(&module());
+            fn gbfv_linear_transformation_encode_host_defining_modulus() {
+                noise::linear_transformation::test_gbfv_linear_transformation_encode_host_defining_modulus(&module());
             }
 
             #[test]
-            fn gbfv_linear_transformation_rejects_invalid_operands() {
-                noise::linear_transformation::test_gbfv_linear_transformation_rejects_invalid_operands(&module());
+            fn gbfv_linear_transformation_encode_host_rejects_invalid_operands() {
+                noise::linear_transformation::test_gbfv_linear_transformation_encode_host_rejects_invalid_operands(&module());
             }
 
             #[test]

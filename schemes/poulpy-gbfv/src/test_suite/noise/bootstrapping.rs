@@ -67,9 +67,9 @@ where
 }
 
 /// Ring bootstrapping with Magma's parameters and its test (`Ring_bootstrapping_test.m`), see
-/// [`test_magma_bootstrapping`]: random slots in `[0, p)`, decomposition without `stc_first`,
+/// `magma_bootstrap_run`: random slots in `[0, p)`, decomposition without `stc_first`,
 /// the output decrypting to the same slots.
-pub fn test_gbfv_ring_bootstrapping<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_ring<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -80,13 +80,13 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    test_magma_bootstrapping(module, GBFVBootstrappingVariant::Ring { stc_first: false });
+    magma_bootstrap_run(module, GBFVBootstrappingVariant::Ring { stc_first: false });
 }
 
 /// Field bootstrapping with Magma's parameters and its test (`Field_bootstrapping_test.m`), see
-/// [`test_magma_bootstrapping`]: random slots in `[0, 4)`, the auxiliary modulus, and the
+/// `magma_bootstrap_run`: random slots in `[0, 4)`, the auxiliary modulus, and the
 /// lookup table `[3, 0, 1, 2]`, the output decrypting to `lut[m]`.
-pub fn test_gbfv_field_bootstrapping<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_field<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -97,7 +97,7 @@ where
         + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>,
 {
-    test_magma_bootstrapping(
+    magma_bootstrap_run(
         module,
         GBFVBootstrappingVariant::Field {
             lut: MAGMA_LUT.iter().map(|&v| UBig::from(v)).collect(),
@@ -143,7 +143,7 @@ where
 /// prints and asserts positive.
 ///
 /// [`test_gbfv_bootstrapping_calibration_n14`]: super::bootstrapping_calibration::test_gbfv_bootstrapping_calibration_n14
-pub fn test_magma_bootstrapping<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant)
+fn magma_bootstrap_run<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -394,10 +394,10 @@ where
 /// The step-by-step replay of [`GBFVBootstrappingRun`] reproduces the bootstrapping bit for bit:
 /// ring and field bootstrapping at small parameters, with SlotToCoeff and CoeffToSlot stages
 /// (deferred ones for ring) and without any (the multipliers), each without a schedule and on the
-/// schedule of [`test_gbfv_bootstrapping_levels`]. The replay stops before each step it lists.
+/// schedule of [`test_gbfv_bootstrap_levels`]. The replay stops before each step it lists.
 ///
 /// [`GBFVBootstrappingRun`]: crate::test_suite::GBFVBootstrappingRun
-pub fn test_gbfv_bootstrapping_steps<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_steps<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -481,7 +481,7 @@ where
 /// the inner product and by `beta` after the trace, Magma's `MulConstant`, with the multipliers
 /// the preparation holds. The result decrypts to the slot, `lut[m]` for field bootstrapping, and
 /// lives in the subring of degree 16.
-pub fn test_gbfv_bootstrapping_one_slot<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_one_slot<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -524,7 +524,7 @@ where
 /// the subring of degree 64): an odd table, `[0, 5, 0, -5]`, which vanishes where a message
 /// interval meets its own negation, and an even one, `[3, 1, 4, 1]`. The polynomial has the
 /// table's parity, and the result decrypts to `lut[m]`.
-pub fn test_gbfv_field_bootstrapping_lut_symmetry<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_field_lut_symmetry<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -563,7 +563,7 @@ where
 /// stage, `beta^2` or `beta`, cancels the switch: a plaintext `x` modulo `p` is `x / beta`
 /// modulo `t`. For ring bootstrapping this checks the lifted defining moduli, from `t^2` and
 /// `p^2`: their flattening of the constants keeps these slots modulo `p^2`.
-pub fn test_gbfv_bootstrapping_defining_moduli_on_ciphertexts<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_defining_moduli_on_ciphertexts<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -651,7 +651,7 @@ where
 /// encrypts the input; `module` receives the keys and the input, prepares its own keys and setup
 /// and bootstraps, without the secret; the client decrypts the result, moved back, to the
 /// expected slots. It exercises the transfers both ways between two backends.
-pub fn test_gbfv_bootstrapping_small_with_client<BE, BC>(module: &Module<BE>, client: &Module<BC>)
+pub fn test_gbfv_bootstrap_small_with_client<BE, BC>(module: &Module<BE>, client: &Module<BC>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
@@ -705,7 +705,7 @@ where
 /// schedule or of the worst case the calibration measured without one; the input is left
 /// unchanged. The preparation refuses a schedule with another
 /// number of stages or with a precision of zero or above the ciphertexts'.
-pub fn test_gbfv_bootstrapping_levels<BE>(module: &Module<BE>)
+pub fn test_gbfv_bootstrap_levels<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>

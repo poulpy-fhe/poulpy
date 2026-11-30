@@ -302,8 +302,9 @@ where
 }
 
 /// Calibrates the precision schedules of ring and field bootstrapping at the parameters of the
-/// `N = 2^14` tests ([`test_magma_bootstrapping`]) with the library's calibration
-/// ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed source, 1 bit per point),
+/// `N = 2^14` tests ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]) with the
+/// library's calibration ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds from a fixed
+/// source, 1 bit per point),
 /// reports the schedules and checks them against the pinned presets of the `N = 2^14` tests as
 /// floors (`check_calibration`): the worst case may not fall more than
 /// `WORST_CASE_FLOOR_BITS` below the pinned one, a change that grows the noise past that fails
@@ -311,7 +312,8 @@ where
 /// calibrated one when it differs, keep on ten fresh secrets, none of the calibration's, a noise
 /// budget within 5 bits of their own without a schedule or of the worst case.
 ///
-/// [`test_magma_bootstrapping`]: super::bootstrapping::test_magma_bootstrapping
+/// [`test_gbfv_bootstrap_ring`]: super::bootstrapping::test_gbfv_bootstrap_ring
+/// [`test_gbfv_bootstrap_field`]: super::bootstrapping::test_gbfv_bootstrap_field
 /// [`GBFVBootstrappingSetup::calibrate_levels`]: crate::layouts::GBFVBootstrappingSetup::calibrate_levels
 pub fn test_gbfv_bootstrapping_calibration_n14<BE>(module: &Module<BE>)
 where

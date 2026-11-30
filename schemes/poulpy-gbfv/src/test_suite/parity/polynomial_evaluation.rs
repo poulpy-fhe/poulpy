@@ -22,7 +22,7 @@ use crate::{
 /// `t = (X^32 - 2)^2`. The ciphertext is encrypted and the tensor key generated once, on the
 /// reference, and moved to the tested backend, which prepares its own: the test is independent
 /// of encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
-pub fn test_gbfv_polynomial_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+pub fn test_gbfv_polynomial_eval_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BT: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,

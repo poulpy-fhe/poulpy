@@ -938,7 +938,7 @@ where
 /// term in the coefficient domain and through the transform domain, for every test modulus
 /// with at most three terms and a three-term `X^3 + X^2 - 5`, on a fresh and an unnormalized
 /// ciphertext. The prepared modulus records the terms of `t`.
-pub fn test_gbfv_scale_by_t_paths<BE>(module: &Module<BE>)
+pub fn test_gbfv_mul_scale_by_t_paths<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>

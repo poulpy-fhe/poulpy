@@ -145,7 +145,7 @@ fn random_sparse_matrix(dim: usize, density: usize, q: &UBig, seed: u64) -> GBFV
 /// the evaluation at a random vector, extended periodically to the slots of the encoder's
 /// degree, are the product of the matrix by the vector; with a folding constant, multiplied
 /// slot by slot by its slots.
-pub fn test_gbfv_linear_transformation<BE>(module: &Module<BE>)
+pub fn test_gbfv_linear_transformation_encode_host<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
@@ -188,7 +188,7 @@ where
 /// after ModRaise and compensates the factor `1 / sp` with a post-multiplier folded into the
 /// polynomial evaluation. CoeffToSlot of a ring element of the subring of degree `nb_slots`
 /// has the coefficient at `sp j(k)` in slot `sp k` and zero in the other slots.
-pub fn test_gbfv_linear_transformation_slot_to_coeff<BE>(module: &Module<BE>)
+pub fn test_gbfv_linear_transformation_encode_host_slot_to_coeff<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
@@ -263,7 +263,7 @@ where
 /// differ from the centered residues modulo `p^2` by multiples of `p` and lie in
 /// `[-p / 2, p / 2]`; with the polynomial `X^32 - 2`, each constant of the diagonal `e`, baby
 /// `b` and giant `g`, brought back by `sigma_(g^-1 e)^-1`, is its own flattened representative.
-pub fn test_gbfv_linear_transformation_defining_modulus<BE>(module: &Module<BE>)
+pub fn test_gbfv_linear_transformation_encode_host_defining_modulus<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
@@ -304,7 +304,7 @@ where
 /// power of two at least 2 or above the ring degree, or zero; a ring degree that is not a power
 /// of two at most the encoder's; a folding constant of a degree not dividing the ring degree; a
 /// defining modulus outside the ring; and an arena below its query.
-pub fn test_gbfv_linear_transformation_rejects_invalid_operands<BE>(module: &Module<BE>)
+pub fn test_gbfv_linear_transformation_encode_host_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
