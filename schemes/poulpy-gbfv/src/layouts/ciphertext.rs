@@ -429,6 +429,22 @@ impl<D: Data, W: ZnxWord> SetBSGSMeta for GBFVCiphertext<D, W> {
     fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
 }
 
+impl<BE: Backend> BSGSMeta for GBFVCiphertextViewMut<'_, BE> {
+    fn bsgs_log_budget(&self) -> usize {
+        self.inner.k().as_usize()
+    }
+
+    fn bsgs_log_delta(&self) -> usize {
+        0
+    }
+}
+
+impl<BE: Backend> SetBSGSMeta for GBFVCiphertextViewMut<'_, BE> {
+    fn set_bsgs_log_budget(&mut self, _log_budget: usize) {}
+
+    fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
+}
+
 /// A GBFV ciphertext operand read on the backend: its GLWE view and layout and the plaintext
 /// modulus it records. Implemented for every type with the three.
 pub trait GBFVCiphertextToBackendRef<BE: Backend>: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos {}

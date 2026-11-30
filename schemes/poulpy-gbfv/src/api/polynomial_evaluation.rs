@@ -34,8 +34,8 @@ use crate::layouts::{
 /// [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), whose reference, selected with
 /// [`impl_gbfv_polynomial_evaluation_reference_full!`](crate::impl_gbfv_polynomial_evaluation_reference_full),
 /// composes the GBFV operations through the selected backend with the core BSGS engine. The
-/// intermediates of the evaluation, the powers and the baby steps, are allocated, as in the CKKS
-/// evaluation.
+/// intermediates of the evaluation, the powers, the prepared giant powers and the baby steps,
+/// come from the arena.
 ///
 /// # Errors
 ///
