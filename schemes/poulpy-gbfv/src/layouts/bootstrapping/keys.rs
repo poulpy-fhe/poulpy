@@ -57,11 +57,7 @@ use poulpy_hal::{
     source::Source,
 };
 
-use crate::{
-    api::GBFVScaledTraceOps,
-    layouts::GBFVBootstrappingSetup,
-    oep::{GBFVEncodingImpl, GBFVScaledTraceImpl},
-};
+use crate::{api::GBFVScaledTraceOps, layouts::GBFVBootstrappingSetup, oep::GBFVEncodingImpl};
 
 /// The key source of a GBFV bootstrapping: pipeline-facing access to its **prepared** keys.
 ///
@@ -393,7 +389,6 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>>
     where
-        BE: GBFVScaledTraceImpl,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + ModuleN
             + GBFVScaledTraceOps<BE>

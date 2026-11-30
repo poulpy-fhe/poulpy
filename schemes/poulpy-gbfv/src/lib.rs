@@ -22,7 +22,7 @@
 //! | [`oep`] | The backend extension points |
 //! | [`prelude`] | One-stop imports for the encode, encrypt, evaluate, decrypt, decode loop |
 //! | [`presets`] | Ready-to-use parameter sets of bootstrapping |
-//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, inner product, scaled trace and linear transformation |
+//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, inner product, scaled trace and linear transformation; and bootstrapping, composed of the GBFV operations |
 //! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind

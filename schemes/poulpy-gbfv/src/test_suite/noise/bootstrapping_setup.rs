@@ -10,10 +10,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{
-        GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVPlaintextModulusPreparedFactory,
-        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
-    },
+    api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
@@ -22,13 +19,12 @@ use crate::{
     encoding::GBFVSparseMatrix,
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation, GBFVPlaintextAlloc,
-        GBFVPlaintextModulus,
+        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation, GBFVPlaintextModulus,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},
+    oep::{GBFVEncodingImpl, GBFVGridImpl},
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{bootstrapping_setup, prepare_setup, setup_moduli},
+        bootstrapping::{GBFVBootstrappingTestModule, bootstrapping_setup, prepare_setup, setup_moduli},
         linear_transformation::LinearTransformationTestOps,
     },
 };
@@ -109,17 +105,8 @@ where
 /// elements of the stages and of the scaled trace onto the subring of degree 4.
 pub fn test_gbfv_bootstrapping_setup<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
@@ -275,17 +262,8 @@ where
 /// preparation holds no stage and only the keys of the scaled trace onto the integers.
 pub fn test_gbfv_bootstrapping_setup_one_slot<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
@@ -358,17 +336,8 @@ where
 /// above the module degree, and an arena below its query.
 pub fn test_gbfv_bootstrapping_setup_rejects_invalid_parameters<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping setup";
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);

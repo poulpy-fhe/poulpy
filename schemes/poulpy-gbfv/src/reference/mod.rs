@@ -6,6 +6,7 @@
 
 pub mod add;
 pub mod automorphism;
+pub mod bootstrapping;
 pub mod encryption;
 pub mod inner_product;
 pub mod linear_transformation;
@@ -15,6 +16,7 @@ pub mod scaled_trace;
 
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;
+pub use bootstrapping::GBFVBootstrappingReference;
 pub use encryption::GBFVEncryptionReference;
 pub use inner_product::GBFVInnerProductReference;
 pub use linear_transformation::GBFVLinearTransformationReference;

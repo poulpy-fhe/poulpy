@@ -24,7 +24,7 @@ The crate currently exposes:
 - `GBFVBootstrappingOps`: ring and field bootstrapping, Magma's `RingBootstrapping` and
   `FieldBootstrapping` step by step, as one operation whose setup decides the variant
   (`gbfv_bootstrap`), through the extension point `GBFVBootstrappingImpl`, whose
-  default bodies compose the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
+  reference composes the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
   every step at the ciphertexts' precision from `GBFVBootstrappingSetup::prepare`, or each step
   at a lower precision, with the same keys, from `GBFVBootstrappingSetup::prepare_with_levels`,
   whose schedule `GBFVBootstrappingSetup::calibrate_levels` measures during the precomputation;

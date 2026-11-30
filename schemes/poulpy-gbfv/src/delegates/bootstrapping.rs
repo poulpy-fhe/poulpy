@@ -1,29 +1,17 @@
 use anyhow::Result;
-use poulpy_core::{
-    GLWEShift, GLWEZero,
-    api::GLWEPolynomialEvaluation,
-    layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef},
-};
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::{GBFVBootstrappingOps, GBFVLeftOperandPreparedFactory},
+    api::GBFVBootstrappingOps,
     layouts::{
-        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
+        GBFVCiphertextToBackendRef,
     },
     oep::GBFVBootstrappingImpl,
 };
 
-impl<BE: GBFVBootstrappingImpl> GBFVBootstrappingOps<BE> for Module<BE>
-where
-    Module<BE>: GBFVCiphertextAlloc<BE>
-        + GBFVLeftOperandPreparedFactory<BE>
-        + GLWEZero<BE>
-        + GLWEShift<BE>
-        + GLWEPolynomialEvaluation<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-{
+impl<BE: GBFVBootstrappingImpl> GBFVBootstrappingOps<BE> for Module<BE> {
     fn gbfv_bootstrap_tmp_bytes<R, A>(
         &self,
         res_infos: &R,

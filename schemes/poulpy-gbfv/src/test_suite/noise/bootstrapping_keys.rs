@@ -19,13 +19,15 @@ use crate::{
         GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
-    oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys, setup_moduli},
+        bootstrapping::{
+            GBFVBootstrappingTestModule, bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys,
+            setup_moduli,
+        },
         encryption::{
-            CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSwitchingKey, RawSecret,
-            assert_decrypts_to, decrypt,
+            CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, PreparedSwitchingKey, RawSecret, assert_decrypts_to, decrypt,
         },
         mul::{MUL_K, MulTestOps},
         scaled_trace::ScaledTraceTestOps,
@@ -74,8 +76,8 @@ where
 /// decrypting to the expected message; the access trait answers with the encapsulation keys.
 pub fn test_gbfv_bootstrapping_keys<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GLWEKeyswitch<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE> + GLWEKeyswitch<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0xB7);
     let n: usize = module.n();
@@ -156,8 +158,8 @@ where
 /// query; the preparation refuses an arena below its query, when it takes any.
 pub fn test_gbfv_bootstrapping_keys_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl + GBFVScaledTraceImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping keys";
     let n: usize = module.n();

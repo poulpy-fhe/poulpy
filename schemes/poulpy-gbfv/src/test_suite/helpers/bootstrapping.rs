@@ -21,7 +21,7 @@ use poulpy_hal::{
 use crate::{
     api::{
         GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
-        GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps,
+        GBFVLinearTransformationPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
         GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::polynomial::LutSymmetry,
@@ -31,10 +31,7 @@ use crate::{
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
-    oep::{
-        GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVLinearTransformationImpl,
-        GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl,
-    },
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
@@ -46,6 +43,43 @@ use crate::{
         },
     },
 };
+
+/// Operations the bootstrapping tests run: those of [`GBFVEncryptionTestModule`], the host
+/// encoding of linear transformations, their preparation and evaluation, the polynomial
+/// evaluation and its preparation, the products, the scaled trace, the inner product, the
+/// modulus switch and bootstrapping. A bound of the bootstrapping suite functions,
+/// blanket-implemented for every module implementing those operations.
+pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl>:
+    GBFVEncryptionTestModule<BE>
+    + GBFVLinearTransformationHostOps<BE>
+    + GBFVLinearTransformationOps<BE>
+    + GBFVLinearTransformationPreparedFactory<BE>
+    + GBFVPolynomialEvaluationOps<BE>
+    + GBFVPolynomialPreparedFactory<BE>
+    + GBFVMulOps<BE>
+    + GBFVScaledTraceOps<BE>
+    + GBFVInnerProductOps<BE>
+    + GBFVModSwitchOps<BE>
+    + GBFVBootstrappingOps<BE>
+    + GBFVPlaintextAlloc<BE>
+{
+}
+
+impl<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl, M> GBFVBootstrappingTestModule<BE> for M where
+    M: GBFVEncryptionTestModule<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVLinearTransformationPreparedFactory<BE>
+        + GBFVPolynomialEvaluationOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVMulOps<BE>
+        + GBFVScaledTraceOps<BE>
+        + GBFVInnerProductOps<BE>
+        + GBFVModSwitchOps<BE>
+        + GBFVBootstrappingOps<BE>
+        + GBFVPlaintextAlloc<BE>
+{
+}
 
 /// The bootstrapping moduli of the Magma modulus `X^32 - 2`: `t` of degree 16 and `p = 65537`,
 /// with the encoder at degree 512.
@@ -75,16 +109,8 @@ pub(crate) fn prepare_setup<BE>(
     layout: &GLWELayout,
 ) -> Result<GBFVBootstrappingSetupPrepared<BE>>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     with_scratch::<BE, _>(setup.prepare_tmp_bytes(module, layout), |scratch| {
         setup.prepare(module, layout, scratch)
@@ -100,16 +126,8 @@ pub(crate) fn prepare_setup_at<BE>(
     sparse_k: usize,
 ) -> Result<GBFVBootstrappingSetupPrepared<BE>>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
-    Module<BE>: GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let levels: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
         sparse_k: sparse_k.into(),
@@ -149,8 +167,8 @@ pub(crate) fn generate_bootstrapping_keys<BE>(
     bytes: usize,
 ) -> GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut set = None;
     assert_wipes_scratch::<BE>(bytes, |scratch| {
@@ -177,8 +195,7 @@ where
 /// subring of degree `dim`, ciphertexts of 323 bits, `K = 15`, ternary secrets of Hamming weight
 /// 128 and 32, the keys of [`bootstrapping_keys_layout`]; not secure, the parameters exercise the
 /// pipeline), and [`n14_bootstrapping`] at those of the `N = 2^14` tests.
-pub(crate) struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl>
-{
+pub(crate) struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> {
     pub(crate) moduli: Arc<GBFVBootstrappingModuli<BE>>,
     pub(crate) setup: GBFVBootstrappingSetup<BE>,
     pub(crate) prepared: GBFVBootstrappingSetupPrepared<BE>,
@@ -205,13 +222,8 @@ pub(crate) fn small_bootstrapping<BE>(
     variant: GBFVBootstrappingVariant,
 ) -> TestBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     small_bootstrapping_and_keys(module, dim, stc, cts, variant).0
 }
@@ -226,13 +238,8 @@ pub(crate) fn small_bootstrapping_and_keys<BE>(
     variant: GBFVBootstrappingVariant,
 ) -> (TestBootstrapping<BE>, GBFVBootstrappingKeys<BE::OwnedBuf, i64>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut boot: TestBootstrapping<BE> = small_setup(module, dim, stc, cts, variant);
     let (raw, sk) = module.secret_pair(&boot.layout, 0x2B);
@@ -259,13 +266,8 @@ pub(crate) fn small_bootstrapping_with_keys<BE>(
     set: &GBFVBootstrappingKeys<BE::OwnedBuf, i64>,
 ) -> TestBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut boot: TestBootstrapping<BE> = small_setup(module, dim, stc, cts, variant);
     boot.keys = Some(with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap());
@@ -282,13 +284,8 @@ fn small_setup<BE>(
     variant: GBFVBootstrappingVariant,
 ) -> TestBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
     let params = GBFVBootstrappingParams {
@@ -330,8 +327,8 @@ pub(crate) fn seeded_keys<BE>(
     seed: u8,
 ) -> (PreparedSecret<BE>, GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let (sk, set) = seeded_key_set(module, setup, keys_layout, layout, dense_h, seed);
     let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
@@ -350,8 +347,8 @@ pub(crate) fn seeded_key_set<BE>(
     seed: u8,
 ) -> (PreparedSecret<BE>, GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(layout);
     module.glwe_secret_fill_ternary_hw(&mut raw, dense_h, &mut Source::new([seed; 32]));
@@ -397,7 +394,7 @@ where
     }
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> TestBootstrapping<BE> {
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstrapping<BE> {
     /// The prepared dense secret; panics on the evaluated backend of a run with a client.
     pub(crate) fn sk(&self) -> &PreparedSecret<BE> {
         self.sk.as_ref().expect("the secret lives on the client")
@@ -425,7 +422,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     /// `t` prepared for the ciphertexts of the setup's layout and plaintexts of `pt_k` bits.
     pub(crate) fn t_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE>
     where
-        Module<BE>: GBFVEncryptionTestModule<BE>,
+        Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         module.prepare_ptxt_mod(self.moduli.t(), &self.layout, pt_k)
     }
@@ -433,7 +430,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     /// A fresh encryption under `t` of the slots `vector`, from the sources of `seed`.
     pub(crate) fn encrypt(&self, module: &Module<BE>, vector: &[UBig], seed: u8) -> GBFVCiphertextOwned<BE>
     where
-        Module<BE>: GBFVEncryptionTestModule<BE>,
+        Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         let (pt, _) =
             module.flattened_plaintext_at(self.moduli.t(), &self.message(module, vector), self.layout.base2k.as_usize());
@@ -479,7 +476,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     /// degree `dim`, through the batch encoder.
     pub(crate) fn slots(&self, module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>, nb_slots: usize) -> Vec<UBig>
     where
-        Module<BE>: GBFVEncryptionTestModule<BE>,
+        Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         let dim: usize = self.setup.params().dim;
         let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(
@@ -570,7 +567,7 @@ pub(crate) fn bootstrapping_steps<BE: GBFVBootstrappingImpl>(
     steps
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> TestBootstrapping<BE> {
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstrapping<BE> {
     /// The bootstrapping of `a` replayed step by step through the API, each operation in an arena
     /// of its own query, as the bootstrapping runs it: at each step's precision, with the
     /// precision and plaintext-modulus switches between them. It stops before `stop`, returning
@@ -583,11 +580,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         stop: Option<GBFVBootstrappingStep>,
     ) -> (GBFVCiphertextOwned<BE>, TorusPrecision)
     where
-        Module<BE>: GBFVEncryptionTestModule<BE>
-            + GBFVLinearTransformationOps<BE>
-            + GBFVPolynomialEvaluationOps<BE>
-            + GBFVPolynomialPreparedFactory<BE>
-            + GBFVMulOps<BE>,
+        Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         use GBFVBootstrappingStep::*;
         let setup: &GBFVBootstrappingSetupPrepared<BE> = &self.prepared;
@@ -716,14 +709,9 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     }
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> TestBootstrapping<BE>
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstrapping<BE>
 where
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     /// Prepares the setup on the schedule preset of `params` when `scheduled`.
     pub(crate) fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVBootstrappingPreset) {

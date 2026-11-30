@@ -11,23 +11,19 @@ use poulpy_core::{
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    api::{
-        GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
-        GBFVPolynomialPreparedFactory,
-    },
     bootstrapping::polynomial::LutSymmetry,
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModuli,
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextOwned,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping::{
-            GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_setup,
-            bootstrapping_steps, prepare_setup_at, seeded_key_set, seeded_keys, transfer_key_set,
+            GBFVBootstrappingStep, GBFVBootstrappingTestModule, TestBootstrapping, bootstrapped_slots, bootstrapping_input,
+            bootstrapping_setup, bootstrapping_steps, prepare_setup_at, seeded_key_set, seeded_keys, transfer_key_set,
         },
-        encryption::{EncryptionTestOps, GBFVEncryptionTestModule, noise_budget},
+        encryption::{EncryptionTestOps, noise_budget},
     },
 };
 
@@ -64,13 +60,8 @@ pub(crate) fn n14_setup<BE>(
     GBFVBootstrappingKeysLayout,
 )
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let n: usize = 1 << p.log_n;
     assert_eq!(module.n(), n, "the N = 2^14 parameters take a module of degree 2^14");
@@ -103,13 +94,8 @@ pub(crate) fn n14_bootstrapping<BE>(
     p: &GBFVBootstrappingPreset,
 ) -> TestBootstrapping<BE>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant, p);
     let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
@@ -150,7 +136,7 @@ pub fn gbfv_bootstrapping_n14_steps(ring: bool) -> Vec<GBFVBootstrappingStep> {
 /// The input slots of the `N = 2^14` runs and the slots their bootstrapping returns.
 fn n14_slots<BE>(boot: &TestBootstrapping<BE>, variant: &GBFVBootstrappingVariant) -> (Vec<UBig>, Vec<UBig>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
 {
     let p: UBig = boot.moduli.encoder().characteristic().clone();
     let vector: Vec<UBig> = bootstrapping_input(variant, boot.setup.nb_slots(), &p, 0xB1);
@@ -170,7 +156,7 @@ where
 ///
 /// [`test_gbfv_bootstrap_ring`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_ring
 /// [`test_gbfv_bootstrap_field`]: crate::test_suite::noise::bootstrapping::test_gbfv_bootstrap_field
-pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> {
+pub struct GBFVBootstrappingRun<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> {
     boot: TestBootstrapping<BE>,
     input: GBFVCiphertextOwned<BE>,
     expected: Vec<UBig>,
@@ -196,14 +182,9 @@ fn n14_variant(ring: bool) -> GBFVBootstrappingVariant {
     }
 }
 
-impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl> GBFVBootstrappingRun<BE>
+impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> GBFVBootstrappingRun<BE>
 where
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     /// Ring bootstrapping (`ring`) or field bootstrapping with the lookup table of the tests, at
     /// the parameters of the `N = 2^14` tests, on their schedule preset when `scheduled`, for a
@@ -242,13 +223,8 @@ where
     ) -> Self
     where
         BE: 'static,
-        BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static,
-        Module<BC>: GBFVEncryptionTestModule<BC>
-            + GBFVLinearTransformationHostOps<BC>
-            + GBFVLinearTransformationOps<BC>
-            + GBFVPolynomialEvaluationOps<BC>
-            + GBFVPolynomialPreparedFactory<BC>
-            + GBFVMulOps<BC>,
+        BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + 'static,
+        Module<BC>: GBFVBootstrappingTestModule<BC>,
         BE::OwnedBuf: CopyToHost + CopyFromHost,
         BC::OwnedBuf: CopyToHost + CopyFromHost,
     {

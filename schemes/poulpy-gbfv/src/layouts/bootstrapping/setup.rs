@@ -33,7 +33,7 @@ use crate::{
         validation::check_scratch,
     },
     numerics::{centered_rem, negacyclic_mul},
-    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},
+    oep::{GBFVEncodingImpl, GBFVGridImpl},
 };
 
 /// The variant of GBFV bootstrapping, with the parameters only it takes.
@@ -424,7 +424,6 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     /// When `n` is not a power of two between `dim` and the module degree.
     pub fn galois_elements(&self, module: &Module<BE>, n: Degree) -> Vec<i64>
     where
-        BE: GBFVScaledTraceImpl,
         Module<BE>: GBFVScaledTraceOps<BE>,
     {
         let mut elements: BTreeSet<i64> = self
@@ -487,12 +486,9 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
 
 impl<BE> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64>
-        + GBFVGridImpl
-        + GBFVLinearTransformationImpl
-        + GBFVPolynomialEvaluationImpl
-        + GBFVScaledTraceImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
     Module<BE>: GBFVLinearTransformationOps<BE>
+        + GBFVLinearTransformationPreparedFactory<BE>
         + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>

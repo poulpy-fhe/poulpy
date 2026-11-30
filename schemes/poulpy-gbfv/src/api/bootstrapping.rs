@@ -73,8 +73,9 @@ use crate::{
 ///
 /// The result records `t` and has no noise estimate.
 ///
-/// The operation goes through the extension point [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), whose derived
-/// defaults compose the GBFV operations; the intermediate ciphertexts come from the arena.
+/// The operation goes through the extension point
+/// [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), whose reference composes the
+/// GBFV operations of the selected backend; the intermediate ciphertexts come from the arena.
 ///
 /// # Errors
 ///

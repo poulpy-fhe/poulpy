@@ -19,7 +19,7 @@ mod scaled_trace;
 
 pub use add::{GBFVAddImpl, impl_gbfv_add_reference_full};
 pub use automorphism::{GBFVAutomorphismImpl, impl_gbfv_automorphism_reference_full};
-pub use bootstrapping::{GBFVBootstrappingImpl, impl_gbfv_bootstrapping_derived_full};
+pub use bootstrapping::{GBFVBootstrappingImpl, impl_gbfv_bootstrapping_reference_full};
 pub use encoding::GBFVEncodingImpl;
 pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
 pub use grid::GBFVGridImpl;
@@ -48,7 +48,7 @@ macro_rules! impl_gbfv_reference_full {
         $crate::impl_gbfv_polynomial_evaluation_derived_full!($be);
         $crate::impl_gbfv_mod_switch_reference_full!($be);
         $crate::impl_gbfv_inner_product_reference_full!($be);
-        $crate::impl_gbfv_bootstrapping_derived_full!($be);
+        $crate::impl_gbfv_bootstrapping_reference_full!($be);
         $crate::impl_gbfv_scaled_trace_reference_full!($be);
     };
 }

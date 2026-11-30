@@ -11,7 +11,8 @@
 //!
 //! The two are complementary: a model is a weak oracle for the digits a backend writes, and parity alone cannot tell
 //! that the comparison backend is right. Both build on the fixtures of the crate-private `helpers` module. Re-exported
-//! here: [`GBFVEncryptionTestModule`], the bound the suite functions place on a backend's module, and the
+//! here: [`GBFVEncryptionTestModule`] and [`GBFVBootstrappingTestModule`], the bounds the suite functions place on a
+//! backend's module, and the
 //! bootstrapping runs and steps the bootstrapping benchmarks time ([`GBFVBootstrappingRun`], [`GBFVBootstrappingStep`],
 //! [`gbfv_bootstrapping_n14_steps`]).
 
@@ -20,7 +21,7 @@ pub mod noise;
 pub mod parity;
 
 pub use helpers::{
-    bootstrapping::GBFVBootstrappingStep,
+    bootstrapping::{GBFVBootstrappingStep, GBFVBootstrappingTestModule},
     bootstrapping_n14::{GBFVBootstrappingRun, gbfv_bootstrapping_n14_steps},
     encryption::GBFVEncryptionTestModule,
 };

@@ -34,12 +34,13 @@ use poulpy_core::{
 use poulpy_hal::layouts::Module;
 
 use crate::{
+    api::GBFVScaledTraceOps,
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingParams, GBFVBootstrappingSecrets,
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVPlaintextModulus,
         GBFVPlaintextModulusPreparedInfos,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVScaledTraceImpl},
+    oep::{GBFVEncodingImpl, GBFVGridImpl},
 };
 
 /// The digit width of the ciphertexts and keys of [`GBFVBootstrappingPreset::N14_MAGMA`].
@@ -191,7 +192,8 @@ impl GBFVBootstrappingPreset {
         prepared: &GBFVBootstrappingSetupPrepared<BE>,
     ) -> Result<GBFVBootstrappingKeysLayout>
     where
-        BE: GBFVEncodingImpl + GBFVGridImpl + GBFVLinearTransformationImpl + GBFVScaledTraceImpl,
+        BE: GBFVEncodingImpl + GBFVGridImpl,
+        Module<BE>: GBFVScaledTraceOps<BE>,
     {
         let galois: Vec<i64> = setup.galois_elements(module, self.layout().n);
         self.keys_layout_for(&galois, prepared.polynomial_ptxt_mod().t_k())

@@ -5,21 +5,17 @@ use poulpy_core::{Distribution, layouts::TorusPrecision, test_suite::with_scratc
 use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
-    api::{
-        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
-        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
-    },
     bootstrapping::{GBFVBootstrappingCalibration, GBFVCalibratedLevels, polynomial::LutSymmetry},
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextOwned},
-    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping::{
-            TestBootstrapping, bootstrapped_slots, bootstrapping_input, fresh_passes, magma_field_variant, seeded_keys,
-            small_bootstrapping, small_levels, small_worst_case,
+            GBFVBootstrappingTestModule, TestBootstrapping, bootstrapped_slots, bootstrapping_input, fresh_passes,
+            magma_field_variant, seeded_keys, small_bootstrapping, small_levels, small_worst_case,
         },
         bootstrapping_n14::n14_bootstrapping,
-        encryption::{GBFVEncryptionTestModule, noise_budget},
+        encryption::noise_budget,
     },
 };
 
@@ -29,14 +25,8 @@ use crate::{
 /// its query.
 pub fn test_gbfv_bootstrapping_calibration_rejects_invalid_parameters<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping calibration";
     let boot: TestBootstrapping<BE> =
@@ -123,14 +113,8 @@ fn fresh_failures<BE>(
     seeds: std::ops::Range<u8>,
 ) -> Vec<String>
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
         boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, levels),
@@ -176,14 +160,8 @@ where
 /// [`GBFVBootstrappingSetup::calibrate_levels`]: crate::layouts::GBFVBootstrappingSetup::calibrate_levels
 fn calibrate<BE>(module: &Module<BE>, boot: &TestBootstrapping<BE>) -> GBFVCalibratedLevels
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let calibration = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
     with_scratch::<BE, _>(
@@ -267,14 +245,8 @@ fn check_calibration<BE>(
     label: &str,
 ) -> CalibrationFailures
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut failures = CalibrationFailures::default();
     let (worst_case, pinned_worst): (f64, f64) = (calibrated.worst_case_budget, pinned.worst_case_budget);
@@ -316,14 +288,8 @@ where
 /// [`GBFVBootstrappingSetup::calibrate_levels`]: crate::layouts::GBFVBootstrappingSetup::calibrate_levels
 pub fn test_gbfv_bootstrapping_calibration_n14<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVBootstrappingPreset::N14_MAGMA);
 }
@@ -332,14 +298,8 @@ where
 /// ([`GBFVBootstrappingPreset::levels`]). [`GBFVBootstrappingPreset::N14_NTT`] takes an NTT backend.
 pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVBootstrappingPreset)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut failures = CalibrationFailures::default();
     for variant in [
@@ -381,14 +341,8 @@ where
 /// the pinned presets of the small-parameter tests as floors, on twenty fresh secrets.
 pub fn test_gbfv_bootstrapping_calibration_small<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>
-        + GBFVLinearTransformationHostOps<BE>
-        + GBFVLinearTransformationOps<BE>
-        + GBFVPolynomialEvaluationOps<BE>
-        + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
-        + GBFVBootstrappingOps<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut failures = CalibrationFailures::default();
     for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {

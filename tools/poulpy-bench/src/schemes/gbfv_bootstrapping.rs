@@ -25,7 +25,7 @@ use poulpy_gbfv::{
     },
     layouts::{GBFVBootstrappingKeySource, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
-    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule},
+    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVBootstrappingTestModule, GBFVEncryptionTestModule},
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -90,6 +90,7 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + GBFVBootstrappingOps<BE>
     + GBFVInnerProductOps<BE>
     + GBFVScaledTraceOps<BE>
+    + GBFVBootstrappingTestModule<BE>
 {
 }
 
@@ -106,6 +107,7 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + GBFVBootstrappingOps<BE>
         + GBFVInnerProductOps<BE>
         + GBFVScaledTraceOps<BE>
+        + GBFVBootstrappingTestModule<BE>
 {
 }
 
