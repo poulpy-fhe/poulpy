@@ -1,7 +1,7 @@
 use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEMulConst, GLWEShift, GLWEZero,
+    GLWEMulPlain, GLWEShift, GLWEZero,
     api::GLWEPolynomialEvaluation,
     layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc},
 };
@@ -36,14 +36,14 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
     /// operations [`Self::gbfv_polynomial_prepare_host`] runs.
     fn gbfv_polynomial_prepare_host_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
     where
-        Module<Self>: GLWEMulConst<Self>,
+        Module<Self>: GLWEMulPlain<Self>,
     {
         gbfv_polynomial_prepare_host_tmp_bytes_derived(module, ptxt_mod)
     }
 
     /// Default body: `gbfv_polynomial_prepare_host_derived`, which scales `el` with
     /// `gbfv_plaintext_scale`, multiplies its message by each coefficient with the core
-    /// `glwe_mul_const`, and prepares the products with `gbfv_plaintext_scaled_prepare`.
+    /// `glwe_mul_plain`, and prepares the products with `gbfv_plaintext_scaled_prepare`.
     fn gbfv_polynomial_prepare_host<P>(
         module: &Module<Self>,
         res: &mut GBFVPolynomialPrepared<Self>,
@@ -59,7 +59,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
             + GBFVPlaintextScaledFactory<Self>
             + GLWEPlaintextAlloc
             + ModuleCoreAlloc<OwnedBuf = Self::OwnedBuf, ZnxWord = Self::ZnxWord>
-            + GLWEMulConst<Self>,
+            + GLWEMulPlain<Self>,
     {
         gbfv_polynomial_prepare_host_derived(module, res, coeffs, el, ptxt_mod, scratch)
     }

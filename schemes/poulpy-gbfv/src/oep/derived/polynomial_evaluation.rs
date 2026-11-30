@@ -11,10 +11,10 @@
 use anyhow::{Result, bail};
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEMulConst, GLWEShift, GLWEZero,
+    GLWEMulPlain, GLWEShift, GLWEZero,
     api::{GLWEBSGSOps, GLWEBytesOf, GLWEPolynomialEvaluation},
     layouts::{
-        BabyStep, Basis, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout,
+        BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout,
         GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity, PowerBasis, PowerBasisProducts,
         SetK, TorusPrecision, power_basis_gen_count,
     },
@@ -29,8 +29,8 @@ use crate::{
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
         GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialBabyStep,
-        GBFVPolynomialPrepared, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
+        ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         coeffs::upload_coeffs,
         layout_at,
         validation::{
@@ -77,16 +77,7 @@ impl<BE: Backend> BabyStep<BE> for GBFVEvaluatedBabyStep<BE> {
     }
 }
 
-/// The prepared coefficient of `x^idx` of `coeffs`, refusing the constant term, which is added
-/// rather than multiplied.
-fn term<BE: Backend>(coeffs: &GBFVPolynomialBabyStep<BE>, idx: usize) -> Result<Option<&GBFVPlaintextPrepared<BE>>> {
-    if idx == 0 || idx >= coeffs.len() {
-        bail!("gbfv polynomial evaluation: no multiplied coefficient of x^{idx} in the baby step");
-    }
-    Ok(coeffs.term(idx))
-}
-
-impl<BE, A, R> GLWEBSGSOps<BE, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, A, R> for GBFVBSGSOps<'_, BE>
+impl<BE, A, R> GLWEBSGSOps<BE, GBFVCiphertextOwned<BE>, GBFVPolynomialCoefficient<BE>, A, R> for GBFVBSGSOps<'_, BE>
 where
     A: GBFVCiphertextToBackendRef<BE>,
     BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
@@ -112,38 +103,33 @@ where
         Ok(())
     }
 
-    /// Adds the scaled constant term of `coeffs` to `res`, if non-zero.
-    fn add_pt_const_assign(
+    /// Adds the scaled constant term `pt` to `res`, if non-zero.
+    fn add_pt_assign(
         &self,
         module: &Module<BE>,
         res: &mut GBFVCiphertextOwned<BE>,
-        res_coeff: usize,
-        coeffs: &GBFVPolynomialBabyStep<BE>,
-        idx: usize,
+        pt: &GBFVPolynomialCoefficient<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        if res_coeff != 0 || idx != 0 {
-            bail!("gbfv polynomial evaluation: only the constant term is added");
-        }
-        match coeffs.constant() {
-            Some(constant) => module.gbfv_add_pt_assign(res, constant, scratch),
-            None => Ok(()),
+        match pt {
+            GBFVPolynomialCoefficient::Constant(constant) => module.gbfv_add_pt_assign(res, constant, scratch),
+            GBFVPolynomialCoefficient::Zero => Ok(()),
+            GBFVPolynomialCoefficient::Term(_) => bail!("gbfv polynomial evaluation: only the constant term is added"),
         }
     }
 
-    /// `res = a c`, `c` the prepared coefficient of `x^idx`: zero for a zero coefficient.
-    fn mul_pt_const(
+    /// `res = a c`, `c` the prepared coefficient `pt`: zero for a zero coefficient.
+    fn mul_pt(
         &self,
         module: &Module<BE>,
         res: &mut GBFVCiphertextOwned<BE>,
         a: &A,
-        coeffs: &GBFVPolynomialBabyStep<BE>,
-        idx: usize,
+        pt: &GBFVPolynomialCoefficient<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        match term(coeffs, idx)? {
-            Some(c) => module.gbfv_mul_pt(res, a, c, scratch),
-            None => {
+        match pt {
+            GBFVPolynomialCoefficient::Term(c) => module.gbfv_mul_pt(res, a, c, scratch),
+            GBFVPolynomialCoefficient::Zero => {
                 module.glwe_zero(res);
                 res.set_noise(None);
                 if let Some(t) = a.ptxt_mod() {
@@ -151,21 +137,23 @@ where
                 }
                 Ok(())
             }
+            GBFVPolynomialCoefficient::Constant(_) => bail!("gbfv polynomial evaluation: the constant term is not multiplied"),
         }
     }
 
-    /// `res += a c`, `c` the prepared coefficient of `x^idx`: nothing for a zero coefficient.
-    fn mul_add_pt_const(
+    /// `res += a c`, `c` the prepared coefficient `pt`: nothing for a zero coefficient.
+    fn mul_add_pt(
         &self,
         module: &Module<BE>,
         res: &mut GBFVCiphertextOwned<BE>,
         a: &A,
-        coeffs: &GBFVPolynomialBabyStep<BE>,
-        idx: usize,
+        pt: &GBFVPolynomialCoefficient<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        let Some(c) = term(coeffs, idx)? else {
-            return Ok(());
+        let c = match pt {
+            GBFVPolynomialCoefficient::Term(c) => c,
+            GBFVPolynomialCoefficient::Zero => return Ok(()),
+            GBFVPolynomialCoefficient::Constant(_) => bail!("gbfv polynomial evaluation: the constant term is not multiplied"),
         };
         let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
         module.gbfv_mul_pt(&mut product, a, c, &mut rest)?;
@@ -257,12 +245,12 @@ pub(crate) fn gbfv_polynomial_prepare_host_tmp_bytes_derived<BE>(
 ) -> usize
 where
     BE: GBFVMulImpl + GBFVAddImpl,
-    Module<BE>: GLWEMulConst<BE>,
+    Module<BE>: GLWEMulPlain<BE>,
 {
     let scaled: GLWEPlaintextLayout = ptxt_mod.scaled_layout();
     module
         .gbfv_plaintext_scale_tmp_bytes(&element_layout(ptxt_mod), ptxt_mod)
-        .max(module.glwe_mul_const_tmp_bytes(&scaled, &scaled, &constant_layout(ptxt_mod)))
+        .max(module.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant_layout(ptxt_mod)))
         .max(module.gbfv_plaintext_scaled_prepare_tmp_bytes(ptxt_mod))
 }
 
@@ -276,12 +264,12 @@ fn element_layout<BE: Backend>(ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> G
     }
 }
 
-/// The plaintext a coefficient is staged in for its product with a message: the constant
-/// polynomial on the plaintext width `ptxt_mod` serves, rounded up to whole digits.
+/// The plaintext a coefficient is staged in for its product with a message: a constant, of
+/// degree 1, on the plaintext width `ptxt_mod` serves, rounded up to whole digits.
 fn constant_layout<BE: Backend>(ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GLWEPlaintextLayout {
     let base2k: u32 = ptxt_mod.base2k().as_u32();
     GLWEPlaintextLayout {
-        n: ptxt_mod.n(),
+        n: Degree(1),
         base2k: ptxt_mod.base2k(),
         k: TorusPrecision(ptxt_mod.pt_k().as_u32().next_multiple_of(base2k)),
     }
@@ -292,7 +280,7 @@ fn constant_layout<BE: Backend>(ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> 
 /// Its coefficients are split into baby steps of `2^log_split` powers. `el` is scaled once onto
 /// the torus, `y_el = round_k(el tau)`, the message `el / t` as encryption scales it. For each
 /// non-zero coefficient `c`, its message `y_c = c y_el`, `c el / t` on the torus, is the core
-/// `glwe_mul_const` of `y_el` by `c`, staged as a constant plaintext, at the offset of its
+/// `glwe_mul_plain` of `y_el` by `c`, staged as a constant plaintext, at the offset of its
 /// width, exact; the constant term of a block keeps `y_c` as its scaled addend, and any other
 /// coefficient takes `round(t y_c)`, the flattened representative of `c el` modulo `t`,
 /// prepared as a multiplier. `c` and `el` lie within the plaintext width `ptxt_mod` serves, so
@@ -315,7 +303,7 @@ where
         + GBFVPlaintextScaledFactory<BE>
         + GLWEPlaintextAlloc
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GLWEMulConst<BE>,
+        + GLWEMulPlain<BE>,
 {
     const OP: &str = "gbfv_polynomial_prepare_host";
     let (recorded, degree) = check_polynomial_coefficients(OP, coeffs, res.parity(), ptxt_mod)?;
@@ -356,17 +344,20 @@ where
     let mut y_c: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
     let base: usize = res.base();
     for (block, start) in res.baby_steps.iter_mut().zip((0..=degree).step_by(base)) {
-        if let Some(scaled) = block.constant.as_mut() {
-            stage(&mut staged, &coeffs[start]);
-            module.glwe_mul_const(offset, scaled.inner_mut(), &y_el, &staged, 0, scratch);
-            scaled.set_ptxt_mod(recorded.clone());
-        }
-        for (prepared, c) in block.terms[1..].iter_mut().zip(&coeffs[start + 1..]) {
-            if let Some(prepared) = prepared {
-                stage(&mut staged, c);
-                module.glwe_mul_const(offset, y_c.inner_mut(), &y_el, &staged, 0, scratch);
-                y_c.set_ptxt_mod(recorded.clone());
-                module.gbfv_plaintext_scaled_prepare(prepared, &y_c, ptxt_mod, scratch)?;
+        for (coeff, c) in block.coeffs.iter_mut().zip(&coeffs[start..]) {
+            match coeff {
+                GBFVPolynomialCoefficient::Zero => {}
+                GBFVPolynomialCoefficient::Constant(scaled) => {
+                    stage(&mut staged, c);
+                    module.glwe_mul_plain(offset, scaled.inner_mut(), &y_el, &staged, scratch);
+                    scaled.set_ptxt_mod(recorded.clone());
+                }
+                GBFVPolynomialCoefficient::Term(prepared) => {
+                    stage(&mut staged, c);
+                    module.glwe_mul_plain(offset, y_c.inner_mut(), &y_el, &staged, scratch);
+                    y_c.set_ptxt_mod(recorded.clone());
+                    module.gbfv_plaintext_scaled_prepare(prepared, &y_c, ptxt_mod, scratch)?;
+                }
             }
         }
     }
@@ -489,7 +480,7 @@ where
             &ops,
             &mut value,
             poly.parity(),
-            coeffs,
+            coeffs.coefficients(),
             &basis,
             &mut scratch,
         )?;
@@ -501,7 +492,7 @@ where
             value,
         });
     }
-    module.glwe_eval_giant_steps::<_, D, _, GBFVCiphertextOwned<BE>, GBFVPolynomialBabyStep<BE>, GBFVCiphertextViewMut<'_, BE>, _, H>(
+    module.glwe_eval_giant_steps::<_, D, _, GBFVCiphertextOwned<BE>, GBFVPolynomialCoefficient<BE>, GBFVCiphertextViewMut<'_, BE>, _, H>(
         &ops,
         res,
         &mut baby_steps,

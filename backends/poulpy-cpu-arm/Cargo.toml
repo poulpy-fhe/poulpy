@@ -15,7 +15,7 @@ doctest = false
 [features]
 enable-bin-fhe = ["dep:poulpy-bin-fhe", "poulpy-cpu-portable/enable-bin-fhe"]
 enable-neon = []
-enable-rayon = ["enable-neon", "dep:rayon", "dep:poulpy-cpu-rayon"]
+enable-rayon = ["enable-neon", "dep:poulpy-cpu-rayon"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-gbfv = ["dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
@@ -32,17 +32,12 @@ poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-cpu-portable = {workspace = true}
 poulpy-cpu-rayon = {workspace = true, optional = true}
-itertools = {workspace = true}
-rand = {workspace = true}
-rand_distr = {workspace = true}
-rand_core = {workspace = true}
-byteorder = {workspace = true}
-once_cell = {workspace = true}
-rand_chacha = {workspace = true}
-paste = {workspace = true}
-rayon = {workspace = true, optional = true}
 
 [dev-dependencies]
+once_cell = {workspace = true}
+rand = {workspace = true}
+rand_chacha = {workspace = true}
+itertools = {workspace = true}
 # Independent arithmetic for the blas and GBFV parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
 # Shared test helpers and portable comparison backends.

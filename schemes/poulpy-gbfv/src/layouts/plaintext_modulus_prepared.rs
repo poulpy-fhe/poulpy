@@ -12,6 +12,12 @@ use poulpy_hal::{
 
 use super::GBFVPlaintextModulus;
 
+/// The most terms of a plaintext modulus multiplied in the coefficient domain: a sparser `t`
+/// multiplies a ciphertext term by term, a denser one through the transform domain.
+// TODO (Robin): a third path uses the observation that t is often in a relatively small subring: we
+// can use partial FFT to compute the product.
+pub(crate) const SPARSE_T_MAX_TERMS: usize = 3;
+
 /// Guard bits of the inverse of `t` on the torus, beyond the ciphertext precision and the
 /// growth of its product with a plaintext.
 const GUARD_BITS: usize = 10;
@@ -138,7 +144,7 @@ pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
     pub(crate) ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     pub(crate) tau: CnvPVecLOwned<BE>,
     pub(crate) t: CnvPVecROwned<BE>,
-    pub(crate) t_coeffs: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+    pub(crate) t_term_coeffs: Vec<GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>>,
     pub(crate) t_terms: Vec<usize>,
     pub(crate) layout: GBFVPlaintextModulusPreparedLayout,
 }
@@ -177,7 +183,14 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             ptxt_mod: None,
             tau: module.cnv_pvec_left_alloc(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
             t: module.cnv_pvec_right_alloc(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
-            t_coeffs: module.glwe_plaintext_alloc_from_infos(&infos.t_layout()),
+            t_term_coeffs: (0..SPARSE_T_MAX_TERMS)
+                .map(|_| {
+                    module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
+                        n: Degree(1),
+                        ..infos.t_layout()
+                    })
+                })
+                .collect(),
             t_terms: Vec::new(),
             layout: GBFVPlaintextModulusPreparedLayout {
                 n: infos.n(),
@@ -210,11 +223,13 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
         &self.t
     }
 
-    /// `t` as an integer polynomial in the coefficient domain, at the degree and `base2k` of
-    /// the ciphertext layout, on the limbs of
-    /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout).
-    pub fn t_coeffs(&self) -> &GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> {
-        &self.t_coeffs
+    /// The coefficients of the terms of a `t` of at most `SPARSE_T_MAX_TERMS` terms, in the order
+    /// of [`Self::t_terms`]: each a constant, a plaintext of degree 1 at the `base2k` of the
+    /// ciphertext layout on the limbs of
+    /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout). Those past the terms of `t`,
+    /// and all of them for a denser `t`, are unspecified.
+    pub fn t_term_coeffs(&self) -> &[GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>] {
+        &self.t_term_coeffs
     }
 
     /// The exponents of the non-zero coefficients of `t` at the ciphertext degree, increasing:

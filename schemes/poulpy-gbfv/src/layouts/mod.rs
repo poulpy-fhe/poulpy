@@ -27,11 +27,12 @@ pub use linear_transformation::GBFVLinearTransformation;
 pub use linear_transformation_prepared::GBFVLinearTransformationPrepared;
 pub use plaintext::*;
 pub use plaintext_modulus::GBFVPlaintextModulus;
+pub(crate) use plaintext_modulus_prepared::SPARSE_T_MAX_TERMS;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
 pub use plaintext_prepared::GBFVPlaintextPrepared;
 pub use plaintext_scaled::GBFVPlaintextScaled;
 pub(crate) use plaintext_scaled::scaled_layout as plaintext_scaled_layout;
-pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialPrepared};
+pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
 pub use residues::*;

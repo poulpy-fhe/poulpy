@@ -783,11 +783,7 @@ pub(crate) fn scaled_by_t<A: GLWEInfos, BE: Backend>(a_infos: &A, ptxt_mod: &GBF
     }
 }
 
-/// The most terms of a plaintext modulus multiplied in the coefficient domain: a sparser `t`
-/// multiplies a ciphertext term by term, a denser one through the transform domain.
-// TODO (Robin): a third path uses the observation that t is often in a relatively small subring: we
-// can use partial FFT to compute the product.
-pub(crate) const SPARSE_T_MAX_TERMS: usize = 3;
+pub(crate) use crate::layouts::SPARSE_T_MAX_TERMS;
 
 /// Scratch of [`scale_by_t`] for a ciphertext of the layout of `a_infos`.
 pub(crate) fn scale_by_t_tmp_bytes<BE, M, A>(module: &M, a_infos: &A, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
@@ -898,9 +894,9 @@ where
 
 /// [`scale_by_t`] in the coefficient domain, for a sparse `t = sum_i c_i X^(e_i)`: per column,
 /// the terms `c_i X^(e_i) a 2^-t_k`, each the core `glwe_rotate` of `a` by `e_i` times the
-/// coefficient `c_i` of `t` at the offset 0 (as core's `glwe_mul_const` places it), accumulated with `cnv_by_const_apply` and
+/// coefficient `c_i` of `t` at the offset 0 (as core's `glwe_mul_plain` by a constant places it), accumulated with `cnv_by_const_apply` and
 /// `cnv_by_const_apply_add`, then normalized once at the precision of `res`, exact. `a`, and a
-/// rotation that is not canonical, is normalized first, as core's `glwe_mul_const` reads it.
+/// rotation that is not canonical, is normalized first, as core's `glwe_mul_plain` by a constant reads it.
 pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     module: &M,
     res: &mut R,
@@ -936,7 +932,7 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
 
     let base2k: usize = a.base2k().as_usize();
     let res_k: usize = res.k().as_usize();
-    // The offset 0 of core's `glwe_mul_const`: the product a limb up, normalized back down.
+    // The offset 0 of core's `glwe_mul_plain` by a constant: the product a limb up, normalized back down.
     let (offset_hi, offset_lo) = cnv_offset_to_limb_offset(0, base2k);
     let acc_size: usize = a.size() + ptxt_mod.t_layout().size() - offset_hi;
     let (mut acc, mut rest) = rest.take_vec_znx_big_scratch(a.n().as_usize(), 1, acc_size);
@@ -957,17 +953,21 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
             }
         })
         .collect();
-    let t_ref = GLWEToBackendRef::<BE>::to_backend_ref(ptxt_mod.t_coeffs());
-    let t = vec_znx_backend_ref_from_ref::<BE, Standard>(t_ref.data());
+    // The coefficient of each term, a constant.
+    let constants: Vec<_> = ptxt_mod.t_term_coeffs()[..terms.len()]
+        .iter()
+        .map(|constant| GLWEToBackendRef::<BE>::to_backend_ref(constant))
+        .collect();
     let cols: usize = res.rank().as_usize() + 1;
     let mut res_ref = res.to_backend_mut();
     for col in 0..cols {
-        for (index, (&exponent, operand)) in terms.iter().zip(&operands).enumerate() {
+        for (index, (constant, operand)) in constants.iter().zip(&operands).enumerate() {
+            let c = vec_znx_backend_ref_from_ref::<BE, Standard>(constant.data());
             let mut acc = acc.to_backend_mut();
             if index == 0 {
-                module.cnv_by_const_apply(offset_hi, &mut acc, 0, operand, col, &t, 0, exponent, &mut rest.borrow());
+                module.cnv_by_const_apply(offset_hi, &mut acc, 0, operand, col, &c, 0, &mut rest.borrow());
             } else {
-                module.cnv_by_const_apply_add(offset_hi, &mut acc, 0, operand, col, &t, 0, exponent, &mut rest.borrow());
+                module.cnv_by_const_apply_add(offset_hi, &mut acc, 0, operand, col, &c, 0, &mut rest.borrow());
             }
         }
         module.vec_znx_big_normalize(

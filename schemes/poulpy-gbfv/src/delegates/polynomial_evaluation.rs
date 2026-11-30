@@ -1,7 +1,7 @@
 use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEMulConst, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
+    GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf, GLWEPolynomialEvaluation},
     layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc},
 };
@@ -34,7 +34,7 @@ where
         + GLWEZero<BE>
         + GLWEShift<BE>
         + GLWEPolynomialEvaluation<BE>
-        + GLWEMulConst<BE>
+        + GLWEMulPlain<BE>
         + GLWEMulPreparedPlainSum<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf
@@ -89,7 +89,7 @@ where
         + GLWEZero<BE>
         + GLWEShift<BE>
         + GLWEPolynomialEvaluation<BE>
-        + GLWEMulConst<BE>
+        + GLWEMulPlain<BE>
         + GLWEMulPreparedPlainSum<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf

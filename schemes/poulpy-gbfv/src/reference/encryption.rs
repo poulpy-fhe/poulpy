@@ -32,7 +32,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, SPARSE_T_MAX_TERMS,
     coeffs::upload_coeffs,
     validation::{check_decryption_operands, check_encryption_operands, check_scratch},
 };
@@ -287,10 +287,17 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &t_values);
             glwe_right_operand_prepare(self, &mut res.t, &staged, res.layout.t_k.as_usize(), &mut rest);
         }
-        // `t` in the coefficient domain and the exponents of its terms, for the products by
-        // `t` of a sparse `t`.
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut res.t_coeffs), &t_values);
+        // The exponents of the terms of `t` and, for a sparse `t`, their coefficients as
+        // constants, for the products by `t` in the coefficient domain.
         res.t_terms = (0..n).filter(|&index| t_values[index] != IBig::ZERO).collect();
+        if res.t_terms.len() <= SPARSE_T_MAX_TERMS {
+            for (constant, &exponent) in res.t_term_coeffs.iter_mut().zip(&res.t_terms) {
+                upload_coeffs::<BE>(
+                    &mut GLWEToBackendMut::<BE>::to_backend_mut(constant),
+                    &t_values[exponent..=exponent],
+                );
+            }
+        }
 
         res.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
         Ok(())
