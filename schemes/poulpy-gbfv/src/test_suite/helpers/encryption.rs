@@ -13,8 +13,8 @@ use poulpy_core::{
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        GLWEAutomorphismKeyAlloc, GLWELayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc, GLWEToBackendMut,
-        GLWEToBackendRef, LWEInfos, Rank, TorusPrecision,
+        Base2K, GLWEAutomorphismKeyAlloc, GLWELayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc,
+        GLWEToBackendMut, GLWEToBackendRef, LWEInfos, Rank, TorusPrecision,
     },
     test_suite::{assert_wipes_scratch, with_scratch},
 };
@@ -345,17 +345,28 @@ pub(crate) fn ciphertext_digits<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextO
         .collect()
 }
 
-/// The data and metadata of `ct`: its digits, noise estimate, canonical flag and recorded `t`.
-#[allow(clippy::type_complexity)]
-pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(
-    ct: &GBFVCiphertextOwned<BE>,
-) -> (Vec<Vec<i64>>, Option<ComponentNoise>, bool, Option<GBFVPlaintextModulus>) {
-    (
-        ciphertext_digits::<BE>(ct),
-        ct.noise(),
-        GLWEToBackendRef::<BE>::is_canonical(ct),
-        ct.ptxt_mod().map(|t| (**t).clone()),
-    )
+/// The data and metadata a ciphertext is compared through: its digits, precision, digit width,
+/// noise estimate, canonical flag and recorded `t`.
+#[derive(PartialEq)]
+pub(crate) struct CiphertextState {
+    pub(crate) digits: Vec<Vec<i64>>,
+    pub(crate) k: TorusPrecision,
+    pub(crate) base2k: Base2K,
+    pub(crate) noise: Option<ComponentNoise>,
+    pub(crate) canonical: bool,
+    pub(crate) ptxt_mod: Option<GBFVPlaintextModulus>,
+}
+
+/// The data and metadata of `ct`.
+pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -> CiphertextState {
+    CiphertextState {
+        digits: ciphertext_digits::<BE>(ct),
+        k: ct.k(),
+        base2k: ct.base2k(),
+        noise: ct.noise(),
+        canonical: GLWEToBackendRef::<BE>::is_canonical(ct),
+        ptxt_mod: ct.ptxt_mod().map(|t| (**t).clone()),
+    }
 }
 
 /// The noise budget of `ct` under `sk`, in an arena of exactly its query it must wipe.
