@@ -58,10 +58,13 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
         let levels: &GBFVBootstrappingLevels = setup.levels();
         let layout: GLWELayout = *setup.layout();
         let leading: GLWELayout = layout_at(&layout, levels.leading_k);
-        2 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(&layout))
-            + steps_tmp_bytes(self, &layout, &layout, setup, keys_layout)
-                .max(self.gbfv_mod_switch_tmp_bytes(&leading, a_infos))
-                .max(self.gbfv_mod_switch_tmp_bytes(&layout, &layout))
+        let steps: usize = steps_tmp_bytes(self, &layout, &layout, setup, keys_layout)
+            .max(self.gbfv_mod_switch_tmp_bytes(&leading, a_infos))
+            .max(self.gbfv_mod_switch_tmp_bytes(&layout, &layout));
+        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&layout))
+            .checked_mul(2)
+            .and_then(|buffers| buffers.checked_add(steps))
+            .expect("gbfv_bootstrap: scratch size overflows usize")
     }
 
     /// Bootstraps `a` into `res`: Magma's `RingBootstrapping` or `FieldBootstrapping`, as the

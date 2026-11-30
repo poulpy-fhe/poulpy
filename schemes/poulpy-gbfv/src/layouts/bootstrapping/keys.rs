@@ -337,10 +337,11 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             layout.dense_to_sparse.rank_out.as_usize(),
         );
         let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
-        let encapsulation: usize = sparse_secret
-            + module
-                .glwe_switching_key_encrypt_sk_tmp_bytes(&layout.dense_to_sparse)
-                .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout.sparse_to_dense));
+        let encapsulation: usize = module
+            .glwe_switching_key_encrypt_sk_tmp_bytes(&layout.dense_to_sparse)
+            .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout.sparse_to_dense))
+            .checked_add(sparse_secret)
+            .expect("gbfv bootstrapping keys: scratch size overflows usize");
         layout
             .automorphism_key_layouts()
             .map(|key_layout| module.glwe_automorphism_key_encrypt_sk_tmp_bytes(key_layout))
