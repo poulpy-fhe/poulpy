@@ -260,13 +260,34 @@ where
 /// With one slot, `t` of the degree of the subring, there are no factors, so the constants are
 /// left to the bootstrapping: `beta^2` after CoeffToSlot for ring bootstrapping, the field
 /// multiplier after SlotToCoeff and `beta` after CoeffToSlot for field bootstrapping. The
-/// preparation holds no stage and only the keys of the scaled trace onto the integers.
+/// preparation holds no stage, each constant prepared at its degree, and only the keys of the
+/// scaled trace onto the integers. It runs for the Magma modulus in the subring of degree 16 and
+/// for `X^128 - 2`, `X - 2` in the subring of degree 4, below the backend's minimum degree.
 pub fn test_gbfv_bootstrapping_setup_one_slot<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let moduli: Arc<GBFVBootstrappingModuli<BE>> = setup_moduli(module);
+    let mut below_floor: Vec<i64> = vec![0; module.n()];
+    below_floor[0] = -2;
+    below_floor[module.n() / 4] = 1;
+    let below_floor: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&below_floor).unwrap();
+    assert!(below_floor.n() < BE::MIN_DEGREE);
+    // `X - 2` of degree 4 has the characteristic 17, whose roots of unity serve degrees up to 8.
+    for moduli in [
+        setup_moduli(module),
+        Arc::new(GBFVBootstrappingModuli::new(module, &below_floor, 2, 3).unwrap()),
+    ] {
+        setup_one_slot(module, &moduli);
+    }
+}
+
+/// The checks of [`test_gbfv_bootstrapping_setup_one_slot`] for the moduli `moduli`.
+fn setup_one_slot<BE>(module: &Module<BE>, moduli: &Arc<GBFVBootstrappingModuli<BE>>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
     let dim: usize = t.n();
     let lut: Vec<UBig> = (0..4u8).map(UBig::from).collect();
@@ -282,11 +303,11 @@ where
             dim,
             stc_decomposition: Vec::new(),
             cts_decomposition: Vec::new(),
-            noise_bound: 2,
+            noise_bound: 1,
             sparse_hamming_weight: 32,
             variant: variant.clone(),
         };
-        let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
+        let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, moduli, params).unwrap();
         assert_eq!(setup.nb_slots(), 1);
         assert!(setup.stc_maps().is_empty() && setup.cts_maps().is_empty());
         assert_eq!(setup.stc_deferred(), 0);
@@ -320,6 +341,11 @@ where
             );
             if let Some(got) = got {
                 assert!(got.ptxt_mod().is_some_and(|m| m == modulus), "prepared under its modulus");
+                assert_eq!(
+                    constant.map(<[IBig]>::len),
+                    Some(dim),
+                    "the constant lives in the subring of t"
+                );
             }
         }
         let trace: BTreeSet<i64> = module
