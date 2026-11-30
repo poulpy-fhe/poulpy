@@ -254,7 +254,7 @@ where
     where
         A: GBFVPlaintextModulusPreparedInfos,
     {
-        self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse)
+        GBFVRightOperandPrepared::<BE>::bytes_of_from_infos(self, infos)
     }
 
     /// Scratch of [`Self::gbfv_right_operand_prepare`] for a plaintext of the layout of

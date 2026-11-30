@@ -1,9 +1,6 @@
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::{
-    api::GLWEPlaintextBytesOf,
-    layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GetTensorKey, ModuleCoreAlloc},
-};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GetTensorKey, ModuleCoreAlloc};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Module, ScratchArena},
@@ -13,7 +10,7 @@ use crate::{
     api::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
+        GBFVPlaintextScaledBytesOf, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
     oep::GBFVPolynomialEvaluationImpl,
 };
@@ -60,7 +57,7 @@ where
         + CnvPVecBytesOf
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEPlaintextAlloc
-        + GLWEPlaintextBytesOf<BE>,
+        + GBFVPlaintextScaledBytesOf<BE>,
 {
     fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
     where

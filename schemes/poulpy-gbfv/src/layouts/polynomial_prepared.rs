@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use dashu_int::IBig;
 use poulpy_core::layouts::{Basis, GLWEPlaintextAlloc, ModuleCoreAlloc, Parity, SplitStrategy, TorusPrecision};
-use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
+use poulpy_hal::{
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
+    layouts::Backend,
+};
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextScaled, GBFVRightOperandPrepared};
+use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextScaled, GBFVPlaintextScaledBytesOf, GBFVRightOperandPrepared};
 use crate::layouts::GBFVPlaintextModulusPreparedInfos;
 
 /// One coefficient of a [`GBFVPolynomialBabyStep`], precomputed for the plaintext modulus `t`:
@@ -135,6 +138,29 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
             baby_steps,
             level_drop: TorusPrecision(0),
         }
+    }
+
+    /// The bytes of [`Self::alloc_from_infos`]: a scaled constant term per block holding a
+    /// non-zero one and a multiplier per other non-zero coefficient.
+    ///
+    /// # Panics
+    ///
+    /// When the count overflows `usize`.
+    pub(crate) fn bytes_of_from_infos<M, A>(module: &M, coeffs: &[IBig], parity: Parity, infos: &A) -> usize
+    where
+        M: CnvPVecBytesOf + GBFVPlaintextScaledBytesOf<BE>,
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        let degree: usize = polynomial_degree(coeffs);
+        let base: usize = 1 << polynomial_log_split(degree, parity);
+        let non_zero = |index: usize| coeffs.get(index).is_some_and(|c| *c != IBig::ZERO);
+        let constants: usize = (0..=degree).step_by(base).filter(|&start| non_zero(start)).count();
+        let multipliers: usize = (0..=degree).filter(|&i| i % base != 0 && non_zero(i)).count();
+        constants
+            .checked_mul(module.gbfv_plaintext_scaled_bytes_of_from_infos(infos))
+            .zip(multipliers.checked_mul(GBFVRightOperandPrepared::<BE>::bytes_of_from_infos(module, infos)))
+            .and_then(|(constants, multipliers)| constants.checked_add(multipliers))
+            .expect("gbfv polynomial: byte size overflows usize")
     }
 
     /// The degree of the polynomial.

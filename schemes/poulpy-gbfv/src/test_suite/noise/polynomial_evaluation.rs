@@ -1,14 +1,15 @@
 //! Polynomial evaluation: digit removal, the precision drop and its refusals.
 
 use dashu_int::{IBig, UBig};
-use poulpy_core::layouts::{GLWELayout, LWEInfos, Parity, TorusPrecision};
-use poulpy_hal::layouts::Module;
+use poulpy_core::layouts::{GLWELayout, GLWEToBackendRef, LWEInfos, Parity, TorusPrecision};
+use poulpy_hal::layouts::{DataView, Module};
 
 use crate::{
     api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
+    bootstrapping::polynomial::lowest_digit_removal_polynomial,
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextOwned, GBFVPolynomialPrepared,
+        GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
@@ -263,6 +264,56 @@ where
             assert!(
                 cost <= 1.0,
                 "{label}, drop {drop}: costs {cost} bits of budget on average over {DRAWS} draws"
+            );
+        }
+    }
+}
+
+/// The bytes [`GBFVPolynomialPreparedFactory::gbfv_polynomial_prepared_bytes_of_from_infos`]
+/// reports are those [`GBFVPolynomialPreparedFactory::gbfv_polynomial_prepared_alloc_from_infos`]
+/// allocates, for both moduli of the digit removal tests, the digit removal polynomial (odd), it
+/// plus a constant (full parity), a polynomial whose blocks have zeros and a constant.
+pub fn test_gbfv_polynomial_prepared_bytes_of_from_infos<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+    BE: GBFVPolynomialEvaluationImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
+{
+    let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, POLY_K);
+    let f: Vec<IBig> = Host::centered(
+        &lowest_digit_removal_polynomial(&UBig::from(DIGIT_P), 2).unwrap(),
+        &(UBig::from(DIGIT_P) * UBig::from(DIGIT_P)),
+    );
+    let mut g: Vec<IBig> = f.clone();
+    g[0] += 7;
+    let gaps: Vec<IBig> = [0, 3, 0, 0, 0, 0, 0, -5, 0, 0, 0, 0, 1].map(IBig::from).to_vec();
+    for (_, _, t) in TestModuli::digit_removal() {
+        let infos: GBFVPlaintextModulusPreparedLayout = t.prepared_layout(&layout, TorusPrecision(3 * CT_BASE2K as u32));
+        for (coeffs, parity) in [
+            (&f, Parity::Odd),
+            (&g, Parity::Full),
+            (&gaps, Parity::Full),
+            (&vec![IBig::from(3)], Parity::Full),
+        ] {
+            let poly: GBFVPolynomialPrepared<BE> = module.gbfv_polynomial_prepared_alloc_from_infos(coeffs, parity, &infos);
+            let allocated: usize = poly
+                .baby_steps()
+                .iter()
+                .flat_map(|block| block.coefficients())
+                .map(|coeff| match coeff {
+                    GBFVPolynomialCoefficient::Zero => 0,
+                    GBFVPolynomialCoefficient::Constant(scaled) => {
+                        BE::len_bytes_ref(GLWEToBackendRef::<BE>::to_backend_ref(scaled).data().data())
+                    }
+                    GBFVPolynomialCoefficient::Term(prepared) => BE::len_bytes(prepared.cnv().data()),
+                })
+                .sum();
+            assert_eq!(
+                module.gbfv_polynomial_prepared_bytes_of_from_infos(coeffs, parity, &infos),
+                allocated,
+                "t={:?}, {} coefficients, {parity:?}",
+                t.ptxt_mod(),
+                coeffs.len()
             );
         }
     }

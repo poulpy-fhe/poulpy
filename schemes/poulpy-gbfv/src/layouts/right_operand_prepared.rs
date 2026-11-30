@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use poulpy_core::layouts::{Base2K, Degree, GLWEInfos, GLWEPlaintextLayout, LWEInfos, Rank, TorusPrecision};
 use poulpy_hal::{
-    api::CnvPVecAlloc,
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Backend, CnvPVecRBackendRef, CnvPVecROwned, CnvPVecRToBackendRef, PrepareHint},
 };
 
@@ -45,6 +45,15 @@ impl<BE: Backend> GBFVRightOperandPrepared<BE> {
             prep: module.cnv_pvec_right_alloc(layout.n.as_usize(), 1, layout.size(), PrepareHint::Reuse),
             layout,
         }
+    }
+
+    /// The bytes of [`Self::alloc_from_infos`].
+    pub(crate) fn bytes_of_from_infos<M, A>(module: &M, infos: &A) -> usize
+    where
+        M: CnvPVecBytesOf + ?Sized,
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        module.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse)
     }
 
     /// Records `t` once the prepared operand holds a plaintext reduced modulo it.

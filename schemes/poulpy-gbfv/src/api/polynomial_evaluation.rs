@@ -2,22 +2,15 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::{
-    GLWEPlaintextBytesOf,
-    layouts::{
-        Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEPlaintextLayout, GetTensorKey, LWEInfos, ModuleCoreAlloc, Parity,
-        TorusPrecision,
-    },
-};
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GetTensorKey, ModuleCoreAlloc, Parity};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, ScratchArena},
+    layouts::{Backend, ScratchArena},
 };
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
-    polynomial_prepared::{polynomial_degree, polynomial_log_split},
+    GBFVPlaintextScaledBytesOf, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
 };
 
 /// Homomorphic evaluation of polynomials with integer coefficients.
@@ -104,7 +97,7 @@ where
         + CnvPVecBytesOf
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEPlaintextAlloc
-        + GLWEPlaintextBytesOf<BE>,
+        + GBFVPlaintextScaledBytesOf<BE>,
 {
     /// The prepared polynomial of the integer coefficients `coeffs` and parity `parity` for the
     /// plaintext modulus prepared as `infos` (or its layout), holding none yet: a scaled constant
@@ -123,26 +116,17 @@ where
     }
 
     /// Bytes of the prepared polynomial [`Self::gbfv_polynomial_prepared_alloc_from_infos`]
-    /// allocates.
+    /// allocates: a scaled constant term per block of the evaluation holding a non-zero one and
+    /// a multiplier per other non-zero coefficient.
+    ///
+    /// # Panics
+    ///
+    /// When the count overflows `usize`.
     fn gbfv_polynomial_prepared_bytes_of_from_infos<A>(&self, coeffs: &[IBig], parity: Parity, infos: &A) -> usize
     where
         A: GBFVPlaintextModulusPreparedInfos,
     {
-        let degree: usize = polynomial_degree(coeffs);
-        let base: usize = 1 << polynomial_log_split(degree, parity);
-        let non_zero = |index: usize| coeffs.get(index).is_some_and(|c| *c != IBig::ZERO);
-        let constants: usize = (0..=degree).step_by(base).filter(|&start| non_zero(start)).count();
-        let multipliers: usize = (0..=degree).filter(|&i| i % base != 0 && non_zero(i)).count();
-        let view: usize = self.glwe_plaintext_bytes_of_from_infos(&GLWEPlaintextLayout {
-            n: Degree(1),
-            base2k: infos.base2k(),
-            k: TorusPrecision(infos.base2k().as_u32()),
-        });
-        let multiplier: usize =
-            self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse);
-        constants * self.glwe_plaintext_bytes_of_from_infos(&infos.scaled_layout())
-            + multipliers * multiplier
-            + (degree + 1).div_ceil(base) * view
+        GBFVPolynomialPrepared::<BE>::bytes_of_from_infos(self, coeffs, parity, infos)
     }
 
     /// Scratch of [`Self::gbfv_polynomial_prepare_host`] through a plaintext modulus prepared at

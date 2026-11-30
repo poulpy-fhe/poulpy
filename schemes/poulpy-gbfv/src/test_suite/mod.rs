@@ -427,6 +427,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_polynomial_prepared_bytes_of_from_infos() {
+                noise::polynomial_evaluation::test_gbfv_polynomial_prepared_bytes_of_from_infos(&module());
+            }
+
+            #[test]
             fn gbfv_polynomial_eval_rejects_invalid_operands() {
                 noise::polynomial_evaluation::test_gbfv_polynomial_eval_rejects_invalid_operands(&module());
             }
