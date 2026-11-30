@@ -23,7 +23,7 @@ use poulpy_gbfv::{
         GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
         GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
-    layouts::{GBFVBootstrappingKeys, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
+    layouts::{GBFVBootstrappingKeySource, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
     test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVEncryptionTestModule},
 };

@@ -14,7 +14,7 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingParams,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingParams,
         GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
         GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
@@ -113,7 +113,7 @@ where
     let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
         with_scratch::<BE, _>(bytes, |scratch| set.prepare(module, scratch)).unwrap();
     assert_eq!(keys.automorphism_keys.len(), galois.len());
-    let (dense_to_sparse, sparse_to_dense) = GBFVBootstrappingKeys::<BE>::encapsulation_keys(&keys);
+    let (dense_to_sparse, sparse_to_dense) = GBFVBootstrappingKeySource::<BE>::encapsulation_keys(&keys);
     assert!(std::ptr::eq(dense_to_sparse, &keys.dense_to_sparse) && std::ptr::eq(sparse_to_dense, &keys.sparse_to_dense));
 
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);

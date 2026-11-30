@@ -15,7 +15,7 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::GBFVLeftOperandPreparedFactory,
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVInfos, GBFVPlaintextModulusPreparedInfos,
         ScratchArenaTakeGBFVCiphertext, layout_at,
@@ -134,7 +134,7 @@ where
     BE: GBFVBootstrappingImpl,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
-    K: GBFVBootstrappingKeys<BE>,
+    K: GBFVBootstrappingKeySource<BE>,
 {
     ensure!(
         a.ptxt_mod().is_some_and(|recorded| **recorded == **setup.moduli().t()),
@@ -210,7 +210,7 @@ where
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,
-    K: GBFVBootstrappingKeys<BE>,
+    K: GBFVBootstrappingKeySource<BE>,
 {
     const OP: &str = "gbfv_bootstrap";
     let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
@@ -248,7 +248,7 @@ where
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,
-    K: GBFVBootstrappingKeys<BE>,
+    K: GBFVBootstrappingKeySource<BE>,
 {
     let moduli = setup.moduli();
     let levels: &GBFVBootstrappingLevels = setup.levels();

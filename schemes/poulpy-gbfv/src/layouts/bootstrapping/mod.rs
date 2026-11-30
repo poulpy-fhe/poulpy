@@ -5,7 +5,7 @@ mod moduli;
 mod setup;
 
 pub use keys::{
-    GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
+    GBFVBootstrappingKeySource, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
     GBFVBootstrappingSecrets,
 };
 pub use moduli::{GBFVBootstrappingModuli, GBFVBootstrappingModulus};

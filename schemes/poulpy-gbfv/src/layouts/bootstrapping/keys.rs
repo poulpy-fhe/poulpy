@@ -14,10 +14,10 @@
 //!
 //! [`GBFVBootstrappingKeysLayout`] gives the physical layout of every key.
 //! [`GBFVBootstrappingSetup::generate_keys`] returns the **unprepared**
-//! [`GBFVBootstrappingKeySet`], the encrypted keys before preprocessing, the form to serialize or
-//! keep in device memory. [`GBFVBootstrappingKeySet::prepare`] preprocesses all of them into a
-//! [`GBFVBootstrappingKeysPrepared`], which implements [`GBFVBootstrappingKeys`], the access
-//! trait the bootstrapping reads its keys through; a key manager that prepares keys lazily can
+//! [`GBFVBootstrappingKeys`], the encrypted keys before preprocessing, the form to serialize or
+//! keep in device memory. [`GBFVBootstrappingKeys::prepare`] preprocesses all of them into a
+//! [`GBFVBootstrappingKeysPrepared`], which implements [`GBFVBootstrappingKeySource`], the key
+//! source the bootstrapping reads its keys through; a key manager that prepares keys lazily can
 //! implement that trait itself.
 //!
 //! ## Security
@@ -63,14 +63,14 @@ use crate::{
     oep::{GBFVEncodingImpl, GBFVScaledTraceImpl},
 };
 
-/// Pipeline-facing access to the **prepared** keys of a GBFV bootstrapping.
+/// The key source of a GBFV bootstrapping: pipeline-facing access to its **prepared** keys.
 ///
 /// As a [`GetAutomorphismKey`] it answers with the automorphism keys of the stages and of the
 /// scaled trace, and as a [`GetTensorKey`] with the tensor key of the polynomial evaluation, so
 /// the linear transformations, the scaled trace and the polynomial evaluation take these keys directly.
 /// The key types are associated, so an implementation may back them with any representation and
 /// prepare them on the fly. [`GBFVBootstrappingKeysPrepared`] is the eager in-memory one.
-pub trait GBFVBootstrappingKeys<BE: Backend>: GetAutomorphismKey<BE> + GetTensorKey<BE> {
+pub trait GBFVBootstrappingKeySource<BE: Backend>: GetAutomorphismKey<BE> + GetTensorKey<BE> {
     /// The prepared key-switching key type of the sparse-secret encapsulation.
     type SwitchingKey: GGLWEPreparedToBackendRef<BE> + GGLWEInfos;
 
@@ -156,7 +156,7 @@ impl GBFVBootstrappingKeysLayout {
         [&self.dense_to_sparse, &self.sparse_to_dense].into_iter()
     }
 
-    /// Scratch of [`GBFVBootstrappingKeySet::prepare`] for these layouts: the largest
+    /// Scratch of [`GBFVBootstrappingKeys::prepare`] for these layouts: the largest
     /// preparation of a key.
     pub fn prepare_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
     where
@@ -179,7 +179,7 @@ impl GBFVBootstrappingKeysLayout {
 /// The form [`GBFVBootstrappingSetup::generate_keys`] produces and the form to serialize or
 /// store. [`Self::prepare`] gives the prepared [`GBFVBootstrappingKeysPrepared`], or a caller
 /// prepares individual keys on the fly from the public fields.
-pub struct GBFVBootstrappingKeySet<D: Data, W: ZnxWord> {
+pub struct GBFVBootstrappingKeys<D: Data, W: ZnxWord> {
     /// The automorphism keys, by Galois element.
     pub automorphism_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
     /// The tensor (relinearization) key of the polynomial evaluation.
@@ -191,7 +191,7 @@ pub struct GBFVBootstrappingKeySet<D: Data, W: ZnxWord> {
 }
 
 /// The **prepared** keys of a GBFV bootstrapping, ready for the pipeline: built eagerly by
-/// [`GBFVBootstrappingKeySet::prepare`], and the [`GBFVBootstrappingKeys`] of the CPU path.
+/// [`GBFVBootstrappingKeys::prepare`], and the [`GBFVBootstrappingKeySource`] of the CPU path.
 pub struct GBFVBootstrappingKeysPrepared<D: Data, BE: Backend> {
     /// The prepared automorphism keys, by Galois element.
     pub automorphism_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<D, BE>>,
@@ -225,7 +225,7 @@ where
     }
 }
 
-impl<D: Data, BE: Backend> GBFVBootstrappingKeys<BE> for GBFVBootstrappingKeysPrepared<D, BE>
+impl<D: Data, BE: Backend> GBFVBootstrappingKeySource<BE> for GBFVBootstrappingKeysPrepared<D, BE>
 where
     GLWEAutomorphismKeyPrepared<D, BE>: GLWEAutomorphismKeyPreparedToBackendRef<BE> + GGLWEInfos,
     GLWETensorKeyPrepared<D, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -256,7 +256,7 @@ where
     }
 }
 
-impl<D: Data, W: ZnxWord> GBFVBootstrappingKeySet<D, W> {
+impl<D: Data, W: ZnxWord> GBFVBootstrappingKeys<D, W> {
     /// The scratch [`Self::prepare`] takes: the largest preparation of a key of the set.
     pub fn prepare_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
     where
@@ -352,10 +352,10 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             .max(encapsulation)
     }
 
-    /// Generates the **unprepared** [`GBFVBootstrappingKeySet`] of the dense secret `sk` at the
+    /// Generates the **unprepared** [`GBFVBootstrappingKeys`] of the dense secret `sk` at the
     /// layouts `layout`.
     ///
-    /// The keys are encrypted but not preprocessed: call [`GBFVBootstrappingKeySet::prepare`],
+    /// The keys are encrypted but not preprocessed: call [`GBFVBootstrappingKeys::prepare`],
     /// or prepare them on the fly, before bootstrapping. In order, from `source_xe` and
     /// `source_xa`:
     /// - the automorphism keys, by increasing Galois element, those of
@@ -391,7 +391,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVBootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
+    ) -> Result<GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>>
     where
         BE: GBFVScaledTraceImpl,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -451,7 +451,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             (dense_to_sparse, sparse_to_dense)
         };
         scratch.wipe(bytes);
-        Ok(GBFVBootstrappingKeySet {
+        Ok(GBFVBootstrappingKeys {
             automorphism_keys,
             tensor_key,
             dense_to_sparse,

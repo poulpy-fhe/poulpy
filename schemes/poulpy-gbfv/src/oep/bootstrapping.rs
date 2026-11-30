@@ -9,7 +9,7 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::GBFVLeftOperandPreparedFactory,
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     },
     oep::{
@@ -93,7 +93,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         GBFVCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self>,
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
-        K: GBFVBootstrappingKeys<Self>,
+        K: GBFVBootstrappingKeySource<Self>,
     {
         gbfv_bootstrap_derived(module, res, a, setup, keys, scratch)
     }

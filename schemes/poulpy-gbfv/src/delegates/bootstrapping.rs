@@ -9,7 +9,7 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 use crate::{
     api::{GBFVBootstrappingOps, GBFVLeftOperandPreparedFactory},
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
     },
     oep::GBFVBootstrappingImpl,
@@ -49,7 +49,7 @@ where
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        K: GBFVBootstrappingKeys<BE>,
+        K: GBFVBootstrappingKeySource<BE>,
     {
         BE::gbfv_bootstrap(self, res, a, setup, keys, scratch)
     }

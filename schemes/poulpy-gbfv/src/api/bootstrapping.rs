@@ -6,7 +6,7 @@ use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     layouts::{
-        GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
         GBFVCiphertextToBackendRef,
     },
     oep::{GBFVEncodingImpl, GBFVGridImpl},
@@ -100,7 +100,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
         A: GLWEInfos;
 
     /// Bootstraps `a` into `res`, ring or field bootstrapping as `setup` was built for, with the
-    /// keys `keys`, whose layouts ([`GBFVBootstrappingKeys::keys_layout`]) the scratch check
+    /// keys `keys`, whose layouts ([`GBFVBootstrappingKeySource::keys_layout`]) the scratch check
     /// reads.
     fn gbfv_bootstrap<D, A, K>(
         &self,
@@ -113,5 +113,5 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        K: GBFVBootstrappingKeys<BE>;
+        K: GBFVBootstrappingKeySource<BE>;
 }

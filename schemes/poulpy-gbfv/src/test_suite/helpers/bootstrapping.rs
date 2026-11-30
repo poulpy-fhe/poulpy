@@ -25,7 +25,7 @@ use crate::{
     },
     bootstrapping::polynomial::LutSymmetry,
     layouts::{
-        GBFVBootstrappingKeySet, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
         GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams,
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
@@ -151,7 +151,7 @@ pub(crate) fn generate_bootstrapping_keys<BE>(
     sk: &RawSecret<BE>,
     layout: &GBFVBootstrappingKeysLayout,
     bytes: usize,
-) -> Result<GBFVBootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
+) -> Result<GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -222,7 +222,7 @@ pub(crate) fn small_bootstrapping_and_keys<BE>(
     stc: &[usize],
     cts: &[usize],
     variant: GBFVBootstrappingVariant,
-) -> (TestBootstrapping<BE>, GBFVBootstrappingKeySet<BE::OwnedBuf, i64>)
+) -> (TestBootstrapping<BE>, GBFVBootstrappingKeys<BE::OwnedBuf, i64>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
@@ -255,7 +255,7 @@ pub(crate) fn small_bootstrapping_with_keys<BE>(
     stc: &[usize],
     cts: &[usize],
     variant: GBFVBootstrappingVariant,
-    set: &GBFVBootstrappingKeySet<BE::OwnedBuf, i64>,
+    set: &GBFVBootstrappingKeys<BE::OwnedBuf, i64>,
 ) -> TestBootstrapping<BE>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
@@ -347,7 +347,7 @@ pub(crate) fn seeded_key_set<BE>(
     layout: &GLWELayout,
     dense_h: usize,
     seed: u8,
-) -> (PreparedSecret<BE>, GBFVBootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>)
+) -> (PreparedSecret<BE>, GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -374,8 +374,8 @@ where
 /// The key set `set` of another backend, moved to the backend of `module`, key by key.
 pub(crate) fn transfer_key_set<BC, BE>(
     module: &Module<BE>,
-    set: &GBFVBootstrappingKeySet<BC::OwnedBuf, i64>,
-) -> GBFVBootstrappingKeySet<BE::OwnedBuf, i64>
+    set: &GBFVBootstrappingKeys<BC::OwnedBuf, i64>,
+) -> GBFVBootstrappingKeys<BE::OwnedBuf, i64>
 where
     BC: Backend<ZnxWord = i64>,
     BE: Backend<ZnxWord = i64>,
@@ -383,7 +383,7 @@ where
     BE::OwnedBuf: CopyFromHost,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    GBFVBootstrappingKeySet {
+    GBFVBootstrappingKeys {
         automorphism_keys: transfer_automorphism_keys::<BC, BE>(module, &set.automorphism_keys),
         tensor_key: transfer_tensor_key::<BC, BE>(module, &set.tensor_key),
         dense_to_sparse: transfer_switching_key::<BC, BE>(module, &set.dense_to_sparse),
