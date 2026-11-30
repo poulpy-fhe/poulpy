@@ -1,6 +1,5 @@
 //! Trigonometric functions.
 
-use poulpy_ckks::layouts::CKKSMaskedConstants;
 use poulpy_hal::{AlignedBuf, layouts::Standard};
 mod inverse;
 
@@ -12,12 +11,12 @@ use anyhow::{Result, ensure};
 use num_traits::{Float, FloatConst, FromPrimitive, ToPrimitive};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, SetBSGSMeta},
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos, SetBSGSMeta},
 };
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, CKKSLayout, SetCKKSInfos,
+    CKKSCtBounds, CKKSLayout, SetCKKSInfos,
     api::CKKSCopyOps,
     layouts::{CKKSPlaintext, CKKSPlaintextVecHostCodec, CKKSScalar, ScratchArenaTakeCKKSCiphertext},
 };
@@ -127,8 +126,8 @@ pub trait CKKSTrigOps<BE: Backend, Rg: Ring = Standard> {
         S: CKKSCtBounds,
         C: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
-        Q: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
+        Q: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates `sin(input)` and `cos(input)`.
@@ -156,8 +155,8 @@ pub trait CKKSTrigOps<BE: Backend, Rg: Ring = Standard> {
         S: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         C: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
-        Q: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
+        Q: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>;
 
     declare_unary_op!(ckks_tan_tmp_bytes, ckks_tan, TanPlan, "tan");
@@ -183,8 +182,8 @@ where
         S: CKKSCtBounds,
         C: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
-        Q: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
+        Q: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         // The sine has the layout of `input`.
@@ -209,8 +208,8 @@ where
         S: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         C: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
-        Q: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
+        Q: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
     {
         scratch.scope(|scratch_local| {

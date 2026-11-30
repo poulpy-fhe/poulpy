@@ -150,7 +150,7 @@ where
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
     sizing.set_meta(params.prec().meta);
-    let scratch_size = module.ckks_sign_tmp_bytes(&sizing, &sizing, &coeff_meta, &params.tsk_layout(), &params.atk_layout());
+    let scratch_size = module.ckks_sign_tmp_bytes(&sizing, &sizing, &composite, &params.tsk_layout(), &params.atk_layout());
     let mut scratch = ScratchOwned::<BE>::alloc(scratch_size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let conj_key = gen_atk(&params, module, -1, &sk_raw, &mut scratch.borrow());
@@ -239,7 +239,7 @@ where
 
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
     sizing.set_meta(params.prec().meta);
-    let scratch_size = module.ckks_sign_tmp_bytes(&sizing, &sizing, &coeff_meta, &params.tsk_layout(), &params.atk_layout());
+    let scratch_size = module.ckks_sign_tmp_bytes(&sizing, &sizing, &composite, &params.tsk_layout(), &params.atk_layout());
     let mut scratch = ScratchOwned::<BE>::alloc(scratch_size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let conj_key = gen_atk(&params, module, -1, &sk_raw, &mut scratch.borrow());

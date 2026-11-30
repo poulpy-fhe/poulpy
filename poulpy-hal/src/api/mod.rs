@@ -128,6 +128,9 @@
 //! - `rev_m(r)` reverses the `log2(m)` bits of `r`, with `rev_1(0) = 0`.
 //! - `omega(m,r) = exp(2*pi*I*(rev_m(r) + 1/4)/m)` is evaluation root `r`
 //!   of the raw complex transform.
+//! - For a transform over `Z/q`, `n` is the table degree returned by `n()`, and
+//!   `q` and `psi` are the odd modulus and the root, with `psi^n = -1 mod q`,
+//!   the table was built for.
 //!
 //! # Canonical form
 //!
@@ -211,7 +214,10 @@
 //! result take the degree `N` of the call. The convolution applies reject an
 //! embedded degree below `MIN_DEGREE`; the right prepare and the
 //! coefficient-domain add and sub families accept any power-of-two divisor.
-//! `switch_ring` states both directions of the coefficient map explicitly.
+//! The by-constant convolution's `b` is no
+//! embedding slot: it is a constant, of degree 1 whatever `N`, a scalar on
+//! every coefficient of `a`. `switch_ring` states both directions of the
+//! coefficient map explicitly.
 //!
 //! Coefficient-wise reductions and products act on visible coefficient
 //! vectors rather than `R_N`; their contracts specify all degree relations.
@@ -241,6 +247,7 @@ mod vec_znx;
 mod vec_znx_big;
 mod vec_znx_dft;
 mod vmp_pmat;
+mod zq;
 
 pub use convolution::*;
 pub use mat_znx::*;
@@ -253,3 +260,4 @@ pub use vec_znx::*;
 pub use vec_znx_big::*;
 pub use vec_znx_dft::*;
 pub use vmp_pmat::*;
+pub use zq::*;

@@ -280,7 +280,7 @@ pub fn test_inverse_full_domain_assign<BE, F, E>(
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
     sizing.set_meta(params.prec().meta);
-    let scratch_size = module.ckks_inverse_domain_tmp_bytes(&sizing, &coeff_meta, &params.tsk_layout(), &params.atk_layout());
+    let scratch_size = module.ckks_inverse_domain_tmp_bytes(&sizing, &composite, &params.tsk_layout(), &params.atk_layout());
     let mut scratch = ScratchOwned::<BE>::alloc(scratch_size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let conj_key = gen_atk(&params, module, -1, &sk_raw, &mut scratch.borrow());
@@ -354,7 +354,8 @@ pub fn test_interval_normalization_assign<BE, F, E>(
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
     sizing.set_meta(params.prec().meta);
     let scratch_size = module
-        .ckks_inverse_domain_tmp_bytes(&sizing, &coeff_meta, &params.tsk_layout(), &params.atk_layout())
+        .ckks_goldschmidt_division_assign_tmp_bytes(&sizing, &params.tsk_layout())
+        .max(module.ckks_all_ops_tmp_bytes(&sizing, &coeff_meta, &params.tsk_layout()))
         .max(module.ckks_interval_normalization_assign_tmp_bytes(&sizing, &sizing, &norm_params, &params.tsk_layout()));
     let mut scratch = ScratchOwned::<BE>::alloc(scratch_size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());

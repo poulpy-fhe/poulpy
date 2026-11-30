@@ -10,10 +10,10 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos,
+    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSLayout, CKKSResult as Result, SetCKKSInfos,
     api::{
-        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSConjugateOps, CKKSCopyOps, CKKSEvalModOps,
-        CKKSImagOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
+        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSConjugateOps, CKKSCopyOps, CKKSEvalModOps, CKKSImagOps, CKKSMulOps, CKKSNegOps,
+        CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
     checked_log_budget_sub, ckks_ensure, ckks_ensure_operand,
     eval_lut::{ckks_eval_lut, ckks_eval_lut_binary, ckks_eval_lut_from_basis, ckks_lut_power_basis},
@@ -48,7 +48,12 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
     ) -> usize
     where
         Module<BE>: GLWEBytesOf<BE>,
-        Module<BE>: CKKSAllOpsTmpBytes<BE> + CKKSEvalModOps<BE> + CKKSMulOps<BE> + CKKSAddOps<BE> + CKKSSubOps<BE>,
+        Module<BE>: CKKSAllOpsTmpBytes<BE>
+            + CKKSEvalModOps<BE>
+            + CKKSPolynomialEvaluationOps<BE>
+            + CKKSMulOps<BE>
+            + CKKSAddOps<BE>
+            + CKKSSubOps<BE>,
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         P: CKKSEvalModInfos<BE, F>,
@@ -65,15 +70,33 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
             .eval_mod_standard()
             .filter(|_| luts.iter().any(EncodedLut::requires_eval_mod))
         {
-            nested = nested
-                .max(module.ckks_eval_mod_tmp_bytes(&boot_layout, &boot_layout, eval_mod, tsk))
-                .max(module.ckks_eval_mod_tmp_bytes(res, &boot_layout, eval_mod, tsk));
+            // EvalMod writes a temporary carved at the effective width of the outputs.
+            nested = nested.max(module.ckks_eval_mod_tmp_bytes(&boot_layout, &boot_layout, eval_mod, tsk));
         }
         for atk in keys_layout.rotation_key_layouts() {
             for lut in luts {
                 nested = nested
                     .max(module.ckks_all_ops_with_atk_tmp_bytes(&boot_layout, lut.coeffs(), tsk, atk))
                     .max(module.ckks_all_ops_with_atk_tmp_bytes(&a_layout, lut.coeffs(), tsk, atk));
+            }
+        }
+        // A general series evaluates on the EvalMod output or a shared basis, a binary cosine on the input half, into
+        // the accumulator carved at the effective width of the outputs or into an output itself, at its allocation.
+        let output = CKKSLayout {
+            glwe_layout: GLWELayout {
+                k: res.max_k(),
+                ..boot_layout.glwe_layout
+            },
+            meta: boot_layout.meta,
+        };
+        for lut in luts {
+            for dst in [&boot_layout, &output] {
+                nested = nested.max(match lut.kind() {
+                    EncodedLutKind::General(series) => module
+                        .ckks_eval_poly_tmp_bytes(dst, &boot_layout, series, tsk)
+                        .max(module.ckks_eval_poly_from_power_basis_tmp_bytes(dst, &boot_layout, series, tsk)),
+                    EncodedLutKind::Binary { cos, .. } => module.ckks_eval_poly_tmp_bytes(dst, &a_layout, cos, tsk),
+                });
             }
         }
         // A double-angle chain squares into a temporary of its output's layout.
@@ -88,8 +111,8 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
                     ..res.glwe_layout()
                 })) + module
                     .ckks_square_tmp_bytes(res, res, tsk)
-                    .max(module.ckks_add_pt_const_tmp_bytes(size))
-                    .max(module.ckks_sub_pt_const_tmp_bytes(size)),
+                    .max(module.ckks_add_tmp_bytes(size))
+                    .max(module.ckks_sub_tmp_bytes(size)),
             );
         }
         carved + nested
@@ -114,7 +137,6 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
             + CKKSImagOps<BE>
             + CKKSEvalModOps<BE>
             + CKKSPolynomialEvaluationOps<BE>
-            + CKKSComplexPolynomialEvaluationOps<BE>
             + CKKSCopyOps<BE>
             + CKKSMulOps<BE>
             + CKKSPow2Ops<BE>
@@ -141,12 +163,7 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         let tensor_key = required_tensor_key(OP, keys.tensor_key())?;
         // Every conjugation of the step (real part, split, LUT symmetrization) switches at a width at most `a.k()`.
         keys.get_automorphism_key(-1, a.k())
-            .map_err(|source| CKKSCompositionError::MissingAutomorphismKey {
-                op: OP,
-                rotation: 0,
-                k: a.k().into(),
-                source,
-            })?;
+            .map_err(|source| CKKSCompositionError::automorphism_key_lookup(OP, 0, a.k().into(), source))?;
         let a_k = a.k().as_usize();
         for lut in luts {
             check_lut_capacity(OP, a.log_budget(), log_delta, plan.eval_mod_plan(), lut, tensor_key)?;
@@ -167,7 +184,7 @@ pub trait CKKSEvalLutReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         }
         let shared = luts.len() > 1 && luts.iter().all(|lut| lut.general_series().is_some());
         let boot_layout = bootstrap_layouts(&res[0], a).0.glwe_layout;
-        let message_slots = plan.message_slots().unwrap_or(a.slots());
+        let message_slots = plan.message().map_or(a.slots(), |message| message.slots);
         scratch.scope(|scratch| {
             if message_slots.is_real() && plan.real_part_on_real_slots() {
                 let (mut r0, mut scratch) = scratch.take_ckks_ciphertext_scratch(a, a.meta());
@@ -280,7 +297,6 @@ where
         + CKKSSubOps<BE>
         + CKKSEvalModOps<BE>
         + CKKSPolynomialEvaluationOps<BE>
-        + CKKSComplexPolynomialEvaluationOps<BE>
         + CKKSMulOps<BE>
         + CKKSPow2Ops<BE>
         + CKKSNegOps<BE>
@@ -334,7 +350,6 @@ where
         + CKKSSubOps<BE>
         + CKKSEvalModOps<BE>
         + CKKSPolynomialEvaluationOps<BE>
-        + CKKSComplexPolynomialEvaluationOps<BE>
         + CKKSCopyOps<BE>
         + CKKSMulOps<BE>
         + CKKSPow2Ops<BE>

@@ -87,34 +87,41 @@ Consequently `MinDepth` folding is depth neutral for every even degree and adds 
 Folding is therefore explicit rather than automatic.
 
 Complex coefficient polynomials in both the monomial and Chebyshev bases, where each coefficient is `a_k + i b_k`.
-The complex case reuses the real engine by evaluating the real part chunks and the imaginary part chunks, then combining them as `real_part + i times imaginary_part`.
-The multiplication by the imaginary unit is the capacity free monomial map provided by the scheme, so the complex evaluation consumes the same modulus as the real one and runs only slightly slower.
+`ComplexPolynomial::encode_bsgs*` return the same `BSGSPolynomial` as the real encoders, whose constants are complex plaintexts `a_k + i b_k`, one per coefficient.
+One product by a complex plaintext replaces the pair of real products and the product by the imaginary unit, so the complex evaluation consumes the same modulus as the real one.
+The conjugate-invariant ring refuses a nonzero imaginary part.
 
-Both a prepared entry point and a one-shot entry point are available.
+Both a prepared entry point and a one-shot entry point are available, `ckks_eval_poly_from_power_basis` and `ckks_eval_poly`.
 The prepared entry point takes a power basis that the caller has already built, which allows reuse across several evaluations.
-The one-shot entry point builds and populates the power basis internally from the input ciphertext. Both real and complex BSGS evaluation compile the baby steps and giant products into a factored program at evaluation time. The program borrows the supplied powers and encoded plaintext tables. Equal giant powers within a run share one prepared operand. The BSGS entry points use the shared scratch bound and allocate their live intermediate ciphertexts on the heap.
+The one-shot entry point builds and populates the power basis internally from the input ciphertext.
+A `BSGSPolynomial` compiles its baby steps and giant products into factored programs once, at decomposition, and both entry points evaluate the program through the factored evaluator, real and complex alike.
+The program borrows the supplied powers and the encoded plaintext tables, and equal giant powers within a run share one prepared operand.
+The temporaries come from the caller's arena, sized by `ckks_eval_poly_from_power_basis_tmp_bytes` or `ckks_eval_poly_tmp_bytes`; `ckks_all_ops_tmp_bytes` does not cover polynomial evaluation.
 
 Chebyshev interpolation of a real function is also provided, which produces the Chebyshev coefficients of the interpolating polynomial.
 
-### Factored real polynomials
+### Factored polynomials
 
 A `FactoredPolynomial` holds a sequence of operations on ciphertexts. Inputs come first in value order, followed by the result of each step. This program computes `(x² + 1)(x² − 1)` with a shared square and two coefficients from table 0.
 
 ```rust
-use poulpy_ckks::polynomial::{Factor, FactorStep, FactorUpdate, FactoredPolynomial};
-use poulpy_hal::layouts::Standard;
+use poulpy_ckks::polynomial::{CKKSFactoredPolynomialEncode, Factor, FactorStep, FactorUpdate, FactoredPolynomial};
 
-let plan = FactoredPolynomial::<Standard>::new(1, vec![2], vec![
+let plan = FactoredPolynomial::new(1, vec![2], vec![
     FactorStep::new(Factor::Square(0), []),
-    FactorStep::new(Factor::Value(1), [FactorUpdate::AddConstant((0, 0))]),
-    FactorStep::new(Factor::Value(1), [FactorUpdate::AddConstant((0, 1))]),
+    FactorStep::new(Factor::Value(1), [FactorUpdate::AddPlaintext((0, 0))]),
+    FactorStep::new(Factor::Value(1), [FactorUpdate::AddPlaintext((0, 1))]),
     FactorStep::new(Factor::Product(2, 3), []),
 ])?;
 ```
 
-Pass `&[&[1.0, -1.0]]` to `plan.encode` for full packing or `plan.encode_replicated` for masked constants. To borrow existing backend plaintext tables, use `plan.bind`. Import `CKKSFactoredPolynomialEvaluationOps` from `poulpy_ckks::api`, size the arena with `module.ckks_eval_poly_factored_tmp_bytes(&res, &[&x], &encoded, &key_layout)`, then call `module.ckks_eval_poly_factored(&mut res, &[&x], &encoded, &keys, scratch)`.
+A constant is a pre-encoded plaintext: `(table, index)` names one entry of a table of plaintexts.
+Call `plan.encode(&module, base2k, meta, &[&[1.0, -1.0]], scratch)` from `CKKSFactoredPolynomialEncode`, with the module, the base 2^k, the `CoeffsMeta` of the coefficients and one slice of values per table, which encodes each coefficient as a plaintext of the slot layout of its coefficient metadata; `CKKSEncodingBuffer::bytes_of` of the module's degree sizes its arena.
+To borrow plaintexts already encoded, such as the baby steps of a BSGS polynomial, use `plan.bind`.
+Import `CKKSFactoredPolynomialEvaluationOps` from `poulpy_ckks::api`, size the arena with `module.ckks_eval_poly_factored_tmp_bytes(&res, &[&x], &encoded, &key_layout)`, which counts the temporaries and the largest operation, then call `module.ckks_eval_poly_factored(&mut res, &[&x], &encoded, &keys, scratch)`.
+Before any write, the evaluation refuses operands it cannot take, a product the inputs' budgets cannot pay, and an arena below that query when the keys answer at the widest product, below its temporaries otherwise.
 
-A prepared right operand can supply several products. The evaluator recycles ciphertext storage at the final use of each value. A `MulI` update requires the standard ring.
+A prepared right operand can supply several products. The evaluator recycles ciphertext storage at the final use of each value.
 
 ## Modulus consumption
 
@@ -146,4 +153,4 @@ For `MinMult` the consumption equals the `MinDepth` value, with one extra multip
 | 497 - 511 | 9 | 10 |
 | 512 | 10 | 10 |
 
-The consumption is the same for real and complex coefficients, since the imaginary combination is capacity free.
+The consumption is the same for real and complex coefficients, since a complex coefficient is one plaintext.

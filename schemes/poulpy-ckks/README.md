@@ -170,7 +170,7 @@ all parameters.
 | `api` | Public evaluator traits implemented on `Module<BE>`. |
 | `delegates` | Crate-private dispatch: each API method calls its same-named OEP method. |
 | `oep` | Explicit backend `*Impl` contracts; no blanket selection of operation implementations. `CKKSImpl` aggregates capabilities. |
-| `oep::derived` | Crate-private same-layer defaults: add/subtract one, sums, multiply-accumulate and affine forms, approximations, the encoding checks and plan cache, one-shot polynomial evaluation, the plaintext dot products, the `_assign` and self-caching linear transformations, the six DFT format/direction wrappers, and the PaCo and SHIP drivers. |
+| `oep::derived` | Crate-private same-layer defaults: add/subtract one, sums, multiply-accumulate and affine forms, approximations, the encoding checks and plan cache, one-shot polynomial evaluation, the replicated conversions, the `_assign` and self-caching linear transformations, the six DFT format/direction wrappers, and the PaCo and SHIP drivers. |
 | `reference` | Callable lower-layer algorithms and canonical encoding definitions. Their implementation bounds do not constrain an unrelated override. |
 | `layouts` | Ciphertexts, plaintexts, metadata, allocation, prepared plans, and backend-resident encoding buffers. |
 | `encoding` | PaCo and SHIP scheme embeddings and explicitly named host helpers, also exposed through `reference::encoding`. |
@@ -338,7 +338,7 @@ let mut pb = PowerBasis::new(Basis::Chebyshev, ct_x);
 pb.populate(DEGREE, bsgs.log_split(), bsgs.parity(), &module, &tsk_prepared, &mut scratch)?;
 
 let mut ct_sin = module.ckks_ciphertext_alloc(BASE2K.into(), CT_K.into());
-module.ckks_eval_poly_real_const_coeffs_from_power_basis(
+module.ckks_eval_poly_from_power_basis(
     &mut ct_sin, &pb, &bsgs, &tsk_prepared, &mut scratch,
 )?;
 ```
@@ -361,7 +361,7 @@ Leveled operations are invoked through traits implemented on
 | `CKKSMulOps` | ciphertext–ciphertext and ciphertext–plaintext multiplication, and ciphertexts prepared once as product operands |
 | `CKKSMulAddOps` | fused `dst += a * b` variants |
 | `CKKSMulSubOps` | fused `dst -= a * b` variants |
-| `CKKSAffineOps` | fused affine: `dst = a * scale_coeff + offset_coeff` |
+| `CKKSAffineOps` | fused affine: `dst = a * scale + offset` |
 | `CKKSAddManyOps` | sum of a slice, added left to right, normalized at a caller-set cadence |
 | `CKKSInnerSumOps` | inner sums and replications over power-of-two batches of slots |
 | `CKKSDotProductOps` | inner product of ciphertext, prepared-ciphertext or plaintext slices |
@@ -372,8 +372,8 @@ Leveled operations are invoked through traits implemented on
 | `CKKSPow2Ops` | multiplication and division by powers of two |
 | `CKKSPlaintextVecOps` | plaintext ZNX operations |
 | `CKKSApproximationOps` | interval mapping and evaluation of a prepared `PolynomialApproximation` |
-| `CKKSPolynomialEvaluationOps` | Baby-Step Giant-Step polynomial evaluation (monomial and Chebyshev bases) |
-| `CKKSComplexPolynomialEvaluationOps` | complex-coefficient polynomial evaluation (standard ring) |
+| `CKKSPolynomialEvaluationOps` | Baby-Step Giant-Step polynomial evaluation (monomial and Chebyshev bases), constants real or complex plaintexts |
+| `CKKSFactoredPolynomialEvaluationOps` | evaluation of a `FactoredPolynomial`, a straight-line program over ciphertext inputs and pre-encoded constants |
 | `CKKSLinearTransformationOps` | homomorphic matrix-vector product over the slots (BSGS diagonal method) |
 | `CKKSDFTOps` / `CKKSDFTMatrixOps` | homomorphic DFT (`CoeffsToSlots` / `SlotsToCoeffs`) and its compiled plaintext matrices |
 | `CKKSEvalModOps` | homomorphic modular reduction (`EvalMod`) |
@@ -382,7 +382,7 @@ Leveled operations are invoked through traits implemented on
 | `CKKSShipOps` | SHIP half bootstrapping (see [`docs/guides/ship.md`](../../docs/guides/ship.md)) |
 | `CKKSRoundOps` | rounding to a smaller width, with shaping on a replicated layout |
 | `CKKSReplicatedOps` | conversions between CKKS and a replicated slot layout (see [`docs/guides/replicated.md`](../../docs/guides/replicated.md)) |
-| `CKKSAllOpsTmpBytes` | scratch size queries for all operations |
+| `CKKSAllOpsTmpBytes` | scratch size queries for all operations but polynomial evaluation, which `ckks_eval_poly[_from_power_basis]_tmp_bytes` and `ckks_eval_poly_factored_tmp_bytes` size |
 
 For example, ciphertext addition uses `CKKSAddOps<BE>` and is called through
 the module:
@@ -457,14 +457,14 @@ generic code bounds `Module<BE>: CKKSMulOps<BE, Rg>`.
 
 The slot encoder accepts planar real/imaginary buffers, discards imaginary
 inputs, decodes with zero imaginary parts, and marks encoded plaintexts real.
-Plaintexts use one coefficient per real slot, subject to the backend's
-minimum degree. Raw coefficient encoding uses the invariant basis directly.
+Plaintexts use one coefficient per real slot. Raw coefficient encoding uses
+the invariant basis directly.
 
 Leveled arithmetic, real polynomial evaluation, and real linear
 transformations take conjugate-invariant operands like standard ones. Host-side
 polynomial coefficients are encoded with a `Module<HostBytesBackend>` on the
-conjugate-invariant ring. Conjugation, multiplication by
-`i`, complex polynomial evaluation, DFT, bootstrapping, PaCo and SHIP
+conjugate-invariant ring, which refuses complex constants. Conjugation, multiplication by
+`i`, DFT, bootstrapping, PaCo and SHIP
 take standard-ring operands only, so calling them on conjugate-invariant
 operands is a compile error. EvalMod runs on both rings; the CI ring refuses
 `ExpCmplx`. Real linear transformations reject nonzero imaginary diagonals.

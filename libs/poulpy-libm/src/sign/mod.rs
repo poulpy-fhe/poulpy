@@ -1,17 +1,14 @@
 //! Composite-minimax sign and smooth predicates.
 
 use anyhow::{Result, ensure};
-use poulpy_ckks::layouts::CKKSMaskedConstants;
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, SetCKKSInfos,
+    CKKSCompositionError, CKKSCtBounds, CKKSError, SetCKKSInfos,
     api::{CKKSAddOps, CKKSAllOpsTmpBytes, CKKSConjugateOps, CKKSCopyOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops},
     layouts::ScratchArenaTakeCKKSCiphertext,
 };
@@ -98,6 +95,19 @@ impl<BE: Backend> SignRingOps<BE> for ConjugateInvariant {
     }
 }
 
+/// `InvalidOperand` for `op` unless `x` is a ciphertext, which the scratch terms are carved like: a sign is evaluated
+/// on ciphertexts only.
+pub(crate) fn ensure_ciphertext(op: &'static str, x: &impl CKKSCtBounds) -> Result<()> {
+    if x.rank().as_usize() == 0 {
+        return Err(CKKSError::Composition(CKKSCompositionError::InvalidOperand {
+            op,
+            reason: "takes a ciphertext here, got a plaintext".into(),
+        })
+        .into());
+    }
+    Ok(())
+}
+
 /// Evaluates and cleans a sign composite on scratch copies of `input`, then `(s + 1) / 2` when `step` is set, and
 /// copies the result to `res` with its last write.
 #[allow(clippy::too_many_arguments)]
@@ -117,11 +127,12 @@ where
     Module<BE>: CKKSPolynomialEvaluationOps<BE, Rg> + CKKSCopyOps<BE, Rg> + CKKSAddOps<BE, Rg> + CKKSPow2Ops<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-    P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+    P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
     H: GetTensorKey<BE, Rg>,
     K: GetAutomorphismKey<BE, Rg>,
 {
     let op = if step { "ckks_step" } else { "ckks_sign" };
+    ensure_ciphertext(op, input)?;
 
     let log_delta = input.log_delta();
     // The step halves the sign, which costs one more bit.
@@ -140,7 +151,7 @@ where
         // On the standard ring each factor evaluates at half scale: `nxt += conj(nxt)` cleans the imaginary part and
         // restores full scale, keeping `log_delta` constant. The conjugate-invariant ring evaluates at full scale.
         for poly in &composite.polys_bsgs {
-            module.ckks_eval_poly_real_const_coeffs(&mut nxt, &cur, poly, tsk, &mut scratch_local)?;
+            module.ckks_eval_poly(&mut nxt, &cur, poly, tsk, &mut scratch_local)?;
             if Rg::CONJUGATE_CLEANING {
                 let (mut conj, mut scratch_clean) = scratch_local.borrow().take_ckks_ciphertext_like_scratch::<_, Rg>(input);
                 Rg::ckks_sign_clean(module, &mut nxt, &mut conj, keys, &mut scratch_clean)?;
@@ -160,34 +171,47 @@ where
 }
 
 /// Query of [`ckks_sign_into`]: two temporaries with the layout of `input`, and a third for the cleaning when
-/// [`SignRing::CONJUGATE_CLEANING`] is set.
-pub(crate) fn ckks_sign_tmp_bytes<Rg, BE>(
+/// [`SignRing::CONJUGATE_CLEANING`] is set, beside the query of each factor on them.
+pub(crate) fn ckks_sign_tmp_bytes<Rg, BE, F, P>(
     module: &Module<BE>,
     res: &impl CKKSCtBounds,
     input: &impl CKKSCtBounds,
-    coeff_prec: &impl CKKSInfos,
+    composite: &SignComposite<F, P>,
     tsk: &impl GGLWEInfos,
     keys: &impl GGLWEInfos,
 ) -> usize
 where
     Rg: SignRing,
     BE: Backend,
-    Module<BE>: CKKSAllOpsTmpBytes<BE> + CKKSCopyOps<BE, Rg> + GLWEBytesOf<BE>,
+    Module<BE>: CKKSAllOpsTmpBytes<BE> + CKKSCopyOps<BE, Rg> + CKKSPolynomialEvaluationOps<BE, Rg> + GLWEBytesOf<BE>,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
 {
+    let factors = composite.polys_bsgs.iter().map(|poly| {
+        module
+            .ckks_all_ops_with_atk_tmp_bytes(input, &poly.baby_step(0)[0], tsk, keys)
+            .max(module.ckks_eval_poly_tmp_bytes(input, input, poly, tsk))
+    });
     (2 + usize::from(Rg::CONJUGATE_CLEANING)) * BE::scratch_aligned(module.glwe_bytes_of_from_infos(input))
-        + module
-            .ckks_all_ops_with_atk_tmp_bytes(input, coeff_prec, tsk, keys)
+        + factors
+            .fold(0, usize::max)
             .max(<Module<BE> as CKKSCopyOps<BE, Rg>>::ckks_copy_tmp_bytes(module, res, input))
 }
 
 /// Homomorphic `sign` and `step` on the ring `Rg`.
 pub trait CKKSSignOps<BE: Backend, Rg: Ring = Standard> {
-    /// Scratch bytes for [`Self::ckks_sign`] and [`Self::ckks_step`].
-    fn ckks_sign_tmp_bytes<R, I, P, T, A>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &A) -> usize
+    /// Scratch bytes for [`Self::ckks_sign`] and [`Self::ckks_step`] of `composite`.
+    fn ckks_sign_tmp_bytes<R, I, F, P, T, A>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &A,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos;
 
@@ -203,8 +227,9 @@ pub trait CKKSSignOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Errors
     ///
-    /// An error when `input` holds no more budget than the composite consumes, and the errors of the factors and of the
-    /// final `ckks_copy`. The factors run in scratch, so `res` is untouched on `Err`.
+    /// `InvalidOperand` for a plaintext `input`, an error when `input` holds no more budget than the composite consumes,
+    /// and the errors of the factors and of the final `ckks_copy`. The factors run in scratch, so `res` is untouched on
+    /// `Err`.
     fn ckks_sign<R, I, F, P, H, K>(
         &self,
         res: &mut R,
@@ -217,7 +242,7 @@ pub trait CKKSSignOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>;
 
@@ -242,7 +267,7 @@ pub trait CKKSSignOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>;
 }
@@ -256,15 +281,22 @@ where
         + CKKSAllOpsTmpBytes<BE>
         + GLWEBytesOf<BE>,
 {
-    fn ckks_sign_tmp_bytes<R, I, P, T, A>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &A) -> usize
+    fn ckks_sign_tmp_bytes<R, I, F, P, T, A>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &A,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos,
     {
-        ckks_sign_tmp_bytes::<Rg, BE>(self, res, input, coeff_prec, tsk, keys)
+        ckks_sign_tmp_bytes::<Rg, BE, F, P>(self, res, input, composite, tsk, keys)
     }
 
     fn ckks_sign<R, I, F, P, H, K>(
@@ -279,7 +311,7 @@ where
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {
@@ -298,7 +330,7 @@ where
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {

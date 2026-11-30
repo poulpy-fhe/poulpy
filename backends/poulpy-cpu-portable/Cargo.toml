@@ -29,16 +29,11 @@ poulpy-mhe = {workspace = true, optional = true}
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 #poulpy-bench = {workspace = true}
-dashu-float = {workspace = true}
 dashu-int = {workspace = true}
 bytemuck = {workspace = true}
-itertools = {workspace = true}
 rand = {workspace = true}
 rand_distr = {workspace = true}
 rand_core = {workspace = true}
-byteorder = {workspace = true}
-once_cell = {workspace = true}
-rand_chacha = {workspace = true}
 
 [package.metadata.docs.rs]
 all-features = true
@@ -104,11 +99,9 @@ required-features = ["enable-bin-fhe"]
 name = "blas_streaming_memory"
 required-features = ["enable-blas"]
 
-[[test]]
-name = "ckks_replicated_workspace"
-required-features = ["enable-ckks"]
-
 [dev-dependencies]
+dashu-float = {workspace = true}
+once_cell = {workspace = true}
 poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas"]}
 paste = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}

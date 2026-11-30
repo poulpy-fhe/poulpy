@@ -8,8 +8,7 @@
 //! [`Polynomial::decompose_bsgs_with`].
 
 mod factored;
-pub(crate) use factored::giant_runs;
-pub use factored::{Factor, FactorStep, FactorUpdate};
+pub use factored::{BSGSProgram, EncodedFactoredPolynomial, Factor, FactorStep, FactorUpdate, FactoredPolynomial};
 
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -20,7 +19,7 @@ use poulpy_hal::layouts::{Backend, Ring, Standard};
 use crate::layouts::IntPolyInfos;
 use rand_distr::num_traits::{Float, FloatConst, FromPrimitive};
 
-use crate::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use crate::layouts::{GLWEInfos, GLWEToBackendRef};
 
 // ── Basis / Parity ───────────────────────────────────────────────────────────
 
@@ -94,6 +93,19 @@ pub enum SplitStrategy {
     MinDepth,
     /// Sweep `log_split` to minimise `(CT-CT, PT-CT)` lexicographically.
     MinMult,
+}
+
+impl SplitStrategy {
+    /// The `log_split`, at least 1, this strategy picks for a polynomial of `degree`: the one
+    /// [`Polynomial::decompose_bsgs_with`] decomposes with.
+    ///
+    /// # Panics
+    ///
+    /// When `degree` is zero.
+    pub fn log_split(self, degree: usize, parity: Parity, basis: Basis) -> usize {
+        assert!(degree >= 1, "log_split: the degree must be at least 1");
+        split_for_strategy(self, degree, parity, basis)
+    }
 }
 
 /// Default planner picked by [`Polynomial::decompose_bsgs_with`].
@@ -754,12 +766,17 @@ where
         }
     }
 
-    /// Decomposes this polynomial into a [`BSGSPolynomial`], encoding each
-    /// baby-step coefficient slice with the scheme-supplied `encode` closure.
+    /// Decomposes this polynomial into a [`BSGSPolynomial`], encoding each baby-step coefficient slice with the
+    /// scheme-supplied `encode` closure into one value per coefficient.
+    ///
+    /// # Errors
+    ///
+    /// For a polynomial of degree 0, the errors of `encode`, and when `encode` returns another count than the
+    /// coefficients of its slice.
     pub fn decompose_bsgs_with<C>(
         &self,
         split_strategy: SplitStrategy,
-        mut encode: impl FnMut(&[F]) -> Result<C>,
+        mut encode: impl FnMut(&[F]) -> Result<Vec<C>>,
     ) -> Result<BSGSPolynomial<C>> {
         ensure!(self.degree() >= 1, "polynomial must have degree ≥ 1");
 
@@ -777,16 +794,32 @@ where
             true,
             split_leading,
             &mut |baby_coeffs| {
-                baby_steps.push(encode(baby_coeffs)?);
+                let encoded = encode(baby_coeffs)?;
+                ensure!(
+                    encoded.len() == baby_coeffs.len(),
+                    "the encoder returned another count than its baby step's coefficients"
+                );
+                baby_steps.push(encoded);
                 Ok(())
             },
         )?;
+
+        let sizes: Vec<usize> = baby_steps.iter().map(Vec::len).collect();
+        let programs = BSGSPrograms {
+            unfolded: FactoredPolynomial::bsgs(degree, self.parity, &sizes, false)?,
+            folded: if sizes.len() >= 2 && sizes.last() == Some(&1) {
+                Some(FactoredPolynomial::bsgs(degree, self.parity, &sizes, true)?)
+            } else {
+                None
+            },
+        };
 
         Ok(BSGSPolynomial {
             basis: self.basis,
             degree,
             base,
             baby_steps,
+            programs,
             parity: self.parity,
             split_strategy,
             input_transform: PolynomialInputTransform::Identity,
@@ -805,7 +838,7 @@ where
     pub fn decompose_bsgs_folded_with<C>(
         &self,
         split_strategy: SplitStrategy,
-        encode: impl FnMut(&[F]) -> Result<C>,
+        encode: impl FnMut(&[F]) -> Result<Vec<C>>,
     ) -> Result<BSGSPolynomial<C>> {
         let (folded, input_transform) = self.fold_parity()?;
         let mut bsgs = folded.decompose_bsgs_with(split_strategy, encode)?;
@@ -906,17 +939,26 @@ where
 
 // ── BSGSPolynomial ────────────────────────────────────────────────────────────
 
+/// The factored programs compiled once at decomposition.
+#[derive(Clone)]
+struct BSGSPrograms {
+    unfolded: BSGSProgram,
+    /// Present only when the last baby step is a lone constant and there are at least two baby steps.
+    folded: Option<BSGSProgram>,
+}
+
 /// A polynomial decomposed for Baby-Step-Giant-Step (BSGS) evaluation.
 ///
-/// `baby_steps[0]` is the lowest-degree encoded baby polynomial containing the constant and
-/// low-degree terms; `baby_steps[n−1]` is the highest-degree encoded baby polynomial.
+/// Each baby step holds one encoded value per coefficient, in degree order: `baby_steps[0]` is the lowest-degree baby
+/// polynomial containing the constant and low-degree terms; `baby_steps[n−1]` is the highest-degree baby polynomial.
 ///
 /// Construct via [`Polynomial::decompose_bsgs_with`].
 pub struct BSGSPolynomial<C> {
     basis: Basis,
     degree: usize,
     base: usize,
-    baby_steps: Vec<C>,
+    baby_steps: Vec<Vec<C>>,
+    programs: BSGSPrograms,
     parity: Parity,
     split_strategy: SplitStrategy,
     input_transform: PolynomialInputTransform,
@@ -929,7 +971,7 @@ pub struct BSGSPolynomial<C> {
 
 impl<BE: Backend, C, Rg: Ring> BSGSPolynomialInfos<BE, Rg> for BSGSPolynomial<C>
 where
-    C: GLWEToBackendRef<BE, Rg> + GLWEInfos + BSGSMeta + IntPolyInfos,
+    C: GLWEInfos + BSGSMeta + IntPolyInfos,
 {
     type Coeffs = C;
 
@@ -941,7 +983,7 @@ where
         BSGSPolynomial::baby_steps(self).len()
     }
 
-    fn baby_step(&self, i: usize) -> &Self::Coeffs {
+    fn baby_step(&self, i: usize) -> &[Self::Coeffs] {
         BSGSPolynomial::baby_step(self, i)
     }
 
@@ -963,6 +1005,10 @@ where
 
     fn input_transform(&self) -> PolynomialInputTransform {
         self.input_transform
+    }
+
+    fn program(&self, folded: bool) -> Option<&BSGSProgram> {
+        BSGSPolynomial::program(self, folded)
     }
 }
 
@@ -1026,17 +1072,17 @@ impl<C> BSGSPolynomial<C> {
         ) + self.input_transform.extra_depth() * input_log_delta
     }
 
-    /// Returns all encoded baby-step coefficient polynomials.
-    pub fn baby_steps(&self) -> &[C] {
+    /// Returns the encoded coefficients of every baby step.
+    pub fn baby_steps(&self) -> &[Vec<C>] {
         &self.baby_steps
     }
 
-    /// Returns one encoded baby-step coefficient polynomial.
+    /// Returns the encoded coefficients of one baby step.
     ///
     /// # Panics
     ///
     /// If `i >= self.baby_steps().len()`.
-    pub fn baby_step(&self, i: usize) -> &C {
+    pub fn baby_step(&self, i: usize) -> &[C] {
         &self.baby_steps[i]
     }
 
@@ -1061,13 +1107,23 @@ impl<C> BSGSPolynomial<C> {
         change_of_basis(self.basis, self.a, self.b)
     }
 
-    /// Rebuilds this BSGS polynomial by mapping borrowed baby-step coefficients.
+    /// The factored program of this decomposition, `None` for `folded` without a trailing lone constant.
+    pub fn program(&self, folded: bool) -> Option<&BSGSProgram> {
+        if folded {
+            self.programs.folded.as_ref()
+        } else {
+            Some(&self.programs.unfolded)
+        }
+    }
+
+    /// Rebuilds this BSGS polynomial by mapping every borrowed baby-step coefficient.
     pub fn map_baby_steps_ref<D>(&self, mut f: impl FnMut(&C) -> D) -> BSGSPolynomial<D> {
         BSGSPolynomial {
             basis: self.basis,
             degree: self.degree,
             base: self.base,
-            baby_steps: self.baby_steps.iter().map(&mut f).collect(),
+            baby_steps: self.baby_steps.iter().map(|step| step.iter().map(&mut f).collect()).collect(),
+            programs: self.programs.clone(),
             parity: self.parity,
             split_strategy: self.split_strategy,
             input_transform: self.input_transform,
@@ -1096,10 +1152,10 @@ pub trait SetBSGSMeta: BSGSMeta {
 
 /// Read access to a decomposed BSGS polynomial during evaluation.
 pub trait BSGSPolynomialInfos<BE: Backend, Rg: Ring = Standard> {
-    type Coeffs: GLWEToBackendRef<BE, Rg> + IntPolyInfos + GLWEInfos + BSGSMeta;
+    type Coeffs: IntPolyInfos + GLWEInfos + BSGSMeta;
     fn degree(&self) -> usize;
     fn baby_steps(&self) -> usize;
-    fn baby_step(&self, i: usize) -> &Self::Coeffs;
+    fn baby_step(&self, i: usize) -> &[Self::Coeffs];
     fn basis(&self) -> Basis;
     fn parity(&self) -> Parity;
     fn log_split(&self) -> usize;
@@ -1107,14 +1163,8 @@ pub trait BSGSPolynomialInfos<BE: Backend, Rg: Ring = Standard> {
     fn input_transform(&self) -> PolynomialInputTransform {
         PolynomialInputTransform::Identity
     }
-}
-
-/// A single evaluated baby step with its degree.
-pub trait BabyStep<BE: Backend, Rg: Ring = Standard> {
-    type Value: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + GLWEInfos + SetBSGSMeta;
-    fn degree(&self) -> usize;
-    fn get(&self) -> &Self::Value;
-    fn get_mut(&mut self) -> &mut Self::Value;
+    /// The factored program of the decomposition, `None` for `folded` without a trailing lone constant.
+    fn program(&self, folded: bool) -> Option<&BSGSProgram>;
 }
 
 // ── PowerBasis ────────────────────────────────────────────────────────────────
@@ -1169,6 +1219,84 @@ impl<A> PowerBasis<A> {
     }
 }
 
+/// The scheme products a [`PowerBasis`] is generated with.
+///
+/// [`Self::gen_power`] owns the schedule: an entry is made of the two entries [`Self::split`]
+/// names, and, on the Chebyshev basis, of the entry at their difference. The scheme supplies
+/// the product, with its precision bookkeeping and the storage of the result. `S` is the state
+/// the products thread, the scratch arena an entry may be carved from.
+pub trait PowerBasisProducts<A, S> {
+    /// The two entries the entry `n >= 2` is made of: `n = a + b` with `a, b >= 1`.
+    fn split(&self, n: usize) -> (usize, usize);
+
+    /// Computes the entry `a + b` of `basis` from its entries `a` and `b` and, on the Chebyshev
+    /// basis when `a != b`, `|a - b|`, all stored: `X^a X^b`, or `2 T_a T_b - T_|a - b|`.
+    /// Returns it with what is left of `scratch`.
+    fn product(&self, basis: &PowerBasis<A>, a: usize, b: usize, scratch: S) -> Result<(A, S)>;
+
+    /// Stores the entry `n` in `basis`, with the entries it is made of, each computed once, in
+    /// the order `a`, `b`, then `|a - b|`. Returns what is left of `scratch`.
+    fn gen_power(&self, basis: &mut PowerBasis<A>, n: usize, scratch: S) -> Result<S> {
+        if basis.contains_power(n) {
+            return Ok(scratch);
+        }
+        ensure!(n >= 2, "PowerBasis: the entry {n} must be provided at construction");
+        let (a, b) = self.split(n);
+        let scratch = self.gen_power(basis, a, scratch)?;
+        let scratch = self.gen_power(basis, b, scratch)?;
+        let scratch = if basis.basis == Basis::Chebyshev && a != b {
+            self.gen_power(basis, a.abs_diff(b), scratch)?
+        } else {
+            scratch
+        };
+        let (value, scratch) = self.product(basis, a, b, scratch)?;
+        basis.set_power(n, value);
+        Ok(scratch)
+    }
+}
+
+/// Largest entry, powers of two aside, [`power_basis_gen_count`] tracks.
+pub const POWER_BASIS_TRACKED_ENTRIES: usize = 1 << 12;
+
+/// The number of entries [`PowerBasisProducts::gen_power`] adds to a basis holding only its
+/// entry 1 when asked for each of `targets` under `split`, replayed on the stack, so that a
+/// scratch query can read it. `None` when an entry that is not a power of two reaches
+/// [`POWER_BASIS_TRACKED_ENTRIES`].
+pub fn power_basis_gen_count(
+    targets: impl IntoIterator<Item = usize>,
+    split: impl Fn(usize) -> (usize, usize),
+    basis: Basis,
+) -> Option<usize> {
+    struct Seen {
+        pow2: u64,
+        rest: [u64; POWER_BASIS_TRACKED_ENTRIES / 64],
+    }
+    fn add(seen: &mut Seen, n: usize, split: &impl Fn(usize) -> (usize, usize), basis: Basis) -> Option<usize> {
+        if n < 2 {
+            return Some(0);
+        }
+        let (word, bit) = if n.is_power_of_two() {
+            (&mut seen.pow2, n.trailing_zeros())
+        } else {
+            (seen.rest.get_mut(n / 64)?, (n % 64) as u32)
+        };
+        if *word >> bit & 1 == 1 {
+            return Some(0);
+        }
+        *word |= 1 << bit;
+        let (a, b) = split(n);
+        let c = if basis == Basis::Chebyshev { a.abs_diff(b) } else { 0 };
+        Some(1 + add(seen, a, split, basis)? + add(seen, b, split, basis)? + add(seen, c, split, basis)?)
+    }
+    let mut seen = Seen {
+        pow2: 0,
+        rest: [0; POWER_BASIS_TRACKED_ENTRIES / 64],
+    };
+    targets
+        .into_iter()
+        .try_fold(0usize, |count, n| Some(count + add(&mut seen, n, &split, basis)?))
+}
+
 impl<BE: Backend, A, Rg: Ring> PowerBasisHelper<BE, A, Rg> for PowerBasis<A>
 where
     A: GLWEToBackendRef<BE, Rg>,
@@ -1191,6 +1319,84 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decomposition_compiles_the_folded_variant_only_for_a_trailing_constant() -> anyhow::Result<()> {
+        let mut seen = [false; 2];
+        for degree in 1..=40usize {
+            for strategy in [SplitStrategy::MinDepth, SplitStrategy::MinMult] {
+                let p = Polynomial::new(Basis::Chebyshev, vec![1.0f64; degree + 1])
+                    .decompose_bsgs_with(strategy, |c| Ok(c.to_vec()))?;
+                let trailing = p.baby_steps().len() >= 2 && p.baby_steps().last().map(Vec::len) == Some(1);
+                assert_eq!(p.program(true).is_some(), trailing, "degree {degree}");
+                assert!(p.program(false).is_some());
+                seen[usize::from(trailing)] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        Ok(())
+    }
+
+    /// Integer powers: the entry `n` of the monomial basis is `x^n`, of the Chebyshev basis
+    /// `T_n(x)`, and each product is counted.
+    struct IntegerPowers;
+
+    impl PowerBasisProducts<i128, usize> for IntegerPowers {
+        fn split(&self, n: usize) -> (usize, usize) {
+            split_degree(n)
+        }
+
+        fn product(&self, basis: &PowerBasis<i128>, a: usize, b: usize, products: usize) -> Result<(i128, usize)> {
+            let (x, y) = (*basis.get_stored(a).unwrap(), *basis.get_stored(b).unwrap());
+            let value = match basis.basis() {
+                Basis::Monomial => x * y,
+                Basis::Chebyshev if a == b => 2 * x * y - 1,
+                Basis::Chebyshev => 2 * x * y - *basis.get_stored(a.abs_diff(b)).unwrap(),
+            };
+            Ok((value, products + 1))
+        }
+    }
+
+    fn chebyshev(n: usize, x: i128) -> i128 {
+        let (mut prev, mut cur) = (1i128, x);
+        for _ in 1..n {
+            (prev, cur) = (cur, 2 * x * cur - prev);
+        }
+        if n == 0 { 1 } else { cur }
+    }
+
+    /// The generator stores each entry once, with the value its basis defines, and
+    /// [`power_basis_gen_count`] replays the number of products it takes.
+    #[test]
+    fn gen_power_stores_each_entry_once() {
+        let x: i128 = 3;
+        for basis in [Basis::Monomial, Basis::Chebyshev] {
+            for n in 2..40usize {
+                let mut powers = PowerBasis::new(basis, x);
+                let products = IntegerPowers.gen_power(&mut powers, n, 0).unwrap();
+                let expected = match basis {
+                    Basis::Monomial => x.pow(n as u32),
+                    Basis::Chebyshev => chebyshev(n, x),
+                };
+                assert_eq!(*powers.get_stored(n).unwrap(), expected, "{basis:?}, entry {n}");
+                assert_eq!(products, powers.values.len() - 1, "{basis:?}, entry {n}");
+                assert_eq!(
+                    power_basis_gen_count([n], split_degree, basis),
+                    Some(products),
+                    "{basis:?}, entry {n}"
+                );
+                // A second request computes nothing.
+                assert_eq!(IntegerPowers.gen_power(&mut powers, n, products).unwrap(), products);
+            }
+        }
+        // An entry below 2 that is not stored is refused.
+        let mut powers = PowerBasis::new(Basis::Monomial, x);
+        powers.take_power(1);
+        assert!(IntegerPowers.gen_power(&mut powers, 2, 0).is_err());
+        // An entry past the tracked range is not counted.
+        let big = POWER_BASIS_TRACKED_ENTRIES + 1;
+        assert_eq!(power_basis_gen_count([big], split_degree, Basis::Monomial), None);
+    }
 
     fn collect_baby_step_degrees(basis: Basis, degree: usize, log_split: usize, split_leading: bool) -> Vec<usize> {
         let coeffs = vec![0.0f64; degree + 1];
@@ -1267,6 +1473,23 @@ mod tests {
             .unwrap();
         assert_eq!(bsgs.interval(), (0.0, 4.0));
         assert_eq!(bsgs.change_of_basis(), (u, w));
+    }
+
+    #[test]
+    fn decompose_refuses_an_encoder_of_another_count() {
+        let poly = Polynomial::new(Basis::Monomial, vec![1.0_f64, 0.5, 0.25, 0.125]);
+        for (label, drop) in [("one fewer", 1usize), ("none", usize::MAX)] {
+            let Err(err) = poly.decompose_bsgs_with(SplitStrategy::MinDepth, |c| {
+                Ok::<_, anyhow::Error>(c[..c.len().saturating_sub(drop)].to_vec())
+            }) else {
+                panic!("{label}: an encoder of another count was accepted");
+            };
+            assert_eq!(
+                err.to_string(),
+                "the encoder returned another count than its baby step's coefficients",
+                "{label}"
+            );
+        }
     }
 
     #[test]

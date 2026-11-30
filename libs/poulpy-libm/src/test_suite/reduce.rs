@@ -22,7 +22,7 @@ use poulpy_ckks::{
     test_suite::{
         CKKSTestParams,
         helpers::{
-            TestContextBackend, TestContextModule, TestScalar, ckks_decrypt_decode, ckks_encrypt_with_prec, ckks_spec, gen_atk,
+            TestContextBackend, TestContextModule, TestScalar, ckks_decrypt_decode, ckks_encrypt_with_prec, gen_atk,
             gen_sk_with_raw, gen_tsk,
         },
         reference_encoder::ReferenceEncoder,
@@ -95,7 +95,6 @@ where
     E: ReimNew<F>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let (composite, _, sign_consumed) = gen_composite::<F, BE>(&base, module, host_module);
     let stages = (base.n / 2).ilog2() as usize;
     let params = params_for(&base, stages * (sign_consumed + log_delta + 2));
@@ -114,8 +113,8 @@ where
     sizing.set_meta(params.prec().meta);
     let (tsk_layout, atk_layout) = (params.tsk_layout(), params.atk_layout());
     let size = module
-        .ckks_fmax_slots_tmp_bytes(&sizing, &sizing, &coeff_meta, &tsk_layout, &atk_layout)
-        .max(module.ckks_fmin_slots_tmp_bytes(&sizing, &sizing, &coeff_meta, &tsk_layout, &atk_layout));
+        .ckks_fmax_slots_tmp_bytes(&sizing, &sizing, &composite, &tsk_layout, &atk_layout)
+        .max(module.ckks_fmin_slots_tmp_bytes(&sizing, &sizing, &composite, &tsk_layout, &atk_layout));
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let mut keys = rotation_keys(&params, module, &sk_raw, &mut scratch);

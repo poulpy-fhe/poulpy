@@ -1,10 +1,9 @@
-use crate::layouts::CKKSMaskedConstants;
 use poulpy_core::layouts::GetTensorKey;
-use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, SetBSGSMeta};
+use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, SetBSGSMeta};
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
 use crate::{
-    CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos,
+    CKKSCtBounds, CKKSResult as Result, SetCKKSInfos,
     api::{CKKSAllOpsTmpBytes, CKKSApproximationOps},
     layouts::PolynomialApproximation,
     oep::CKKSApproximationImpl,
@@ -25,7 +24,7 @@ where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
         T: GGLWEInfos,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     {
         BE::ckks_polynomial_approximation_eval_tmp_bytes(self, res, input, approximation, tsk)
     }
@@ -41,7 +40,7 @@ where
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + BSGSMeta + IntPolyInfos + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + BSGSMeta + IntPolyInfos,
         H: GetTensorKey<BE, Rg>,
     {
         BE::ckks_polynomial_approximation_eval(self, res, input, approximation, tsk, scratch)

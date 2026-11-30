@@ -1,11 +1,10 @@
 //! Evaluation of prepared polynomial approximations.
 
-use crate::layouts::CKKSMaskedConstants;
 use poulpy_core::layouts::GetTensorKey;
-use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, SetBSGSMeta};
+use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, SetBSGSMeta};
 use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 
-use crate::{CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos, layouts::PolynomialApproximation};
+use crate::{CKKSCtBounds, CKKSResult as Result, SetCKKSInfos, layouts::PolynomialApproximation};
 
 /// Homomorphic evaluation of reusable, interval-mapped polynomial plans.
 pub trait CKKSApproximationOps<BE: Backend, Rg: Ring = Standard> {
@@ -21,7 +20,7 @@ pub trait CKKSApproximationOps<BE: Backend, Rg: Ring = Standard> {
         R: CKKSCtBounds,
         I: CKKSCtBounds,
         T: GGLWEInfos,
-        P: CKKSInfos + LWEInfos;
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos;
 
     /// Applies the approximation's interval map, then evaluates its BSGS
     /// polynomial.
@@ -36,6 +35,6 @@ pub trait CKKSApproximationOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         I: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + BSGSMeta + IntPolyInfos + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + BSGSMeta + IntPolyInfos,
         H: GetTensorKey<BE, Rg>;
 }

@@ -1,7 +1,8 @@
 use crate::FFT64Portable;
 use poulpy_ckks::CKKSModuleInfos;
 use poulpy_ckks::api::{
-    CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingScalar, CKKSLinearTransformationOps, LtDiagonalMeta,
+    CKKSBootstrappingOps, CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingScalar,
+    CKKSLinearTransformationOps, LtDiagonalMeta,
 };
 use poulpy_ckks::layouts::{
     BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys, CKKSCiphertextAlloc, CKKSDFTFactors, CKKSEvalModInfos,
@@ -12,14 +13,14 @@ use poulpy_ckks::oep::{CKKSBootstrappingImpl, CKKSDFTImpl, CKKSDFTMatrixImpl};
 use poulpy_ckks::reference::dft::CKKSDFTReference;
 use poulpy_ckks::test_suite::{
     CKKSTestParams,
-    helpers::{assert_ckks_error, assert_ckks_internal},
+    helpers::{assert_ckks_error, assert_ckks_internal, assert_invalid_operand},
     parity::helpers::with_scratch,
 };
 use poulpy_ckks::{CKKSCompositionError, CKKSInfos, CKKSResult, CoeffsMeta, SlotsKind};
 use poulpy_core::layouts::{
     Base2K, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPreparedBackendRef, GLWEInfos, GLWETensorKeyLayout,
     GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, IntPolyInfos, LinearTransformation, LinearTransformationPrepared,
-    SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision, galois_of_rotation,
 };
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, ScratchArena};
 
@@ -154,7 +155,7 @@ fn checked_dft_construction_rejects_invalid_markers_and_layouts() {
         "DFT factor has no diagonals",
     );
     let mut bad = factors();
-    bad[0].baby_steps.clear();
+    bad[0].baby_galois.clear();
     refused(
         "no baby step",
         matrix.try_with_factor_operands(&module, bad).map(drop),
@@ -199,16 +200,22 @@ fn checked_dft_construction_rejects_repeated_and_inconsistent_diagonals() {
         if real {
             pt.set_slots(SlotsKind::Real);
         }
-        LinearTransformationDiagonal { baby, plaintext: pt }
+        LinearTransformationDiagonal {
+            baby_galois: galois_of_rotation(baby),
+            plaintext: pt,
+        }
     };
     let build = |diagonals| {
         DFTMatrix::<FFT64Portable, Encode, Standard, _>::try_from_factor_operands(
             &module,
             dft_plan(),
             vec![LinearTransformation {
-                baby_steps: vec![0, 1],
+                baby_galois: vec![galois_of_rotation(0), galois_of_rotation(1)],
                 rotations: Default::default(),
-                giant_steps: vec![LinearTransformationGiantStep { rot: 0, diagonals }],
+                giant_steps: vec![LinearTransformationGiantStep {
+                    galois: galois_of_rotation(0),
+                    diagonals,
+                }],
             }],
         )
     };
@@ -228,7 +235,7 @@ fn checked_dft_construction_rejects_repeated_and_inconsistent_diagonals() {
     refused(
         "repeated diagonal",
         vec![diagonal(0, k, false), diagonal(0, k, false)],
-        "DFT factor repeats the diagonal (giant rot 0, baby 0)",
+        "DFT factor repeats the diagonal (giant Galois element 1, baby 1)",
     );
     // Storage wider than the precision selects would be truncated by preparation.
     refused(
@@ -299,12 +306,12 @@ fn checked_dft_construction_preserves_exact_encoded_width() {
     .unwrap();
     let factors = |width| {
         vec![LinearTransformation {
-            baby_steps: vec![0],
+            baby_galois: vec![galois_of_rotation(0)],
             rotations: Default::default(),
             giant_steps: vec![GiantStep {
-                rot: 0,
+                galois: galois_of_rotation(0),
                 diagonals: vec![Diagonal {
-                    baby: 0,
+                    baby_galois: galois_of_rotation(0),
                     plaintext: DiagonalWidth(width),
                 }],
             }],
@@ -341,10 +348,15 @@ fn checked_dft_construction_preserves_exact_encoded_width() {
 
 use super::OverrideBackend;
 use super::carry::assert_query_takes_extra;
+use super::counted_trace::{TRACE_ASSIGN_CALLS, TRACE_EXTRA};
 use poulpy_ckks::reference::bootstrapping::{CKKSBootstrapEvalModReference, CKKSEvalLutReference, CKKSModRaiseReference};
-use poulpy_ckks::test_suite::parity::{run_bootstrap, run_refused_bootstraps};
+use poulpy_ckks::test_suite::parity::{
+    REPLICATED_BOOTSTRAP_ROUTES, replicated_bootstrap_case, run_bootstrap, run_refused_bootstraps,
+    run_refused_replicated_bootstraps, run_replicated_bootstrap,
+};
 use poulpy_ckks::{CKKSCtBounds, CKKSResult as Result, SetCKKSInfos};
 use poulpy_core::GLWEDiagonalProd;
+use poulpy_cpu_oracle::FFT64Oracle;
 use std::cell::{Cell, RefCell};
 const DFT_EXTRA_DEFAULT: usize = 1 << 25;
 const DFT_PREPARE_DEFAULT: usize = 512;
@@ -458,11 +470,14 @@ fn dft_format_wrapper_reenters_selected_evaluation() {
         &module,
         DFTPlan::new(DFTType::Decode, vec![(2, 1)], DFTOutputFormat::RepackImagAsReal, meta).unwrap(),
         vec![LinearTransformation {
-            baby_steps: vec![0],
+            baby_galois: vec![galois_of_rotation(0)],
             rotations: Default::default(),
             giant_steps: vec![LinearTransformationGiantStep {
-                rot: 0,
-                diagonals: vec![LinearTransformationDiagonal { baby: 0, plaintext: pt }],
+                galois: galois_of_rotation(0),
+                diagonals: vec![LinearTransformationDiagonal {
+                    baby_galois: galois_of_rotation(0),
+                    plaintext: pt,
+                }],
             }],
         }],
     )
@@ -626,7 +641,6 @@ unsafe impl<F: CKKSEncodingScalar + DftScalar> CKKSDFTMatrixImpl<F> for Override
 /// The bootstrap queries take the selected DFT's workspace and each step hook's extra one for one.
 #[test]
 fn bootstrap_sizing_includes_selected_dft_workspace() {
-    use poulpy_ckks::api::CKKSBootstrappingOps;
     use poulpy_ckks::layouts::DFTType;
     use poulpy_ckks::layouts::eval_mod::{EvalModPlan, EvalModType};
     use poulpy_ckks::layouts::{
@@ -788,11 +802,14 @@ fn dft_scratch_covers_factor_copy_with_working_buffer() {
         &module,
         DFTPlan::new(DFTType::Encode, vec![(1, 1)], DFTOutputFormat::Standard, meta).unwrap(),
         vec![LinearTransformation {
-            baby_steps: vec![0],
+            baby_galois: vec![galois_of_rotation(0)],
             rotations: Default::default(),
             giant_steps: vec![LinearTransformationGiantStep {
-                rot: 0,
-                diagonals: vec![LinearTransformationDiagonal { baby: 0, plaintext: pt }],
+                galois: galois_of_rotation(0),
+                diagonals: vec![LinearTransformationDiagonal {
+                    baby_galois: galois_of_rotation(0),
+                    plaintext: pt,
+                }],
             }],
         }],
     )
@@ -861,6 +878,8 @@ fn bootstrap_enters_each_step_hook() {
         &EVAL_LUT_CALLS,
         &DFT_CALLS,
         &super::EVAL_MOD_CALLS,
+        &super::POLY_CALLS,
+        &super::FACTORED_CALLS,
     ];
     let counts = || counters.map(|counter| counter.get());
     counters.iter().for_each(|counter| counter.set(0));
@@ -870,10 +889,11 @@ fn bootstrap_enters_each_step_hook() {
     let got = run_bootstrap::<_, f64>(params, &module);
     // Seven raises, five EvalMod steps and two LUT steps; two transforms each, a third under EvalRound+ (two cases);
     // EvalMod per half, once on real slots without a bypass, and none under the binary LUT.
-    assert_eq!(counts(), [7, 5, 2, 16, 9]);
+    // Twelve polynomials on the standard ring, each through the polynomial and factored hooks.
+    assert_eq!(counts(), [7, 5, 2, 16, 9, 12, 12]);
     counters.iter().for_each(|counter| counter.set(0));
     let refused = run_refused_bootstraps::<_, f64>(params, &module);
-    assert_eq!(counts(), [0; 5], "a refused bootstrap entered a hook");
+    assert_eq!(counts(), [0; 7], "a refused bootstrap entered a hook");
     DFT_FORWARD.set(false);
     DFT_EXTRA.set(DFT_EXTRA_DEFAULT);
     super::EVAL_MOD_FORWARD.set(false);
@@ -902,32 +922,69 @@ fn bootstrap_enters_each_step_hook() {
     assert_eq!(got, want, "the probe's bootstraps differ from the base backend's");
 }
 
+/// The derived `ckks_bootstrap` of the replicated parity case, each on exactly its query poisoned, enters each step
+/// hook and core's trace behind their marked regions, refused calls none, and gives the oracle's outputs; its query
+/// takes each hook's extra.
 #[test]
 fn replicated_bootstrap_enters_each_step_hook() {
-    let params = poulpy_ckks::test_suite::BASE19_PARAMS_F64;
-    let module = Module::<OverrideBackend>::new(params.n as u64);
-    let host = Module::<HostBytesBackend>::new(params.n as u64);
-    let counters = [&RAISE_CALLS, &BOOTSTRAP_EVAL_MOD_CALLS, &DFT_CALLS, &super::EVAL_MOD_CALLS];
-    let counts = || counters.map(|counter| counter.get());
+    let params = CKKSTestParams {
+        n: 64,
+        hw: 48,
+        base2k: 12,
+        ..poulpy_ckks::test_suite::BASE19_PARAMS_F64
+    };
+    let module = Module::<OverrideBackend>::new(64);
+    let case = replicated_bootstrap_case::<OverrideBackend, f64>(params, &module, REPLICATED_BOOTSTRAP_ROUTES[0]);
+    for (input, output) in &case.layouts {
+        for (extra, default) in [
+            (&DFT_EXTRA, DFT_EXTRA_DEFAULT),
+            (&RAISE_EXTRA, RAISE_EXTRA_DEFAULT),
+            (&BOOTSTRAP_EVAL_MOD_EXTRA, BOOTSTRAP_EVAL_MOD_EXTRA_DEFAULT),
+            (&TRACE_EXTRA, 0),
+        ] {
+            assert_query_takes_extra(
+                "ckks_bootstrap_tmp_bytes",
+                |bytes| extra.set(bytes),
+                || module.ckks_bootstrap_tmp_bytes(output, input, &case.ctx, &case.keys_layout),
+            );
+            extra.set(default);
+        }
+    }
+    let counters = [
+        &RAISE_CALLS,
+        &BOOTSTRAP_EVAL_MOD_CALLS,
+        &DFT_CALLS,
+        &super::EVAL_MOD_CALLS,
+        &TRACE_ASSIGN_CALLS,
+    ];
     counters.iter().for_each(|counter| counter.set(0));
     DFT_FORWARD.set(true);
     DFT_EXTRA.set(PROBE_DFT_EXTRA);
+    TRACE_EXTRA.set(PROBE_DFT_EXTRA);
     super::EVAL_MOD_FORWARD.set(true);
-    // Every bootstrapping of the suite runs on an arena of exactly its query, so each hook's marked extra fits only
-    // if the query takes it.
-    let result = poulpy_ckks::test_suite::replicated::test_replicated_bootstrap::<
-        OverrideBackend,
-        f64,
-        crate::ckks_encoding::EncodingFFTTable<f64>,
-    >(params, &module, &host);
-    let got = counts();
+    let got = run_replicated_bootstrap(&module, &case);
+    let counts = || counters.map(|counter| counter.get());
+    // Four packed bootstrappings, two inputs canonical and flag-clear, each a raise, one EvalMod and two transforms, each
+    // transform behind a trace.
+    assert_eq!(counts(), [4, 4, 8, 4, 8]);
+    counters.iter().for_each(|counter| counter.set(0));
+    let refused = run_refused_replicated_bootstraps(&module, &case);
+    assert_eq!(counts(), [0; 5], "a refused replicated bootstrap entered a hook");
     DFT_FORWARD.set(false);
     DFT_EXTRA.set(DFT_EXTRA_DEFAULT);
+    TRACE_EXTRA.set(0);
     super::EVAL_MOD_FORWARD.set(false);
-    result.unwrap();
-    // Four bootstrappings, two key sets at the module degree, packed, and two at half of it: a raise and two
-    // transforms each, and EvalMod once packed and once per half otherwise. The refusals then drive the steps of a
-    // fifth by hand: its raise and transforms run, and its EvalMod step refuses a short arena. The six EvalMod step
-    // refusals enter their hook, which refuses, and the transform step refusals refuse before evaluating.
-    assert_eq!(got, [5, 10, 10, 6]);
+    const OP: &str = "ckks_bootstrap";
+    assert_invalid_operand(OP, &refused[0], OP, "the replicated layout of SlotsToCoeffs");
+    assert!(
+        matches!(refused[1].composition(), Some(CKKSCompositionError::InsufficientHomomorphicCapacity { op, .. }) if *op == OP),
+        "{OP}: unexpected error: {}",
+        refused[1]
+    );
+    let oracle = Module::<FFT64Oracle>::new(64);
+    let want = run_replicated_bootstrap(
+        &oracle,
+        &replicated_bootstrap_case::<FFT64Oracle, f64>(params, &oracle, REPLICATED_BOOTSTRAP_ROUTES[0]),
+    );
+    assert_eq!(got, want, "the probe's replicated bootstraps differ from the oracle's");
 }

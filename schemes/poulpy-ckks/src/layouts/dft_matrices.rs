@@ -29,11 +29,15 @@
 
 use crate::numerics::CKKSFloat;
 use num_traits::Float;
-use poulpy_core::layouts::{Diagonals, period_lcm};
+use poulpy_core::layouts::{Diagonals, galois_of_rotation, galois_rotation};
 
-use crate::layouts::{
-    ComplexDiagonals,
-    dft::{DFTOutputFormat, DFTPlan, DFTType, DftScalar},
+use crate::{
+    ReplicatedLayout, SlotLayout,
+    layouts::{
+        ComplexDiagonals,
+        dft::{DFTOutputFormat, DFTPlan, DFTType, DftScalar},
+        replicated::{gather_factor, period_factor, placement_compress, placement_spread, set_complex},
+    },
 };
 
 /// A minimal complex *scalar* for the butterfly math (roots, the per-layer
@@ -172,13 +176,14 @@ fn plain_layer<F: DftScalar>(
     (a_m, b_m, c_m)
 }
 
-/// Reads one period of diagonal `index` of a [`ComplexDiagonals`] as a
+/// Reads one period of the diagonal of the rotation `index` of a [`ComplexDiagonals`] as a
 /// contiguous `Cpx` vector: the longer of the two stored parts, the shorter
 /// one read modulo its length (zeros where a part is absent).
 fn cd_get<F: DftScalar>(cd: &ComplexDiagonals<F>, index: i64) -> Vec<Cpx<F>> {
-    let re = cd.re.get(index);
-    let im = cd.im.get(index);
-    let len = cd.diagonal_period(index).expect("indexed diagonal present");
+    let galois = galois_of_rotation(index);
+    let re = cd.re.get(galois);
+    let im = cd.im.get(galois);
+    let len = cd.diagonal_period(galois).expect("indexed diagonal present");
     (0..len)
         .map(|j| {
             Cpx::new(
@@ -190,21 +195,29 @@ fn cd_get<F: DftScalar>(cd: &ComplexDiagonals<F>, index: i64) -> Vec<Cpx<F>> {
 }
 
 /// Accumulating insert into a [`ComplexDiagonals`]: `cd[index] += vec` (set if
-/// absent), `vec` being one period of the added term. The sum is stored at the
-/// least common multiple of the two periods, each operand read modulo its
-/// length.
+/// absent) at the diagonal of the rotation `index`, `vec` being one period of the added term. The
+/// sum is stored at the longer of the two periods, both powers of two, each operand read modulo
+/// its length.
 fn cd_accumulate<F: DftScalar>(cd: &mut ComplexDiagonals<F>, index: i64, vec: &[Cpx<F>]) {
-    let len = period_lcm(vec.len(), cd.diagonal_period(index).unwrap_or(1));
-    let new_re: Vec<F> = match cd.re.get(index) {
+    let galois = galois_of_rotation(index);
+    debug_assert!(vec.len().is_power_of_two(), "a period is a power of two");
+    let len = vec.len().max(cd.diagonal_period(galois).unwrap_or(1));
+    let new_re: Vec<F> = match cd.re.get(galois) {
         Some(cur) => (0..len).map(|j| cur[j % cur.len()] + vec[j % vec.len()].re).collect(),
         None => (0..len).map(|j| vec[j % vec.len()].re).collect(),
     };
-    let new_im: Vec<F> = match cd.im.get(index) {
+    let new_im: Vec<F> = match cd.im.get(galois) {
         Some(cur) => (0..len).map(|j| cur[j % cur.len()] + vec[j % vec.len()].im).collect(),
         None => (0..len).map(|j| vec[j % vec.len()].im).collect(),
     };
-    cd.re.set(index, new_re);
-    cd.im.set(index, new_im);
+    cd.re.set(galois, new_re);
+    cd.im.set(galois, new_im);
+}
+
+/// The rotations of the diagonals of a [`ComplexDiagonals`], in `[0, slots)`.
+fn cd_rotations<F>(cd: &ComplexDiagonals<F>) -> Vec<i64> {
+    let slots = cd.slots();
+    cd.galois().into_iter().map(|galois| galois_rotation(galois, slots)).collect()
 }
 
 /// An empty `dslots`-wide complex diagonal map.
@@ -213,7 +226,7 @@ fn empty_cd<F: DftScalar>(dslots: usize) -> ComplexDiagonals<F> {
 }
 
 /// Element-wise `out[i] = multiplier[i mod multiplier.len()] · rotated[(i + k) mod rotated.len()]`
-/// over `out.len() = lcm(rotated.len(), multiplier.len())`.
+/// over `out.len() = max(rotated.len(), multiplier.len())`.
 ///
 /// Both operands are one period of a periodic vector: a rotation keeps a
 /// period and the product of two periodic vectors repeats over the least
@@ -225,7 +238,11 @@ fn empty_cd<F: DftScalar>(dslots: usize) -> ComplexDiagonals<F> {
 fn rotate_and_mul<F: DftScalar>(rotated: &[Cpx<F>], k: i64, multiplier: &[Cpx<F>]) -> Vec<Cpx<F>> {
     let rot_len = rotated.len() as i64;
     let mul_len = multiplier.len();
-    (0..period_lcm(rotated.len(), mul_len))
+    debug_assert!(
+        rotated.len().is_power_of_two() && mul_len.is_power_of_two(),
+        "a period is a power of two"
+    );
+    (0..rotated.len().max(mul_len))
         .map(|i| {
             let m = multiplier[i % mul_len];
             let r = rotated[(i as i64 + k).rem_euclid(rot_len) as usize];
@@ -249,7 +266,7 @@ fn maybe_bit_reverse<F: DftScalar>(v: &[Cpx<F>], log_l: usize, bit_reversed: boo
 }
 
 /// The `slots × slots` identity diagonal matrix as a [`ComplexDiagonals`]:
-/// one diagonal at index `0` with all-ones real part (imaginary part empty),
+/// one diagonal at the identity with all-ones real part (imaginary part empty),
 /// stored as its period of one.
 ///
 /// Used as the merge accumulator's initial state, so every butterfly layer —
@@ -257,7 +274,7 @@ fn maybe_bit_reverse<F: DftScalar>(v: &[Cpx<F>], log_l: usize, bit_reversed: boo
 /// uniformly.
 fn identity_diag<F: DftScalar>(dslots: usize) -> ComplexDiagonals<F> {
     let mut diag = empty_cd(dslots);
-    diag.re.set(0, vec![F::one()]);
+    diag.re.set(galois_of_rotation(0), vec![F::one()]);
     diag
 }
 
@@ -277,7 +294,7 @@ fn merge_next_layer<F: DftScalar>(
 ) -> ComplexDiagonals<F> {
     let mask = (n - 1) as i64;
     // Rotation geometry is single-sourced with the plan's index replay
-    // (`DFTPlan::diagonal_indexes`), so key provisioning cannot drift from the
+    // (`DFTPlan::diagonal_galois`), so key provisioning cannot drift from the
     // generated diagonals.
     let rot = crate::layouts::dft::dft_layer_rotation(kind, bit_reversed, next_level, log_l, mask);
     let a = maybe_bit_reverse(a, log_l, bit_reversed);
@@ -285,7 +302,7 @@ fn merge_next_layer<F: DftScalar>(
     let c = maybe_bit_reverse(c, log_l, bit_reversed);
 
     let mut new_vec = empty_cd(dslots);
-    for i in vec.indexes() {
+    for i in cd_rotations(vec) {
         let vi = cd_get(vec, i);
         let [d_same, d_plus, d_minus] = crate::layouts::dft::dft_layer_spread(i, rot, mask);
         cd_accumulate(&mut new_vec, d_same, &rotate_and_mul(&vi, 0, &a));
@@ -370,8 +387,19 @@ fn merge_factor_layers<F: DftScalar>(
 /// prepended to the first Decode matrix, and the right half of the last Encode
 /// matrix zeroed. Otherwise the dense path is used (and full-packing
 /// `RepackImagAsReal` ≡ `SplitRealAndImag`). Shape validity is guaranteed by
-/// [`DFTPlan::new`].
+/// [`DFTPlan::new`]. A plan on a replicated layout gives the factors
+/// [`DFTPlan::with_slot_layout`] orders, at any `log_n`.
+///
+/// # Panics
+///
+/// On a replicated plan with a setting the compilation refuses, as [`DFTPlan::with_slot_layout`] lists them.
 pub fn ckks_dft_matrices_gen<F: DftScalar>(literal: &DFTPlan, log_n: usize) -> Vec<ComplexDiagonals<F>> {
+    if let SlotLayout::Replicated(layout) = literal.slot_layout() {
+        if let Err(err) = literal.check_slot_layout() {
+            panic!("ckks_dft_matrices_gen: {err}");
+        }
+        return replicated_factors(literal, layout);
+    }
     let log_slots = literal.log_slots();
     let slots = 1usize << log_slots;
     let max_depth = literal.num_factors();
@@ -426,7 +454,7 @@ pub fn ckks_dft_matrices_gen<F: DftScalar>(literal: &DFTPlan, log_n: usize) -> V
     // Sparse-repack Encode: zero the right half of the last matrix's diagonals.
     if sparse && imag_repack && kind == DFTType::Encode {
         let last = plain_vector.last_mut().expect("dft has at least one factor");
-        for idx in last.indexes() {
+        for idx in last.galois() {
             // Expand the stored period to the working vector: the zeroed
             // diagonal has no shorter period.
             let mut re: Vec<F> = (0..dslots)
@@ -527,6 +555,102 @@ pub fn ckks_dft_matrices_gen_blockwise<F: DftScalar>(
         factor.scale(&(per_factor_caller / F::from(norm).unwrap()));
     }
     factors
+}
+
+/// The factors [`DFTPlan::with_slot_layout`] orders. Merged, `Decode` gathers onto `V·BR`, the one-factor `Decode` of
+/// the subring of degree `2k`, which writes the data values as its coefficients bit-reversed, and `Encode` is
+/// `BR·V^H/(2k)` times the plan's scaling, halved when split: the two bit reversals cancel.
+fn replicated_factors<F: DftScalar>(plan: &DFTPlan, layout: ReplicatedLayout) -> Vec<ComplexDiagonals<F>> {
+    let (log_k, log_r) = (plan.log_slots(), layout.log_r());
+    let (k, m, r) = (1usize << log_k, 1usize << layout.log_k(), 1usize << log_r);
+    let scale = plan.coeffs_meta.log_delta();
+    let blockwise = |log_tile| {
+        let (depths, scaling) = (plan.schedule.depths(), blockwise_scaling(plan));
+        ckks_dft_matrices_gen_blockwise::<F>(plan.kind, log_k, log_tile, &depths, scaling, plan.bit_reversed)
+    };
+    let merged = "the compilation refuses a merged placement over a period above the points";
+    let mut factors = match (plan.kind, plan.placement_factors) {
+        (DFTType::Decode, 0) => {
+            let v = one_factor_matrix::<F>(plan);
+            vec![gather_factor(layout, scale, |c, j| v[c][j]).expect(merged).diagonals]
+        }
+        (DFTType::Encode, 0) => {
+            let a = one_factor_matrix::<F>(plan);
+            let factor = period_factor(layout, k, scale, |s, c| match (s % r, s / r) {
+                (0, t) if t < k => a[t][c],
+                (0, t) => {
+                    let (re, im) = a[t - k][c];
+                    (im, -re)
+                }
+                _ => (F::zero(), F::zero()),
+            });
+            vec![factor.expect(merged).diagonals]
+        }
+        (DFTType::Decode, placement) => {
+            let weight = F::from_usize(r).expect("the period is a small integer");
+            let compress = placement_compress::<F>(k, r, placement, weight).into_iter();
+            compress.chain(blockwise(log_k + log_r)).collect()
+        }
+        (DFTType::Encode, placement) => blockwise(log_k)
+            .into_iter()
+            .chain(placement_spread::<F>(m, r, placement))
+            .collect(),
+    };
+    if plan.kind == DFTType::Encode && plan.placement_factors > 0 && m > k {
+        let last = factors.last_mut().expect("a transform has factors");
+        times_minus_i_from(last, r * k);
+    }
+    factors
+}
+
+/// The `k x k` matrix of the one-factor DFT of `plan` on its `k` points from the generator: `M[c][j] = D_(j - c)[c]` for
+/// the diagonals `D` of the factor.
+pub(crate) fn one_factor_matrix<F: DftScalar>(plan: &DFTPlan) -> Vec<Vec<(F, F)>> {
+    let log_k = plan.log_slots();
+    let k = 1usize << log_k;
+    let (depths, scaling) = (plan.schedule.depths(), blockwise_scaling(plan));
+    let factor = ckks_dft_matrices_gen_blockwise::<F>(plan.kind, log_k, log_k, &depths, scaling, plan.bit_reversed)
+        .pop()
+        .expect("a DFT plan has a factor");
+    let entry = |diagonals: &Diagonals<F>, o: usize, c: usize| {
+        diagonals
+            .get(galois_of_rotation(o as i64))
+            .map_or(F::zero(), |values| values[c % values.len()])
+    };
+    (0..k)
+        .map(|c| {
+            (0..k)
+                .map(|j| {
+                    let o = (j + k - c) % k;
+                    (entry(&factor.re, o, c), entry(&factor.im, o, c))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The scaling of `plan`, with the `1/2` [`apply_scaling`] gives the real and imaginary parts of a split `Encode`.
+fn blockwise_scaling(plan: &DFTPlan) -> f64 {
+    let scaling = plan.scaling.unwrap_or(1.0);
+    match (plan.kind, plan.format) {
+        (DFTType::Encode, DFTOutputFormat::Standard) | (DFTType::Decode, _) => scaling,
+        (DFTType::Encode, _) => scaling / 2.0,
+    }
+}
+
+/// Multiplies the outputs of slots `from..` of `diagonals` by `-i`: `(re, im) -> (im, -re)`.
+fn times_minus_i_from<F: DftScalar>(diagonals: &mut ComplexDiagonals<F>, from: usize) {
+    let n = diagonals.slots();
+    let full = |values: Option<&Vec<F>>| -> Vec<F> {
+        values.map_or_else(|| vec![F::zero(); n], |v| (0..n).map(|s| v[s % v.len()]).collect())
+    };
+    for o in diagonals.galois() {
+        let (mut re, mut im) = (full(diagonals.re.get(o)), full(diagonals.im.get(o)));
+        for s in from..n {
+            (re[s], im[s]) = (im[s], -re[s]);
+        }
+        set_complex(diagonals, o, (re, im));
+    }
 }
 
 /// `s^(1/depth)` computed natively in `F` (for positive finite `s`): an `f64`
@@ -699,7 +823,7 @@ mod tests {
         (re, im)
     }
 
-    /// The plan's value-free index replay ([`DFTPlan::diagonal_indexes`]) must
+    /// The plan's value-free index replay ([`DFTPlan::diagonal_galois`]) must
     /// name exactly the diagonals the generator produces, for every kind,
     /// schedule, bit-reversal, and packing — this is what key provisioning
     /// ([`DFTPlan::galois_elements`]) is derived from, so a mismatch silently
@@ -708,7 +832,7 @@ mod tests {
     /// remaining composition (sparse-repack seeding, repack widening, zero
     /// dropping) end to end.
     #[test]
-    fn plan_diagonal_indexes_match_generated_factors() {
+    fn plan_diagonal_galois_match_generated_factors() {
         let schedules: &[Vec<usize>] = &[vec![1, 1, 1, 1], vec![2, 2], vec![4], vec![1, 3], vec![3, 1], vec![2, 1, 1]];
         for kind in [DFTType::Encode, DFTType::Decode] {
             for bit_reversed in [false, true] {
@@ -723,8 +847,8 @@ mod tests {
                         plan.format = format;
                         plan.scaling = None;
                         let factors = ckks_dft_matrices_gen::<f64>(&plan, log_n);
-                        let replayed = plan.diagonal_indexes(log_n);
-                        let generated: Vec<Vec<i64>> = factors.iter().map(|f| f.indexes()).collect();
+                        let replayed = plan.diagonal_galois(log_n);
+                        let generated: Vec<Vec<i64>> = factors.iter().map(|f| f.galois()).collect();
                         assert_eq!(
                             replayed, generated,
                             "index replay diverges from generator: kind={kind:?} bit_reversed={bit_reversed} schedule={schedule:?} log_n={log_n} format={format:?}"
@@ -817,8 +941,8 @@ mod tests {
             let fr = ckks_dft_matrices_gen::<f64>(&repack, 5);
             assert_eq!(fs.len(), fr.len());
             for (a, b) in fs.iter().zip(&fr) {
-                assert_eq!(a.indexes(), b.indexes());
-                for idx in a.indexes() {
+                assert_eq!(a.galois(), b.galois());
+                for idx in a.galois() {
                     assert_eq!(a.re.get(idx), b.re.get(idx), "re diag {idx}");
                     assert_eq!(a.im.get(idx), b.im.get(idx), "im diag {idx}");
                 }
@@ -840,12 +964,17 @@ mod tests {
 
         let dec = ckks_dft_matrices_gen::<f64>(&mk(DFTType::Decode), log_n);
         assert_eq!(dec[0].slots(), dslots, "decode value width");
-        assert!(dec[0].indexes().contains(&(slots as i64)), "repack diagonal at index slots");
+        assert!(
+            dec[0]
+                .galois()
+                .contains(&poulpy_core::layouts::galois_of_rotation(slots as i64)),
+            "repack diagonal at index slots"
+        );
 
         let enc = ckks_dft_matrices_gen::<f64>(&mk(DFTType::Encode), log_n);
         assert_eq!(enc.last().unwrap().slots(), dslots, "encode value width");
         let last = enc.last().unwrap();
-        for idx in last.re.indexes() {
+        for idx in last.re.galois() {
             let re = last.re.get(idx).unwrap();
             let im = last.im.get(idx).unwrap();
             for x in slots..dslots {
@@ -921,7 +1050,7 @@ mod tests {
         let enc = ckks_dft_matrices_gen::<f64>(&literal(DFTType::Encode, vec![2, 2, 1], false), 6);
         assert_eq!(enc.len(), 3, "one factor per schedule entry");
         // First factor merges 2 layers -> at most 3^2 = 9 diagonals.
-        assert!(enc[0].indexes().len() <= 9);
+        assert!(enc[0].galois().len() <= 9);
     }
 
     /// `log_tile == log_slots` degenerates the blockwise generator to the dense
@@ -942,7 +1071,7 @@ mod tests {
                     let block = ckks_dft_matrices_gen_blockwise::<f64>(kind, log_slots, log_slots, &depth, 1.0, bit_reversed);
                     assert_eq!(dense.len(), block.len(), "{kind:?} {depth:?}");
                     for (f, (a, b)) in dense.iter().zip(&block).enumerate() {
-                        assert_eq!(a.indexes(), b.indexes(), "{kind:?} br={bit_reversed} {depth:?} factor {f}");
+                        assert_eq!(a.galois(), b.galois(), "{kind:?} br={bit_reversed} {depth:?} factor {f}");
                     }
                     let (dr, di) = eval_chain(&dense, re.clone(), im.clone());
                     let (br, bi) = eval_chain(&block, re.clone(), im.clone());

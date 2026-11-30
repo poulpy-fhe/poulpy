@@ -12,6 +12,7 @@ use super::{CKKSCiphertext, CKKSCiphertextOwned, CKKSPlaintext, CKKSPlaintextOwn
 /// Allocates [`CKKSCiphertext`]s on a [`Module`].
 ///
 /// Every method is default-bodied over [`GLWEAlloc`]: a ciphertext with explicit rank plus thin conveniences over it.
+/// Each panics for rank 0, a plaintext's.
 pub trait CKKSCiphertextAlloc<BE: Backend>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEAlloc {
     /// Allocates a ciphertext with `infos`' layout **and** its CKKS metadata
     /// (`log_delta`, `log_sparsity`), mirroring
@@ -88,8 +89,7 @@ pub trait CKKSPlaintextAlloc<BE: Backend>:
     /// A plaintext of `slots` slots, at the degree that holds them: `2 * slots` on the standard ring, `slots` on the
     /// invariant ring; [`CKKSModuleInfos::ckks_max_slots`] gives one at the ring degree.
     ///
-    /// Panics when `slots` is not a power of two, exceeds `ckks_max_slots`, or needs a degree below the backend's
-    /// minimum.
+    /// Panics when `slots` is not a power of two or exceeds `ckks_max_slots`.
     fn ckks_plaintext_alloc_from_slots<Rg: Ring>(
         &self,
         slots: usize,
@@ -104,12 +104,7 @@ pub trait CKKSPlaintextAlloc<BE: Backend>:
             slots.is_power_of_two() && slots <= max_slots,
             "ckks_plaintext_alloc_from_slots: the slot count must be a power of two up to the module's slots"
         );
-        let n = slots * (self.ring_degree().as_usize() / max_slots);
-        assert!(
-            n >= BE::MIN_DEGREE,
-            "ckks_plaintext_alloc_from_slots: the slot count needs a degree below the backend's minimum"
-        );
-        self.ckks_plaintext_alloc(n.into(), base2k, k)
+        self.ckks_plaintext_alloc((slots * (self.ring_degree().as_usize() / max_slots)).into(), base2k, k)
     }
 }
 
@@ -135,21 +130,21 @@ pub trait CKKSLinearTransformationAlloc<BE: Backend>: CKKSPlaintextAlloc<BE> {
         let plan = layout.index();
         LinearTransformation {
             giant_steps: plan
-                .giant_steps
+                .giant_galois
                 .iter()
                 .zip(&plan.index)
-                .map(|(&rot, babies)| LinearTransformationGiantStep {
-                    rot,
+                .map(|(&galois, babies)| LinearTransformationGiantStep {
+                    galois,
                     diagonals: babies
                         .iter()
-                        .map(|&baby| LinearTransformationDiagonal {
-                            baby,
+                        .map(|&baby_galois| LinearTransformationDiagonal {
+                            baby_galois,
                             plaintext: self.ckks_plaintext_alloc_from_infos(infos),
                         })
                         .collect(),
                 })
                 .collect(),
-            baby_steps: plan.baby_steps,
+            baby_galois: plan.baby_galois,
             rotations: plan.rotations,
         }
     }
@@ -164,6 +159,7 @@ impl<BE: Backend> CKKSLinearTransformationAlloc<BE> for Module<BE> where
 mod tests {
     use poulpy_core::layouts::{
         Diagonals, GLWELayout, LWEInfos, LinearTransformationLayout, LinearTransformationStrategy, Rank, TorusPrecision,
+        galois_of_rotation,
     };
     use poulpy_hal::layouts::{HostBytesBackend, Module, Standard};
 
@@ -176,14 +172,15 @@ mod tests {
     fn transform_alloc_is_the_encoding_receiver() {
         let module = Module::<HostBytesBackend>::new(64);
         let mut cd = ComplexDiagonals::new(Diagonals::new(32), Diagonals::new(32));
-        cd.re.set(0, vec![1.0, 2.0]);
-        cd.im.set(0, vec![0.5]);
-        cd.re.set(1, vec![3.0]);
-        cd.re.set(5, vec![-1.0, 4.0, 2.0, 0.5]);
-        cd.im.set(7, vec![1.0, -2.0]);
+        let rot = galois_of_rotation;
+        cd.re.set(rot(0), vec![1.0, 2.0]);
+        cd.im.set(rot(0), vec![0.5]);
+        cd.re.set(rot(1), vec![3.0]);
+        cd.re.set(rot(5), vec![-1.0, 4.0, 2.0, 0.5]);
+        cd.im.set(rot(7), vec![1.0, -2.0]);
         let strategy = LinearTransformationStrategy::Bsgs { giant_step: 4 };
         let layout = LinearTransformationLayout {
-            indexes: cd.indexes(),
+            galois: cd.galois(),
             slots: cd.slots(),
             strategy,
         };
@@ -209,10 +206,10 @@ mod tests {
         let schedule = |t: &LinearTransformation<_>| -> Vec<(i64, Vec<i64>)> {
             t.giant_steps
                 .iter()
-                .map(|gs| (gs.rot, gs.diagonals.iter().map(|d| d.baby).collect()))
+                .map(|gs| (gs.galois, gs.diagonals.iter().map(|d| d.baby_galois).collect()))
                 .collect()
         };
-        assert_eq!((&alloc.baby_steps, schedule(&alloc)), (&built.baby_steps, schedule(&built)));
+        assert_eq!((&alloc.baby_galois, schedule(&alloc)), (&built.baby_galois, schedule(&built)));
         assert!(
             alloc
                 .giant_steps

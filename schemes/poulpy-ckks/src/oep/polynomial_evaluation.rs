@@ -1,16 +1,12 @@
 use crate::CKKSResult as Result;
-use crate::layouts::CKKSMaskedConstants;
-use poulpy_core::layouts::IntPolyInfos;
-use poulpy_core::layouts::{BSGSMeta, GetTensorKey};
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, SetBSGSMeta};
+use poulpy_core::layouts::{GGLWEInfos, GetTensorKey};
+use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef, SetBSGSMeta};
 
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use crate::{
     CKKSCtBounds, SetCKKSInfos,
     api::{BSGSPolynomialInfos, PowerBasisHelper},
-    layouts::CKKSCiphertextOwned,
-    polynomial::ComplexBSGSPolynomial,
 };
 
 /// Backend contract of [`CKKSPolynomialEvaluationOps`](crate::api::CKKSPolynomialEvaluationOps).
@@ -28,9 +24,43 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
     + super::CKKSSubImpl<Rg>
     + poulpy_core::oep::GLWENormalizeImpl<Rg>
 {
-    /// Compiles the baby steps, prepared giant products and output fold into a factored program.
-    /// The selected factored evaluator runs it within the shared BSGS scratch bound.
-    fn ckks_eval_poly_real_const_coeffs_from_power_basis<R, B, A, G, H>(
+    /// Default body: `ckks_eval_poly_from_power_basis_tmp_bytes_derived`, the larger, over the
+    /// unfolded and folded programs `poly` carries, of `ckks_eval_poly_factored_tmp_bytes` of the program bound to the
+    /// baby steps with `x` as its one input. An override reports any bound that covers its body.
+    fn ckks_eval_poly_from_power_basis_tmp_bytes<R, A, B, T>(module: &Module<Self>, res: &R, x: &A, poly: &B, tsk: &T) -> usize
+    where
+        R: CKKSCtBounds,
+        A: CKKSCtBounds,
+        B: BSGSPolynomialInfos<Self, Rg>,
+        B::Coeffs: CKKSCtBounds,
+        T: GGLWEInfos,
+    {
+        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_from_power_basis_tmp_bytes_derived(module, res, x, poly, tsk)
+    }
+
+    /// Default body: `ckks_eval_poly_tmp_bytes_derived`: the transformed input and every power the basis computes, each
+    /// at the carve width of `src`, beside the larger, at a power as wide as `src`, of the selected query of the input
+    /// transform (`ckks_copy`, `ckks_square_into`, or a carved square beside `ckks_square_into`, `ckks_double_into`
+    /// and `ckks_sub_one_assign`), of one power product for a degree of two or more, of
+    /// [`Self::ckks_eval_poly_from_power_basis_tmp_bytes`] and, for a transform times the input, of
+    /// `ckks_mul_assign` of `dst` by `src`. An override reports any bound that covers its body.
+    fn ckks_eval_poly_tmp_bytes<R, S, B, T>(module: &Module<Self>, dst: &R, src: &S, poly: &B, tsk: &T) -> usize
+    where
+        R: CKKSCtBounds,
+        S: CKKSCtBounds,
+        B: BSGSPolynomialInfos<Self, Rg>,
+        B::Coeffs: CKKSCtBounds,
+        T: GGLWEInfos,
+    {
+        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_tmp_bytes_derived(module, dst, src, poly, tsk)
+    }
+
+    /// Default body: `ckks_eval_poly_from_power_basis_derived`, the program `poly` carries, folded
+    /// when the basis holds the power of its degree, bound to its baby steps and run by the selected
+    /// `ckks_eval_poly_factored` on the powers it reads, after the refusals the API documents, the arena checked
+    /// against the selected `ckks_eval_poly_factored_tmp_bytes` of that program with the first power as its input. An
+    /// override replaces this composition and keeps the values, metadata and refusals.
+    fn ckks_eval_poly_from_power_basis<R, B, A, G, H>(
         module: &Module<Self>,
         res: &mut R,
         power_basis: &G,
@@ -41,12 +71,12 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
     where
         R: GLWEToBackendMut<Self, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         B: BSGSPolynomialInfos<Self, Rg>,
-        B::Coeffs: CKKSCtBounds + CKKSMaskedConstants<Self, Rg>,
+        B::Coeffs: CKKSCtBounds + GLWEToBackendRef<Self, Rg>,
         A: GLWEToBackendRef<Self, Rg> + CKKSCtBounds + poulpy_core::layouts::BSGSMeta,
         G: PowerBasisHelper<Self, A, Rg>,
         H: GetTensorKey<Self, Rg>,
     {
-        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_real_const_coeffs_from_power_basis_derived(
+        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_from_power_basis_derived(
             module,
             res,
             power_basis,
@@ -56,13 +86,15 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
         )
     }
 
-    /// Default body: `ckks_eval_poly_real_const_coeffs_derived`, the folded input of the polynomial's input transform
-    /// (an allocated copy through `ckks_copy` for the identity, `ckks_square_into` for the square forms,
+    /// Default body: `ckks_eval_poly_derived`, after the refusals the API documents, the arena checked against
+    /// [`Self::ckks_eval_poly_tmp_bytes`]: the folded input of the polynomial's input transform, carved from `scratch`
+    /// with the powers (a copy through `ckks_copy` for the identity, `ckks_square_into` for the square forms,
     /// `ckks_square_into`, `ckks_double_into` and `ckks_sub_one_assign` for the Chebyshev `T2` forms), a power basis of
     /// it populated to the polynomial's degree, log split and parity through the selected operations, then
-    /// [`Self::ckks_eval_poly_real_const_coeffs_from_power_basis`]. The two times-input transforms end with
-    /// `ckks_mul_assign` of `dst` by `src`.
-    fn ckks_eval_poly_real_const_coeffs<R, S, B, H>(
+    /// [`Self::ckks_eval_poly_from_power_basis`]. The two times-input transforms end with
+    /// `ckks_mul_assign` of `dst` by `src`. An override replaces this composition and keeps the values, metadata and
+    /// refusals.
+    fn ckks_eval_poly<R, S, B, H>(
         module: &Module<Self>,
         dst: &mut R,
         src: &S,
@@ -74,83 +106,14 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
         R: GLWEToBackendMut<Self, Rg> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         S: GLWEToBackendRef<Self, Rg> + CKKSCtBounds,
         B: BSGSPolynomialInfos<Self, Rg>,
-        B::Coeffs: CKKSCtBounds + CKKSMaskedConstants<Self, Rg>,
+        B::Coeffs: CKKSCtBounds + GLWEToBackendRef<Self, Rg>,
         H: GetTensorKey<Self, Rg>,
-        CKKSCiphertextOwned<Self, Rg>: GLWEToBackendMut<Self, Rg> + GLWEToBackendRef<Self, Rg> + CKKSCtBounds + SetCKKSInfos,
     {
-        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_real_const_coeffs_derived(module, dst, src, bsgs, tsk, scratch)
+        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_derived(module, dst, src, bsgs, tsk, scratch)
     }
 }
 
-/// Backend contract of [`CKKSComplexPolynomialEvaluationOps`](crate::api::CKKSComplexPolynomialEvaluationOps):
-/// complex-coefficient polynomial evaluation (`re + i·im`), standard ring only.
-///
-/// # Safety
-/// Implementations reproduce the bodies their methods document bit for bit, report for each
-/// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
-/// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait CKKSComplexPolynomialEvaluationImpl: Backend + CKKSPolynomialEvaluationImpl {
-    /// Compiles the baby steps, prepared giant products and output fold into a factored program.
-    /// The selected factored evaluator runs it within the shared BSGS scratch bound.
-    fn ckks_eval_poly_complex_const_coeffs_from_power_basis<R, C, A, G, H>(
-        module: &Module<Self>,
-        res: &mut R,
-        power_basis: &G,
-        poly: &ComplexBSGSPolynomial<C>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>
-    where
-        R: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
-        C: GLWEToBackendRef<Self> + GLWEInfos + BSGSMeta + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self>,
-        A: GLWEToBackendRef<Self> + CKKSCtBounds + BSGSMeta,
-        G: PowerBasisHelper<Self, A>,
-        H: GetTensorKey<Self>,
-    {
-        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_complex_const_coeffs_from_power_basis_derived(
-            module,
-            res,
-            power_basis,
-            poly,
-            tsk,
-            scratch,
-        )
-    }
-
-    /// Default body: `ckks_eval_poly_complex_const_coeffs_derived`. Real and imaginary parts with different input
-    /// transforms are a refusal. Then the folded input of the polynomial's input transform (an allocated copy through
-    /// `ckks_copy` for the identity, `ckks_square_into` for the square forms, `ckks_square_into`, `ckks_double_into`
-    /// and `ckks_sub_one_assign` for the Chebyshev `T2` forms), a power basis of it populated to the polynomial's
-    /// degree, log split and parity through the selected operations, taken from the real part, then
-    /// [`Self::ckks_eval_poly_complex_const_coeffs_from_power_basis`]. The two times-input transforms end with
-    /// `ckks_mul_assign` of `dst` by `src`.
-    fn ckks_eval_poly_complex_const_coeffs<R, S, C, H>(
-        module: &Module<Self>,
-        dst: &mut R,
-        src: &S,
-        poly: &ComplexBSGSPolynomial<C>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>
-    where
-        R: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
-        S: GLWEToBackendRef<Self> + CKKSCtBounds,
-        C: GLWEToBackendRef<Self>
-            + GLWEInfos
-            + poulpy_core::layouts::BSGSMeta
-            + CKKSCtBounds
-            + IntPolyInfos
-            + CKKSMaskedConstants<Self>,
-        H: GetTensorKey<Self>,
-        CKKSCiphertextOwned<Self>: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos,
-    {
-        crate::oep::derived::polynomial_evaluation::ckks_eval_poly_complex_const_coeffs_derived(
-            module, dst, src, poly, tsk, scratch,
-        )
-    }
-}
-
-/// Selects the derived real BSGS operations on one or both rings.
+/// Selects the derived BSGS operations on one or both rings.
 #[macro_export]
 macro_rules! impl_ckks_polynomial_evaluation_derived_full {
     ($be:ty) => {
@@ -162,29 +125,4 @@ macro_rules! impl_ckks_polynomial_evaluation_derived_full {
     };
 }
 
-/// Selects the derived complex BSGS operations on the standard ring.
-#[macro_export]
-macro_rules! impl_ckks_complex_polynomial_evaluation_derived_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSComplexPolynomialEvaluationImpl for $be {}
-    };
-}
-
-/// Selects the real BSGS defaults, forwarding to [`impl_ckks_polynomial_evaluation_derived_full!`](crate::impl_ckks_polynomial_evaluation_derived_full).
-#[macro_export]
-macro_rules! impl_ckks_polynomial_evaluation_reference_full {
-    ($($args:tt)*) => { $crate::impl_ckks_polynomial_evaluation_derived_full!($($args)*); };
-}
-
-/// Selects the complex BSGS defaults, forwarding to [`impl_ckks_complex_polynomial_evaluation_derived_full!`](crate::impl_ckks_complex_polynomial_evaluation_derived_full).
-#[macro_export]
-macro_rules! impl_ckks_complex_polynomial_evaluation_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_complex_polynomial_evaluation_derived_full!($be);
-    };
-}
-
-pub use crate::{
-    impl_ckks_complex_polynomial_evaluation_derived_full, impl_ckks_complex_polynomial_evaluation_reference_full,
-    impl_ckks_polynomial_evaluation_derived_full, impl_ckks_polynomial_evaluation_reference_full,
-};
+pub use crate::impl_ckks_polynomial_evaluation_derived_full;

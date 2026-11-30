@@ -1,41 +1,43 @@
-use crate::{CKKSCtBounds, CKKSResult, SetCKKSInfos, layouts::CKKSMaskedConstants, polynomial::EncodedFactoredPolynomial};
+use crate::{CKKSCtBounds, CKKSResult, SetCKKSInfos, polynomial::EncodedFactoredPolynomial};
 use poulpy_core::layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos};
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 /// Backend contract for [`CKKSFactoredPolynomialEvaluationOps`](crate::api::CKKSFactoredPolynomialEvaluationOps).
 ///
 /// # Safety
-///
-/// The operation reproduces the reference's values, metadata and refusals. Its query must
-/// cover its scratch use. The backend memory, aliasing and synchronization contract applies.
-/// For a program compiled by BSGS, the implementation must fit the shared BSGS scratch bound.
-/// [`FactoredPolynomial::uses_bsgs_workspace`](crate::polynomial::FactoredPolynomial::uses_bsgs_workspace) identifies those calls.
+/// Implementations reproduce the bodies their methods document bit for bit, report for each
+/// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
+/// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait CKKSFactoredPolynomialEvaluationImpl<Rg: Ring = Standard>: Backend {
-    /// Sizes the simultaneously live intermediate ciphertexts and the largest selected operation.
+    /// Scratch bound of [`Self::ckks_eval_poly_factored`]: `ckks_eval_poly_factored_tmp_bytes_reference`, the
+    /// simultaneously live intermediate ciphertexts and the largest selected operation, for the reference body; an
+    /// override reports any bound that covers its own body.
     fn ckks_eval_poly_factored_tmp_bytes<R, A, P, T>(
         module: &Module<Self>,
         res: &R,
         a: &[&A],
-        poly: &EncodedFactoredPolynomial<'_, P, Rg>,
+        poly: &EncodedFactoredPolynomial<'_, P>,
         tsk: &T,
     ) -> usize
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
-        P: CKKSCtBounds + CKKSMaskedConstants<Self, Rg>,
+        P: CKKSCtBounds + IntPolyInfos,
         T: GGLWEInfos;
-    /// Evaluates the program on its ordered inputs. Coefficient plaintexts stay on the backend.
+    /// Reproduces `ckks_eval_poly_factored_reference` bit for bit: evaluates the program on its ordered inputs after the
+    /// refusals the API documents, the arena checked against [`Self::ckks_eval_poly_factored_tmp_bytes`], its scratch
+    /// bound. Coefficient plaintexts stay on the backend. An override keeps the values, metadata and refusals.
     fn ckks_eval_poly_factored<R, A, P, H>(
         module: &Module<Self>,
         res: &mut R,
         a: &[&A],
-        poly: &EncodedFactoredPolynomial<'_, P, Rg>,
+        poly: &EncodedFactoredPolynomial<'_, P>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()>
     where
         R: GLWEToBackendMut<Self, Rg> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<Self, Rg> + CKKSCtBounds,
-        P: GLWEToBackendRef<Self, Rg> + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self, Rg>,
+        P: GLWEToBackendRef<Self, Rg> + CKKSCtBounds + IntPolyInfos,
         H: GetTensorKey<Self, Rg>;
 }
 
@@ -48,7 +50,7 @@ macro_rules! impl_ckks_factored_polynomial_evaluation_reference_full {
     };
     ($be:ty, $ring:ty) => {
         const _: () = {
-            use $crate::{CKKSCtBounds, CKKSResult, SetCKKSInfos, layouts::CKKSMaskedConstants, polynomial::EncodedFactoredPolynomial};
+            use $crate::{CKKSCtBounds, CKKSResult, SetCKKSInfos, polynomial::EncodedFactoredPolynomial};
             use ::poulpy_core::layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos};
             use ::poulpy_hal::layouts::{Module, ScratchArena};
 
@@ -57,13 +59,13 @@ macro_rules! impl_ckks_factored_polynomial_evaluation_reference_full {
                     module: &Module<Self>,
                     res: &R,
                     a: &[&A],
-                    poly: &EncodedFactoredPolynomial<'_, P, $ring>,
+                    poly: &EncodedFactoredPolynomial<'_, P>,
                     tsk: &T,
                 ) -> usize
                 where
                     R: CKKSCtBounds,
                     A: CKKSCtBounds,
-                    P: CKKSCtBounds + CKKSMaskedConstants<Self, $ring>,
+                    P: CKKSCtBounds + IntPolyInfos,
                     T: GGLWEInfos,
                 {
                     $crate::reference::CKKSFactoredPolynomialEvaluationReference::<Self, $ring>::ckks_eval_poly_factored_tmp_bytes_reference(module, res, a, poly, tsk)
@@ -73,14 +75,14 @@ macro_rules! impl_ckks_factored_polynomial_evaluation_reference_full {
                     module: &Module<Self>,
                     res: &mut R,
                     a: &[&A],
-                    poly: &EncodedFactoredPolynomial<'_, P, $ring>,
+                    poly: &EncodedFactoredPolynomial<'_, P>,
                     tsk: &H,
                     scratch: &mut ScratchArena<'_, Self>,
                 ) -> CKKSResult<()>
                 where
                     R: GLWEToBackendMut<Self, $ring> + CKKSCtBounds + SetCKKSInfos,
                     A: GLWEToBackendRef<Self, $ring> + CKKSCtBounds,
-                    P: GLWEToBackendRef<Self, $ring> + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self, $ring>,
+                    P: GLWEToBackendRef<Self, $ring> + CKKSCtBounds + IntPolyInfos,
                     H: GetTensorKey<Self, $ring>,
                 {
                     $crate::reference::CKKSFactoredPolynomialEvaluationReference::<Self, $ring>::ckks_eval_poly_factored_reference(module, res, a, poly, tsk, scratch)

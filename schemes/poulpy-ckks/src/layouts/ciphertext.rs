@@ -12,8 +12,9 @@ use std::{
 
 use anyhow::Result;
 use poulpy_core::layouts::{
-    BSGSMeta, Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef,
-    GLWEViewMut, GLWEViewRef, LWEInfos, Rank, SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    BSGSMeta, Base2K, Degree, GLWE, GLWEBackendRef, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, GLWEToBackendMut,
+    GLWEToBackendRef, GLWEViewMut, GLWEViewRef, LWEInfos, Rank, SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    glwe_backend_ref_from_ref,
 };
 use poulpy_core::{ComponentNoise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, ScratchArena, Standard, WriterTo, ZnxWord};
@@ -31,7 +32,11 @@ pub struct CKKSCiphertext<D: Data, W: ZnxWord, Rg: Ring = Standard> {
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> CKKSCiphertext<D, W, Rg> {
+    /// # Panics
+    ///
+    /// For a rank-0 `inner`: rank 0 is a plaintext, which the operations taking either read across its allocation.
     pub(crate) fn from_inner(inner: GLWE<D, W, Rg>, meta: GLWEPlaintextMeta) -> Self {
+        assert!(inner.rank().as_usize() > 0, "a CKKS ciphertext has rank at least 1");
         let mut ct = Self { inner };
         ct.set_meta(meta);
         ct
@@ -249,9 +254,9 @@ pub struct CKKSCiphertextViewRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
 }
 
 impl<'a, BE: Backend + 'a, Rg: Ring> CKKSCiphertextViewRef<'a, BE, Rg> {
-    pub(crate) fn of<C: GLWEToBackendRef<BE, Rg>>(ct: &'a C) -> Self {
+    pub(crate) fn of(ct: &'a GLWEBackendRef<'_, BE, Rg>) -> Self {
         Self {
-            inner: GLWEViewRef::from_inner(ct.to_backend_ref()),
+            inner: GLWEViewRef::from_inner(glwe_backend_ref_from_ref::<BE, Rg>(ct)),
         }
     }
 }
@@ -316,7 +321,11 @@ pub struct CKKSCiphertextViewMut<'a, BE: Backend + 'a, Rg: Ring = Standard> {
 }
 
 impl<'a, BE: Backend + 'a, Rg: Ring> CKKSCiphertextViewMut<'a, BE, Rg> {
+    /// # Panics
+    ///
+    /// For a rank-0 `inner`, as [`CKKSCiphertext`].
     pub(crate) fn from_inner(inner: GLWEViewMut<'a, BE, Rg>, meta: GLWEPlaintextMeta) -> Self {
+        assert!(inner.rank().as_usize() > 0, "a CKKS ciphertext has rank at least 1");
         let mut ct = Self { inner };
         ct.set_meta(meta);
         ct
@@ -435,7 +444,7 @@ pub trait ScratchArenaTakeCKKSPlaintext<'a, BE: Backend>: ScratchArenaTakeGLWEPl
 
 impl<'a, BE: Backend> ScratchArenaTakeCKKSPlaintext<'a, BE> for ScratchArena<'a, BE> {}
 
-/// Carves [`CKKSCiphertext`] views from a [`ScratchArena`].
+/// Carves [`CKKSCiphertext`] views from a [`ScratchArena`]; each panics for rank 0, a plaintext's.
 pub trait ScratchArenaTakeCKKSCiphertext<'a, BE: Backend>: ScratchArenaTakeGLWE<'a, BE> + Sized {
     fn take_ckks_ciphertext_scratch<I, Rg: Ring>(
         self,

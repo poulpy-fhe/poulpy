@@ -1,15 +1,19 @@
 use poulpy_core::layouts::{
-    Base2K, Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, LWEInfos, Rank, Scale, TorusPrecision,
+    BSGSMeta, Base2K, Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, Rank, Scale,
+    TorusPrecision,
 };
-use poulpy_core::oep::{GLWEMulConstImpl, GLWEMulPlainImpl};
+use poulpy_core::oep::GLWEMulPlainImpl;
 use poulpy_core::{GLWEBytesOf, GLWECopy, GLWENormalize};
 use poulpy_hal::api::{CnvOps, VecZnxBigNormalizeTmpBytes, VecZnxIdftApplyTmpBytes, VecZnxRshTmpBytes};
 use poulpy_hal::layouts::{Backend, Module, Ring};
 
 use crate::{
     CKKSCtBounds, CKKSInfos,
-    api::{CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRoundOps, CKKSSubOps, PolynomialInputTransform},
-    layouts::eval_mod::{EvalMod, EvalModBsgs},
+    api::{
+        CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSRoundOps, CKKSSubOps,
+        PolynomialInputTransform,
+    },
+    layouts::eval_mod::EvalMod,
     power_basis::populated_powers,
 };
 use crate::{SlotLayout, SlotsKind};
@@ -56,7 +60,7 @@ impl GLWEPlaintextInfos for EvalModWorkCtInfos {
 
 impl CKKSInfos for EvalModWorkCtInfos {}
 
-pub fn ckks_eval_mod_tmp_bytes_reference<BE: Backend + GLWEMulConstImpl<Rg> + GLWEMulPlainImpl<Rg>, R, C, P, F, T, Rg: Ring>(
+pub fn ckks_eval_mod_tmp_bytes_reference<BE: Backend + GLWEMulPlainImpl<Rg>, R, C, P, F, T, Rg: Ring>(
     module: &Module<BE>,
     res: &R,
     ct: &C,
@@ -77,10 +81,11 @@ where
         + VecZnxIdftApplyTmpBytes
         + GLWEBytesOf<BE>
         + CKKSRoundOps<BE, Rg>
-        + CKKSMulAddOps<BE, Rg>,
+        + CKKSMulAddOps<BE, Rg>
+        + CKKSPolynomialEvaluationOps<BE, Rg>,
     R: CKKSCtBounds,
     C: CKKSCtBounds,
-    P: CKKSCtBounds,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     T: GGLWEInfos,
 {
     let work_k = ct.k().as_usize().max(ct.log_budget() + params.plan.f_mod_log_delta);
@@ -112,49 +117,43 @@ where
         module.ckks_square_tmp_bytes(res, res, tsk)
             + BE::scratch_aligned(BE::vec_znx_bytes_of(res.n().into(), (res.rank() + 1).into(), res.max_size())),
     );
-    // Scratch holds the powers of the base polynomial, its transformed input, the input when its allocation is too
-    // narrow, and a working ciphertext for the optional inverse composition.
-    let powers = match &params.f_mod_bsgs {
-        EvalModBsgs::Real(poly) => {
-            populated_powers(poly.degree(), poly.log_split(), poly.parity(), poly.basis())
-                + usize::from(poly.input_transform() != PolynomialInputTransform::Identity)
-        }
-        EvalModBsgs::Complex(poly)
-            if poly.re.input_transform() == PolynomialInputTransform::Identity
-                && poly.im.input_transform() == PolynomialInputTransform::Identity =>
-        {
-            populated_powers(poly.re.degree(), poly.re.log_split(), poly.re.parity(), poly.re.basis())
-        }
-        _ => 0,
+    // Scratch holds the powers of the base polynomial, the input when its allocation is too narrow, and a working
+    // ciphertext for the optional inverse composition; another input transform carves its input and powers in
+    // `ckks_eval_poly`, whose query counts them.
+    let base = &params.f_mod_bsgs;
+    let identity = base.input_transform() == PolynomialInputTransform::Identity;
+    let powers = if identity {
+        populated_powers(base.degree(), base.log_split(), base.parity(), base.basis())
+    } else {
+        0
     };
     // A replicated input that drops bits to the plan scale is rounded into a carved copy.
     let input_copy = ct.log_budget() + params.plan.f_mod_log_delta > ct.max_k().as_usize()
         || matches!(ct.slot_layout(), SlotLayout::Replicated(_)) && params.plan.f_mod_log_delta < ct.log_delta();
     let carved = (powers + usize::from(input_copy) + usize::from(params.f_mod_inv_bsgs.is_some())) * compact_work;
     // Working set of the fused baby-step linear combination.
-    let pt_size_max = {
+    let coeffs_max = |of: fn(&P) -> usize| {
         let poly_max =
-            |poly: &crate::polynomial::BSGSPolynomial<P>| poly.baby_steps().iter().map(|c| c.size()).max().unwrap_or(0);
-        let base = match &params.f_mod_bsgs {
-            EvalModBsgs::Real(poly) => poly_max(poly),
-            EvalModBsgs::Complex(poly) => poly_max(&poly.re).max(poly_max(&poly.im)),
-        };
-        base.max(params.f_mod_inv_bsgs.as_ref().map_or(0, poly_max))
+            |poly: &crate::polynomial::BSGSPolynomial<P>| poly.baby_steps().iter().flatten().map(of).max().unwrap_or(0);
+        poly_max(base).max(params.f_mod_inv_bsgs.as_ref().map_or(0, poly_max))
     };
-    let fused_baby =
-        crate::oep::derived::polynomial_evaluation::eval_baby_linear_combination_tmp_bytes(module, work.max_size(), pt_size_max);
+    let (pt_n_max, pt_size_max) = (coeffs_max(|c| c.n().as_usize()).max(1), coeffs_max(|c| c.size()));
+    let fused_baby = crate::oep::derived::polynomial_evaluation::eval_baby_linear_combination_tmp_bytes(
+        module,
+        &work,
+        &work,
+        pt_n_max,
+        pt_size_max,
+    );
 
     // A replicated layout holds one working-width ciphertext while it takes
     // masked products, squares its last step or rounds between scales.
     let replicated = match ct.slot_layout() {
         SlotLayout::Replicated(_) => {
-            let coeffs = match &params.f_mod_bsgs {
-                EvalModBsgs::Real(poly) => poly.baby_step(0),
-                EvalModBsgs::Complex(poly) => poly.re.baby_step(0),
-            };
+            let coeffs = &base.baby_step(0)[0];
             let masked_products = module
-                .ckks_mul_add_pt_vec_tmp_bytes(&work, &work, coeffs)
-                .max(module.ckks_mul_pt_vec_tmp_bytes(&work, &work, coeffs));
+                .ckks_mul_add_pt_tmp_bytes(&work, &work, coeffs)
+                .max(module.ckks_mul_pt_tmp_bytes(&work, &work, coeffs));
             compact_work
                 + masked_products
                     .max(module.ckks_square_tmp_bytes(&work, &work, tsk))
@@ -163,7 +162,7 @@ where
                     .max(module.ckks_round_tmp_bytes(res, &work))
                     .max(module.ckks_round_tmp_bytes(&work, ct))
                     .max(
-                        crate::oep::derived::polynomial_evaluation::eval_shaped_baby_linear_combination_tmp_bytes::<BE, _, Rg>(
+                        crate::oep::derived::polynomial_evaluation::eval_shaped_baby_linear_combination_tmp_bytes::<BE, _, _, Rg>(
                             module,
                             &work,
                             pt_size_max,
@@ -181,12 +180,28 @@ where
         .max(module.ckks_copy_tmp_bytes(&work, res))
         .max(module.ckks_copy_tmp_bytes(&work, ct))
         .max(module.glwe_copy_tmp_bytes(&work, ct))
-        .max(module.ckks_add_pt_const_tmp_bytes(work.max_size()))
-        .max(module.ckks_sub_pt_const_tmp_bytes(work.max_size()))
+        .max(module.ckks_add_tmp_bytes(work.max_size()))
+        .max(module.ckks_sub_tmp_bytes(work.max_size()))
         .max(module.ckks_sub_one_tmp_bytes(work.max_size()))
         .max(bsgs_giant)
         .max(square_scope)
         .max(crate::power_basis::ckks_power_product_tmp_bytes(module, &work, tsk))
         .max(fused_baby);
-    carved + steps.max(replicated)
+    // The polynomials carve their temporaries beside the powers.
+    // The identity transform takes the input itself as the first power, at its allocation when it holds the working
+    // width.
+    let first_power = EvalModWorkCtInfos {
+        max_size: work.max_size.max(ct.max_size()),
+        ..work
+    };
+    let base_poly = if identity {
+        module.ckks_eval_poly_from_power_basis_tmp_bytes(res, &first_power, base, tsk)
+    } else {
+        module.ckks_eval_poly_tmp_bytes(res, &work, base, tsk)
+    };
+    let inverse = params
+        .f_mod_inv_bsgs
+        .as_ref()
+        .map_or(0, |inv| module.ckks_eval_poly_tmp_bytes(res, &work, inv, tsk));
+    carved + steps.max(replicated).max(base_poly).max(inverse)
 }

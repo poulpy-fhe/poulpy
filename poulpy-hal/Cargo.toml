@@ -11,6 +11,7 @@ documentation = "https://docs.rs/poulpy-hal"
 
 [dependencies]
 dashu-float = {workspace = true}
+dashu-int = {workspace = true}
 itertools = {workspace = true}
 rand = {workspace = true}
 rand_distr = {workspace = true}
@@ -19,7 +20,6 @@ byteorder = {workspace = true}
 once_cell = {workspace = true}
 rand_chacha = {workspace = true}
 bytemuck = {workspace = true}
-paste = {workspace = true}
 anyhow = {workspace = true}
 
 # madvise(MADV_HUGEPAGE) in the aligned allocator; Linux only.

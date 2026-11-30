@@ -521,7 +521,7 @@ poulpy_core::core_parity_test_suite! {
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
-        polynomial_evaluation => poulpy_core::test_suite::parity::test_polynomial_evaluation_parity,
+        glwe_eval_factored => poulpy_core::test_suite::parity::test_glwe_eval_factored_parity,
         glwe_trace => poulpy_core::test_suite::parity::test_glwe_trace_parity,
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
@@ -649,7 +649,7 @@ poulpy_core::core_parity_test_suite! {
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
-        polynomial_evaluation => poulpy_core::test_suite::parity::test_polynomial_evaluation_parity,
+        glwe_eval_factored => poulpy_core::test_suite::parity::test_glwe_eval_factored_parity,
         glwe_trace => poulpy_core::test_suite::parity::test_glwe_trace_parity,
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
@@ -693,4 +693,26 @@ mod bin_fhe_tests {
     poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod fft64, backend = crate::FFT64Oracle);
     poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod ntt4x30, backend = crate::NTT4x30Oracle);
     poulpy_bin_fhe::bin_fhe_parity_test_suite!(mod parity, backend_ref = crate::FFT64Oracle, backend_test = crate::NTT4x30Oracle);
+}
+
+mod zq {
+    use dashu_int::UBig;
+    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length};
+
+    use crate::ZqOracle;
+
+    #[test]
+    fn test_zq_ntt_oracle() {
+        test_zq_ntt::<UBig, ZqOracle>();
+    }
+
+    #[test]
+    fn test_zq_ntt_rejects_wrong_length_oracle() {
+        test_zq_ntt_rejects_wrong_length::<UBig, ZqOracle>();
+    }
+
+    #[test]
+    fn test_zq_new_rejects_oracle() {
+        test_zq_new_rejects::<UBig, ZqOracle>();
+    }
 }

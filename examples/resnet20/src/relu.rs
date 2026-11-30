@@ -1,18 +1,16 @@
 use anyhow::Result;
 use poulpy_ckks::{
-    CKKSInfos, CoeffsMeta, SetCKKSInfos, SetGLWEPlaintextInfos, SlotsKind,
-    api::{
-        BSGSPolynomialInfos, CKKSAddOps, CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSConjugateOps,
-        CKKSEncodingHostOps,
-    },
+    CKKSInfos, CoeffsMeta, SetGLWEPlaintextInfos, SlotsKind,
+    api::{CKKSAddOps, CKKSAllOpsTmpBytes, CKKSConjugateOps, CKKSPolynomialEvaluationOps},
     layouts::{CKKSPlaintextAlloc, ScratchArenaTakeCKKSCiphertext},
-    polynomial::{Basis, ComplexBSGSPolynomial, Parity, Polynomial, SplitStrategy},
+    polynomial::{BSGSPolynomial, Basis, ComplexPolynomial, SplitStrategy},
 };
 use poulpy_core::{
     GLWEBytesOf,
+    api::TransferInto,
     layouts::{Base2K, GGLWEInfos, GetAutomorphismKey, GetTensorKey, LWEInfos, SetK},
 };
-use poulpy_hal::layouts::{Module, ScratchArena};
+use poulpy_hal::layouts::{HostBytesBackend, Module, ScratchArena};
 
 use crate::{Ct, Pt, ServerBackend, model::RELU_TRIG};
 
@@ -22,34 +20,28 @@ const LOG_COEFFS_RANGE: usize = 2;
 /// The ReLU of [`relu`](crate::model::relu) on the unit circle the raise leaves in the slots: `z(a) + conj(z(a))` for
 /// [`RELU_TRIG`], a BSGS evaluation in the powers of `a` and a conjugation, slot by slot.
 pub(crate) struct Relu {
-    z: ComplexBSGSPolynomial<Pt>,
+    z: BSGSPolynomial<Pt>,
 }
 
 impl Relu {
-    /// Encodes the polynomial at radix `base2k` and scale `2^log_delta`, the scale of the activations.
+    /// Encodes the polynomial on `host` at radix `base2k` and scale `2^log_delta`, the scale of the activations, and
+    /// moves it to `module`.
     pub(crate) fn new(
         module: &Module<ServerBackend>,
+        host: &Module<HostBytesBackend>,
         base2k: Base2K,
         log_delta: usize,
-        scratch: &mut ScratchArena<'_, ServerBackend>,
     ) -> Result<Self> {
         let meta = CoeffsMeta::from_delta_budget(log_delta, LOG_COEFFS_RANGE);
-        let mut encode = |coeffs: Vec<f64>| {
-            Polynomial::new_with_parity(Basis::Monomial, coeffs, Parity::Full).decompose_bsgs_with(
-                SplitStrategy::MinDepth,
-                |baby| {
-                    let mut pt = module.ckks_plaintext_alloc(baby.len().into(), base2k, meta.k);
-                    pt.set_meta(meta.meta);
-                    module.ckks_encode_coeffs_host_into(&mut pt, baby, scratch)?;
-                    Ok(pt)
-                },
-            )
-        };
+        let (re, im) = RELU_TRIG.iter().copied().unzip();
+        let bsgs =
+            ComplexPolynomial::new(Basis::Monomial, re, im).encode_bsgs_with(host, base2k, meta, SplitStrategy::MinDepth)?;
         Ok(Self {
-            z: ComplexBSGSPolynomial {
-                re: encode(RELU_TRIG.iter().map(|c| c.0).collect())?,
-                im: encode(RELU_TRIG.iter().map(|c| c.1).collect())?,
-            },
+            z: bsgs.map_baby_steps_ref(|pt| {
+                let mut moved: Pt = module.ckks_plaintext_alloc_from_infos(pt);
+                pt.transfer_into(&mut moved);
+                moved
+            }),
         })
     }
 
@@ -60,7 +52,13 @@ impl Relu {
         K: GGLWEInfos,
     {
         module.glwe_bytes_of_from_infos(a)
-            + module.ckks_all_ops_with_atk_tmp_bytes(a, BSGSPolynomialInfos::<ServerBackend>::baby_step(&self.z.re, 0), tsk, atk)
+            + module
+                .ckks_all_ops_with_atk_tmp_bytes(a, &self.z.baby_step(0)[0], tsk, atk)
+                .max(
+                    <Module<ServerBackend> as CKKSPolynomialEvaluationOps<ServerBackend>>::ckks_eval_poly_tmp_bytes(
+                        module, a, a, &self.z, tsk,
+                    ),
+                )
     }
 
     /// `res = z(a) + conj(z(a)) + offset`, in real slots. The sum vanishes where `a` is 1, on the slots the mask of the
@@ -82,11 +80,11 @@ impl Relu {
     {
         let (mut conjugate, mut scratch) = scratch.borrow().take_ckks_ciphertext_scratch(a, a.meta());
         res.set_k(a.k());
-        module.ckks_eval_poly_complex_const_coeffs(res, a, &self.z, tsk, &mut scratch)?;
+        module.ckks_eval_poly(res, a, &self.z, tsk, &mut scratch)?;
         module.ckks_conjugate_into(&mut conjugate, res, atk, &mut scratch)?;
         module.ckks_add_assign(res, &conjugate, &mut scratch)?;
         res.set_slots(SlotsKind::Real);
-        module.ckks_add_pt_vec_assign(res, offset, &mut scratch)?;
+        module.ckks_add_assign(res, offset, &mut scratch)?;
         Ok(())
     }
 }

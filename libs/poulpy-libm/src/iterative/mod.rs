@@ -4,17 +4,14 @@
 //! leaves them unchanged.
 
 use anyhow::{Result, ensure};
-use poulpy_ckks::layouts::CKKSMaskedConstants;
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, SetCKKSInfos,
+    CKKSCtBounds, SetCKKSInfos,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCopyOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
@@ -125,7 +122,7 @@ pub trait CKKSInverseDomainOps<BE: Backend, Rg: Ring = Standard> {
     where
         C: CKKSCtBounds,
         N: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Compresses `ct` to `[-1, 1]` and writes its factor to `norm`.
@@ -155,10 +152,10 @@ pub trait CKKSInverseDomainOps<BE: Backend, Rg: Ring = Standard> {
 
     /// Scratch bytes for [`Self::ckks_inverse_positive_domain_assign`], [`Self::ckks_inverse_negative_domain_assign`] and
     /// [`Self::ckks_inverse_full_domain_assign`].
-    fn ckks_inverse_domain_tmp_bytes<C, P, T, K>(&self, ct: &C, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_inverse_domain_tmp_bytes<C, F, P, T, K>(&self, ct: &C, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         C: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -218,7 +215,7 @@ pub trait CKKSInverseDomainOps<BE: Backend, Rg: Ring = Standard> {
     ) -> Result<()>
     where
         C: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>;
 }
@@ -364,13 +361,13 @@ where
     where
         C: CKKSCtBounds,
         N: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         // The compressed copy, the factor and five terms, each with the layout of `ct`.
         7 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(ct))
             + self
-                .ckks_mul_pt_const_tmp_bytes(ct, ct, &params.consts)
+                .ckks_mul_pt_tmp_bytes(ct, ct, &params.consts[0])
                 .max(self.ckks_square_tmp_bytes(ct, ct, tsk))
                 .max(self.ckks_mul_tmp_bytes(ct, ct, ct, tsk))
                 .max(self.ckks_copy_tmp_bytes(ct, ct))
@@ -411,8 +408,8 @@ where
             let (mut z0z2, mut scratch_local) = scratch_local.take_ckks_ciphertext_like_scratch(&*ct);
             self.ckks_copy(&mut x, &*ct, &mut scratch_local)?;
 
-            for i in 0..params.n {
-                self.ckks_mul_pt_const_into(&mut z0, &x, &params.consts, i, &mut scratch_local)?;
+            for (i, c) in params.consts.iter().enumerate() {
+                self.ckks_mul_pt_into(&mut z0, &x, c, &mut scratch_local)?;
                 self.ckks_square_into(&mut z1, &x, tsk, &mut scratch_local)?;
                 self.ckks_mul_into(&mut z0z1, &z0, &z1, tsk, &mut scratch_local)?;
                 if i == 0 {
@@ -434,10 +431,10 @@ where
         })
     }
 
-    fn ckks_inverse_domain_tmp_bytes<C, P, T, K>(&self, ct: &C, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_inverse_domain_tmp_bytes<C, F, P, T, K>(&self, ct: &C, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         C: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
@@ -445,7 +442,7 @@ where
         2 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(ct))
             + self
                 .ckks_goldschmidt_division_assign_tmp_bytes(ct, tsk)
-                .max(ckks_sign_tmp_bytes::<Rg, _>(self, ct, ct, coeff_prec, tsk, keys))
+                .max(ckks_sign_tmp_bytes::<Rg, _, _, _>(self, ct, ct, composite, tsk, keys))
                 .max(self.ckks_mul_tmp_bytes(ct, ct, ct, tsk))
                 .max(self.ckks_copy_tmp_bytes(ct, ct))
     }
@@ -498,7 +495,7 @@ where
     ) -> Result<()>
     where
         C: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
-        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta + CKKSMaskedConstants<BE, Rg>,
+        P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos + BSGSMeta,
         H: GetTensorKey<BE, Rg>,
         K: GetAutomorphismKey<BE, Rg>,
     {

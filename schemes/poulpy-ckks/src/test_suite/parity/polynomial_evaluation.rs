@@ -6,16 +6,13 @@ use super::{
 use crate::Scale;
 use crate::{
     CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotLayout, SlotsKind,
-    api::{
-        CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSEncodingHostOps, CKKSEncodingScalar, CKKSEvalModOps,
-        CKKSPolynomialEvaluationOps,
-    },
+    api::{CKKSAllOpsTmpBytes, CKKSEncodingHostOps, CKKSEncodingScalar, CKKSEvalModOps, CKKSPolynomialEvaluationOps},
     layouts::{
         CKKSCiphertextOwned, CKKSPlaintextAlloc, CKKSPlaintextOwned,
         eval_mod::{EvalModPlan, EvalModType, ckks_eval_mod_compile},
     },
     oep::{CKKSEncodingImpl, CKKSImpl, CKKSPolynomialEvaluationImpl},
-    polynomial::{Basis, CKKSPolynomialEncode, ComplexBSGSPolynomial, Parity, Polynomial, SplitStrategy},
+    polynomial::{Basis, CKKSPolynomialEncode, ComplexPolynomial, Parity, Polynomial, SplitStrategy},
     power_basis::{CKKSPowerBasisGen, CKKSPowerBasisInsert, PowerBasis},
     test_suite::CKKSTestParams,
 };
@@ -118,11 +115,11 @@ where
     let b = params.base2k;
     let Setup {
         layout,
+        key: _,
         prepared_key,
         coeff_meta,
-        bytes,
+        bytes: setup_bytes,
         host,
-        ..
     } = setup(params, module);
     let mut results = Vec::new();
     for basis in [Basis::Monomial, Basis::Chebyshev] {
@@ -133,7 +130,7 @@ where
         let input = fixture_ciphertext(module, &layout, 127);
         let before = snapshot::<BE, _, Rg>(&input);
         let mut powers = PowerBasis::new(basis, fixture_ciphertext(module, &layout, 127));
-        with_scratch::<BE, _>(bytes, |scratch| {
+        with_scratch::<BE, _>(setup_bytes, |scratch| {
             powers.populate(
                 encoded.degree(),
                 encoded.log_split(),
@@ -145,8 +142,10 @@ where
         })
         .unwrap();
         let mut prepared_out = fixture_ciphertext(module, &layout, 131);
+        let x = powers.get_stored(1).unwrap();
+        let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&prepared_out, x, &encoded, &prepared_key);
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Rg>, _, _>(
+            module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Rg>, _, _>(
                 &mut prepared_out,
                 &powers,
                 &encoded,
@@ -156,8 +155,9 @@ where
         })
         .unwrap();
         let mut one_shot = fixture_ciphertext(module, &layout, 131);
+        let bytes = module.ckks_eval_poly_tmp_bytes(&one_shot, &input, &encoded, &prepared_key);
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_eval_poly_real_const_coeffs(&mut one_shot, &input, &encoded, &prepared_key, scratch)
+            module.ckks_eval_poly(&mut one_shot, &input, &encoded, &prepared_key, scratch)
         })
         .unwrap();
         assert_eq!(
@@ -176,14 +176,10 @@ where
             .insert(2, fixture_ciphertext(module, &replacement_layout, 163))
             .unwrap();
         let mut replacement_out = fixture_ciphertext(module, &layout, 131);
+        let x = powers.get_stored(1).unwrap();
+        let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&replacement_out, x, &encoded, &prepared_key);
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_eval_poly_real_const_coeffs_from_power_basis(
-                &mut replacement_out,
-                &powers,
-                &encoded,
-                &prepared_key,
-                scratch,
-            )
+            module.ckks_eval_poly_from_power_basis(&mut replacement_out, &powers, &encoded, &prepared_key, scratch)
         })
         .unwrap();
         let with_replacement = snapshot::<BE, _, Rg>(&replacement_out);
@@ -196,8 +192,9 @@ where
                 .unwrap()
                 .map_baby_steps_ref(|pt| upload(module, pt));
             let mut out = fixture_ciphertext(module, &layout, 139);
+            let bytes = module.ckks_eval_poly_tmp_bytes(&out, &input, &encoded, &prepared_key);
             with_scratch::<BE, _>(bytes, |scratch| {
-                module.ckks_eval_poly_real_const_coeffs(&mut out, &input, &encoded, &prepared_key, scratch)
+                module.ckks_eval_poly(&mut out, &input, &encoded, &prepared_key, scratch)
             })
             .unwrap();
             results.push(snapshot::<BE, _, Rg>(&out));
@@ -222,29 +219,24 @@ where
         key,
         prepared_key,
         coeff_meta,
-        bytes,
+        bytes: setup_bytes,
         host,
     } = setup(params, module);
     let mut results = Vec::new();
+    let complex = |poly: Polynomial<F>| ComplexPolynomial::new(poly.basis, poly.coeffs.clone(), poly.coeffs);
     for basis in [Basis::Monomial, Basis::Chebyshev] {
-        let poly = polynomial::<F>(basis);
-        let encode = || {
-            poly.encode_bsgs_with(&host, b.into(), coeff_meta, SplitStrategy::MinDepth)
-                .unwrap()
-                .map_baby_steps_ref(|pt| upload(module, pt))
-        };
-        let complex = ComplexBSGSPolynomial {
-            re: encode(),
-            im: encode(),
-        };
+        let complex_poly = complex(polynomial::<F>(basis))
+            .encode_bsgs_with(&host, b.into(), coeff_meta, SplitStrategy::MinDepth)
+            .unwrap()
+            .map_baby_steps_ref(|pt| upload(module, pt));
         let input = fixture_ciphertext(module, &layout, 127);
         let before = snapshot::<BE, _, Standard>(&input);
         let mut powers = PowerBasis::new(basis, fixture_ciphertext(module, &layout, 127));
-        with_scratch::<BE, _>(bytes, |scratch| {
+        with_scratch::<BE, _>(setup_bytes, |scratch| {
             powers.populate(
-                complex.re.degree(),
-                complex.re.log_split(),
-                complex.re.parity(),
+                complex_poly.degree(),
+                complex_poly.log_split(),
+                complex_poly.parity(),
                 module,
                 &prepared_key,
                 scratch,
@@ -252,19 +244,22 @@ where
         })
         .unwrap();
         let mut prepared_out = fixture_ciphertext(module, &layout, 137);
+        let x = powers.get_stored(1).unwrap();
+        let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&prepared_out, x, &complex_poly, &prepared_key);
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
+            module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
                 &mut prepared_out,
                 &powers,
-                &complex,
+                &complex_poly,
                 &prepared_key,
                 scratch,
             )
         })
         .unwrap();
         let mut one_shot = fixture_ciphertext(module, &layout, 137);
+        let bytes = module.ckks_eval_poly_tmp_bytes(&one_shot, &input, &complex_poly, &prepared_key);
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_eval_poly_complex_const_coeffs(&mut one_shot, &input, &complex, &prepared_key, scratch)
+            module.ckks_eval_poly(&mut one_shot, &input, &complex_poly, &prepared_key, scratch)
         })
         .unwrap();
         assert_eq!(
@@ -274,44 +269,17 @@ where
         );
         results.push(snapshot::<BE, _, Standard>(&one_shot));
         for parity in [Parity::Even, Parity::Odd] {
-            let poly = folded::<F>(basis, parity);
-            let encode_folded = || {
-                poly.encode_bsgs_folded_with(&host, b.into(), coeff_meta, SplitStrategy::MinDepth)
-                    .unwrap()
-                    .map_baby_steps_ref(|pt| upload(module, pt))
-            };
-            let complex = ComplexBSGSPolynomial {
-                re: encode_folded(),
-                im: encode_folded(),
-            };
+            let complex_poly = complex(folded::<F>(basis, parity))
+                .encode_bsgs_folded_with(&host, b.into(), coeff_meta, SplitStrategy::MinDepth)
+                .unwrap()
+                .map_baby_steps_ref(|pt| upload(module, pt));
             let mut out = fixture_ciphertext(module, &layout, 143);
+            let bytes = module.ckks_eval_poly_tmp_bytes(&out, &input, &complex_poly, &prepared_key);
             with_scratch::<BE, _>(bytes, |scratch| {
-                module.ckks_eval_poly_complex_const_coeffs(&mut out, &input, &complex, &prepared_key, scratch)
+                module.ckks_eval_poly(&mut out, &input, &complex_poly, &prepared_key, scratch)
             })
             .unwrap();
             results.push(snapshot::<BE, _, Standard>(&out));
-
-            // Reject inconsistent real/imaginary input schedules before the
-            // input transform can allocate or mutate any ciphertext.
-            let incompatible = ComplexBSGSPolynomial {
-                re: poly
-                    .encode_bsgs_with(&host, b.into(), coeff_meta, SplitStrategy::MinDepth)
-                    .unwrap()
-                    .map_baby_steps_ref(|pt| upload(module, pt)),
-                im: complex.im,
-            };
-            let untouched = snapshot::<BE, _, Standard>(&out);
-            assert!(
-                with_scratch::<BE, _>(0, |scratch| module.ckks_eval_poly_complex_const_coeffs(
-                    &mut out,
-                    &input,
-                    &incompatible,
-                    &prepared_key,
-                    scratch
-                ))
-                .is_err()
-            );
-            assert_eq!(untouched, snapshot::<BE, _, Standard>(&out));
         }
         assert_eq!(before, snapshot::<BE, _, Standard>(&input));
     }
@@ -336,6 +304,7 @@ where
                 split_strategy: SplitStrategy::MinDepth,
                 coeffs_meta: coeff_meta,
                 f_mod_log_delta: 10,
+                packed: false,
             };
             let encoding =
                 <Module<BE> as CKKSEncodingHostOps<BE, F, Standard>>::ckks_encoding_host_tmp_bytes(module, module.n() / 2);
@@ -356,7 +325,9 @@ where
     results
 }
 
-/// Two distinct inputs share a prepared square on both layouts, also below the module degree.
+/// Two distinct inputs share a prepared square on both layouts, also below the module degree, beside a product of two
+/// values, a square and a product in place and a final copy, into an aligned, a narrower off-grid and a wider
+/// destination, from inputs of one scale and from inputs of unequal scales, one sparse.
 fn factored_products<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Snapshot>
 where
     BE: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
@@ -366,56 +337,65 @@ where
         api::CKKSFactoredPolynomialEvaluationOps,
         polynomial::{Factor, FactorStep, FactorUpdate, FactoredPolynomial},
     };
-    let plan = FactoredPolynomial::<Rg>::new(
+    let plan = FactoredPolynomial::new(
         2,
         vec![],
         vec![
             FactorStep::new(Factor::Square(0), []),
             FactorStep::new(Factor::PrepareRight(2), []),
             FactorStep::new(Factor::PreparedProduct(0, 3), []),
-            FactorStep::new(
-                Factor::PreparedProduct(1, 3),
-                [FactorUpdate::Sub(4), FactorUpdate::MulPow2(1)],
-            ),
+            FactorStep::new(Factor::PreparedProduct(1, 3), [FactorUpdate::Sub(4)]),
+            FactorStep::new(Factor::Product(0, 1), []),
+            FactorStep::new(Factor::Square(5), []),
+            FactorStep::new(Factor::Product(7, 6), []),
+            FactorStep::new(Factor::Value(8), [FactorUpdate::MulPow2(1)]),
         ],
     )
     .unwrap();
     let poly = plan.bind::<CKKSPlaintextOwned<BE, Rg>>(vec![]).unwrap();
     let mut outputs = Vec::new();
     for n in [module.n(), module.n() / 2] {
-        let key_params = CKKSTestParams {
+        // A shaped product relinearizes its shaping depth above the inputs' `k`, which two more digits cover.
+        let ranks = CKKSTestParams { n, ..params }.tsk_layout().gglwe_layout();
+        let key = key_layout(
             n,
-            k: 12 * params.base2k + 1,
-            dsize: 1,
-            ..params
-        };
-        let key = key_params.tsk_layout().gglwe_layout();
+            params.base2k,
+            14 * params.base2k + 1,
+            1,
+            ranks.rank_in.as_usize(),
+            ranks.rank_out.as_usize(),
+        );
         let tsk = prepared_tensor_key(module, &key, 113);
         for slots in [
             SlotLayout::Full,
             SlotLayout::Replicated(crate::ReplicatedLayout::new(0, 1, &[1, -1, 0, 1]).unwrap()),
         ] {
-            let layout = CKKSLayout {
+            let input_k = 12 * params.base2k + 1;
+            let layout = |k: usize, log_delta: usize, log_sparsity: usize| CKKSLayout {
                 glwe_layout: GLWELayout {
                     n: n.into(),
                     rank: params.rank.into(),
                     base2k: params.base2k.into(),
-                    k: (12 * params.base2k + 1).into(),
+                    k: k.into(),
                 },
                 meta: GLWEPlaintextMeta {
-                    scale: Scale::Log(10),
+                    scale: Scale::Log(log_delta),
                     slots: SlotsKind::Real,
                     slot_layout: slots,
-                    ..Default::default()
+                    log_sparsity,
                 },
             };
-            let a = fixture_ciphertext(module, &layout, 33);
-            let b = fixture_ciphertext(module, &layout, 97);
-            let inputs = [&a, &b];
-            let mut out = fixture_ciphertext(module, &layout, 129);
-            let bytes = module.ckks_eval_poly_factored_tmp_bytes(&out, &inputs, &poly, &key);
-            with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly_factored(&mut out, &inputs, &poly, &tsk, s)).unwrap();
-            outputs.push(snapshot::<BE, _, Rg>(&out));
+            for (b_log_delta, a_log_sparsity) in [(10, 0), (12, 1)] {
+                let a = fixture_ciphertext(module, &layout(input_k, 10, a_log_sparsity), 33);
+                let b = fixture_ciphertext(module, &layout(input_k, b_log_delta, 0), 97);
+                let inputs = [&a, &b];
+                for out_k in [input_k, input_k - params.base2k - 3, input_k + 2 * params.base2k] {
+                    let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0), 129);
+                    let bytes = module.ckks_eval_poly_factored_tmp_bytes(&out, &inputs, &poly, &key);
+                    with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly_factored(&mut out, &inputs, &poly, &tsk, s)).unwrap();
+                    outputs.push(snapshot::<BE, _, Rg>(&out));
+                }
+            }
         }
     }
     outputs
@@ -433,9 +413,12 @@ where
     assert_eq!(module_ref.n(), module_test.n());
     let want = real_polynomials::<BR, F, Rg>(params, module_ref);
     assert_untagged("real polynomial", &want);
+    let factored = factored_products::<BR, Rg>(params, module_ref);
+    assert_untagged("factored polynomial", &factored);
     assert_eq!(
-        factored_products::<BR, Rg>(params, module_ref),
-        factored_products::<BT, Rg>(params, module_test)
+        factored,
+        factored_products::<BT, Rg>(params, module_test),
+        "factored polynomial parity differs"
     );
     assert_eq!(
         want,

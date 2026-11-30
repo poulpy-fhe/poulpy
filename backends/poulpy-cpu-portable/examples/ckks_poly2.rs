@@ -9,7 +9,7 @@
 //! `sin(x) ≈ Σ cᵢ·Tᵢ(x)`
 //!
 //! using a degree-DEGREE Chebyshev interpolation, encoded in BSGS form and
-//! evaluated homomorphically via `ckks_eval_poly_real_const_coeffs_from_power_basis`. The example
+//! evaluated homomorphically via `ckks_eval_poly_from_power_basis`. The example
 //! follows the standard six-phase CKKS workflow:
 //!
 //! 1. `setup`
@@ -336,10 +336,19 @@ fn evaluation(
     let ct_sin = {
         let mut ct_sin = setup.module.ckks_ciphertext_alloc(BASE2K.into(), CT_K.into());
         {
-            let mut scratch = setup.scratch.borrow();
+            // The evaluation is sized by its own query, at the layout of the powers.
+            let bytes = <Module<BackendImpl> as CKKSPolynomialEvaluationOps<BackendImpl, Standard>>::ckks_eval_poly_from_power_basis_tmp_bytes(
+                &setup.module,
+                &ct_sin,
+                pb.get_stored(1).expect("the basis holds X"),
+                &encoding.bsgs,
+                &tsk_layout(),
+            );
+            let mut scratch = ScratchOwned::<BackendImpl>::alloc(bytes);
+            let mut scratch = scratch.borrow();
             setup
                 .module
-                .ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertext<AlignedBuf, i64, Standard>, _, _>(
+                .ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertext<AlignedBuf, i64, Standard>, _, _>(
                     &mut ct_sin,
                     &pb,
                     &encoding.bsgs,

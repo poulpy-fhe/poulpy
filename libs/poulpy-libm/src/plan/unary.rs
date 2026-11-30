@@ -57,7 +57,7 @@ macro_rules! declare_unary_op {
         where
             R: poulpy_ckks::CKKSCtBounds,
             I: poulpy_ckks::CKKSCtBounds,
-            P: poulpy_ckks::CKKSInfos + poulpy_core::layouts::LWEInfos,
+            P: poulpy_ckks::CKKSCtBounds + poulpy_core::layouts::BSGSMeta + poulpy_core::layouts::IntPolyInfos,
             T: poulpy_core::layouts::GGLWEInfos;
 
         #[doc = concat!("Evaluates `", $name, "(input)`.")]
@@ -90,8 +90,7 @@ macro_rules! declare_unary_op {
             P: poulpy_core::layouts::GLWEToBackendRef<BE, Rg>
                 + poulpy_ckks::CKKSCtBounds
                 + poulpy_core::layouts::BSGSMeta
-                + poulpy_core::layouts::IntPolyInfos
-                + poulpy_ckks::layouts::CKKSMaskedConstants<BE, Rg>,
+                + poulpy_core::layouts::IntPolyInfos,
             H: poulpy_core::layouts::GetTensorKey<BE, Rg>;
     };
 }
@@ -102,7 +101,7 @@ macro_rules! impl_unary_op {
         where
             R: poulpy_ckks::CKKSCtBounds,
             I: poulpy_ckks::CKKSCtBounds,
-            P: poulpy_ckks::CKKSInfos + poulpy_core::layouts::LWEInfos,
+            P: poulpy_ckks::CKKSCtBounds + poulpy_core::layouts::BSGSMeta + poulpy_core::layouts::IntPolyInfos,
             T: poulpy_core::layouts::GGLWEInfos,
         {
             self.ckks_polynomial_approximation_eval_tmp_bytes(res, input, &plan.approximation, tsk)
@@ -125,8 +124,7 @@ macro_rules! impl_unary_op {
             P: poulpy_core::layouts::GLWEToBackendRef<BE, Rg>
                 + poulpy_ckks::CKKSCtBounds
                 + poulpy_core::layouts::BSGSMeta
-                + poulpy_core::layouts::IntPolyInfos
-                + poulpy_ckks::layouts::CKKSMaskedConstants<BE, Rg>,
+                + poulpy_core::layouts::IntPolyInfos,
             H: poulpy_core::layouts::GetTensorKey<BE, Rg>,
         {
             anyhow::Context::context(

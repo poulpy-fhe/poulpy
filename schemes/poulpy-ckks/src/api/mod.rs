@@ -38,7 +38,7 @@ pub use dft::{CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps};
 pub use encoding::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar};
 pub use encryption::{CKKSDecryptOps, CKKSEncryptOps};
 pub use eval_mod::CKKSEvalModOps;
-pub use factored_polynomial::*;
+pub use factored_polynomial::CKKSFactoredPolynomialEvaluationOps;
 pub use fold::{CKKSFoldLayoutOps, CKKSFoldOps};
 pub use imag::CKKSImagOps;
 pub use inner_sum::CKKSInnerSumOps;

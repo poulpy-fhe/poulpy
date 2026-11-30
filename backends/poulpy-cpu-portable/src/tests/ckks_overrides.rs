@@ -2,23 +2,17 @@
 //! polynomial kernels and EvalMod independently select execution and scratch.
 use crate::hal_impl::delegating_backend::DifferentSamplingFFT64Portable as OverrideBackend;
 use poulpy_ckks::api::{
-    BSGSPolynomialInfos, CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSCopyOps, CKKSEvalModOps,
-    CKKSPolynomialEvaluationOps, PowerBasisHelper,
+    BSGSPolynomialInfos, CKKSCopyOps, CKKSEvalModOps, CKKSFactoredPolynomialEvaluationOps, CKKSPolynomialEvaluationOps,
+    PowerBasisHelper,
 };
-use poulpy_ckks::layouts::CKKSMaskedConstants;
 use poulpy_ckks::layouts::eval_mod::EvalMod;
 use poulpy_ckks::layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc, CKKSPlaintextOwned};
-use poulpy_ckks::oep::{
-    CKKSComplexPolynomialEvaluationImpl, CKKSCopyImpl, CKKSEvalModImpl, CKKSPolynomialEvaluationImpl, CKKSRoundImpl,
-};
-use poulpy_ckks::polynomial::{BSGSPolynomial, ComplexBSGSPolynomial};
+use poulpy_ckks::oep::{CKKSCopyImpl, CKKSEvalModImpl, CKKSPolynomialEvaluationImpl, CKKSRoundImpl};
+use poulpy_ckks::polynomial::BSGSPolynomial;
 use poulpy_ckks::reference::conjugate::CKKSConjugateReference;
 use poulpy_ckks::reference::copy::CKKSCopyReference;
 use poulpy_ckks::reference::eval_mod::CKKSEvalModReference;
 use poulpy_ckks::reference::imag::CKKSImagReference;
-use poulpy_ckks::reference::polynomial_evaluation::{
-    CKKSComplexPolynomialEvaluationReference, CKKSPolynomialEvaluationReference,
-};
 use poulpy_ckks::reference::rotate::CKKSRotateReference;
 use poulpy_ckks::reference::round::CKKSRoundReference;
 use poulpy_ckks::test_suite::{
@@ -38,22 +32,27 @@ use poulpy_core::layouts::{
 use poulpy_core::{GLWEAutomorphism, GLWECopy, GLWEFill, GLWERotate, GLWEShift};
 use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::api::ModuleN;
-use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, ScratchArena, Standard};
+use poulpy_hal::layouts::{Backend, ConjugateInvariant, HostBytesBackend, Module, ScratchArena, Standard};
 use poulpy_hal::source::Source;
 use std::cell::{Cell, RefCell};
 thread_local! {
  static FACTORED_CALLS: Cell<usize> = const { Cell::new(0) };
- static REAL_CALLS: Cell<usize> = const { Cell::new(0) };
- static COMPLEX_CALLS: Cell<usize> = const { Cell::new(0) };
+ static FACTORED_EXTRA: Cell<usize> = const { Cell::new(FACTORED_EXTRA_DEFAULT) };
+ static POLY_CALLS: Cell<usize> = const { Cell::new(0) };
+ static POLY_EXTRA: Cell<usize> = const { Cell::new(POLY_EXTRA_DEFAULT) };
  static EVAL_MOD_CALLS: Cell<usize> = const { Cell::new(0) };
  static SHAPING_CALLS: Cell<usize> = const { Cell::new(0) };
  /// Whether the EvalMod hook runs the reference behind its marked region instead of failing, for probes that need a
  /// whole bootstrap.
  static EVAL_MOD_FORWARD: Cell<bool> = const { Cell::new(false) };
  static MAX_COPY_CAPACITY: Cell<usize> = const { Cell::new(0) };
+ static COPY_CALLS: Cell<usize> = const { Cell::new(0) };
  static ROUND_CALLS: Cell<usize> = const { Cell::new(0) };
+ static ROUND_EXTRA: Cell<usize> = const { Cell::new(ROUND_EXTRA_DEFAULT) };
 }
 const OVERRIDE_SCRATCH: usize = 256;
+const FACTORED_EXTRA_DEFAULT: usize = 320;
+const POLY_EXTRA_DEFAULT: usize = 192;
 poulpy_ckks::impl_ckks_plaintext_vec_reference_full!(OverrideBackend);
 const COPY_WORKSPACE: usize = 1 << 20;
 unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
@@ -70,6 +69,7 @@ unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
         Dst: GLWEToBackendMut<Self, Standard> + CKKSCtBounds + SetCKKSInfos,
         Src: GLWEToBackendRef<Self, Standard> + CKKSCtBounds,
     {
+        COPY_CALLS.set(COPY_CALLS.get() + 1);
         MAX_COPY_CAPACITY.with(|capacity| capacity.set(capacity.get().max(dst.max_size())));
         let workspace = COPY_WORKSPACE * dst.max_size();
         // The reference refuses before any scratch use, so an arena short of the workspace goes to it and must refuse.
@@ -85,18 +85,20 @@ unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
 }
 mod carry;
 mod composite;
+mod counted_trace;
 mod dft;
 mod paco_ship;
+mod replicated;
 mod ring_map;
 poulpy_ckks::impl_ckks_neg_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_pow2_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_imag_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_rotate_reference_full!(OverrideBackend);
-poulpy_ckks::impl_ckks_inner_sum_reference_full!(OverrideBackend);
+poulpy_ckks::impl_ckks_inner_sum_reference_full!(OverrideBackend, ConjugateInvariant);
 poulpy_ckks::impl_ckks_conjugate_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_encryption_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_reference_full!(OverrideBackend);
-poulpy_ckks::impl_ckks_linear_transformation_reference_full!(OverrideBackend);
+poulpy_ckks::impl_ckks_linear_transformation_reference_full!(OverrideBackend, ConjugateInvariant);
 poulpy_ckks::impl_ckks_dot_product_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_add_many_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_add_derived_full!(OverrideBackend);
@@ -116,25 +118,30 @@ unsafe impl<Rg: poulpy_hal::layouts::Ring> poulpy_ckks::oep::CKKSShapedRoundingI
         crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda);
     }
 }
-// The round counts its calls and runs behind a marked region its query adds.
-const ROUND_EXTRA: usize = 960;
-unsafe impl CKKSRoundImpl<Standard> for OverrideBackend {
-    fn ckks_round_tmp_bytes<R: CKKSCtBounds, A: CKKSCtBounds>(module: &Module<Self>, res: &R, a: &A) -> usize {
-        ROUND_EXTRA + CKKSRoundReference::<Self, Standard>::ckks_round_tmp_bytes_reference(module, res, a)
-    }
+// The round of either ring counts its calls and runs behind a marked region its query adds.
+const ROUND_EXTRA_DEFAULT: usize = 960;
+macro_rules! impl_counted_round {
+    ($ring:ty) => {
+        unsafe impl CKKSRoundImpl<$ring> for OverrideBackend {
+            fn ckks_round_tmp_bytes<R: CKKSCtBounds, A: CKKSCtBounds>(module: &Module<Self>, res: &R, a: &A) -> usize {
+                ROUND_EXTRA.get() + CKKSRoundReference::<Self, $ring>::ckks_round_tmp_bytes_reference(module, res, a)
+            }
 
-    fn ckks_round<R, A>(module: &Module<Self>, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, Self>) -> CKKSResult<()>
-    where
-        R: GLWEToBackendMut<Self, Standard> + CKKSCtBounds + SetCKKSInfos,
-        A: GLWEToBackendRef<Self, Standard> + CKKSCtBounds,
-    {
-        ROUND_CALLS.with(|calls| calls.set(calls.get() + 1));
-        carry::with_marked_region::<ROUND_EXTRA, _>(scratch, |rest| {
-            CKKSRoundReference::<Self, Standard>::ckks_round_reference(module, res, a, rest)
-        })
-    }
+            fn ckks_round<R, A>(module: &Module<Self>, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, Self>) -> CKKSResult<()>
+            where
+                R: GLWEToBackendMut<Self, $ring> + CKKSCtBounds + SetCKKSInfos,
+                A: GLWEToBackendRef<Self, $ring> + CKKSCtBounds,
+            {
+                ROUND_CALLS.with(|calls| calls.set(calls.get() + 1));
+                carry::with_marked_bytes(ROUND_EXTRA.get(), scratch, |rest| {
+                    CKKSRoundReference::<Self, $ring>::ckks_round_reference(module, res, a, rest)
+                })
+            }
+        }
+    };
 }
-::poulpy_ckks::impl_ckks_round_reference_full!(OverrideBackend, ConjugateInvariant);
+impl_counted_round!(Standard);
+impl_counted_round!(ConjugateInvariant);
 ::poulpy_ckks::impl_ckks_replicated_derived_full!(OverrideBackend);
 // The conjugate-invariant ring, on which a bootstrap's EvalMod runs, takes the reference of the overridden families,
 // the addition aside.
@@ -153,12 +160,13 @@ unsafe impl poulpy_ckks::oep::CKKSFactoredPolynomialEvaluationImpl for OverrideB
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
-        P: CKKSCtBounds + CKKSMaskedConstants<Self>,
+        P: CKKSCtBounds + IntPolyInfos,
         T: GGLWEInfos,
     {
-        poulpy_ckks::reference::CKKSFactoredPolynomialEvaluationReference::ckks_eval_poly_factored_tmp_bytes_reference(
-            module, res, a, poly, tsk,
-        )
+        FACTORED_EXTRA.get()
+            + poulpy_ckks::reference::CKKSFactoredPolynomialEvaluationReference::<_, Standard>::ckks_eval_poly_factored_tmp_bytes_reference(
+                module, res, a, poly, tsk,
+            )
     }
     fn ckks_eval_poly_factored<R, A, P, H>(
         module: &Module<Self>,
@@ -171,20 +179,55 @@ unsafe impl poulpy_ckks::oep::CKKSFactoredPolynomialEvaluationImpl for OverrideB
     where
         R: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<Self> + CKKSCtBounds,
-        P: GLWEToBackendRef<Self> + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self>,
+        P: GLWEToBackendRef<Self> + CKKSCtBounds + IntPolyInfos,
         H: GetTensorKey<Self>,
     {
         FACTORED_CALLS.set(FACTORED_CALLS.get() + 1);
-        poulpy_ckks::reference::CKKSFactoredPolynomialEvaluationReference::ckks_eval_poly_factored_reference(
-            module, res, a, poly, tsk, scratch,
-        )
+        carry::with_marked_bytes(FACTORED_EXTRA.get(), scratch, |rest| {
+            poulpy_ckks::reference::CKKSFactoredPolynomialEvaluationReference::ckks_eval_poly_factored_reference(
+                module, res, a, poly, tsk, rest,
+            )
+        })
     }
 }
-poulpy_ckks::impl_ckks_polynomial_evaluation_reference_full!(OverrideBackend, ConjugateInvariant);
-poulpy_ckks::impl_ckks_eval_mod_reference_full!(OverrideBackend, ConjugateInvariant);
+poulpy_ckks::impl_ckks_polynomial_evaluation_derived_full!(OverrideBackend, ConjugateInvariant);
 
+/// The baby steps of `poly`, one table each.
+fn baby_step_tables<B: BSGSPolynomialInfos<OverrideBackend, Standard>>(poly: &B) -> Vec<&[B::Coeffs]> {
+    (0..poly.baby_steps()).map(|i| poly.baby_step(i)).collect()
+}
+
+// The derived bodies are crate-private to CKKS, so the override runs the evaluation path of the derived body, the only
+// one the probes take, behind its marked region, and keeps the derived one-shot form.
 unsafe impl CKKSPolynomialEvaluationImpl<Standard> for OverrideBackend {
-    fn ckks_eval_poly_real_const_coeffs_from_power_basis<R, B, A, G, H>(
+    fn ckks_eval_poly_from_power_basis_tmp_bytes<R, A, B, T>(module: &Module<Self>, res: &R, x: &A, poly: &B, tsk: &T) -> usize
+    where
+        R: CKKSCtBounds,
+        A: CKKSCtBounds,
+        B: BSGSPolynomialInfos<Self, Standard>,
+        B::Coeffs: CKKSCtBounds,
+        T: GGLWEInfos,
+    {
+        let tables = baby_step_tables(poly);
+        POLY_EXTRA.get()
+            + [false, true]
+                .into_iter()
+                .filter_map(|folded| poly.program(folded))
+                .filter_map(|compiled| compiled.program().bind(tables.clone()).ok())
+                .map(|encoded| {
+                    CKKSFactoredPolynomialEvaluationOps::<Self, Standard>::ckks_eval_poly_factored_tmp_bytes(
+                        module,
+                        res,
+                        &[x],
+                        &encoded,
+                        tsk,
+                    )
+                })
+                .max()
+                .unwrap_or(0)
+    }
+
+    fn ckks_eval_poly_from_power_basis<R, B, A, G, H>(
         module: &Module<Self>,
         res: &mut R,
         power_basis: &G,
@@ -195,57 +238,37 @@ unsafe impl CKKSPolynomialEvaluationImpl<Standard> for OverrideBackend {
     where
         R: GLWEToBackendMut<Self, Standard> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         B: BSGSPolynomialInfos<Self, Standard>,
-        B::Coeffs: CKKSCtBounds + CKKSMaskedConstants<Self>,
+        B::Coeffs: CKKSCtBounds + GLWEToBackendRef<Self, Standard>,
         A: GLWEToBackendRef<Self, Standard> + CKKSCtBounds + BSGSMeta,
         G: PowerBasisHelper<Self, A, Standard>,
         H: GetTensorKey<Self, Standard>,
     {
-        REAL_CALLS.with(|calls| calls.set(calls.get() + 1));
-        CKKSPolynomialEvaluationReference::ckks_eval_poly_real_const_coeffs_from_power_basis_reference::<R, B, A, G, H>(
-            module,
-            res,
-            power_basis,
-            poly,
-            tsk,
-            scratch,
-        )
+        POLY_CALLS.set(POLY_CALLS.get() + 1);
+        carry::with_marked_bytes(POLY_EXTRA.get(), scratch, |rest| {
+            let fold = poly.program(true).is_some() && power_basis.has_power(poly.degree());
+            let compiled = poly
+                .program(fold)
+                .ok_or_else(|| anyhow::anyhow!("the polynomial carries no compiled program"))?;
+            let inputs = compiled
+                .powers()
+                .iter()
+                .map(|&n| power_basis.get(n))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let encoded = compiled.program().bind(baby_step_tables(poly))?;
+            CKKSFactoredPolynomialEvaluationOps::<Self, Standard>::ckks_eval_poly_factored(
+                module, res, &inputs, &encoded, tsk, rest,
+            )
+        })
     }
 }
-
-unsafe impl CKKSComplexPolynomialEvaluationImpl for OverrideBackend {
-    fn ckks_eval_poly_complex_const_coeffs_from_power_basis<R, C, A, G, H>(
-        module: &Module<Self>,
-        res: &mut R,
-        power_basis: &G,
-        poly: &ComplexBSGSPolynomial<C>,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> CKKSResult<()>
-    where
-        R: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
-        C: GLWEToBackendRef<Self> + GLWEInfos + BSGSMeta + CKKSCtBounds + IntPolyInfos + CKKSMaskedConstants<Self>,
-        A: GLWEToBackendRef<Self> + CKKSCtBounds + BSGSMeta,
-        G: PowerBasisHelper<Self, A>,
-        H: GetTensorKey<Self>,
-    {
-        COMPLEX_CALLS.with(|calls| calls.set(calls.get() + 1));
-        CKKSComplexPolynomialEvaluationReference::ckks_eval_poly_complex_const_coeffs_from_power_basis_reference::<R, C, A, G, H>(
-            module,
-            res,
-            power_basis,
-            poly,
-            tsk,
-            scratch,
-        )
-    }
-}
+poulpy_ckks::impl_ckks_eval_mod_reference_full!(OverrideBackend, ConjugateInvariant);
 
 unsafe impl CKKSEvalModImpl<Standard> for OverrideBackend {
     fn ckks_eval_mod_tmp_bytes<R, C, P, F, T>(module: &Module<Self>, res: &R, ct: &C, params: &EvalMod<F, P>, tsk: &T) -> usize
     where
         R: CKKSCtBounds,
         C: CKKSCtBounds,
-        P: CKKSCtBounds,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         if EVAL_MOD_FORWARD.get() {
@@ -265,7 +288,7 @@ unsafe impl CKKSEvalModImpl<Standard> for OverrideBackend {
     where
         R: GLWEToBackendMut<Self, Standard> + GLWEToBackendRef<Self, Standard> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
         C: GLWEToBackendMut<Self, Standard> + GLWEToBackendRef<Self, Standard> + CKKSCtBounds,
-        P: GLWEToBackendRef<Self, Standard> + IntPolyInfos + CKKSCtBounds + BSGSMeta + CKKSMaskedConstants<Self>,
+        P: IntPolyInfos + CKKSCtBounds + BSGSMeta + GLWEToBackendRef<Self>,
         H: GetTensorKey<Self, Standard>,
     {
         EVAL_MOD_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -287,25 +310,36 @@ impl<BE: Backend> GetTensorKey<BE, Standard> for NoTensorKey {
     }
 }
 
-fn polynomial(module: &Module<OverrideBackend>) -> BSGSPolynomial<CKKSPlaintextOwned<OverrideBackend>> {
-    use poulpy_ckks::polynomial::{Basis, Polynomial, SplitStrategy};
+fn polynomial() -> BSGSPolynomial<CKKSPlaintextOwned<OverrideBackend>> {
+    use poulpy_ckks::polynomial::{Basis, CKKSPolynomialEncode, Polynomial, SplitStrategy};
     Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])
-        .decompose_bsgs_with(SplitStrategy::MinDepth, |coeffs| -> anyhow::Result<_> {
-            let mut pt = module.ckks_plaintext_alloc(coeffs.len().into(), 16usize.into(), 32usize.into());
-            pt.set_meta(GLWEPlaintextMeta {
-                scale: Scale::Log(8),
-                ..Default::default()
-            });
-            Ok(pt)
-        })
+        .encode_bsgs_with(
+            &Module::<HostBytesBackend>::new(64),
+            16usize.into(),
+            CoeffsMeta::from_delta_budget(8, 24),
+            SplitStrategy::MinDepth,
+        )
         .unwrap()
 }
 
-/// Real and complex one-shot evaluations enter their own prepared overrides once each, on exactly the documented
-/// all-operations bound, which the overriding copy sets, and give the oracle's outputs.
+/// [`polynomial`] with the same imaginary part, each constant one complex plaintext.
+fn complex_polynomial() -> BSGSPolynomial<CKKSPlaintextOwned<OverrideBackend>> {
+    use poulpy_ckks::polynomial::{Basis, ComplexPolynomial, SplitStrategy};
+    ComplexPolynomial::new(Basis::Monomial, vec![0.0f64, 1.0], vec![0.0f64, 1.0])
+        .encode_bsgs_with(
+            &Module::<HostBytesBackend>::new(64),
+            16usize.into(),
+            CoeffsMeta::from_delta_budget(8, 24),
+            SplitStrategy::MinDepth,
+        )
+        .unwrap()
+}
+
+/// One-shot evaluations of real and complex constants enter the selected polynomial and factored hooks, and core's
+/// factored evaluation, once each, the hooks behind their marked regions, on exactly their query, which takes each hook's extra and the overriding copy's, and
+/// give the oracle's outputs; calls the one-shot entry refuses enter neither hook.
 #[test]
-fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
-    use poulpy_ckks::polynomial::ComplexBSGSPolynomial;
+fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
     let module_ref = Module::<FFT64Oracle>::new(64);
     let module_test = Module::<OverrideBackend>::new(64);
     let layout = CKKSLayout {
@@ -329,76 +363,99 @@ fn one_shot_polynomials_dispatch_to_independent_prepared_overrides() {
         dnum: 4usize.into(),
         k_digit: 16usize.into(),
     };
-    let coeff_meta = CKKSLayout {
-        glwe_layout: GLWELayout {
-            n: 2usize.into(),
-            base2k: 16usize.into(),
-            k: 32usize.into(),
-            rank: 0usize.into(),
-        },
-        meta: GLWEPlaintextMeta {
-            scale: Scale::Log(8),
-            log_sparsity: 0,
-            ..Default::default()
-        },
-    };
-    let bytes = module_test.ckks_all_ops_tmp_bytes(&src, &coeff_meta, &key_infos);
-    // The ordinary reference families use less than COPY_WORKSPACE here.
-    assert_eq!(
-        bytes,
-        <Module<OverrideBackend> as CKKSCopyOps<OverrideBackend, Standard>>::ckks_copy_tmp_bytes(&module_test, &src, &src)
-    );
-    let bytes_ref = module_ref.ckks_all_ops_tmp_bytes(&src, &coeff_meta, &key_infos);
-    let real = polynomial(&module_test);
-    let complex = ComplexBSGSPolynomial {
-        re: polynomial(&module_test),
-        im: polynomial(&module_test),
-    };
+    let copy_bytes =
+        <Module<OverrideBackend> as CKKSCopyOps<OverrideBackend, Standard>>::ckks_copy_tmp_bytes(&module_test, &src, &src);
+    for (poly, label) in [(polynomial(), "real constants"), (complex_polynomial(), "complex constants")] {
+        let mut want = fixture_ciphertext(&module_ref, &layout, 62);
+        let bytes_ref = <Module<FFT64Oracle> as CKKSPolynomialEvaluationOps<FFT64Oracle, Standard>>::ckks_eval_poly_tmp_bytes(
+            &module_ref,
+            &want,
+            &src,
+            &poly,
+            &key_infos,
+        );
+        with_scratch::<FFT64Oracle, _>(bytes_ref, |s| {
+            module_ref.ckks_eval_poly(&mut want, &src, &poly, &NoTensorKey, s)
+        })
+        .unwrap();
+        let mut dst = fixture_ciphertext(&module_test, &layout, 62);
+        let bytes = <Module<OverrideBackend> as CKKSPolynomialEvaluationOps<OverrideBackend, Standard>>::ckks_eval_poly_tmp_bytes(
+            &module_test,
+            &dst,
+            &src,
+            &poly,
+            &key_infos,
+        );
+        // The ordinary reference families use less than COPY_WORKSPACE here.
+        assert!(bytes >= copy_bytes, "{label}: the query misses the overriding copy's");
+        for (extra, default) in [(&POLY_EXTRA, POLY_EXTRA_DEFAULT), (&FACTORED_EXTRA, FACTORED_EXTRA_DEFAULT)] {
+            carry::assert_query_takes_extra(
+                label,
+                |bytes| extra.set(bytes),
+                || {
+                    <Module<OverrideBackend> as CKKSPolynomialEvaluationOps<OverrideBackend, Standard>>::ckks_eval_poly_tmp_bytes(
+                        &module_test,
+                        &dst,
+                        &src,
+                        &poly,
+                        &key_infos,
+                    )
+                },
+            );
+            extra.set(default);
+        }
+        let core = &counted_trace::CORE_FACTORED_CALLS;
+        let calls = || (POLY_CALLS.get(), FACTORED_CALLS.get(), core.get());
+        let reset = || [&POLY_CALLS, &FACTORED_CALLS, core].iter().for_each(|counter| counter.set(0));
+        reset();
+        with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s))
+            .unwrap();
+        assert_eq!(calls(), (1, 1, 1), "{label}");
+        assert_eq!(
+            snapshot::<OverrideBackend, _, Standard>(&dst),
+            snapshot::<FFT64Oracle, _, Standard>(&want),
+            "ckks_eval_poly, {label}"
+        );
 
-    let mut want = fixture_ciphertext(&module_ref, &layout, 62);
-    with_scratch::<FFT64Oracle, _>(bytes_ref, |s| {
-        module_ref.ckks_eval_poly_real_const_coeffs(&mut want, &src, &real, &NoTensorKey, s)
-    })
-    .unwrap();
-    let mut dst = fixture_ciphertext(&module_test, &layout, 62);
-    REAL_CALLS.set(0);
-    FACTORED_CALLS.set(0);
-    with_scratch::<OverrideBackend, _>(bytes, |s| {
-        module_test.ckks_eval_poly_real_const_coeffs(&mut dst, &src, &real, &NoTensorKey, s)
-    })
-    .unwrap();
-    assert_eq!(REAL_CALLS.get(), 1);
-    assert_eq!(FACTORED_CALLS.get(), 1);
-    assert_eq!(
-        snapshot::<OverrideBackend, _, Standard>(&dst),
-        snapshot::<FFT64Oracle, _, Standard>(&want),
-        "ckks_eval_poly_real_const_coeffs"
-    );
-
-    let mut want = fixture_ciphertext(&module_ref, &layout, 62);
-    with_scratch::<FFT64Oracle, _>(bytes_ref, |s| {
-        module_ref.ckks_eval_poly_complex_const_coeffs(&mut want, &src, &complex, &NoTensorKey, s)
-    })
-    .unwrap();
-    let mut dst = fixture_ciphertext(&module_test, &layout, 62);
-    COMPLEX_CALLS.set(0);
-    FACTORED_CALLS.set(0);
-    with_scratch::<OverrideBackend, _>(bytes, |s| {
-        module_test.ckks_eval_poly_complex_const_coeffs(&mut dst, &src, &complex, &NoTensorKey, s)
-    })
-    .unwrap();
-    assert_eq!(COMPLEX_CALLS.get(), 1);
-    assert_eq!(FACTORED_CALLS.get(), 1);
-    assert_eq!(
-        snapshot::<OverrideBackend, _, Standard>(&dst),
-        snapshot::<FFT64Oracle, _, Standard>(&want),
-        "ckks_eval_poly_complex_const_coeffs"
-    );
+        reset();
+        let short = with_scratch::<OverrideBackend, _>(bytes - 1, |s| {
+            module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s)
+        })
+        .unwrap_err();
+        assert_ckks_internal(
+            label,
+            &short,
+            &format!("ckks_eval_poly needs a scratch arena of {bytes} bytes, got {}", bytes - 1),
+        );
+        let mut wide = fixture_ciphertext(
+            &module_test,
+            &CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: 128usize.into(),
+                    ..layout.glwe_layout
+                },
+                meta: layout.meta,
+            },
+            63,
+        );
+        let above =
+            with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut wide, &src, &poly, &NoTensorKey, s))
+                .unwrap_err();
+        assert_ckks_error(
+            label,
+            &above,
+            CKKSCompositionError::InvalidOperand {
+                op: "ckks_eval_poly",
+                reason: "operand degree exceeds the module degree".into(),
+            },
+        );
+        assert_eq!(calls(), (0, 0, 0), "{label}: a refused evaluation entered a hook");
+    }
 }
 
 #[test]
 fn eval_mod_dispatch_uses_its_independent_scratch_query() {
-    use poulpy_ckks::layouts::eval_mod::{EvalMod, EvalModBsgs, EvalModPlan, EvalModPoly};
+    use poulpy_ckks::layouts::eval_mod::{EvalMod, EvalModPlan, EvalModPoly};
     use poulpy_ckks::polynomial::{Basis, Polynomial, SplitStrategy};
     let module = Module::<OverrideBackend>::new(64);
     let mut src = module.ckks_ciphertext_alloc(16usize.into(), 64usize.into());
@@ -424,7 +481,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
         ),
         range_extension_consts: None,
         f_mod_input_offset: None,
-        f_mod_bsgs: EvalModBsgs::Real(polynomial(&module)),
+        f_mod_bsgs: polynomial(),
         f_mod_inv_bsgs: None,
         f_mod_poly: EvalModPoly::Real(Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])),
         f_mod_inv_poly: None,
@@ -461,11 +518,11 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
 fn eval_mod_reference_sizes_the_final_destination_copy() {
     use poulpy_ckks::{
         CKKSInfos,
-        layouts::eval_mod::{EvalMod, EvalModBsgs, EvalModPlan, EvalModPoly},
-        polynomial::{Basis, CKKSPolynomialEncode, ComplexBSGSPolynomial, ComplexPolynomial, Polynomial, SplitStrategy},
+        layouts::eval_mod::{EvalMod, EvalModPlan, EvalModPoly, EvalModType},
+        polynomial::{Basis, CKKSPolynomialEncode, ComplexPolynomial, Polynomial, SplitStrategy},
         reference::eval_mod::{CKKSEvalModReference, ckks_eval_mod_tmp_bytes_reference},
     };
-    use poulpy_hal::layouts::{HostBytesBackend, ZnxViewMut};
+    use poulpy_hal::layouts::ZnxViewMut;
     let module_test = Module::<OverrideBackend>::new(64);
     let module_ref = Module::<FFT64Oracle>::new(64);
     let host = Module::<HostBytesBackend>::new(64);
@@ -476,6 +533,7 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
             .encode_bsgs_with(&host, 16usize.into(), coeff_meta, SplitStrategy::MinDepth)
             .unwrap()
     };
+    let complex_poly = || ComplexPolynomial::new(Basis::Monomial, vec![0.125, 0.5], vec![0.125, 0.5]);
     let key_infos = GLWETensorKeyLayout {
         n: 64usize.into(),
         base2k: 16usize.into(),
@@ -494,20 +552,27 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
     let source_before = snapshot::<OverrideBackend, _, Standard>(&src);
     for (complex, inverse) in [(false, false), (true, false), (false, true)] {
         let params = EvalMod {
-            plan: EvalModPlan::complex_exponential(1, 1, 0, SplitStrategy::MinDepth, coeff_meta, 16),
+            plan: EvalModPlan {
+                // A real polynomial takes a cosine plan, whose range extension composes the inverse.
+                eval_mod_type: if complex {
+                    EvalModType::ExpCmplx
+                } else {
+                    EvalModType::CosCheby
+                },
+                ..EvalModPlan::complex_exponential(1, 1, 0, SplitStrategy::MinDepth, coeff_meta, 16)
+            },
             range_extension_consts: None,
             f_mod_input_offset: None,
             f_mod_bsgs: if complex {
-                EvalModBsgs::Complex(ComplexBSGSPolynomial {
-                    re: encoded(),
-                    im: encoded(),
-                })
+                complex_poly()
+                    .encode_bsgs_with(&host, 16usize.into(), coeff_meta, SplitStrategy::MinDepth)
+                    .unwrap()
             } else {
-                EvalModBsgs::Real(encoded())
+                encoded()
             },
             f_mod_inv_bsgs: inverse.then(encoded),
             f_mod_poly: if complex {
-                EvalModPoly::Complex(ComplexPolynomial::new(Basis::Monomial, vec![0.125, 0.5], vec![0.125, 0.5]))
+                EvalModPoly::Complex(complex_poly())
             } else {
                 EvalModPoly::Real(poly())
             },
@@ -1166,24 +1231,4 @@ fn ckks_round_reference_dispatches_shaping_correction() {
         snapshot::<OverrideBackend, _, _>(&dst),
         snapshot::<crate::FFT64Portable, _, _>(&expected)
     );
-}
-
-#[test]
-fn replicated_conversions_enter_the_round_hook() {
-    let params = poulpy_ckks::test_suite::BASE19_PARAMS_F64;
-    let module = Module::<OverrideBackend>::new(params.n as u64);
-    let host = Module::<poulpy_hal::layouts::HostBytesBackend>::new(params.n as u64);
-    ROUND_CALLS.with(|calls| calls.set(0));
-    SHAPING_CALLS.with(|calls| calls.set(0));
-    // Every conversion of the suite runs on an arena of exactly its query, so the round's marked extra fits only if
-    // the query takes it.
-    poulpy_ckks::test_suite::replicated::test_replicated_conversions_round_trip::<OverrideBackend, f64, Standard>(
-        params, &module, &host,
-    )
-    .unwrap();
-    // One round onto the replicated layout per conversion to it, into a wide and a narrow destination, at the module
-    // degree and at half of it, each with a shaping correction per half. The conversions back gather and trace
-    // without a round.
-    assert_eq!(ROUND_CALLS.with(Cell::get), 4);
-    assert_eq!(SHAPING_CALLS.with(Cell::get), 8);
 }

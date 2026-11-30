@@ -579,6 +579,10 @@ pub enum Rejection {
     MissingKey,
     /// `CKKSCompositionError::MissingRelinearizationKey`.
     MissingTensorKey,
+    /// `CKKSCompositionError::AutomorphismKeyTooNarrow`.
+    NarrowKey,
+    /// `CKKSCompositionError::RelinearizationKeyTooNarrow`.
+    NarrowTensorKey,
     /// A poulpy-ckks budget error, `InsufficientHomomorphicCapacity` or `MultiplicationPrecisionUnderflow`, raised by
     /// the poulpy-ckks operation named in its place, inside the implementation.
     Budget,
@@ -629,6 +633,8 @@ pub fn assert_rejected<T>(label: &str, op: &str, rejection: Rejection, result: C
         Some(CKKSCompositionError::InvalidOperand { op, .. }) => Some((Rejection::InvalidOperand, *op)),
         Some(CKKSCompositionError::MissingAutomorphismKey { op, .. }) => Some((Rejection::MissingKey, *op)),
         Some(CKKSCompositionError::MissingRelinearizationKey { op, .. }) => Some((Rejection::MissingTensorKey, *op)),
+        Some(CKKSCompositionError::AutomorphismKeyTooNarrow { op, .. }) => Some((Rejection::NarrowKey, *op)),
+        Some(CKKSCompositionError::RelinearizationKeyTooNarrow { op, .. }) => Some((Rejection::NarrowTensorKey, *op)),
         Some(
             CKKSCompositionError::InsufficientHomomorphicCapacity { op, .. }
             | CKKSCompositionError::MultiplicationPrecisionUnderflow { op, .. },
@@ -896,15 +902,20 @@ pub fn lt_key_uses<BE: Backend, Rg: Ring>(
 where
     Module<BE>: CKKSModuleInfos,
 {
-    let babies = lt.baby_steps().iter().map(|&rotation| (rotation, src_k));
+    let babies = lt.baby_galois().iter().map(|&galois| (galois, src_k));
     let giants = lt
         .giant_steps
         .iter()
         .filter(|gs| !gs.diagonals.is_empty())
-        .map(|gs| (gs.rot, res_k));
+        .map(|gs| (gs.galois, res_k));
     babies
         .chain(giants)
-        .map(|(rotation, k)| (module.ckks_galois_element::<Rg>(rotation), k))
+        .map(|(galois, k)| {
+            (
+                module.ckks_galois_element::<Rg>(poulpy_core::layouts::galois_parts(galois).1),
+                k,
+            )
+        })
         .collect()
 }
 
