@@ -38,7 +38,8 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
     /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
     /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use, core's
-    /// [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule). See [`GBFVLinearTransformation`].
+    /// [`LinearTransformationStrategy::Hypercube`](poulpy_core::layouts::LinearTransformationStrategy::Hypercube). See
+    /// [`GBFVLinearTransformation`].
     ///
     /// # Errors
     ///

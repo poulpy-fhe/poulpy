@@ -1,8 +1,9 @@
 //! CPU implementation of the GBFV encoding extension point.
 //!
 //! The working format is the fixed residue format, so the hooks run the host transform of
-//! [`ZqPlan`] on `UBig` values and carve nothing from the arena. A backend instantiates the
-//! encoder with [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
+//! [`ZqPlan`] on the residues' 64-bit words and carve nothing from the arena: a modulus of up to
+//! [`MAX_RESIDUE_WORDS`] words is served. A backend instantiates the encoder with
+//! [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
 
 use dashu_int::{IBig, UBig, ops::RemEuclid};
 use poulpy_gbfv::layouts::{read_residue, reduce, residue_limbs, write_residue};
@@ -61,54 +62,119 @@ fn slot_ntt_indices(log_n: usize) -> Vec<usize> {
     indices
 }
 
+/// The widest modulus [`GBFVEncodingPlans`] serves, in 64-bit words.
+pub const MAX_RESIDUE_WORDS: usize = 4;
+
+/// The transform of every degree up to an encoder's, by `log2(degree)`, on residues of `L`
+/// little-endian 64-bit words.
+struct WordPlans<const L: usize> {
+    transforms: Vec<ZqPlan<[u64; L]>>,
+}
+
+impl<const L: usize> WordPlans<L> {
+    fn new(q: &UBig, roots: &[UBig]) -> Self {
+        let q: [u64; L] = Self::words(q);
+        Self {
+            transforms: roots
+                .iter()
+                .enumerate()
+                .map(|(log_degree, root)| ZqPlan::new(1 << log_degree, &q, &Self::words(root)))
+                .collect(),
+        }
+    }
+
+    /// `value`, below `2^(64 L)`, on `L` words.
+    fn words(value: &UBig) -> [u64; L] {
+        let mut words: [u64; L] = [0; L];
+        words[..value.as_words().len()].copy_from_slice(value.as_words());
+        words
+    }
+
+    /// The coefficients of the polynomial of degree `2^log_n` taking the residue `a[pos]` at
+    /// the transform index `slot_indices[pos]`.
+    fn intt(&self, log_n: usize, slot_indices: &[usize], a: &[u8]) -> Vec<IBig> {
+        let mut work: Vec<[u64; L]> = vec![[0; L]; 1 << log_n];
+        for (pos, &index) in slot_indices.iter().enumerate() {
+            work[index] = Self::words(&read_residue(a, pos, L));
+        }
+        self.transforms[log_n].zq_intt(&mut work);
+        work.iter().map(|words| IBig::from(UBig::from_words(words))).collect()
+    }
+
+    /// Writes to `res[pos]` the value at the transform index `slot_indices[pos]` of the
+    /// polynomial of degree `2^log_n` with the coefficients `values`, each below the modulus.
+    fn ntt(&self, log_n: usize, slot_indices: &[usize], res: &mut [u8], values: impl Iterator<Item = UBig>) {
+        let mut work: Vec<[u64; L]> = values.map(|value| Self::words(&value)).collect();
+        self.transforms[log_n].zq_ntt(&mut work);
+        for (pos, &index) in slot_indices.iter().enumerate() {
+            write_residue(res, pos, L, &UBig::from_words(&work[index]));
+        }
+    }
+}
+
+/// [`WordPlans`] at the word count of a modulus.
+enum Transforms {
+    W1(WordPlans<1>),
+    W2(WordPlans<2>),
+    W3(WordPlans<3>),
+    W4(WordPlans<4>),
+}
+
+/// Runs `$body` on the [`WordPlans`] of `$transforms`, bound to `$plans`.
+macro_rules! with_word_plans {
+    ($transforms:expr, $plans:ident => $body:expr) => {
+        match $transforms {
+            Transforms::W1($plans) => $body,
+            Transforms::W2($plans) => $body,
+            Transforms::W3($plans) => $body,
+            Transforms::W4($plans) => $body,
+        }
+    };
+}
+
 /// The transform and the slot map of every degree up to an encoder's, by `log2(degree)`.
 pub struct GBFVEncodingPlans {
-    transforms: Vec<ZqPlan<UBig>>,
+    transforms: Transforms,
     slot_indices: Vec<Vec<usize>>,
-    limbs: usize,
     modulus: UBig,
 }
 
 impl GBFVEncodingPlans {
     /// Builds the plans for the modulus `q` and `roots[d]`, the root of degree `2^d`.
+    ///
+    /// # Panics
+    ///
+    /// On a modulus wider than [`MAX_RESIDUE_WORDS`] words, and as [`ZqPlan`] does.
     pub fn new(q: &UBig, roots: &[UBig]) -> Self {
+        let transforms: Transforms = match residue_limbs(q) {
+            1 => Transforms::W1(WordPlans::new(q, roots)),
+            2 => Transforms::W2(WordPlans::new(q, roots)),
+            3 => Transforms::W3(WordPlans::new(q, roots)),
+            4 => Transforms::W4(WordPlans::new(q, roots)),
+            limbs => panic!("a modulus of {limbs} words, the encoding serves 1 to {MAX_RESIDUE_WORDS}"),
+        };
         Self {
-            transforms: roots
-                .iter()
-                .enumerate()
-                .map(|(log_degree, root)| ZqPlan::new(1 << log_degree, q, root))
-                .collect(),
+            transforms,
             slot_indices: (0..roots.len()).map(slot_ntt_indices).collect(),
-            limbs: residue_limbs(q),
             modulus: q.clone(),
         }
     }
 
     /// Writes to `res` the coefficients of the polynomial taking the slot values `a`.
     pub fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8]) {
-        let n: usize = res.n();
-        let log_n: usize = n.trailing_zeros() as usize;
-        let mut work: Vec<UBig> = vec![UBig::ZERO; n];
-        for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
-            work[index] = read_residue(a, pos, self.limbs);
-        }
-        self.transforms[log_n].zq_intt(&mut work);
-        let mut values: Vec<IBig> = work.into_iter().map(IBig::from).collect();
+        let log_n: usize = res.n().trailing_zeros() as usize;
+        let slot_indices: &[usize] = &self.slot_indices[log_n];
+        let mut values: Vec<IBig> = with_word_plans!(&self.transforms, plans => plans.intt(log_n, slot_indices, a));
         write_column(res, 0, base2k, &mut values);
     }
 
     /// Writes to `res` the slot values of the polynomial `a`.
     pub fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize) {
-        let n: usize = a.n();
-        let log_n: usize = n.trailing_zeros() as usize;
-        let mut work: Vec<UBig> = read_column(a, 0, base2k)
-            .iter()
-            .map(|value| reduce(value, &self.modulus))
-            .collect();
-        self.transforms[log_n].zq_ntt(&mut work);
-        for (pos, &index) in self.slot_indices[log_n].iter().enumerate() {
-            write_residue(res, pos, self.limbs, &work[index]);
-        }
+        let log_n: usize = a.n().trailing_zeros() as usize;
+        let slot_indices: &[usize] = &self.slot_indices[log_n];
+        let column: Vec<IBig> = read_column(a, 0, base2k);
+        let values = column.iter().map(|value| reduce(value, &self.modulus));
+        with_word_plans!(&self.transforms, plans => plans.ntt(log_n, slot_indices, res, values));
     }
 }
 

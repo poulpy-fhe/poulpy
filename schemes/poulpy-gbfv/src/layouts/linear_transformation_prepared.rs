@@ -3,7 +3,7 @@
 use dashu_int::ops::{BitTest, UnsignedAbs};
 use poulpy_core::{
     LinearTransformationPrepared,
-    layouts::{Base2K, GLWEPlaintextLayout, LinearTransformationPlan, TorusPrecision},
+    layouts::{Base2K, GLWEPlaintextLayout, LinearTransformationPlan, TorusPrecision, galois_is_identity, galois_of_rotation},
 };
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
@@ -95,22 +95,22 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
         &self.transform
     }
 
-    /// The baby rotations, the identity `0` first, then increasing: those the baby-step cache
-    /// holds.
-    pub fn baby_steps(&self) -> Vec<i64> {
-        self.plan().baby_steps
+    /// The Galois elements of the baby steps, the identity first, then in core's order: those
+    /// the baby-step cache holds.
+    pub fn baby_galois(&self) -> Vec<i64> {
+        self.plan().baby_galois
     }
 
-    /// The giant rotations, increasing.
-    pub(crate) fn giant_steps(&self) -> Vec<i64> {
-        self.plan().giant_steps
+    /// The Galois elements of the giant steps, in core's order.
+    pub(crate) fn giant_galois(&self) -> Vec<i64> {
+        self.plan().giant_galois
     }
 
-    /// The schedule of the evaluation: the baby rotations, one key each, and the giant ones.
+    /// The schedule of the evaluation: the baby steps, one key each, and the giant ones.
     pub(crate) fn plan(&self) -> LinearTransformationPlan {
         let mut plan: LinearTransformationPlan = self.transform.index();
-        plan.baby_steps.retain(|&b| b != 0);
-        plan.baby_steps.insert(0, 0);
+        plan.baby_galois.retain(|&b| !galois_is_identity(b));
+        plan.baby_galois.insert(0, galois_of_rotation(0));
         plan
     }
 

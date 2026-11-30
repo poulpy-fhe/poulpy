@@ -9,7 +9,8 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::layouts::{
-    Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, hypercube_rotation,
+    Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, galois_at,
+    galois_from_parts, galois_parts,
 };
 use poulpy_hal::layouts::{Backend, Module};
 
@@ -65,9 +66,9 @@ where
     precompute_linear_transformation_at(module, encoder, matrix, 512, folding, defining_modulus)
 }
 
-/// The Galois element of core's rotation `r` at degree `n`: `sign(r) 5^|r|` modulo `2n`.
-fn rotation_galois(r: i64, n: usize) -> i64 {
-    poulpy_hal::layouts::galois_element(r, 2 * n as i64)
+/// The Galois element at degree `n` of the step `p`, held as core holds it: `(-1)^c (5^j mod 2n)`.
+fn step_galois(p: i64, n: usize) -> i64 {
+    galois_at(p, 2 * n as i64)
 }
 
 /// The evaluation of `map` at the ring element `v` of a degree `n` the map's divides, in the
@@ -89,31 +90,27 @@ fn evaluate_linear_transformation_unreduced(map: &GBFVLinearTransformation, v: &
     for gs in &map.transform().giant_steps {
         let mut inner: Vec<IBig> = vec![IBig::ZERO; n];
         for d in &gs.diagonals {
-            let rotated: Vec<IBig> = ring_automorphism(v, rotation_galois(d.baby, n));
+            let rotated: Vec<IBig> = ring_automorphism(v, step_galois(d.baby_galois, n));
             inner = sum(&inner, &negacyclic_product(&embedded(&d.plaintext, n), &rotated));
         }
-        res = sum(&res, &ring_automorphism(&inner, rotation_galois(gs.rot, n)));
+        res = sum(&res, &ring_automorphism(&inner, step_galois(gs.galois, n)));
     }
     res
 }
 
-/// The coordinate `(i, j)`, `j` modulo `order`, of core's rotation `r`, the inverse of
-/// `hypercube_rotation`.
-fn rotation_coordinate(r: i64, order: i64) -> (i64, i64) {
-    match r {
-        r if r == hypercube_rotation((1, 0)) => (1, 0),
-        r if r < 0 => (1, (-r).rem_euclid(order)),
-        r => (0, r.rem_euclid(order)),
-    }
+/// The coordinate `(i, j)`, `j` modulo `order`, of the step `p`, `X -> X^((-1)^i 5^j)`.
+fn step_coordinate(p: i64, order: i64) -> (i64, i64) {
+    let (conjugate, rotation) = galois_parts(p);
+    (i64::from(conjugate), rotation % order)
 }
 
-/// Whether `map` applies an automorphism `X -> X^(-5^j)`: a negative rotation.
+/// Whether `map` applies an automorphism `X -> X^(-5^j)`: a step that conjugates.
 fn uses_minus(map: &GBFVLinearTransformation) -> bool {
     map.transform()
         .giant_steps
         .iter()
-        .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby).chain([gs.rot]))
-        .any(|r| r < 0)
+        .flat_map(|gs| gs.diagonals.iter().map(|d| d.baby_galois).chain([gs.galois]))
+        .any(|p| galois_parts(p).0)
 }
 
 /// The ring element of degree 512 whose slots, in the natural order, are `slots` repeated.
@@ -281,22 +278,22 @@ where
     let by_t: GBFVLinearTransformation = precompute_linear_transformation(module, &encoder, &matrix, None, Some(&t)).unwrap();
     let p: IBig = IBig::from(LT_P);
     let (a, b, c) = (plain.transform(), by_p.transform(), by_t.transform());
-    assert_eq!(a.baby_steps, b.baby_steps, "one schedule");
-    assert_eq!(a.baby_steps, c.baby_steps, "one schedule");
+    assert_eq!(a.baby_galois, b.baby_galois, "one schedule");
+    assert_eq!(a.baby_galois, c.baby_galois, "one schedule");
     let order: i64 = 8;
     for ((ga, gb), gc) in a.giant_steps.iter().zip(&b.giant_steps).zip(&c.giant_steps) {
-        assert_eq!((ga.rot, gb.rot), (gc.rot, gc.rot));
+        assert_eq!((ga.galois, gb.galois), (gc.galois, gc.galois));
         for ((da, db), dc) in ga.diagonals.iter().zip(&gb.diagonals).zip(&gc.diagonals) {
-            assert_eq!((da.baby, db.baby), (dc.baby, dc.baby));
+            assert_eq!((da.baby_galois, db.baby_galois), (dc.baby_galois, dc.baby_galois));
             for (x, y) in da.plaintext.iter().zip(&db.plaintext) {
                 assert!((x - y) % &p == IBig::ZERO, "the flattening modulo p moves by multiples of p");
                 assert!((y.unsigned_abs() << 1) <= UBig::from(LT_P), "flattened modulo p");
             }
             // The constant is `sigma_(g^-1 e)` of the flattened `sigma_e^-1(c_e)`, `e = g b`
             // up to the powers `5^order`.
-            let (cb, cg) = (rotation_coordinate(dc.baby, order), rotation_coordinate(gc.rot, order));
-            let e: i64 = rotation_galois(hypercube_rotation(((cb.0 + cg.0) % 2, (cb.1 + cg.1) % order)), 512);
-            let shift: i64 = galois_inverse(e, 512) * rotation_galois(gc.rot, 512) % 1024;
+            let (cb, cg) = (step_coordinate(dc.baby_galois, order), step_coordinate(gc.galois, order));
+            let e: i64 = step_galois(galois_from_parts((cb.0 + cg.0) % 2 == 1, (cb.1 + cg.1) % order), 512);
+            let shift: i64 = galois_inverse(e, 512) * step_galois(gc.galois, 512) % 1024;
             let back: Vec<IBig> = ring_automorphism(&dc.plaintext, shift);
             assert_eq!(t.flatten(&back).unwrap(), back, "flattened modulo X^32 - 2");
         }

@@ -1,7 +1,7 @@
 //! The encoding of a slot matrix into a linear transformation, on the host: its generalized diagonals, encoded
-//! by the batch encoder and scheduled by core's hypercube baby-step giant-step split.
+//! by the batch encoder and scheduled by core's hypercube strategy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, ensure};
 use dashu_int::{
@@ -9,13 +9,13 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    BsgsRotations, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+    LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
     layouts::{
-        Base2K, GLWEToBackendMut, GLWEToBackendRef, HypercubeCoordinate, HypercubeSchedule, TorusPrecision,
-        hypercube_bsgs_schedule, hypercube_rotation,
+        Base2K, GLWEToBackendMut, GLWEToBackendRef, LinearTransformationLayout, LinearTransformationPlan,
+        LinearTransformationStrategy, TorusPrecision, galois_at, galois_compose, galois_from_parts, galois_parts,
     },
 };
-use poulpy_hal::layouts::{ScratchArena, galois_element};
+use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -73,13 +73,21 @@ where
     check_scratch(OP, module.gbfv_encoding_host_tmp_bytes(n, encoder), scratch.available())?;
 
     let half: usize = dim / 2;
-    let mut diagonals: BTreeMap<HypercubeCoordinate, Vec<UBig>> = BTreeMap::new();
+    // The diagonal of `X -> X^((-1)^i 5^j)`, `j` in `[0, half)`, under its Galois element.
+    let mut diagonals: BTreeMap<i64, Vec<UBig>> = BTreeMap::new();
     for (r, c, value) in matrix.entries() {
         let i: usize = (c % 2 + 2 - r % 2) % 2;
         let j: usize = (c / 2 + half - r / 2) % half;
-        diagonals.entry((i as i64, j as i64)).or_insert_with(|| vec![UBig::ZERO; dim])[r] = value.clone();
+        diagonals
+            .entry(galois_from_parts(i == 1, j as i64))
+            .or_insert_with(|| vec![UBig::ZERO; dim])[r] = value.clone();
     }
-    let schedule: HypercubeSchedule = hypercube_bsgs_schedule(&diagonals.keys().copied().collect(), half as i64);
+    let plan: LinearTransformationPlan = LinearTransformationLayout {
+        galois: diagonals.keys().copied().collect(),
+        slots: half,
+        strategy: LinearTransformationStrategy::Hypercube,
+    }
+    .index();
 
     let base2k: Base2K = Base2K(STAGE_BASE2K as u32);
     let stage_k = |bits: usize| TorusPrecision(bits.next_multiple_of(STAGE_BASE2K) as u32);
@@ -106,11 +114,13 @@ where
     };
 
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), base2k, width);
-    let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(schedule.len());
-    let mut baby_steps: BTreeSet<i64> = BTreeSet::new();
-    for (giant, covered) in &schedule {
-        let mut diagonals_of_giant: Vec<LinearTransformationDiagonal<Vec<IBig>>> = Vec::with_capacity(covered.len());
-        for &(baby, e) in covered {
+    let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(plan.giant_galois.len());
+    for (&giant, babies) in plan.giant_galois.iter().zip(&plan.index) {
+        let mut diagonals_of_giant: Vec<LinearTransformationDiagonal<Vec<IBig>>> = Vec::with_capacity(babies.len());
+        for &baby in babies {
+            // The diagonal the two steps cover: their composition, its rotation modulo `half`.
+            let (conjugate, rotation) = galois_parts(galois_compose(giant, baby));
+            let e: i64 = galois_from_parts(conjugate, rotation % half as i64);
             let diagonal: &[UBig] = &diagonals[&e];
             let slots: Vec<IBig> = (0..n)
                 .map(|k| {
@@ -125,15 +135,13 @@ where
                 .gbfv_encode_slots_host(&mut pt, &slots, 1, encoder, scratch)
                 .map_err(|e| anyhow!("{OP}: {e}"))?;
             let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
-            let b: i64 = hypercube_rotation(baby);
-            baby_steps.insert(b);
             diagonals_of_giant.push(LinearTransformationDiagonal {
-                baby: b,
-                plaintext: giant_constant(&c_e, e, *giant, defining_modulus, q).map_err(|e| anyhow!("{OP}: {e}"))?,
+                baby_galois: baby,
+                plaintext: giant_constant(&c_e, e, giant, defining_modulus, q).map_err(|e| anyhow!("{OP}: {e}"))?,
             });
         }
         giant_steps.push(LinearTransformationGiantStep {
-            rot: hypercube_rotation(*giant),
+            galois: giant,
             diagonals: diagonals_of_giant,
         });
     }
@@ -143,30 +151,24 @@ where
         modulus: q.clone(),
         defining_modulus: defining_modulus.cloned(),
         transform: LinearTransformation {
-            // Core wants the identity first.
-            baby_steps: [0].into_iter().chain(baby_steps.into_iter().filter(|&b| b != 0)).collect(),
+            baby_galois: plan.baby_galois,
             giant_steps,
-            rotations: BsgsRotations::PerRotation,
+            rotations: plan.rotations,
         },
     })
 }
 
-/// Magma's constant of the diagonal `e` for the giant `g`, `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`,
+/// Magma's constant of the diagonal `e` for the giant `g`, both Galois elements as core holds
+/// them, `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`,
 /// `c_e` the encoded and folded diagonal at degree `n`, `dm` the defining modulus, or the
 /// centered residue modulo `q` without one. As `sigma(Flatten(x, dm)) = Flatten(sigma(x),
 /// sigma(dm))`, it is computed by flattening modulo `dm` itself:
 /// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
-fn giant_constant(
-    c_e: &[IBig],
-    e: HypercubeCoordinate,
-    g: HypercubeCoordinate,
-    defining_modulus: Option<&GBFVPlaintextModulus>,
-    q: &UBig,
-) -> Result<Vec<IBig>> {
+fn giant_constant(c_e: &[IBig], e: i64, g: i64, defining_modulus: Option<&GBFVPlaintextModulus>, q: &UBig) -> Result<Vec<IBig>> {
     let n: usize = c_e.len();
     let two_n: i64 = 2 * n as i64;
-    let galois = |c: HypercubeCoordinate| galois_element(hypercube_rotation(c), two_n).rem_euclid(two_n);
-    let (e, g): (i64, i64) = (galois(e), galois(g));
+    // The elements at the degree of the constants, in `[0, 2n)`.
+    let (e, g): (i64, i64) = (galois_at(e, two_n).rem_euclid(two_n), galois_at(g, two_n).rem_euclid(two_n));
     let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
     let flat: Vec<IBig> = match defining_modulus {
         Some(dm) => dm.flatten(&u)?,

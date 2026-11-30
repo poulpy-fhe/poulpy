@@ -1,6 +1,6 @@
 //! The evaluation of GBFV linear transformations, composed of core operations.
 //!
-//! A map is one core BSGS transform of integer constants, in Magma's schedule, whose rotations
+//! A map is one core BSGS transform of integer constants, in Magma's schedule, whose steps
 //! include the automorphisms `X -> X^(-5^j)` and `X -> X^-1`. Each constant `c` is stored as
 //! `c 2^-k_c` at the width `k_c` of the map, and every product is taken at the offset `k_c`,
 //! which multiplies the ciphertext by `c` exactly, as a GBFV plaintext multiplication does.
@@ -12,12 +12,13 @@ use poulpy_core::{
     api::GLWELinearTransformationBabyStepsBytesOf,
     layouts::{
         Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
-        GetTensorKey, LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+        GetTensorKey, LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, galois_at,
+        galois_is_identity, galois_of_rotation,
     },
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Module, ScratchArena, galois_element},
+    layouts::{Backend, Module, ScratchArena},
 };
 
 use crate::layouts::{
@@ -74,11 +75,14 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             for d in &gs.diagonals {
                 upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut staged), &d.plaintext);
                 let mut one: LinearTransformation<GBFVPlaintextOwned<BE>> = LinearTransformation {
-                    baby_steps: if d.baby == 0 { vec![0] } else { vec![0, d.baby] },
+                    baby_galois: match galois_is_identity(d.baby_galois) {
+                        true => vec![galois_of_rotation(0)],
+                        false => vec![galois_of_rotation(0), d.baby_galois],
+                    },
                     giant_steps: vec![LinearTransformationGiantStep {
-                        rot: gs.rot,
+                        galois: gs.galois,
                         diagonals: vec![LinearTransformationDiagonal {
-                            baby: d.baby,
+                            baby_galois: d.baby_galois,
                             plaintext: staged,
                         }],
                     }],
@@ -121,7 +125,7 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             .expect("gbfv linear transformation: scratch size overflows usize")
     }
 
-    /// Writes the map of `a` into `res`: core's preparation of the baby rotations into a cache
+    /// Writes the map of `a` into `res`: core's preparation of the baby steps into a cache
     /// from the arena, then core's evaluation of the transform into `res` at the offset of the
     /// width of the constants. `res` records the plaintext modulus of `a` and no noise estimate.
     /// Refuses, before writing, the operands
@@ -143,11 +147,11 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     {
         const OP: &str = "gbfv_linear_transformation_eval";
         let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?.clone();
-        // The keys core looks up: the baby rotations covering `a`, the giant ones covering `res`.
+        // The keys core looks up: the baby steps covering `a`, the giant ones covering `res`.
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
-        for (rotations, k) in [(map.baby_steps(), a.k()), (map.giant_steps(), res.k())] {
-            for r in rotations.into_iter().filter(|&r| r != 0) {
-                let galois: i64 = galois_element(r, 2 * a.n().as_usize() as i64);
+        for (steps, k) in [(map.baby_galois(), a.k()), (map.giant_galois(), res.k())] {
+            for p in steps.into_iter().filter(|&p| !galois_is_identity(p)) {
+                let galois: i64 = galois_at(p, 2 * a.n().as_usize() as i64);
                 key_layouts.push(check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout());
             }
         }

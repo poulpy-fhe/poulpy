@@ -18,9 +18,10 @@ use super::GBFVPlaintextModulus;
 /// `M v = sum_e diag_e * sigma_e(v)`, slot by slot.
 ///
 /// The automorphisms, `j` modulo `dim / 2`, are scheduled by Magma's baby-step giant-step
-/// split, core's [`hypercube_bsgs_schedule`](poulpy_core::layouts::hypercube_bsgs_schedule), in
-/// core's rotations ([`hypercube_rotation`](poulpy_core::layouts::hypercube_rotation)). See
-/// [`Self::transform`].
+/// split, core's
+/// [`LinearTransformationStrategy::Hypercube`](poulpy_core::layouts::LinearTransformationStrategy::Hypercube),
+/// and named by their Galois elements as core holds them
+/// ([`galois_from_parts`](poulpy_core::layouts::galois_from_parts)). See [`Self::transform`].
 ///
 /// The constant of the diagonal `e`, for baby `b` and giant `g`, is Magma's
 /// `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, computed as
@@ -58,16 +59,17 @@ impl GBFVLinearTransformation {
         self.defining_modulus.as_ref()
     }
 
-    /// The diagonals in core's BSGS form: the baby rotations, and per giant rotation its
-    /// constants, each with its baby rotation, in the rotations of the schedule (see the type).
+    /// The diagonals in core's BSGS form: the baby steps, and per giant step its constants, each
+    /// with its baby step, by the Galois elements of the schedule (see the type).
     pub fn transform(&self) -> &LinearTransformation<Vec<IBig>> {
         &self.transform
     }
 
     /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
-    /// applies, other than the identity, increasing: `sign(r) (5^|r| mod 2 ring_n)` for its
-    /// non-zero baby and giant rotations `r`, as core looks their keys up, so `-1` for
-    /// `X -> X^-1`. These are the automorphism keys it needs.
+    /// applies, other than the identity, increasing: its baby and giant steps reduced at
+    /// `2 ring_n` ([`galois_at`](poulpy_core::layouts::galois_at)), as core looks their keys up,
+    /// so `(-1)^c (5^j mod 2 ring_n)` and `-1` for `X -> X^-1`. These are the automorphism keys
+    /// it needs.
     pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
         self.transform.galois_elements(2 * ring_n as i64)
     }

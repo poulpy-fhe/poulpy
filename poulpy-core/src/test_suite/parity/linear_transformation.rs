@@ -17,7 +17,7 @@ use crate::{
         Base2K, Degree, DiagonalOperand, Dnum, GGLWEInfos, GLWE, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
         GLWEBackendRef, GLWEInfos, GLWELayout, GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWEToBackendRef, LWEInfos,
         LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationLayout,
-        LinearTransformationStrategy, Rank, TorusPrecision, operand_galois_element,
+        LinearTransformationStrategy, Rank, TorusPrecision, galois_of_rotation, operand_galois_element,
         prepared::{LinearTransformationBabySteps, PreparedDiagonal},
     },
     test_suite::{
@@ -66,13 +66,32 @@ where
     }
 }
 
+/// The transformation of the diagonals `plaintexts` at giant rotation 0, diagonal `i` at baby rotation `i`.
+fn baby_diagonals<P>(plaintexts: Vec<P>) -> LinearTransformation<P> {
+    LinearTransformation {
+        baby_galois: (0..plaintexts.len() as i64).map(galois_of_rotation).collect(),
+        rotations: Default::default(),
+        giant_steps: vec![LinearTransformationGiantStep {
+            galois: galois_of_rotation(0),
+            diagonals: (0..)
+                .zip(plaintexts)
+                .map(|(baby, plaintext)| LinearTransformationDiagonal {
+                    baby_galois: galois_of_rotation(baby),
+                    plaintext,
+                })
+                .collect(),
+        }],
+    }
+}
+
 fn poison<B: Backend>(buffer: &mut B::OwnedBuf) {
     let bytes = B::len_bytes(buffer);
     B::copy_from_host(buffer, &vec![0xA5; bytes]);
 }
 
 /// Resident and streamed plaintext transforms, single and summed over two terms, agree with each other and across
-/// the backends.
+/// the backends, and the resident and streamed identity holds for a diagonal at every degree below the floor, and
+/// beside a zero diagonal of another such degree.
 /// Queries are exercised by their consumers using independently poisoned, exact budgets.
 /// Prepared caches are compared only through canonical output and semantic metadata.
 /// Then diagonals of the source's rank, multiplied as ciphertexts, on the per-rotation schedule.
@@ -99,13 +118,13 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
     let k = 2 * base + 1;
     let mut source = Source::new([187; 32]);
     let schedule = LinearTransformationLayout {
-        indexes: vec![0, 1, 4, 5],
+        galois: [0, 1, 4, 5].into_iter().map(galois_of_rotation).collect(),
         slots: params.n / 2,
         strategy: LinearTransformationStrategy::Bsgs { giant_step: 4 },
     };
     let plan = schedule.index();
     // The cache may hold rotations unused by this matrix.
-    let baby_steps = [0, 1, 3];
+    let baby_steps: Vec<i64> = [0, 1, 3].into_iter().map(galois_of_rotation).collect();
     for &rank in &shapes.ranks {
         for k_digit in shapes.k_digits(k, base, rank) {
             let ct = GLWELayout {
@@ -177,7 +196,10 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                     &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_baby_steps_prepare_tmp_bytes(&ct, &plan, &key))
                         .borrow(),
                 );
-                assert_eq!(lhs_r.baby_steps().collect::<Vec<_>>(), lhs_t.baby_steps().collect::<Vec<_>>());
+                assert_eq!(
+                    lhs_r.baby_galois().collect::<Vec<_>>(),
+                    lhs_t.baby_galois().collect::<Vec<_>>()
+                );
                 assert_eq!((lhs_r.size(), lhs_r.cols()), (lhs_t.size(), lhs_t.cols()));
 
                 let mut twin_t = t.glwe_alloc_from_infos(&ct);
@@ -230,7 +252,7 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                         ..ct
                     };
                     let identity_schedule = LinearTransformationLayout {
-                        indexes: vec![0],
+                        galois: [0].into_iter().map(galois_of_rotation).collect(),
                         slots: params.n / 2,
                         strategy: LinearTransformationStrategy::Bsgs { giant_step: 4 },
                     };
@@ -238,28 +260,8 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                     one_r.data.at_mut(0, 0)[0] = 1;
                     let mut one_t = t.glwe_alloc_from_infos(&one_layout);
                     one_r.transfer_into(&mut one_t);
-                    let identity_r = LinearTransformation {
-                        baby_steps: vec![0],
-                        rotations: Default::default(),
-                        giant_steps: vec![LinearTransformationGiantStep {
-                            rot: 0,
-                            diagonals: vec![LinearTransformationDiagonal {
-                                baby: 0,
-                                plaintext: StreamedDiagonal(one_r),
-                            }],
-                        }],
-                    };
-                    let identity_t = LinearTransformation {
-                        baby_steps: vec![0],
-                        rotations: Default::default(),
-                        giant_steps: vec![LinearTransformationGiantStep {
-                            rot: 0,
-                            diagonals: vec![LinearTransformationDiagonal {
-                                baby: 0,
-                                plaintext: StreamedDiagonal(one_t),
-                            }],
-                        }],
-                    };
+                    let identity_r = baby_diagonals(vec![StreamedDiagonal(one_r)]);
+                    let identity_t = baby_diagonals(vec![StreamedDiagonal(one_t)]);
                     let mut resident_r: LinearTransformation<PreparedDiagonal<BR::OwnedBuf, BR, Rg>> =
                         LinearTransformation::alloc_prepared(r, &identity_schedule, &one_layout);
                     let mut resident_t: LinearTransformation<PreparedDiagonal<BT::OwnedBuf, BT, Rg>> =
@@ -352,22 +354,117 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                     out_t.transfer_into(&mut have);
                     assert_eq!(out_r, want, "reference streamed identity rank={rank}");
                     assert_eq!(have, want, "backend streamed identity rank={rank}");
+
+                    // A fixture source of their own leaves the later draws of `source` unchanged.
+                    let mut fixtures = Source::new([188; 32]);
+                    // The identity at the first degree, zero at the others; the last rows mix two degrees below every
+                    // floor and two across the smaller floor. The queries take the narrowest diagonal.
+                    let floor = BR::MIN_DEGREE.max(BT::MIN_DEGREE).ilog2();
+                    let low = BR::MIN_DEGREE.min(BT::MIN_DEGREE) as u32;
+                    let mixed = [vec![low / 2, low / 4], vec![low, low / 2]].into_iter().filter(|d| d[1] > 0);
+                    for degrees in (0..floor).map(|log| vec![1u32 << log]).chain(mixed) {
+                        let low = GLWELayout {
+                            n: (*degrees.iter().min().unwrap()).into(),
+                            ..one_layout
+                        };
+                        let schedule = LinearTransformationLayout {
+                            galois: (0..degrees.len() as i64).map(galois_of_rotation).collect(),
+                            ..identity_schedule.clone()
+                        };
+                        let (mut low_r, mut low_t) = (Vec::new(), Vec::new());
+                        for (baby, &n) in degrees.iter().enumerate() {
+                            let mut d_r = r.glwe_alloc_from_infos(&GLWELayout {
+                                n: n.into(),
+                                ..one_layout
+                            });
+                            d_r.data.at_mut(0, 0)[0] = i64::from(baby == 0);
+                            let mut d_t = t.glwe_alloc_from_infos(&d_r);
+                            d_r.transfer_into(&mut d_t);
+                            low_r.push(StreamedDiagonal(d_r));
+                            low_t.push(StreamedDiagonal(d_t));
+                        }
+                        let (streamed_r, streamed_t) = (baby_diagonals(low_r), baby_diagonals(low_t));
+                        let mut resident_r: LinearTransformation<PreparedDiagonal<BR::OwnedBuf, BR, Rg>> =
+                            LinearTransformation::alloc_prepared(r, &schedule, &low);
+                        let mut resident_t: LinearTransformation<PreparedDiagonal<BT::OwnedBuf, BT, Rg>> =
+                            LinearTransformation::alloc_prepared(t, &schedule, &low);
+                        r.glwe_linear_transformation_rhs_prepare(
+                            &mut resident_r,
+                            &streamed_r,
+                            &mut poisoned_scratch::<BR>(r.glwe_linear_transformation_rhs_prepare_tmp_bytes(&low)).borrow(),
+                        );
+                        t.glwe_linear_transformation_rhs_prepare(
+                            &mut resident_t,
+                            &streamed_t,
+                            &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_rhs_prepare_tmp_bytes(&low)).borrow(),
+                        );
+                        // Each form on its own output fixture and its own query.
+                        macro_rules! identity_row {
+                            ($form:literal, $rhs_r:expr, $rhs_t:expr, $query:ident) => {{
+                                let mut out_r = ref_glwe(r, &ct, &mut fixtures);
+                                let mut out_t = t.glwe_alloc_from_infos(&ct);
+                                out_r.transfer_into(&mut out_t);
+                                let plan = schedule.index();
+                                let mut scratch_r = poisoned_scratch::<BR>(r.$query(&ct, &ct, &low, &plan, &key, &key));
+                                let mut scratch_t = poisoned_scratch::<BT>(t.$query(&ct, &ct, &low, &plan, &key, &key));
+                                r.glwe_linear_transformation_eval_into(
+                                    base,
+                                    &mut out_r,
+                                    &lhs_r,
+                                    $rhs_r,
+                                    &keys_r,
+                                    &mut scratch_r.borrow(),
+                                );
+                                t.glwe_linear_transformation_eval_into(
+                                    base,
+                                    &mut out_t,
+                                    &lhs_t,
+                                    $rhs_t,
+                                    &keys_t,
+                                    &mut scratch_t.borrow(),
+                                );
+                                out_t.transfer_into(&mut have);
+                                assert_eq!(
+                                    out_r, want,
+                                    "reference {} identity of degrees {degrees:?} rank={rank}",
+                                    $form
+                                );
+                                assert_eq!(
+                                    have, want,
+                                    "backend {} identity of degrees {degrees:?} rank={rank}",
+                                    $form
+                                );
+                            }};
+                        }
+                        identity_row!(
+                            "resident",
+                            &resident_r,
+                            &resident_t,
+                            glwe_linear_transformation_eval_tmp_bytes
+                        );
+                        identity_row!(
+                            "streamed",
+                            &streamed_r,
+                            &streamed_t,
+                            glwe_linear_transformation_eval_unprepared_rhs_tmp_bytes
+                        );
+                    }
                 }
 
                 // Random diagonals on `schedule`, the same on both backends, and
                 // their resident preparations.
                 let transform = |source: &mut Source| {
                     let mut rhs_r = LinearTransformation {
-                        baby_steps: plan.baby_steps.clone(),
+                        baby_galois: plan.baby_galois.clone(),
                         rotations: plan.rotations,
                         giant_steps: Vec::new(),
                     };
                     let mut rhs_t = LinearTransformation {
-                        baby_steps: plan.baby_steps.clone(),
+                        baby_galois: plan.baby_galois.clone(),
                         rotations: plan.rotations,
                         giant_steps: Vec::new(),
                     };
-                    for (&rot, babies) in plan.giant_steps.iter().zip(&plan.index) {
+                    for (&galois, babies) in plan.giant_galois.iter().zip(&plan.index) {
                         let mut diagonals_r = Vec::new();
                         let mut diagonals_t = Vec::new();
                         for &baby in babies {
@@ -375,20 +472,20 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                             let mut diagonal_t = t.glwe_alloc_from_infos(&pt);
                             diagonal_r.transfer_into(&mut diagonal_t);
                             diagonals_r.push(LinearTransformationDiagonal {
-                                baby,
+                                baby_galois: baby,
                                 plaintext: StreamedDiagonal(diagonal_r),
                             });
                             diagonals_t.push(LinearTransformationDiagonal {
-                                baby,
+                                baby_galois: baby,
                                 plaintext: StreamedDiagonal(diagonal_t),
                             });
                         }
                         rhs_r.giant_steps.push(LinearTransformationGiantStep {
-                            rot,
+                            galois,
                             diagonals: diagonals_r,
                         });
                         rhs_t.giant_steps.push(LinearTransformationGiantStep {
-                            rot,
+                            galois,
                             diagonals: diagonals_t,
                         });
                     }
@@ -663,9 +760,9 @@ pub fn test_linear_transformation_powers_of_two_parity<BR, BT, Rg: Ring>(
     let k = 2 * base + 1;
     let mut source = Source::new([188; 32]);
     let slots = params.n / 2;
-    for (indexes, pass_sizes) in [((-16..16).collect(), vec![1, 2]), (vec![0, 1, 60, 61], vec![1])] {
+    for (rotations, pass_sizes) in [((-16..16).collect::<Vec<i64>>(), vec![1, 2]), (vec![0, 1, 60, 61], vec![1])] {
         let schedule = LinearTransformationLayout {
-            indexes,
+            galois: rotations.into_iter().map(galois_of_rotation).collect(),
             slots,
             strategy: LinearTransformationStrategy::BsgsPowersOfTwo { giant_step: 4 },
         };
@@ -708,14 +805,14 @@ pub fn test_linear_transformation_powers_of_two_parity<BR, BT, Rg: Ring>(
             let mut input_t = t.glwe_alloc_from_infos(&ct);
             input_r.transfer_into(&mut input_t);
             let rotations = plan.rotations;
-            let passes = rotations.baby_passes(plan.baby_steps.iter().copied());
+            let passes = rotations.baby_passes(plan.baby_galois.iter().copied());
             assert_eq!(passes.iter().map(|(_, pairs)| pairs.len()).collect::<Vec<_>>(), pass_sizes);
-            let mut keyed: Vec<i64> = rotations.baby_key_rotations(plan.baby_steps.iter().copied());
-            keyed.extend(rotations.giant_key_rotations(plan.giant_steps.iter().copied()));
+            let mut keyed: Vec<i64> = rotations.baby_key_galois(plan.baby_galois.iter().copied());
+            keyed.extend(rotations.giant_key_galois(plan.giant_galois.iter().copied()));
             let mut keys_r = HashMap::new();
             let mut keys_t = HashMap::new();
-            for rotation in keyed {
-                let p = operand_galois_element::<Rg>(params.n, rotation);
+            for galois in keyed {
+                let p = crate::layouts::galois_at(galois, Rg::CYCLOTOMIC_ORDER_FACTOR * params.n as i64);
                 let mut key_r = r.glwe_automorphism_key_alloc_from_infos(&key);
                 fill_by_digit(r, &mut key_r, 1, &mut source);
                 key_r.p = p;
@@ -736,8 +833,8 @@ pub fn test_linear_transformation_powers_of_two_parity<BR, BT, Rg: Ring>(
                 keys_r.insert(p, prepared_r);
                 keys_t.insert(p, prepared_t);
             }
-            let mut lhs_r = LinearTransformationBabySteps::alloc_with(r, &plan.baby_steps, rotations, &ct);
-            let mut lhs_t = LinearTransformationBabySteps::alloc_with(t, &plan.baby_steps, rotations, &ct);
+            let mut lhs_r = LinearTransformationBabySteps::alloc_with(r, &plan.baby_galois, rotations, &ct);
+            let mut lhs_t = LinearTransformationBabySteps::alloc_with(t, &plan.baby_galois, rotations, &ct);
             r.glwe_linear_transformation_baby_steps_prepare(
                 &mut lhs_r,
                 &input_r,
@@ -756,36 +853,36 @@ pub fn test_linear_transformation_powers_of_two_parity<BR, BT, Rg: Ring>(
             let mut resident_t: LinearTransformation<PreparedDiagonal<BT::OwnedBuf, BT, Rg>> =
                 LinearTransformation::alloc_prepared(t, &schedule, &pt);
             let mut rhs_r = LinearTransformation {
-                baby_steps: plan.baby_steps.clone(),
+                baby_galois: plan.baby_galois.clone(),
                 rotations,
                 giant_steps: Vec::new(),
             };
             let mut rhs_t = LinearTransformation {
-                baby_steps: plan.baby_steps.clone(),
+                baby_galois: plan.baby_galois.clone(),
                 rotations,
                 giant_steps: Vec::new(),
             };
-            for (&rot, babies) in plan.giant_steps.iter().zip(&plan.index) {
+            for (&galois, babies) in plan.giant_galois.iter().zip(&plan.index) {
                 let (mut diagonals_r, mut diagonals_t) = (Vec::new(), Vec::new());
                 for &baby in babies {
                     let diagonal_r = ref_glwe(r, &pt, &mut source);
                     let mut diagonal_t = t.glwe_alloc_from_infos(&pt);
                     diagonal_r.transfer_into(&mut diagonal_t);
                     diagonals_r.push(LinearTransformationDiagonal {
-                        baby,
+                        baby_galois: baby,
                         plaintext: StreamedDiagonal(diagonal_r),
                     });
                     diagonals_t.push(LinearTransformationDiagonal {
-                        baby,
+                        baby_galois: baby,
                         plaintext: StreamedDiagonal(diagonal_t),
                     });
                 }
                 rhs_r.giant_steps.push(LinearTransformationGiantStep {
-                    rot,
+                    galois,
                     diagonals: diagonals_r,
                 });
                 rhs_t.giant_steps.push(LinearTransformationGiantStep {
-                    rot,
+                    galois,
                     diagonals: diagonals_t,
                 });
             }
@@ -873,7 +970,7 @@ fn ciphertext_diagonals_parity<BR, BT, Rg: Ring>(
     let base = params.base2k.min(12);
     let k = 2 * base + 1;
     let schedule = LinearTransformationLayout {
-        indexes: vec![0, 1, 4, 5],
+        galois: [0, 1, 4, 5].into_iter().map(galois_of_rotation).collect(),
         slots: params.n / 2,
         strategy,
     };
@@ -966,8 +1063,8 @@ fn ciphertext_diagonals_parity<BR, BT, Rg: Ring>(
                 let input_r = ref_glwe(r, &ct, source);
                 let mut input_t = t.glwe_alloc_from_infos(&ct);
                 input_r.transfer_into(&mut input_t);
-                let mut lhs_r = LinearTransformationBabySteps::alloc_with(r, &plan.baby_steps, rotations, &ct);
-                let mut lhs_t = LinearTransformationBabySteps::alloc_with(t, &plan.baby_steps, rotations, &ct);
+                let mut lhs_r = LinearTransformationBabySteps::alloc_with(r, &plan.baby_galois, rotations, &ct);
+                let mut lhs_t = LinearTransformationBabySteps::alloc_with(t, &plan.baby_galois, rotations, &ct);
                 r.glwe_linear_transformation_baby_steps_prepare(
                     &mut lhs_r,
                     &input_r,
@@ -987,36 +1084,36 @@ fn ciphertext_diagonals_parity<BR, BT, Rg: Ring>(
             // Random ciphertext diagonals, the same on both backends, and their resident preparations.
             let transform = |source: &mut Source| {
                 let mut rhs_r = LinearTransformation {
-                    baby_steps: plan.baby_steps.clone(),
+                    baby_galois: plan.baby_galois.clone(),
                     rotations,
                     giant_steps: Vec::new(),
                 };
                 let mut rhs_t = LinearTransformation {
-                    baby_steps: plan.baby_steps.clone(),
+                    baby_galois: plan.baby_galois.clone(),
                     rotations,
                     giant_steps: Vec::new(),
                 };
-                for (&rot, babies) in plan.giant_steps.iter().zip(&plan.index) {
+                for (&galois, babies) in plan.giant_galois.iter().zip(&plan.index) {
                     let (mut diagonals_r, mut diagonals_t) = (Vec::new(), Vec::new());
                     for &baby in babies {
                         let diagonal_r = ref_glwe(r, &ct, source);
                         let mut diagonal_t = t.glwe_alloc_from_infos(&ct);
                         diagonal_r.transfer_into(&mut diagonal_t);
                         diagonals_r.push(LinearTransformationDiagonal {
-                            baby,
+                            baby_galois: baby,
                             plaintext: StreamedDiagonal(diagonal_r),
                         });
                         diagonals_t.push(LinearTransformationDiagonal {
-                            baby,
+                            baby_galois: baby,
                             plaintext: StreamedDiagonal(diagonal_t),
                         });
                     }
                     rhs_r.giant_steps.push(LinearTransformationGiantStep {
-                        rot,
+                        galois,
                         diagonals: diagonals_r,
                     });
                     rhs_t.giant_steps.push(LinearTransformationGiantStep {
-                        rot,
+                        galois,
                         diagonals: diagonals_t,
                     });
                 }
