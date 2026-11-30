@@ -94,7 +94,7 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 ///
 /// The evaluation refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
 /// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
-/// ciphertext degree or lies below the backend's minimum degree, an automorphism of the map that
+/// ciphertext degree, an automorphism of the map that
 /// does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
@@ -152,7 +152,8 @@ where
         GBFVLinearTransformationPrepared::alloc_from_infos(self, map, base2k)
     }
 
-    /// Bytes of the prepared map [`Self::gbfv_linear_transformation_prepared_alloc_from_infos`] allocates.
+    /// Bytes of the prepared map [`Self::gbfv_linear_transformation_prepared_alloc_from_infos`] allocates: its
+    /// constants at the degree of the map or, below the backend's minimum degree, at that degree.
     ///
     /// # Panics
     ///
@@ -162,7 +163,7 @@ where
         let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
         let diagonals: usize = map.transform().index().index.iter().map(Vec::len).sum();
         diagonals
-            .checked_mul(self.cnv_pvec_right_bytes_of(map.n(), 1, layout.size(), PrepareHint::Reuse))
+            .checked_mul(self.cnv_pvec_right_bytes_of(map.n().max(BE::MIN_DEGREE), 1, layout.size(), PrepareHint::Reuse))
             .expect("gbfv linear transformation: byte size overflows usize")
     }
 

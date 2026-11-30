@@ -48,7 +48,7 @@ use crate::layouts::{
 /// polynomial of degree below 1, coefficients that break the parity, a coefficient wider than
 /// the plaintexts the plaintext modulus is prepared for (`|c| > 2^(pt_k - 2)`), an `el` it
 /// is not prepared for (wider than its `pt_k`, of another `base2k`, or of a degree that does not
-/// divide the ciphertext degree or lies below the backend's minimum degree), and an arena
+/// divide the ciphertext degree), and an arena
 /// below its query. The evaluation refuses, before writing, a ciphertext without a plaintext
 /// modulus, a destination of another degree, `base2k` or rank, a plaintext modulus not
 /// prepared, prepared for another layout than the ciphertext's or another modulus than it

@@ -16,7 +16,7 @@ use crate::{
         add::assert_add_refused,
         encoding::{plaintext_holding, pseudo_random, retrieve},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, noise_budget, prepare,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, embedded, noise_budget, prepare,
         },
         polynomial_evaluation::{
             DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, evaluate_polynomial, prepare_polynomial,
@@ -31,7 +31,8 @@ use crate::{
 /// its coefficients flattened modulo `t` beforehand. The same polynomial plus `7`, precomputed
 /// of full parity, adds the constant: the slots are `p m + 7`. Both composed with a ring
 /// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
-/// slots `s p m` and `s (p m + 7)`. Every result records `t`, has
+/// slots `s p m` and `s (p m + 7)`, also for an `el` of degree 4, below the backend's minimum
+/// degree. Every result records `t`, has
 /// no noise estimate and a positive noise budget.
 pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
@@ -45,20 +46,38 @@ where
         let case: DigitRemovalCase<BE> = digit_removal_case(module, t0, t, 900 + 10 * index as u64, &mut sources);
         let mut g: Vec<IBig> = case.f.clone();
         g[0] += 7;
+        // An `el` of degree 4, below the backend's minimum degree, standing for its embedding.
+        let small: Vec<IBig> = pseudo_random(4, 950 + index as u64, 20);
+        let small_el: GBFVPlaintextOwned<BE> = plaintext_holding(module, &small, CT_BASE2K);
+        let small_slots: Vec<UBig> = retrieve(module, &case.encoder, &embedded(&small, 512), case.sparsity).unwrap();
         for (coeffs, el, parity, constant, form) in [
             (&case.f, None, Parity::Odd, 0u64, "digit removal, odd"),
             (&g, None, Parity::Full, 7, "digit removal plus 7, full parity"),
-            (&case.f, Some(&case.el), Parity::Odd, 0, "el times digit removal, odd"),
+            (
+                &case.f,
+                Some((&case.el, &case.el_slots)),
+                Parity::Odd,
+                0,
+                "el times digit removal, odd",
+            ),
             (
                 &g,
-                Some(&case.el),
+                Some((&case.el, &case.el_slots)),
                 Parity::Full,
                 7,
                 "el times digit removal plus 7, full parity",
             ),
+            (
+                &g,
+                Some((&small_el, &small_slots)),
+                Parity::Full,
+                7,
+                "el of degree 4 times digit removal plus 7, full parity",
+            ),
         ] {
             let context: String = format!("{label}, {form}");
-            let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, coeffs, el, parity, &case.prepared).unwrap();
+            let poly: GBFVPolynomialPrepared<BE> =
+                prepare_polynomial(module, coeffs, el.map(|(el, _)| el), parity, &case.prepared).unwrap();
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
             dirty::<BE>(&mut res, 0x5A);
             evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
@@ -70,10 +89,13 @@ where
             let want: Vec<UBig> = case
                 .messages
                 .iter()
-                .zip(&case.el_slots)
-                .map(|(&m, s)| {
+                .enumerate()
+                .map(|(slot, &m)| {
                     let removed: UBig = UBig::from(DIGIT_P) * UBig::from(m) + UBig::from(constant);
-                    if el.is_some() { (s * removed) % &q } else { removed % &q }
+                    match el {
+                        Some((_, slots)) => (&slots[slot] * removed) % &q,
+                        None => removed % &q,
+                    }
                 })
                 .collect();
             assert_eq!(

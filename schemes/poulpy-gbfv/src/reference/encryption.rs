@@ -99,7 +99,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
+        let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod)?.clone();
         let tmp_bytes: usize = self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod);
         check_scratch("gbfv encryption", tmp_bytes, scratch.available())?;
         {
@@ -323,7 +323,8 @@ where
     P: GLWEInfos,
 {
     let pt_size: usize = pt_infos.size();
-    let pt_prepared: usize = module.cnv_pvec_right_bytes_of(pt_infos.n().as_usize(), 1, pt_size, PrepareHint::OneShot);
+    let pt_prepared: usize =
+        module.cnv_pvec_right_bytes_of(pt_infos.n().as_usize().max(BE::MIN_DEGREE), 1, pt_size, PrepareHint::OneShot);
     let product: usize = glwe_right_operand_prepare_tmp_bytes(module, pt_size, pt_infos)
         .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&ptxt_mod.scaled_layout(), ptxt_mod.tau_layout().size(), pt_size));
     BE::scratch_aligned(pt_prepared)
@@ -332,7 +333,8 @@ where
 }
 
 /// Writes `round_k(pt tau)` into `res`, a torus plaintext of the ciphertext layout: `pt`
-/// prepared as a right operand, then one prepared product by `tau`.
+/// prepared as a right operand, at its degree or, below the backend's minimum degree, at that
+/// degree, as core prepares a plaintext, then one prepared product by `tau`.
 pub(crate) fn scale<BE, M, R, P>(
     module: &M,
     res: &mut R,
@@ -350,7 +352,7 @@ pub(crate) fn scale<BE, M, R, P>(
     let (mut pt_prepared, mut rest) =
         scratch
             .borrow()
-            .take_cnv_pvec_right_scratch(pt.n().as_usize(), 1, pt_size, PrepareHint::OneShot);
+            .take_cnv_pvec_right_scratch(pt.n().as_usize().max(BE::MIN_DEGREE), 1, pt_size, PrepareHint::OneShot);
     glwe_right_operand_prepare(module, &mut pt_prepared, pt, pt_k, &mut rest.borrow());
     // The offset of an integer operand is its encoded width: the product keeps the scale of
     // the torus operand.

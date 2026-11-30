@@ -34,9 +34,9 @@ use crate::{
 };
 
 /// Decryption returns the encrypted message modulo `t`, for an integer, a binomial, a dense
-/// and a simplified `t`, a plaintext at the ciphertext degree and one of a quarter of it,
-/// flattened or wider than `t` and unreduced, and both output widths; the ciphertext records
-/// `t`.
+/// and a simplified `t`, a plaintext at the ciphertext degree, one of a quarter of it and ones
+/// of degrees 4 and 1, below the backend's minimum degree, flattened or wider than `t` and
+/// unreduced, and both output widths; the ciphertext records `t`.
 pub fn test_gbfv_encrypt_sk<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -47,7 +47,7 @@ where
     let layout: GLWELayout = ct_layout(n, 1);
     let sk = secret(module, &layout, 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        for pt_n in [n, n / 4] {
+        for pt_n in [n, n / 4, 4, 1] {
             let message: Vec<IBig> = pseudo_random(pt_n, index as u64, 52);
             let (flattened, flat) = flattened_plaintext(module, ptxt_mod, &message);
             let unreduced: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
@@ -276,8 +276,8 @@ fn modulus_above(n: usize) -> GBFVPlaintextModulus {
 }
 
 /// Encryption refuses, before writing the ciphertext or drawing from a source: a plaintext
-/// wider than the prepared modulus serves, of another digit width, above the ciphertext ring
-/// or below the minimum degree, a plaintext modulus not prepared or prepared for another
+/// wider than the prepared modulus serves, of another digit width or above the ciphertext
+/// ring, a plaintext modulus not prepared or prepared for another
 /// ciphertext layout, a secret of another degree or rank or not set, and an arena below the
 /// query.
 pub fn test_gbfv_encrypt_sk_rejects_invalid_operands<BE>(module: &Module<BE>)
@@ -338,18 +338,6 @@ where
         &sk,
         "gbfv encryption: plaintext modulus not prepared",
     );
-    if min_n >= 2 {
-        let below: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(min_n / 2, 1, 20), CT_BASE2K);
-        assert_encrypt_sk_refused(
-            module,
-            bytes,
-            &mut ct,
-            &below,
-            &prepared,
-            &sk,
-            "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree",
-        );
-    }
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
     assert_encrypt_sk_refused(
         module,
@@ -402,7 +390,7 @@ where
         &pt,
         &prepared_small,
         &sk_small,
-        "gbfv encryption: plaintext degree must divide the ciphertext degree, not below the minimum degree",
+        "gbfv encryption: plaintext degree must divide the ciphertext degree",
     );
 }
 

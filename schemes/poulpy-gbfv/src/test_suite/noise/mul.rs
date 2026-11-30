@@ -42,8 +42,8 @@ use crate::{
 };
 
 /// Multiplying by a plaintext encrypts the product of the messages modulo `t`, for every
-/// test modulus and a plaintext at the ciphertext degree and one of a quarter of it, given
-/// unreduced on 52 bits: `gbfv_mul_pt` into a dirtied destination, `gbfv_mul_pt_assign`,
+/// test modulus and a plaintext at the ciphertext degree, one of a quarter of it and ones of
+/// degrees 4 and 1, below the backend's minimum degree, given unreduced on 52 bits: `gbfv_mul_pt` into a dirtied destination, `gbfv_mul_pt_assign`,
 /// and `gbfv_mul_pt` into a destination of a lower precision from an unnormalized sum.
 /// The prepared plaintext is the reduced representative: preparing the flattened plaintext
 /// gives the same products digit for digit, and a product costs at most `log2(n |t|_1)` bits
@@ -60,7 +60,7 @@ where
     let sk = secret(module, &layout, 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
         let norm_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs().to_f64().value()).sum();
-        for pt_n in [n, n / 4] {
+        for pt_n in [n, n / 4, 4, 1] {
             let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (
                 pseudo_random(n, index as u64, 52),
                 pseudo_random(pt_n, 300 + index as u64, 52),

@@ -308,7 +308,7 @@ where
     let recorded = recorded.clone();
     check_polynomial_prepare_operands(OP, &*res, coeffs, degree, ptxt_mod)?;
     if let Some(el) = el {
-        check_plaintext_operand(OP, &ptxt_mod.scaled_layout(), el, ptxt_mod, BE::MIN_DEGREE)?;
+        check_plaintext_operand(OP, &ptxt_mod.scaled_layout(), el, ptxt_mod)?;
     }
     check_scratch(
         OP,

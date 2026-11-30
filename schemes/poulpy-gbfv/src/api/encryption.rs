@@ -39,8 +39,8 @@ use crate::layouts::{
 /// degrees differ or exceed the module degree, their ranks differ, the secret is not set (of
 /// distribution `Distribution::NONE`), `ptxt_mod` is not prepared
 /// or prepared for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
-/// than the ciphertext or a degree that does not divide the ciphertext degree or lies below
-/// the backend's minimum degree, or `scratch` is below [`Self::gbfv_encrypt_sk_tmp_bytes`].
+/// than the ciphertext or a degree that does not divide the ciphertext degree, or `scratch` is
+/// below [`Self::gbfv_encrypt_sk_tmp_bytes`].
 pub trait GBFVEncryptOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_encrypt_sk`] for a ciphertext of the layout of `ct_infos` and a
     /// plaintext of the layout of `pt_infos`.

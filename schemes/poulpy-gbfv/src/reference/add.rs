@@ -119,9 +119,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_plaintext_scale";
-        let recorded =
-            check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod, BE::MIN_DEGREE)?
-                .clone();
+        let recorded = check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod)?.clone();
         check_scratch(
             OP,
             self.gbfv_plaintext_scale_tmp_bytes_reference(pt, ptxt_mod),

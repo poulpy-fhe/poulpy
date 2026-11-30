@@ -122,15 +122,13 @@ where
 /// Refuses encryption operands: a ciphertext and a secret that do not match, a secret that is
 /// not set, a plaintext modulus not prepared or prepared for another ciphertext layout, which
 /// it returns otherwise, a plaintext wider than it serves, of another `base2k` than the
-/// ciphertext, or of a degree that does not divide the ciphertext degree or lies below
-/// `min_degree`, the backend's floor for an embedded operand.
+/// ciphertext, or of a degree that does not divide the ciphertext degree.
 pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
     module_n: usize,
     ct: &C,
     sk: &S,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    min_degree: usize,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
@@ -143,20 +141,19 @@ where
         *sk.to_backend_ref().dist() != Distribution::NONE,
         "gbfv encryption: the secret is not set"
     );
-    check_plaintext_operand("gbfv encryption", ct, pt, ptxt_mod, min_degree)
+    check_plaintext_operand("gbfv encryption", ct, pt, ptxt_mod)
 }
 
 /// Refuses a plaintext `pt` added on the torus to a ciphertext of the layout of `ct` through
 /// `ptxt_mod`, with the operation `op` in the message: a plaintext modulus not prepared or
 /// prepared for another ciphertext layout, a plaintext wider than it is prepared for, or of
 /// another `base2k` than the ciphertext, or of a degree that does not divide the ciphertext
-/// degree or lies below `min_degree`. Returns the prepared plaintext modulus otherwise.
+/// degree. Returns the prepared plaintext modulus otherwise.
 pub(crate) fn check_plaintext_operand<'a, BE, C, P>(
     op: &'static str,
     ct: &C,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    min_degree: usize,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
@@ -177,8 +174,8 @@ where
     ensure!(pt.base2k() == ct.base2k(), "{op}: plaintext and ciphertext base2k differ");
     let (ct_n, pt_n): (usize, usize) = (ct.n().as_usize(), pt.n().as_usize());
     ensure!(
-        pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n) && (pt_n == ct_n || pt_n >= min_degree),
-        "{op}: plaintext degree must divide the ciphertext degree, not below the minimum degree"
+        pt_n.is_power_of_two() && ct_n.is_multiple_of(pt_n),
+        "{op}: plaintext degree must divide the ciphertext degree"
     );
     Ok(prepared)
 }
@@ -332,14 +329,13 @@ pub(crate) fn check_plaintext_prepare_operands<'a, BE, R, P>(
     layout: GLWEPlaintextLayout,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    min_degree: usize,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
     R: LWEInfos,
     P: GLWEInfos + IntPolyInfos,
 {
-    let prepared = check_plaintext_operand(op, &ptxt_mod.scaled_layout(), pt, ptxt_mod, min_degree)?;
+    let prepared = check_plaintext_operand(op, &ptxt_mod.scaled_layout(), pt, ptxt_mod)?;
     ensure!(
         res.n() == layout.n && res.base2k() == layout.base2k && res.k() == layout.k,
         "{op}: {name} plaintext allocated for another layout than the plaintext modulus serves"
@@ -567,7 +563,7 @@ fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -
 /// Refuses the operands of the linear transformation `map` of the ciphertext `a` into `res`: a ciphertext
 /// and destination that do not match, as [`check_add_operands`] refuses them, a ciphertext
 /// without a plaintext modulus, a map of another `base2k` than the ciphertext or of a degree that
-/// does not divide its degree or lies below the backend's minimum degree, and an
+/// does not divide its degree, and an
 /// automorphism of the map that does not fix the plaintext modulus, as
 /// [`check_automorphism_operands`] refuses it. Returns the plaintext modulus otherwise.
 pub(crate) fn check_linear_transformation_operands<'a, BE, D, A>(
@@ -592,8 +588,8 @@ where
     );
     let (ct_n, map_n): (usize, usize) = (a.n().as_usize(), map.n());
     ensure!(
-        ct_n.is_multiple_of(map_n) && (map_n == ct_n || map_n >= BE::MIN_DEGREE),
-        "{op}: linear transformation degree must divide the ciphertext degree, not below the minimum degree"
+        ct_n.is_multiple_of(map_n),
+        "{op}: linear transformation degree must divide the ciphertext degree"
     );
     for galois in map.galois_elements(ct_n) {
         check_galois_fixes(op, recorded, galois)?;

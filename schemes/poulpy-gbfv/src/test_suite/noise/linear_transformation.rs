@@ -472,7 +472,8 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GB
 /// of the map of an encryption is the clear evaluation of the map at the message modulo `t`,
 /// for a message of periodic slots and a random one; for the periodic one, its slots are the
 /// matrix product, multiplied by the slots of the folding constant. The result records `t` and
-/// no noise estimate, and the map needs exactly the keys of its Galois elements. Under the
+/// no noise estimate, and the map needs exactly the keys of its Galois elements. A map on 4
+/// slots precomputed at the degree 4, below the backend's minimum degree, evaluates as well. Under the
 /// non-constant `t = 5 + X^(N/2)`, which every automorphism `X -> X^(5^j)` fixes, a map without
 /// `X -> X^(-5^j)` decrypts to its clear evaluation modulo `t` as well, and so does a map over
 /// `p^3` of 186 bits, its constants flattened modulo its defining modulus `p`, under `t = p`.
@@ -544,6 +545,35 @@ where
             }
         }
     }
+
+    // A map on 4 slots at the degree 4, below the backend's minimum degree, acting through the
+    // embedding.
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let q: UBig = encoder.modulus().clone();
+    let t: GBFVPlaintextModulus = integer_modulus(&q);
+    let matrix: GBFVSparseMatrix = random_sparse_matrix(4, 3, &q, 8650);
+    let v: Vec<UBig> = reduced(&pseudo_random(4, 8651, 40), &q);
+    let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
+    let mv: Vec<UBig> = matrix.apply(&v);
+    let map: GBFVLinearTransformation = precompute_linear_transformation_at(module, &encoder, &matrix, 4, None, None).unwrap();
+    let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+    let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &periodic, CT_BASE2K);
+    let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+    let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    dirty::<BE>(&mut res, 0x5A);
+    apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+    let want: Vec<IBig> = evaluate_linear_transformation_host(&map, &periodic);
+    assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), "map of degree 4");
+    let expected: Vec<UBig> = (0..n).map(|k| mv[k % 4].clone()).collect();
+    assert_eq!(
+        retrieve(module, &encoder, &got, 1).unwrap(),
+        expected,
+        "map of degree 4: not M v"
+    );
 
     // A non-constant `t`, in the subring of degree 2: every automorphism `X -> X^(5^j)` fixes it,
     // as `5^j = 1` modulo 4, so a map without `X -> X^(-5^j)` evaluates under it.
@@ -795,7 +825,7 @@ where
         &prepared,
         &keys,
         bytes,
-        &format!("{OP}: linear transformation degree must divide the ciphertext degree, not below the minimum degree"),
+        &format!("{OP}: linear transformation degree must divide the ciphertext degree"),
     );
 
     let conjugation: i64 = -1;

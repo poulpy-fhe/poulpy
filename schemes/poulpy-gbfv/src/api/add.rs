@@ -38,9 +38,8 @@ use crate::layouts::{
 /// destination's, or by the inverse of another plaintext modulus than the ciphertext
 /// records. The scaling refuses a plaintext modulus not prepared, a plaintext it is not
 /// prepared for (wider than its `pt_k`, of another `base2k` than its ciphertext layout, or of
-/// a degree that does not divide its ciphertext degree or lies below the backend's minimum
-/// degree), a scaled plaintext allocated for another layout than it serves, and an arena
-/// below the query.
+/// a degree that does not divide its ciphertext degree), a scaled plaintext allocated for
+/// another layout than it serves, and an arena below the query.
 pub trait GBFVAddOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_add`], [`Self::gbfv_add_assign`],
     /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of

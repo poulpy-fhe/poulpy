@@ -207,8 +207,8 @@ where
 }
 
 /// Adding a plaintext, scaled once beforehand, encrypts the sum of the messages modulo `t`,
-/// for every test modulus, an unreduced plaintext at the ciphertext degree and one of a
-/// quarter of it:
+/// for every test modulus, an unreduced plaintext at the ciphertext degree, one of a quarter
+/// of it and ones of degrees 4 and 1, below the backend's minimum degree:
 /// `gbfv_add_pt` into a dirtied destination of the ciphertext's precision,
 /// `gbfv_add_pt_assign`, and `gbfv_add_pt` into a destination of a lower precision from
 /// an unnormalized sum, which it normalizes. Every result records `t` and no noise estimate.
@@ -222,7 +222,7 @@ where
     let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
     let sk = secret(module, &layout, 1);
     for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        for pt_n in [n, n / 4] {
+        for pt_n in [n, n / 4, 4, 1] {
             let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (
                 pseudo_random(n, index as u64, 52),
                 pseudo_random(pt_n, 200 + index as u64, 52),
