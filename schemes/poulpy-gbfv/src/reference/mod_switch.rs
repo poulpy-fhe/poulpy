@@ -103,7 +103,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
             scratch.available(),
         )?;
         let (mut tmp, mut rest) = scratch.borrow().take_glwe_scratch(&layout);
-        self.glwe_copy(&mut tmp, &*res, &mut rest);
+        self.glwe_copy(&mut tmp, &*res, &mut rest.borrow());
         res.set_k(k);
         self.glwe_copy(res, &tmp, &mut rest);
         res.set_noise(None);

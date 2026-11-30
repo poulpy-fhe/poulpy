@@ -102,10 +102,10 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         {
             let (mut encapsulated, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&sparse);
             if sparse.k < a.k() {
-                self.glwe_lsh(&mut encapsulated, a, 0, &mut rest);
-                self.glwe_keyswitch_assign(&mut encapsulated, dense_to_sparse, &mut rest);
+                self.glwe_lsh(&mut encapsulated, a, 0, &mut rest.borrow());
+                self.glwe_keyswitch_assign(&mut encapsulated, dense_to_sparse, &mut rest.borrow());
             } else {
-                self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest);
+                self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest.borrow());
             }
             encapsulated.set_ptxt_mod(recorded);
             self.gbfv_round_to_grid(res, &encapsulated, grid, &mut rest)?;
