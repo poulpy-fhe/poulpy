@@ -32,7 +32,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `subring_n` is not
 /// a power of two at most the degree or does not hold `t`, `keys` lacks a key of
 /// [`Self::gbfv_scaled_trace_galois_elements`] covering the input or holds one of another
-/// `base2k` or rank, or `scratch` is below the query.
+/// degree, `base2k` or rank, or `scratch` is below the query.
 pub trait GBFVScaledTraceOps<BE: Backend> {
     /// The Galois elements of the automorphism keys the scaled trace of a degree-`n` ciphertext
     /// onto the subring of degree `subring_n` looks up, in the order it applies them.

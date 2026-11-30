@@ -740,8 +740,8 @@ where
 }
 
 /// Refuses an automorphism key store without a key for `galois` covering an input of width
-/// `k`, or whose key has another `base2k` or rank than the ciphertext `res`. Returns the key
-/// otherwise.
+/// `k`, or whose key has another degree, `base2k` or rank than the ciphertext `res`. Returns the
+/// key otherwise.
 pub(crate) fn check_automorphism_key<'k, BE, D, H>(
     op: &'static str,
     res: &D,
@@ -757,6 +757,7 @@ where
     let key = keys.get_automorphism_key(galois, k).map_err(|e| {
         anyhow::Error::new(e).context(format!("{op}: no automorphism key for X -> X^{galois} covering the input"))
     })?;
+    ensure!(key.n() == res.n(), "{op}: automorphism key and ciphertext degrees differ");
     ensure!(
         key.base2k() == res.base2k(),
         "{op}: automorphism key and ciphertext base2k differ"

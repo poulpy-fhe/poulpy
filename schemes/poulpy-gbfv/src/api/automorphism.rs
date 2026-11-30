@@ -26,7 +26,8 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// Before writing, when the ciphertext records no plaintext modulus, the destination and the
 /// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `galois` is even
 /// or not `1` modulo the index `m` of the plaintext modulus, `keys` has no key for `galois`
-/// covering the input or one of another `base2k` or rank, or `scratch` is below the query.
+/// covering the input or one of another degree, `base2k` or rank, or `scratch` is below the
+/// query.
 pub trait GBFVAutomorphismOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_automorphism`] and [`Self::gbfv_automorphism_assign`] for a
     /// destination of the layout of `res_infos`, a ciphertext of the layout of `a_infos` (the

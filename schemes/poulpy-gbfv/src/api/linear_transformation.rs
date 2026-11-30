@@ -98,7 +98,7 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 /// does not fix the plaintext modulus (see
 /// [`GBFVAutomorphismOps`](crate::api::GBFVAutomorphismOps)), a key store without the key of
 /// one of its automorphisms (the baby rotations covering the ciphertext, the others covering the
-/// destination) or with a key of another `base2k` or rank, and an arena below its query.
+/// destination) or with a key of another degree, `base2k` or rank, and an arena below its query.
 pub trait GBFVLinearTransformationOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_linear_transformation_eval`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
