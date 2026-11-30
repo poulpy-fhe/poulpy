@@ -30,8 +30,8 @@ pub use mul::{GBFVMulImpl, impl_gbfv_mul_reference_full};
 pub use polynomial_evaluation::{GBFVPolynomialEvaluationImpl, impl_gbfv_polynomial_evaluation_reference_full};
 pub use scaled_trace::{GBFVScaledTraceImpl, impl_gbfv_scaled_trace_reference_full};
 
-/// Selects the reference or derived implementation of every GBFV family but the two with a
-/// backend kernel: encryption, addition, multiplication, automorphisms, linear transformations, polynomial
+/// Selects the reference implementation of every GBFV family but the two with a backend
+/// kernel: encryption, addition, multiplication, automorphisms, linear transformations, polynomial
 /// evaluation, modulus switch, inner product, scaled trace and bootstrapping.
 ///
 /// Left out, as they have no reference: the encoding ([`GBFVEncodingImpl`]) and the grid

@@ -21,8 +21,8 @@ trait's `# Safety`.
 | `GBFVScaledTraceImpl` | `reference/scaled_trace.rs` (`GBFVScaledTraceReference`) | `impl_gbfv_scaled_trace_reference_full!` |
 | `GBFVInnerProductImpl` | `reference/inner_product.rs` (`GBFVInnerProductReference`) | `impl_gbfv_inner_product_reference_full!` |
 | `GBFVLinearTransformationImpl` | `reference/linear_transformation.rs` (`GBFVLinearTransformationReference`) | `impl_gbfv_linear_transformation_reference_full!` |
-| `GBFVPolynomialEvaluationImpl` | derived defaults, `oep/derived/polynomial_evaluation.rs` | `impl_gbfv_polynomial_evaluation_derived_full!` |
-| `GBFVBootstrappingImpl` | derived defaults, `oep/derived/bootstrapping.rs` | `impl_gbfv_bootstrapping_derived_full!` |
+| `GBFVPolynomialEvaluationImpl` | `reference/polynomial_evaluation.rs` (`GBFVPolynomialEvaluationReference`) | `impl_gbfv_polynomial_evaluation_reference_full!` |
+| `GBFVBootstrappingImpl` | `reference/bootstrapping.rs` (`GBFVBootstrappingReference`) | `impl_gbfv_bootstrapping_reference_full!` |
 | `GBFVEncodingImpl` | the contract blocks of its hooks; the API operations are derived defaults, `oep/derived/encoding.rs` | none |
 | `GBFVGridImpl` | the contract block of its hook; the API operation is a derived default, `oep/derived/grid.rs` | none |
 
