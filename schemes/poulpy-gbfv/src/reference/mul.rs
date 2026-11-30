@@ -964,14 +964,16 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     };
     let rotated: Vec<_> = rotations.iter().map(|rotated| rotated.to_backend_ref()).collect();
     let mut rotated_iter = rotated.iter();
+    // `a` may be allocated past its precision: the products read its `size()` live limbs only.
+    let live: usize = a.size();
     let operands: Vec<_> = terms
         .iter()
         .map(|&exponent| {
-            if exponent == 0 {
-                a_ref.data()
-            } else {
-                rotated_iter.next().expect("one rotation per non-zero exponent").data()
-            }
+            let operand = match exponent {
+                0 => a_ref.data(),
+                _ => rotated_iter.next().expect("one rotation per non-zero exponent").data(),
+            };
+            vec_znx_backend_ref_from_ref::<BE, Standard>(operand).window_limbs(0, 1, live)
         })
         .collect();
     // The coefficient of each term, a constant.
