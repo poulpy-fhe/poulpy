@@ -477,6 +477,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_linear_transformation_prepared_bytes_of_from_infos() {
+                noise::linear_transformation::test_gbfv_linear_transformation_prepared_bytes_of_from_infos(&module());
+            }
+
+            #[test]
             fn gbfv_linear_transformation_eval_rejects_invalid_operands() {
                 noise::linear_transformation::test_gbfv_linear_transformation_eval_rejects_invalid_operands(&module());
             }

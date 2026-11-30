@@ -10,12 +10,12 @@ use dashu_int::{
 };
 use poulpy_core::{
     layouts::{
-        Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, galois_at,
-        galois_compose, galois_from_parts, galois_inverse, galois_parts,
+        Base2K, GLWEAutomorphismKeyPrepared, GLWELayout, IntPolyInfos, LWEInfos, galois_at, galois_compose, galois_from_parts,
+        galois_inverse, galois_parts,
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::layouts::{Backend, DataView, Module};
 
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory},
@@ -24,14 +24,16 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearTransformation,
         GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned,
-        coeffs::download_coeffs,
     },
     numerics::reduce,
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearTransformationImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
         encoding::{EncodingTestOps, magma_modulus},
-        encryption::{CT_BASE2K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to, decrypt},
+        encryption::{
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
+            decrypt,
+        },
         linear_transformation::LinearTransformationTestOps,
     },
 };
@@ -475,7 +477,7 @@ fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GB
 }
 
 /// The online evaluation of a precomputed linear transformation gives the result of its evaluation in
-/// the clear: for `t = p`, `t = p^2` and `t = p^3` (49 bits), the encoders' moduli, random sparse matrices of 16 and
+/// the clear, leaving its input unchanged: for `t = p`, `t = p^2` and `t = p^3` (49 bits), the encoders' moduli, random sparse matrices of 16 and
 /// 32 slots with diagonals of both signs, and matrices with diagonals of one sign only (no
 /// automorphism `X -> X^(-5^j)`, or only those), each precomputed at the ciphertext degree and
 /// at a quarter of it, acting through the embedding, with and without a folding constant, the decryption
@@ -536,7 +538,9 @@ where
                     module.encrypt(&mut ct, &pt, &ptxt_mod, &sk, &mut sources);
                     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                     HostCiphertext::dirty::<BE>(&mut res, 0x5A);
+                    let a_before: CiphertextState = CiphertextState::of::<BE>(&ct);
                     apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+                    assert!(CiphertextState::of::<BE>(&ct) == a_before, "{context}: wrote its input");
                     assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
                     assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
                     let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
@@ -747,10 +751,12 @@ where
 
 /// The online evaluation of a linear transformation refuses, before writing: a ciphertext without a
 /// plaintext modulus, one whose plaintext modulus an automorphism of the map does not fix, a map
-/// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a key
-/// store without one of its keys, and an arena below its query, with keys of one layout or, at
-/// the largest query over their layouts, of two; the preparation refuses a prepared map
-/// allocated for another map.
+/// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a
+/// destination of another rank, a key store without the key of any one of its Galois elements or
+/// with keys of another `base2k` or rank, every check on an empty arena, and an arena below its
+/// query, with keys of one layout or, at the largest query over their layouts, of two. The
+/// preparation refuses, into a prepared map which then evaluates as before, a map of another
+/// schedule on an empty arena and an arena below its query.
 pub fn test_gbfv_linear_transformation_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
@@ -766,7 +772,7 @@ where
     let t: GBFVPlaintextModulus = integer_modulus(&q);
     let map: GBFVLinearTransformation =
         precompute_linear_transformation(module, &encoder, &random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
-    let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+    let mut prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
     let galois: Vec<i64> = prepared.galois_elements(n.into());
     let keys = module.automorphism_keys(&layout, 1, &galois);
     let encrypted = |ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, sources: &mut EncryptionSources| {
@@ -779,33 +785,28 @@ where
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&t, &layout, &mut sources);
     let bytes: usize = module.gbfv_linear_transformation_eval_tmp_bytes(&layout, &layout, &prepared, &keys[&galois[0]]);
-    let refused = |a: &GBFVCiphertextOwned<BE>,
+    let refused = |dst_layout: &GLWELayout,
+                   a: &GBFVCiphertextOwned<BE>,
                    map: &GBFVLinearTransformationPrepared<BE>,
                    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
                    bytes: usize,
                    message: &str| {
-        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a.glwe_layout());
-        HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
-        let before: Vec<IBig> = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&dst)).0;
-        let err = with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_linear_transformation_eval(&mut dst, a, map, keys, scratch)
-        })
-        .expect_err("refused");
-        assert_eq!(err.to_string(), message);
-        assert_eq!(
-            download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&dst)).0,
-            before,
-            "{message}: wrote the destination"
-        );
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(dst_layout);
+        CiphertextState::assert_refused::<BE>(&mut dst, false, message, |dst| {
+            with_scratch::<BE, _>(bytes, |scratch| {
+                module.gbfv_linear_transformation_eval(dst, a, map, keys, scratch)
+            })
+        });
     };
     const OP: &str = "gbfv_linear_transformation_eval";
 
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     refused(
+        &layout,
         &fresh,
         &prepared,
         &keys,
-        bytes,
+        0,
         &format!("{OP}: the ciphertext records no plaintext modulus"),
     );
 
@@ -813,10 +814,11 @@ where
     let polynomial: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &layout, &mut sources);
     let g: i64 = *galois.iter().find(|&&g| g.rem_euclid(32) != 1).unwrap();
     refused(
+        &layout,
         &polynomial,
         &prepared,
         &keys,
-        bytes,
+        0,
         &format!("{OP}: X -> X^{g} does not fix the plaintext modulus: the Galois element must be 1 modulo 32"),
     );
 
@@ -828,38 +830,86 @@ where
     )
     .unwrap();
     refused(
+        &layout,
         &ct,
         &narrow_digits,
         &keys,
-        bytes,
+        0,
         &format!("{OP}: linear transformation and ciphertext base2k differ"),
     );
 
-    let half: GBFVCiphertextOwned<BE> = encrypted(&t, &TestLayouts::ct_at(n / 2, 1, LT_CT_K), &mut sources);
+    let half_layout: GLWELayout = TestLayouts::ct_at(n / 2, 1, LT_CT_K);
+    let half: GBFVCiphertextOwned<BE> = encrypted(&t, &half_layout, &mut sources);
     refused(
+        &half_layout,
         &half,
         &prepared,
         &keys,
-        bytes,
+        0,
         &format!("{OP}: linear transformation degree must divide the ciphertext degree"),
     );
 
-    let conjugation: i64 = -1;
-    assert!(galois.contains(&conjugation), "the map applies X -> X^-1");
-    let without: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>> = module.automorphism_keys(
-        &layout,
-        1,
-        &galois.iter().copied().filter(|&g| g != conjugation).collect::<Vec<i64>>(),
-    );
     refused(
+        &TestLayouts::ct_at(n, 2, LT_CT_K),
         &ct,
         &prepared,
-        &without,
-        bytes,
-        &format!("{OP}: no automorphism key for X -> X^{conjugation} covering the input"),
+        &keys,
+        0,
+        &format!("{OP}: ciphertext operand and destination ranks differ"),
     );
 
-    refused(&ct, &prepared, &keys, bytes - 1, &format!("{OP}: scratch below its query"));
+    // A key store without the key of each Galois element in turn.
+    let conjugation: i64 = -1;
+    assert!(galois.contains(&conjugation), "the map applies X -> X^-1");
+    for &missing in &galois {
+        let without: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>> = module.automorphism_keys(
+            &layout,
+            1,
+            &galois.iter().copied().filter(|&g| g != missing).collect::<Vec<i64>>(),
+        );
+        refused(
+            &layout,
+            &ct,
+            &prepared,
+            &without,
+            0,
+            &format!("{OP}: no automorphism key for X -> X^{missing} covering the input"),
+        );
+    }
+    let keys16 = module.automorphism_keys(
+        &GLWELayout {
+            base2k: Base2K(16),
+            ..layout
+        },
+        1,
+        &galois,
+    );
+    refused(
+        &layout,
+        &ct,
+        &prepared,
+        &keys16,
+        0,
+        &format!("{OP}: automorphism key and ciphertext base2k differ"),
+    );
+    let keys_rank2 = module.automorphism_keys(&TestLayouts::ct_at(n, 2, LT_CT_K), 1, &galois);
+    refused(
+        &layout,
+        &ct,
+        &prepared,
+        &keys_rank2,
+        0,
+        &format!("{OP}: automorphism key and ciphertext ranks differ"),
+    );
+
+    refused(
+        &layout,
+        &ct,
+        &prepared,
+        &keys,
+        bytes - 1,
+        &format!("{OP}: scratch below its query"),
+    );
 
     // Keys of two layouts: the arena covers the query at the layout of each.
     let mut wider = module.automorphism_keys(&TestLayouts::ct_at(n, 1, LT_CT_K + 2 * CT_BASE2K), 1, &galois);
@@ -874,6 +924,7 @@ where
     })
     .unwrap();
     refused(
+        &layout,
         &ct,
         &prepared,
         &mixed,
@@ -881,17 +932,75 @@ where
         &format!("{OP}: scratch below its query"),
     );
 
-    // A prepared map allocated for another map is refused before any write.
+    // The preparation into the prepared map, which a refusal leaves as its evaluation shows.
+    let evaluated = |prepared: &GBFVLinearTransformationPrepared<BE>| {
+        let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        apply_linear_transformation(module, &mut res, &ct, prepared, &keys).unwrap();
+        CiphertextState::of::<BE>(&res)
+    };
+    let want: CiphertextState = evaluated(&prepared);
     let other_map: GBFVLinearTransformation =
         precompute_linear_transformation(module, &encoder, &random_sparse_matrix(8, 3, &q, 9201), None, None).unwrap();
-    let err = with_scratch::<BE, _>(
-        module.gbfv_linear_transformation_prepare_host_tmp_bytes(&map, Base2K(16)),
-        |scratch| module.gbfv_linear_transformation_prepare_host(&mut narrow_digits, &other_map, scratch),
-    )
-    .expect_err("refused");
-    assert_eq!(
-        err.to_string(),
-        "gbfv_linear_transformation_prepare_host: the prepared linear transformation was allocated for another map"
-    );
+    let prepare_bytes: usize = module.gbfv_linear_transformation_prepare_host_tmp_bytes(&map, Base2K(CT_BASE2K as u32));
+    for (map, bytes, message) in [
+        (
+            &other_map,
+            0,
+            "gbfv_linear_transformation_prepare_host: the prepared linear transformation was allocated for another map",
+        ),
+        (
+            &map,
+            prepare_bytes - 1,
+            "gbfv_linear_transformation_prepare_host: scratch below its query",
+        ),
+    ] {
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_linear_transformation_prepare_host(&mut prepared, map, scratch)
+        })
+        .expect_err(message);
+        assert_eq!(err.to_string(), message);
+    }
+    assert!(evaluated(&prepared) == want, "a refused preparation wrote the prepared map");
     let _ = sk;
+}
+
+/// The bytes
+/// [`GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepared_bytes_of_from_infos`]
+/// reports are those the allocation holds, for maps at the degree of the encoder, at a quarter
+/// of it and at the degree 4, below the backend's minimum degree, prepared for two digit widths.
+pub fn test_gbfv_linear_transformation_prepared_bytes_of_from_infos<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVLinearTransformationImpl,
+    Module<BE>: GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
+{
+    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let q: UBig = encoder.modulus().clone();
+    for (index, (dim, map_n)) in [(16usize, 512usize), (16, 128), (4, 4)].into_iter().enumerate() {
+        let map: GBFVLinearTransformation = module
+            .precompute_linear_transformation_at(
+                &encoder,
+                &random_sparse_matrix(dim, 3, &q, 9300 + index as u64),
+                map_n,
+                None,
+                None,
+            )
+            .unwrap();
+        for base2k in [Base2K(CT_BASE2K as u32), Base2K(50)] {
+            let prepared: GBFVLinearTransformationPrepared<BE> =
+                module.gbfv_linear_transformation_prepared_alloc_from_infos(&map, base2k);
+            let allocated: usize = prepared
+                .transform()
+                .giant_steps
+                .iter()
+                .flat_map(|gs| gs.diagonals.iter())
+                .map(|d| BE::len_bytes(d.plaintext.cnv().data()))
+                .sum();
+            assert_eq!(
+                module.gbfv_linear_transformation_prepared_bytes_of_from_infos(&map, base2k),
+                allocated,
+                "map degree {map_n}, base2k {}",
+                base2k.as_usize()
+            );
+        }
+    }
 }
