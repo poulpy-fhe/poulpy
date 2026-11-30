@@ -191,18 +191,22 @@ where
     above_coeffs[0] = -2;
     above_coeffs[1] = 1;
     let above: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&above_coeffs).unwrap();
-    assert!(prepare_into(module, &mut small, &above).is_err(), "t above the ring");
+    assert_eq!(
+        prepare_into(module, &mut small, &above).unwrap_err().to_string(),
+        "gbfv plaintext modulus preparation: t must live in the ciphertext ring"
+    );
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
-    assert!(prepare_into(module, &mut refilled, &wide).is_err(), "t wider than the layout");
+    assert_eq!(
+        prepare_into(module, &mut refilled, &wide).unwrap_err().to_string(),
+        "gbfv plaintext modulus preparation: t is wider than the layout holds"
+    );
     let short: usize = module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&refilled) - 1;
-    assert!(
-        with_scratch::<BE, _>(short, |scratch| module.gbfv_plaintext_modulus_prepare_host(
-            &mut refilled,
-            &seven,
-            scratch
-        ))
-        .is_err(),
-        "arena below the query"
+    let refused = with_scratch::<BE, _>(short, |scratch| {
+        module.gbfv_plaintext_modulus_prepare_host(&mut refilled, &seven, scratch)
+    });
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "gbfv plaintext modulus preparation: scratch below its query"
     );
     assert!(
         prepared_outputs(module, &refilled, &sk) == before,

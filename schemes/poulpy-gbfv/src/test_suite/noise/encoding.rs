@@ -23,6 +23,13 @@ use crate::{
     },
 };
 
+const POWER_OF_TWO: &str = "batch encoder: ring degree must be a power of two at most n";
+const SAME_DEGREE: &str = "batch encoder: plaintext and residues must have the same degree";
+const ABOVE_MODULE: &str = "batch encoder: ring degree exceeds the module degree";
+const RESIDUE_WIDTH: &str = "batch encoder: residues must have the width of the encoder";
+const NARROW: &str = "batch encoder: plaintext is narrower than the minimum width of the encoder";
+const SCRATCH: &str = "batch encoder: scratch below its query";
+
 /// A digit width and an encoded width one bit below the minimum of `encoder`.
 fn narrow_layout<BE: GBFVEncodingImpl>(encoder: &GBFVBatchEncoder<BE>) -> (usize, u32) {
     let width: u32 = encoder.plaintext_min_k().0 - 1;
@@ -182,16 +189,28 @@ pub fn test_gbfv_encode_decode_slots_host_pointwise_product<BE: GBFVEncodingImpl
 pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
     let one: Vec<IBig> = vec![IBig::ONE];
-    assert!(embed(module, &encoder, &one, 0, BASE2K[0]).is_err());
-    assert!(embed(module, &encoder, &vec![IBig::ONE; 3], 1, BASE2K[0]).is_err());
-    assert!(embed(module, &encoder, &vec![IBig::ONE; 512], 2, BASE2K[0]).is_err());
-    assert!(retrieve(module, &encoder, &one, 0).is_err());
-    assert!(retrieve(module, &encoder, &vec![IBig::ONE; 6], 1).is_err());
-    assert!(retrieve(module, &encoder, &vec![IBig::ONE; 8], 16).is_err());
-    assert!(retrieve(module, &encoder, &vec![IBig::ONE; 1024], 1).is_err());
-
-    let zero_sparsity: String = embed(module, &encoder, &one, 0, BASE2K[0]).unwrap_err().to_string();
-    assert_eq!(zero_sparsity, "batch encoder: sparsity must be positive");
+    let ones = |len: usize| vec![IBig::ONE; len];
+    let (positive, power_of_two, divide): (&str, &str, &str) = (
+        "batch encoder: sparsity must be positive",
+        "batch encoder: ring degree must be a power of two at most n",
+        "batch encoder: sparsity must divide the ring degree",
+    );
+    for (slots, sparsity, message) in [(1, 0, positive), (3, 1, power_of_two), (512, 2, power_of_two)] {
+        let refused = embed(module, &encoder, &ones(slots), sparsity, BASE2K[0]);
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            message,
+            "embed {slots} slots, sparsity {sparsity}"
+        );
+    }
+    for (len, sparsity, message) in [(1, 0, divide), (6, 1, power_of_two), (8, 16, divide), (1024, 1, power_of_two)] {
+        let refused = retrieve(module, &encoder, &ones(len), sparsity);
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            message,
+            "retrieve {len} coefficients, sparsity {sparsity}"
+        );
+    }
 
     // A degree far above the encoder is refused, not sized: its query would overflow.
     let mut res: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 8, BASE2K[0]);
@@ -221,8 +240,12 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
 /// An encoder of a degree above the module's is refused.
 pub fn test_gbfv_batch_encoder_new_rejects_degree_above_module<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let log_n: usize = module.log_n() + 1;
-    assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, log_n).is_err());
-    assert!(GBFVBatchEncoder::new(module, &magma_modulus(), 1, 1000).is_err());
+    for log_n in [log_n, 1000] {
+        let Err(err) = GBFVBatchEncoder::new(module, &magma_modulus(), 1, log_n) else {
+            panic!("log_n={log_n}: an encoder above the module degree was accepted");
+        };
+        assert_eq!(err.to_string(), ABOVE_MODULE, "log_n={log_n}");
+    }
 }
 
 /// `gbfv_encode_slots` takes the slot values at the roots of `X^n + 1`, at both widths and
@@ -330,28 +353,28 @@ pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
 ) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
     let (base2k, limbs): (usize, usize) = (BASE2K[0], encoder.limbs());
-    let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, a_limbs: usize, k: Option<(usize, u32)>| {
+    let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, a_limbs: usize, k: Option<(usize, u32)>, message: &str| {
         let (res_base2k, width): (usize, u32) = k.unwrap_or((base2k, encoder.plaintext_min_k().0));
         let mut res: GBFVPlaintextOwned<BE> =
             module.gbfv_plaintext_alloc(Degree(res_n as u32), Base2K(res_base2k as u32), TorusPrecision(width));
         let before: Vec<IBig> = pseudo_random(res_n, 5, 8);
         upload_host_plaintext::<BE>(&mut res, &before);
         let values: Vec<UBig> = vec![UBig::ONE; a_n];
-        let refused: bool = with_residues::<BE, _>(a_limbs, &values, 1 << 16, |a, rest| {
-            module.gbfv_encode_slots(&mut res, a, &encoder, rest).is_err()
+        let refused: String = with_residues::<BE, _>(a_limbs, &values, 1 << 16, |a, rest| {
+            module.gbfv_encode_slots(&mut res, a, &encoder, rest).unwrap_err().to_string()
         });
-        assert!(refused, "accepted res_n={res_n}, a_n={a_n}, a_limbs={a_limbs}, k={k:?}");
+        assert_eq!(refused, message, "res_n={res_n}, a_n={a_n}, a_limbs={a_limbs}, k={k:?}");
         assert_eq!(download_host_plaintext::<BE>(&res), before, "a refused call wrote res");
     };
     // Degrees that differ, that are not a power of two, above the encoder, above the module.
-    refuses(module, 16, 8, limbs, None);
-    refuses(module, 6, 6, limbs, None);
-    refuses(module, 128, 128, limbs, None);
-    refuses(small, 32, 32, limbs, None);
+    refuses(module, 16, 8, limbs, None, SAME_DEGREE);
+    refuses(module, 6, 6, limbs, None, POWER_OF_TWO);
+    refuses(module, 128, 128, limbs, None, POWER_OF_TWO);
+    refuses(small, 32, 32, limbs, None, ABOVE_MODULE);
     // Residues of another width.
-    refuses(module, 8, 8, limbs + 1, None);
+    refuses(module, 8, 8, limbs + 1, None, RESIDUE_WIDTH);
     // A plaintext one bit narrower than the encoder's minimum.
-    refuses(module, 8, 8, limbs, Some(narrow_layout(&encoder)));
+    refuses(module, 8, 8, limbs, Some(narrow_layout(&encoder)), NARROW);
 }
 
 /// Decoding refuses mismatched operands before writing `res`.
@@ -361,83 +384,94 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
 ) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
     let limbs: usize = encoder.limbs();
-    let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, res_limbs: usize| {
+    let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, res_limbs: usize, message: &str| {
         let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); res_n];
         with_residues::<BE, _>(res_limbs, &before, 1 << 16, |res, rest| {
-            assert!(
-                module.gbfv_decode_slots(res, &a, &encoder, rest).is_err(),
-                "accepted res_n={res_n}, a_n={a_n}, res_limbs={res_limbs}"
+            assert_eq!(
+                module.gbfv_decode_slots(res, &a, &encoder, rest).unwrap_err().to_string(),
+                message,
+                "res_n={res_n}, a_n={a_n}, res_limbs={res_limbs}"
             );
             assert_eq!(download_host_residues(res), before, "a refused call wrote res");
         });
     };
-    refuses(module, 16, 8, limbs);
-    refuses(module, 6, 6, limbs);
-    refuses(module, 128, 128, limbs);
-    refuses(small, 32, 32, limbs);
-    refuses(module, 8, 8, limbs + 1);
+    refuses(module, 16, 8, limbs, SAME_DEGREE);
+    refuses(module, 6, 6, limbs, POWER_OF_TWO);
+    refuses(module, 128, 128, limbs, POWER_OF_TWO);
+    refuses(small, 32, 32, limbs, ABOVE_MODULE);
+    refuses(module, 8, 8, limbs + 1, RESIDUE_WIDTH);
 }
 
 /// Embedding refuses before writing `res`: a sparsity that is zero or overflows the degree,
 /// a degree the encoder does not serve, a plaintext of another degree or too narrow.
 pub fn test_gbfv_encode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
-    let refuses = |slots: usize, sparsity: usize, res_n: usize, base2k: usize, width: u32| {
+    let refuses = |slots: usize, sparsity: usize, res_n: usize, (base2k, width): (usize, u32), message: &str| {
         let mut res: GBFVPlaintextOwned<BE> =
             module.gbfv_plaintext_alloc(Degree(res_n as u32), Base2K(base2k as u32), TorusPrecision(width));
         let before: Vec<IBig> = pseudo_random(res_n, 5, 8);
         upload_host_plaintext::<BE>(&mut res, &before);
         let slots: Vec<IBig> = vec![IBig::ONE; slots];
-        let refused: bool = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(res_n, &encoder), |scratch| {
-            module
-                .gbfv_encode_slots_host(&mut res, &slots, sparsity, &encoder, scratch)
-                .is_err()
+        let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(res_n, &encoder), |scratch| {
+            module.gbfv_encode_slots_host(&mut res, &slots, sparsity, &encoder, scratch)
         });
-        assert!(
-            refused,
-            "accepted sparsity={sparsity}, res_n={res_n}, base2k={base2k}, width={width}"
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            message,
+            "sparsity={sparsity}, res_n={res_n}, base2k={base2k}, width={width}"
         );
         assert_eq!(download_host_plaintext::<BE>(&res), before, "a refused call wrote res");
     };
-    let (base2k, width): (usize, u32) = (BASE2K[0], encoder.plaintext_min_k().0);
+    let layout: (usize, u32) = (BASE2K[0], encoder.plaintext_min_k().0);
     // A zero sparsity, and one that overflows the degree.
-    refuses(1, 0, 8, base2k, width);
-    refuses(2, 1 << (usize::BITS - 1), 8, base2k, width);
+    refuses(1, 0, 8, layout, "batch encoder: sparsity must be positive");
+    refuses(
+        2,
+        1 << (usize::BITS - 1),
+        8,
+        layout,
+        "batch encoder: ring degree overflows usize",
+    );
     // Degrees that are not a power of two, or above the encoder.
-    refuses(6, 1, 6, base2k, width);
-    refuses(128, 1, 128, base2k, width);
+    refuses(6, 1, 6, layout, POWER_OF_TWO);
+    refuses(128, 1, 128, layout, POWER_OF_TWO);
     // A plaintext of another degree, and one bit narrower than the encoder's minimum.
-    refuses(8, 1, 16, base2k, width);
-    let (base2k, width): (usize, u32) = narrow_layout(&encoder);
-    refuses(8, 1, 8, base2k, width);
+    refuses(8, 1, 16, layout, SAME_DEGREE);
+    refuses(8, 1, 8, narrow_layout(&encoder), NARROW);
 }
 
 /// Retrieving refuses before writing `res`: a degree the encoder does not serve, a sparsity
 /// that is zero or does not divide the degree, a destination of the wrong length.
 pub fn test_gbfv_decode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
-    let refuses = |a_n: usize, sparsity: usize, len: usize| {
+    let refuses = |a_n: usize, sparsity: usize, len: usize, message: &str| {
         let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); len];
         let mut res: Vec<UBig> = before.clone();
-        let refused: bool = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(a_n, &encoder), |scratch| {
-            module
-                .gbfv_decode_slots_host(&mut res, &a, sparsity, &encoder, scratch)
-                .is_err()
+        let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(a_n, &encoder), |scratch| {
+            module.gbfv_decode_slots_host(&mut res, &a, sparsity, &encoder, scratch)
         });
-        assert!(refused, "accepted a_n={a_n}, sparsity={sparsity}, len={len}");
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            message,
+            "a_n={a_n}, sparsity={sparsity}, len={len}"
+        );
         assert_eq!(res, before, "a refused call wrote res");
     };
+    let (divide, one_per_slot): (&str, &str) = (
+        "batch encoder: sparsity must divide the ring degree",
+        "batch encoder: destination must hold one value per slot",
+    );
     // Degrees that are not a power of two, or above the encoder.
-    refuses(6, 1, 6);
-    refuses(128, 1, 128);
+    refuses(6, 1, 6, POWER_OF_TWO);
+    refuses(128, 1, 128, POWER_OF_TWO);
     // A zero sparsity, and one that does not divide the degree.
-    refuses(8, 0, 8);
-    refuses(8, 3, 2);
+    refuses(8, 0, 8, divide);
+    refuses(8, 3, 2, divide);
     // Destinations of the wrong length.
-    refuses(8, 2, 3);
-    refuses(8, 2, 5);
+    refuses(8, 2, 3, one_per_slot);
+    refuses(8, 2, 5, one_per_slot);
 }
 
 /// `gbfv_encode_slots` runs on exactly its query's bytes, and refuses one byte less before
@@ -457,7 +491,8 @@ pub fn test_gbfv_encode_slots_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>
     if bytes > 0 {
         let other: Vec<UBig> = reduced(&pseudo_random(n, 2, 186), q);
         with_residues::<BE, _>(encoder.limbs(), &other, bytes - 1, |a, rest| {
-            assert!(module.gbfv_encode_slots(&mut pt, a, &encoder, rest).is_err());
+            let refused = module.gbfv_encode_slots(&mut pt, a, &encoder, rest);
+            assert_eq!(refused.unwrap_err().to_string(), SCRATCH);
         });
         assert_eq!(download_host_plaintext::<BE>(&pt), before, "a refused call wrote res");
     }
@@ -478,7 +513,8 @@ pub fn test_gbfv_decode_slots_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>
     });
     if bytes > 0 {
         with_residues::<BE, _>(encoder.limbs(), &dirty, bytes - 1, |res, rest| {
-            assert!(module.gbfv_decode_slots(res, &a, &encoder, rest).is_err());
+            let refused = module.gbfv_decode_slots(res, &a, &encoder, rest);
+            assert_eq!(refused.unwrap_err().to_string(), SCRATCH);
             assert_eq!(download_host_residues(res), dirty, "a refused call wrote res");
         });
     }
@@ -500,10 +536,10 @@ pub fn test_gbfv_encode_slots_host_scratch_budget<BE: GBFVEncodingImpl<ZnxWord =
 
     let other: Vec<IBig> = pseudo_random(n, 2, 186);
     for bytes in host_budgets_refused(module, &encoder, n) {
-        let refused: bool = with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_encode_slots_host(&mut pt, &other, 1, &encoder, scratch).is_err()
+        let refused = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_encode_slots_host(&mut pt, &other, 1, &encoder, scratch)
         });
-        assert!(refused, "accepted {bytes} bytes");
+        assert_eq!(refused.unwrap_err().to_string(), SCRATCH, "{bytes} bytes");
         assert_eq!(download_host_plaintext::<BE>(&pt), before, "a refused call wrote res");
     }
 }
@@ -524,10 +560,10 @@ pub fn test_gbfv_decode_slots_host_scratch_budget<BE: GBFVEncodingImpl<ZnxWord =
     let before: Vec<UBig> = vec![UBig::from(7u8); n];
     res.clone_from(&before);
     for bytes in host_budgets_refused(module, &encoder, n) {
-        let refused: bool = with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_decode_slots_host(&mut res, &a, 1, &encoder, scratch).is_err()
+        let refused = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_decode_slots_host(&mut res, &a, 1, &encoder, scratch)
         });
-        assert!(refused, "accepted {bytes} bytes");
+        assert_eq!(refused.unwrap_err().to_string(), SCRATCH, "{bytes} bytes");
         assert_eq!(res, before, "a refused call wrote res");
     }
 }
