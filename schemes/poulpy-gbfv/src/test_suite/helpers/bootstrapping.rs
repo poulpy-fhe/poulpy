@@ -505,6 +505,38 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstra
     }
 }
 
+impl Host {
+    /// The coefficient position `j(k)` SlotToCoeff moves the used slot `k < nb_slots` of `dim`
+    /// slots to, in units of `dim / nb_slots`: the bit reversal of `k` on `log2(nb_slots)` bits,
+    /// followed, when `nb_slots^2 > dim`, by a right circular shift by `log2(dim / nb_slots)` bits.
+    /// CoeffToSlot moves it back.
+    ///
+    /// # Panics
+    ///
+    /// When `dim` and `nb_slots` are not powers of two with `nb_slots <= dim`, or `k >= nb_slots`.
+    pub(crate) fn slot_to_coeff_position(k: usize, dim: usize, nb_slots: usize) -> usize {
+        assert!(
+            dim.is_power_of_two() && nb_slots.is_power_of_two() && nb_slots <= dim && k < nb_slots,
+            "slot position out of range"
+        );
+        let bits: usize = nb_slots.trailing_zeros() as usize;
+        if bits == 0 {
+            return 0;
+        }
+        let reversed: usize = k.reverse_bits() >> (usize::BITS as usize - bits);
+        let shift: usize = if nb_slots * nb_slots > dim {
+            (dim / nb_slots).trailing_zeros() as usize % bits
+        } else {
+            0
+        };
+        if shift == 0 {
+            reversed
+        } else {
+            ((reversed >> shift) | (reversed << (bits - shift))) & (nb_slots - 1)
+        }
+    }
+}
+
 /// One step of the bootstrapping, as [`GBFVBootstrappingRun::steps`] lists them in the order
 /// the bootstrapping runs them: the operations it is built from, without the precision and
 /// plaintext-modulus switches between them.

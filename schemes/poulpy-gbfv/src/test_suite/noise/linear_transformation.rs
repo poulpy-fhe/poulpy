@@ -19,7 +19,7 @@ use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory},
-    bootstrapping::eval_map::{GBFVEvalMapRoots, group_factors, slot_to_coeff_position},
+    bootstrapping::eval_map::{GBFVEvalMapRoots, group_factors},
     encoding::GBFVSparseMatrix,
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearTransformation,
@@ -226,7 +226,7 @@ where
                         evaluate_linear_transformation_host(map, &x)
                     });
                     for k in 0..nb {
-                        let position: usize = stride * sp * slot_to_coeff_position(k, dim, nb);
+                        let position: usize = stride * sp * Host::slot_to_coeff_position(k, dim, nb);
                         assert_eq!(
                             reduce(&a[position], &q),
                             &v[sp * k] * &sp_inv % &q,
@@ -246,7 +246,7 @@ where
                     for (s, value) in got.iter().enumerate() {
                         let k: usize = s % dim;
                         let want: UBig = if k.is_multiple_of(sp) {
-                            coeffs[slot_to_coeff_position(k / sp, dim, nb)].clone()
+                            coeffs[Host::slot_to_coeff_position(k / sp, dim, nb)].clone()
                         } else {
                             UBig::ZERO
                         };
@@ -712,7 +712,7 @@ where
                     let v: Vec<UBig> = module.retrieve(&encoder, &message, 1).unwrap();
                     for k in 0..nb {
                         assert_eq!(
-                            reduce(&got[stride * sp * slot_to_coeff_position(k, dim, nb)], &q),
+                            reduce(&got[stride * sp * Host::slot_to_coeff_position(k, dim, nb)], &q),
                             &v[sp * k] * sp_inv(sp) % &q,
                             "{context}: slot {k}"
                         );
@@ -722,7 +722,7 @@ where
                     for (s, value) in slots.iter().enumerate() {
                         let k: usize = s % dim;
                         let expected: UBig = if k.is_multiple_of(sp) {
-                            reduce(&message[stride * sp * slot_to_coeff_position(k / sp, dim, nb)], &q)
+                            reduce(&message[stride * sp * Host::slot_to_coeff_position(k / sp, dim, nb)], &q)
                         } else {
                             UBig::ZERO
                         };

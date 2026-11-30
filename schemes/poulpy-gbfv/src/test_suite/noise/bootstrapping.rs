@@ -19,7 +19,7 @@ use poulpy_hal::{
 
 use crate::{
     api::{GBFVBootstrappingOps, GBFVLinearTransformationOps},
-    bootstrapping::{eval_map::slot_to_coeff_position, polynomial::LutSymmetry},
+    bootstrapping::polynomial::LutSymmetry,
     layouts::{
         GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus, GBFVBootstrappingSecrets,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
@@ -602,7 +602,7 @@ where
         for k in 0..nb {
             assert_eq!(
                 &got[sp * k] % &m,
-                coeffs[slot_to_coeff_position(k, dim, nb)],
+                coeffs[Host::slot_to_coeff_position(k, dim, nb)],
                 "ring={ring}: slot {k}"
             );
         }
