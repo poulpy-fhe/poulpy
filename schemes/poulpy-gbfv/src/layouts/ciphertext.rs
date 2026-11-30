@@ -85,7 +85,7 @@ impl<D: Data, W: ZnxWord> fmt::Debug for GBFVCiphertext<D, W> {
             .field("base2k", &self.base2k().as_usize())
             .field("k", &self.k().as_usize())
             .field("rank", &self.rank().as_usize())
-            .field("ptxt_mod", &self.ptxt_mod.as_deref().map(GBFVPlaintextModulus::ptxt_mod))
+            .field("ptxt_mod", &self.ptxt_mod.as_deref())
             .finish()
     }
 }
@@ -174,7 +174,7 @@ impl<BE: Backend> fmt::Debug for GBFVCiphertextViewMut<'_, BE> {
             .field("base2k", &self.base2k().as_usize())
             .field("k", &self.k().as_usize())
             .field("rank", &self.rank().as_usize())
-            .field("ptxt_mod", &self.ptxt_mod.as_deref().map(GBFVPlaintextModulus::ptxt_mod))
+            .field("ptxt_mod", &self.ptxt_mod.as_deref())
             .finish()
     }
 }

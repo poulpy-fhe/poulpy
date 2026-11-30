@@ -1,6 +1,6 @@
 //! The plaintext modulus prepared for the encryption and decryption of a ciphertext layout.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, LWEInfos, ModuleCoreAlloc,
@@ -183,6 +183,16 @@ pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
     pub(crate) t_term_coeffs: Vec<GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>>,
     pub(crate) t_terms: Vec<usize>,
     pub(crate) layout: GBFVPlaintextModulusPreparedLayout,
+}
+
+impl<BE: Backend> fmt::Debug for GBFVPlaintextModulusPrepared<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVPlaintextModulusPrepared")
+            .field("layout", &self.layout)
+            .field("ptxt_mod", &self.ptxt_mod.as_deref())
+            .field("t_terms", &self.t_terms.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<BE: Backend> GBFVPlaintextModulusPreparedInfos for GBFVPlaintextModulusPrepared<BE> {

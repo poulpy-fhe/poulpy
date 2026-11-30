@@ -1,5 +1,7 @@
 //! The GBFV batch encoder.
 
+use std::fmt;
+
 use anyhow::{Result, ensure};
 use dashu_int::{
     IBig, UBig,
@@ -52,6 +54,17 @@ pub struct GBFVBatchEncoder<BE: GBFVEncodingImpl> {
     limbs: usize,
     /// The backend's plans for every degree up to `n`.
     plans: BE::Plans,
+}
+
+impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBatchEncoder<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBatchEncoder")
+            .field("characteristic", &self.characteristic)
+            .field("max_hensel_exponent", &self.max_hensel_exponent)
+            .field("log_n", &self.log_n)
+            .field("limbs", &self.limbs)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<BE: GBFVEncodingImpl> GBFVBatchEncoder<BE> {

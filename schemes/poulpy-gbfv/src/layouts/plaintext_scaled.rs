@@ -1,6 +1,6 @@
 //! The GBFV plaintext scaled onto the torus as the addend of a ciphertext.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use poulpy_core::{
     GLWEPlaintextBytesOf,
@@ -28,6 +28,17 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 pub struct GBFVPlaintextScaled<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     inner: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+}
+
+impl<BE: Backend> fmt::Debug for GBFVPlaintextScaled<BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVPlaintextScaled")
+            .field("n", &self.n().as_usize())
+            .field("base2k", &self.base2k().as_usize())
+            .field("k", &self.k().as_usize())
+            .field("ptxt_mod", &self.ptxt_mod.as_deref())
+            .finish()
+    }
 }
 
 impl<BE: Backend> GBFVPlaintextScaled<BE> {

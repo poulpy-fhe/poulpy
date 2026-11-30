@@ -129,6 +129,15 @@ pub struct GBFVResiduesViewMut<'a, BE: Backend + 'a> {
     inner: GBFVResiduesBackendMut<'a, BE>,
 }
 
+impl<BE: Backend> fmt::Debug for GBFVResiduesViewMut<'_, BE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVResiduesViewMut")
+            .field("n", &self.inner.n)
+            .field("limbs", &self.inner.limbs)
+            .finish()
+    }
+}
+
 impl<'a, BE: Backend + 'a> GBFVResiduesViewMut<'a, BE> {
     pub fn into_inner(self) -> GBFVResiduesBackendMut<'a, BE> {
         self.inner

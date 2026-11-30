@@ -1,5 +1,7 @@
 //! The GBFV plaintext modulus `t(X)` and its inverse.
 
+use std::fmt;
+
 use anyhow::{Result, ensure};
 use dashu_int::{
     IBig, UBig,
@@ -24,7 +26,7 @@ use crate::numerics::{centered_rem, negacyclic_mul};
 /// factor between `characteristic` and all coefficients of `numerator`. The denominator
 /// is then the smallest positive integer in the ideal `(t)`: the characteristic of the
 /// plaintext ring `Z[X]/(X^n + 1, t)`, and of `Z[X]/(X^N + 1, t)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GBFVPlaintextModulus {
     /// Coefficients of `t` in its smallest subring, lowest degree first.
     ptxt_mod: Vec<IBig>,
@@ -34,6 +36,19 @@ pub struct GBFVPlaintextModulus {
     characteristic: UBig,
     /// Absolute norm `|N(t)|` of `t` in its smallest subring.
     norm: UBig,
+}
+
+/// The most coefficients of `t` its `Debug` prints.
+const DEBUG_COEFFS: usize = 16;
+
+impl fmt::Debug for GBFVPlaintextModulus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVPlaintextModulus")
+            .field("n", &self.n())
+            .field("ptxt_mod", &&self.ptxt_mod[..self.n().min(DEBUG_COEFFS)])
+            .field("characteristic", &self.characteristic)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GBFVPlaintextModulus {
@@ -381,6 +396,13 @@ mod tests {
         let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[0, 3]).unwrap().square().unwrap();
         assert_eq!(square.ptxt_mod(), ints(&[-9]).as_slice());
         assert_eq!(*square.characteristic(), UBig::from(9u8));
+    }
+
+    #[test]
+    fn debug_prints_at_most_16_coefficients() {
+        let coeffs: Vec<i64> = (0..32).map(|i| 1000 + i).collect();
+        let shown: String = format!("{:?}", GBFVPlaintextModulus::new(&coeffs).unwrap());
+        assert!(shown.contains("1015") && !shown.contains("1016"), "{shown}");
     }
 
     #[test]
