@@ -147,6 +147,19 @@ macro_rules! gbfv_encryption_parity_test_suite {
                     },
                 );
             }
+
+            #[test]
+            fn gbfv_bootstrapping_setup_generate_keys() {
+                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
+                    Module::<$backend_test>::new(512),
+                    |tested| {
+                        $crate::test_suite::parity::test_gbfv_bootstrapping_setup_generate_keys_parity(
+                            &Module::<$backend_ref>::new(512),
+                            tested,
+                        );
+                    },
+                );
+            }
         }
     };
 }
