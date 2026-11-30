@@ -3542,7 +3542,6 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
- "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",

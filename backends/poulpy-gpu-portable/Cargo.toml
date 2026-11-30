@@ -47,8 +47,6 @@ poulpy-core = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}
-# The controlled-sampling reference of the GBFV encryption parity suite.
-poulpy-cpu-oracle = {workspace = true, features = ["enable-gbfv"]}
 poulpy-bench = {workspace = true}
 criterion = {workspace = true}
 # `pod_collect_to_vec`, which the wgpu runtime's dependencies happen to enable.
