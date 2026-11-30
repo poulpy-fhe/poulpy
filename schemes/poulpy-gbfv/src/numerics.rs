@@ -351,7 +351,105 @@ pub(crate) fn log2(x: &UBig) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use poulpy_core::layouts::{galois_at, galois_inverse};
+
     use super::*;
+
+    fn ints(coeffs: &[i64]) -> Vec<IBig> {
+        coeffs.iter().map(|&c| IBig::from(c)).collect()
+    }
+
+    fn residues(coeffs: &[u8]) -> Vec<UBig> {
+        coeffs.iter().map(|&c| UBig::from(c)).collect()
+    }
+
+    #[test]
+    fn centered_remainder_is_congruent_and_centered() {
+        let m: IBig = IBig::from(7);
+        for x in -20..=20 {
+            let r: IBig = centered_rem(IBig::from(x), &m);
+            assert_eq!((IBig::from(x) - &r) % &m, IBig::ZERO, "x={x}");
+            assert!(IBig::from(-3) <= r && r <= IBig::from(3), "x={x}: {r}");
+        }
+        // `[-m/2, m/2)`: a tie goes to the lower end.
+        let m: IBig = IBig::from(4);
+        assert_eq!(centered_rem(IBig::from(2), &m), IBig::from(-2));
+        assert_eq!(centered_rem(IBig::from(-2), &m), IBig::from(-2));
+        assert_eq!(centered_rem(IBig::from(5), &m), IBig::ONE);
+    }
+
+    #[test]
+    fn ring_automorphism_is_the_signed_permutation() {
+        // `1 + 2X + 3X^2 + 4X^3` in `Z[X]/(X^4 + 1)`: `X^6 = -X^2`, `X^9 = X`, `X^-1 = -X^3`.
+        let a: Vec<IBig> = ints(&[1, 2, 3, 4]);
+        assert_eq!(ring_automorphism(&a, 3), ints(&[1, 4, -3, 2]));
+        assert_eq!(ring_automorphism(&a, -1), ints(&[1, -4, -3, -2]));
+        assert_eq!(ring_automorphism(&a, 1), a);
+        // An element acts through its class modulo the order `2n`, and core's inverse undoes it.
+        let b: Vec<IBig> = ints(&[3, -1, 4, 1, -5, 9, 2, -6, 5, 3, -5, 8, 9, 7, -9, 3]);
+        for g in [3, 5, -1, 9, 31] {
+            let image: Vec<IBig> = ring_automorphism(&b, g);
+            assert_eq!(ring_automorphism(&b, g + 32), image, "g={g}");
+            assert_eq!(ring_automorphism(&image, galois_at(galois_inverse(g), 32)), b, "g={g}");
+        }
+    }
+
+    #[test]
+    fn monic_division_reconstructs_the_dividend() {
+        let q: UBig = UBig::from(97u8);
+        let a: Vec<UBig> = residues(&[5, 0, 33, 96, 1, 7]);
+        let divisor: Vec<UBig> = residues(&[3, 50, 1]);
+        let (quotient, remainder) = poly_div_monic(&a, &divisor, &q);
+        assert_eq!(remainder.len(), 2);
+        let mut back: Vec<UBig> = poly_mul(&quotient, &divisor, &q);
+        back.resize(a.len(), UBig::ZERO);
+        for (c, r) in back.iter_mut().zip(&remainder) {
+            *c = (&*c + r) % &q;
+        }
+        assert_eq!(back, a);
+        // A dividend of lower degree is its own remainder.
+        let (quotient, remainder) = poly_div_monic(&residues(&[4]), &divisor, &q);
+        assert_eq!(quotient, residues(&[0]));
+        assert_eq!(remainder, residues(&[4, 0]));
+    }
+
+    #[test]
+    fn modular_power_matches_repeated_products() {
+        let q: UBig = UBig::from(97u8);
+        let modulus: Vec<UBig> = residues(&[3, 0, 5, 1]);
+        let a: Vec<UBig> = residues(&[2, 7, 1, 90, 4]);
+        let mut expected: Vec<UBig> = poly_div_monic(&residues(&[1]), &modulus, &q).1;
+        for exponent in 0u8..12 {
+            assert_eq!(
+                poly_pow_mod(&a, &UBig::from(exponent), &modulus, &q),
+                expected,
+                "exponent {exponent}"
+            );
+            expected = poly_div_monic(&poly_mul(&expected, &a, &q), &modulus, &q).1;
+        }
+    }
+
+    #[test]
+    fn adjugate_times_t_is_the_norm() {
+        let cases: [&[i64]; 4] = [&[5], &[3, -2], &[2, -1, 1, 0], &[3, 1, -4, 1, 5, -9, 2, 6]];
+        for t in cases {
+            let t: Vec<IBig> = ints(t);
+            let (norm, adjugate) = norm_and_adjugate(&t);
+            let product: Vec<IBig> = negacyclic_mul(&t, &adjugate);
+            assert_eq!(product[0], norm, "t={t:?}");
+            assert!(product[1..].iter().all(|c| *c == IBig::ZERO), "t={t:?}");
+        }
+        assert_eq!(norm_and_adjugate(&ints(&[3, -2])).0, IBig::from(13));
+    }
+
+    #[test]
+    fn log2_reads_the_leading_bits() {
+        assert_eq!(log2(&UBig::ONE), 0.0);
+        assert_eq!(log2(&(UBig::ONE << 200)), 200.0);
+        assert!((log2(&UBig::from(3u8)) - 3f64.log2()).abs() < 1e-15);
+        // Past 53 bits only the leading bits count: `2^100 + 1` reads as `2^100`.
+        assert_eq!(log2(&((UBig::ONE << 100) + UBig::ONE)), 100.0);
+    }
 
     #[test]
     fn reduction_is_euclidean() {
