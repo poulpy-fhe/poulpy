@@ -181,11 +181,14 @@ macro_rules! impl_oracle_gbfv_encoding {
     };
 }
 
-/// `round(num / den)` for `den > 0`, `round(z) = floor(z + 1/2)`: the floor quotient, plus one
-/// when twice the remainder reaches the divisor.
+/// `rnd(num / den)` for `den > 0`, the nearest integer with ties to the even one: the floor
+/// quotient, plus one when twice the remainder passes the divisor, or meets it and the quotient
+/// is odd.
 fn round_div(num: &IBig, den: &IBig) -> IBig {
     let (quotient, remainder) = (num.div_euclid(den), IBig::from(num.rem_euclid(den)));
-    if (remainder << 1) >= *den {
+    let twice: IBig = remainder << 1;
+    let odd: bool = (&quotient).rem_euclid(&IBig::from(2)) == UBig::ONE;
+    if twice > *den || (twice == *den && odd) {
         quotient + IBig::ONE
     } else {
         quotient
@@ -199,9 +202,10 @@ pub struct GBFVGridPlan {
 
 impl GBFVGridPlan {
     /// Rounds every coefficient of `a` to the grid into `res` at the precision `res_k`, as the
-    /// contract of `gbfv_round_to_grid_with_plan` defines: the multiple `y` of `1 / M` nearest
-    /// to `X / 2^W`, moved into `[-M/2, M/2)` by whole multiples of `M`, then `y / M` at `res_k`
-    /// bits, below the unused low bits of `res`.
+    /// contract of `gbfv_round_to_grid_with_plan` defines: for `X` reduced into `[0, 2^W)`, the
+    /// multiple `y` of `1 / M` nearest to `X / 2^W`, ties to the even `y`, moved into
+    /// `[-M/2, M/2)` by whole multiples of `M`, then `y / M` at `res_k` bits, below the unused
+    /// low bits of `res`.
     fn round_to_grid<D: HostDataMut, E: HostDataRef>(
         &self,
         res: &mut VecZnx<D, i64>,
@@ -216,7 +220,8 @@ impl GBFVGridPlan {
         let low: IBig = IBig::ONE << (res_base2k * res.size() - res_k);
         for col in 0..a.cols() {
             for index in 0..a.n() {
-                let mut y: IBig = round_div(&(m * read_coeff(a, col, a_base2k, index)), &in_scale);
+                let x: IBig = IBig::from(read_coeff(a, col, a_base2k, index).rem_euclid(&in_scale));
+                let mut y: IBig = round_div(&(m * x), &in_scale);
                 y -= m * (&y).div_euclid(m);
                 if IBig::from(2) * &y >= *m {
                     y -= m;
@@ -274,3 +279,35 @@ impl_oracle_gbfv!(FFT64Oracle);
 impl_oracle_gbfv!(NTT4x30Oracle);
 // The reference of the encryption parity suite, which copies the tested backend's draws.
 impl_oracle_gbfv!(crate::test_suite::ControlledSamplingFFT64Oracle);
+
+#[cfg(test)]
+mod tests {
+    use poulpy_hal::{
+        AlignedBuf, alloc_aligned,
+        layouts::{VecZnx, ZnxView, ZnxViewMut},
+    };
+
+    use super::*;
+
+    /// The coefficient of `res`, one limb of `base2k` bits, after the rounding of `x` at 3 bits to
+    /// the grid of `m` at `res_k` bits.
+    fn rounded(m: u8, x: i64, base2k: usize, res_k: usize) -> i64 {
+        let mut a: VecZnx<AlignedBuf, i64> = VecZnx::from_data(alloc_aligned::<u8>(8), 1, 1, 1);
+        a.at_mut(0, 0)[0] = x;
+        let mut res: VecZnx<AlignedBuf, i64> = VecZnx::from_data(alloc_aligned::<u8>(8), 1, 1, 1);
+        GBFVGridPlan { modulus: IBig::from(m) }.round_to_grid(&mut res, base2k, res_k, &a, 3);
+        res.at(0, 0)[0]
+    }
+
+    #[test]
+    fn grid_rounding_ties_to_even() {
+        // 1/2 at 3 bits, M = 5: 5/2 rounds to 2, the grid point 2/5, round(16 * 2/5) = 6 at
+        // 4 bits, above one unused bit; half up would give 3 = -2 modulo 5, and -12.
+        assert_eq!(rounded(5, 4, 5, 4), 12);
+        // -1/2 and 1/2 are one point of the torus, read in [0, 1).
+        assert_eq!(rounded(5, -4, 5, 4), 12);
+        // M = 8: y = 1 and y = -3, then y 4 / 8 at 2 bits, 1/2 and -3/2, round to 0 and -2.
+        assert_eq!(rounded(8, 1, 3, 2), 0);
+        assert_eq!(rounded(8, -3, 3, 2), -4);
+    }
+}

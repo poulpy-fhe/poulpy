@@ -23,9 +23,10 @@ use crate::{
 };
 
 /// The host model of the rounding to the grid `(1 / m) Z`, on the digits of a ciphertext as
-/// `HostCiphertext::digits` lists them: each coefficient `X / 2^W` of `a` becomes the nearest
-/// multiple `y / m` of `1 / m`, `y` taken in `[-m/2, m/2)`, then `y / m` at `res_k` bits, in the
-/// balanced digits of `res_size` limbs of `res_base2k` bits.
+/// `HostCiphertext::digits` lists them: each coefficient `X / 2^W` of `a`, `X` reduced into
+/// `[0, 2^W)`, becomes the nearest multiple `y / m` of `1 / m`, `y` taken in `[-m/2, m/2)`, then
+/// `y / m` at `res_k` bits, in the balanced digits of `res_size` limbs of `res_base2k` bits, both
+/// roundings taking the even neighbour at a tie.
 fn round_to_grid_model(
     a: &[Vec<i64>],
     cols: usize,
@@ -38,12 +39,21 @@ fn round_to_grid_model(
     let a_size: usize = a.len() / cols;
     let n: usize = a[0].len();
     let m: IBig = IBig::from(m.clone());
-    let round = |num: IBig, den: &IBig| -> IBig { ((num << 1) + den).div_euclid(&(den << 1)) };
+    let round = |num: IBig, den: &IBig| -> IBig {
+        let quotient: IBig = (&num).div_euclid(den);
+        let twice: IBig = (num - &quotient * den) << 1;
+        if twice > *den || (twice == *den && quotient.bit(0)) {
+            quotient + IBig::ONE
+        } else {
+            quotient
+        }
+    };
+    let in_scale: IBig = IBig::ONE << (a_base2k * a_size);
     let mut res: Vec<Vec<i64>> = vec![vec![0; n]; cols * res_size];
     for col in 0..cols {
         for i in 0..n {
             let x: IBig = (0..a_size).fold(IBig::ZERO, |acc, l| (acc << a_base2k) + IBig::from(a[col * a_size + l][i]));
-            let mut y: IBig = round(&m * x, &(IBig::ONE << (a_base2k * a_size)));
+            let mut y: IBig = round(&m * IBig::from(x.rem_euclid(&in_scale)), &in_scale);
             y = IBig::from(y.rem_euclid(&m));
             if IBig::from(2) * &y >= m {
                 y -= &m;
@@ -61,10 +71,10 @@ fn round_to_grid_model(
     res
 }
 
-/// `gbfv_round_to_grid` matches the host model on pseudo-random and extremal digits, for `M` of
-/// 17 to 186 bits, both digit widths, a destination of whole limbs and one with a partial last
-/// limb, and ranks 1 and 2; the result is canonical, has no noise estimate and records the
-/// grid's modulus; the input is unchanged.
+/// `gbfv_round_to_grid` matches the host model on pseudo-random and extremal digits and a tie,
+/// for `M` of 17 to 186 bits, both digit widths, a destination of whole limbs and one with a
+/// partial last limb, and ranks 1 and 2; the result is canonical, has no noise estimate and
+/// records the grid's modulus; the input is unchanged.
 pub fn test_gbfv_round_to_grid<BE>(module: &Module<BE>)
 where
     BE: GBFVGridImpl,
@@ -94,8 +104,13 @@ where
                     };
                     let cols: usize = rank as usize + 1;
                     let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a_layout);
-                    let digits: Vec<Vec<i64>> =
+                    let mut digits: Vec<Vec<i64>> =
                         HostCiphertext::random_digits(n, cols, a.size(), base2k, index as u64 * 10 + rank as u64);
+                    // Coefficient 3 holds -2^(W - 1), half of the torus: `M X / 2^W` is a tie for
+                    // the odd test moduli.
+                    for (row, limb) in digits.iter_mut().enumerate() {
+                        limb[3] = if row % a.size() == 0 { -(1 << (base2k - 1)) } else { 0 };
+                    }
                     HostCiphertext::upload_digits::<BE>(&mut a, &digits);
                     a.set_ptxt_mod(t.clone());
                     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&res_layout);

@@ -6,7 +6,7 @@
 
 use dashu_int::{
     IBig, UBig,
-    ops::{DivEuclid, RemEuclid},
+    ops::{BitTest, DivEuclid, RemEuclid},
 };
 use poulpy_hal::layouts::{HostDataMut, HostDataRef, VecZnx};
 
@@ -26,7 +26,8 @@ impl GBFVGridPlan {
     }
 
     /// Writes to `res`, at the precision `res_k`, every coefficient of `a` rounded to the grid:
-    /// `y = round(M X / 2^W)` centred modulo `M`, then `round(y 2^res_k / M)`, as the contract of
+    /// `y = rnd(M X / 2^W)` for `X` reduced into `[0, 2^W)`, centred modulo `M`, then
+    /// `rnd(y 2^res_k / M)`, rounding ties to even, as the contract of
     /// `gbfv_round_to_grid_with_plan` defines.
     pub fn round_to_grid<D: HostDataMut, E: HostDataRef>(
         &self,
@@ -37,20 +38,28 @@ impl GBFVGridPlan {
         a_base2k: usize,
     ) {
         let m: &IBig = &self.modulus;
-        let in_width: usize = a_base2k * a.size();
-        let in_scale: IBig = IBig::ONE << in_width;
-        let in_half: IBig = IBig::ONE << (in_width - 1);
-        let two_m: IBig = m << 1;
+        let in_scale: IBig = IBig::ONE << (a_base2k * a.size());
         let low_bits: usize = res_base2k * res.size() - res_k;
         for col in 0..a.cols() {
             let mut values: Vec<IBig> = read_column(a, col, a_base2k);
             for value in values.iter_mut() {
-                let rounded: IBig = (m * &*value + &in_half).div_euclid(&in_scale);
-                let residue: IBig = IBig::from(rounded.rem_euclid(m));
+                let x: IBig = IBig::from((&*value).rem_euclid(&in_scale));
+                let residue: IBig = IBig::from(Self::round_half_even(&(m * x), &in_scale).rem_euclid(m));
                 let y: IBig = if (&residue << 1) >= *m { residue - m } else { residue };
-                *value = ((y << (res_k + 1)) + m).div_euclid(&two_m) << low_bits;
+                *value = Self::round_half_even(&(y << res_k), m) << low_bits;
             }
             write_column(res, col, res_base2k, &mut values);
+        }
+    }
+
+    /// `num / den` rounded to the nearest integer, ties to the even one, for `den > 0`.
+    fn round_half_even(num: &IBig, den: &IBig) -> IBig {
+        let quotient: IBig = num.div_euclid(den);
+        let twice_remainder: IBig = (num - &quotient * den) << 1;
+        if twice_remainder > *den || (twice_remainder == *den && quotient.bit(0)) {
+            quotient + IBig::ONE
+        } else {
+            quotient
         }
     }
 }
@@ -122,5 +131,40 @@ mod tests {
         GBFVGridPlan::new(&UBig::from(5u8)).round_to_grid(&mut res, 5, 10, &a, 3);
         assert_eq!(read_column(&res, 0, 5), vec![IBig::from(410)]);
         assert_eq!((res.at(0, 0)[0], res.at(0, 1)[0]), (13, -6));
+    }
+
+    #[test]
+    fn ties_round_to_even() {
+        // x = 1/2 at 3 bits, M = 5: M x = 5/2 rounds to 2, so the grid point is 2/5, at 10 bits
+        // round(2048/5) = 410; rounding half up would give 3 = -2 modulo 5 and -410.
+        let mut a = host(1, 1, 1);
+        a.at_mut(0, 0)[0] = 4;
+        let mut res = host(1, 1, 2);
+        GBFVGridPlan::new(&UBig::from(5u8)).round_to_grid(&mut res, 5, 10, &a, 3);
+        assert_eq!(read_column(&res, 0, 5), vec![IBig::from(410)]);
+        // x = 1/8, M = 8: y = 1, and y 2^2 / M = 1/2 rounds to 0 at 2 bits, half up to 1.
+        a.at_mut(0, 0)[0] = 1;
+        let mut res = host(1, 1, 1);
+        GBFVGridPlan::new(&UBig::from(8u8)).round_to_grid(&mut res, 3, 2, &a, 3);
+        assert_eq!(read_column(&res, 0, 3), vec![IBig::ZERO]);
+        // y = -3: -3/2 rounds to -2, half up to -1; the low bit of res stays clear.
+        a.at_mut(0, 0)[0] = -3;
+        GBFVGridPlan::new(&UBig::from(8u8)).round_to_grid(&mut res, 3, 2, &a, 3);
+        assert_eq!(read_column(&res, 0, 3), vec![IBig::from(-4)]);
+    }
+
+    #[test]
+    fn the_input_is_read_modulo_its_width() {
+        // -4 and 4 are the same point 1/2 of the torus at 3 bits, also with a carry past the top.
+        let plan = GBFVGridPlan::new(&UBig::from(5u8));
+        let mut a = host(1, 1, 1);
+        let mut rounded = Vec::new();
+        for x in [4, -4, 12] {
+            a.at_mut(0, 0)[0] = x;
+            let mut res = host(1, 1, 2);
+            plan.round_to_grid(&mut res, 5, 10, &a, 3);
+            rounded.push(read_column(&res, 0, 5));
+        }
+        assert!(rounded.iter().all(|r| *r == rounded[0]), "{rounded:?}");
     }
 }

@@ -20,13 +20,13 @@ fn xorshift(seed: u64) -> impl FnMut() -> u64 {
 }
 
 /// The device grid rounding ([`crate::gbfv_impl::round_to_grid_device`]) reproduces the portable
-/// kernel bit for bit, over random inputs of non-canonical digits: the shapes of the
-/// bootstrapping's inner product on both parameter sets of `poulpy-gbfv`, moduli from 2 to
-/// `2^62 - 1`, even and odd, and output precisions from 63 bits to the output's width. A poisoned
-/// output checks that every limb is written.
+/// kernel bit for bit, over random inputs of non-canonical digits and, in coefficient 0, a tie of
+/// the first rounding: the shapes of the bootstrapping's inner product on both parameter sets of
+/// `poulpy-gbfv`, moduli from 2 to `2^62 - 1`, even and odd, and output precisions from 63 bits to
+/// the output's width. A poisoned output checks that every limb is written.
 #[test]
 fn grid_rounding_matches_the_portable_kernel() {
-    use dashu_int::UBig;
+    use dashu_int::{IBig, UBig, ops::RemEuclid};
     use poulpy_cpu_portable::gbfv_grid::GBFVGridPlan;
     use poulpy_hal::layouts::{VecZnx, ZnxView, ZnxViewMut};
     type Buf = crate::runtime::GpuBuf<super::Runtime>;
@@ -59,6 +59,22 @@ fn grid_rounding_matches_the_portable_kernel() {
                         (next() >> 30) as i64 - (1 << 33)
                     };
                 }
+            }
+        }
+        // A tie: `m X = 2^(W - 1)` modulo `2^W`, `X = 2^(W - 1 - s) / (m / 2^s)` modulo
+        // `2^(W - s)` for `2^s` the power of two dividing `m`, the inverse by Newton's iteration.
+        let s: usize = m.trailing_zeros() as usize;
+        let modulus: IBig = IBig::ONE << (a_base2k * a_size - s);
+        let odd: IBig = IBig::from(m >> s);
+        let mut inverse: IBig = IBig::ONE;
+        for _ in 0..8 {
+            inverse = IBig::from((&inverse * (IBig::from(2) - &odd * &inverse)).rem_euclid(&modulus));
+        }
+        let tie: IBig = IBig::from(((IBig::ONE << (a_base2k * a_size - 1 - s)) * inverse).rem_euclid(&modulus));
+        for col in 0..cols {
+            for limb in 0..a_size {
+                let digit: IBig = (&tie >> (a_base2k * (a_size - 1 - limb))) & ((IBig::ONE << a_base2k) - IBig::ONE);
+                a.at_mut(col, limb)[0] = i64::try_from(digit).unwrap();
             }
         }
         let mut expected = host(res_size);

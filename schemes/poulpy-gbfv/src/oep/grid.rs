@@ -41,11 +41,12 @@ pub unsafe trait GBFVGridImpl: Backend<ZnxWord = i64> {
     /// class      basis
     /// mutation   out-of-place
     /// definition for every column and coefficient, with X the coefficient of a read as the
-    ///            signed integer sum_l a[l] 2^(b_a (s_a - 1 - l)), b_a the base2k and s_a the
-    ///            limbs of a, so that it stands for X / 2^W, W = b_a s_a, on the torus:
-    ///            y = round(M X / 2^W), reduced into [-M/2, M/2), and Y = round(y 2^k / M), k
-    ///            the precision of res; res holds Y 2^(W_r - k) modulo 2^W_r, W_r = b_r s_r,
-    ///            b_r the base2k and s_r the limbs of res; round(z) = floor(z + 1/2)
+    ///            integer sum_l a[l] 2^(b_a (s_a - 1 - l)) reduced into [0, 2^W), W = b_a s_a,
+    ///            b_a the base2k and s_a the limbs of a, so that it stands for X / 2^W on the
+    ///            torus: y = rnd(M X / 2^W, 0), reduced into [-M/2, M/2), and
+    ///            Y = rnd(y 2^k / M, 0), k the precision of res; res holds Y 2^(W_r - k) modulo
+    ///            2^W_r, W_r = b_r s_r, b_r the base2k and s_r the limbs of res; rnd rounds to
+    ///            the nearest integer, ties to the even one, as in poulpy_hal::api
     /// domain     M the modulus of plan; res and a of the same degree and column count;
     ///            k <= W_r
     /// ensures    every digit of res lies in [-2^(b_r - 1), 2^(b_r - 1)); a is unchanged

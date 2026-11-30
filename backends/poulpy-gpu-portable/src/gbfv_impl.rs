@@ -165,14 +165,16 @@ fn mul_hi(x: u64, y: u64) -> u64 {
 /// defines it, exactly, in 64-bit words: for `m < 2^62`, `62 >= base2k >= 1` on both sides and
 /// `63 <= res_k <= res_base2k * res_size`.
 ///
-/// `y = round(m X / 2^W)`, `W = a_base2k * a_size`, is the carry of the product of `m` by the
-/// digits of `X mod 2^W`, both streams read from the least significant limb: the digits are made
-/// canonical (the input's need not be) as the product consumes them, and `2^(W - 1)` joins at
-/// the top digit. Then `Y = round(y 2^k / m)` keeps its low `k` bits only (`res` holds `Y`
-/// modulo `2^k` above `low_bits = W_r - k` zero bits), and those are the low `k` bits of
-/// `floor((A 2^(k + 1) + m) / 2m)`, `A = y + m` in `[m / 2, 3m / 2)`: a long division emits them
-/// from the top, bit `k` first, into raw `res_base2k`-bit chunks from the most significant limb,
-/// which a second pass from the least significant limb turns into balanced digits.
+/// `y = rnd(m X / 2^W)`, `W = a_base2k * a_size`, `X` reduced into `[0, 2^W)`, is the carry of
+/// the product of `m` by the digits of `X`, both streams read from the least significant limb:
+/// the digits are made canonical (the input's need not be) as the product consumes them, and
+/// `2^(W - 1)` joins at the top digit, so the carry rounds half up; a tie, the product's low `W`
+/// bits all zero, then takes the even neighbour. Then `Y = rnd(y 2^k / m)` keeps its low `k` bits
+/// only (`res` holds `Y` modulo `2^k` above `low_bits = W_r - k` zero bits), and those are the low
+/// `k` bits of `floor((A 2^(k + 1) + m) / 2m)`, `A = y + m` in `[m / 2, 3m / 2)`: a long division
+/// emits them from the top, bit `k` first, into raw `res_base2k`-bit chunks from the most
+/// significant limb, which a second pass from the least significant limb turns into balanced
+/// digits.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
 fn round_to_grid_kernel(
@@ -198,6 +200,8 @@ fn round_to_grid_kernel(
         let a_mask = (1u64 << ab) - 1u64;
         let mut digit_carry = 0u64;
         let mut product_carry = 0u64;
+        // The OR of the product's low digits: zero at a tie.
+        let mut low = 0u64;
         for t in 0..a_size {
             let x = a[(a_base + (a_size - 1u32 - t) * a_stride + i) as usize];
             // The signed sum `x + digit_carry` in 128 bits, its low `ab` bits the digit.
@@ -219,9 +223,13 @@ fn round_to_grid_kernel(
             if sum < p_lo {
                 p_hi += 1u64;
             }
+            low |= sum & a_mask;
             product_carry = (sum >> ab) | (p_hi << ab_up);
         }
         let mut y = product_carry;
+        if low == 0u64 {
+            y -= y & 1u64;
+        }
         if y >= m {
             y -= m;
         }
@@ -230,6 +238,7 @@ fn round_to_grid_kernel(
         if 2u64 * y < m {
             r += m;
         }
+        // `y 2^k / m` is never a tie here: that needs `2^(k + 1)` to divide `m`, below `2^62`.
         // The long division of `A 2^(k + 1) + m` by `d = 2m`: bit `k` of the quotient, dropped.
         let d = 2u64 * m;
         r *= 2u64;
