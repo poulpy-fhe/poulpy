@@ -34,7 +34,7 @@ where
     A: GBFVCiphertextToBackendRef<BE>,
 {
     const OP: &str = "gbfv_round_to_grid";
-    check_grid_operands::<BE, _, _>(OP, module.n(), &*res, a)?;
+    check_grid_operands(OP, module.n(), &*res, a)?;
     check_scratch(
         OP,
         BE::gbfv_round_to_grid_tmp_bytes(module, res.n().as_usize(), grid),

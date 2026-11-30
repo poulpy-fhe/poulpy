@@ -6,18 +6,18 @@ use anyhow::Result;
 use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
     ComponentNoise, Distribution,
-    layouts::{GLWELayout, GLWEToBackendMut, LWEInfos},
+    layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
     api::GBFVGridOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus, SetGBFVInfos},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::GBFVGridImpl,
     test_suite::helpers::{
-        Host, HostCiphertext, TestModuli,
-        encryption::{CiphertextState, HAMMING_WEIGHT},
+        Host, HostCiphertext, TestLayouts, TestModuli,
+        encryption::{CT_BASE2K, CiphertextState, HAMMING_WEIGHT},
     },
 };
 
@@ -58,6 +58,64 @@ impl HostCiphertext {
                 limb
             })
             .collect()
+    }
+
+    /// Runs the coefficient-domain operation `op` on ciphertexts of degree below the backend's
+    /// minimum degree, which such operations serve, and on the same digits zero-padded to the
+    /// module degree, and asserts the low coefficients, precision, flag and recorded `t` agree:
+    /// the operation acts coefficient by coefficient at every degree. Inputs hold `in_k` bits and
+    /// record `t`, destinations hold `out_k` bits and start dirtied.
+    pub(crate) fn assert_matches_below_floor<BE, F>(
+        module: &Module<BE>,
+        in_k: usize,
+        out_k: usize,
+        t: &Arc<GBFVPlaintextModulus>,
+        context: &str,
+        op: F,
+    ) where
+        BE: Backend<ZnxWord = i64>,
+        Module<BE>: GBFVCiphertextAlloc<BE>,
+        F: Fn(&mut GBFVCiphertextOwned<BE>, &GBFVCiphertextOwned<BE>) -> Result<()>,
+    {
+        if BE::MIN_DEGREE == 1 {
+            return;
+        }
+        let (n, d): (usize, usize) = (module.n(), BE::MIN_DEGREE / 2);
+        let run = |degree: usize, digits: &[Vec<i64>]| -> GBFVCiphertextOwned<BE> {
+            let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(degree, 1, in_k));
+            Self::upload_digits::<BE>(&mut a, digits);
+            a.set_ptxt_mod(t.clone());
+            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(degree, 1, out_k));
+            Self::dirty::<BE>(&mut dst, 0x6B);
+            op(&mut dst, &a).unwrap_or_else(|e| panic!("{context}: degree {degree}: {e}"));
+            dst
+        };
+        let size: usize = module
+            .gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(d, 1, in_k))
+            .size();
+        // At least four coefficients, as the extremal digits take the first three.
+        let small: Vec<Vec<i64>> = Self::random_digits(d.max(4), 2, size, CT_BASE2K, 0x5D)
+            .into_iter()
+            .map(|limb| limb[..d].to_vec())
+            .collect();
+        let padded: Vec<Vec<i64>> = small
+            .iter()
+            .map(|limb| {
+                let mut limb: Vec<i64> = limb.clone();
+                limb.resize(n, 0);
+                limb
+            })
+            .collect();
+        let (below, at_n) = (run(d, &small), run(n, &padded));
+        let expected: Vec<Vec<i64>> = Self::digits::<BE>(&at_n).iter().map(|limb| limb[..d].to_vec()).collect();
+        assert!(Self::digits::<BE>(&below) == expected, "{context}: digits below the floor");
+        assert_eq!(below.k(), at_n.k(), "{context}: precision below the floor");
+        assert_eq!(
+            GLWEToBackendRef::<BE>::is_canonical(&below),
+            GLWEToBackendRef::<BE>::is_canonical(&at_n),
+            "{context}: flag below the floor"
+        );
+        assert_eq!(below.ptxt_mod(), at_n.ptxt_mod(), "{context}: recorded t below the floor");
     }
 }
 

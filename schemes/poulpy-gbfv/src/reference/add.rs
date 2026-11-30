@@ -53,7 +53,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add";
-        let ptxt_mod = check_add_operands::<BE, _, _, _>(OP, self.n(), &*res, a, b)?.clone();
+        let ptxt_mod = check_add_operands(OP, self.n(), &*res, a, b)?.clone();
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) && res.holds_limbs(b) {
             self.glwe_add_into(res, a, b);
@@ -78,7 +78,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add_assign";
-        check_add_operands::<BE, _, _, _>(OP, self.n(), &*res, &*res, a)?;
+        check_add_operands(OP, self.n(), &*res, &*res, a)?;
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) {
             self.glwe_add_assign(res, a);

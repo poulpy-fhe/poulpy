@@ -209,17 +209,10 @@ where
             module.gbfv_add_assign(dst, &ct, scratch)
         })
     });
-    if BE::MIN_DEGREE > 1 {
-        let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
-        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        CiphertextState::assert_refused::<BE>(
-            &mut small_dst,
-            false,
-            "gbfv_add: the destination degree is below the backend's minimum degree",
-            |dst| add(dst, &small, &small),
-        );
-    }
+    let t = ct.ptxt_mod().unwrap().clone();
+    HostCiphertext::assert_matches_below_floor(module, 5 * CT_BASE2K, 5 * CT_BASE2K, &t, "gbfv_add", |dst, a| {
+        module.add_into(dst, a, a)
+    });
 }
 
 /// The byte count of a scaled plaintext is what its allocation holds, at both digit widths and

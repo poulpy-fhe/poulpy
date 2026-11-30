@@ -246,14 +246,8 @@ where
             "scratch below its query: a refused call wrote the destination"
         );
     }
-    if BE::MIN_DEGREE > 1 {
-        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 2 * CT_BASE2K);
-        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        refused(
-            &mut small_dst,
-            &small,
-            "the destination degree is below the backend's minimum degree",
-        );
-    }
+    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
+    HostCiphertext::assert_matches_below_floor(module, 2 * CT_BASE2K, 8 * CT_BASE2K, &t, OP, |dst, a| {
+        module.round_to_grid(&grid, dst, a)
+    });
 }
