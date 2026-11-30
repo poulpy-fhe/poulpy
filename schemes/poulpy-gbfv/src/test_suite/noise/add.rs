@@ -5,7 +5,7 @@ use poulpy_core::{
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::Module;
+use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory},
@@ -222,6 +222,14 @@ where
     }
 }
 
+/// The digits and the recorded `t` of a scaled plaintext.
+fn scaled_state<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextScaled<BE>) -> (Vec<u8>, Option<GBFVPlaintextModulus>) {
+    let view = GLWEToBackendRef::<BE>::to_backend_ref(pt);
+    let mut bytes: Vec<u8> = vec![0; BE::len_bytes_ref(view.data().data())];
+    BE::copy_view_to_host(view.data().data(), &mut bytes);
+    (bytes, pt.ptxt_mod().map(|t| (**t).clone()))
+}
+
 /// Adding a plaintext, scaled once beforehand, encrypts the sum of the messages modulo `t`,
 /// for every test modulus, an unreduced plaintext at the ciphertext degree, one of a quarter
 /// of it and ones of degrees 4 and 1, below the backend's minimum degree:
@@ -303,9 +311,10 @@ where
     }
 }
 
-/// Scaling a plaintext refuses, before writing: a plaintext modulus not prepared, a
-/// plaintext wider than it is prepared for or of another digit width than its ciphertext
-/// layout, a scaled plaintext allocated for another layout, and an arena below its query.
+/// Scaling a plaintext refuses, leaving a destination already scaled unchanged: a plaintext
+/// modulus not prepared, a plaintext wider than it is prepared for or of another digit width than
+/// its ciphertext layout, a scaled plaintext allocated for another layout, and an arena below its
+/// query.
 /// Adding a plaintext refuses, before writing: a ciphertext without a plaintext modulus or
 /// under another one than the plaintext is scaled by, a plaintext not scaled or scaled for
 /// another layout than the destination's, a destination of another rank than the ciphertext,
@@ -333,11 +342,17 @@ where
                                 ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                                 bytes: usize,
                                 message: &str| {
+        let before = scaled_state(res);
         let err = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_plaintext_scale(res, pt, ptxt_mod, scratch)).unwrap_err();
         assert_eq!(err.to_string(), message);
-        assert!(res.ptxt_mod().is_none(), "{message}: a refused scaling recorded t");
+        assert!(
+            scaled_state(res) == before,
+            "{message}: a refused scaling wrote the destination"
+        );
     };
-    let mut res: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared);
+    // The destinations already hold a scaled plaintext, which a refusal keeps.
+    let other: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 3, 20), CT_BASE2K);
+    let mut res: GBFVPlaintextScaled<BE> = module.scale_plaintext(&other, &prepared);
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, pt.encoded_k()));
     assert_scale_refused(
@@ -363,7 +378,7 @@ where
         0,
         "gbfv_plaintext_scale: plaintext and ciphertext base2k differ",
     );
-    let mut res_narrow: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared_narrow);
+    let mut res_narrow: GBFVPlaintextScaled<BE> = module.scale_plaintext(&other, &prepared_narrow);
     assert_scale_refused(
         &mut res_narrow,
         &pt,

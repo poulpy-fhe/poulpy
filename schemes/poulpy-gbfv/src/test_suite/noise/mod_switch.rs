@@ -1,14 +1,12 @@
 //! The modulus switch to another torus precision.
 
-use std::sync::Arc;
-
 use dashu_int::IBig;
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVModSwitchOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVModSwitchImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
@@ -27,10 +25,10 @@ use crate::{
 /// a polynomial `t`; the result records the ciphertext's `t` and no noise estimate. Switching
 /// to the same precision copies the ciphertext; a switch to its precision or above keeps its
 /// noise budget, one below leaves it positive. The in-place form gives the same bits, metadata
-/// and precision as the switch into a destination. The switch refuses, leaving the destination
-/// unchanged, a ciphertext that records no plaintext modulus, a destination of another rank and
-/// an arena below its query; the in-place form refuses the same, and a precision of zero or
-/// above the ciphertext's.
+/// and precision as the switch into a destination. The switch of an encrypted
+/// ciphertext refuses, leaving the destination, dirtied first, unchanged, a destination of another
+/// rank and an arena below its query, and refuses a ciphertext that records no plaintext modulus;
+/// the in-place form refuses the same, and a precision of zero or above the ciphertext's.
 pub fn test_gbfv_mod_switch<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModSwitchImpl,
@@ -102,18 +100,31 @@ where
         }
     }
 
-    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, bytes: Option<usize>, message: &str| {
+        HostCiphertext::dirty::<BE>(dst, 0x3C);
         let before = CiphertextState::of::<BE>(dst);
         let err = module.mod_switch(dst, a, bytes).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(CiphertextState::of::<BE>(dst) == before, "{message}: wrote the destination");
     };
-    let a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let unrecorded_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 5 * CT_BASE2K));
-    refused(&mut dst, &a, Some(0), "the ciphertext records no plaintext modulus");
-    let mut a = a;
-    a.set_ptxt_mod(t);
+    refused(
+        &mut dst,
+        &unrecorded_a,
+        Some(0),
+        "the ciphertext records no plaintext modulus",
+    );
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
+    let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 0xAF, 52));
+    let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    module.encrypt(
+        &mut a,
+        &pt,
+        &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
+        sk,
+        &mut sources,
+    );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 5 * CT_BASE2K));
     refused(&mut rank2, &a, Some(0), "ciphertext operand and destination ranks differ");
     let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&dst, &a);
