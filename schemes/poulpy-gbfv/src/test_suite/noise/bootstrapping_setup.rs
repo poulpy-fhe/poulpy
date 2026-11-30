@@ -256,7 +256,7 @@ where
             let mut galois: BTreeSet<i64> = stc
                 .iter()
                 .chain(&cts)
-                .flat_map(|map| map.galois_elements(module.n()))
+                .flat_map(|map| map.galois_elements(module.n().into()))
                 .collect();
             galois.extend(module.gbfv_scaled_trace_galois_elements(layout.n, Degree(nb_slots as u32)));
             let galois: Vec<i64> = galois.into_iter().collect();

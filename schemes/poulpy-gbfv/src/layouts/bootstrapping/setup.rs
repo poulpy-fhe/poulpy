@@ -431,7 +431,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             .stc_maps
             .iter()
             .chain(&self.cts_maps)
-            .flat_map(|map| map.galois_elements(n.as_usize()))
+            .flat_map(|map| map.galois_elements(n))
             .collect();
         elements.extend(module.gbfv_scaled_trace_galois_elements(n, Degree(self.nb_slots as u32)));
         elements.into_iter().collect()

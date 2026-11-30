@@ -514,8 +514,8 @@ where
                     precompute_linear_transformation_at(module, &encoder, matrix, map_n, fold, None).unwrap();
                 assert_eq!(uses_minus(&map), *minus, "{context}: automorphisms X -> X^(-5^j)");
                 let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
-                let galois: Vec<i64> = prepared.galois_elements(n);
-                assert_eq!(galois, map.galois_elements(n), "{context}: one set of Galois elements");
+                let galois: Vec<i64> = prepared.galois_elements(n.into());
+                assert_eq!(galois, map.galois_elements(n.into()), "{context}: one set of Galois elements");
                 let keys = automorphism_keys(module, &layout, 1, &galois);
                 for (message, form) in [(&periodic, "periodic slots"), (&random, "random message")] {
                     let context: String = format!("{context}, {form}");
@@ -557,7 +557,7 @@ where
     let mv: Vec<UBig> = matrix.apply(&v);
     let map: GBFVLinearTransformation = precompute_linear_transformation_at(module, &encoder, &matrix, 4, None, None).unwrap();
     let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
-    let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+    let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n.into()));
     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &periodic, CT_BASE2K);
     let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -590,7 +590,7 @@ where
             let map: GBFVLinearTransformation =
                 precompute_linear_transformation_at(module, &encoder, &matrix, map_n, fold, None).unwrap();
             let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
-            let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+            let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n.into()));
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -618,7 +618,7 @@ where
         let map: GBFVLinearTransformation =
             precompute_linear_transformation_at(module, &encoder, &matrix, encoder.n(), fold, Some(&t)).unwrap();
         let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
-        let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n));
+        let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n.into()));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -669,7 +669,7 @@ where
                     maps.iter().map(|map| prepare_linear_transformation(module, map)).collect();
                 let galois: Vec<i64> = prepared
                     .iter()
-                    .flat_map(|map| map.galois_elements(n))
+                    .flat_map(|map| map.galois_elements(n.into()))
                     .collect::<BTreeSet<i64>>()
                     .into_iter()
                     .collect();
@@ -751,7 +751,7 @@ where
     let map: GBFVLinearTransformation =
         precompute_linear_transformation(module, &encoder, &random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
     let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
-    let galois: Vec<i64> = prepared.galois_elements(n);
+    let galois: Vec<i64> = prepared.galois_elements(n.into());
     let keys = automorphism_keys(module, &layout, 1, &galois);
     let encrypted = |ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, sources: &mut EncryptionSources| {
         let sk = secret(module, layout, 1);

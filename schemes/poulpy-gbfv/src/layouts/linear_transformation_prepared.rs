@@ -3,7 +3,9 @@
 use dashu_int::ops::{BitTest, UnsignedAbs};
 use poulpy_core::{
     LinearTransformationPrepared,
-    layouts::{Base2K, GLWEPlaintextLayout, LinearTransformationPlan, TorusPrecision, galois_is_identity, galois_of_rotation},
+    layouts::{
+        Base2K, Degree, GLWEPlaintextLayout, LinearTransformationPlan, TorusPrecision, galois_is_identity, galois_of_rotation,
+    },
 };
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
@@ -114,9 +116,9 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
         plan
     }
 
-    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
+    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `n`
     /// applies: those of [`GBFVLinearTransformation::galois_elements`](super::GBFVLinearTransformation::galois_elements).
-    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
-        self.transform.galois_elements(2 * ring_n as i64)
+    pub fn galois_elements(&self, n: Degree) -> Vec<i64> {
+        GBFVLinearTransformation::transform_galois_elements(&self.transform, n)
     }
 }

@@ -1,7 +1,8 @@
 //! A slot-matrix linear transformation, precomputed for its evaluation by automorphisms.
 
 use dashu_int::{IBig, UBig};
-use poulpy_core::layouts::LinearTransformation;
+use poulpy_core::layouts::{Degree, LinearTransformation};
+use poulpy_hal::layouts::{Ring, Standard};
 
 use super::GBFVPlaintextModulus;
 
@@ -65,12 +66,17 @@ impl GBFVLinearTransformation {
         &self.transform
     }
 
-    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `ring_n`
-    /// applies, other than the identity, increasing: its baby and giant steps reduced at
-    /// `2 ring_n` ([`galois_at`](poulpy_core::layouts::galois_at)), as core looks their keys up,
-    /// so `(-1)^c (5^j mod 2 ring_n)` and `-1` for `X -> X^-1`. These are the automorphism keys
-    /// it needs.
-    pub fn galois_elements(&self, ring_n: usize) -> Vec<i64> {
-        self.transform.galois_elements(2 * ring_n as i64)
+    /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `n`
+    /// applies, other than the identity, increasing: its baby and giant steps reduced at the
+    /// order `2 n` of that ring ([`galois_at`](poulpy_core::layouts::galois_at)), as core looks
+    /// their keys up, so `(-1)^c (5^j mod 2 n)` and `-1` for `X -> X^-1`. These are the
+    /// automorphism keys it needs.
+    pub fn galois_elements(&self, n: Degree) -> Vec<i64> {
+        Self::transform_galois_elements(&self.transform, n)
+    }
+
+    /// [`Self::galois_elements`] of the schedule `transform`, which the prepared map shares.
+    pub(crate) fn transform_galois_elements<T>(transform: &LinearTransformation<T>, n: Degree) -> Vec<i64> {
+        transform.galois_elements(Standard::CYCLOTOMIC_ORDER_FACTOR * n.as_usize() as i64)
     }
 }

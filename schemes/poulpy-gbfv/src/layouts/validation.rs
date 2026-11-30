@@ -12,7 +12,7 @@ use poulpy_core::{
         prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
     },
 };
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 
 use super::{
     GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPrepared, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
@@ -552,7 +552,7 @@ where
 /// `t`: `galois` must be 1 modulo `2 n_t`, as [`check_automorphism_operands`] documents.
 fn check_galois_fixes(op: &'static str, t: &GBFVPlaintextModulus, galois: i64) -> Result<()> {
     ensure!(galois.rem_euclid(2) == 1, "{op}: the Galois element must be odd");
-    let index: i64 = 2 * t.n() as i64;
+    let index: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * t.n() as i64;
     ensure!(
         galois.rem_euclid(index) == 1,
         "{op}: X -> X^{galois} does not fix the plaintext modulus: the Galois element must be 1 modulo {index}"
@@ -591,7 +591,7 @@ where
         ct_n.is_multiple_of(map_n),
         "{op}: linear transformation degree must divide the ciphertext degree"
     );
-    for galois in map.galois_elements(ct_n) {
+    for galois in map.galois_elements(a.n()) {
         check_galois_fixes(op, recorded, galois)?;
     }
     Ok(recorded)

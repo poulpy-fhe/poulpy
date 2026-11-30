@@ -18,7 +18,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Backend, Module, Ring, ScratchArena, Standard},
 };
 
 use crate::layouts::{
@@ -151,7 +151,7 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
         for (steps, k) in [(map.baby_galois(), a.k()), (map.giant_galois(), res.k())] {
             for p in steps.into_iter().filter(|&p| !galois_is_identity(p)) {
-                let galois: i64 = galois_at(p, 2 * a.n().as_usize() as i64);
+                let galois: i64 = galois_at(p, Standard::CYCLOTOMIC_ORDER_FACTOR * a.n().as_usize() as i64);
                 key_layouts.push(check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout());
             }
         }

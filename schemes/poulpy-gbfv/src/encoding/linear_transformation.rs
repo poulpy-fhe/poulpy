@@ -15,7 +15,7 @@ use poulpy_core::{
         LinearTransformationStrategy, TorusPrecision, galois_at, galois_compose, galois_from_parts, galois_parts,
     },
 };
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Ring, ScratchArena, Standard};
 
 use crate::{
     api::GBFVEncodingHostOps,
@@ -166,9 +166,9 @@ where
 /// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
 fn giant_constant(c_e: &[IBig], e: i64, g: i64, defining_modulus: Option<&GBFVPlaintextModulus>, q: &UBig) -> Result<Vec<IBig>> {
     let n: usize = c_e.len();
-    let two_n: i64 = 2 * n as i64;
+    let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * n as i64;
     // The elements at the degree of the constants, in `[0, 2n)`.
-    let (e, g): (i64, i64) = (galois_at(e, two_n).rem_euclid(two_n), galois_at(g, two_n).rem_euclid(two_n));
+    let (e, g): (i64, i64) = (galois_at(e, order).rem_euclid(order), galois_at(g, order).rem_euclid(order));
     let u: Vec<IBig> = ring_automorphism(c_e, galois_inverse(e, n));
     let flat: Vec<IBig> = match defining_modulus {
         Some(dm) => dm.flatten(&u)?,
@@ -177,5 +177,5 @@ fn giant_constant(c_e: &[IBig], e: i64, g: i64, defining_modulus: Option<&GBFVPl
             u.iter().map(|x| centered_rem(x.clone(), &modulus)).collect()
         }
     };
-    Ok(ring_automorphism(&flat, galois_inverse(g, n) * e % two_n))
+    Ok(ring_automorphism(&flat, galois_inverse(g, n) * e % order))
 }

@@ -14,7 +14,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Backend, Module, Ring, ScratchArena, Standard},
 };
 
 use crate::layouts::{
@@ -128,7 +128,8 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
 
 impl<BE: Backend<ZnxWord = i64>> GBFVAutomorphismReference<BE> for Module<BE> {}
 
-/// Whether `X -> X^galois` is the identity of the ring of degree `n`: `galois = 1` modulo `2n`.
+/// Whether `X -> X^galois` is the identity of the ring of degree `n`: `galois = 1` modulo the
+/// order `2n` of the ring.
 fn is_identity(galois: i64, n: usize) -> bool {
-    galois.rem_euclid(2 * n as i64) == 1
+    galois.rem_euclid(Standard::CYCLOTOMIC_ORDER_FACTOR * n as i64) == 1
 }
