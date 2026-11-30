@@ -5,7 +5,7 @@ use dashu_int::IBig;
 use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, LWEInfos};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, ScratchArena},
+    layouts::{Backend, Module, PrepareHint, ScratchArena},
 };
 
 use crate::{
@@ -59,6 +59,12 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     ) -> Result<GBFVLinearTransformation> {
         linear_transformation_from_matrix(self, matrix, n, folding, defining_modulus, encoder, scratch)
     }
+}
+
+// A host adapter over the encoding hooks, with no extension point of its own.
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVLinearTransformationHostOps<BE> for Module<BE> where
+    Module<BE>: GBFVPlaintextAlloc<BE>
+{
 }
 
 /// Homomorphic evaluation of precomputed [`GBFVLinearTransformation`]s.

@@ -45,8 +45,3 @@ impl<BE: GBFVEncodingImpl> GBFVEncodingOps<BE> for Module<BE> {
 }
 
 impl<BE: GBFVEncodingImpl> GBFVEncodingHostOps<BE> for Module<BE> {}
-
-impl<BE: GBFVEncodingImpl<ZnxWord = i64>> crate::api::GBFVLinearTransformationHostOps<BE> for Module<BE> where
-    Module<BE>: crate::layouts::GBFVPlaintextAlloc<BE>
-{
-}
