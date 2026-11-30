@@ -5,8 +5,8 @@ use poulpy_core::{
     GLWEBytesOf,
     layouts::GLWETensorKeyPrepared,
     layouts::{
-        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef,
-        IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
+        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWEToBackendMut,
+        GLWEToBackendRef, IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -2321,7 +2321,9 @@ where
     })
 }
 
-/// An arena one byte below the query of the factored evaluator refuses with `Internal` and leaves `res` unchanged.
+/// An arena one byte below the query of the factored evaluator refuses with `Internal` and leaves `res` unchanged, and
+/// without a tensor key so does an arena one byte below the temporaries and prepared right operands, which on exactly
+/// that bound refuses the missing key instead.
 pub fn test_eval_poly_factored_rejects_scratch_below_query<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -2358,9 +2360,13 @@ where
         // Without a tensor key at the widest product, the arena is checked against the temporaries and prepared right
         // operands only, and the first product then refuses the missing key.
         let program = rebound.program();
+        let allocation = GLWELayout {
+            k: setup.x.max_k(),
+            ..setup.x.glwe_layout()
+        };
         let carved = program.temporaries() * BE::scratch_aligned(module.glwe_bytes_of_from_infos(&setup.x))
             + program.prepared_operands()
-                * BE::scratch_aligned(module.ckks_right_operand_prepared_bytes_of_from_infos(&setup.x, PrepareHint::Reuse));
+                * BE::scratch_aligned(module.ckks_right_operand_prepared_bytes_of_from_infos(&allocation, PrepareHint::Reuse));
         let no_key: HashMap<i64, BackendGLWEAutomorphismKeyPrepared<BE, Rg>> = HashMap::new();
         let err = with_scratch::<BE, _>(carved - 1, |s| {
             module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &no_key, s)
@@ -2381,7 +2387,10 @@ where
         assert!(
             matches!(
                 err.composition(),
-                Some(CKKSCompositionError::MissingRelinearizationKey { .. })
+                Some(CKKSCompositionError::MissingRelinearizationKey {
+                    op: "ckks_square_into",
+                    ..
+                })
             ),
             "{label}: {err}"
         );

@@ -356,6 +356,7 @@ where
         dst.set_log_delta(seed.log_delta());
         dst.set_log_budget(log_budget);
         dst.set_slots(seed.slots());
+        dst.set_log_sparsity(seed.log_sparsity());
         dst.set_slot_layout(seed.slot_layout());
         module.glwe_zero(dst);
         Ok(())
@@ -715,7 +716,7 @@ where
     crate::layouts::validation::ensure_scratch(ops.op, scratch, module.glwe_mul_plain_sum_tmp_bytes(res, widest, &pt))
         .map_err(lift)?;
 
-    let mut sparsity = res.log_sparsity();
+    let mut sparsity = seed.log_sparsity();
     let mut slots = seed.slots();
     for &(t, i) in terms {
         sparsity = sparsity.min(t.log_sparsity()).min(t.log_n() - coeffs[i].log_n());
@@ -787,7 +788,7 @@ where
 
     let wide_k = budget + delta + lambda;
     let mut slots = seed.slots();
-    let mut log_sparsity = res.log_sparsity();
+    let mut log_sparsity = seed.log_sparsity();
     let (mut widest, mut pt_size) = (seed, 0);
     for (t, i, ..) in running() {
         let pt = operand(i);

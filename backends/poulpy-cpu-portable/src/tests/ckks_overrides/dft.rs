@@ -890,6 +890,7 @@ fn bootstrap_enters_each_step_hook() {
         &super::EVAL_MOD_CALLS,
         &super::POLY_CALLS,
         &super::FACTORED_CALLS,
+        &super::counted_trace::CORE_FACTORED_CALLS,
     ];
     let counts = || counters.map(|counter| counter.get());
     counters.iter().for_each(|counter| counter.set(0));
@@ -899,11 +900,11 @@ fn bootstrap_enters_each_step_hook() {
     let got = run_bootstrap::<_, f64>(params, &module);
     // Seven raises, five EvalMod steps and two LUT steps; two transforms each, a third under EvalRound+ (two cases);
     // EvalMod per half, once on real slots without a bypass, and none under the binary LUT.
-    // Twelve polynomials on the standard ring, each through the polynomial and factored hooks.
-    assert_eq!(counts(), [7, 5, 2, 16, 9, 12, 12]);
+    // Twelve polynomials on the standard ring, each through the polynomial, factored and core hooks.
+    assert_eq!(counts(), [7, 5, 2, 16, 9, 12, 12, 12]);
     counters.iter().for_each(|counter| counter.set(0));
     let refused = run_refused_bootstraps::<_, f64>(params, &module);
-    assert_eq!(counts(), [0; 7], "a refused bootstrap entered a hook");
+    assert_eq!(counts(), [0; 8], "a refused bootstrap entered a hook");
     DFT_FORWARD.set(false);
     DFT_EXTRA.set(DFT_EXTRA_DEFAULT);
     super::EVAL_MOD_FORWARD.set(false);
