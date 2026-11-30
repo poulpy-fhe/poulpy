@@ -5,8 +5,8 @@ use std::sync::Arc;
 use poulpy_core::{
     GLWEPlaintextBytesOf,
     layouts::{
-        Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendRef, LWEInfos,
-        ModuleCoreAlloc, Rank, TorusPrecision,
+        Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, Rank,
+        TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Module};
@@ -30,15 +30,6 @@ pub struct GBFVPlaintextScaled<BE: Backend> {
     inner: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
 }
 
-/// The torus plaintext of the ciphertext layout of `infos`.
-pub(crate) fn scaled_layout<A: GBFVPlaintextModulusPreparedInfos>(infos: &A) -> GLWEPlaintextLayout {
-    GLWEPlaintextLayout {
-        n: infos.n(),
-        base2k: infos.base2k(),
-        k: infos.k(),
-    }
-}
-
 impl<BE: Backend> GBFVPlaintextScaled<BE> {
     /// The scaled plaintext of the ciphertext layout of `infos`, holding none yet.
     pub(crate) fn alloc_from_infos<M, A>(module: &M, infos: &A) -> Self
@@ -48,7 +39,7 @@ impl<BE: Backend> GBFVPlaintextScaled<BE> {
     {
         Self {
             ptxt_mod: None,
-            inner: module.glwe_plaintext_alloc_from_infos(&scaled_layout(infos)),
+            inner: module.glwe_plaintext_alloc_from_infos(&infos.scaled_layout()),
         }
     }
 
@@ -88,7 +79,7 @@ pub trait GBFVPlaintextScaledBytesOf<BE: Backend>: GLWEPlaintextBytesOf<BE> {
     where
         A: GBFVPlaintextModulusPreparedInfos,
     {
-        self.glwe_plaintext_bytes_of_from_infos(&scaled_layout(infos))
+        self.glwe_plaintext_bytes_of_from_infos(&infos.scaled_layout())
     }
 }
 

@@ -16,7 +16,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextToBackendRef, GBFVPolynomialPrepared, plaintext_scaled_layout,
+    GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     polynomial_prepared::{polynomial_degree, polynomial_log_split},
 };
 
@@ -138,7 +138,7 @@ where
         });
         let multiplier: usize =
             self.cnv_pvec_right_bytes_of(infos.n().as_usize(), 1, infos.t_layout().size(), PrepareHint::Reuse);
-        constants * self.glwe_plaintext_bytes_of_from_infos(&plaintext_scaled_layout(infos))
+        constants * self.glwe_plaintext_bytes_of_from_infos(&infos.scaled_layout())
             + multipliers * multiplier
             + (degree + 1).div_ceil(base) * view
     }

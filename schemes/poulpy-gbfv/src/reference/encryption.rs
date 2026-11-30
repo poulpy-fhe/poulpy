@@ -127,7 +127,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + Sized
             + VecZnxNormalizeTmpBytes,
     {
-        let phase: GLWEPlaintextLayout = phase_layout(ct_infos);
+        let phase: GLWEPlaintextLayout = ptxt_mod_infos.scaled_layout();
         let x: GLWEPlaintextLayout = ptxt_mod_infos.t_layout();
         let phase_size: usize = phase.size();
         let phase_prepared: usize = self.cnv_pvec_left_bytes_of(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
@@ -183,7 +183,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         let tmp_bytes: usize = self.gbfv_decrypt_tmp_bytes_reference(ct, ptxt_mod);
         check_scratch("gbfv decryption", tmp_bytes, scratch.available())?;
         {
-            let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&phase_layout(ct));
+            let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest.borrow());
             let (mut x, mut rest) = rest.take_glwe_plaintext_scratch(&ptxt_mod.t_layout());
             times_t(self, &mut x, &phase, ptxt_mod, &mut rest.borrow());
@@ -301,15 +301,6 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
 
         res.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
         Ok(())
-    }
-}
-
-/// The torus plaintext the decryption of a ciphertext of `ct_infos` writes.
-fn phase_layout<C: GLWEInfos>(ct_infos: &C) -> GLWEPlaintextLayout {
-    GLWEPlaintextLayout {
-        n: ct_infos.n(),
-        base2k: ct_infos.base2k(),
-        k: ct_infos.k(),
     }
 }
 
