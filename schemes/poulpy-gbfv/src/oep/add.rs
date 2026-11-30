@@ -16,10 +16,11 @@ use crate::layouts::{
 /// apply.
 pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_add`], [`Self::gbfv_add_assign`],
-    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of
-    /// `res_size` limbs; may report less than the reference, never less than
-    /// the body takes.
-    fn gbfv_add_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize;
+    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of the layout
+    /// of `res_infos`; may report less than the reference, never less than the body takes.
+    fn gbfv_add_tmp_bytes<R>(module: &Module<Self>, res_infos: &R) -> usize
+    where
+        R: GLWEInfos;
 
     /// Reproduces
     /// [`gbfv_add_reference`](crate::reference::add::GBFVAddReference::gbfv_add_reference)
@@ -90,8 +91,11 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
 macro_rules! impl_gbfv_add_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::GBFVAddImpl for $be {
-            fn gbfv_add_tmp_bytes(module: &::poulpy_hal::layouts::Module<Self>, res_size: usize) -> usize {
-                $crate::reference::add::GBFVAddReference::gbfv_add_tmp_bytes_reference(module, res_size)
+            fn gbfv_add_tmp_bytes<R>(module: &::poulpy_hal::layouts::Module<Self>, res_infos: &R) -> usize
+            where
+                R: ::poulpy_core::layouts::GLWEInfos,
+            {
+                $crate::reference::add::GBFVAddReference::gbfv_add_tmp_bytes_reference(module, res_infos)
             }
 
             fn gbfv_add<D, A, B>(

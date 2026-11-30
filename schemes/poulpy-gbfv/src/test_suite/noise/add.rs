@@ -31,7 +31,7 @@ fn add_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, a: &GB
 where
     BE: GBFVAddImpl<ZnxWord = i64>,
 {
-    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()), |scratch| {
+    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst), |scratch| {
         module.gbfv_add_assign(dst, a, scratch)
     })
 }
@@ -189,13 +189,13 @@ where
         |dst| module.add_into(dst, &ct, &ct),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
-        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()) - 1, |scratch| {
+        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst) - 1, |scratch| {
             module.gbfv_add(dst, &ct, &ct, scratch)
         })
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &mut sources);
     CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_assign: scratch below its query", |dst| {
-        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()) - 1, |scratch| {
+        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst) - 1, |scratch| {
             module.gbfv_add_assign(dst, &ct, scratch)
         })
     });
@@ -206,7 +206,7 @@ fn add_pt_assign<BE>(module: &Module<BE>, dst: &mut GBFVCiphertextOwned<BE>, pt:
 where
     BE: GBFVAddImpl,
 {
-    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()), |scratch| {
+    with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst), |scratch| {
         module.gbfv_add_pt_assign(dst, pt, scratch)
     })
 }
@@ -374,7 +374,7 @@ where
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
     let ct_seven: GBFVCiphertextOwned<BE> = encrypted(&prepared_seven, &mut sources);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    let bytes: usize = module.gbfv_add_tmp_bytes(layout.size());
+    let bytes: usize = module.gbfv_add_tmp_bytes(&layout);
     let into = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, pt: &GBFVPlaintextScaled<BE>, bytes: usize| {
         with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt(dst, a, pt, scratch))
     };
@@ -413,7 +413,7 @@ where
     let mut narrow_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
     let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.add_into(&mut twice, &ct, &ct).unwrap();
-    let narrow_bytes: usize = module.gbfv_add_tmp_bytes(narrow.size());
+    let narrow_bytes: usize = module.gbfv_add_tmp_bytes(&narrow);
     CiphertextState::assert_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
         into(dst, &twice, &pt_scaled_narrow, narrow_bytes - 1)
     });

@@ -12,8 +12,11 @@ use crate::{
 };
 
 impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
-    fn gbfv_add_tmp_bytes(&self, res_size: usize) -> usize {
-        BE::gbfv_add_tmp_bytes(self, res_size)
+    fn gbfv_add_tmp_bytes<R>(&self, res_infos: &R) -> usize
+    where
+        R: GLWEInfos,
+    {
+        BE::gbfv_add_tmp_bytes(self, res_infos)
     }
 
     fn gbfv_add<D, A, B>(&self, res: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>

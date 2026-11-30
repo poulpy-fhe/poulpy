@@ -21,9 +21,7 @@ use dashu_int::{IBig, UBig};
 use poulpy_core::{
     GLWETensorKeyEncryptSk,
     api::{GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
-    layouts::{
-        Dnum, GLWELayout, GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
-    },
+    layouts::{Dnum, GLWELayout, GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, IntPolyInfos, Rank, TorusPrecision},
 };
 use poulpy_cpu_portable::FFT64Portable;
 use poulpy_gbfv::prelude::*;
@@ -93,7 +91,7 @@ fn main() -> Result<()> {
         GLWETensorKeyPreparedFactory::<BackendImpl, Standard>::glwe_tensor_key_prepare_tmp_bytes(&module, &tsk_layout),
         module.gbfv_encoding_host_tmp_bytes(N, &encoder),
         module.gbfv_encrypt_sk_tmp_bytes(&ct_infos, &pt_infos, &t_prepared),
-        module.gbfv_add_tmp_bytes(ct_infos.size()),
+        module.gbfv_add_tmp_bytes(&ct_infos),
         module.gbfv_mul_tmp_bytes(&ct_infos, &ct_infos, &ct_infos, &t_prepared, &tsk_layout),
         module.gbfv_decrypt_tmp_bytes(&ct_infos, &t_prepared),
         module.gbfv_noise_budget_host_tmp_bytes(&ct_infos),

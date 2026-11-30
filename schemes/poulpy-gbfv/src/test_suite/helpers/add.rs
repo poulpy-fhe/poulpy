@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::{layouts::LWEInfos, test_suite::with_scratch};
+use poulpy_core::test_suite::with_scratch;
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
@@ -48,9 +48,7 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     where
         BE: GBFVAddImpl<ZnxWord = i64>,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(dst.size()), |scratch| {
-            self.gbfv_add(dst, a, b, scratch)
-        })
+        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| self.gbfv_add(dst, a, b, scratch))
     }
 
     fn scale_plaintext(&self, pt: &GBFVPlaintextOwned<BE>, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GBFVPlaintextScaled<BE>
@@ -76,7 +74,7 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     where
         BE: GBFVAddImpl,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(dst.size()), |scratch| {
+        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
             self.gbfv_add_pt(dst, a, pt, scratch)
         })
     }

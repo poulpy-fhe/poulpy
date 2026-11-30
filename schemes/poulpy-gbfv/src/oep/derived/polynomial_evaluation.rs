@@ -396,7 +396,7 @@ where
         product
             + module
                 .gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod_infos.t_layout())
-                .max(module.gbfv_add_tmp_bytes(x_infos.size())),
+                .max(module.gbfv_add_tmp_bytes(x_infos)),
         module.gbfv_left_operand_prepare_tmp_bytes(x_infos, ptxt_mod_infos),
         product + mul_prepared.max(mod_switch),
         mod_switch,

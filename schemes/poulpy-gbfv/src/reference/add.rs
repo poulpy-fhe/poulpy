@@ -7,11 +7,7 @@
 //! computed once by the scaling and added to the body of the ciphertext.
 
 use anyhow::Result;
-use poulpy_core::{
-    GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift,
-    api::GLWEBytesOf,
-    layouts::{GLWEInfos, LWEInfos},
-};
+use poulpy_core::{GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, api::GLWEBytesOf, layouts::GLWEInfos};
 use poulpy_hal::{
     api::{CnvOps, CnvPVecBytesOf, ModuleN},
     layouts::{Backend, Module, ScratchArena},
@@ -30,13 +26,16 @@ use crate::{
 /// [`impl_gbfv_add_reference_full!`](crate::impl_gbfv_add_reference_full) forwards to; an
 /// override reproduces them bit for bit.
 pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
-    /// Scratch of [`Self::gbfv_add_reference`] and [`Self::gbfv_add_assign_reference`]
-    /// on a destination of `res_size` limbs: the larger of the core shift and normalization.
-    fn gbfv_add_tmp_bytes_reference(&self, res_size: usize) -> usize
+    /// Scratch of [`Self::gbfv_add_reference`], [`Self::gbfv_add_assign_reference`],
+    /// [`Self::gbfv_add_pt_reference`] and [`Self::gbfv_add_pt_assign_reference`] on a
+    /// destination of the layout of `res_infos`: the core shift that normalizes an operand into
+    /// it.
+    fn gbfv_add_tmp_bytes_reference<R>(&self, res_infos: &R) -> usize
     where
-        Self: GLWEShift<BE> + GLWENormalize<BE>,
+        R: GLWEInfos,
+        Self: GLWEShift<BE>,
     {
-        self.glwe_shift_tmp_bytes(res_size).max(self.glwe_normalize_tmp_bytes())
+        self.glwe_shift_tmp_bytes(res_infos.size())
     }
 
     /// Writes `a + b` into `res`, which records the plaintext modulus `t` of `a` and `b`.
@@ -51,11 +50,11 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
         B: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add";
         let ptxt_mod = check_add_operands(OP, self.n(), &*res, a, b)?.clone();
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) && res.holds_limbs(b) {
             self.glwe_add_into(res, a, b);
         } else {
@@ -76,11 +75,11 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add_assign";
         check_add_operands(OP, self.n(), &*res, &*res, a)?;
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) {
             self.glwe_add_assign(res, a);
         } else {
@@ -148,11 +147,11 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add_pt";
         let ptxt_mod = check_add_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) {
             self.glwe_add_into(res, a, pt);
         } else {
@@ -177,11 +176,11 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
-        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE> + GLWENormalize<BE>,
+        Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add_pt_assign";
         check_add_pt_operands(OP, self.n(), &*res, &*res, pt)?;
-        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(res.size()), scratch.available())?;
+        check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         self.glwe_add_assign(res, pt);
         res.set_noise(None);
         Ok(())

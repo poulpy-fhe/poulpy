@@ -42,9 +42,11 @@ use crate::layouts::{
 /// another layout than it serves, and an arena below the query.
 pub trait GBFVAddOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_add`], [`Self::gbfv_add_assign`],
-    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of
-    /// `res_size` limbs.
-    fn gbfv_add_tmp_bytes(&self, res_size: usize) -> usize;
+    /// [`Self::gbfv_add_pt`] and [`Self::gbfv_add_pt_assign`] on a destination of the layout
+    /// of `res_infos`.
+    fn gbfv_add_tmp_bytes<R>(&self, res_infos: &R) -> usize
+    where
+        R: GLWEInfos;
 
     /// Computes `res = a + b`.
     fn gbfv_add<D, A, B>(&self, res: &mut D, a: &A, b: &B, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
