@@ -84,7 +84,7 @@ This file holds the rules that apply to more than one crate; the crate files und
 | core | `()` or value; panic, release included | `std::io::Result` (serialization), `CoreError` (key-source lookups, key-layout coarsening, opt-in security checks; a variant lands with its first producer), `anyhow::Result` (polynomial-evaluation entry points) |
 | ckks | `CKKSResult<T>`: typed `CKKSCompositionError` for caller-branchable conditions, untyped `Internal` (`ckks_ensure!`/`ckks_bail!`) for invariants, backend failures and own arena checks; allocation, sizing and carving panic | `std::io::Result` (serialization), `anyhow::Result` (setup outside the API traits: plans, presets, approximations, key generation and preparation, host codecs, plan-material encoders), typed errors kept in the chain for `From<anyhow::Error>` |
 | bin-fhe | `()` or value; panic, key-lookup `Result`s included | `std::io::Result` (serialization) |
-| gbfv | `anyhow::Result` for caller input (setup, plaintext modulus preparation, backend and host encoding, encryption, decryption and the noise budget); sizing, allocation, carving and transform construction panic as in hal | none |
+| gbfv | `anyhow::Result` for every operation taking caller input (homomorphic operations, preparations, setup, backend and host encoding, encryption, decryption and the noise budget); sizing, allocation, carving, Galois-element queries and transform construction panic as in hal | none |
 | mhe | `()` or value; panic, incompatible shares included | `std::io::Result` (serialization) |
 | blas | ckks's `CKKSResult`, no own error type, fixed failure order | `std::io::Result` (serialization), `anyhow::Result` (grid construction from blocks); allocations and factory preparations panic |
 
