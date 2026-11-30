@@ -112,7 +112,8 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
 
     /// Scratch of [`Self::gbfv_decrypt_reference`] for a ciphertext of the layout of `ct_infos`
     /// and a plaintext modulus prepared at the layout of `ptxt_mod_infos`: the phase beside the
-    /// larger of the core decryption and the product by `t` with its output and normalization.
+    /// larger of the core decryption and the product by `t`'s output beside the larger of that
+    /// product and the normalization.
     fn gbfv_decrypt_tmp_bytes_reference<C, M>(&self, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
@@ -128,20 +129,9 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + VecZnxNormalizeTmpBytes,
     {
         let phase: GLWEPlaintextLayout = ptxt_mod_infos.scaled_layout();
-        let x: GLWEPlaintextLayout = ptxt_mod_infos.t_layout();
-        let phase_size: usize = phase.size();
-        let phase_prepared: usize = self.cnv_pvec_left_bytes_of(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
-        let steps: usize = glwe_left_operand_prepare_tmp_bytes(self, phase_size, &phase)
-            .max(self.glwe_mul_prepared_plain_sum_tmp_bytes(&x, phase_size, x.size()))
-            .max(self.vec_znx_normalize_tmp_bytes());
-        let product: usize = [
-            BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&x)),
-            BE::scratch_aligned(phase_prepared),
-            steps,
-        ]
-        .into_iter()
-        .try_fold(0usize, usize::checked_add)
-        .expect("gbfv decryption: scratch size overflows usize");
+        let product: usize = BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&ptxt_mod_infos.t_layout()))
+            .checked_add(times_t_tmp_bytes(self, &phase, ptxt_mod_infos).max(self.vec_znx_normalize_tmp_bytes()))
+            .expect("gbfv decryption: scratch size overflows usize");
         BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&phase))
             .checked_add(self.glwe_decrypt_tmp_bytes(ct_infos).max(product))
             .expect("gbfv decryption: scratch size overflows usize")
