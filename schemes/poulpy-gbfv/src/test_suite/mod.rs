@@ -357,6 +357,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_plaintext_scaled_bytes_of_from_infos() {
+                noise::add::test_gbfv_plaintext_scaled_bytes_of_from_infos(&module());
+            }
+
+            #[test]
             fn gbfv_add_pt_rejects_invalid_operands() {
                 noise::add::test_gbfv_add_pt_rejects_invalid_operands(&module());
             }

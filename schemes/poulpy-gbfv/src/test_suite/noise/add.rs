@@ -11,7 +11,7 @@ use crate::{
     api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc,
+        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
@@ -219,6 +219,33 @@ where
             "gbfv_add: the destination degree is below the backend's minimum degree",
             |dst| add(dst, &small, &small),
         );
+    }
+}
+
+/// The byte count of a scaled plaintext is what its allocation holds, at both digit widths and
+/// two precisions.
+pub fn test_gbfv_plaintext_scaled_bytes_of_from_infos<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    for base2k in BASE2K {
+        for k in [3 * base2k, 8 * base2k - 5] {
+            let layout: GLWELayout = GLWELayout {
+                base2k: base2k.into(),
+                k: k.into(),
+                ..TestLayouts::ct(module.n(), 1)
+            };
+            let infos = ptxt_mod.prepared_layout(&layout, TorusPrecision(64));
+            let scaled: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&infos);
+            let view = GLWEToBackendRef::<BE>::to_backend_ref(&scaled);
+            assert_eq!(
+                module.gbfv_plaintext_scaled_bytes_of_from_infos(&infos),
+                BE::len_bytes_ref(view.data().data()),
+                "base2k={base2k}, k={k}"
+            );
+        }
     }
 }
 
