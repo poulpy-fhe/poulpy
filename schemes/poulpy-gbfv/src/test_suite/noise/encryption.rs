@@ -136,14 +136,21 @@ where
     );
 }
 
-/// What a context computes, as its prepared operands are opaque: the plaintext modulus it
-/// holds, the encryption of a fixed plaintext from fixed seeds, which reads the inverse of
-/// `t`, and its decryption, which reads `t`.
+/// What a context holds and computes, as its prepared operands are opaque: the plaintext
+/// modulus, the terms of `t` and their constants, the encryption of a fixed plaintext from
+/// fixed seeds, which reads the inverse of `t`, and its decryption, which reads `t`.
+#[allow(clippy::type_complexity)]
 fn prepared_outputs<BE>(
     module: &Module<BE>,
     prepared: &GBFVPlaintextModulusPrepared<BE>,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
-) -> (Option<GBFVPlaintextModulus>, Vec<Vec<i64>>, Vec<IBig>)
+) -> (
+    Option<GBFVPlaintextModulus>,
+    Vec<usize>,
+    Vec<Vec<u8>>,
+    Vec<Vec<i64>>,
+    Vec<IBig>,
+)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -153,14 +160,21 @@ where
     module.encrypt(&mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70));
     (
         prepared.ptxt_mod().map(|t| (**t).clone()),
+        prepared.t_terms().to_vec(),
+        prepared
+            .t_term_coeffs()
+            .iter()
+            .map(|c| BE::to_host_bytes(c.data().data()))
+            .collect(),
         HostCiphertext::digits::<BE>(&ct),
         decrypt(module, &ct, prepared, sk, BASE2K[0]),
     )
 }
 
-/// Preparing `t` into a context already prepared with another `t` gives the context a fresh
-/// preparation gives, and a preparation refuses, leaving the context unchanged, a `t` outside
-/// the ring of its layout or wider than its `t_k`, and an arena below the query.
+/// Preparing `t` into a context already prepared with others, of two and of eight terms, gives
+/// the context a fresh preparation gives, its unused constants zero, and a preparation refuses,
+/// leaving the context unchanged, a `t` outside the ring of its layout or wider than its `t_k`,
+/// and an arena below the query.
 pub fn test_gbfv_plaintext_modulus_prepare_host<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -171,11 +185,15 @@ where
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
 
-    let fresh: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &layout, TorusPrecision(64));
+    let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).unwrap();
+
+    let fresh: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&seven, &layout, TorusPrecision(64));
     let mut refilled: GBFVPlaintextModulusPrepared<BE> =
-        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, TorusPrecision(64)));
+        module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&seven.prepared_layout(&layout, TorusPrecision(64)));
+    for previous in [&ptxt_mod, &dense] {
+        module.prepare_ptxt_mod_into(&mut refilled, previous).unwrap();
+    }
     module.prepare_ptxt_mod_into(&mut refilled, &seven).unwrap();
-    module.prepare_ptxt_mod_into(&mut refilled, &ptxt_mod).unwrap();
     assert!(
         prepared_outputs(module, &refilled, &sk) == prepared_outputs(module, &fresh, &sk),
         "a refill differs from a fresh preparation"

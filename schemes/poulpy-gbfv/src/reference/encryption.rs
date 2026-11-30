@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
-    GLWEDecrypt, GLWEEncryptSk, GLWEMulPreparedPlainSum, GLWENormalize, ScratchArenaTakeGLWEPlaintext,
+    GLWEDecrypt, GLWEEncryptSk, GLWEMulPreparedPlainSum, GLWENormalize, GLWEZero, ScratchArenaTakeGLWEPlaintext,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
     glwe_right_operand_prepare_tmp_bytes,
@@ -233,7 +233,9 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
     /// Prepares `tau` and `t` of `ptxt_mod` into `res`: `round(2^K' frac(v_i / c))` and the
     /// coefficients of `t`, computed with big integers on the host, each uploaded once into
     /// `scratch` and prepared from there by the core `glwe_left_operand_prepare` and
-    /// `glwe_right_operand_prepare`. Refuses, before changing `res`, the operands
+    /// `glwe_right_operand_prepare`; then the terms of `t` and, for at most three, their
+    /// coefficients, the other constants zeroed by the core `glwe_zero`, so a refill equals a
+    /// fresh preparation. Refuses, before changing `res`, the operands
     /// [`gbfv_plaintext_modulus_prepare_host`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepare_host)
     /// documents.
     fn gbfv_plaintext_modulus_prepare_host_reference(
@@ -243,7 +245,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Self: CnvOps<BE> + GLWENormalize<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE> + Sized,
+        Self: CnvOps<BE> + GLWENormalize<BE> + GLWEZero<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE> + Sized,
     {
         let (n, base2k): (usize, usize) = (res.layout.n.as_usize(), res.layout.base2k.as_usize());
         ensure!(
@@ -289,13 +291,16 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         }
         // The exponents of the terms of `t` and, for a sparse `t`, their coefficients as
         // constants, for the products by `t` in the coefficient domain.
-        res.t_terms = (0..n).filter(|&index| t_values[index] != IBig::ZERO).collect();
-        if res.t_terms.len() <= SPARSE_T_MAX_TERMS {
-            for (constant, &exponent) in res.t_term_coeffs.iter_mut().zip(&res.t_terms) {
-                upload_coeffs::<BE>(
+        res.t_terms.clear();
+        res.t_terms.extend((0..n).filter(|&index| t_values[index] != IBig::ZERO));
+        let sparse: bool = res.t_terms.len() <= SPARSE_T_MAX_TERMS;
+        for (index, constant) in res.t_term_coeffs.iter_mut().enumerate() {
+            match res.t_terms.get(index) {
+                Some(&exponent) if sparse => upload_coeffs::<BE>(
                     &mut GLWEToBackendMut::<BE>::to_backend_mut(constant),
                     &t_values[exponent..=exponent],
-                );
+                ),
+                _ => self.glwe_zero(constant),
             }
         }
 

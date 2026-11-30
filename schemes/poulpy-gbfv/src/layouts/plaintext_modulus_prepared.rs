@@ -276,7 +276,7 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
     /// The coefficients of the terms of a `t` of at most three terms, in the order of
     /// [`Self::t_terms`]: three constants, each a plaintext of the layout
     /// [`t_term_layout`](GBFVPlaintextModulusPreparedInfos::t_term_layout). Those past the terms of
-    /// `t`, and all of them for a denser `t`, are unspecified.
+    /// `t`, and all of them for a denser `t`, are zero.
     pub fn t_term_coeffs(&self) -> &[GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>] {
         &self.t_term_coeffs
     }
