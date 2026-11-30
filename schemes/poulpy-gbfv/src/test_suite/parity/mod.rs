@@ -14,6 +14,7 @@ mod encoding;
 mod encryption;
 mod grid;
 mod inner_product;
+mod linear_transformation;
 mod mod_switch;
 mod mul;
 mod polynomial_evaluation;
@@ -26,6 +27,7 @@ pub use encoding::*;
 pub use encryption::*;
 pub use grid::*;
 pub use inner_product::*;
+pub use linear_transformation::*;
 pub use mod_switch::*;
 pub use mul::*;
 pub use polynomial_evaluation::*;
@@ -89,6 +91,14 @@ macro_rules! gbfv_parity_test_suite {
             #[test]
             fn gbfv_automorphism() {
                 $crate::test_suite::parity::test_gbfv_automorphism_parity(
+                    &Module::<$backend_ref>::new(512),
+                    &Module::<$backend_test>::new(512),
+                );
+            }
+
+            #[test]
+            fn gbfv_linear_transformation_eval() {
+                $crate::test_suite::parity::test_gbfv_linear_transformation_eval_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

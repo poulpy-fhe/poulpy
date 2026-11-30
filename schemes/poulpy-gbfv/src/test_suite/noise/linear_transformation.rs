@@ -15,7 +15,7 @@ use poulpy_core::{
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, DataView, Module};
+use poulpy_hal::layouts::{DataView, Module};
 
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory},
@@ -34,18 +34,13 @@ use crate::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
             decrypt,
         },
-        linear_transformation::LinearTransformationTestOps,
+        linear_transformation::{LT_CT_K, LT_P, LinearTransformationTestOps},
     },
 };
 
-/// The characteristic of the linear transformation tests, the Fermat prime `2^16 + 1`, `1` modulo
-/// `2 * 512`, so the BFV-domain encoder of `t = p` with Hensel exponent 2 has all 512 slots
-/// modulo `p^2`.
-const LT_P: u64 = 65_537;
-
 /// The BFV-domain encoder of the linear transformation tests: `t = p`, Hensel exponent 2, degree 512.
 fn lt_encoder<BE: GBFVEncodingImpl>(module: &Module<BE>) -> GBFVBatchEncoder<BE> {
-    lt_encoder_at(module, 2)
+    module.lt_encoder(2)
 }
 
 /// `map` precomputed at degree 512, in an arena of exactly its query.
@@ -136,20 +131,6 @@ impl Host {
     }
 }
 
-/// A random sparse matrix of size `dim` modulo `q`, about `density` entries per row.
-fn random_sparse_matrix(dim: usize, density: usize, q: &UBig, seed: u64) -> GBFVSparseMatrix {
-    let positions: Vec<IBig> = Host::pseudo_random(dim * density, seed, 20);
-    let values: Vec<IBig> = Host::pseudo_random(dim * density, seed + 1, 40);
-    GBFVSparseMatrix::from_entries(
-        dim,
-        q,
-        positions.iter().zip(&values).enumerate().map(|(index, (pos, value))| {
-            let col: usize = usize::try_from(pos.unsigned_abs() % UBig::from(dim)).unwrap();
-            (index / density, col, value.clone())
-        }),
-    )
-}
-
 /// A precomputed linear transformation evaluates its matrix: for random sparse matrices of 16 and 32
 /// slots, with diagonals of both signs `+-5^j`, over `p^e` of 34, 49 and 186 bits, the slots of
 /// the evaluation at a random vector, extended periodically to the slots of the encoder's
@@ -160,12 +141,12 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
 {
-    for encoder in [lt_encoder(module), lt_encoder_at(module, 3), module.wide_encoder()] {
+    for encoder in [lt_encoder(module), module.lt_encoder(3), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         let n: usize = encoder.n();
         for (index, dim) in [16usize, 32].into_iter().enumerate() {
             let context: String = format!("{} bits, dim={dim}", q.bit_len());
-            let matrix: GBFVSparseMatrix = random_sparse_matrix(dim, 3, &q, 1000 + 10 * index as u64);
+            let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(dim, 3, &q, 1000 + 10 * index as u64);
             let v: Vec<UBig> = Host::reduced(&Host::pseudo_random(dim, 2000 + index as u64, q.bit_len()), &q);
             let x: Vec<IBig> = encode_periodic(module, &encoder, &v);
             let mv: Vec<UBig> = Host::matrix_apply(&matrix, &v);
@@ -283,7 +264,7 @@ where
 {
     let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
     let q: UBig = encoder.modulus().clone();
-    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 3, &q, 6000);
+    let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(16, 3, &q, 6000);
     let plain: GBFVLinearTransformation = precompute_linear_transformation(module, &encoder, &matrix, None, None).unwrap();
     let p_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[LT_P as i64]).unwrap();
     let by_p: GBFVLinearTransformation = precompute_linear_transformation(module, &encoder, &matrix, None, Some(&p_mod)).unwrap();
@@ -324,7 +305,7 @@ where
 {
     let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
     let q: UBig = encoder.modulus().clone();
-    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 2, &q, 7000);
+    let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(16, 2, &q, 7000);
     let refused = |matrix: &GBFVSparseMatrix,
                    n: usize,
                    folding: Option<&[IBig]>,
@@ -338,7 +319,7 @@ where
         assert_eq!(err.to_string(), message);
     };
     let bytes: usize = module.gbfv_linear_transformation_encode_host_tmp_bytes(512, &encoder);
-    let other: GBFVSparseMatrix = random_sparse_matrix(16, 2, &(&q + UBig::from(2u8)), 7000);
+    let other: GBFVSparseMatrix = Host::random_sparse_matrix(16, 2, &(&q + UBig::from(2u8)), 7000);
     refused(
         &other,
         512,
@@ -364,7 +345,7 @@ where
         "gbfv linear transformation: the matrix size must be a power of two at least 2 and at most the ring degree",
     );
     refused(
-        &random_sparse_matrix(12, 2, &q, 7001),
+        &Host::random_sparse_matrix(12, 2, &q, 7001),
         512,
         None,
         None,
@@ -403,59 +384,6 @@ where
         bytes - 1,
         "gbfv linear transformation: scratch below its query",
     );
-}
-
-/// The ciphertext precision of the online linear transformation tests: room for the noise of several
-/// maps in a row.
-const LT_CT_K: usize = 14 * CT_BASE2K;
-
-/// `map` prepared for the ciphertexts of the tests' `base2k`.
-fn prepare_linear_transformation<BE>(module: &Module<BE>, map: &GBFVLinearTransformation) -> GBFVLinearTransformationPrepared<BE>
-where
-    BE: Backend<ZnxWord = i64>,
-    BE: GBFVLinearTransformationImpl,
-    Module<BE>: GBFVLinearTransformationOps<BE>,
-{
-    let base2k: Base2K = Base2K(CT_BASE2K as u32);
-    let mut prepared: GBFVLinearTransformationPrepared<BE> =
-        module.gbfv_linear_transformation_prepared_alloc_from_infos(map, base2k);
-    with_scratch::<BE, _>(
-        module.gbfv_linear_transformation_prepare_host_tmp_bytes(map, base2k),
-        |scratch| module.gbfv_linear_transformation_prepare_host(&mut prepared, map, scratch),
-    )
-    .unwrap();
-    prepared
-}
-
-/// `dst = map(a)`, in an arena of exactly its query, sized with the keys of `keys`.
-fn apply_linear_transformation<BE>(
-    module: &Module<BE>,
-    dst: &mut GBFVCiphertextOwned<BE>,
-    a: &GBFVCiphertextOwned<BE>,
-    map: &GBFVLinearTransformationPrepared<BE>,
-    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
-) -> Result<()>
-where
-    BE: Backend<ZnxWord = i64>,
-    BE: GBFVLinearTransformationImpl,
-    Module<BE>: GBFVLinearTransformationOps<BE>,
-{
-    let key = keys.values().next().expect("the maps of the tests rotate");
-    let bytes: usize = module.gbfv_linear_transformation_eval_tmp_bytes(&*dst, a, map, key);
-    with_scratch::<BE, _>(bytes, |scratch| {
-        module.gbfv_linear_transformation_eval(dst, a, map, keys, scratch)
-    })
-}
-
-/// The encoder of `t = p` with Hensel exponent `e`, degree 512: all 512 slots modulo `p^e`.
-fn lt_encoder_at<BE: GBFVEncodingImpl>(module: &Module<BE>, e: usize) -> GBFVBatchEncoder<BE> {
-    GBFVBatchEncoder::new(module, &GBFVPlaintextModulus::new(&[LT_P as i64]).unwrap(), e, 9).unwrap()
-}
-
-/// The integer plaintext modulus `q`, the modulus of an encoder; `GBFVPlaintextModulus` takes
-/// `i64` coefficients, so `q` has at most 63 bits.
-fn integer_modulus(q: &UBig) -> GBFVPlaintextModulus {
-    GBFVPlaintextModulus::new(&[i64::try_from(q).unwrap()]).unwrap()
 }
 
 /// A random sparse matrix of size `dim` modulo `q` whose entries all lie on the diagonals of
@@ -500,12 +428,12 @@ where
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);
     for e in [1usize, 2, 3] {
-        let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, e);
+        let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(e);
         let q: UBig = encoder.modulus().clone();
-        let t: GBFVPlaintextModulus = integer_modulus(&q);
+        let t: GBFVPlaintextModulus = TestModuli::integer(&q);
         let matrices: [(&str, GBFVSparseMatrix, bool); 4] = [
-            ("random, dim 16", random_sparse_matrix(16, 3, &q, 8000 + e as u64), true),
-            ("random, dim 32", random_sparse_matrix(32, 3, &q, 8100 + e as u64), true),
+            ("random, dim 16", Host::random_sparse_matrix(16, 3, &q, 8000 + e as u64), true),
+            ("random, dim 32", Host::random_sparse_matrix(32, 3, &q, 8100 + e as u64), true),
             ("+5^j only", one_sign_sparse_matrix(16, &q, false, 8200 + e as u64), false),
             ("-5^j only", one_sign_sparse_matrix(16, &q, true, 8300 + e as u64), true),
         ];
@@ -526,7 +454,7 @@ where
                     .precompute_linear_transformation_at(&encoder, matrix, map_n, fold, None)
                     .unwrap();
                 assert_eq!(uses_minus(&map), *minus, "{context}: automorphisms X -> X^(-5^j)");
-                let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+                let prepared: GBFVLinearTransformationPrepared<BE> = module.prepare_linear_transformation(&map);
                 let galois: Vec<i64> = prepared.galois_elements(n.into());
                 assert_eq!(galois, map.galois_elements(n.into()), "{context}: one set of Galois elements");
                 let keys = module.automorphism_keys(&layout, 1, &galois);
@@ -539,7 +467,7 @@ where
                     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                     HostCiphertext::dirty::<BE>(&mut res, 0x5A);
                     let a_before: CiphertextState = CiphertextState::of::<BE>(&ct);
-                    apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+                    module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
                     assert!(CiphertextState::of::<BE>(&ct) == a_before, "{context}: wrote its input");
                     assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
                     assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
@@ -563,17 +491,17 @@ where
 
     // A map on 4 slots at the degree 4, below the backend's minimum degree, acting through the
     // embedding.
-    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(1);
     let q: UBig = encoder.modulus().clone();
-    let t: GBFVPlaintextModulus = integer_modulus(&q);
-    let matrix: GBFVSparseMatrix = random_sparse_matrix(4, 3, &q, 8650);
+    let t: GBFVPlaintextModulus = TestModuli::integer(&q);
+    let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(4, 3, &q, 8650);
     let v: Vec<UBig> = Host::reduced(&Host::pseudo_random(4, 8651, 40), &q);
     let periodic: Vec<IBig> = encode_periodic(module, &encoder, &v);
     let mv: Vec<UBig> = Host::matrix_apply(&matrix, &v);
     let map: GBFVLinearTransformation = module
         .precompute_linear_transformation_at(&encoder, &matrix, 4, None, None)
         .unwrap();
-    let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+    let prepared: GBFVLinearTransformationPrepared<BE> = module.prepare_linear_transformation(&map);
     let keys = module.automorphism_keys(&layout, 1, &prepared.galois_elements(n.into()));
     let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&periodic, CT_BASE2K);
     let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
@@ -581,7 +509,7 @@ where
     module.encrypt(&mut ct, &pt, &ptxt_mod, &sk, &mut sources);
     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     HostCiphertext::dirty::<BE>(&mut res, 0x5A);
-    apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+    module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
     let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
     let want: Vec<IBig> = evaluate_linear_transformation_host(&map, &periodic);
     assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), "map of degree 4");
@@ -595,7 +523,7 @@ where
     // A non-constant `t`, in the subring of degree 2: every automorphism `X -> X^(5^j)` fixes it,
     // as `5^j = 1` modulo 4, so a map without `X -> X^(-5^j)` evaluates under it.
     let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[5, 1]).unwrap();
-    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(1);
     let matrix: GBFVSparseMatrix = one_sign_sparse_matrix(16, encoder.modulus(), false, 8700);
     let folding: Vec<IBig> = Host::pseudo_random(64, 8701, 8);
     let message: Vec<IBig> = Host::pseudo_random(n, 8702, 40);
@@ -607,13 +535,13 @@ where
             let map: GBFVLinearTransformation = module
                 .precompute_linear_transformation_at(&encoder, &matrix, map_n, fold, None)
                 .unwrap();
-            let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+            let prepared: GBFVLinearTransformationPrepared<BE> = module.prepare_linear_transformation(&map);
             let keys = module.automorphism_keys(&layout, 1, &prepared.galois_elements(n.into()));
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             module.encrypt(&mut ct, &pt, &ptxt_mod, &sk, &mut sources);
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             HostCiphertext::dirty::<BE>(&mut res, 0x5A);
-            apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+            module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
             let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
             // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
@@ -626,7 +554,7 @@ where
     // constants flattened modulo the defining modulus `p` of 62 bits, under `t = p`.
     let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
-    let matrix: GBFVSparseMatrix = random_sparse_matrix(16, 3, encoder.modulus(), 8800);
+    let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(16, 3, encoder.modulus(), 8800);
     let folding: Vec<IBig> = Host::pseudo_random(64, 8801, 8);
     let message: Vec<IBig> = Host::pseudo_random(n, 8802, 40);
     let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&message, CT_BASE2K);
@@ -636,13 +564,13 @@ where
         let map: GBFVLinearTransformation = module
             .precompute_linear_transformation_at(&encoder, &matrix, encoder.n(), fold, Some(&t))
             .unwrap();
-        let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+        let prepared: GBFVLinearTransformationPrepared<BE> = module.prepare_linear_transformation(&map);
         let keys = module.automorphism_keys(&layout, 1, &prepared.galois_elements(n.into()));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         module.encrypt(&mut ct, &pt, &ptxt_mod, &sk, &mut sources);
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         HostCiphertext::dirty::<BE>(&mut res, 0x5A);
-        apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
+        module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
         assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
         let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
         let want: Vec<IBig> = evaluate_linear_transformation_unreduced(&map, &message);
@@ -665,9 +593,9 @@ where
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);
-    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(1);
     let q: UBig = encoder.modulus().clone();
-    let t: GBFVPlaintextModulus = integer_modulus(&q);
+    let t: GBFVPlaintextModulus = TestModuli::integer(&q);
     let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(&encoder);
     let sp_inv = |sp: usize| -> UBig { ConstDivisor::new(q.clone()).reduce(UBig::from(sp)).inv().unwrap().residue() };
     for (index, (dim, nb)) in [(16usize, 16usize), (16, 4), (16, 8), (32, 8)].into_iter().enumerate() {
@@ -685,7 +613,7 @@ where
                     .map(|matrix| precompute_linear_transformation(module, &encoder, matrix, None, None).unwrap())
                     .collect();
                 let prepared: Vec<GBFVLinearTransformationPrepared<BE>> =
-                    maps.iter().map(|map| prepare_linear_transformation(module, map)).collect();
+                    maps.iter().map(|map| module.prepare_linear_transformation(map)).collect();
                 let galois: Vec<i64> = prepared
                     .iter()
                     .flat_map(|map| map.galois_elements(n.into()))
@@ -715,7 +643,7 @@ where
                 module.encrypt(&mut ct, &pt, &ptxt_mod, &sk, &mut sources);
                 for map in &prepared {
                     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                    apply_linear_transformation(module, &mut res, &ct, map, &keys).unwrap();
+                    module.apply_linear_transformation(&mut res, &ct, map, &keys).unwrap();
                     ct = res;
                 }
                 let got: Vec<IBig> = decrypt(module, &ct, &ptxt_mod, &sk, CT_BASE2K);
@@ -767,12 +695,12 @@ where
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);
-    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(1);
     let q: UBig = encoder.modulus().clone();
-    let t: GBFVPlaintextModulus = integer_modulus(&q);
+    let t: GBFVPlaintextModulus = TestModuli::integer(&q);
     let map: GBFVLinearTransformation =
-        precompute_linear_transformation(module, &encoder, &random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
-    let mut prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
+        precompute_linear_transformation(module, &encoder, &Host::random_sparse_matrix(16, 3, &q, 9200), None, None).unwrap();
+    let mut prepared: GBFVLinearTransformationPrepared<BE> = module.prepare_linear_transformation(&map);
     let galois: Vec<i64> = prepared.galois_elements(n.into());
     let keys = module.automorphism_keys(&layout, 1, &galois);
     let encrypted = |ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, sources: &mut EncryptionSources| {
@@ -935,12 +863,12 @@ where
     // The preparation into the prepared map, which a refusal leaves as its evaluation shows.
     let evaluated = |prepared: &GBFVLinearTransformationPrepared<BE>| {
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        apply_linear_transformation(module, &mut res, &ct, prepared, &keys).unwrap();
+        module.apply_linear_transformation(&mut res, &ct, prepared, &keys).unwrap();
         CiphertextState::of::<BE>(&res)
     };
     let want: CiphertextState = evaluated(&prepared);
     let other_map: GBFVLinearTransformation =
-        precompute_linear_transformation(module, &encoder, &random_sparse_matrix(8, 3, &q, 9201), None, None).unwrap();
+        precompute_linear_transformation(module, &encoder, &Host::random_sparse_matrix(8, 3, &q, 9201), None, None).unwrap();
     let prepare_bytes: usize = module.gbfv_linear_transformation_prepare_host_tmp_bytes(&map, Base2K(CT_BASE2K as u32));
     for (map, bytes, message) in [
         (
@@ -973,13 +901,13 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVLinearTransformationImpl,
     Module<BE>: GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
 {
-    let encoder: GBFVBatchEncoder<BE> = lt_encoder_at(module, 1);
+    let encoder: GBFVBatchEncoder<BE> = module.lt_encoder(1);
     let q: UBig = encoder.modulus().clone();
     for (index, (dim, map_n)) in [(16usize, 512usize), (16, 128), (4, 4)].into_iter().enumerate() {
         let map: GBFVLinearTransformation = module
             .precompute_linear_transformation_at(
                 &encoder,
-                &random_sparse_matrix(dim, 3, &q, 9300 + index as u64),
+                &Host::random_sparse_matrix(dim, 3, &q, 9300 + index as u64),
                 map_n,
                 None,
                 None,
