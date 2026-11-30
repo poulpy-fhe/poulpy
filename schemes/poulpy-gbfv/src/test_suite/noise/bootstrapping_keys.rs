@@ -4,15 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use poulpy_core::{
     GLWEKeyswitch,
+    api::{GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Degree, Dnum, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, GLWETensorKeyLayout, IntPolyInfos, TorusPrecision,
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::{
-    layouts::{Backend, Module},
-    source::Source,
-};
+use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::GBFVScaledTraceOps,
@@ -27,7 +25,8 @@ use crate::{
         Host, TestLayouts,
         bootstrapping::{BootstrappingTestOps, GBFVBootstrappingTestModule},
         encryption::{
-            CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, PreparedSwitchingKey, RawSecret, assert_decrypts_to, decrypt,
+            CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, PreparedSecret, PreparedSwitchingKey, RawSecret, SeedRole,
+            assert_decrypts_to, decrypt,
         },
         mul::{MUL_K, MulTestOps},
         scaled_trace::ScaledTraceTestOps,
@@ -100,7 +99,8 @@ where
 /// of the layouts. The prepared keys serve the operations of the bootstrapping under the dense
 /// secret: the scaled trace onto the subring of the slots reads the automorphism keys, a square
 /// the tensor key, and the encapsulation keys switch to the sparse secret and back, each
-/// decrypting to the expected message; the access trait answers with the encapsulation keys.
+/// decrypting to the expected message, the intermediate under the sparse secret rebuilt from the
+/// source the generation drew it from; the access trait answers with the encapsulation keys.
 pub fn test_gbfv_bootstrapping_keys<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
@@ -172,6 +172,17 @@ where
 
     let mut sparse: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     keyswitch_into(module, &mut sparse, &ct, &keys.dense_to_sparse);
+    // The sparse secret is the first draw of its source, after the keys under the dense secret.
+    let mut sparse_raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
+    module.glwe_secret_fill_ternary_hw(&mut sparse_raw, 32, &mut SeedRole::SparseSecret.source(KEYS_TAG));
+    let mut sparse_sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
+    module.glwe_secret_prepare(&mut sparse_sk, &sparse_raw);
+    assert_decrypts_to(
+        &t,
+        &decrypt(module, &sparse, &prepared, &sparse_sk, CT_BASE2K),
+        &flat,
+        "to the sparse secret",
+    );
     let mut back: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     keyswitch_into(module, &mut back, &sparse, &keys.sparse_to_dense);
     assert_decrypts_to(
@@ -184,8 +195,8 @@ where
 
 /// The key generation refuses, before any draw, a secret that is not set or of a degree below
 /// the dimension, automorphism key layouts other than those of the Galois elements of the setup,
-/// a key layout of another degree, a sparse Hamming weight of zero, and an arena below its
-/// query; the preparation refuses an arena below its query, when it takes any; the bundle of the
+/// a key layout of another degree and a sparse Hamming weight of zero, on a zero-byte arena as
+/// they precede the scratch check, and an arena below its query, its sources left undrawn; the preparation refuses an arena below its query, when it takes any; the bundle of the
 /// keys refuses a key stored under another Galois element or of another degree.
 pub fn test_gbfv_bootstrapping_keys_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
@@ -205,52 +216,57 @@ where
                    keys_layout: &GBFVBootstrappingKeysLayout,
                    bytes: usize,
                    message: &str| {
+        let roles: [SeedRole; 3] = [
+            SeedRole::SparseSecret,
+            SeedRole::AutomorphismKeyError,
+            SeedRole::AutomorphismKeyMask,
+        ];
+        let [mut xs, mut xe, mut xa] = roles.map(|role| role.source(0x3A));
         let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
-            setup.generate_keys(
-                module,
-                sk,
-                keys_layout,
-                &mut Source::new([1; 32]),
-                &mut Source::new([2; 32]),
-                &mut Source::new([3; 32]),
-                scratch,
-            )
+            setup.generate_keys(module, sk, keys_layout, &mut xs, &mut xe, &mut xa, scratch)
         }) else {
             panic!("{message}: the generation accepted invalid operands");
         };
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
+        for (role, source) in roles.into_iter().zip([&mut xs, &mut xe, &mut xa]) {
+            assert_eq!(
+                source.new_seed(),
+                role.source(0x3A).new_seed(),
+                "{message}: drew from a source"
+            );
+        }
     };
 
     let unset: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
-    refused(&setup, &unset, &keys_layout, bytes, "the secret is not set");
+    refused(&setup, &unset, &keys_layout, 0, "the secret is not set");
     let (small, _) = module.secret_pair(&TestLayouts::ct(32, 1), 1);
     refused(
         &setup,
         &small,
         &keys_layout,
-        bytes,
+        0,
         "the secret's degree must be a power of two between the dimension and the module degree",
     );
     let exactly: &str = "the automorphism key layouts must be exactly those of the Galois elements of the setup";
     let missing: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois[1..], &layout, CT_K);
-    refused(&setup, &raw, &missing, bytes, exactly);
+    refused(&setup, &raw, &missing, 0, exactly);
     let mut extra: GBFVBootstrappingKeysLayout = keys_layout.clone();
     extra.automorphism_keys.insert(3, TestLayouts::automorphism_key(&layout));
-    refused(&setup, &raw, &extra, bytes, exactly);
+    refused(&setup, &raw, &extra, 0, exactly);
     let mut other_degree: GBFVBootstrappingKeysLayout = keys_layout.clone();
     other_degree.tensor_key.n = Degree(n as u32 / 2);
     refused(
         &setup,
         &raw,
         &other_degree,
-        bytes,
+        0,
         "a key layout's degree or ranks differ from the secret's",
     );
     refused(
         &keys_test_setup(module, 0),
         &raw,
         &keys_layout,
-        bytes,
+        0,
         "the sparse secret's Hamming weight must be in 1..=n",
     );
     refused(&setup, &raw, &keys_layout, bytes - 1, "scratch below its query");
