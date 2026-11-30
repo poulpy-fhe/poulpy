@@ -20,8 +20,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
-
-use poulpy_hal::layouts::{Module, ScratchArena};
+use poulpy_hal::layouts::{Module, Ring, ScratchArena, Standard};
 
 use crate::{
     api::GBFVLinearTransformationHostOps,
@@ -122,7 +121,7 @@ pub(crate) fn defining_moduli(
             Some(entry)
         })
         .collect();
-    let two_dim: i64 = 2 * dim as i64;
+    let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * dim as i64;
     let mut products: Vec<Vec<IBig>> = Vec::new();
     let last: usize = entries.iter().copied().filter(|&entry| entry < factors).max().unwrap_or(0);
     if last > log_nb_slots {
@@ -131,7 +130,7 @@ pub(crate) fn defining_moduli(
             current[index * (dim / base.n())] = c.clone();
         }
         for index in 1..=last - log_nb_slots {
-            let rotation: i64 = (0..nb_perm - 1 - index).fold(5i64, |g, _| g * g % two_dim);
+            let rotation: i64 = (0..nb_perm - 1 - index).fold(5i64, |g, _| g * g % order);
             let conjugate: Vec<IBig> = ring_automorphism(&current, galois_inverse(rotation, dim));
             current = negacyclic_mul(&current, &conjugate);
             products.push(current.clone());
@@ -163,12 +162,13 @@ pub(crate) struct GBFVEvalMapRoots {
 }
 
 impl GBFVEvalMapRoots {
-    /// The roots of the batch encoder: its primitive `2n`-th root of unity modulo `p^e`.
+    /// The roots of the batch encoder: its primitive root of unity of the cyclotomic order of
+    /// its degree `n`, `2n`, modulo `p^e`.
     pub fn from_encoder<BE: GBFVEncodingImpl>(encoder: &GBFVBatchEncoder<BE>) -> Self {
         Self {
             modulus: encoder.modulus().clone(),
             root: encoder.root_of_unity().clone(),
-            order: 2 * encoder.n(),
+            order: Standard::CYCLOTOMIC_ORDER_FACTOR as usize * encoder.n(),
         }
     }
 
@@ -451,11 +451,11 @@ mod tests {
 
     impl Eval {
         fn new(roots: GBFVEvalMapRoots, dim: usize) -> Self {
-            let two_dim: i64 = 2 * dim as i64;
+            let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * dim as i64;
             let exps: Vec<i64> = (0..dim)
                 .map(|k| {
-                    let five: i64 = (0..k / 2).fold(1, |acc, _| acc * 5 % two_dim);
-                    if k % 2 == 0 { five } else { two_dim - five }
+                    let five: i64 = (0..k / 2).fold(1, |acc, _| acc * 5 % order);
+                    if k % 2 == 0 { five } else { order - five }
                 })
                 .collect();
             Self {

@@ -66,8 +66,10 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     /// ([`GBFVPlaintextModulus::square`]), `p` and `p^2`
     /// ([`GBFVBatchEncoder::characteristic_modulus`]).
     ///
-    /// Errors when `max_hensel_exponent` is below `2`, which the moduli of characteristic `p^2`
-    /// need, and when [`GBFVBatchEncoder::new`] refuses the parameters.
+    /// # Errors
+    ///
+    /// When `max_hensel_exponent` is below `2`, which the moduli of characteristic `p^2` need,
+    /// and when [`GBFVBatchEncoder::new`] refuses the parameters.
     pub fn new(module: &Module<BE>, ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n: usize) -> Result<Self> {
         ensure!(
             max_hensel_exponent >= 2,

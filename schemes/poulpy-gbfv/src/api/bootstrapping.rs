@@ -73,17 +73,22 @@ use crate::{
 ///
 /// The operation goes through the extension point
 /// [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), whose reference composes the
-/// GBFV operations of the selected backend; the intermediate ciphertexts come from the arena.
+/// GBFV operations of the selected backend; the two ciphertexts its steps alternate between
+/// come from the arena.
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext does not record the setup's `t`, the setup is prepared
-/// for another degree, `base2k` or rank than `res` or a lower precision, the ciphertext
-/// and `res` differ in degree, `base2k` or rank or exceed the module degree,
-/// a key of the setup's Galois elements does not cover the wider of the ciphertext and `res`,
-/// the tensor key does not cover the products of the polynomial evaluation, an encapsulation key
-/// does not cover its input, a constant left unfolded (one slot) has no prepared multiplier,
-/// or `scratch` is below [`Self::gbfv_bootstrap_tmp_bytes`].
+/// Before writing, so that `res` is left untouched, when the ciphertext does not record the
+/// setup's `t`; the setup is prepared for another degree, `base2k` or rank than `res` or a lower
+/// precision; the ciphertext and `res` differ in degree, `base2k` or rank or exceed the module
+/// degree; the key of a Galois element of the setup is missing, does not cover the setup's
+/// precision `k` ([`GBFVBootstrappingSetupPrepared::layout`]) or has another degree, `base2k` or
+/// output rank than `res`; the tensor key does not cover the products of the polynomial
+/// evaluation or has another `base2k` or output rank than `res`; an encapsulation key does not
+/// cover its input (the sparse precision for the key to the sparse secret, the setup's precision
+/// for the key back) or has another degree, `base2k` or ranks than `res`; a constant left
+/// unfolded (one slot) has no prepared multiplier; or `scratch` is below
+/// [`Self::gbfv_bootstrap_tmp_bytes`].
 pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_bootstrap`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos` and keys of the layouts of `keys_layout`.
