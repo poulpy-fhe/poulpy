@@ -154,7 +154,7 @@ where
         let encoder = self.moduli().encoder();
         let (pt, t_prepared) = self.calibration_plaintext(module, &layout);
         [
-            keys_layout.generate_tmp_bytes(module),
+            self.generate_keys_tmp_bytes(module, keys_layout),
             keys_layout.prepare_tmp_bytes(module),
             self.prepare_tmp_bytes(module, &layout),
             module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_prepared),

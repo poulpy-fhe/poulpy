@@ -156,26 +156,6 @@ impl GBFVBootstrappingKeysLayout {
         [&self.dense_to_sparse, &self.sparse_to_dense].into_iter()
     }
 
-    /// Scratch of [`GBFVBootstrappingSetup::generate_keys`] for these layouts: the largest of
-    /// the encryption of each automorphism key, of the tensor key, and of each encapsulation key
-    /// beside their sparse secret.
-    pub fn generate_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
-    where
-        BE: Backend,
-        Module<BE>: GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + GLWESwitchingKeyEncryptSk<BE>,
-    {
-        let (n, rank) = (self.dense_to_sparse.n.as_usize(), self.dense_to_sparse.rank_out.as_usize());
-        let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
-        let encapsulation: usize = sparse_secret
-            + module
-                .glwe_switching_key_encrypt_sk_tmp_bytes(&self.dense_to_sparse)
-                .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&self.sparse_to_dense));
-        self.automorphism_key_layouts()
-            .map(|layout| module.glwe_automorphism_key_encrypt_sk_tmp_bytes(layout))
-            .fold(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&self.tensor_key), usize::max)
-            .max(encapsulation)
-    }
-
     /// Scratch of [`GBFVBootstrappingKeySet::prepare`] for these layouts: the largest
     /// preparation of a key.
     pub fn prepare_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
@@ -349,6 +329,29 @@ impl<D: Data, W: ZnxWord> GBFVBootstrappingKeySet<D, W> {
 }
 
 impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
+    /// Scratch of [`Self::generate_keys`] for the layouts `layout`: the largest of the encryption
+    /// of each automorphism key, of the tensor key, and of each encapsulation key beside their
+    /// sparse secret.
+    pub fn generate_keys_tmp_bytes(&self, module: &Module<BE>, layout: &GBFVBootstrappingKeysLayout) -> usize
+    where
+        Module<BE>: GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + GLWESwitchingKeyEncryptSk<BE>,
+    {
+        let (n, rank) = (
+            layout.dense_to_sparse.n.as_usize(),
+            layout.dense_to_sparse.rank_out.as_usize(),
+        );
+        let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
+        let encapsulation: usize = sparse_secret
+            + module
+                .glwe_switching_key_encrypt_sk_tmp_bytes(&layout.dense_to_sparse)
+                .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout.sparse_to_dense));
+        layout
+            .automorphism_key_layouts()
+            .map(|key_layout| module.glwe_automorphism_key_encrypt_sk_tmp_bytes(key_layout))
+            .fold(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&layout.tensor_key), usize::max)
+            .max(encapsulation)
+    }
+
     /// Generates the **unprepared** [`GBFVBootstrappingKeySet`] of the dense secret `sk` at the
     /// layouts `layout`.
     ///
@@ -365,7 +368,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     ///
     /// The sparse secret lives only in `scratch`, never leaves this call and is tagged
     /// [`Distribution::ENCAPSULATED`]. `scratch` holds
-    /// [`GBFVBootstrappingKeysLayout::generate_tmp_bytes`] and is wiped before returning.
+    /// [`Self::generate_keys_tmp_bytes`] and is wiped before returning.
     ///
     /// # Errors
     ///
@@ -374,7 +377,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     /// Galois elements of [`Self::galois_elements`] at that degree; when a key layout has
     /// another degree or rank than `sk`; when the
     /// sparse Hamming weight is zero or above the degree of `sk`; and when `scratch` is below
-    /// [`GBFVBootstrappingKeysLayout::generate_tmp_bytes`].
+    /// [`Self::generate_keys_tmp_bytes`].
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -425,7 +428,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
             (1..=n).contains(&hamming_weight),
             "{OP}: the sparse secret's Hamming weight must be in 1..=n"
         );
-        let bytes: usize = layout.generate_tmp_bytes(module);
+        let bytes: usize = self.generate_keys_tmp_bytes(module, layout);
         ensure!(scratch.available() >= bytes, "{OP}: scratch below its query");
 
         let mut automorphism_keys = HashMap::with_capacity(layout.automorphism_keys.len());

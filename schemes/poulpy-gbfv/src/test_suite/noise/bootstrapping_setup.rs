@@ -435,7 +435,7 @@ where
         error(field(vec![UBig::ZERO], 2)),
         "bootstrapping constants: the auxiliary modulus must be in 2..=p"
     );
-    let bytes: usize = GBFVBootstrappingSetup::tmp_bytes(module, &moduli, &params);
+    let bytes: usize = GBFVBootstrappingSetup::new_tmp_bytes(module, &moduli, &params);
     let Err(err) = with_scratch::<BE, _>(bytes - 1, |scratch| {
         GBFVBootstrappingSetup::new(module, moduli.clone(), params.clone(), scratch)
     }) else {

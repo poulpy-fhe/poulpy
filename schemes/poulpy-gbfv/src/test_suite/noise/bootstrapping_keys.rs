@@ -89,7 +89,14 @@ where
 
     let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
     let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, MUL_K + prepared.t_k().as_usize());
-    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, keys_layout.generate_tmp_bytes(module)).unwrap();
+    let set = generate_bootstrapping_keys(
+        module,
+        &setup,
+        &raw,
+        &keys_layout,
+        setup.generate_keys_tmp_bytes(module, &keys_layout),
+    )
+    .unwrap();
     assert_eq!(
         set.automorphism_keys.keys().copied().collect::<BTreeSet<i64>>(),
         galois.iter().copied().collect::<BTreeSet<i64>>(),
@@ -161,7 +168,7 @@ where
     let (raw, _) = secret_pair(module, &layout, 1);
     let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
     let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, CT_K);
-    let bytes: usize = keys_layout.generate_tmp_bytes(module);
+    let bytes: usize = setup.generate_keys_tmp_bytes(module, &keys_layout);
     let refused = |setup: &GBFVBootstrappingSetup<BE>,
                    sk: &RawSecret<BE>,
                    keys_layout: &GBFVBootstrappingKeysLayout,

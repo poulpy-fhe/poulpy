@@ -187,7 +187,7 @@ where
     layout.validate_security_128(&dense, &RlweParams).unwrap();
     keys_layout.validate_security_128(&secrets, &RlweParams).unwrap();
     let start = std::time::Instant::now();
-    let set = with_wiped_scratch::<BE, _>(keys_layout.generate_tmp_bytes(module), |scratch| {
+    let set = with_wiped_scratch::<BE, _>(setup.generate_keys_tmp_bytes(module, &keys_layout), |scratch| {
         setup.generate_keys(
             module,
             &raw,

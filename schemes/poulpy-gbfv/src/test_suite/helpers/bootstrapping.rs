@@ -67,7 +67,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationHostOps<BE>,
 {
-    with_scratch::<BE, _>(GBFVBootstrappingSetup::tmp_bytes(module, moduli, &params), |scratch| {
+    with_scratch::<BE, _>(GBFVBootstrappingSetup::new_tmp_bytes(module, moduli, &params), |scratch| {
         GBFVBootstrappingSetup::new(module, moduli.clone(), params, scratch)
     })
 }
@@ -239,7 +239,7 @@ where
         &boot.setup,
         &raw,
         &boot.keys_layout,
-        boot.keys_layout.generate_tmp_bytes(module),
+        boot.setup.generate_keys_tmp_bytes(module, &boot.keys_layout),
     )
     .unwrap();
     boot.keys = Some(with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap());
@@ -356,7 +356,7 @@ where
     module.glwe_secret_fill_ternary_hw(&mut raw, dense_h, &mut Source::new([seed; 32]));
     let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(layout);
     module.glwe_secret_prepare(&mut sk, &raw);
-    let set = with_wiped_scratch::<BE, _>(keys_layout.generate_tmp_bytes(module), |scratch| {
+    let set = with_wiped_scratch::<BE, _>(setup.generate_keys_tmp_bytes(module, keys_layout), |scratch| {
         setup.generate_keys(
             module,
             &raw,

@@ -219,7 +219,7 @@ impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingSetup<BE> {
 impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// Standard-arena bytes of [`Self::new`]: the precomputation of a stage at degree
     /// `params.dim`.
-    pub fn tmp_bytes(module: &Module<BE>, moduli: &GBFVBootstrappingModuli<BE>, params: &GBFVBootstrappingParams) -> usize
+    pub fn new_tmp_bytes(module: &Module<BE>, moduli: &GBFVBootstrappingModuli<BE>, params: &GBFVBootstrappingParams) -> usize
     where
         Module<BE>: GBFVLinearTransformationHostOps<BE>,
     {
@@ -237,7 +237,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one slot; when the
     /// noise intervals overlap, `2B >= p` for ring bootstrapping or `2B + 1 > floor(p /
     /// lut.len())` for field bootstrapping (see `lut_polynomial`); when the lookup table has
-    /// fewer than two or more than `p` entries; and when `scratch` is below [`Self::tmp_bytes`].
+    /// fewer than two or more than `p` entries; and when `scratch` is below [`Self::new_tmp_bytes`].
     pub fn new(
         module: &Module<BE>,
         moduli: Arc<GBFVBootstrappingModuli<BE>>,
@@ -313,7 +313,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
             GBFVBootstrappingVariant::Field { .. } => (moduli.t(), moduli.p()),
         };
         let cts_moduli = defining_moduli(cts_base, cts_all_slots, dim, nb_slots, &params.cts_decomposition, false)?;
-        check_scratch(OP, Self::tmp_bytes(module, &moduli, &params), scratch.available())?;
+        check_scratch(OP, Self::new_tmp_bytes(module, &moduli, &params), scratch.available())?;
 
         let stc_maps: Vec<GBFVLinearTransformation> = precompute_stages(
             module,
