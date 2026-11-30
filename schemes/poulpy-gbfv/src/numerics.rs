@@ -1,12 +1,16 @@
 //! Host arithmetic of the setup: integers and polynomials with big-integer coefficients, in
 //! `Z[X] / (X^n + 1)`, over `Z / q` and over a prime field.
 
+use anyhow::Result;
 use dashu_int::{
     IBig, UBig,
     fast_div::ConstDivisor,
     ops::{BitTest, RemEuclid},
 };
+use poulpy_core::layouts::{galois_at, galois_compose, galois_inverse};
 use poulpy_hal::layouts::{Ring, Standard};
+
+use crate::layouts::GBFVPlaintextModulus;
 
 /// `x mod m` in `[0, m)`.
 pub(crate) fn reduce(x: &IBig, m: &UBig) -> UBig {
@@ -349,10 +353,35 @@ pub(crate) fn log2(x: &UBig) -> f64 {
     (top as f64).log2() + shift as f64
 }
 
+/// Magma's constant of the diagonal `e` for the giant `g`, both Galois elements as core holds
+/// them, `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, `c_e` the encoded and folded diagonal at the
+/// degree `n = c_e.len()`, `dm` the defining modulus, or the centered residue modulo `q` without
+/// one. As `sigma(Flatten(x, dm)) = Flatten(sigma(x), sigma(dm))`, it is computed by flattening
+/// modulo `dm` itself: `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.
+pub(crate) fn giant_constant(
+    c_e: &[IBig],
+    e: i64,
+    g: i64,
+    defining_modulus: Option<&GBFVPlaintextModulus>,
+    q: &UBig,
+) -> Result<Vec<IBig>> {
+    let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * c_e.len() as i64;
+    let u: Vec<IBig> = ring_automorphism(c_e, galois_at(galois_inverse(e), order));
+    let flat: Vec<IBig> = match defining_modulus {
+        Some(dm) => dm.flatten(&u)?,
+        None => {
+            let modulus: IBig = IBig::from(q.clone());
+            u.iter().map(|x| centered_rem(x.clone(), &modulus)).collect()
+        }
+    };
+    Ok(ring_automorphism(
+        &flat,
+        galois_at(galois_compose(galois_inverse(g), e), order),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use poulpy_core::layouts::{galois_at, galois_inverse};
-
     use super::*;
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
@@ -449,6 +478,23 @@ mod tests {
         assert!((log2(&UBig::from(3u8)) - 3f64.log2()).abs() < 1e-15);
         // Past 53 bits only the leading bits count: `2^100 + 1` reads as `2^100`.
         assert_eq!(log2(&((UBig::ONE << 100) + UBig::ONE)), 100.0);
+    }
+
+    #[test]
+    fn giant_constant_flattens_the_diagonal_brought_back() {
+        let q: UBig = UBig::from(17u8);
+        let c: Vec<IBig> = [9, -20, 3, 40].map(IBig::from).to_vec();
+        let centered: Vec<IBig> = c.iter().map(|x| centered_rem(x.clone(), &IBig::from(17))).collect();
+        // The identity steps leave the centered residues.
+        assert_eq!(giant_constant(&c, 1, 1, None, &q).unwrap(), centered);
+        // With `g = e`, the constant is the flattened `sigma_e^-1(c)`.
+        let e: i64 = 5;
+        let back: Vec<IBig> = ring_automorphism(&c, galois_at(galois_inverse(e), 8));
+        let want: Vec<IBig> = back.iter().map(|x| centered_rem(x.clone(), &IBig::from(17))).collect();
+        assert_eq!(giant_constant(&c, e, e, None, &q).unwrap(), want);
+        // A defining modulus flattens instead of reducing modulo `q`.
+        let dm: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[3]).unwrap();
+        assert_eq!(giant_constant(&c, e, e, Some(&dm), &q).unwrap(), dm.flatten(&back).unwrap());
     }
 
     #[test]
