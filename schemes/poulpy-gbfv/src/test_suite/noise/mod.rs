@@ -19,5 +19,10 @@ pub mod inner_product;
 pub mod linear_transformation;
 pub mod mod_switch;
 pub mod mul;
+#[expect(
+    clippy::module_inception,
+    reason = "the suite file of the noise family is named after its API family"
+)]
+pub mod noise;
 pub mod polynomial_evaluation;
 pub mod scaled_trace;

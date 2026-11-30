@@ -114,6 +114,17 @@ impl TestModuli {
         GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
     }
 
+    /// `X - 2` in the ring of degree `2 n`, which it needs whole: a plaintext modulus above a
+    /// ring of degree `n`.
+    pub(crate) fn above(n: usize) -> GBFVPlaintextModulus {
+        let mut coeffs: Vec<i64> = vec![0; 2 * n];
+        coeffs[0] = -2;
+        coeffs[1] = 1;
+        let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus");
+        assert_eq!(ptxt_mod.n(), 2 * n, "t lives above the ring of degree n");
+        ptxt_mod
+    }
+
     /// Plaintext moduli of the encryption tests: the Magma binomial `X^32 - 2` in degree 16, an
     /// integer of 62 bits, a dense element of degree 8, `2 + 2i` whose inverse simplifies to
     /// `(1 - i) / 4`, a negative integer, and `X - 2` of characteristic `2^512 + 1`.

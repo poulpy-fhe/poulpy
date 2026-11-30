@@ -333,12 +333,12 @@ macro_rules! gbfv_backend_test_suite {
 
             #[test]
             fn gbfv_noise_budget_host() {
-                noise::encryption::test_gbfv_noise_budget_host(&module());
+                noise::noise::test_gbfv_noise_budget_host(&module());
             }
 
             #[test]
             fn gbfv_noise_budget_host_rejects_invalid_operands() {
-                noise::encryption::test_gbfv_noise_budget_host_rejects_invalid_operands(&module());
+                noise::noise::test_gbfv_noise_budget_host_rejects_invalid_operands(&module());
             }
 
             #[test]
