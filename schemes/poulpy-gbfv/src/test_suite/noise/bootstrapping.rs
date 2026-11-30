@@ -32,11 +32,9 @@ use crate::{
         bootstrapping::{
             GBFVBootstrappingStep, GBFVBootstrappingTestModule, TestBootstrapping, bootstrapped_slots, bootstrapping_input,
             bootstrapping_steps, fresh_passes, magma_field_variant, small_bootstrapping, small_bootstrapping_and_keys,
-            small_bootstrapping_with_keys, small_levels, small_worst_case, transfer_key_set,
+            small_bootstrapping_with_keys, transfer_key_set,
         },
-        bootstrapping_n14::{
-            BOOT_BASE2K, BOOT_K, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H, gbfv_bootstrapping_n14_steps, n14_setup,
-        },
+        bootstrapping_n14::{MAGMA_LUT, gbfv_bootstrapping_n14_steps, n14_setup},
         encoding::EncodingTestOps,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, PreparedSecret, RawSecret, decrypt, noise_budget,
@@ -134,7 +132,9 @@ where
     let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
     const OP: &str = "gbfv_bootstrap";
     let name: &str = if ring { "ring bootstrapping" } else { "field bootstrapping" };
-    let n: usize = 1 << MAGMA_LOG_N;
+    let preset: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_MAGMA;
+    let n: usize = 1 << preset.log_n();
+    let base2k: usize = preset.base2k();
     assert_eq!(module.n(), n, "the Magma parameters take a module of degree 2^14");
     let start = std::time::Instant::now();
     let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), &GBFVBootstrappingPreset::N14_MAGMA);
@@ -149,7 +149,7 @@ where
 
     // The dense secret of Hamming weight 1024.
     let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
-    module.glwe_secret_fill_ternary_hw(&mut raw, MAGMA_DENSE_H, &mut Source::new([0xD5; 32]));
+    module.glwe_secret_fill_ternary_hw(&mut raw, preset.dense_hamming_weight(), &mut Source::new([0xD5; 32]));
     let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
     module.glwe_secret_prepare(&mut sk, &raw);
 
@@ -159,7 +159,7 @@ where
     let dense = SecretSpec::of(&raw);
     let secrets = GBFVBootstrappingSecrets {
         dense,
-        sparse: SecretSpec::new(n, Distribution::TernaryFixed(MAGMA_SPARSE_H)),
+        sparse: SecretSpec::new(n, Distribution::TernaryFixed(preset.sparse_hamming_weight())),
     };
     layout.validate_security_128(&dense, &RlweParams).unwrap();
     keys_layout.validate_security_128(&secrets, &RlweParams).unwrap();
@@ -212,7 +212,7 @@ where
             moduli.encoder(),
             &vector.iter().cloned().map(IBig::from).collect::<Vec<IBig>>(),
             sparsity,
-            BOOT_BASE2K,
+            base2k,
         )
         .unwrap()
         .into_iter()
@@ -275,9 +275,12 @@ where
     );
     assert!(dst.noise().is_none(), "no noise estimate");
     let after: f64 = noise_budget(module, &dst, &sk);
-    eprintln!("{name}: noise budget {before:.1} bits before, {after:.1} bits after, of {BOOT_K}");
+    eprintln!(
+        "{name}: noise budget {before:.1} bits before, {after:.1} bits after, of {}",
+        layout.k.as_usize()
+    );
 
-    let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, BOOT_BASE2K);
+    let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, base2k);
     let result: Vec<UBig> = module
         .retrieve(moduli.encoder(), &decrypted, sparsity)
         .unwrap()
@@ -315,7 +318,7 @@ where
         out_layout.k.as_usize()
     );
     let t_out: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(t, &out_layout, pt.encoded_k());
-    let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K);
+    let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, base2k);
     let result: Vec<UBig> = module
         .retrieve(moduli.encoder(), &decrypted, sparsity)
         .unwrap()
@@ -338,7 +341,7 @@ where
     let bootstraps = |input: &GBFVCiphertextOwned<BE>| -> bool {
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         magma_bootstrap(module, &prepared, &mut out, input, &keys, bytes).unwrap();
-        let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K);
+        let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, base2k);
         let slots: Vec<UBig> = module
             .retrieve(moduli.encoder(), &decrypted, sparsity)
             .unwrap()
@@ -350,8 +353,8 @@ where
     let mut threshold: Option<f64> = None;
     for level in (-60i64..=-10).step_by(2) {
         // `2^level` on the torus: up to `2^b` units of limb `j`, `2^(b - 17 (j + 1)) = 2^level`.
-        let limb: usize = ((-level) as usize).div_ceil(BOOT_BASE2K) - 1;
-        let bits: usize = (level + (BOOT_BASE2K * (limb + 1)) as i64) as usize;
+        let limb: usize = ((-level) as usize).div_ceil(base2k) - 1;
+        let bits: usize = (level + (base2k * (limb + 1)) as i64) as usize;
         let mut digits: Vec<Vec<i64>> = HostCiphertext::digits::<BE>(&ct);
         let half: i64 = 1 << bits;
         for (coeff, e) in digits[limb].iter_mut().zip(Host::pseudo_random(n, 0xE0 + limb as u64, 32)) {
@@ -393,20 +396,24 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     use GBFVBootstrappingStep::*;
-    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+    for preset in [
+        &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+    ] {
         for variant in [
             GBFVBootstrappingVariant::Ring { stc_first: false },
             magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
         ] {
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, preset, variant.clone());
+            let dim: usize = boot.setup.params().dim;
             let p: UBig = boot.moduli.encoder().characteristic().clone();
             let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC3);
             let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC4);
             for scheduled in [false, true] {
                 let context: String = format!("{variant:?}, dim {dim}, scheduled {scheduled}");
                 if scheduled {
-                    let levels: GBFVBootstrappingLevels = small_levels(ring, dim == 16, boot.sparse_k);
+                    let levels: GBFVBootstrappingLevels = preset.levels(ring);
                     boot.prepared =
                         with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
                             boot.setup.prepare(module, &boot.layout, &levels, scratch)
@@ -474,7 +481,8 @@ where
         GBFVBootstrappingVariant::Ring { stc_first: false },
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
-        let boot: TestBootstrapping<BE> = small_bootstrapping(module, 16, &[], &[], variant.clone());
+        let boot: TestBootstrapping<BE> =
+            small_bootstrapping(module, &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT, variant.clone());
         assert_eq!(boot.setup.nb_slots(), 1);
         let prepared = &boot.prepared;
         assert!(prepared.stc_maps().is_empty() && prepared.cts_maps().is_empty());
@@ -513,7 +521,8 @@ where
         (LutSymmetry::Even, [3, 1, 4, 1], Parity::Even),
     ] {
         let variant: GBFVBootstrappingVariant = magma_field_variant(symmetry, &lut);
-        let boot: TestBootstrapping<BE> = small_bootstrapping(module, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let boot: TestBootstrapping<BE> =
+            small_bootstrapping(module, &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS, variant.clone());
         assert_eq!(boot.setup.polynomial().parity(), parity, "{symmetry:?}");
         let p: UBig = UBig::from(p);
         let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0x71);
@@ -546,7 +555,8 @@ where
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-        let boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let boot: TestBootstrapping<BE> =
+            small_bootstrapping(module, &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS, variant.clone());
         let moduli = &boot.moduli;
         let nb: usize = boot.setup.nb_slots();
         let sp: usize = dim / nb;
@@ -629,12 +639,11 @@ where
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
         let vector: Vec<UBig> = bootstrapping_input(&variant, 4, &p, 0x94);
-        let (client_boot, set) = small_bootstrapping_and_keys(client, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let (client_boot, set) =
+            small_bootstrapping_and_keys(client, &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS, variant.clone());
         let boot: TestBootstrapping<BE> = small_bootstrapping_with_keys(
             module,
-            64,
-            &[1, 1, 2],
-            &[2, 1, 1],
+            &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
             variant.clone(),
             &transfer_key_set::<BC, BE>(module, &set),
         );
@@ -661,12 +670,16 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+    for preset in [
+        &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+    ] {
         for variant in [
             GBFVBootstrappingVariant::Ring { stc_first: false },
             magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
         ] {
-            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, preset, variant.clone());
+            let dim: usize = boot.setup.params().dim;
             let context: String = format!("{variant:?}, dim {dim}");
             let nb: usize = boot.setup.nb_slots();
             let p: UBig = boot.moduli.encoder().characteristic().clone();
@@ -675,11 +688,7 @@ where
             let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
             let plain_budget: f64 = noise_budget(module, &plain, boot.sk());
 
-            let levels: GBFVBootstrappingLevels = small_levels(
-                matches!(variant, GBFVBootstrappingVariant::Ring { .. }),
-                dim == 16,
-                boot.sparse_k,
-            );
+            let levels: GBFVBootstrappingLevels = preset.levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }));
             let leveled = with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
                 boot.setup.prepare(module, &boot.layout, &levels, scratch)
             })
@@ -701,7 +710,7 @@ where
                 fresh_passes(
                     budget,
                     plain_budget,
-                    small_worst_case(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), dim == 16)
+                    preset.worst_case_budget(matches!(variant, GBFVBootstrappingVariant::Ring { .. }))
                 ),
                 "{context}: budget {budget} on the schedule against {plain_budget} without"
             );

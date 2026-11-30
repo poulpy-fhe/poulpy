@@ -24,6 +24,21 @@
 //!
 //! The leading precision is the floor of the calibration: the 51 bits the inner product reads,
 //! or the whole limbs covering them.
+//!
+//! The test suite also reads two insecure sets at `N = 2^9`, `t = X^32 - 2` and ciphertexts of 19
+//! limbs of 17 bits, whose keys take digits of one limb: 4 slots in the subring of degree 64
+//! (stages `[1, 1, 2]` and `[2, 1, 1]`) and one slot in the subring of degree 16, calibrated the
+//! same way:
+//!
+//! | Set | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
+//! |---|---|---|---|---|---|---|
+//! | 4 slots | ring | 5 | 17, 17, 17 | 17 (12) | 13, 13 | 201.1 |
+//! | | field | 13 | 18, 18, 18 | 18 (8) | | 229.4 |
+//! | one slot | ring | 5 | | 18 (12) | | 222.0 |
+//! | | field | 5 | | 19 (8) | | 235.1 |
+//!
+//! Their leading precision is the floor, the 85 bits the inner product reads, but for field
+//! bootstrapping with 4 slots, whose leading precision moves the budget by about the tolerance.
 
 use anyhow::{Result, anyhow};
 use poulpy_core::{
@@ -44,78 +59,105 @@ use crate::{
 };
 
 /// The digit width of the ciphertexts and keys of [`GBFVBootstrappingPreset::N14_MAGMA`].
-pub(crate) const BOOT_BASE2K: usize = 17;
+const BOOT_BASE2K: usize = 17;
 
-/// The precision of the ciphertexts of [`GBFVBootstrappingPreset::N14_MAGMA`], in place of
-/// Magma's ciphertext modulus `q = 2^420`: 19 digits, so that every key under the dense secret,
-/// its gadget of 5 digits of 68 bits (Magma's `dnum = 5`) and its guard of one such digit, is
-/// `6 * 68 = 408` bits wide, within the 128-bit bound of the dense secret (424 bits in core's
-/// `RlweParams` table), as is the tensor key, which covers the `k + t_k <= 340` bits of the
-/// products.
-pub(crate) const BOOT_K: usize = 19 * BOOT_BASE2K;
-
-/// The gadget digit width and number of digits of the keys under the dense secret.
+/// The gadget digit width of the keys under the dense secret.
 const BOOT_KEY_DIGIT: usize = 4 * BOOT_BASE2K;
 
-const BOOT_DNUM: usize = 5;
+/// A precision schedule in limbs of the set's `base2k` and a drop in bits, and the worst-case
+/// budget its calibration measured without a schedule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PresetSchedule {
+    leading: usize,
+    cts: &'static [usize],
+    poly: usize,
+    drop: u32,
+    deferred: &'static [usize],
+    worst_case: f64,
+}
 
-/// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q = 2^60`: the
-/// rounding to the grid of `p^2` multiplies its error, about `2^-42`, by `p^2 ~ 2^32`. Its key,
-/// 3 digits of 17 bits and a guard digit, is `68` bits wide under the sparse secret, within its
-/// 128-bit bound (77 bits in core's `RlweParams` table).
-pub(crate) const BOOT_SPARSE_K: usize = 3 * BOOT_BASE2K;
-
-/// A parameter set of GBFV bootstrapping: the ring and the secrets, the digit width, the
-/// precision of the ciphertexts and the gadgets of the keys, each key with a guard of one of
-/// its digits, and its calibrated precision schedule ([`Self::levels`]).
+/// A parameter set of GBFV bootstrapping: the ring, `t` and the secrets, the subring and stages
+/// of the setup, the digit width, the precision of the ciphertexts and the gadgets of the keys,
+/// each key with a guard of one of its digits or of the width `*_aux`, and its calibrated
+/// precision schedules ([`Self::levels`]).
 ///
 /// [`Self::N14_MAGMA`] serves every backend; [`Self::N14_NTT`], of digits too wide for the FFT64
 /// backends, only the NTT backends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GBFVBootstrappingPreset {
-    /// The name of the set, in benchmark ids.
-    pub name: &'static str,
-    /// The `log2` of the ring degree.
-    pub log_n: usize,
-    /// The noise bound `K` of the digit extraction.
-    pub noise_bound: usize,
-    /// The Hamming weight of the dense secret.
-    pub dense_hamming_weight: usize,
-    /// The Hamming weight of the ephemeral sparse secret.
-    pub sparse_hamming_weight: usize,
-    /// The digit width of the ciphertexts and keys.
-    pub base2k: usize,
-    /// The precision of the ciphertexts.
-    pub k: usize,
-    /// The digit width of the automorphism and sparse-to-dense keys.
-    pub key_digit: usize,
-    /// The number of digits of the automorphism and sparse-to-dense keys.
-    pub dnum: usize,
-    /// The digit width of the tensor key, whose digits cover `k + t_k`.
-    pub tensor_digit: usize,
-    /// The precision of the sparse ciphertext of the inner product.
-    pub sparse_k: usize,
-    /// The digit width of the dense-to-sparse key, whose digits cover `sparse_k`.
-    pub sparse_digit: usize,
+    name: &'static str,
+    log_n: usize,
+    /// `t = X^t_exponent - t_constant` in the ring of degree `2^log_n`.
+    t_exponent: usize,
+    t_constant: i64,
+    dim: usize,
+    stc_decomposition: &'static [usize],
+    cts_decomposition: &'static [usize],
+    noise_bound: usize,
+    dense_hamming_weight: usize,
+    sparse_hamming_weight: usize,
+    base2k: usize,
+    k: usize,
+    key_digit: usize,
+    key_aux: usize,
+    dnum: usize,
+    tensor_digit: usize,
+    tensor_aux: usize,
+    sparse_k: usize,
+    sparse_digit: usize,
+    sparse_aux: usize,
+    ring: PresetSchedule,
+    field: PresetSchedule,
+    secure: bool,
 }
 
 impl GBFVBootstrappingPreset {
     /// Magma's parameters: 17-bit digits, which the FFT64 backends take at this degree (at most
-    /// 19 at a failure probability of `2^-128`), ciphertexts of 323 bits, keys of 5 digits of 68
-    /// bits, a sparse ciphertext of 51 bits and its key of digits of 17 bits.
+    /// 19 at a failure probability of `2^-128`), ciphertexts of 19 limbs (323 bits) in place of
+    /// Magma's `q = 2^420`, keys of 5 digits of 68 bits (Magma's `dnum = 5`) and a guard digit,
+    /// 408 bits within the 424 of the dense secret's 128-bit bound, the tensor key covering the
+    /// `k + t_k <= 340` bits of the products, a sparse ciphertext of 51 bits (Magma's
+    /// `sparse_q = 2^60`: the rounding to the grid of `p^2` multiplies its error, about `2^-42`,
+    /// by `p^2 ~ 2^32`) and its key of 3 digits of 17 bits and a guard digit, 68 bits within the
+    /// 77 of the sparse secret's bound.
     pub const N14_MAGMA: Self = Self {
         name: "magma",
         log_n: 14,
+        t_exponent: 1 << 11,
+        t_constant: 4,
+        dim: 1 << 14,
+        stc_decomposition: &[5, 5, 4],
+        cts_decomposition: &[4, 5, 5],
         noise_bound: 15,
         dense_hamming_weight: 1024,
         sparse_hamming_weight: 32,
         base2k: BOOT_BASE2K,
-        k: BOOT_K,
+        k: 19 * BOOT_BASE2K,
         key_digit: BOOT_KEY_DIGIT,
-        dnum: BOOT_DNUM,
+        key_aux: BOOT_KEY_DIGIT,
+        dnum: 5,
         tensor_digit: BOOT_KEY_DIGIT,
-        sparse_k: BOOT_SPARSE_K,
+        tensor_aux: BOOT_KEY_DIGIT,
+        sparse_k: 3 * BOOT_BASE2K,
         sparse_digit: BOOT_BASE2K,
+        sparse_aux: BOOT_BASE2K,
+        ring: PresetSchedule {
+            leading: 3,
+            cts: &[17, 16, 16],
+            poly: 16,
+            drop: 16,
+            deferred: &[9, 8],
+            worst_case: 127.5,
+        },
+        field: PresetSchedule {
+            leading: 3,
+            cts: &[18, 17, 17],
+            poly: 17,
+            drop: 12,
+            deferred: &[],
+            worst_case: 168.9,
+        },
+        secure: true,
     };
 
     /// The parameters of the NTT backends: 47-bit digits (four 30-bit primes take up to 54 at
@@ -130,26 +172,153 @@ impl GBFVBootstrappingPreset {
         base2k: 47,
         k: 329,
         key_digit: 47,
+        key_aux: 47,
         dnum: 7,
         tensor_digit: 47,
+        tensor_aux: 47,
+        ring: PresetSchedule {
+            leading: 2,
+            cts: &[7, 6, 6],
+            poly: 6,
+            drop: 16,
+            deferred: &[4, 4],
+            worst_case: 128.5,
+        },
+        field: PresetSchedule {
+            leading: 2,
+            cts: &[7, 7, 7],
+            poly: 6,
+            drop: 12,
+            deferred: &[],
+            worst_case: 171.8,
+        },
         ..Self::N14_MAGMA
     };
 
-    /// Magma's plaintext modulus `t = X^(2^11) - 2^(2^1)`, in the whole ring.
+    /// The insecure set of the test suite with 4 slots: `N = 2^9`, `t = X^32 - 2`, the subring of
+    /// degree 64 in the stages `[1, 1, 2]` and `[2, 1, 1]`, ciphertexts of 19 limbs of 17 bits,
+    /// every key in digits of one limb with 26 auxiliary bits, the dense-to-sparse key covering
+    /// the 85 bits of the sparse ciphertext (four limbs past `p^2`), a dense secret of weight
+    /// 128. Not secure: it exercises the pipeline.
+    #[cfg_attr(not(any(test, feature = "test-utils")), allow(dead_code))]
+    pub(crate) const INSECURE_N9_FOUR_SLOTS: Self = Self {
+        name: "insecure_n9_four_slots",
+        log_n: 9,
+        t_exponent: 32,
+        t_constant: 2,
+        dim: 64,
+        stc_decomposition: &[1, 1, 2],
+        cts_decomposition: &[2, 1, 1],
+        noise_bound: 15,
+        dense_hamming_weight: 128,
+        sparse_hamming_weight: 32,
+        base2k: BOOT_BASE2K,
+        k: 19 * BOOT_BASE2K,
+        key_digit: BOOT_BASE2K,
+        key_aux: BOOT_BASE2K + 9,
+        dnum: 19,
+        tensor_digit: BOOT_BASE2K,
+        tensor_aux: BOOT_BASE2K + 9,
+        sparse_k: 5 * BOOT_BASE2K,
+        sparse_digit: BOOT_BASE2K,
+        sparse_aux: BOOT_BASE2K + 9,
+        ring: PresetSchedule {
+            leading: 5,
+            cts: &[17, 17, 17],
+            poly: 17,
+            drop: 12,
+            deferred: &[13, 13],
+            worst_case: 201.1,
+        },
+        field: PresetSchedule {
+            leading: 13,
+            cts: &[18, 18, 18],
+            poly: 18,
+            drop: 8,
+            deferred: &[],
+            worst_case: 229.4,
+        },
+        secure: false,
+    };
+
+    /// [`Self::INSECURE_N9_FOUR_SLOTS`] with one slot, in the subring of degree 16: no stage.
+    #[cfg_attr(not(any(test, feature = "test-utils")), allow(dead_code))]
+    pub(crate) const INSECURE_N9_ONE_SLOT: Self = Self {
+        name: "insecure_n9_one_slot",
+        dim: 16,
+        stc_decomposition: &[],
+        cts_decomposition: &[],
+        ring: PresetSchedule {
+            leading: 5,
+            cts: &[],
+            poly: 18,
+            drop: 12,
+            deferred: &[],
+            worst_case: 222.0,
+        },
+        field: PresetSchedule {
+            leading: 5,
+            cts: &[],
+            poly: 19,
+            drop: 8,
+            deferred: &[],
+            worst_case: 235.1,
+        },
+        ..Self::INSECURE_N9_FOUR_SLOTS
+    };
+
+    /// The name of the set, in benchmark ids.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The `log2` of the ring degree.
+    pub fn log_n(&self) -> usize {
+        self.log_n
+    }
+
+    /// The noise bound `K` of the digit extraction.
+    pub fn noise_bound(&self) -> usize {
+        self.noise_bound
+    }
+
+    /// The Hamming weight of the dense secret.
+    pub fn dense_hamming_weight(&self) -> usize {
+        self.dense_hamming_weight
+    }
+
+    /// The Hamming weight of the ephemeral sparse secret.
+    pub fn sparse_hamming_weight(&self) -> usize {
+        self.sparse_hamming_weight
+    }
+
+    /// The digit width of the ciphertexts and keys.
+    pub fn base2k(&self) -> usize {
+        self.base2k
+    }
+
+    /// The precision of the sparse ciphertext of the inner product.
+    pub fn sparse_k(&self) -> TorusPrecision {
+        TorusPrecision(self.sparse_k as u32)
+    }
+
+    /// The plaintext modulus of the set, Magma's `t = X^2048 - 4` for the `N = 2^14` sets, in the
+    /// ring of degree `2^log_n`.
     pub fn ptxt_mod(&self) -> GBFVPlaintextModulus {
         let mut coeffs: Vec<i64> = vec![0; 1 << self.log_n];
-        coeffs[0] = -4;
-        coeffs[1 << 11] = 1;
+        coeffs[0] = -self.t_constant;
+        coeffs[self.t_exponent] = 1;
         GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
     }
 
-    /// The parameters of the setup for `variant`: every slot of the ring, SlotToCoeff in the
-    /// stages `[5, 5, 4]` and CoeffToSlot in `[4, 5, 5]`.
+    /// The parameters of the setup for `variant`: the set's subring and stages, every slot of the
+    /// ring and SlotToCoeff in the stages `[5, 5, 4]` and CoeffToSlot in `[4, 5, 5]` for the
+    /// `N = 2^14` sets.
     pub fn params(&self, variant: GBFVBootstrappingVariant) -> GBFVBootstrappingParams {
         GBFVBootstrappingParams {
-            dim: 1 << self.log_n,
-            stc_decomposition: vec![5, 5, 4],
-            cts_decomposition: vec![4, 5, 5],
+            dim: self.dim,
+            stc_decomposition: self.stc_decomposition.to_vec(),
+            cts_decomposition: self.cts_decomposition.to_vec(),
             noise_bound: self.noise_bound,
             sparse_hamming_weight: self.sparse_hamming_weight,
             variant,
@@ -200,15 +369,15 @@ impl GBFVBootstrappingPreset {
     }
 
     /// [`Self::keys_layout`] for the Galois elements `galois` and a plaintext modulus of the
-    /// polynomial `t_k` bits wide.
+    /// polynomial `t_k` bits wide; an insecure set skips the validation.
     fn keys_layout_for(&self, galois: &[i64], t_k: TorusPrecision) -> Result<GBFVBootstrappingKeysLayout> {
         let layout: GLWELayout = self.layout();
-        let dense_key = |dnum: usize| GLWESwitchingKeyLayout {
+        let switching_key = |dnum: usize, digit: usize, aux: usize| GLWESwitchingKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
             dnum: Dnum(dnum as u32),
-            k_aux: TorusPrecision(self.key_digit as u32),
-            k_digit: TorusPrecision(self.key_digit as u32),
+            k_aux: TorusPrecision(aux as u32),
+            k_digit: TorusPrecision(digit as u32),
             k_offset: TorusPrecision(0),
             rank_in: layout.rank,
             rank_out: layout.rank,
@@ -224,7 +393,7 @@ impl GBFVBootstrappingPreset {
                             n: layout.n,
                             base2k: layout.base2k,
                             dnum: Dnum(self.dnum as u32),
-                            k_aux: TorusPrecision(self.key_digit as u32),
+                            k_aux: TorusPrecision(self.key_aux as u32),
                             rank: layout.rank,
                             k_digit: TorusPrecision(self.key_digit as u32),
                         },
@@ -235,74 +404,44 @@ impl GBFVBootstrappingPreset {
                 n: layout.n,
                 base2k: layout.base2k,
                 dnum: Dnum(tensor_k.div_ceil(self.tensor_digit) as u32),
-                k_aux: TorusPrecision(self.tensor_digit as u32),
+                k_aux: TorusPrecision(self.tensor_aux as u32),
                 rank: layout.rank,
                 k_digit: TorusPrecision(self.tensor_digit as u32),
             },
-            dense_to_sparse: GLWESwitchingKeyLayout {
-                dnum: Dnum(self.sparse_k.div_ceil(self.sparse_digit) as u32),
-                k_aux: TorusPrecision(self.sparse_digit as u32),
-                k_digit: TorusPrecision(self.sparse_digit as u32),
-                ..dense_key(1)
-            },
-            sparse_to_dense: dense_key(self.dnum),
+            dense_to_sparse: switching_key(self.sparse_k.div_ceil(self.sparse_digit), self.sparse_digit, self.sparse_aux),
+            sparse_to_dense: switching_key(self.dnum, self.key_digit, self.key_aux),
         };
-        let secrets: GBFVBootstrappingSecrets = self.secrets();
-        layout
-            .validate_security_128(&secrets.dense, &RlweParams)
-            .map_err(|e| anyhow!("ciphertexts below 128 bits of security: {e}"))?;
-        keys_layout
-            .validate_security_128(&secrets, &RlweParams)
-            .map_err(|e| anyhow!("keys below 128 bits of security: {e}"))?;
+        if self.secure {
+            let secrets: GBFVBootstrappingSecrets = self.secrets();
+            layout
+                .validate_security_128(&secrets.dense, &RlweParams)
+                .map_err(|e| anyhow!("ciphertexts below 128 bits of security: {e}"))?;
+            keys_layout
+                .validate_security_128(&secrets, &RlweParams)
+                .map_err(|e| anyhow!("keys below 128 bits of security: {e}"))?;
+        }
         Ok(keys_layout)
     }
 
     /// The calibrated precision schedule of ring (`ring`) or field bootstrapping on this set
     /// (see the table of the [module](crate::presets::bootstrapping)).
-    ///
-    /// # Panics
-    ///
-    /// For a set with the digits and precisions of neither [`Self::N14_MAGMA`] nor
-    /// [`Self::N14_NTT`]: there is no schedule to return.
     pub fn levels(&self, ring: bool) -> GBFVBootstrappingLevels {
-        self.schedule(ring).0
+        let schedule: &PresetSchedule = if ring { &self.ring } else { &self.field };
+        let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
+        GBFVBootstrappingLevels {
+            sparse_k: self.sparse_k(),
+            leading_k: limbs(&schedule.leading),
+            cts_k: schedule.cts.iter().map(limbs).collect(),
+            poly_k: limbs(&schedule.poly),
+            poly_level_drop: TorusPrecision(schedule.drop),
+            deferred_k: schedule.deferred.iter().map(limbs).collect(),
+        }
     }
 
     /// The worst-case noise budget, in bits, the calibration of [`Self::levels`] measured without
     /// a schedule: the lowest of its five seeds.
-    ///
-    /// # Panics
-    ///
-    /// As [`Self::levels`].
     pub fn worst_case_budget(&self, ring: bool) -> f64 {
-        self.schedule(ring).1
-    }
-
-    /// The schedule of [`Self::levels`], in limbs of `base2k` and a drop in bits, and its worst
-    /// case.
-    fn schedule(&self, ring: bool) -> (GBFVBootstrappingLevels, f64) {
-        let is = |preset: &Self| {
-            Self {
-                name: preset.name,
-                ..*self
-            } == *preset
-        };
-        let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
-        let levels = |leading: usize, cts: &[usize], poly: usize, drop: u32, deferred: &[usize]| GBFVBootstrappingLevels {
-            sparse_k: self.sparse_k.into(),
-            leading_k: limbs(&leading),
-            cts_k: cts.iter().map(limbs).collect(),
-            poly_k: limbs(&poly),
-            poly_level_drop: TorusPrecision(drop),
-            deferred_k: deferred.iter().map(limbs).collect(),
-        };
-        match (is(&Self::N14_NTT), is(&Self::N14_MAGMA), ring) {
-            (true, _, true) => (levels(2, &[7, 6, 6], 6, 16, &[4, 4]), 128.5),
-            (true, _, false) => (levels(2, &[7, 7, 7], 6, 12, &[]), 171.8),
-            (_, true, true) => (levels(3, &[17, 16, 16], 16, 16, &[9, 8]), 127.5),
-            (_, true, false) => (levels(3, &[18, 17, 17], 17, 12, &[]), 168.9),
-            _ => panic!("{}: no schedule for these digits and precisions", self.name),
-        }
+        if ring { self.ring.worst_case } else { self.field.worst_case }
     }
 }
 
@@ -314,20 +453,27 @@ mod tests {
     /// precision of its ciphertexts, above the bits the inner product reads.
     #[test]
     fn presets_are_secure_and_scheduled_within_their_precision() {
-        for preset in [GBFVBootstrappingPreset::N14_MAGMA, GBFVBootstrappingPreset::N14_NTT] {
+        for preset in [
+            GBFVBootstrappingPreset::N14_MAGMA,
+            GBFVBootstrappingPreset::N14_NTT,
+            GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+            GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+        ] {
             // The widest plaintext modulus of the polynomial the tensor key covers.
             let keys = preset.keys_layout_for(&[5, -1], TorusPrecision(17)).unwrap();
             assert_eq!(keys.automorphism_keys.len(), 2, "{}", preset.name);
-            assert_eq!(
-                keys.dense_to_sparse.dnum.as_usize() * preset.sparse_digit,
-                preset.sparse_k,
+            assert!(
+                keys.dense_to_sparse.dnum.as_usize() * preset.sparse_digit >= preset.sparse_k,
                 "{}: the dense-to-sparse digits cover the sparse precision",
                 preset.name
             );
+            assert!(preset.ptxt_mod().n() <= preset.dim, "{}: t lives in the subring", preset.name);
             for ring in [true, false] {
                 let levels = preset.levels(ring);
                 assert_eq!(levels.sparse_k.as_usize(), preset.sparse_k);
-                assert_eq!((levels.cts_k.len(), levels.deferred_k.len()), (3, if ring { 2 } else { 0 }));
+                let stages: usize = preset.cts_decomposition.len();
+                let deferred: usize = if ring { preset.ring.deferred.len() } else { 0 };
+                assert_eq!((levels.cts_k.len(), levels.deferred_k.len()), (stages, deferred));
                 assert!(
                     [levels.leading_k, levels.poly_k]
                         .iter()

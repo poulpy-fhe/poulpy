@@ -10,9 +10,10 @@ use crate::{
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
+        bootstrapping::WORST_CASE_FLOOR_BITS,
         bootstrapping::{
             GBFVBootstrappingTestModule, TestBootstrapping, bootstrapped_slots, bootstrapping_input, fresh_passes,
-            magma_field_variant, seeded_keys, small_bootstrapping, small_levels, small_worst_case,
+            magma_field_variant, seeded_keys, small_bootstrapping,
         },
         bootstrapping_n14::n14_bootstrapping,
         encryption::noise_budget,
@@ -29,8 +30,11 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping calibration";
-    let boot: TestBootstrapping<BE> =
-        small_bootstrapping(module, 16, &[], &[], GBFVBootstrappingVariant::Ring { stc_first: false });
+    let boot: TestBootstrapping<BE> = small_bootstrapping(
+        module,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+    );
     let valid = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
     let bytes: usize = boot
         .setup
@@ -94,11 +98,18 @@ where
         );
     }
     let scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
-        boot.setup
-            .prepare_tmp_bytes(module, &boot.layout, &small_levels(true, true, boot.sparse_k)),
+        boot.setup.prepare_tmp_bytes(
+            module,
+            &boot.layout,
+            &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT.levels(true),
+        ),
         |scratch| {
-            boot.setup
-                .prepare(module, &boot.layout, &small_levels(true, true, boot.sparse_k), scratch)
+            boot.setup.prepare(
+                module,
+                &boot.layout,
+                &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT.levels(true),
+                scratch,
+            )
         },
     )
     .unwrap();
@@ -108,8 +119,11 @@ where
         bytes,
         "the setup must be prepared on the full schedule of the calibration's sparse precision",
     );
-    let other: TestBootstrapping<BE> =
-        small_bootstrapping(module, 16, &[], &[], magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]));
+    let other: TestBootstrapping<BE> = small_bootstrapping(
+        module,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+        magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
+    );
     refused(&other.prepared, &valid, bytes, "the setup was prepared from another setup");
     refused(&boot.prepared, &valid, bytes - 1, "scratch below its query");
 }
@@ -211,12 +225,6 @@ fn levels_in_limbs(levels: &GBFVBootstrappingLevels, base2k: usize) -> String {
         levels.deferred_k.iter().map(limbs).collect::<Vec<_>>().join(", ")
     )
 }
-
-/// How far below the pinned worst case ([`n14_worst_case`], [`small_worst_case`]) a calibration's
-/// may fall, in bits: the worst case is the lowest budget of five seeds, which moves with the
-/// draws of the backend's sampler (by up to 1.2 bits between two backends' samplers at the small
-/// parameters). A worst case above the pinned one always passes: the pin is a floor.
-const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
 /// The failures of the calibration checks ([`check_calibration`]), labelled.
 #[derive(Default)]
@@ -328,8 +336,8 @@ where
         let calibrated: GBFVCalibratedLevels = calibrate(module, &boot);
         eprintln!(
             "calibrated {} {variant:?}: {}, worst case {:.1} bits",
-            params.name,
-            levels_in_limbs(&calibrated.levels, params.base2k),
+            params.name(),
+            levels_in_limbs(&calibrated.levels, params.base2k()),
             calibrated.worst_case_budget
         );
         let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
@@ -363,12 +371,16 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut failures = CalibrationFailures::default();
-    for (dim, stc, cts) in [(64usize, vec![1usize, 1, 2], vec![2usize, 1, 1]), (16, vec![], vec![])] {
+    for preset in [
+        &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+    ] {
         for variant in [
             GBFVBootstrappingVariant::Ring { stc_first: false },
             magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
         ] {
-            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, dim, &stc, &cts, variant.clone());
+            let mut boot: TestBootstrapping<BE> = small_bootstrapping(module, preset, variant.clone());
+            let dim: usize = boot.setup.params().dim;
             let calibrated: GBFVCalibratedLevels = calibrate(module, &boot);
             eprintln!(
                 "calibrated {variant:?}, dim {dim}: {}, worst case {:.1} bits",
@@ -376,12 +388,11 @@ where
                 calibrated.worst_case_budget
             );
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-            let one_slot: bool = dim == 16;
             let p: UBig = boot.moduli.encoder().characteristic().clone();
             let vector: Vec<UBig> = bootstrapping_input(&variant, boot.setup.nb_slots(), &p, 0xC1);
             let pinned = GBFVCalibratedLevels {
-                levels: small_levels(ring, one_slot, boot.sparse_k),
-                worst_case_budget: small_worst_case(ring, one_slot),
+                levels: preset.levels(ring),
+                worst_case_budget: preset.worst_case_budget(ring),
             };
             failures.extend(check_calibration(
                 module,

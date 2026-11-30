@@ -8,10 +8,11 @@ use crate::{
     bootstrapping::polynomial::LutSymmetry,
     layouts::{GBFVBootstrappingLevels, GBFVBootstrappingVariant, GBFVCiphertextOwned},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         bootstrapping::{
             GBFVBootstrappingTestModule, TestBootstrapping, bootstrapped_slots, bootstrapping_input, magma_field_variant,
-            small_bootstrapping_and_keys, small_bootstrapping_with_keys, small_levels, transfer_key_set,
+            small_bootstrapping_and_keys, small_bootstrapping_with_keys, transfer_key_set,
         },
         encryption::{CiphertextState, EncryptionTestOps},
     },
@@ -52,7 +53,7 @@ where
         }
 
         let levels: GBFVBootstrappingLevels =
-            small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), false, boot.sparse_k);
+            GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS.levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }));
         boot.prepared = with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
             boot.setup.prepare(module, &boot.layout, &levels, scratch)
         })
@@ -75,12 +76,17 @@ where
         magma_field_variant(LutSymmetry::None, &[3, 0, 1, 2]),
     ] {
         let vector: Vec<UBig> = bootstrapping_input(&variant, 4, &p, 0x92);
-        let (boot_ref, set_ref) = small_bootstrapping_and_keys(module_ref, 64, &[1, 1, 2], &[2, 1, 1], variant.clone());
+        let (boot_ref, set_ref) =
+            small_bootstrapping_and_keys(module_ref, &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS, variant.clone());
         let ct_ref: GBFVCiphertextOwned<BR> = boot_ref.encrypt(module_ref, &vector, 0x93);
         let expected: Vec<UBig> = bootstrapped_slots(&variant, &vector, boot_ref.moduli.encoder().characteristic());
         let set_test = transfer_key_set::<BR, BT>(module_test, &set_ref);
-        let boot_test: TestBootstrapping<BT> =
-            small_bootstrapping_with_keys(module_test, 64, &[1, 1, 2], &[2, 1, 1], variant.clone(), &set_test);
+        let boot_test: TestBootstrapping<BT> = small_bootstrapping_with_keys(
+            module_test,
+            &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+            variant.clone(),
+            &set_test,
+        );
         let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
         let got_ref = run(module_ref, boot_ref, &variant, &ct_ref, Some(&expected));
         let got_test = run(module_test, boot_test, &variant, &ct_test, None);

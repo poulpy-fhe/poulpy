@@ -230,7 +230,7 @@ impl Display for GbfvBootstrappingBenchParams {
         }
         // The ids of the Magma set keep their form, and with them their baselines.
         if self.set != GBFVBootstrappingPreset::N14_MAGMA {
-            write!(f, ",params={}", self.set.name)?;
+            write!(f, ",params={}", self.set.name())?;
         }
         write!(f, ")")
     }

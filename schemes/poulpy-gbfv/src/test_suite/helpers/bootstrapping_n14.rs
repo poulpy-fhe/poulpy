@@ -27,18 +27,6 @@ use crate::{
     },
 };
 
-pub(crate) use crate::presets::bootstrapping::{BOOT_BASE2K, BOOT_K};
-
-/// The ring degree, the noise bound of the digit extraction and the Hamming weights of the dense
-/// and sparse secrets of the `N = 2^14` parameter sets.
-pub(crate) const MAGMA_LOG_N: usize = GBFVBootstrappingPreset::N14_MAGMA.log_n;
-
-pub(crate) const MAGMA_K: usize = GBFVBootstrappingPreset::N14_MAGMA.noise_bound;
-
-pub(crate) const MAGMA_DENSE_H: usize = GBFVBootstrappingPreset::N14_MAGMA.dense_hamming_weight;
-
-pub(crate) const MAGMA_SPARSE_H: usize = GBFVBootstrappingPreset::N14_MAGMA.sparse_hamming_weight;
-
 /// Magma's field bootstrapping test (`Field_bootstrapping_test.m`): the auxiliary modulus 4, so
 /// slots in `[0, 4)`, and the lookup table `[3, 0, 1, 2]`.
 pub(crate) const MAGMA_LUT: [u8; 4] = [3, 0, 1, 2];
@@ -63,18 +51,19 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let n: usize = 1 << p.log_n;
+    let n: usize = 1 << p.log_n();
     assert_eq!(module.n(), n, "the N = 2^14 parameters take a module of degree 2^14");
     let moduli: Arc<GBFVBootstrappingModuli<BE>> =
-        Arc::new(GBFVBootstrappingModuli::new(module, &p.ptxt_mod(), 2, p.log_n).unwrap());
+        Arc::new(GBFVBootstrappingModuli::new(module, &p.ptxt_mod(), 2, p.log_n()).unwrap());
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, p.params(variant)).unwrap();
     let layout: GLWELayout = p.layout();
-    let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup_at(module, &setup, &layout, p.sparse_k).unwrap();
+    let prepared: GBFVBootstrappingSetupPrepared<BE> =
+        prepare_setup_at(module, &setup, &layout, p.sparse_k().as_usize()).unwrap();
     // 128 bits of security against core's table: the ciphertexts and every key under the dense
     // secret, the dense-to-sparse key under the sparse one.
     let keys_layout: GBFVBootstrappingKeysLayout = p
         .keys_layout(module, &setup, &prepared)
-        .unwrap_or_else(|e| panic!("{}: {e}", p.name));
+        .unwrap_or_else(|e| panic!("{}: {e}", p.name()));
     (moduli, setup, layout, prepared, keys_layout)
 }
 
@@ -98,7 +87,7 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant, p);
-    let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, MAGMA_DENSE_H, seed);
+    let (sk, keys) = seeded_keys(module, &setup, &keys_layout, &layout, p.dense_hamming_weight(), seed);
     TestBootstrapping {
         moduli,
         setup,
@@ -107,8 +96,8 @@ where
         keys_layout,
         layout,
         sk: Some(sk),
-        sparse_k: p.sparse_k,
-        dense_h: MAGMA_DENSE_H,
+        sparse_k: p.sparse_k().as_usize(),
+        dense_h: p.dense_hamming_weight(),
     }
 }
 
@@ -231,7 +220,7 @@ where
         let variant: GBFVBootstrappingVariant = n14_variant(ring);
         // The client's side: the setup its encoder and layouts come from, the secret and the keys.
         let (moduli, setup, layout, prepared, keys_layout) = n14_setup(&client, variant.clone(), params);
-        let (sk, set) = seeded_key_set(&client, &setup, &keys_layout, &layout, MAGMA_DENSE_H, 0xBE);
+        let (sk, set) = seeded_key_set(&client, &setup, &keys_layout, &layout, params.dense_hamming_weight(), 0xBE);
         let client_boot: TestBootstrapping<BC> = TestBootstrapping {
             moduli,
             setup,
@@ -240,8 +229,8 @@ where
             keys_layout,
             layout,
             sk: Some(sk),
-            sparse_k: params.sparse_k,
-            dense_h: MAGMA_DENSE_H,
+            sparse_k: params.sparse_k().as_usize(),
+            dense_h: params.dense_hamming_weight(),
         };
         // The evaluated backend's side: its own setup, and the keys it receives, prepared.
         let (moduli, setup, layout, prepared, keys_layout) = n14_setup(module, variant.clone(), params);
@@ -257,8 +246,8 @@ where
             keys_layout,
             layout,
             sk: None,
-            sparse_k: params.sparse_k,
-            dense_h: MAGMA_DENSE_H,
+            sparse_k: params.sparse_k().as_usize(),
+            dense_h: params.dense_hamming_weight(),
         };
         boot.n14_schedule(module, ring, scheduled, params);
         let (vector, expected) = n14_slots(&boot, &variant);
