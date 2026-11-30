@@ -37,7 +37,7 @@ rand = {workspace = true}
 rand_chacha = {workspace = true}
 itertools = {workspace = true}
 once_cell = {workspace = true}
-# Independent arithmetic for the blas and GBFV parity tests.
+# Independent arithmetic for the blas parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-test-suite"]}

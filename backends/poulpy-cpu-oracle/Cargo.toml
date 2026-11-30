@@ -15,7 +15,7 @@ enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow"]
 enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe"]
 enable-mhe = ["dep:poulpy-mhe", "enable-core"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
-# Registers the GBFV encoding hooks on the oracle backend types.
+# Registers the GBFV encoding and grid hooks and every reference and derived family on the oracle backend types.
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv"]
 
 [dependencies]
