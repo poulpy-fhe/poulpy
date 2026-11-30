@@ -313,6 +313,15 @@ poulpy_core::impl_ggsw_rotate_derived_full!(DifferentSamplingFFT64Portable);
 #[cfg(test)]
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(DifferentSamplingFFT64Portable);
 
+#[cfg(all(test, feature = "enable-gbfv"))]
+impl_fft64_delegating_backend!(GBFVHookProbeFFT64, FFT64Portable);
+#[cfg(all(test, feature = "enable-gbfv"))]
+impl_fft64_delegating_rotate!(GBFVHookProbeFFT64);
+#[cfg(all(test, feature = "enable-gbfv"))]
+unsafe impl HalVecZnxMonomialImpl for GBFVHookProbeFFT64 {
+    crate::hal_impl_vec_znx_monomial!();
+}
+
 #[cfg(all(test, feature = "enable-bin-fhe"))]
 impl_fft64_delegating_backend!(BinFheOverrideFFT64, FFT64Portable);
 #[cfg(all(test, feature = "enable-bin-fhe"))]

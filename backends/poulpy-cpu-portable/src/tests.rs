@@ -29,6 +29,8 @@ mod ckks_tests;
 mod delegating_backend;
 mod derived_scratch;
 #[cfg(feature = "enable-gbfv")]
+mod gbfv_overrides;
+#[cfg(feature = "enable-gbfv")]
 mod gbfv_tests;
 #[cfg(feature = "enable-ckks")]
 mod libm_tests;
