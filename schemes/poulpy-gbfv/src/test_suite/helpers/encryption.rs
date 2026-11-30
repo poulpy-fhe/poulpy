@@ -233,8 +233,8 @@ pub(crate) fn encrypt<BE>(
 }
 
 /// Encrypts `pt` into `ct` from the sources `source_xe` and `source_xa`, in an arena of
-/// `bytes` it must wipe, and checks what every encryption leaves: a canonical ciphertext in
-/// balanced digits, a noise estimate and the recorded `t`.
+/// `bytes` it must wipe, and checks what every encryption leaves: a ciphertext flagged and
+/// holding canonical digits, a noise estimate and the recorded `t`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn encrypt_from<BE>(
     module: &Module<BE>,
@@ -254,15 +254,11 @@ pub(crate) fn encrypt_from<BE>(
             .gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
             .unwrap()
     });
-    let half: i64 = 1 << (ct.base2k().as_usize() - 1);
     assert!(
         GLWEToBackendRef::<BE>::is_canonical(ct),
         "encryption leaves the ciphertext canonical"
     );
-    assert!(
-        ciphertext_digits::<BE>(ct).iter().flatten().all(|digit| digit.abs() <= half),
-        "encryption leaves balanced digits"
-    );
+    assert_flag_honest::<BE>(ct);
     assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
     assert_eq!(ct.ptxt_mod(), ptxt_mod.ptxt_mod(), "encryption records t");
 }
@@ -285,7 +281,7 @@ pub(crate) fn dirty<BE: Backend<ZnxWord = i64>>(ct: &mut GBFVCiphertextOwned<BE>
 
 /// Decrypts `ct` under the plaintext modulus `ptxt_mod` into a plaintext at `base2k` of the
 /// minimum width of that modulus, in an arena of exactly its query it must wipe, and returns
-/// its coefficients.
+/// its coefficients, after checking that `ct` holds canonical digits if it is flagged so.
 pub(crate) fn decrypt<BE>(
     module: &Module<BE>,
     ct: &GBFVCiphertextOwned<BE>,
@@ -297,6 +293,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    assert_flag_honest::<BE>(ct);
     let k: usize = ptxt_mod
         .ptxt_mod()
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
@@ -357,8 +354,48 @@ pub(crate) struct CiphertextState {
     pub(crate) ptxt_mod: Option<GBFVPlaintextModulus>,
 }
 
-/// The data and metadata of `ct`.
+/// Asserts that `ct`, if flagged canonical, is canonical at its precision `k`: the digits of its
+/// `ceil(k / base2k)` live limbs in `[-2^(base2k - 1), 2^(base2k - 1)]`, the bits of the last live
+/// limb below `k` and every limb above it zero.
+fn assert_flag_honest<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) {
+    if !GLWEToBackendRef::<BE>::is_canonical(ct) {
+        return;
+    }
+    let (base2k, k): (usize, usize) = (ct.base2k().as_usize(), ct.k().as_usize());
+    let (live, half): (usize, i64) = (k.div_ceil(base2k), 1 << (base2k - 1));
+    let below_k: i64 = (1 << (live * base2k - k)) - 1;
+    let host = ct.to_host_owned::<BE>();
+    for col in 0..host.data().cols() {
+        for limb in 0..host.data().size() {
+            let digits: &[i64] = host.data().at(col, limb);
+            if limb >= live {
+                assert!(
+                    digits.iter().all(|&d| d == 0),
+                    "flagged canonical, column {col} has a nonzero limb {limb} above k={k}"
+                );
+                continue;
+            }
+            // Closed range, as core's `GLWE` `# Normalized form` defines it.
+            assert!(
+                digits.iter().all(|d| (-half..=half).contains(d)),
+                "flagged canonical, column {col} limb {limb} has a digit outside [-2^{}, 2^{}]",
+                base2k - 1,
+                base2k - 1
+            );
+            if limb + 1 == live {
+                assert!(
+                    digits.iter().all(|d| d & below_k == 0),
+                    "flagged canonical, column {col} has nonzero bits below k={k} in limb {limb}"
+                );
+            }
+        }
+    }
+}
+
+/// The data and metadata of `ct`, after checking that `ct` holds canonical digits if it is
+/// flagged so.
 pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -> CiphertextState {
+    assert_flag_honest::<BE>(ct);
     CiphertextState {
         digits: ciphertext_digits::<BE>(ct),
         k: ct.k(),
@@ -369,7 +406,8 @@ pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOw
     }
 }
 
-/// The noise budget of `ct` under `sk`, in an arena of exactly its query it must wipe.
+/// The noise budget of `ct` under `sk`, in an arena of exactly its query it must wipe, after
+/// checking that `ct` holds canonical digits if it is flagged so.
 pub(crate) fn noise_budget<BE>(
     module: &Module<BE>,
     ct: &GBFVCiphertextOwned<BE>,
@@ -379,6 +417,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
+    assert_flag_honest::<BE>(ct);
     let mut budget: f64 = f64::NAN;
     assert_wipes_scratch::<BE>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
         budget = module.gbfv_noise_budget_host(ct, sk, scratch).unwrap()
