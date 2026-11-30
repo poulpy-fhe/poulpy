@@ -422,7 +422,7 @@ impl GBFVEvalMapRoots {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layouts::reduce;
+    use crate::numerics::reduce;
 
     /// A primitive root of unity of order `order` modulo `p^2`, `p = 1` modulo `order`.
     /// The Fermat prime `2^16 + 1`, the characteristic of the tests.

@@ -6,7 +6,7 @@
 //! [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
 
 use dashu_int::{IBig, UBig, ops::RemEuclid};
-use poulpy_gbfv::layouts::{read_residue, reduce, residue_limbs, write_residue};
+use poulpy_gbfv::layouts::GBFVResidues;
 use poulpy_hal::{
     api::{ZqINTT, ZqNTT, ZqNew},
     bit_reverse,
@@ -95,7 +95,7 @@ impl<const L: usize> WordPlans<L> {
     fn intt(&self, log_n: usize, slot_indices: &[usize], a: &[u8]) -> Vec<IBig> {
         let mut work: Vec<[u64; L]> = vec![[0; L]; 1 << log_n];
         for (pos, &index) in slot_indices.iter().enumerate() {
-            work[index] = Self::words(&read_residue(a, pos, L));
+            work[index] = Self::words(&GBFVResidues::<&[u8]>::read_residue(a, pos, L));
         }
         self.transforms[log_n].zq_intt(&mut work);
         work.iter().map(|words| IBig::from(UBig::from_words(words))).collect()
@@ -107,7 +107,7 @@ impl<const L: usize> WordPlans<L> {
         let mut work: Vec<[u64; L]> = values.map(|value| Self::words(&value)).collect();
         self.transforms[log_n].zq_ntt(&mut work);
         for (pos, &index) in slot_indices.iter().enumerate() {
-            write_residue(res, pos, L, &UBig::from_words(&work[index]));
+            GBFVResidues::<&[u8]>::write_residue(res, pos, L, &UBig::from_words(&work[index]));
         }
     }
 }
@@ -136,7 +136,7 @@ macro_rules! with_word_plans {
 pub struct GBFVEncodingPlans {
     transforms: Transforms,
     slot_indices: Vec<Vec<usize>>,
-    modulus: UBig,
+    modulus: IBig,
 }
 
 impl GBFVEncodingPlans {
@@ -146,7 +146,7 @@ impl GBFVEncodingPlans {
     ///
     /// On a modulus wider than [`MAX_RESIDUE_WORDS`] words, and as [`ZqPlan`] does.
     pub fn new(q: &UBig, roots: &[UBig]) -> Self {
-        let transforms: Transforms = match residue_limbs(q) {
+        let transforms: Transforms = match GBFVResidues::<&[u8]>::residue_limbs(q) {
             1 => Transforms::W1(WordPlans::new(q, roots)),
             2 => Transforms::W2(WordPlans::new(q, roots)),
             3 => Transforms::W3(WordPlans::new(q, roots)),
@@ -156,7 +156,7 @@ impl GBFVEncodingPlans {
         Self {
             transforms,
             slot_indices: (0..roots.len()).map(slot_ntt_indices).collect(),
-            modulus: q.clone(),
+            modulus: IBig::from(q.clone()),
         }
     }
 
@@ -173,7 +173,7 @@ impl GBFVEncodingPlans {
         let log_n: usize = a.n().trailing_zeros() as usize;
         let slot_indices: &[usize] = &self.slot_indices[log_n];
         let column: Vec<IBig> = read_column(a, 0, base2k);
-        let values = column.iter().map(|value| reduce(value, &self.modulus));
+        let values = column.iter().map(|value| value.rem_euclid(&self.modulus));
         with_word_plans!(&self.transforms, plans => plans.ntt(log_n, slot_indices, res, values));
     }
 }
@@ -210,7 +210,7 @@ macro_rules! impl_gbfv_encoding {
                 _scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = ::poulpy_core::layouts::LWEInfos::base2k(res).as_usize();
-                plans.encode_slots(res.data_mut(), base2k, a.data);
+                plans.encode_slots(res.data_mut(), base2k, a.data());
             }
 
             fn gbfv_decode_slots_with_plan(
@@ -221,7 +221,7 @@ macro_rules! impl_gbfv_encoding {
                 _scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = ::poulpy_core::layouts::LWEInfos::base2k(a).as_usize();
-                plans.decode_slots(&mut *res.data, a.data(), base2k);
+                plans.decode_slots(res.data_mut(), a.data(), base2k);
             }
         }
     };

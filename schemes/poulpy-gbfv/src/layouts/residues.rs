@@ -7,37 +7,13 @@
 
 use std::fmt;
 
-use dashu_int::{IBig, UBig, ops::BitTest};
+use std::ops::Range;
+
+use dashu_int::{UBig, ops::BitTest};
 use poulpy_hal::layouts::{Backend, Data, HostDataRef, ScratchArena};
 
 /// Bytes of one 64-bit word of a residue.
 const WORD_BYTES: usize = 8;
-
-/// Number of 64-bit words of a residue modulo `q`.
-pub fn residue_limbs(q: &UBig) -> usize {
-    q.bit_len().div_ceil(u64::BITS as usize)
-}
-
-/// Reads residue `index` of `bytes`, residues of `limbs` words each.
-pub fn read_residue(bytes: &[u8], index: usize, limbs: usize) -> UBig {
-    let width: usize = limbs * WORD_BYTES;
-    UBig::from_le_bytes(&bytes[index * width..(index + 1) * width])
-}
-
-/// Writes `value`, of at most `limbs` words, as residue `index` of `bytes`.
-pub fn write_residue(bytes: &mut [u8], index: usize, limbs: usize, value: &UBig) {
-    let width: usize = limbs * WORD_BYTES;
-    let residue: &mut [u8] = &mut bytes[index * width..(index + 1) * width];
-    let le: Box<[u8]> = value.to_le_bytes();
-    residue[..le.len()].copy_from_slice(&le);
-    residue[le.len()..].fill(0);
-}
-
-/// `x mod m` in `[0, m)`.
-pub fn reduce(x: &IBig, m: &UBig) -> UBig {
-    let m: IBig = IBig::from(m.clone());
-    UBig::try_from(((x % &m) + &m) % &m).expect("a reduced residue is non-negative")
-}
 
 /// Shape shared by owned and borrowed residues.
 pub trait GBFVResiduesInfos {
@@ -51,11 +27,11 @@ pub trait GBFVResiduesInfos {
 /// `n` slot values modulo `q` in backend storage, `limbs` little-endian 64-bit words each.
 ///
 /// Carved from a [`ScratchArena`] with [`ScratchArenaTakeGBFVResidues`], and arbitrary
-/// until written.
+/// until written. The associated functions [`Self::read_residue`] and [`Self::write_residue`]
+/// read and write the format in host bytes.
 #[repr(C)]
 pub struct GBFVResidues<D: Data> {
-    /// Opaque host- or device-resident bytes.
-    pub data: D,
+    data: D,
     n: usize,
     limbs: usize,
 }
@@ -65,11 +41,56 @@ impl<D: Data> GBFVResidues<D> {
         Self { data, n, limbs }
     }
 
+    /// The opaque host- or device-resident bytes.
+    pub fn data(&self) -> &D {
+        &self.data
+    }
+
+    /// The opaque host- or device-resident bytes, mutably.
+    pub fn data_mut(&mut self) -> &mut D {
+        &mut self.data
+    }
+
     /// Bytes of `n` residues of `limbs` words.
     pub fn bytes_of(n: usize, limbs: usize) -> usize {
         n.checked_mul(limbs)
             .and_then(|words| words.checked_mul(WORD_BYTES))
             .expect("gbfv residues: size overflows usize")
+    }
+
+    /// Number of 64-bit words of a residue modulo `q`.
+    pub fn residue_limbs(q: &UBig) -> usize {
+        q.bit_len().div_ceil(u64::BITS as usize)
+    }
+
+    /// Reads residue `index` of `bytes`, residues of `limbs` words each.
+    ///
+    /// # Panics
+    ///
+    /// When the residue lies past the end of `bytes` or its offset overflows `usize`.
+    pub fn read_residue(bytes: &[u8], index: usize, limbs: usize) -> UBig {
+        UBig::from_le_bytes(&bytes[Self::residue_bytes(index, limbs)])
+    }
+
+    /// Writes `value`, of at most `limbs` words, as residue `index` of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// When the residue lies past the end of `bytes`, its offset overflows `usize` or `value`
+    /// is wider than `limbs` words.
+    pub fn write_residue(bytes: &mut [u8], index: usize, limbs: usize, value: &UBig) {
+        let residue: &mut [u8] = &mut bytes[Self::residue_bytes(index, limbs)];
+        let le: Box<[u8]> = value.to_le_bytes();
+        residue[..le.len()].copy_from_slice(&le);
+        residue[le.len()..].fill(0);
+    }
+
+    /// The byte range of residue `index`, residues of `limbs` words each.
+    fn residue_bytes(index: usize, limbs: usize) -> Range<usize> {
+        let overflow = "gbfv residues: offset overflows usize";
+        let width: usize = limbs.checked_mul(WORD_BYTES).expect(overflow);
+        let start: usize = index.checked_mul(width).expect(overflow);
+        start..start.checked_add(width).expect(overflow)
     }
 }
 
@@ -170,31 +191,33 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVResidues<'a, BE> for ScratchArena
 mod tests {
     use super::*;
 
+    type Residues = GBFVResidues<Vec<u8>>;
+
     #[test]
     fn limbs_cover_the_modulus() {
-        assert_eq!(residue_limbs(&UBig::from(65537u32)), 1);
-        assert_eq!(residue_limbs(&((UBig::ONE << 64) - UBig::ONE)), 1);
-        assert_eq!(residue_limbs(&(UBig::ONE << 64)), 2);
-        assert_eq!(residue_limbs(&(UBig::ONE << 186)), 3);
+        assert_eq!(Residues::residue_limbs(&UBig::from(65537u32)), 1);
+        assert_eq!(Residues::residue_limbs(&((UBig::ONE << 64) - UBig::ONE)), 1);
+        assert_eq!(Residues::residue_limbs(&(UBig::ONE << 64)), 2);
+        assert_eq!(Residues::residue_limbs(&(UBig::ONE << 186)), 3);
     }
 
     #[test]
     fn residues_round_trip_at_full_width() {
         let limbs: usize = 3;
         let top: UBig = (UBig::ONE << 192) - UBig::ONE;
-        let mut bytes: Vec<u8> = vec![0xA5; GBFVResidues::<Vec<u8>>::bytes_of(3, limbs)];
-        write_residue(&mut bytes, 0, limbs, &UBig::ONE);
-        write_residue(&mut bytes, 1, limbs, &top);
-        write_residue(&mut bytes, 2, limbs, &UBig::ZERO);
-        assert_eq!(read_residue(&bytes, 0, limbs), UBig::ONE);
-        assert_eq!(read_residue(&bytes, 1, limbs), top);
-        assert_eq!(read_residue(&bytes, 2, limbs), UBig::ZERO);
+        let mut bytes: Vec<u8> = vec![0xA5; Residues::bytes_of(3, limbs)];
+        Residues::write_residue(&mut bytes, 0, limbs, &UBig::ONE);
+        Residues::write_residue(&mut bytes, 1, limbs, &top);
+        Residues::write_residue(&mut bytes, 2, limbs, &UBig::ZERO);
+        assert_eq!(Residues::read_residue(&bytes, 0, limbs), UBig::ONE);
+        assert_eq!(Residues::read_residue(&bytes, 1, limbs), top);
+        assert_eq!(Residues::read_residue(&bytes, 2, limbs), UBig::ZERO);
     }
 
     #[test]
     fn residues_are_little_endian() {
         let mut bytes: Vec<u8> = vec![0; 16];
-        write_residue(&mut bytes, 0, 2, &((UBig::ONE << 64) + UBig::from(2u8)));
+        Residues::write_residue(&mut bytes, 0, 2, &((UBig::ONE << 64) + UBig::from(2u8)));
         assert_eq!(bytes[..8], 2u64.to_le_bytes());
         assert_eq!(bytes[8..], 1u64.to_le_bytes());
     }
@@ -202,21 +225,19 @@ mod tests {
     #[test]
     fn a_write_leaves_its_neighbours_alone() {
         let mut bytes: Vec<u8> = vec![0xA5; 24];
-        write_residue(&mut bytes, 1, 1, &UBig::from(7u8));
+        Residues::write_residue(&mut bytes, 1, 1, &UBig::from(7u8));
         assert!(bytes[..8].iter().chain(&bytes[16..]).all(|b| *b == 0xA5));
-    }
-
-    #[test]
-    fn reduction_is_euclidean() {
-        let m: UBig = UBig::from(7u8);
-        assert_eq!(reduce(&IBig::from(10), &m), UBig::from(3u8));
-        assert_eq!(reduce(&IBig::from(-1), &m), UBig::from(6u8));
-        assert_eq!(reduce(&IBig::from(-7), &m), UBig::ZERO);
     }
 
     #[test]
     #[should_panic(expected = "gbfv residues: size overflows usize")]
     fn byte_count_rejects_overflow() {
-        GBFVResidues::<Vec<u8>>::bytes_of(usize::MAX, 2);
+        Residues::bytes_of(usize::MAX, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "gbfv residues: offset overflows usize")]
+    fn residue_offset_rejects_overflow() {
+        Residues::read_residue(&[], usize::MAX, 1);
     }
 }

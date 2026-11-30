@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dashu_int::{IBig, UBig};
 
-use crate::layouts::reduce;
+use crate::numerics::reduce;
 
 /// A square sparse matrix over `Z / q`, its entries `(row, column) -> value` in `[1, q)`.
 #[derive(Clone, Debug, PartialEq, Eq)]

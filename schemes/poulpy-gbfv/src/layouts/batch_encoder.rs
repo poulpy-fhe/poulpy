@@ -9,7 +9,7 @@ use dashu_int::{
 use poulpy_core::layouts::TorusPrecision;
 use poulpy_hal::layouts::Module;
 
-use super::{GBFVPlaintextModulus, residue_limbs, validation::check_module_degree};
+use super::{GBFVPlaintextModulus, GBFVResidues, validation::check_module_degree};
 use crate::oep::GBFVEncodingImpl;
 
 /// GBFV batch encoder over a prime characteristic `p`, with the negacyclic transform over
@@ -82,7 +82,7 @@ impl<BE: GBFVEncodingImpl> GBFVBatchEncoder<BE> {
             })
             .collect();
         let plans: BE::Plans = BE::gbfv_encoding_plans_create(module, &modulus, &roots);
-        let limbs: usize = residue_limbs(&modulus);
+        let limbs: usize = GBFVResidues::<BE::OwnedBuf>::residue_limbs(&modulus);
         Ok(Self {
             characteristic,
             max_hensel_exponent,

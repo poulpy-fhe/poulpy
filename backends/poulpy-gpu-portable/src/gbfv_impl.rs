@@ -107,7 +107,7 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         let base2k: usize = LWEInfos::base2k(res).as_usize();
         let bytes: usize = GBFVResidues::<AlignedBuf>::bytes_of(a.n(), a.limbs());
         let mut residues: Vec<u8> = vec![0u8; bytes];
-        transfer_buf_into(&a.data.region(0, bytes), &mut residues);
+        transfer_buf_into(&a.data().region(0, bytes), &mut residues);
         let data = res.data_mut();
         // The encoder writes every limb of column 0: nothing is read back first.
         let mut host = host_zeroed(data.n(), data.cols(), data.size());
@@ -127,7 +127,7 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         let bytes: usize = GBFVResidues::<AlignedBuf>::bytes_of(res.n(), res.limbs());
         let mut residues: Vec<u8> = vec![0u8; bytes];
         plans.decode_slots(&mut residues, &host_a, base2k);
-        transfer_buf_into(&residues, &mut res.data.region_mut(0, bytes));
+        transfer_buf_into(&residues, &mut res.data_mut().region_mut(0, bytes));
     }
 }
 

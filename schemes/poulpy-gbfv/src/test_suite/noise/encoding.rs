@@ -7,7 +7,8 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{GBFVEncodingHostOps, GBFVEncodingOps},
-    layouts::{GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextOwned, GBFVResidues, reduce},
+    layouts::{GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextOwned, GBFVResidues},
+    numerics::reduce,
     oep::GBFVEncodingImpl,
     test_suite::helpers::{
         BASE2K,

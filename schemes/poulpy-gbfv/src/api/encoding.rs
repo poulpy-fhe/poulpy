@@ -11,10 +11,10 @@ use poulpy_hal::layouts::ScratchArena;
 use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVPlaintextToBackendMut, GBFVPlaintextToBackendRef, GBFVResidues, GBFVResiduesToBackendMut,
-        GBFVResiduesToBackendRef, ScratchArenaTakeGBFVResidues, read_residue, reduce,
+        GBFVResiduesToBackendRef, ScratchArenaTakeGBFVResidues,
         validation::{check_encoder_degree, check_scratch, check_slot_count, check_sparsity_divides, embedded_degree},
-        write_residue,
     },
+    numerics::reduce,
     oep::GBFVEncodingImpl,
 };
 
@@ -104,11 +104,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         let limbs: usize = encoder.limbs();
         let mut stage: Vec<u8> = vec![0; GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)];
         for (k, slot) in slots.iter().enumerate() {
-            write_residue(&mut stage, k * sparsity, limbs, &reduce(slot, encoder.modulus()));
+            GBFVResidues::<BE::OwnedBuf>::write_residue(&mut stage, k * sparsity, limbs, &reduce(slot, encoder.modulus()));
         }
         scratch.scope(|arena| {
             let (mut a, mut rest) = arena.take_gbfv_residues_scratch(n, limbs);
-            BE::copy_host_to_view(&mut GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut a).data, &stage);
+            BE::copy_host_to_view(GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut a).data_mut(), &stage);
             self.gbfv_encode_slots(res, &a, encoder, &mut rest)
         })
     }
@@ -147,11 +147,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
         scratch.scope(|arena| -> Result<()> {
             let (mut slots, mut rest) = arena.take_gbfv_residues_scratch(n, limbs);
             self.gbfv_decode_slots(&mut slots, a, encoder, &mut rest)?;
-            BE::copy_view_to_host(&GBFVResiduesToBackendRef::<BE>::to_backend_ref(&slots).data, &mut stage);
+            BE::copy_view_to_host(GBFVResiduesToBackendRef::<BE>::to_backend_ref(&slots).data(), &mut stage);
             Ok(())
         })?;
         for (k, value) in res.iter_mut().enumerate() {
-            *value = read_residue(&stage, k * sparsity, limbs);
+            *value = GBFVResidues::<BE::OwnedBuf>::read_residue(&stage, k * sparsity, limbs);
         }
         Ok(())
     }

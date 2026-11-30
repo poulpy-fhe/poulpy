@@ -14,8 +14,8 @@ use crate::{
         GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos, GBFVResiduesToBackendMut,
         GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
         coeffs::{download_coeffs, upload_coeffs},
-        read_residue, reduce, write_residue,
     },
+    numerics::reduce,
     oep::GBFVEncodingImpl,
     test_suite::helpers::{BASE2K, pow_mod, with_scratch},
 };
@@ -146,11 +146,11 @@ where
     let bytes: usize = GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs);
     let mut stage: Vec<u8> = vec![0; bytes];
     for (index, value) in values.iter().enumerate() {
-        write_residue(&mut stage, index, limbs, value);
+        GBFVResidues::<BE::OwnedBuf>::write_residue(&mut stage, index, limbs, value);
     }
     with_scratch::<BE, _>(BE::scratch_aligned(bytes) + extra, |arena| {
         let (mut a, mut rest) = arena.borrow().take_gbfv_residues_scratch(n, limbs);
-        BE::copy_host_to_view(&mut GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut a).data, &stage);
+        BE::copy_host_to_view(GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut a).data_mut(), &stage);
         run(&mut a, &mut rest)
     })
 }
@@ -158,6 +158,8 @@ where
 /// The values of `a`.
 pub(crate) fn download_host_residues<BE: Backend>(a: &GBFVResiduesViewMut<'_, BE>) -> Vec<UBig> {
     let mut stage: Vec<u8> = vec![0; GBFVResidues::<BE::OwnedBuf>::bytes_of(a.n(), a.limbs())];
-    BE::copy_view_to_host(&GBFVResiduesToBackendRef::<BE>::to_backend_ref(a).data, &mut stage);
-    (0..a.n()).map(|index| read_residue(&stage, index, a.limbs())).collect()
+    BE::copy_view_to_host(GBFVResiduesToBackendRef::<BE>::to_backend_ref(a).data(), &mut stage);
+    (0..a.n())
+        .map(|index| GBFVResidues::<BE::OwnedBuf>::read_residue(&stage, index, a.limbs()))
+        .collect()
 }

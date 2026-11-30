@@ -11,7 +11,7 @@ use poulpy_hal::{
     layouts::{Backend, VecZnx, ZnxView, ZnxViewMut},
 };
 
-use super::reduce;
+use crate::numerics::reduce;
 
 /// The coefficients of column 0 of `a`, read as signed integers, and their width
 /// `base2k * size`: the value of a torus polynomial is the integer divided by `2^width`.

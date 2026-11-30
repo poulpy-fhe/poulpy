@@ -3,6 +3,12 @@
 
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
 
+/// `x mod m` in `[0, m)`.
+pub(crate) fn reduce(x: &IBig, m: &UBig) -> UBig {
+    let m: IBig = IBig::from(m.clone());
+    UBig::try_from(((x % &m) + &m) % &m).expect("a reduced residue is non-negative")
+}
+
 /// `x` reduced into `[-m/2, m/2)`, `m > 0`.
 pub(crate) fn centered_rem(x: IBig, m: &IBig) -> IBig {
     let mut r: IBig = x % m;
@@ -200,6 +206,14 @@ pub(crate) fn poly_inverse_mod(a: &[UBig], m: &[UBig], p: &UBig) -> Option<Vec<U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduction_is_euclidean() {
+        let m: UBig = UBig::from(7u8);
+        assert_eq!(reduce(&IBig::from(10), &m), UBig::from(3u8));
+        assert_eq!(reduce(&IBig::from(-1), &m), UBig::from(6u8));
+        assert_eq!(reduce(&IBig::from(-7), &m), UBig::ZERO);
+    }
 
     #[test]
     fn polynomial_inverse_over_a_prime_field() {

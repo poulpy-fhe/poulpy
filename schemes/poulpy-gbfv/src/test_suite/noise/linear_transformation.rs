@@ -21,9 +21,9 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLinearTransformation,
         GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned,
-        coeffs::download_coeffs, reduce,
+        coeffs::download_coeffs,
     },
-    numerics::galois_inverse,
+    numerics::{galois_inverse, reduce},
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVLinearTransformationImpl},
     test_suite::helpers::{
         add::sum,
