@@ -112,8 +112,9 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    with_scratch::<BE, _>(setup.prepare_tmp_bytes(module, layout), |scratch| {
-        setup.prepare(module, layout, scratch)
+    let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, layout.k);
+    with_scratch::<BE, _>(setup.prepare_tmp_bytes(module, layout, &levels), |scratch| {
+        setup.prepare(module, layout, &levels, scratch)
     })
 }
 
@@ -129,12 +130,9 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let levels: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
-        sparse_k: sparse_k.into(),
-        ..setup.full_levels(layout.k)
-    };
-    with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, layout, &levels), |scratch| {
-        setup.prepare_with_levels(module, layout, &levels, scratch)
+    let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, sparse_k.into());
+    with_scratch::<BE, _>(setup.prepare_tmp_bytes(module, layout, &levels), |scratch| {
+        setup.prepare(module, layout, &levels, scratch)
     })
 }
 
@@ -717,10 +715,9 @@ where
     pub(crate) fn n14_schedule(&mut self, module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVBootstrappingPreset) {
         if scheduled {
             let levels: GBFVBootstrappingLevels = params.levels(ring);
-            self.prepared = with_scratch::<BE, _>(
-                self.setup.prepare_with_levels_tmp_bytes(module, &self.layout, &levels),
-                |scratch| self.setup.prepare_with_levels(module, &self.layout, &levels, scratch),
-            )
+            self.prepared = with_scratch::<BE, _>(self.setup.prepare_tmp_bytes(module, &self.layout, &levels), |scratch| {
+                self.setup.prepare(module, &self.layout, &levels, scratch)
+            })
             .unwrap();
         }
     }

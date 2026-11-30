@@ -89,14 +89,19 @@ where
     }
     let scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
         boot.setup
-            .prepare_with_levels_tmp_bytes(module, &boot.layout, &small_levels(true, true, boot.sparse_k)),
+            .prepare_tmp_bytes(module, &boot.layout, &small_levels(true, true, boot.sparse_k)),
         |scratch| {
             boot.setup
-                .prepare_with_levels(module, &boot.layout, &small_levels(true, true, boot.sparse_k), scratch)
+                .prepare(module, &boot.layout, &small_levels(true, true, boot.sparse_k), scratch)
         },
     )
     .unwrap();
-    refused(&scheduled, &valid, bytes, "the setup must be prepared without a schedule");
+    refused(
+        &scheduled,
+        &valid,
+        bytes,
+        "the setup must be prepared on the full schedule of the calibration's sparse precision",
+    );
     refused(&boot.prepared, &valid, bytes - 1, "scratch below its query");
 }
 
@@ -116,11 +121,11 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let mut scheduled: GBFVBootstrappingSetupPrepared<BE> = with_scratch::<BE, _>(
-        boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, levels),
-        |scratch| boot.setup.prepare_with_levels(module, &boot.layout, levels, scratch),
-    )
-    .unwrap();
+    let mut scheduled: GBFVBootstrappingSetupPrepared<BE> =
+        with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, levels), |scratch| {
+            boot.setup.prepare(module, &boot.layout, levels, scratch)
+        })
+        .unwrap();
     let variant: GBFVBootstrappingVariant = boot.setup.params().variant.clone();
     let expected: Vec<UBig> = bootstrapped_slots(&variant, vector, boot.moduli.encoder().characteristic());
     let nb: usize = boot.setup.nb_slots();

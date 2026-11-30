@@ -292,8 +292,8 @@ where
     // The same bootstrapping on the calibrated precision schedule of these parameters.
     let levels: GBFVBootstrappingLevels = GBFVBootstrappingPreset::N14_MAGMA.levels(ring);
     let leveled: GBFVBootstrappingSetupPrepared<BE> =
-        with_scratch::<BE, _>(setup.prepare_with_levels_tmp_bytes(module, &layout, &levels), |scratch| {
-            setup.prepare_with_levels(module, &layout, &levels, scratch)
+        with_scratch::<BE, _>(setup.prepare_tmp_bytes(module, &layout, &levels), |scratch| {
+            setup.prepare(module, &layout, &levels, scratch)
         })
         .unwrap();
     let out_layout: GLWELayout = GLWELayout {
@@ -407,11 +407,11 @@ where
                 let context: String = format!("{variant:?}, dim {dim}, scheduled {scheduled}");
                 if scheduled {
                     let levels: GBFVBootstrappingLevels = small_levels(ring, dim == 16, boot.sparse_k);
-                    boot.prepared = with_scratch::<BE, _>(
-                        boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
-                        |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
-                    )
-                    .unwrap();
+                    boot.prepared =
+                        with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
+                            boot.setup.prepare(module, &boot.layout, &levels, scratch)
+                        })
+                        .unwrap();
                 }
                 let steps: Vec<GBFVBootstrappingStep> = bootstrapping_steps(&boot.prepared);
                 let expected: Vec<GBFVBootstrappingStep> = match (dim, ring) {
@@ -680,10 +680,9 @@ where
                 dim == 16,
                 boot.sparse_k,
             );
-            let leveled = with_scratch::<BE, _>(
-                boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
-                |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
-            )
+            let leveled = with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
+                boot.setup.prepare(module, &boot.layout, &levels, scratch)
+            })
             .unwrap();
             assert_eq!(leveled.levels(), &levels, "{context}");
             boot.prepared = leveled;
@@ -709,10 +708,9 @@ where
 
             // Refusals of the schedule.
             let refused = |levels: &GBFVBootstrappingLevels, message: &str| {
-                let Err(err) = with_scratch::<BE, _>(
-                    boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, levels),
-                    |scratch| boot.setup.prepare_with_levels(module, &boot.layout, levels, scratch),
-                ) else {
+                let Err(err) = with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, levels), |scratch| {
+                    boot.setup.prepare(module, &boot.layout, levels, scratch)
+                }) else {
                     panic!("{context}: accepted an invalid schedule");
                 };
                 assert_eq!(err.to_string(), format!("gbfv bootstrapping setup preparation: {message}"));

@@ -56,12 +56,10 @@ use crate::{
 ///
 /// # Precision schedule
 ///
-/// Every step runs at its precision of the setup's schedule
-/// ([`GBFVBootstrappingSetupPrepared::levels`], [`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)):
-/// the caller's, of
-/// [`GBFVBootstrappingSetup::prepare_with_levels`](crate::layouts::GBFVBootstrappingSetup::prepare_with_levels),
-/// or every step at the precision of the setup's layout, of
-/// [`GBFVBootstrappingSetup::prepare`](crate::layouts::GBFVBootstrappingSetup::prepare). `a`, of
+/// Every step runs at its precision of the schedule the setup was prepared on
+/// ([`GBFVBootstrappingSetup::prepare`](crate::layouts::GBFVBootstrappingSetup::prepare),
+/// [`GBFVBootstrappingSetupPrepared::levels`],
+/// [`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)). `a`, of
 /// the degree, `base2k` and rank of the setup's layout and any precision, is first switched to
 /// `leading_k` ([`GBFVModSwitchOps`](crate::api::GBFVModSwitchOps)) into the arena and is only
 /// read; the leading SlotToCoeff stages run at `leading_k`, the inner product and the trace at

@@ -53,10 +53,9 @@ where
 
         let levels: GBFVBootstrappingLevels =
             small_levels(matches!(variant, GBFVBootstrappingVariant::Ring { .. }), false, boot.sparse_k);
-        boot.prepared = with_scratch::<BE, _>(
-            boot.setup.prepare_with_levels_tmp_bytes(module, &boot.layout, &levels),
-            |scratch| boot.setup.prepare_with_levels(module, &boot.layout, &levels, scratch),
-        )
+        boot.prepared = with_scratch::<BE, _>(boot.setup.prepare_tmp_bytes(module, &boot.layout, &levels), |scratch| {
+            boot.setup.prepare(module, &boot.layout, &levels, scratch)
+        })
         .unwrap();
         let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
         let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, out_k);

@@ -8,14 +8,15 @@
 //! when a schedule is wanted:
 //!
 //! ```text
-//! let prepared = setup.prepare(module, &layout, scratch)?;           // every step at k
+//! let full = setup.full_levels(layout.k, calibration.sparse_k);       // every step at k
+//! let prepared = setup.prepare(module, &layout, &full, scratch)?;
 //! let levels = setup.calibrate_levels(module, &prepared, &keys_layout, &calibration, &mut source, scratch)?.levels;
-//! let prepared = setup.prepare_with_levels(module, &layout, &levels, scratch)?;
+//! let prepared = setup.prepare(module, &layout, &levels, scratch)?;
 //! ```
 //!
 //! The schedule depends on the parameters, the keys layout and the secret's distribution, not on
 //! the secret: the calibration never sees the application's secret, and its result can be stored
-//! and passed to [`GBFVBootstrappingSetup::prepare_with_levels`] again.
+//! and passed to [`GBFVBootstrappingSetup::prepare`] again.
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
@@ -137,8 +138,8 @@ where
         + GLWESwitchingKeyPreparedFactory<BE>
         + VecZnxSwitchRing<BE>,
 {
-    /// Scratch of [`Self::calibrate_levels`] for the setup `prepared` without a schedule
-    /// ([`Self::prepare`]) and keys of the layouts `keys_layout`: the largest of the generation and
+    /// Scratch of [`Self::calibrate_levels`] for the setup `prepared` on the full schedule
+    /// ([`Self::full_levels`]) and keys of the layouts `keys_layout`: the largest of the generation and
     /// preparation of the keys, of the preparation of the setup and of the plaintext modulus, of
     /// the encoding and encryption of the slots, and of the seeds of a round, one share each for
     /// the executor's workers (one on a serial executor): the bootstrapped ciphertext, carved,
@@ -157,7 +158,7 @@ where
         [
             self.generate_keys_tmp_bytes(module, keys_layout),
             keys_layout.prepare_tmp_bytes(module),
-            self.prepare_tmp_bytes(module, &layout),
+            self.prepare_tmp_bytes(module, &layout, prepared.levels()),
             module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_layout),
             module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
             module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_layout),
@@ -229,8 +230,8 @@ where
         )
     }
 
-    /// Calibrates a precision schedule for the setup `prepared` without a schedule
-    /// ([`Self::prepare`]) and keys of the layouts `keys_layout`, by measurement: for each of
+    /// Calibrates a precision schedule for the setup `prepared` on the full schedule of
+    /// `calibration.sparse_k` ([`Self::full_levels`]) and keys of the layouts `keys_layout`, by measurement: for each of
     /// `calibration.seeds` seeds drawn from `source`, a throwaway dense secret of the distribution
     /// `calibration.dense`, its bootstrapping keys and an encryption of random slots. Each point of
     /// the schedule is calibrated on its own, every other point at the precision of the layout with
@@ -249,7 +250,7 @@ where
     ///
     /// The calibration bootstraps about six times per seed and knob, with key generation per
     /// seed: it is far heavier than [`Self::prepare`], and its result can be stored and passed
-    /// to [`Self::prepare_with_levels`] again. The seeds of a candidate run in rounds through the
+    /// to [`Self::prepare`] again. The seeds of a candidate run in rounds through the
     /// backend's task executor, as many at once as it has workers, each on its own share of the
     /// arena (one at a time on a serial executor), and a candidate stops after the round in which
     /// a majority within the tolerance becomes unreachable.
@@ -258,7 +259,8 @@ where
     ///
     /// When `calibration` has no seed, a negative tolerance or a dense distribution it cannot draw
     /// at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a weight above the degree, a
-    /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` has a schedule, the
+    /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` is not on the full
+    /// schedule of `calibration.sparse_k`, the
     /// bootstrapping without a schedule does not decrypt to the expected slots, the combined
     /// schedule loses more than `calibration.combined_tolerance_bits` on most seeds, a step of the
     /// calibration refuses its operands, or `scratch` is below [`Self::calibrate_levels_tmp_bytes`].
@@ -290,13 +292,10 @@ where
         );
         let layout: GLWELayout = *prepared.layout();
         let k: TorusPrecision = layout.k;
-        let full: GBFVBootstrappingLevels = GBFVBootstrappingLevels {
-            sparse_k: calibration.sparse_k,
-            ..self.full_levels(k)
-        };
+        let full: GBFVBootstrappingLevels = self.full_levels(k, calibration.sparse_k);
         ensure!(
             prepared.levels() == &full,
-            "{OP}: the setup must be prepared without a schedule"
+            "{OP}: the setup must be prepared on the full schedule of the calibration's sparse precision"
         );
         check_scratch(
             OP,
@@ -440,7 +439,7 @@ where
         // a majority of all seeds keep their budget within `tolerance` of their own without a
         // schedule.
         let fits = |levels: &GBFVBootstrappingLevels, tolerance: f64, scratch: &mut ScratchArena<'_, BE>| -> Result<bool> {
-            let candidate: GBFVBootstrappingSetupPrepared<BE> = self.prepare_with_levels(module, &layout, levels, scratch)?;
+            let candidate: GBFVBootstrappingSetupPrepared<BE> = self.prepare(module, &layout, levels, scratch)?;
             let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
             Ok(
                 run(&candidate, out_k, Some((&baseline, tolerance)), scratch)?.is_some_and(|budgets| {

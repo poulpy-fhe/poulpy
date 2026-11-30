@@ -88,11 +88,10 @@ pub struct GBFVBootstrappingParams {
 /// switch, about `2^-k` times the norm of the secret, and every operation on fewer limbs costs
 /// less, a key switch included: it reads fewer limbs and gadget digits of the same keys. Each
 /// precision is therefore best set a few bits above the noise of the step's result, which grows
-/// from the inner product on. [`GBFVBootstrappingSetup::calibrate_levels`] measures such a
-/// schedule during the precomputation, from the setup prepared without one, and
-/// [`GBFVBootstrappingSetup::prepare_with_levels`] takes it, or any schedule of the caller's;
-/// [`GBFVBootstrappingSetup::prepare`] sets the schedule of every step at the precision `k`, with
-/// no drop.
+/// from the inner product on. [`GBFVBootstrappingSetup::prepare`] takes a schedule:
+/// [`GBFVBootstrappingSetup::full_levels`], every step at the precision `k` with no drop, or one
+/// [`GBFVBootstrappingSetup::calibrate_levels`] measures during the precomputation from the setup
+/// prepared on the full schedule, or any schedule of the caller's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
     /// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q =
@@ -415,6 +414,20 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         &self.polynomial
     }
 
+    /// The schedule of every step at the precision `k`, with no drop, the sparse ciphertext of
+    /// the inner product at the precision `sparse_k`: the setup [`Self::calibrate_levels`]
+    /// calibrates from, and the bootstrapping at full precision.
+    pub fn full_levels(&self, k: TorusPrecision, sparse_k: TorusPrecision) -> GBFVBootstrappingLevels {
+        GBFVBootstrappingLevels {
+            sparse_k,
+            leading_k: k,
+            cts_k: vec![k; self.cts_maps.len()],
+            poly_k: k,
+            poly_level_drop: TorusPrecision(0),
+            deferred_k: vec![k; self.stc_deferred],
+        }
+    }
+
     /// The Galois elements of the automorphism keys the bootstrapping of a degree-`n` ciphertext
     /// needs, increasing and without the identity: those of every stage and those of the scaled
     /// trace onto the subring of degree `nb_slots`.
@@ -498,22 +511,12 @@ where
         + GBFVScaledTraceOps<BE>
         + ModuleN,
 {
-    /// Scratch of [`Self::prepare`] for the ciphertexts of the layout of `ct_infos`: the largest
-    /// of the preparations of the stages, of the plaintext modulus of the polynomial, of the
-    /// polynomial, and of the plaintext modulus and the multiplier of each unfolded constant,
-    /// each sized from the layouts they are prepared at.
-    pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
-        self.prepare_with_levels_tmp_bytes(module, ct_infos, &self.full_levels(ct_infos.k()))
-    }
-
-    /// Scratch of [`Self::prepare_with_levels`]: [`Self::prepare_tmp_bytes`], the polynomial at
-    /// the precision of `levels`.
-    pub fn prepare_with_levels_tmp_bytes<A: GLWEInfos>(
-        &self,
-        module: &Module<BE>,
-        ct_infos: &A,
-        levels: &GBFVBootstrappingLevels,
-    ) -> usize {
+    /// Scratch of [`Self::prepare`] for the ciphertexts of the layout of `ct_infos` and the
+    /// schedule `levels`: the largest of the preparations of the stages, of the plaintext modulus
+    /// of the polynomial at the precision `levels.poly_k`, of the polynomial, and of the plaintext
+    /// modulus and the multiplier of each unfolded constant, each sized from the layouts they are
+    /// prepared at.
+    pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A, levels: &GBFVBootstrappingLevels) -> usize {
         let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&layout_at(ct_infos, levels.poly_k));
         self.prepare_query(module, ct_infos, &layout)
             .max(self.multipliers_query(module, ct_infos))
@@ -550,53 +553,26 @@ where
     }
 
     /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
-    /// and `base2k`: the stages with
+    /// and `base2k`, on the precision schedule `levels` (see [`GBFVBootstrappingLevels`]): the
+    /// stages with
     /// [`gbfv_linear_transformation_prepare_host`](crate::api::GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host),
-    /// the modulus of the polynomial (`t^2` or `t`) for that layout and plaintexts of the width
-    /// [`GBFVBootstrappingPolynomial::pt_k`] rounded up to whole digits, the polynomial with
-    /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host),
-    /// `el` embedded at the larger of its degree and the backend's minimum degree, at most `N`,
-    /// each unfolded constant as the multiplier of the ciphertexts under its modulus (see
-    /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the grid of the inner product (`p^2`
-    /// for ring bootstrapping, `p` for field bootstrapping) and the Galois elements of
-    /// [`Self::galois_elements`].
+    /// the modulus of the polynomial (`t^2` or `t`) for that layout at the precision
+    /// `levels.poly_k` and plaintexts of the width [`GBFVBootstrappingPolynomial::pt_k`] rounded
+    /// up to whole digits, the polynomial with
+    /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host)
+    /// and the drop `levels.poly_level_drop`, `el` embedded at the larger of its degree and the
+    /// backend's minimum degree, at most `N`, each unfolded constant as the multiplier of the
+    /// ciphertexts under its modulus (see [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the
+    /// grid of the inner product (`p^2` for ring bootstrapping, `p` for field bootstrapping) and
+    /// the Galois elements of [`Self::galois_elements`].
     ///
     /// # Errors
     ///
-    /// When `N` is not a power of two between `dim` and the module degree, `dim` lies below
-    /// the backend's minimum degree without being `N`, `base2k` is zero, or `scratch` is below
-    /// [`Self::prepare_tmp_bytes`].
+    /// When `levels` has another number of CoeffToSlot or deferred SlotToCoeff stages than the
+    /// setup or a precision of zero or above the precision `k` of `ct_infos`, `N` is not a power
+    /// of two between `dim` and the module degree, `dim` lies below the backend's minimum degree
+    /// without being `N`, `base2k` is zero, or `scratch` is below [`Self::prepare_tmp_bytes`].
     pub fn prepare<A: GLWEInfos>(
-        &self,
-        module: &Module<BE>,
-        ct_infos: &A,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
-        self.prepare_scheduled(module, ct_infos, &self.full_levels(ct_infos.k()), scratch)
-    }
-
-    /// The schedule of [`Self::prepare`]: every step at the precision `k`, with no drop.
-    pub(crate) fn full_levels(&self, k: TorusPrecision) -> GBFVBootstrappingLevels {
-        GBFVBootstrappingLevels {
-            sparse_k: k,
-            leading_k: k,
-            cts_k: vec![k; self.cts_maps.len()],
-            poly_k: k,
-            poly_level_drop: TorusPrecision(0),
-            deferred_k: vec![k; self.stc_deferred],
-        }
-    }
-
-    /// [`Self::prepare`] with the precision schedule `levels`: the polynomial is prepared at the
-    /// precision `levels.poly_k`, with the drop `levels.poly_level_drop`, and the bootstrapping
-    /// runs each step at the precision of `levels` (see [`GBFVBootstrappingLevels`]).
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Self::prepare`], a schedule with another number of CoeffToSlot or deferred
-    /// SlotToCoeff stages than the setup, and a precision of zero or above the precision `k` of
-    /// `ct_infos`.
-    pub fn prepare_with_levels<A: GLWEInfos>(
         &self,
         module: &Module<BE>,
         ct_infos: &A,
@@ -617,19 +593,6 @@ where
                 .all(|&level| level.as_u32() > 0 && level <= k),
             "{OP}: every precision of the schedule must be positive and at most the ciphertexts'"
         );
-        self.prepare_scheduled(module, ct_infos, levels, scratch)
-    }
-
-    /// The body of [`Self::prepare`] and [`Self::prepare_with_levels`]: the setup with the
-    /// schedule `levels`, checked by the latter.
-    fn prepare_scheduled<A: GLWEInfos>(
-        &self,
-        module: &Module<BE>,
-        ct_infos: &A,
-        levels: &GBFVBootstrappingLevels,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<GBFVBootstrappingSetupPrepared<BE>> {
-        const OP: &str = "gbfv bootstrapping setup preparation";
         let (n, dim): (usize, usize) = (ct_infos.n().as_usize(), self.params.dim);
         ensure!(
             n.is_power_of_two() && dim <= n && n <= module.n(),
@@ -770,9 +733,8 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
         &self.layout
     }
 
-    /// The precision schedule of the bootstrapping: the caller's
-    /// ([`GBFVBootstrappingSetup::prepare_with_levels`]), or every step at the precision of the
-    /// layout ([`GBFVBootstrappingSetup::prepare`]).
+    /// The precision schedule of the bootstrapping, the one [`GBFVBootstrappingSetup::prepare`]
+    /// took.
     pub fn levels(&self) -> &GBFVBootstrappingLevels {
         &self.levels
     }

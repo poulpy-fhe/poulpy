@@ -18,8 +18,9 @@ use crate::{
     },
     encoding::GBFVSparseMatrix,
     layouts::{
-        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation, GBFVPlaintextModulus,
+        GBFVBootstrappingLevels, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams,
+        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVInfos, GBFVLinearTransformation,
+        GBFVPlaintextModulus,
     },
     oep::{GBFVEncodingImpl, GBFVGridImpl},
     test_suite::helpers::{
@@ -418,7 +419,8 @@ where
     const PREP: &str = "gbfv bootstrapping setup preparation";
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
     let prepare_error = |layout: &GLWELayout, bytes: usize| {
-        let Err(err) = with_scratch::<BE, _>(bytes, |scratch| setup.prepare(module, layout, scratch)) else {
+        let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, layout.k);
+        let Err(err) = with_scratch::<BE, _>(bytes, |scratch| setup.prepare(module, layout, &levels, scratch)) else {
             panic!("the preparation accepted invalid operands");
         };
         err.to_string()
@@ -430,6 +432,6 @@ where
         assert_eq!(prepare_error(&layout, 0), degree, "n={n}");
     }
     let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
-    let bytes: usize = setup.prepare_tmp_bytes(module, &layout);
+    let bytes: usize = setup.prepare_tmp_bytes(module, &layout, &setup.full_levels(layout.k, layout.k));
     assert_eq!(prepare_error(&layout, bytes - 1), format!("{PREP}: scratch below its query"));
 }
