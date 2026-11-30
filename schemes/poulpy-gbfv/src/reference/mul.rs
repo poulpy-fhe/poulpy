@@ -897,21 +897,24 @@ where
     Q: GBFVPlaintextModulusPreparedInfos,
 {
     let a_bytes: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos));
-    let rotations: usize = SPARSE_T_MAX_TERMS;
     let (a_size, t_size): (usize, usize) = (a_infos.size(), ptxt_mod_infos.t_layout().size());
-    let acc_size: usize = a_size + t_size;
-    let accumulate: usize = BE::scratch_aligned(BE::vec_znx_big_bytes_of(a_infos.n().as_usize(), 1, acc_size))
-        + module
-            .cnv_by_const_apply_tmp_bytes(0, acc_size, a_size, t_size)
-            .max(module.cnv_by_const_apply_add_tmp_bytes(0, acc_size, a_size, t_size))
-            .max(module.vec_znx_big_normalize_tmp_bytes());
+    let acc_size: usize = a_size
+        .checked_add(t_size)
+        .expect("gbfv multiplication: limb count overflows usize");
+    let accumulate: Option<usize> = BE::scratch_aligned(BE::vec_znx_big_bytes_of(a_infos.n().as_usize(), 1, acc_size))
+        .checked_add(
+            module
+                .cnv_by_const_apply_tmp_bytes(0, acc_size, a_size, t_size)
+                .max(module.cnv_by_const_apply_add_tmp_bytes(0, acc_size, a_size, t_size))
+                .max(module.vec_znx_big_normalize_tmp_bytes()),
+        );
     [
-        a_bytes,
-        rotations * a_bytes,
-        module.glwe_normalize_tmp_bytes().max(accumulate),
+        Some(a_bytes),
+        SPARSE_T_MAX_TERMS.checked_mul(a_bytes),
+        accumulate.map(|accumulate| module.glwe_normalize_tmp_bytes().max(accumulate)),
     ]
     .into_iter()
-    .try_fold(0usize, usize::checked_add)
+    .try_fold(0usize, |sum, bytes| sum.checked_add(bytes?))
     .expect("gbfv multiplication: scratch size overflows usize")
 }
 
