@@ -1,9 +1,9 @@
 //! CPU implementation of the GBFV encoding extension point.
 //!
 //! The working format is the fixed residue format, so the hooks run the host transform of
-//! [`ZqPlan`] on the residues' 64-bit words and carve nothing from the arena: a modulus of up to
-//! [`MAX_RESIDUE_WORDS`] words is served. A backend instantiates the encoder with
-//! [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
+//! [`ZqPlan`] on the residues' 64-bit words, in a workspace of [`GBFVEncodingPlans::tmp_words`]
+//! words carved from the arena: a modulus of up to [`MAX_RESIDUE_WORDS`] words is served. A
+//! backend instantiates the encoder with [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
 
 use dashu_int::{IBig, UBig, ops::RemEuclid};
 use poulpy_gbfv::layouts::GBFVResidues;
@@ -91,21 +91,23 @@ impl<const L: usize> WordPlans<L> {
     }
 
     /// The coefficients of the polynomial of degree `2^log_n` taking the residue `a[pos]` at
-    /// the transform index `slot_indices[pos]`.
-    fn intt(&self, log_n: usize, slot_indices: &[usize], a: &[u8]) -> Vec<IBig> {
-        let mut work: Vec<[u64; L]> = vec![[0; L]; 1 << log_n];
+    /// the transform index `slot_indices[pos]`, a permutation of the `2^log_n` entries of `work`.
+    fn intt(&self, log_n: usize, slot_indices: &[usize], a: &[u8], work: &mut [[u64; L]]) -> Vec<IBig> {
         for (pos, &index) in slot_indices.iter().enumerate() {
             work[index] = Self::words(&GBFVResidues::<&[u8]>::read_residue(a, pos, L));
         }
-        self.transforms[log_n].zq_intt(&mut work);
+        self.transforms[log_n].zq_intt(work);
         work.iter().map(|words| IBig::from(UBig::from_words(words))).collect()
     }
 
     /// Writes to `res[pos]` the value at the transform index `slot_indices[pos]` of the
-    /// polynomial of degree `2^log_n` with the coefficients `values`, each below the modulus.
-    fn ntt(&self, log_n: usize, slot_indices: &[usize], res: &mut [u8], values: impl Iterator<Item = UBig>) {
-        let mut work: Vec<[u64; L]> = values.map(|value| Self::words(&value)).collect();
-        self.transforms[log_n].zq_ntt(&mut work);
+    /// polynomial of degree `2^log_n` with the coefficients `values`, each below the modulus,
+    /// one per entry of `work`.
+    fn ntt(&self, log_n: usize, slot_indices: &[usize], res: &mut [u8], values: &[IBig], modulus: &IBig, work: &mut [[u64; L]]) {
+        for (words, value) in work.iter_mut().zip(values) {
+            *words = Self::words(&value.rem_euclid(modulus));
+        }
+        self.transforms[log_n].zq_ntt(work);
         for (pos, &index) in slot_indices.iter().enumerate() {
             GBFVResidues::<&[u8]>::write_residue(res, pos, L, &UBig::from_words(&work[index]));
         }
@@ -136,6 +138,7 @@ macro_rules! with_word_plans {
 pub struct GBFVEncodingPlans {
     transforms: Transforms,
     slot_indices: Vec<Vec<usize>>,
+    limbs: usize,
     modulus: IBig,
 }
 
@@ -146,7 +149,8 @@ impl GBFVEncodingPlans {
     ///
     /// On a modulus wider than [`MAX_RESIDUE_WORDS`] words, and as [`ZqPlan`] does.
     pub fn new(q: &UBig, roots: &[UBig]) -> Self {
-        let transforms: Transforms = match GBFVResidues::<&[u8]>::residue_limbs(q) {
+        let limbs: usize = GBFVResidues::<&[u8]>::residue_limbs(q);
+        let transforms: Transforms = match limbs {
             1 => Transforms::W1(WordPlans::new(q, roots)),
             2 => Transforms::W2(WordPlans::new(q, roots)),
             3 => Transforms::W3(WordPlans::new(q, roots)),
@@ -156,25 +160,46 @@ impl GBFVEncodingPlans {
         Self {
             transforms,
             slot_indices: (0..roots.len()).map(slot_ntt_indices).collect(),
+            limbs,
             modulus: IBig::from(q.clone()),
         }
     }
 
-    /// Writes to `res` the coefficients of the polynomial taking the slot values `a`.
-    pub fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8]) {
-        let log_n: usize = res.n().trailing_zeros() as usize;
+    /// Words of the workspace [`Self::encode_slots`] and [`Self::decode_slots`] take at degree
+    /// `n`: one residue per coefficient.
+    pub fn tmp_words(&self, n: usize) -> usize {
+        n.checked_mul(self.limbs)
+            .expect("gbfv encoding: workspace size overflows usize")
+    }
+
+    /// Writes to `res` the coefficients of the polynomial taking the slot values `a`, in the
+    /// workspace `tmp` of at least [`Self::tmp_words`] words.
+    pub fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8], tmp: &mut [u64]) {
+        let n: usize = res.n();
+        let log_n: usize = n.trailing_zeros() as usize;
         let slot_indices: &[usize] = &self.slot_indices[log_n];
-        let mut values: Vec<IBig> = with_word_plans!(&self.transforms, plans => plans.intt(log_n, slot_indices, a));
+        let tmp: &mut [u64] = self.workspace(tmp, n);
+        let mut values: Vec<IBig> =
+            with_word_plans!(&self.transforms, plans => plans.intt(log_n, slot_indices, a, bytemuck::cast_slice_mut(tmp)));
         write_column(res, 0, base2k, &mut values);
     }
 
-    /// Writes to `res` the slot values of the polynomial `a`.
-    pub fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize) {
-        let log_n: usize = a.n().trailing_zeros() as usize;
+    /// Writes to `res` the slot values of the polynomial `a`, in the workspace `tmp` of at least
+    /// [`Self::tmp_words`] words.
+    pub fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize, tmp: &mut [u64]) {
+        let n: usize = a.n();
+        let log_n: usize = n.trailing_zeros() as usize;
         let slot_indices: &[usize] = &self.slot_indices[log_n];
+        let tmp: &mut [u64] = self.workspace(tmp, n);
         let column: Vec<IBig> = read_column(a, 0, base2k);
-        let values = column.iter().map(|value| value.rem_euclid(&self.modulus));
-        with_word_plans!(&self.transforms, plans => plans.ntt(log_n, slot_indices, res, values));
+        with_word_plans!(&self.transforms, plans => plans.ntt(log_n, slot_indices, res, &column, &self.modulus, bytemuck::cast_slice_mut(tmp)));
+    }
+
+    /// The first [`Self::tmp_words`] words of `tmp`, at degree `n`.
+    fn workspace<'a>(&self, tmp: &'a mut [u64], n: usize) -> &'a mut [u64] {
+        let words: usize = self.tmp_words(n);
+        assert!(tmp.len() >= words, "gbfv encoding: workspace shorter than its query");
+        &mut tmp[..words]
     }
 }
 
@@ -196,10 +221,13 @@ macro_rules! impl_gbfv_encoding {
 
             fn gbfv_encoding_with_plan_tmp_bytes(
                 _module: &::poulpy_hal::layouts::Module<$be>,
-                _n: usize,
-                _plans: &Self::Plans,
+                n: usize,
+                plans: &Self::Plans,
             ) -> usize {
-                0
+                plans
+                    .tmp_words(n)
+                    .checked_mul(::std::mem::size_of::<u64>())
+                    .expect("gbfv encoding: workspace size overflows usize")
             }
 
             fn gbfv_encode_slots_with_plan(
@@ -207,10 +235,12 @@ macro_rules! impl_gbfv_encoding {
                 plans: &Self::Plans,
                 res: &mut ::poulpy_core::layouts::GLWEBackendMut<'_, $be>,
                 a: &::poulpy_gbfv::layouts::GBFVResiduesBackendRef<'_, $be>,
-                _scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = ::poulpy_core::layouts::LWEInfos::base2k(res).as_usize();
-                plans.encode_slots(res.data_mut(), base2k, a.data());
+                let n: usize = ::poulpy_core::layouts::LWEInfos::n(res).as_usize();
+                let (tmp, _) = $crate::hal_defaults::take_host_typed::<$be, u64>(scratch.borrow(), plans.tmp_words(n));
+                plans.encode_slots(res.data_mut(), base2k, a.data(), tmp);
             }
 
             fn gbfv_decode_slots_with_plan(
@@ -218,10 +248,12 @@ macro_rules! impl_gbfv_encoding {
                 plans: &Self::Plans,
                 res: &mut ::poulpy_gbfv::layouts::GBFVResiduesBackendMut<'_, $be>,
                 a: &::poulpy_core::layouts::GLWEBackendRef<'_, $be>,
-                _scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) {
                 let base2k: usize = ::poulpy_core::layouts::LWEInfos::base2k(a).as_usize();
-                plans.decode_slots(res.data_mut(), a.data(), base2k);
+                let n: usize = ::poulpy_core::layouts::LWEInfos::n(a).as_usize();
+                let (tmp, _) = $crate::hal_defaults::take_host_typed::<$be, u64>(scratch.borrow(), plans.tmp_words(n));
+                plans.decode_slots(res.data_mut(), a.data(), base2k, tmp);
             }
         }
     };
