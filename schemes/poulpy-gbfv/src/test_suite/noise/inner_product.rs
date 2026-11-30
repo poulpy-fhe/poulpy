@@ -11,15 +11,17 @@ use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::GBFVInnerProductOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVInnerProductImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
+        encoding::magma_modulus,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSwitchingKey,
             RawSecret, decrypt,
         },
         inner_product::InnerProductTestOps,
+        mul::MulTestOps,
     },
 };
 
@@ -108,10 +110,10 @@ where
 }
 
 /// `gbfv_inner_product` refuses, before writing the destination: a ciphertext that records no
-/// plaintext modulus or one whose powers do not give the grid's modulus, a zero sparse
-/// precision, a dense-to-sparse key that does not cover the sparse ciphertext, a sparse-to-dense
-/// key that does not cover the destination, a destination of another rank and an arena below
-/// the query.
+/// plaintext modulus, one whose powers do not give the grid's modulus or one that is not an
+/// integer, a zero sparse precision, a dense-to-sparse key that does not cover the sparse
+/// ciphertext, a sparse-to-dense key that does not cover the destination, either key of another
+/// degree, `base2k` or rank, a destination of another rank and an arena below the query.
 pub fn test_gbfv_inner_product_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVInnerProductImpl,
@@ -207,6 +209,78 @@ where
         Some(0),
         "the switching key does not cover the input",
     );
+    // `X - 2` of characteristic `p`: `M = p^2`, but `t` is not an integer.
+    let mut polynomial: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
+    polynomial.set_ptxt_mod(Arc::new(magma_modulus()));
+    refused(
+        &mut dst,
+        &polynomial,
+        &grid,
+        sparse_k,
+        keys,
+        Some(0),
+        "the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext",
+    );
+    // Encapsulation keys of another degree, digit width or rank, in either position.
+    let half: GLWELayout = TestLayouts::ct_at(n / 2, 1, 8 * CT_BASE2K);
+    let (raw_half, _) = module.secret_pair(&half, 1);
+    let rank_two: GLWELayout = TestLayouts::ct_at(n, 2, 8 * CT_BASE2K);
+    let (raw_rank_two, _) = module.secret_pair(&rank_two, 1);
+    let others = [
+        (
+            encapsulation_keys(
+                module,
+                &TestLayouts::switching_key(&TestLayouts::ct_at(n / 2, 1, sparse_k), CT_BASE2K),
+                &TestLayouts::switching_key(&half, CT_BASE2K),
+                &raw_half,
+                16,
+                7,
+            ),
+            "switching key and ciphertext degrees differ",
+        ),
+        (
+            encapsulation_keys(
+                module,
+                &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), 16),
+                &TestLayouts::switching_key(&layout, 16),
+                &raw,
+                16,
+                8,
+            ),
+            "switching key and ciphertext base2k differ",
+        ),
+        (
+            encapsulation_keys(
+                module,
+                &TestLayouts::switching_key(&TestLayouts::ct_at(n, 2, sparse_k), CT_BASE2K),
+                &TestLayouts::switching_key(&rank_two, CT_BASE2K),
+                &raw_rank_two,
+                16,
+                9,
+            ),
+            "switching key and ciphertext ranks differ",
+        ),
+    ];
+    for ((other_dense_to_sparse, other_sparse_to_dense), message) in &others {
+        refused(
+            &mut dst,
+            &ct,
+            &grid,
+            sparse_k,
+            (other_dense_to_sparse, &sparse_to_dense),
+            Some(0),
+            message,
+        );
+        refused(
+            &mut dst,
+            &ct,
+            &grid,
+            sparse_k,
+            (&dense_to_sparse, other_sparse_to_dense),
+            Some(0),
+            message,
+        );
+    }
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 8 * CT_BASE2K));
     refused(
         &mut rank2,

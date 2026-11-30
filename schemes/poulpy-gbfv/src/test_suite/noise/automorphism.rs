@@ -2,7 +2,7 @@
 
 use dashu_int::IBig;
 use poulpy_core::{
-    layouts::{GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos},
+    layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::Module;
@@ -97,7 +97,8 @@ where
 
 /// An automorphism refuses, before writing: a ciphertext without a plaintext modulus, an even
 /// Galois element, one that is not `1` modulo the index of the plaintext modulus, a key store
-/// without its key, a destination of another rank, and an arena below its query.
+/// without its key, a key of another degree, `base2k` or rank, a destination of another rank, and
+/// an arena below its query.
 pub fn test_gbfv_automorphism_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAutomorphismImpl,
@@ -150,6 +151,28 @@ where
         "gbfv_automorphism: ciphertext operand and destination ranks differ",
         |dst| into(33, dst, &ct, 0),
     );
+    for (key_layout, message) in [
+        (
+            TestLayouts::ct(n / 2, 1),
+            "gbfv_automorphism: automorphism key and ciphertext degrees differ",
+        ),
+        (
+            GLWELayout {
+                base2k: Base2K(16),
+                ..layout
+            },
+            "gbfv_automorphism: automorphism key and ciphertext base2k differ",
+        ),
+        (
+            TestLayouts::ct(n, 2),
+            "gbfv_automorphism: automorphism key and ciphertext ranks differ",
+        ),
+    ] {
+        let other = module.automorphism_keys(&key_layout, 1, &[33]);
+        CiphertextState::assert_refused::<BE>(&mut dst, false, message, |dst| {
+            with_scratch::<BE, _>(0, |scratch| module.gbfv_automorphism(33, dst, &ct, &other, scratch))
+        });
+    }
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_automorphism: scratch below its query", |dst| {
         into(33, dst, &ct, bytes - 1)
     });

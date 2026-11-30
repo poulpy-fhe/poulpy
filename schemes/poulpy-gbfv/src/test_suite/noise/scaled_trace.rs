@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use dashu_int::IBig;
 use poulpy_core::{
-    layouts::{Degree, GLWEAutomorphismKeyPrepared, GLWELayout, IntPolyInfos, LWEInfos},
+    layouts::{Base2K, Degree, GLWEAutomorphismKeyPrepared, GLWELayout, IntPolyInfos, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::Module;
@@ -89,7 +89,8 @@ where
 /// `gbfv_scaled_trace` and `gbfv_scaled_trace_assign` refuse, leaving the destination unchanged, a
 /// ciphertext that records no plaintext modulus, a destination of another rank, a subring degree
 /// that is not a power of two or exceeds the degree, a subring that does not hold `t`, a missing
-/// key and an arena below the query.
+/// key at each of the elements, keys of another degree, `base2k` or rank and an arena below the
+/// query.
 pub fn test_gbfv_scaled_trace_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
@@ -145,15 +146,32 @@ where
     refused(&mut dst, &ct, 2 * n, &keys, 0, degree);
     refused(&mut dst, &ct, 8, &keys, 0, "the subring must hold the plaintext modulus");
     let mut partial = module.automorphism_keys(&layout, 1, &galois);
-    partial.remove(&galois[1]);
-    refused(
-        &mut dst,
-        &ct,
-        16,
-        &partial,
-        0,
-        &format!("no automorphism key for X -> X^{} covering the input", galois[1]),
-    );
+    for &g in &galois {
+        let key = partial.remove(&g).expect("a key per element");
+        refused(
+            &mut dst,
+            &ct,
+            16,
+            &partial,
+            0,
+            &format!("no automorphism key for X -> X^{g} covering the input"),
+        );
+        partial.insert(g, key);
+    }
+    for (key_layout, message) in [
+        (TestLayouts::ct(n / 2, 1), "automorphism key and ciphertext degrees differ"),
+        (
+            GLWELayout {
+                base2k: Base2K(16),
+                ..layout
+            },
+            "automorphism key and ciphertext base2k differ",
+        ),
+        (TestLayouts::ct(n, 2), "automorphism key and ciphertext ranks differ"),
+    ] {
+        let other = module.automorphism_keys(&key_layout, 1, &galois);
+        refused(&mut dst, &ct, 16, &other, 0, message);
+    }
     refused(&mut dst, &ct, 16, &keys, bytes - 1, "scratch below its query");
     if BE::MIN_DEGREE > 1 {
         let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
