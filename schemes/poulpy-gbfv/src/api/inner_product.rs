@@ -40,7 +40,6 @@ pub trait GBFVInnerProductOps<BE: GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_inner_product`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos`, the sparse precision `sparse_k` and keys of the
     /// layouts of `dense_to_sparse_infos` and `sparse_to_dense_infos`.
-    #[allow(clippy::too_many_arguments)]
     fn gbfv_inner_product_tmp_bytes<R, A, K1, K2>(
         &self,
         sparse_k: TorusPrecision,

@@ -34,7 +34,6 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_inner_product_reference`]: the sparse ciphertext beside the
     /// larger of its key switch, into it or in place, the shift that normalizes the input into
     /// it and the rounding, or the switch of the destination back to the dense secret.
-    #[allow(clippy::too_many_arguments)]
     fn gbfv_inner_product_tmp_bytes_reference<R, A, K1, K2>(
         &self,
         sparse_k: TorusPrecision,

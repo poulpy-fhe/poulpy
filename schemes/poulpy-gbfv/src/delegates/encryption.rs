@@ -28,7 +28,6 @@ impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
         BE::gbfv_encrypt_sk_tmp_bytes(self, ct_infos, pt_infos, ptxt_mod_infos)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn gbfv_encrypt_sk<C, P, S>(
         &self,
         ct: &mut C,
