@@ -27,7 +27,7 @@ pub use inner_product::{GBFVInnerProductImpl, impl_gbfv_inner_product_reference_
 pub use linear_transformation::{GBFVLinearTransformationImpl, impl_gbfv_linear_transformation_reference_full};
 pub use mod_switch::{GBFVModSwitchImpl, impl_gbfv_mod_switch_reference_full};
 pub use mul::{GBFVMulImpl, impl_gbfv_mul_reference_full};
-pub use polynomial_evaluation::{GBFVPolynomialEvaluationImpl, impl_gbfv_polynomial_evaluation_derived_full};
+pub use polynomial_evaluation::{GBFVPolynomialEvaluationImpl, impl_gbfv_polynomial_evaluation_reference_full};
 pub use scaled_trace::{GBFVScaledTraceImpl, impl_gbfv_scaled_trace_reference_full};
 
 /// Selects the reference or derived implementation of every GBFV family but the two with a
@@ -45,7 +45,7 @@ macro_rules! impl_gbfv_reference_full {
         $crate::impl_gbfv_mul_reference_full!($be);
         $crate::impl_gbfv_automorphism_reference_full!($be);
         $crate::impl_gbfv_linear_transformation_reference_full!($be);
-        $crate::impl_gbfv_polynomial_evaluation_derived_full!($be);
+        $crate::impl_gbfv_polynomial_evaluation_reference_full!($be);
         $crate::impl_gbfv_mod_switch_reference_full!($be);
         $crate::impl_gbfv_inner_product_reference_full!($be);
         $crate::impl_gbfv_bootstrapping_reference_full!($be);

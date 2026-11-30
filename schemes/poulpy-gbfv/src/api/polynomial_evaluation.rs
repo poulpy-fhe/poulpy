@@ -38,9 +38,11 @@ use crate::layouts::{
 /// only the powers of its parity in the baby steps.
 ///
 /// Both operations go through the extension point
-/// [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), whose default bodies compose the
-/// GBFV operations through the selected backend. The intermediates of the evaluation, the
-/// powers and the baby steps, are allocated, as in the CKKS evaluation.
+/// [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), whose reference, selected with
+/// [`impl_gbfv_polynomial_evaluation_reference_full!`](crate::impl_gbfv_polynomial_evaluation_reference_full),
+/// composes the GBFV operations through the selected backend with the core BSGS engine. The
+/// intermediates of the evaluation, the powers and the baby steps, are allocated, as in the CKKS
+/// evaluation.
 ///
 /// # Errors
 ///

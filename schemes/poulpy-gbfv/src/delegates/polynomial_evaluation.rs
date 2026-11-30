@@ -1,50 +1,24 @@
 use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
-    api::{GLWEBytesOf, GLWEPlaintextBytesOf, GLWEPolynomialEvaluation},
-    layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, ModuleCoreAlloc},
+    api::GLWEPlaintextBytesOf,
+    layouts::{GGLWEInfos, GLWEInfos, GLWEPlaintextAlloc, GetTensorKey, ModuleCoreAlloc},
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecBytesOf},
+    api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Module, ScratchArena},
 };
 
 use crate::{
-    api::{
-        GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
-        GBFVRightOperandPreparedFactory,
-    },
+    api::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef,
-        GBFVPolynomialPrepared,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
     oep::GBFVPolynomialEvaluationImpl,
 };
 
-impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Module<BE>
-where
-    Module<BE>: GBFVCiphertextAlloc<BE>
-        + GBFVLeftOperandPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>
-        + GBFVRightOperandPreparedFactory<BE>
-        + GBFVPlaintextScaledAlloc<BE>
-        + GBFVAddOps<BE>
-        + GLWEPlaintextAlloc
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GLWEZero<BE>
-        + GLWEShift<BE>
-        + GLWEPolynomialEvaluation<BE>
-        + GLWEMulPlain<BE>
-        + GLWEMulPreparedPlainSum<BE>
-        + CnvOps<BE>
-        + CnvPVecBytesOf
-        + GLWENormalize<BE>
-        + GLWEBytesOf<BE>
-        + GLWEPlaintextBytesOf<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-{
+impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Module<BE> {
     fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
@@ -82,25 +56,11 @@ where
 
 impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialPreparedFactory<BE> for Module<BE>
 where
-    Module<BE>: GBFVCiphertextAlloc<BE>
-        + GBFVLeftOperandPreparedFactory<BE>
-        + GBFVPlaintextAlloc<BE>
-        + GBFVRightOperandPreparedFactory<BE>
-        + GBFVPlaintextScaledAlloc<BE>
-        + GBFVAddOps<BE>
-        + GLWEPlaintextAlloc
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GLWEZero<BE>
-        + GLWEShift<BE>
-        + GLWEPolynomialEvaluation<BE>
-        + GLWEMulPlain<BE>
-        + GLWEMulPreparedPlainSum<BE>
-        + CnvOps<BE>
+    Module<BE>: CnvPVecAlloc<BE>
         + CnvPVecBytesOf
-        + GLWENormalize<BE>
-        + GLWEBytesOf<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWEPlaintextAlloc
         + GLWEPlaintextBytesOf<BE>,
-    GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
     fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
     where

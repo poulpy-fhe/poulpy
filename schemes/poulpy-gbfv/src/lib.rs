@@ -74,6 +74,7 @@ pub mod reference;
 #[doc(hidden)]
 pub mod __private {
     pub use anyhow;
+    pub use dashu_int;
 }
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_suite;

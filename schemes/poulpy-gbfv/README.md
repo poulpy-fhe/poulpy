@@ -64,7 +64,7 @@ The crate currently exposes:
 - `GBFVPolynomialEvaluationOps`: homomorphic evaluation of polynomials with integer coefficients,
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
   through the core BSGS engine with GBFV operations, through the extension point
-  `GBFVPolynomialEvaluationImpl`, whose default bodies compose the GBFV operations;
+  `GBFVPolynomialEvaluationImpl`, whose reference composes the GBFV operations;
 - `bootstrapping`: the calibration of the precision schedule (`GBFVBootstrappingCalibration`,
   `GBFVCalibratedLevels`), and, crate-visible, the host generators the setup builds its material
   with: the constants (`beta = p / t`, its square and the multipliers folded into the linear

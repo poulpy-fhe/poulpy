@@ -12,6 +12,7 @@ pub mod inner_product;
 pub mod linear_transformation;
 pub mod mod_switch;
 pub mod mul;
+pub mod polynomial_evaluation;
 pub mod scaled_trace;
 
 pub use add::GBFVAddReference;
@@ -22,4 +23,5 @@ pub use inner_product::GBFVInnerProductReference;
 pub use linear_transformation::GBFVLinearTransformationReference;
 pub use mod_switch::GBFVModSwitchReference;
 pub use mul::GBFVMulReference;
+pub use polynomial_evaluation::GBFVPolynomialEvaluationReference;
 pub use scaled_trace::GBFVScaledTraceReference;
