@@ -3,81 +3,61 @@
 use std::sync::Arc;
 
 use dashu_int::IBig;
-use poulpy_core::layouts::{
-    Base2K, Basis, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendRef, LWEInfos,
-    ModuleCoreAlloc, Parity, Rank, SplitStrategy, TorusPrecision,
-};
+use poulpy_core::layouts::{Basis, GLWEPlaintextAlloc, ModuleCoreAlloc, Parity, SplitStrategy, TorusPrecision};
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
 use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextPrepared, GBFVPlaintextScaled};
 use crate::layouts::GBFVPlaintextModulusPreparedInfos;
 
+/// One coefficient of a [`GBFVPolynomialBabyStep`], precomputed for the plaintext modulus `t`:
+/// the coefficient operand of the core BSGS engine.
+pub enum GBFVPolynomialCoefficient<BE: Backend> {
+    /// A zero coefficient: nothing is added or multiplied.
+    Zero,
+    /// A non-zero constant term, scaled onto the torus as the addend of a ciphertext.
+    Constant(GBFVPlaintextScaled<BE>),
+    /// A non-zero coefficient of a power `x^i`, `i >= 1`: the constant reduced modulo `t` and
+    /// prepared as the multiplier of a ciphertext.
+    Term(GBFVPlaintextPrepared<BE>),
+}
+
 /// One baby step of a [`GBFVPolynomialPrepared`]: the coefficients of the powers `x^0` to
-/// `x^(len - 1)` of one block of the polynomial, precomputed for the plaintext modulus `t`.
-///
-/// The coefficient of each non-zero power `x^i`, `i >= 1`, is the constant reduced modulo `t`
-/// and prepared as the multiplier of a ciphertext ([`GBFVPlaintextPrepared`]); a non-zero
-/// constant term is scaled onto the torus as the addend of a ciphertext
-/// ([`GBFVPlaintextScaled`]). It is the coefficient operand of the core BSGS engine, which
-/// reads its degree through its infos, `n = len`; the products and sums read the precomputed
-/// coefficients, never the backend view.
+/// `x^(len - 1)` of one block of the polynomial, which the core BSGS engine reads as a slice
+/// ([`Self::coefficients`]).
 pub struct GBFVPolynomialBabyStep<BE: Backend> {
-    pub(crate) constant: Option<GBFVPlaintextScaled<BE>>,
-    pub(crate) terms: Vec<Option<GBFVPlaintextPrepared<BE>>>,
-    /// The backend view the engine's operand bound asks for: one zero coefficient.
-    pub(crate) view: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
+    pub(crate) coeffs: Vec<GBFVPolynomialCoefficient<BE>>,
 }
 
 impl<BE: Backend> GBFVPolynomialBabyStep<BE> {
     /// The number of coefficients of the block, `x^0` to `x^(len - 1)`.
     pub fn len(&self) -> usize {
-        self.terms.len()
+        self.coeffs.len()
     }
 
     /// Whether the block has no coefficient.
     pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
+        self.coeffs.is_empty()
+    }
+
+    /// The coefficients of `x^0` to `x^(len - 1)`.
+    pub fn coefficients(&self) -> &[GBFVPolynomialCoefficient<BE>] {
+        &self.coeffs
     }
 
     /// The scaled constant term, if non-zero.
     pub fn constant(&self) -> Option<&GBFVPlaintextScaled<BE>> {
-        self.constant.as_ref()
+        match self.coeffs.first() {
+            Some(GBFVPolynomialCoefficient::Constant(constant)) => Some(constant),
+            _ => None,
+        }
     }
 
     /// The prepared coefficient of `x^i`, `i >= 1`, if non-zero.
     pub fn term(&self, i: usize) -> Option<&GBFVPlaintextPrepared<BE>> {
-        self.terms.get(i).and_then(Option::as_ref)
-    }
-}
-
-impl<BE: Backend> LWEInfos for GBFVPolynomialBabyStep<BE> {
-    /// The number of coefficients of the block, which the engine reads as its degree plus one.
-    fn n(&self) -> Degree {
-        Degree(self.terms.len() as u32)
-    }
-
-    fn base2k(&self) -> Base2K {
-        self.view.base2k()
-    }
-
-    fn max_size(&self) -> usize {
-        self.view.max_size()
-    }
-
-    fn k(&self) -> TorusPrecision {
-        self.view.k()
-    }
-}
-
-impl<BE: Backend> GLWEInfos for GBFVPolynomialBabyStep<BE> {
-    fn rank(&self) -> Rank {
-        Rank(0)
-    }
-}
-
-impl<BE: Backend> GLWEToBackendRef<BE> for GBFVPolynomialBabyStep<BE> {
-    fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord> {
-        GLWEToBackendRef::<BE>::to_backend_ref(&self.view)
+        match self.coeffs.get(i) {
+            Some(GBFVPolynomialCoefficient::Term(term)) => Some(term),
+            _ => None,
+        }
     }
 }
 
@@ -133,18 +113,17 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
             .map(|start| {
                 let len: usize = base.min(degree + 1 - start);
                 GBFVPolynomialBabyStep {
-                    constant: non_zero(start).then(|| GBFVPlaintextScaled::alloc_from_infos(module, infos)),
-                    terms: std::iter::once(None)
-                        .chain(
-                            (start + 1..start + len)
-                                .map(|i| non_zero(i).then(|| GBFVPlaintextPrepared::alloc_from_infos(module, infos))),
-                        )
+                    coeffs: (start..start + len)
+                        .map(|i| match (non_zero(i), i == start) {
+                            (false, _) => GBFVPolynomialCoefficient::Zero,
+                            (true, true) => {
+                                GBFVPolynomialCoefficient::Constant(GBFVPlaintextScaled::alloc_from_infos(module, infos))
+                            }
+                            (true, false) => {
+                                GBFVPolynomialCoefficient::Term(GBFVPlaintextPrepared::alloc_from_infos(module, infos))
+                            }
+                        })
                         .collect(),
-                    view: module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
-                        n: Degree(1),
-                        base2k: infos.base2k(),
-                        k: TorusPrecision(infos.base2k().as_u32()),
-                    }),
                 }
             })
             .collect();
