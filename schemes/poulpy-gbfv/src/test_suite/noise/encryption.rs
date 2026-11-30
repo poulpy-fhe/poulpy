@@ -11,7 +11,10 @@ use poulpy_core::{
     layouts::{GLWELayout, GLWESecretPrepared, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::{
+    layouts::{DataView, Module},
+    source::Source,
+};
 
 use crate::{
     api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory},
@@ -208,6 +211,43 @@ where
         prepared_outputs(module, &refilled, &sk) == before,
         "a refused preparation changed the context"
     );
+}
+
+/// The byte count of a prepared plaintext modulus is what its allocation holds: the inverse of
+/// `t`, `t` and its three constants, for every test modulus at both digit widths and two
+/// precisions.
+pub fn test_gbfv_plaintext_modulus_prepared_bytes_of_from_infos<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    for ptxt_mod in TestModuli::encryption() {
+        for base2k in BASE2K {
+            for k in [3 * base2k, 8 * base2k - 5] {
+                let layout: GLWELayout = GLWELayout {
+                    base2k: base2k.into(),
+                    k: k.into(),
+                    ..TestLayouts::ct(module.n(), 1)
+                };
+                let infos = ptxt_mod.prepared_layout(&layout, TorusPrecision(64));
+                let prepared: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&infos);
+                // The allocator pads a buffer to its alignment: the constants of one limb count by their shape.
+                let allocated: usize = BE::len_bytes(prepared.tau().data())
+                    + BE::len_bytes(prepared.t().data())
+                    + prepared
+                        .t_term_coeffs()
+                        .iter()
+                        .map(|c| BE::vec_znx_bytes_of(c.data().n(), c.data().cols(), c.data().size()))
+                        .sum::<usize>();
+                assert_eq!(
+                    module.gbfv_plaintext_modulus_prepared_bytes_of_from_infos(&infos),
+                    allocated,
+                    "t={:?}, base2k={base2k}, k={k}",
+                    ptxt_mod.ptxt_mod()
+                );
+            }
+        }
+    }
 }
 
 /// Asserts that encrypting `pt` into `ct` in an arena of `bytes` is refused with `message`,

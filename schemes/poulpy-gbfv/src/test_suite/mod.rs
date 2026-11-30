@@ -317,6 +317,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_plaintext_modulus_prepared_bytes_of_from_infos() {
+                noise::encryption::test_gbfv_plaintext_modulus_prepared_bytes_of_from_infos(&module());
+            }
+
+            #[test]
             fn gbfv_encrypt_sk_rejects_invalid_operands() {
                 noise::encryption::test_gbfv_encrypt_sk_rejects_invalid_operands(&module());
             }

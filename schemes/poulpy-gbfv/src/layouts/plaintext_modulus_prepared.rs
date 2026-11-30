@@ -82,6 +82,15 @@ pub trait GBFVPlaintextModulusPreparedInfos {
         }
     }
 
+    /// The integer plaintext holding one coefficient of a sparse `t`: degree 1, on the limbs of
+    /// [`Self::t_layout`].
+    fn t_term_layout(&self) -> GLWEPlaintextLayout {
+        GLWEPlaintextLayout {
+            n: Degree(1),
+            ..self.t_layout()
+        }
+    }
+
     /// The torus plaintext an encryption scales the message into: the ciphertext layout
     /// without its mask.
     fn scaled_layout(&self) -> GLWEPlaintextLayout {
@@ -230,12 +239,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
             tau: module.cnv_pvec_left_alloc(n, 1, infos.tau_layout().size(), PrepareHint::Reuse),
             t: module.cnv_pvec_right_alloc(n, 1, infos.t_layout().size(), PrepareHint::Reuse),
             t_term_coeffs: (0..SPARSE_T_MAX_TERMS)
-                .map(|_| {
-                    module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
-                        n: Degree(1),
-                        ..infos.t_layout()
-                    })
-                })
+                .map(|_| module.glwe_plaintext_alloc_from_infos(&infos.t_term_layout()))
                 .collect(),
             t_terms: Vec::new(),
             layout: GBFVPlaintextModulusPreparedLayout {
@@ -269,11 +273,10 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
         &self.t
     }
 
-    /// The coefficients of the terms of a `t` of at most `SPARSE_T_MAX_TERMS` terms, in the order
-    /// of [`Self::t_terms`]: each a constant, a plaintext of degree 1 at the `base2k` of the
-    /// ciphertext layout on the limbs of
-    /// [`t_layout`](GBFVPlaintextModulusPreparedInfos::t_layout). Those past the terms of `t`,
-    /// and all of them for a denser `t`, are unspecified.
+    /// The coefficients of the terms of a `t` of at most three terms, in the order of
+    /// [`Self::t_terms`]: three constants, each a plaintext of the layout
+    /// [`t_term_layout`](GBFVPlaintextModulusPreparedInfos::t_term_layout). Those past the terms of
+    /// `t`, and all of them for a denser `t`, are unspecified.
     pub fn t_term_coeffs(&self) -> &[GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>] {
         &self.t_term_coeffs
     }
