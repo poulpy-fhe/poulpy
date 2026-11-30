@@ -53,8 +53,8 @@ where
 /// encapsulation keys, decrypts under `p^2` to `p m + e'` on the grid of `p^2` and under
 /// `p` to `m + e'` on the grid of `p`, `|e'| <= h / 2 + 2` for a sparse secret of `h` non-zero
 /// coefficients: the rounding errors times the sparse secret, the error of the switches being
-/// negligible. For `p = 2^16 + 1` and `p = 29 * 2^57 + 1`; the result records the grid's
-/// modulus.
+/// negligible. For `p = 2^16 + 1` and `p = 29 * 2^57 + 1`, an input wider than the sparse
+/// precision and one at it; the result records the grid's modulus.
 pub fn test_gbfv_inner_product<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVInnerProductImpl,
@@ -78,32 +78,35 @@ where
             5,
         );
         let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 89, 52));
-        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        module.encrypt(
-            &mut ct,
-            &pt,
-            &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
-            &sk,
-            &mut sources,
-        );
-        for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
-            let m: IBig = IBig::from(modulus.characteristic().clone());
-            let context: String = format!("p={p}, M={m}");
-            let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
-            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
-            module
-                .inner_product(&grid, &mut dst, &ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
-                .unwrap();
-            assert!(
-                dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, &modulus)),
-                "{context}: must record the grid's modulus"
+        // An input wider than the sparse precision is narrowed before its switch, one at it is not.
+        for a_layout in [layout, TestLayouts::ct_at(n, 1, sparse_k)] {
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a_layout);
+            module.encrypt(
+                &mut ct,
+                &pt,
+                &module.prepare_ptxt_mod(&t, &a_layout, pt.encoded_k()),
+                &sk,
+                &mut sources,
             );
-            let prepared = module.prepare_ptxt_mod(&modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
-            let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
-            for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
-                let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
-                assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");
+            for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
+                let m: IBig = IBig::from(modulus.characteristic().clone());
+                let context: String = format!("p={p}, M={m}, k={}", a_layout.k.as_usize());
+                let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
+                let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
+                module
+                    .inner_product(&grid, &mut dst, &ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
+                    .unwrap();
+                assert!(
+                    dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, &modulus)),
+                    "{context}: must record the grid's modulus"
+                );
+                let prepared = module.prepare_ptxt_mod(&modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
+                let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
+                for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
+                    let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
+                    assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");
+                }
             }
         }
     }
