@@ -31,6 +31,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 
 - **`poulpy-ckks`**: a backend-agnostic leveled CKKS implementation built on **`poulpy-core`** and **`poulpy-hal`**, including polynomial evaluation and bootstrappings.
 - **`poulpy-bin-fhe`**: the binary/gate-level FHE crate built on **`poulpy-core`** and **`poulpy-hal`**. It replaces the former `poulpy-schemes` crate and exposes backend-owned APIs with explicit operation overrides and reusable reference circuits.
+- **`poulpy-gbfv`**: a backend-agnostic GBFV (generalized BFV) implementation built on **`poulpy-core`** and **`poulpy-hal`**, whose plaintext modulus is a ring element: batch encoding, leveled arithmetic, linear transformations, polynomial evaluation and bootstrapping.
 
 ### [`libs/`](libs): libraries built on a scheme
 
@@ -67,6 +68,7 @@ poulpy-hal                  ← hardware abstraction: layouts and operation trai
     │   ├── poulpy-libm        ← CKKS math functions (libm-style)
     │   └── poulpy-resnet20    ← encrypted ResNet-20 on CIFAR-10 (example)
     ├── poulpy-bin-fhe        ← binary / gate-level FHE
+    ├── poulpy-gbfv           ← GBFV, BFV over a ring-element plaintext modulus
     └── poulpy-mhe            ← multiparty HE
 
 poulpy-cpu-portable         ← portable scalar backend
@@ -78,7 +80,7 @@ poulpy-cpu-arm              ← NEON/ASIMD-accelerated backend (AArch64)
 poulpy-gpu-portable         ← GPU backend (CUDA, HIP, Metal, Vulkan through CubeCL)
 ```
 
-Backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS and binary-FHE keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.
+Backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS, binary-FHE and GBFV keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.
 
 ### Layer Anatomy
 
@@ -126,6 +128,7 @@ bootstrap another.
 3. Implement the core `*Impl` traits, or use family macros to select reference algorithms and derived defaults.
 4. Optionally, do the same for `poulpy-ckks` using its opt-in macros (`impl_<family>_reference_full!`) or direct OEP trait implementations.
 5. Optionally, do the same for `poulpy-blas` using `impl_blas_reference_full!`, its per-family macros or direct OEP trait implementations; see [implementing BLAS operations](libs/poulpy-blas/docs/blas-contracts.md).
+6. Optionally, do the same for `poulpy-gbfv` using `impl_gbfv_reference_full!` beside the encoding and grid hooks the backend implements; see [implementing GBFV operations](schemes/poulpy-gbfv/docs/gbfv-contracts.md).
 
 A family macro and a handwritten implementation of the same trait are mutually
 exclusive. Use individual family macros when customizing a core backend, and
@@ -133,7 +136,7 @@ validate its implementations with the shared conformance tests. The
 [core backend guide](poulpy-core/docs/core-contracts.md) explains reference
 forwarding, derived defaults, scratch requirements and controlled sampling.
 
-See `poulpy-cpu-portable` for a complete implementation of all five steps. Its
+See `poulpy-cpu-portable` for a complete implementation of all six steps. Its
 [compiled override example](backends/poulpy-cpu-portable/src/tests/delegating_backend.rs)
 checks reference forwarding and dispatch through custom core methods; the
 [encryption example](backends/poulpy-cpu-portable/examples/core_encryption.rs) shows public API use.
@@ -310,6 +313,7 @@ The bivariate representation recovers bit-granular scale and capacity management
 - **`poulpy-ckks`**: https://crates.io/crates/poulpy-ckks
 - **`poulpy-bin-fhe`**: https://crates.io/crates/poulpy-bin-fhe
 - **`poulpy-mhe`**: https://crates.io/crates/poulpy-mhe
+- **`poulpy-gbfv`**: https://crates.io/crates/poulpy-gbfv
 - **`poulpy-blas`**: https://crates.io/crates/poulpy-blas
 - **`poulpy-libm`**: https://crates.io/crates/poulpy-libm
 - **`poulpy-cpu-portable`**: https://crates.io/crates/poulpy-cpu-portable

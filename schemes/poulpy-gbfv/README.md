@@ -112,6 +112,10 @@ and tensor keys. The crate depends on no other scheme crate.
 
 Fallible operations return `anyhow::Result`.
 
+A backend implements the crate's extension points as
+[implementing GBFV operations](docs/gbfv-contracts.md) describes: the families, the plaintext
+modulus ciphertexts record, the residue format and the rules of the encoding and grid hooks.
+
 ## Multithreading
 
 `poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon`, and

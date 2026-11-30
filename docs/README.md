@@ -25,6 +25,10 @@ The [`guides/`](guides) folder holds the guides and design notes, [`spec/`](spec
 - [Replicated Slot Layout](guides/replicated.md): the small-batch scheme of ePrint 2026/2513: a batch replicated across the ring with shaped rounding, its leveled operations, conversions to and from CKKS, bootstrapping, and the presets.
 - [SHIP Bootstrapping](guides/ship.md) — the shallow SHIP half bootstrap: sparse-secret encapsulation, hoisted mux blind rotations, and the product tree, with validated plans, integrated key generation, and real/complex entry points.
 
+## GBFV
+
+- [Implementing GBFV operations](../schemes/poulpy-gbfv/docs/gbfv-contracts.md), the families, the plaintext modulus ciphertexts record, the residue format and the rules of the encoding and grid hooks.
+
 ## BLAS
 
 - [Implementing BLAS operations](../libs/poulpy-blas/docs/blas-contracts.md), the rules every BLAS family shares: batches, key sets and widths, validation and error order, scratch and parallelism.
