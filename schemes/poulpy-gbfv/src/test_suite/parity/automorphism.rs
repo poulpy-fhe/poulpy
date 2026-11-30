@@ -24,7 +24,7 @@ use crate::{
 /// Automorphisms agree on two backends, digit for digit and in their metadata: into a
 /// destination of the ciphertext's precision, in place, and into a narrower one from an
 /// unnormalized ciphertext. The ciphertext is encrypted and the keys generated once, on the
-/// reference, and moved to the tested backend, which prepares its own: the test is independent
+/// reference, and transferred to the tested backend, which prepares its own: the test is independent
 /// of encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_automorphism_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where

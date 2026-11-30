@@ -1,6 +1,6 @@
 //! Cross-backend suite: each test runs one operation on a comparison backend and on the backend under test, over
-//! identical inputs moved from one to the other, each backend preparing its own operands, and compares the outputs
-//! digit for digit with their metadata.
+//! identical inputs, built on each side from the same host values or transferred from the comparison backend, each
+//! backend preparing its own operands, and compares the outputs digit for digit with their metadata.
 //!
 //! One module per family, re-exported here. A backend registers the suite with
 //! [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite) and, for the randomized encryption,

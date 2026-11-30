@@ -25,7 +25,7 @@ use crate::{
 
 /// Plaintext multiplication agrees on two backends, digit for digit and in its metadata: into a
 /// destination of the ciphertext's precision, in place, and into a narrower one from an
-/// unnormalized operand. The ciphertext is encrypted once, on the reference, and moved to the
+/// unnormalized operand. The ciphertext is encrypted once, on the reference, and transferred to the
 /// tested backend: the test is independent of encryption, so it runs under
 /// [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_mul_pt_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
@@ -112,7 +112,7 @@ where
 /// Ciphertext multiplication agrees on two backends, digit for digit and in its metadata: into a
 /// destination of the operands' precision, in place, into a narrower one from an unnormalized
 /// operand, by a prepared ciphertext into and in place, and squaring into and in place. The
-/// ciphertexts are encrypted and the tensor key generated once, on the reference, and moved to
+/// ciphertexts are encrypted and the tensor key generated once, on the reference, and transferred to
 /// the tested backend, which prepares its own: the test is independent of encryption, so it runs
 /// under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_mul_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)

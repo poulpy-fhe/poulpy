@@ -18,7 +18,7 @@ use crate::{
 
 /// Ciphertext and plaintext addition agree on two backends, digit for digit and in their
 /// metadata, into a destination of the operands' precision and into a narrower one from an
-/// unnormalized operand. The ciphertexts are encrypted once, on the reference, and moved to the
+/// unnormalized operand. The ciphertexts are encrypted once, on the reference, and transferred to the
 /// tested backend: the test is independent of encryption, so it runs under
 /// [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_add_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)

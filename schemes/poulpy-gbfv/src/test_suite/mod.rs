@@ -10,8 +10,10 @@
 //!   [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
 //!
 //! The two are complementary: a model is a weak oracle for the digits a backend writes, and parity alone cannot tell
-//! that the comparison backend is right. Both build on the fixtures of the crate-private `helpers` module, of which
-//! the bootstrapping parameter sets and runs are re-exported here for the benchmarks.
+//! that the comparison backend is right. Both build on the fixtures of the crate-private `helpers` module. Re-exported
+//! here: [`GBFVEncryptionTestModule`], the bound the suite functions place on a backend's module, and the
+//! bootstrapping runs and steps the bootstrapping benchmarks time ([`GBFVBootstrappingRun`], [`GBFVBootstrappingStep`],
+//! [`gbfv_bootstrapping_n14_steps`]).
 
 pub(crate) mod helpers;
 pub mod noise;

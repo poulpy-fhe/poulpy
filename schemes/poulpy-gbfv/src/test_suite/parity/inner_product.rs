@@ -21,7 +21,7 @@ use crate::{
 
 /// The inner product gives the same ciphertexts on both backends, on the grids of `p^2` and `p`,
 /// for `p = 2^16 + 1` and `p = 29 * 2^57 + 1`. The ciphertext is encrypted and the encapsulation
-/// keys generated once, on the reference, and moved to the tested backend, which prepares its
+/// keys generated once, on the reference, and transferred to the tested backend, which prepares its
 /// own.
 pub fn test_gbfv_inner_product_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where

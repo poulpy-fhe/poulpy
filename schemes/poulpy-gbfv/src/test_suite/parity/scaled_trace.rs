@@ -23,7 +23,7 @@ use crate::{
 
 /// The scaled trace gives the same ciphertexts on both backends, onto every test subring, into a
 /// destination of the same and of a lower precision and in place. The ciphertext is encrypted
-/// and the keys generated once, on the reference, and moved to the tested backend, which
+/// and the keys generated once, on the reference, and transferred to the tested backend, which
 /// prepares its own.
 pub fn test_gbfv_scaled_trace_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where

@@ -22,7 +22,7 @@ use crate::{
 /// Polynomial evaluation agrees on two backends, digit for digit and in its metadata: the
 /// digit removal polynomial, composed with a ring element, evaluated at a GBFV ciphertext under
 /// `t = (X^32 - 2)^2`. The ciphertext is encrypted and the tensor key generated once, on the
-/// reference, and moved to the tested backend, which prepares its own: the test is independent
+/// reference, and transferred to the tested backend, which prepares its own: the test is independent
 /// of encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
 pub fn test_gbfv_polynomial_eval_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where

@@ -45,7 +45,8 @@ use crate::{
 
 /// Operations the encryption tests run: key generation, GLWE encryption and decryption, the
 /// preparation of the plaintext modulus, the allocation of prepared and scaled plaintexts,
-/// and tensor and automorphism key generation.
+/// and tensor, automorphism and switching key generation. A bound of the suite functions,
+/// blanket-implemented for every module implementing those operations.
 pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     GLWEEncryptSk<BE>
     + GLWEDecrypt<BE>
@@ -455,7 +456,7 @@ where
     budget
 }
 
-/// The ciphertext `ct` of another backend, moved to the backend of `module`, with its plaintext
+/// The ciphertext `ct` of another backend, transferred to the backend of `module`, with its plaintext
 /// modulus.
 pub(crate) fn transfer_ciphertext<BC, BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BC>) -> GBFVCiphertextOwned<BE>
 where
@@ -504,7 +505,7 @@ where
     prepared
 }
 
-/// The tensor key of [`tensor_key`], unprepared: a fixture to move to another backend.
+/// The tensor key of [`tensor_key`], unprepared: a fixture to transfer to another backend.
 pub(crate) fn tensor_key_raw<BE>(
     module: &Module<BE>,
     layout: &GLWELayout,
@@ -578,7 +579,7 @@ where
         .collect()
 }
 
-/// The automorphism keys of [`automorphism_keys`], unprepared: fixtures to move to another
+/// The automorphism keys of [`automorphism_keys`], unprepared: fixtures to transfer to another
 /// backend.
 pub(crate) fn automorphism_keys_raw<BE>(
     module: &Module<BE>,
@@ -687,7 +688,7 @@ where
     prepared
 }
 
-/// The encapsulation keys of [`encapsulation_keys`], unprepared: fixtures to move to another
+/// The encapsulation keys of [`encapsulation_keys`], unprepared: fixtures to transfer to another
 /// backend.
 pub(crate) fn encapsulation_keys_raw<BE>(
     module: &Module<BE>,
@@ -720,7 +721,7 @@ where
     (dense_to_sparse, sparse_to_dense)
 }
 
-/// The switching key `key` of another backend, moved to the backend of `module`.
+/// The switching key `key` of another backend, transferred to the backend of `module`.
 pub(crate) fn transfer_switching_key<BC, BE>(module: &Module<BE>, key: &RawSwitchingKey<BC>) -> RawSwitchingKey<BE>
 where
     BC: Backend<ZnxWord = i64>,
@@ -734,7 +735,7 @@ where
     moved
 }
 
-/// The tensor key `key` of another backend, moved to the backend of `module`.
+/// The tensor key `key` of another backend, transferred to the backend of `module`.
 pub(crate) fn transfer_tensor_key<BC, BE>(
     module: &Module<BE>,
     key: &GLWETensorKey<BC::OwnedBuf, i64>,
@@ -751,7 +752,7 @@ where
     moved
 }
 
-/// The automorphism keys `keys` of another backend, moved to the backend of `module`.
+/// The automorphism keys `keys` of another backend, transferred to the backend of `module`.
 pub(crate) fn transfer_automorphism_keys<BC, BE>(
     module: &Module<BE>,
     keys: &HashMap<i64, GLWEAutomorphismKey<BC::OwnedBuf, i64>>,
