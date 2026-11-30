@@ -14,13 +14,12 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVInnerProductImpl},
     test_suite::helpers::{
-        encoding::pseudo_random,
+        Host, HostCiphertext, TestLayouts,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, PreparedSwitchingKey, RawSecret, ciphertext_state,
-            ct_layout_at, decrypt, dirty, encapsulation_keys_raw, encrypt, flattened_plaintext, prepare, prepare_switching_key,
-            secret_pair, switching_key_layout,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSwitchingKey,
+            RawSecret, decrypt,
         },
-        inner_product::{inner_product, inner_product_sparse_k},
+        inner_product::InnerProductTestOps,
     },
 };
 
@@ -40,17 +39,11 @@ where
     BE: Backend<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let (dense_to_sparse, sparse_to_dense) = encapsulation_keys_raw(
-        module,
-        dense_to_sparse_layout,
-        sparse_to_dense_layout,
-        sk,
-        hamming_weight,
-        seed,
-    );
+    let (dense_to_sparse, sparse_to_dense) =
+        module.encapsulation_keys_raw(dense_to_sparse_layout, sparse_to_dense_layout, sk, hamming_weight, seed);
     (
-        prepare_switching_key(module, &dense_to_sparse),
-        prepare_switching_key(module, &sparse_to_dense),
+        module.prepare_switching_key(&dense_to_sparse),
+        module.prepare_switching_key(&sparse_to_dense),
     )
 }
 
@@ -67,28 +60,27 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x91);
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout_at(n, 1, 14 * CT_BASE2K);
-    let (raw, sk) = secret_pair(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
+    let (raw, sk) = module.secret_pair(&layout, 1);
     let hamming_weight: usize = 32.min(n / 4);
     let bound: UBig = UBig::from(hamming_weight / 2 + 2);
     for p in [65_537i64, 4_179_340_454_199_820_289] {
         let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
-        let sparse_k: usize = inner_product_sparse_k(&t);
+        let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
         let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(
             module,
-            &switching_key_layout(&ct_layout_at(n, 1, sparse_k), CT_BASE2K),
-            &switching_key_layout(&layout, CT_BASE2K),
+            &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K),
+            &TestLayouts::switching_key(&layout, CT_BASE2K),
             &raw,
             hamming_weight,
             5,
         );
-        let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, p as u64 % 89, 52));
+        let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 89, 52));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(
-            module,
+        module.encrypt(
             &mut ct,
             &pt,
-            &prepare(module, &t, &layout, pt.encoded_k()),
+            &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
             &sk,
             &mut sources,
         );
@@ -97,23 +89,15 @@ where
             let context: String = format!("p={p}, M={m}");
             let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
             let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            dirty::<BE>(&mut dst, 0x5A);
-            inner_product(
-                module,
-                &grid,
-                &mut dst,
-                &ct,
-                sparse_k,
-                &dense_to_sparse,
-                &sparse_to_dense,
-                None,
-            )
-            .unwrap();
+            HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
+            module
+                .inner_product(&grid, &mut dst, &ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
+                .unwrap();
             assert!(
                 dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, &modulus)),
                 "{context}: must record the grid's modulus"
             );
-            let prepared = prepare(module, &modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
+            let prepared = module.prepare_ptxt_mod(&modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
             let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
             for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
                 let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
@@ -136,21 +120,20 @@ where
     const OP: &str = "gbfv_inner_product";
     let mut sources: EncryptionSources = EncryptionSources::new(0x92);
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout_at(n, 1, 8 * CT_BASE2K);
-    let (raw, sk) = secret_pair(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 8 * CT_BASE2K);
+    let (raw, sk) = module.secret_pair(&layout, 1);
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    let sparse_k: usize = inner_product_sparse_k(&t);
-    let sparse_key: GLWESwitchingKeyLayout = switching_key_layout(&ct_layout_at(n, 1, sparse_k), CT_BASE2K);
-    let dense_key: GLWESwitchingKeyLayout = switching_key_layout(&layout, CT_BASE2K);
+    let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
+    let sparse_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K);
+    let dense_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&layout, CT_BASE2K);
     let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(module, &sparse_key, &dense_key, &raw, 16, 6);
     let grid: GBFVGrid<BE> = GBFVGrid::new(module, &Arc::new(t.square().unwrap())).unwrap();
-    let (pt, _) = flattened_plaintext(module, &t, &pseudo_random(n, 3, 52));
+    let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 3, 52));
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(
-        module,
+    module.encrypt(
         &mut ct,
         &pt,
-        &prepare(module, &t, &layout, pt.encoded_k()),
+        &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
         &sk,
         &mut sources,
     );
@@ -162,12 +145,14 @@ where
                    keys: (&PreparedSwitchingKey<BE>, &PreparedSwitchingKey<BE>),
                    bytes: Option<usize>,
                    message: &str| {
-        dirty::<BE>(dst, 0x3C);
-        let before = ciphertext_state::<BE>(dst);
-        let err = inner_product(module, grid, dst, a, sparse_k, keys.0, keys.1, bytes).unwrap_err();
+        HostCiphertext::dirty::<BE>(dst, 0x3C);
+        let before = CiphertextState::of::<BE>(dst);
+        let err = module
+            .inner_product(grid, dst, a, sparse_k, keys.0, keys.1, bytes)
+            .unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
-            ciphertext_state::<BE>(dst) == before,
+            CiphertextState::of::<BE>(dst) == before,
             "{message}: a refused call wrote the destination"
         );
     };
@@ -214,7 +199,7 @@ where
         None,
         "the switching key does not cover the input",
     );
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, 8 * CT_BASE2K));
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 8 * CT_BASE2K));
     refused(
         &mut rank2,
         &ct,

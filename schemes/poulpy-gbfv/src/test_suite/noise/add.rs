@@ -16,12 +16,12 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
-        BASE2K,
-        add::{add_into, add_pt_into, assert_add_refused, scale_plaintext, sum},
-        encoding::{magma_modulus, plaintext_holding, pseudo_random},
+        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        add::AddTestOps,
+        encoding::{EncodingTestOps, magma_modulus},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt, dirty,
-            embedded, encrypt, encryption_moduli, prepare, secret,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
+            decrypt,
         },
     },
 };
@@ -48,20 +48,23 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x0A);
     let n: usize = module.n();
-    let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
-    let sk = secret(module, &layout, 1);
-    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (pseudo_random(n, index as u64, 52), pseudo_random(n, 100 + index as u64, 52));
+    let (layout, narrow): (GLWELayout, GLWELayout) = (TestLayouts::ct(n, 1), TestLayouts::ct_at(n, 1, 5 * CT_BASE2K));
+    let sk = module.secret(&layout, 1);
+    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
+        let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (
+            Host::pseudo_random(n, index as u64, 52),
+            Host::pseudo_random(n, 100 + index as u64, 52),
+        );
         let (pt_a, pt_b) = (
-            plaintext_holding(module, &m_a, CT_BASE2K),
-            plaintext_holding(module, &m_b, CT_BASE2K),
+            module.plaintext_holding(&m_a, CT_BASE2K),
+            module.plaintext_holding(&m_b, CT_BASE2K),
         );
         let pt_k: TorusPrecision = pt_a.encoded_k().max(pt_b.encoded_k());
-        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_k);
-        let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt_k);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt_k);
+        let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &narrow, pt_k);
         let encrypted = |pt: &GBFVPlaintextOwned<BE>, sources: &mut EncryptionSources| {
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, pt, &prepared, &sk, sources);
+            module.encrypt(&mut ct, pt, &prepared, &sk, sources);
             ct
         };
         let (ct_a, ct_b) = (encrypted(&pt_a, &mut sources), encrypted(&pt_b, &mut sources));
@@ -82,33 +85,33 @@ where
         };
 
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BE>(&mut res, 0x5A);
-        add_into(module, &mut res, &ct_a, &ct_b).unwrap();
-        check(&res, &prepared, &sum(&m_a, &m_b), "into");
+        HostCiphertext::dirty::<BE>(&mut res, 0x5A);
+        module.add_into(&mut res, &ct_a, &ct_b).unwrap();
+        check(&res, &prepared, &Host::sum(&m_a, &m_b), "into");
 
         let mut acc: GBFVCiphertextOwned<BE> = encrypted(&pt_a, &mut sources);
         add_assign(module, &mut acc, &ct_b).unwrap();
-        check(&acc, &prepared, &sum(&m_a, &m_b), "assign");
+        check(&acc, &prepared, &Host::sum(&m_a, &m_b), "assign");
 
         // `res` is unnormalized and has more limbs than the narrow destinations.
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&res));
         let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-        dirty::<BE>(&mut res_narrow, 0xA5);
-        add_into(module, &mut res_narrow, &res, &ct_a).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res_narrow, 0xA5);
+        module.add_into(&mut res_narrow, &res, &ct_a).unwrap();
         check(
             &res_narrow,
             &prepared_narrow,
-            &sum(&sum(&m_a, &m_b), &m_a),
+            &Host::sum(&Host::sum(&m_a, &m_b), &m_a),
             "into a narrower destination",
         );
 
         let mut acc_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-        encrypt(module, &mut acc_narrow, &pt_b, &prepared_narrow, &sk, &mut sources);
+        module.encrypt(&mut acc_narrow, &pt_b, &prepared_narrow, &sk, &mut sources);
         add_assign(module, &mut acc_narrow, &res).unwrap();
         check(
             &acc_narrow,
             &prepared_narrow,
-            &sum(&sum(&m_a, &m_b), &m_b),
+            &Host::sum(&Host::sum(&m_a, &m_b), &m_b),
             "assign into a narrower destination",
         );
     }
@@ -124,13 +127,13 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x0B);
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout(n, 1);
-    let sk = secret(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let sk = module.secret(&layout, 1);
     let encrypted = |ptxt_mod: &GBFVPlaintextModulus, sources: &mut EncryptionSources| {
-        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
-        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
+        let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 20), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, sources);
+        module.encrypt(&mut ct, &pt, &prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &mut sources);
@@ -138,60 +141,60 @@ where
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add: operands record different plaintext moduli",
-        |dst| add_into(module, dst, &ct, &other),
+        |dst| module.add_into(dst, &ct, &other),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_add: an operand records no plaintext modulus", |dst| {
-        add_into(module, dst, &fresh, &ct)
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: an operand records no plaintext modulus", |dst| {
+        module.add_into(dst, &fresh, &ct)
     });
     // `dirty` records `X + 7`, another plaintext modulus than `ct`'s.
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_assign: operands record different plaintext moduli",
         |dst| add_assign(module, dst, &ct),
     );
     let mut fresh_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut fresh_dst,
         true,
         "gbfv_add_assign: an operand records no plaintext modulus",
         |dst| add_assign(module, dst, &ct),
     );
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
-    assert_add_refused::<BE>(
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
+    CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_add: first operand and destination ranks differ",
-        |dst| add_into(module, dst, &ct, &ct),
+        |dst| module.add_into(dst, &ct, &ct),
     );
     let mut base2k16: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&GLWELayout {
         base2k: Base2K(16),
         ..layout
     });
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut base2k16,
         false,
         "gbfv_add: first operand and destination base2k differ",
-        |dst| add_into(module, dst, &ct, &ct),
+        |dst| module.add_into(dst, &ct, &ct),
     );
-    let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n / 2, 1));
-    assert_add_refused::<BE>(
+    let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n / 2, 1));
+    CiphertextState::assert_refused::<BE>(
         &mut half,
         false,
         "gbfv_add: first operand and destination degrees differ or exceed the module degree",
-        |dst| add_into(module, dst, &ct, &ct),
+        |dst| module.add_into(dst, &ct, &ct),
     );
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
         with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()) - 1, |scratch| {
             module.gbfv_add(dst, &ct, &ct, scratch)
         })
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &mut sources);
-    assert_add_refused::<BE>(&mut acc, true, "gbfv_add_assign: scratch below its query", |dst| {
+    CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_assign: scratch below its query", |dst| {
         with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(dst.size()) - 1, |scratch| {
             module.gbfv_add_assign(dst, &ct, scratch)
         })
@@ -221,26 +224,26 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x0C);
     let n: usize = module.n();
-    let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
-    let sk = secret(module, &layout, 1);
-    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+    let (layout, narrow): (GLWELayout, GLWELayout) = (TestLayouts::ct(n, 1), TestLayouts::ct_at(n, 1, 5 * CT_BASE2K));
+    let sk = module.secret(&layout, 1);
+    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
         for pt_n in [n, n / 4, 4, 1] {
             let (m_a, m_b): (Vec<IBig>, Vec<IBig>) = (
-                pseudo_random(n, index as u64, 52),
-                pseudo_random(pt_n, 200 + index as u64, 52),
+                Host::pseudo_random(n, index as u64, 52),
+                Host::pseudo_random(pt_n, 200 + index as u64, 52),
             );
             let (pt_a, pt_b) = (
-                plaintext_holding(module, &m_a, CT_BASE2K),
-                plaintext_holding(module, &m_b, CT_BASE2K),
+                module.plaintext_holding(&m_a, CT_BASE2K),
+                module.plaintext_holding(&m_b, CT_BASE2K),
             );
             let pt_k: TorusPrecision = pt_a.encoded_k().max(pt_b.encoded_k());
-            let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_k);
-            let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt_k);
-            let pt_b_scaled: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt_b, &prepared);
-            let pt_b_scaled_narrow: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt_b, &prepared_narrow);
+            let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt_k);
+            let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &narrow, pt_k);
+            let pt_b_scaled: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt_b, &prepared);
+            let pt_b_scaled_narrow: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt_b, &prepared_narrow);
             let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
-            let m_ab: Vec<IBig> = sum(&m_a, &embedded(&m_b, n));
+            module.encrypt(&mut ct_a, &pt_a, &prepared, &sk, &mut sources);
+            let m_ab: Vec<IBig> = Host::sum(&m_a, &Host::embedded(&m_b, n));
             let check =
                 |ct: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
                     let context: String = format!("t={:?}, pt_n={pt_n}, {form}", ptxt_mod.ptxt_mod());
@@ -259,26 +262,26 @@ where
                 };
 
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            dirty::<BE>(&mut res, 0x5A);
-            add_pt_into(module, &mut res, &ct_a, &pt_b_scaled).unwrap();
+            HostCiphertext::dirty::<BE>(&mut res, 0x5A);
+            module.add_pt_into(&mut res, &ct_a, &pt_b_scaled).unwrap();
             check(&res, &prepared, &m_ab, "into");
 
             let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut acc, &pt_a, &prepared, &sk, &mut sources);
+            module.encrypt(&mut acc, &pt_a, &prepared, &sk, &mut sources);
             add_pt_assign(module, &mut acc, &pt_b_scaled).unwrap();
             check(&acc, &prepared, &m_ab, "assign");
 
             // `twice` is unnormalized and has more limbs than the narrow destination.
             let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            add_into(module, &mut twice, &ct_a, &ct_a).unwrap();
+            module.add_into(&mut twice, &ct_a, &ct_a).unwrap();
             assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
             let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-            dirty::<BE>(&mut res_narrow, 0xA5);
-            add_pt_into(module, &mut res_narrow, &twice, &pt_b_scaled_narrow).unwrap();
+            HostCiphertext::dirty::<BE>(&mut res_narrow, 0xA5);
+            module.add_pt_into(&mut res_narrow, &twice, &pt_b_scaled_narrow).unwrap();
             check(
                 &res_narrow,
                 &prepared_narrow,
-                &sum(&m_ab, &m_a),
+                &Host::sum(&m_ab, &m_a),
                 "into a narrower destination",
             );
         }
@@ -299,14 +302,14 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x0D);
     let n: usize = module.n();
-    let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout(n, 1), ct_layout_at(n, 1, 5 * CT_BASE2K));
-    let sk = secret(module, &layout, 1);
+    let (layout, narrow): (GLWELayout, GLWELayout) = (TestLayouts::ct(n, 1), TestLayouts::ct_at(n, 1, 5 * CT_BASE2K));
+    let sk = module.secret(&layout, 1);
     let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
-    let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
-    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
-    let prepared_seven: GBFVPlaintextModulusPrepared<BE> = prepare(module, &seven, &layout, pt.encoded_k());
-    let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &narrow, pt.encoded_k());
+    let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 20), CT_BASE2K);
+    let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &layout, pt.encoded_k());
+    let prepared_seven: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&seven, &layout, pt.encoded_k());
+    let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &narrow, pt.encoded_k());
 
     // Scaling.
     let scale_bytes: usize = module.gbfv_plaintext_scale_tmp_bytes(&pt, &prepared);
@@ -329,7 +332,7 @@ where
         scale_bytes,
         "gbfv_plaintext_scale: plaintext modulus not prepared",
     );
-    let wide_pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 2, 52), CT_BASE2K);
+    let wide_pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 2, 52), CT_BASE2K);
     assert_scale_refused(
         &mut res,
         &wide_pt,
@@ -337,7 +340,7 @@ where
         scale_bytes,
         "gbfv_plaintext_scale: plaintext wider than the plaintext modulus is prepared for",
     );
-    let pt50: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), BASE2K[1]);
+    let pt50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 20), BASE2K[1]);
     assert_scale_refused(
         &mut res,
         &pt50,
@@ -362,10 +365,10 @@ where
     );
 
     // Addition.
-    let pt_scaled: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared);
+    let pt_scaled: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt, &prepared);
     let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, prepared, &sk, sources);
+        module.encrypt(&mut ct, &pt, prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
@@ -377,31 +380,31 @@ where
     };
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
 
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_pt: the ciphertext records no plaintext modulus",
         |dst| into(dst, &fresh, &pt_scaled, bytes),
     );
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_pt: the ciphertext records another plaintext modulus than the plaintext is scaled by",
         |dst| into(dst, &ct_seven, &pt_scaled, bytes),
     );
     let pt_unscaled: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(&prepared);
-    assert_add_refused::<BE>(&mut dst, false, "gbfv_add_pt: plaintext not scaled", |dst| {
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add_pt: plaintext not scaled", |dst| {
         into(dst, &ct, &pt_unscaled, bytes)
     });
-    let pt_scaled_narrow: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared_narrow);
-    assert_add_refused::<BE>(
+    let pt_scaled_narrow: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt, &prepared_narrow);
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_add_pt: plaintext scaled for another ciphertext layout than the destination's",
         |dst| into(dst, &ct, &pt_scaled_narrow, bytes),
     );
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
-    assert_add_refused::<BE>(
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
+    CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_add_pt: ciphertext operand and destination ranks differ",
@@ -409,20 +412,20 @@ where
     );
     let mut narrow_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
     let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    add_into(module, &mut twice, &ct, &ct).unwrap();
+    module.add_into(&mut twice, &ct, &ct).unwrap();
     let narrow_bytes: usize = module.gbfv_add_tmp_bytes(narrow.size());
-    assert_add_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
+    CiphertextState::assert_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
         into(dst, &twice, &pt_scaled_narrow, narrow_bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
-    let pt_scaled_seven: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared_seven);
-    assert_add_refused::<BE>(
+    let pt_scaled_seven: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt, &prepared_seven);
+    CiphertextState::assert_refused::<BE>(
         &mut acc,
         true,
         "gbfv_add_pt_assign: the ciphertext records another plaintext modulus than the plaintext is scaled by",
         |dst| with_scratch::<BE, _>(bytes, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_seven, scratch)),
     );
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut acc,
         true,
         "gbfv_add_pt_assign: plaintext scaled for another ciphertext layout than the destination's",

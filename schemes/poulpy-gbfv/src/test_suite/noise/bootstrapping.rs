@@ -31,6 +31,7 @@ use crate::{
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
+        Host, HostCiphertext,
         bootstrapping::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_steps, fresh_passes,
             magma_field_variant, small_bootstrapping, small_bootstrapping_and_keys, small_bootstrapping_with_keys, small_levels,
@@ -39,13 +40,12 @@ use crate::{
         bootstrapping_n14::{
             BOOT_BASE2K, BOOT_K, MAGMA_DENSE_H, MAGMA_LOG_N, MAGMA_LUT, MAGMA_SPARSE_H, gbfv_bootstrapping_n14_steps, n14_setup,
         },
-        encoding::{embed, plaintext_holding, pseudo_random, reduced, retrieve},
+        encoding::EncodingTestOps,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, PreparedSecret, RawSecret, ciphertext_digits,
-            ciphertext_state, decrypt, embedded, encrypt, flattened_plaintext, noise_budget, prepare, transfer_ciphertext,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSecret,
+            RawSecret, decrypt, noise_budget,
         },
-        grid::upload_ciphertext_digits,
-        mul::copy_ciphertext,
+        mul::MulTestOps,
     },
 };
 
@@ -218,8 +218,10 @@ where
     let p: UBig = moduli.encoder().characteristic().clone();
     let sparsity: usize = n / nb_slots;
     let vector: Vec<UBig> = match &variant {
-        GBFVBootstrappingVariant::Ring { .. } => reduced(&pseudo_random(nb_slots, 0xB0, 20), &p),
-        GBFVBootstrappingVariant::Field { lut, .. } => reduced(&pseudo_random(nb_slots, 0xB0, 20), &UBig::from(lut.len())),
+        GBFVBootstrappingVariant::Ring { .. } => Host::reduced(&Host::pseudo_random(nb_slots, 0xB0, 20), &p),
+        GBFVBootstrappingVariant::Field { lut, .. } => {
+            Host::reduced(&Host::pseudo_random(nb_slots, 0xB0, 20), &UBig::from(lut.len()))
+        }
     };
     let expected: Vec<UBig> = match &variant {
         GBFVBootstrappingVariant::Ring { .. } => vector.clone(),
@@ -227,21 +229,21 @@ where
             vector.iter().map(|m| lut[usize::try_from(m).unwrap()].clone() % &p).collect()
         }
     };
-    let embedded: Vec<IBig> = embed(
-        module,
-        moduli.encoder(),
-        &vector.iter().cloned().map(IBig::from).collect::<Vec<IBig>>(),
-        sparsity,
-        BOOT_BASE2K,
-    )
-    .unwrap()
-    .into_iter()
-    .map(IBig::from)
-    .collect();
-    let (pt, _) = flattened_plaintext(module, t, &embedded);
-    let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &layout, pt.encoded_k());
+    let embedded: Vec<IBig> = module
+        .embed(
+            moduli.encoder(),
+            &vector.iter().cloned().map(IBig::from).collect::<Vec<IBig>>(),
+            sparsity,
+            BOOT_BASE2K,
+        )
+        .unwrap()
+        .into_iter()
+        .map(IBig::from)
+        .collect();
+    let (pt, _) = module.flattened_plaintext(t, &embedded);
+    let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1));
+    module.encrypt(&mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1));
     ct.set_ptxt_mod(moduli.t().clone());
     let before: f64 = noise_budget(module, &ct, &sk);
 
@@ -252,15 +254,18 @@ where
                    keys: &GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
                    bytes: usize,
                    message: &str| {
-        let (dst_before, ct_before) = (ciphertext_state::<BE>(dst), ciphertext_state::<BE>(ct));
+        let (dst_before, ct_before) = (CiphertextState::of::<BE>(dst), CiphertextState::of::<BE>(ct));
         let Err(err) = magma_bootstrap(module, &prepared, dst, ct, keys, bytes) else {
             panic!("{message}: the bootstrapping accepted invalid operands");
         };
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
-        assert!(ciphertext_state::<BE>(dst) == dst_before, "{message}: wrote the destination");
-        assert!(ciphertext_state::<BE>(ct) == ct_before, "{message}: wrote the ciphertext");
+        assert!(
+            CiphertextState::of::<BE>(dst) == dst_before,
+            "{message}: wrote the destination"
+        );
+        assert!(CiphertextState::of::<BE>(ct) == ct_before, "{message}: wrote the ciphertext");
     };
-    let mut under_p: GBFVCiphertextOwned<BE> = copy_ciphertext(module, &ct);
+    let mut under_p: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
     under_p.set_ptxt_mod(moduli.p().clone());
     refused(
         &mut dst,
@@ -281,11 +286,11 @@ where
     keys.automorphism_keys.insert(missing, key);
     refused(&mut dst, &ct, &keys, bytes - 1, "scratch below its query");
 
-    let input = ciphertext_state::<BE>(&ct);
+    let input = CiphertextState::of::<BE>(&ct);
     let start = std::time::Instant::now();
     magma_bootstrap(module, &prepared, &mut dst, &ct, &keys, bytes).unwrap();
     eprintln!("{name}: bootstrapped in {:?}", start.elapsed());
-    assert!(ciphertext_state::<BE>(&ct) == input, "the ciphertext is unchanged");
+    assert!(CiphertextState::of::<BE>(&ct) == input, "the ciphertext is unchanged");
     assert!(
         dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, moduli.t())),
         "the result records the setup's t"
@@ -295,7 +300,8 @@ where
     eprintln!("{name}: noise budget {before:.1} bits before, {after:.1} bits after, of {BOOT_K}");
 
     let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, BOOT_BASE2K);
-    let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+    let result: Vec<UBig> = module
+        .retrieve(moduli.encoder(), &decrypted, sparsity)
         .unwrap()
         .into_iter()
         .map(|slot| slot % &p)
@@ -322,7 +328,7 @@ where
     magma_bootstrap(module, &leveled, &mut leveled_dst, &ct, &keys, leveled_bytes).unwrap();
     eprintln!("{name}: bootstrapped on the precision schedule in {:?}", start.elapsed());
     assert!(
-        ciphertext_state::<BE>(&ct) == input,
+        CiphertextState::of::<BE>(&ct) == input,
         "the schedule leaves the ciphertext unchanged"
     );
     let leveled_after: f64 = noise_budget(module, &leveled_dst, &sk);
@@ -330,9 +336,10 @@ where
         "{name}: noise budget {leveled_after:.1} bits after bootstrapping on the schedule, of {}",
         out_layout.k.as_usize()
     );
-    let t_out: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &out_layout, pt.encoded_k());
+    let t_out: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(t, &out_layout, pt.encoded_k());
     let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K);
-    let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+    let result: Vec<UBig> = module
+        .retrieve(moduli.encoder(), &decrypted, sparsity)
         .unwrap()
         .into_iter()
         .map(|slot| slot % &p)
@@ -354,7 +361,8 @@ where
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         magma_bootstrap(module, &prepared, &mut out, input, &keys, bytes).unwrap();
         let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K);
-        let slots: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
+        let slots: Vec<UBig> = module
+            .retrieve(moduli.encoder(), &decrypted, sparsity)
             .unwrap()
             .into_iter()
             .map(|slot| slot % &p)
@@ -366,14 +374,14 @@ where
         // `2^level` on the torus: up to `2^b` units of limb `j`, `2^(b - 17 (j + 1)) = 2^level`.
         let limb: usize = ((-level) as usize).div_ceil(BOOT_BASE2K) - 1;
         let bits: usize = (level + (BOOT_BASE2K * (limb + 1)) as i64) as usize;
-        let mut digits: Vec<Vec<i64>> = ciphertext_digits::<BE>(&ct);
+        let mut digits: Vec<Vec<i64>> = HostCiphertext::digits::<BE>(&ct);
         let half: i64 = 1 << bits;
-        for (coeff, e) in digits[limb].iter_mut().zip(pseudo_random(n, 0xE0 + limb as u64, 32)) {
+        for (coeff, e) in digits[limb].iter_mut().zip(Host::pseudo_random(n, 0xE0 + limb as u64, 32)) {
             // Uniform in `[-2^b, 2^b)`.
             *coeff += i64::try_from(e.rem_euclid(&IBig::from(2 * half))).unwrap() - half;
         }
         let mut noisy: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        upload_ciphertext_digits::<BE>(&mut noisy, &digits);
+        HostCiphertext::upload_digits::<BE>(&mut noisy, &digits);
         GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
         noisy.set_ptxt_mod(moduli.t().clone());
         let budget: f64 = noise_budget(module, &noisy, &sk);
@@ -467,7 +475,7 @@ where
                 assert_eq!(k, out_k, "{context}: the precision of the replay");
                 let bootstrapped: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
                 assert!(
-                    ciphertext_state::<BE>(&replayed) == ciphertext_state::<BE>(&bootstrapped),
+                    CiphertextState::of::<BE>(&replayed) == CiphertextState::of::<BE>(&bootstrapped),
                     "{context}: the replay reproduces the bootstrapping"
                 );
                 for step in steps {
@@ -596,18 +604,17 @@ where
         let m: UBig = input.characteristic().clone();
 
         // The coefficients of the subring of degree `nb`, at the positions `sp i` of degree `dim`.
-        let coeffs: Vec<UBig> = reduced(&pseudo_random(nb, 0x81, 40), &m);
+        let coeffs: Vec<UBig> = Host::reduced(&Host::pseudo_random(nb, 0x81, 40), &m);
         let mut poly: Vec<IBig> = vec![IBig::ZERO; dim];
         for (i, c) in coeffs.iter().enumerate() {
             poly[sp * i] = IBig::from(c.clone());
         }
-        let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &embedded(&poly, n), CT_BASE2K);
+        let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::embedded(&poly, n), CT_BASE2K);
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&boot.layout);
-        encrypt(
-            module,
+        module.encrypt(
             &mut ct,
             &pt,
-            &prepare(module, input, &boot.layout, pt.encoded_k()),
+            &module.prepare_ptxt_mod(input, &boot.layout, pt.encoded_k()),
             boot.sk(),
             &mut EncryptionSources::new(0x82),
         );
@@ -632,12 +639,12 @@ where
         let decrypted: Vec<IBig> = decrypt(
             module,
             &ct,
-            &prepare(module, output, &boot.layout, TorusPrecision(64)),
+            &module.prepare_ptxt_mod(output, &boot.layout, TorusPrecision(64)),
             boot.sk(),
             CT_BASE2K,
         );
         let subring: Vec<IBig> = decrypted.into_iter().step_by(n / dim).collect();
-        let got: Vec<UBig> = retrieve(module, moduli.encoder(), &subring, 1).unwrap();
+        let got: Vec<UBig> = module.retrieve(moduli.encoder(), &subring, 1).unwrap();
         for k in 0..nb {
             assert_eq!(
                 &got[sp * k] % &m,
@@ -690,8 +697,8 @@ where
             &transfer_key_set::<BC, BE>(module, &set),
         );
         drop(set);
-        let input: GBFVCiphertextOwned<BE> = transfer_ciphertext::<BC, BE>(module, &client_boot.encrypt(client, &vector, 0x95));
-        let out: GBFVCiphertextOwned<BC> = transfer_ciphertext::<BE, BC>(client, &boot.bootstrap(module, &input));
+        let input: GBFVCiphertextOwned<BE> = module.transfer_ciphertext::<BC>(&client_boot.encrypt(client, &vector, 0x95));
+        let out: GBFVCiphertextOwned<BC> = client.transfer_ciphertext::<BE>(&boot.bootstrap(module, &input));
         assert_eq!(
             client_boot.slots(client, &out, client_boot.setup.nb_slots()),
             bootstrapped_slots(&variant, &vector, client_boot.moduli.encoder().characteristic()),
@@ -745,9 +752,9 @@ where
             assert_eq!(leveled.levels(), &levels, "{context}");
             boot.prepared = leveled;
             let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
-            let input = ciphertext_state::<BE>(&ct);
+            let input = CiphertextState::of::<BE>(&ct);
             let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
-            assert!(ciphertext_state::<BE>(&ct) == input, "{context}: the input is unchanged");
+            assert!(CiphertextState::of::<BE>(&ct) == input, "{context}: the input is unchanged");
             assert_eq!(out.k(), out_k, "{context}: the destination's precision");
             assert_eq!(
                 boot.slots(module, &out, nb),

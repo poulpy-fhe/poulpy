@@ -10,16 +10,11 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl, GBFVMulImpl},
     test_suite::helpers::{
-        add::add_into,
-        encoding::{plaintext_holding, pseudo_random},
-        encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, encrypt,
-            encryption_moduli, prepare, prepare_tensor_key, secret, tensor_key_raw, transfer_ciphertext, transfer_tensor_key,
-        },
-        mul::{
-            MUL_K, copy_ciphertext, mul_assign, mul_into, mul_prepared_assign, mul_prepared_into, mul_pt_assign, mul_pt_into,
-            prepare_ciphertext, prepare_plaintext, square_assign, square_into,
-        },
+        Host, HostCiphertext, TestLayouts, TestModuli,
+        add::AddTestOps,
+        encoding::EncodingTestOps,
+        encryption::{CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule},
+        mul::{MUL_K, MulTestOps},
     },
 };
 
@@ -44,13 +39,13 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let n: usize = module.n();
-        let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
-        let sk = secret(module, &layout, 1);
+        let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
+        let sk = module.secret(&layout, 1);
         let mut sources: EncryptionSources = EncryptionSources::new(0x40 + index as u8);
-        let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
-        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
+        let pt_a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, index as u64, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt_a.encoded_k());
         let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
+        module.encrypt(&mut ct_a, &pt_a, &prepared, &sk, &mut sources);
         ct_a
     }
 
@@ -67,28 +62,30 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let n: usize = module.n();
-        let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout_at(n, 1, MUL_K), ct_layout_at(n, 1, 7 * CT_BASE2K));
+        let (layout, narrow): (GLWELayout, GLWELayout) =
+            (TestLayouts::ct_at(n, 1, MUL_K), TestLayouts::ct_at(n, 1, 7 * CT_BASE2K));
         // The operand's plaintext, rebuilt on this backend for the width `t` is prepared at.
-        let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
-        let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n / 4, 300 + index as u64, 52), CT_BASE2K);
-        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
-        let pt_b_prepared: GBFVRightOperandPrepared<BE> = prepare_plaintext(module, &pt_b, &prepared);
+        let pt_a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, index as u64, 52), CT_BASE2K);
+        let pt_b: GBFVPlaintextOwned<BE> =
+            module.plaintext_holding(&Host::pseudo_random(n / 4, 300 + index as u64, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt_a.encoded_k());
+        let pt_b_prepared: GBFVRightOperandPrepared<BE> = module.prepare_plaintext(&pt_b, &prepared);
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BE>(&mut res, fill);
-        mul_pt_into(module, &mut res, ct_a, &pt_b_prepared).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res, fill);
+        module.mul_pt_into(&mut res, ct_a, &pt_b_prepared).unwrap();
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        add_into(module, &mut twice, ct_a, ct_a).unwrap();
+        module.add_into(&mut twice, ct_a, ct_a).unwrap();
         let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-        dirty::<BE>(&mut res_narrow, fill);
-        mul_pt_into(module, &mut res_narrow, &twice, &pt_b_prepared).unwrap();
-        let mut acc: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);
-        mul_pt_assign(module, &mut acc, &pt_b_prepared).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res_narrow, fill);
+        module.mul_pt_into(&mut res_narrow, &twice, &pt_b_prepared).unwrap();
+        let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
+        module.mul_pt_assign(&mut acc, &pt_b_prepared).unwrap();
         [res, acc, res_narrow]
     }
 
-    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
         let operand_ref: GBFVCiphertextOwned<BR> = operand(module_ref, ptxt_mod, index);
-        let operand_test: GBFVCiphertextOwned<BT> = transfer_ciphertext::<BR, BT>(module_test, &operand_ref);
+        let operand_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&operand_ref);
         let got_ref = products(module_ref, ptxt_mod, index, &operand_ref, 0x11);
         let got_test = products(module_test, ptxt_mod, index, &operand_test, 0x77);
         for ((ct_ref, ct_test), form) in got_ref
@@ -101,7 +98,7 @@ where
                 "mul_pt, {form}: the reference output carries a noise estimate"
             );
             assert!(
-                ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
+                CiphertextState::of::<BR>(ct_ref) == CiphertextState::of::<BT>(ct_test),
                 "mul_pt: t={:?}, {form}",
                 ptxt_mod.ptxt_mod()
             );
@@ -135,9 +132,10 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let n: usize = module.n();
-        let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
-        let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 400 + index as u64, 52), CT_BASE2K);
-        let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &ct_layout_at(n, 1, MUL_K), pt_a.encoded_k());
+        let pt_a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, index as u64, 52), CT_BASE2K);
+        let pt_b: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 400 + index as u64, 52), CT_BASE2K);
+        let prepared: GBFVPlaintextModulusPrepared<BE> =
+            module.prepare_ptxt_mod(ptxt_mod, &TestLayouts::ct_at(n, 1, MUL_K), pt_a.encoded_k());
         ([pt_a, pt_b], prepared)
     }
 
@@ -152,14 +150,14 @@ where
         BE: GBFVEncryptionImpl<ZnxWord = i64>,
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
-        let layout: GLWELayout = ct_layout_at(module.n(), 1, MUL_K);
-        let sk = secret(module, &layout, 1);
+        let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, MUL_K);
+        let sk = module.secret(&layout, 1);
         let mut sources: EncryptionSources = EncryptionSources::new(0x50 + index as u8);
         let (pts, prepared) = plaintexts(module, ptxt_mod, index);
-        let tsk = tensor_key_raw(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
+        let tsk = module.tensor_key_raw(&layout, 1, MUL_K + prepared.t_k().as_usize());
         let cts = pts.each_ref().map(|pt| {
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources);
+            module.encrypt(&mut ct, pt, &prepared, &sk, &mut sources);
             ct
         });
         (cts, tsk)
@@ -180,37 +178,40 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let n: usize = module.n();
-        let (layout, narrow): (GLWELayout, GLWELayout) = (ct_layout_at(n, 1, MUL_K), ct_layout_at(n, 1, 7 * CT_BASE2K));
+        let (layout, narrow): (GLWELayout, GLWELayout) =
+            (TestLayouts::ct_at(n, 1, MUL_K), TestLayouts::ct_at(n, 1, 7 * CT_BASE2K));
         let (_, prepared) = plaintexts(module, ptxt_mod, index);
-        let tsk = prepare_tensor_key(module, tsk);
+        let tsk = module.prepare_tensor_key(tsk);
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BE>(&mut res, fill);
-        mul_into(module, &mut res, ct_a, ct_b, &prepared, &tsk).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res, fill);
+        module.mul_into(&mut res, ct_a, ct_b, &prepared, &tsk).unwrap();
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        add_into(module, &mut twice, ct_a, ct_a).unwrap();
+        module.add_into(&mut twice, ct_a, ct_a).unwrap();
         let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-        dirty::<BE>(&mut res_narrow, fill);
-        mul_into(module, &mut res_narrow, ct_b, &twice, &prepared, &tsk).unwrap();
-        let mut acc: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);
-        mul_assign(module, &mut acc, ct_b, &prepared, &tsk).unwrap();
-        let b: GBFVLeftOperandPrepared<BE> = prepare_ciphertext(module, ct_b, &prepared);
+        HostCiphertext::dirty::<BE>(&mut res_narrow, fill);
+        module.mul_into(&mut res_narrow, ct_b, &twice, &prepared, &tsk).unwrap();
+        let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
+        module.mul_assign(&mut acc, ct_b, &prepared, &tsk).unwrap();
+        let b: GBFVLeftOperandPrepared<BE> = module.prepare_ciphertext(ct_b, &prepared);
         let mut res_prepared: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BE>(&mut res_prepared, fill);
-        mul_prepared_into(module, &mut res_prepared, ct_a, &b, &prepared, &tsk).unwrap();
-        let mut acc_prepared: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);
-        mul_prepared_assign(module, &mut acc_prepared, &b, &prepared, &tsk).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res_prepared, fill);
+        module
+            .mul_prepared_into(&mut res_prepared, ct_a, &b, &prepared, &tsk)
+            .unwrap();
+        let mut acc_prepared: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
+        module.mul_prepared_assign(&mut acc_prepared, &b, &prepared, &tsk).unwrap();
         let mut res_square: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BE>(&mut res_square, fill);
-        square_into(module, &mut res_square, ct_a, &prepared, &tsk).unwrap();
-        let mut acc_square: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_b);
-        square_assign(module, &mut acc_square, &prepared, &tsk).unwrap();
+        HostCiphertext::dirty::<BE>(&mut res_square, fill);
+        module.square_into(&mut res_square, ct_a, &prepared, &tsk).unwrap();
+        let mut acc_square: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_b);
+        module.square_assign(&mut acc_square, &prepared, &tsk).unwrap();
         [res, acc, res_narrow, res_prepared, acc_prepared, res_square, acc_square]
     }
 
-    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
+    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
         let (cts_ref, tsk_ref) = fixtures(module_ref, ptxt_mod, index);
-        let cts_test = cts_ref.each_ref().map(|ct| transfer_ciphertext::<BR, BT>(module_test, ct));
-        let tsk_test = transfer_tensor_key::<BR, BT>(module_test, &tsk_ref);
+        let cts_test = cts_ref.each_ref().map(|ct| module_test.transfer_ciphertext::<BR>(ct));
+        let tsk_test = module_test.transfer_tensor_key::<BR>(&tsk_ref);
         let got_ref = products(module_ref, ptxt_mod, index, &cts_ref, &tsk_ref, 0x11);
         let got_test = products(module_test, ptxt_mod, index, &cts_test, &tsk_test, 0x77);
         for ((ct_ref, ct_test), form) in got_ref.iter().zip(&got_test).zip([
@@ -227,7 +228,7 @@ where
                 "mul, {form}: the reference output carries a noise estimate"
             );
             assert!(
-                ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
+                CiphertextState::of::<BR>(ct_ref) == CiphertextState::of::<BT>(ct_test),
                 "mul: t={:?}, {form}",
                 ptxt_mod.ptxt_mod()
             );

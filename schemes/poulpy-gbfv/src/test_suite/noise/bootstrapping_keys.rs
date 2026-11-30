@@ -21,14 +21,14 @@ use crate::{
     },
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
+        Host, TestLayouts,
         bootstrapping::{bootstrapping_keys_layout, bootstrapping_setup, generate_bootstrapping_keys, setup_moduli},
-        encoding::pseudo_random,
         encryption::{
-            CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, PreparedSwitchingKey, RawSecret, assert_decrypts_to,
-            automorphism_key_layout, ct_layout, ct_layout_at, decrypt, encrypt, flattened_plaintext, prepare, secret_pair,
+            CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSwitchingKey, RawSecret,
+            assert_decrypts_to, decrypt,
         },
-        mul::{MUL_K, negacyclic_product, square_into},
-        scaled_trace::{project_subring, scaled_trace_bytes},
+        mul::{MUL_K, MulTestOps},
+        scaled_trace::ScaledTraceTestOps,
     },
 };
 
@@ -80,11 +80,11 @@ where
     let mut sources: EncryptionSources = EncryptionSources::new(0xB7);
     let n: usize = module.n();
     let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
-    let layout: GLWELayout = ct_layout_at(n, 1, MUL_K);
-    let (raw, sk) = secret_pair(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
+    let (raw, sk) = module.secret_pair(&layout, 1);
     let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
-    let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, 77, 52));
-    let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
+    let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 77, 52));
+    let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
 
     let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
     let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, MUL_K + prepared.t_k().as_usize());
@@ -115,26 +115,26 @@ where
     assert!(std::ptr::eq(dense_to_sparse, &keys.dense_to_sparse) && std::ptr::eq(sparse_to_dense, &keys.sparse_to_dense));
 
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
+    module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
 
     let mut traced: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    with_scratch::<BE, _>(scaled_trace_bytes(module, &traced, &ct), |scratch| {
+    with_scratch::<BE, _>(module.scaled_trace_bytes(&traced, &ct), |scratch| {
         module.gbfv_scaled_trace(Degree(setup.nb_slots() as u32), &mut traced, &ct, &keys, scratch)
     })
     .unwrap();
     assert_decrypts_to(
         &t,
         &decrypt(module, &traced, &prepared, &sk, CT_BASE2K),
-        &t.flatten(&project_subring(&flat, setup.nb_slots())).unwrap(),
+        &t.flatten(&Host::project_subring(&flat, setup.nb_slots())).unwrap(),
         "scaled trace with the automorphism keys",
     );
 
     let mut squared: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    square_into(module, &mut squared, &ct, &prepared, &keys.tensor_key).unwrap();
+    module.square_into(&mut squared, &ct, &prepared, &keys.tensor_key).unwrap();
     assert_decrypts_to(
         &t,
         &decrypt(module, &squared, &prepared, &sk, CT_BASE2K),
-        &t.flatten(&negacyclic_product(&flat, &flat)).unwrap(),
+        &t.flatten(&Host::negacyclic_product(&flat, &flat)).unwrap(),
         "square with the tensor key",
     );
 
@@ -162,8 +162,8 @@ where
     const OP: &str = "gbfv bootstrapping keys";
     let n: usize = module.n();
     let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
-    let layout: GLWELayout = ct_layout(n, 1);
-    let (raw, _) = secret_pair(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let (raw, _) = module.secret_pair(&layout, 1);
     let galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
     let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, CT_K);
     let bytes: usize = setup.generate_keys_tmp_bytes(module, &keys_layout);
@@ -190,7 +190,7 @@ where
 
     let unset: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
     refused(&setup, &unset, &keys_layout, bytes, "the secret is not set");
-    let (small, _) = secret_pair(module, &ct_layout(32, 1), 1);
+    let (small, _) = module.secret_pair(&TestLayouts::ct(32, 1), 1);
     refused(
         &setup,
         &small,
@@ -202,7 +202,7 @@ where
     let missing: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois[1..], &layout, CT_K);
     refused(&setup, &raw, &missing, bytes, exactly);
     let mut extra: GBFVBootstrappingKeysLayout = keys_layout.clone();
-    extra.automorphism_keys.insert(3, automorphism_key_layout(&layout));
+    extra.automorphism_keys.insert(3, TestLayouts::automorphism_key(&layout));
     refused(&setup, &raw, &extra, bytes, exactly);
     let mut other_degree: GBFVBootstrappingKeysLayout = keys_layout.clone();
     other_degree.tensor_key.n = Degree(n as u32 / 2);

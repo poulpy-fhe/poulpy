@@ -17,3 +17,22 @@ pub(crate) mod scaled_trace;
 
 /// Plaintext digit widths the tests run at.
 pub(crate) const BASE2K: [usize; 2] = [17, 50];
+
+/// Host values and arithmetic of the tests: deterministic fixtures and the host models the operations are
+/// checked against.
+pub(crate) struct Host;
+
+/// Host access to the digits of a ciphertext: reading, overwriting and dirtying them.
+pub(crate) struct HostCiphertext;
+
+/// Host access to the coefficients and digits of a plaintext.
+pub(crate) struct HostPlaintext;
+
+/// Residues staged from the host into scratch, and read back.
+pub(crate) struct HostResidues;
+
+/// Layouts of the tests: ciphertexts and the keys and precisions that serve them.
+pub(crate) struct TestLayouts;
+
+/// Plaintext moduli of the tests.
+pub(crate) struct TestModuli;

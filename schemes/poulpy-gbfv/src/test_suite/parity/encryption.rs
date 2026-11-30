@@ -9,12 +9,9 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned},
     oep::GBFVEncryptionImpl,
     test_suite::helpers::{
-        BASE2K,
-        encoding::{plaintext_holding, pseudo_random},
-        encryption::{
-            CT_BASE2K, GBFVEncryptionTestModule, ciphertext_state, ct_layout, decrypt, dirty, encrypt_from, encryption_moduli,
-            prepare, secret,
-        },
+        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        encoding::EncodingTestOps,
+        encryption::{CT_BASE2K, CiphertextState, EncryptionTestOps, GBFVEncryptionTestModule, decrypt},
     },
 };
 
@@ -31,23 +28,23 @@ where
     Module<BT>: GBFVEncryptionTestModule<BT>,
 {
     let n: usize = module_ref.n();
-    let layout: GLWELayout = ct_layout(n, 1);
-    let (sk_ref, sk_test) = (secret(module_ref, &layout, 1), secret(module_test, &layout, 1));
-    for (index, ptxt_mod) in encryption_moduli().iter().enumerate() {
-        let message: Vec<IBig> = pseudo_random(n / 2, index as u64, 52);
-        let pt_ref: GBFVPlaintextOwned<BR> = plaintext_holding(module_ref, &message, CT_BASE2K);
-        let pt_test: GBFVPlaintextOwned<BT> = plaintext_holding(module_test, &message, CT_BASE2K);
-        let prepared_ref: GBFVPlaintextModulusPrepared<BR> = prepare(module_ref, ptxt_mod, &layout, pt_ref.encoded_k());
-        let prepared_test: GBFVPlaintextModulusPrepared<BT> = prepare(module_test, ptxt_mod, &layout, pt_test.encoded_k());
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let (sk_ref, sk_test) = (module_ref.secret(&layout, 1), module_test.secret(&layout, 1));
+    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
+        let message: Vec<IBig> = Host::pseudo_random(n / 2, index as u64, 52);
+        let pt_ref: GBFVPlaintextOwned<BR> = module_ref.plaintext_holding(&message, CT_BASE2K);
+        let pt_test: GBFVPlaintextOwned<BT> = module_test.plaintext_holding(&message, CT_BASE2K);
+        let prepared_ref: GBFVPlaintextModulusPrepared<BR> = module_ref.prepare_ptxt_mod(ptxt_mod, &layout, pt_ref.encoded_k());
+        let prepared_test: GBFVPlaintextModulusPrepared<BT> =
+            module_test.prepare_ptxt_mod(ptxt_mod, &layout, pt_test.encoded_k());
         let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&layout);
         let mut ct_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&layout);
-        dirty::<BR>(&mut ct_ref, 0x11);
-        dirty::<BT>(&mut ct_test, 0x77);
+        HostCiphertext::dirty::<BR>(&mut ct_ref, 0x11);
+        HostCiphertext::dirty::<BT>(&mut ct_test, 0x77);
         let seeds: [u8; 2] = [0x20 + index as u8, 0x40 + index as u8];
         let (mut xe_ref, mut xa_ref) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
         let (mut xe_test, mut xa_test) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
-        encrypt_from(
-            module_ref,
+        module_ref.encrypt_from(
             module_ref.gbfv_encrypt_sk_tmp_bytes(&ct_ref, &pt_ref, &prepared_ref),
             &mut ct_ref,
             &pt_ref,
@@ -56,8 +53,7 @@ where
             &mut xe_ref,
             &mut xa_ref,
         );
-        encrypt_from(
-            module_test,
+        module_test.encrypt_from(
             module_test.gbfv_encrypt_sk_tmp_bytes(&ct_test, &pt_test, &prepared_test),
             &mut ct_test,
             &pt_test,
@@ -68,7 +64,7 @@ where
         );
         let context: String = format!("encrypt: t={:?}", ptxt_mod.ptxt_mod());
         assert!(
-            ciphertext_state::<BR>(&ct_ref) == ciphertext_state::<BT>(&ct_test),
+            CiphertextState::of::<BR>(&ct_ref) == CiphertextState::of::<BT>(&ct_test),
             "{context}: the ciphertexts differ"
         );
         assert_eq!(

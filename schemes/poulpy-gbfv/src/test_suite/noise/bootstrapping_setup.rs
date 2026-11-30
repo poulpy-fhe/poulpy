@@ -27,10 +27,9 @@ use crate::{
     },
     oep::{GBFVEncodingImpl, GBFVGridImpl, GBFVLinearTransformationImpl, GBFVPolynomialEvaluationImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
+        Host, TestLayouts,
         bootstrapping::{bootstrapping_setup, prepare_setup, setup_moduli},
-        encryption::ct_layout,
-        linear_transformation::precompute_linear_transformation_at,
-        polynomial_evaluation::centered,
+        linear_transformation::LinearTransformationTestOps,
     },
 };
 
@@ -90,7 +89,9 @@ where
             } else {
                 None
             };
-            precompute_linear_transformation_at(module, moduli.encoder(), matrix, dim, folding, Some(modulus)).unwrap()
+            module
+                .precompute_linear_transformation_at(moduli.encoder(), matrix, dim, folding, Some(modulus))
+                .unwrap()
         })
         .collect()
 }
@@ -145,7 +146,7 @@ where
             },
         ),
     ];
-    let layout: GLWELayout = ct_layout(module.n(), 1);
+    let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
     for (label, variant) in variants {
         for (stc_decomposition, cts_decomposition) in [(vec![1usize, 1, 2], vec![2usize, 1, 1]), (vec![4], vec![1, 1, 1, 1])] {
             let context: String = format!("{label}, stages {stc_decomposition:?} / {cts_decomposition:?}");
@@ -214,7 +215,7 @@ where
             match &variant {
                 GBFVBootstrappingVariant::Ring { .. } => {
                     let f: Vec<UBig> = lowest_digit_removal_polynomial(&p, noise_bound).unwrap();
-                    assert_eq!(polynomial.coeffs(), centered(&f, &(&p * &p)).as_slice(), "{context}");
+                    assert_eq!(polynomial.coeffs(), Host::centered(&f, &(&p * &p)).as_slice(), "{context}");
                     assert_eq!(
                         polynomial.el(),
                         Some(ring_post_multiplier(t, dim, nb_slots).unwrap().as_slice()),
@@ -226,7 +227,7 @@ where
                 GBFVBootstrappingVariant::Field { lut, symmetry } => {
                     let scale: UBig = &p / UBig::from(lut.len());
                     let f: Vec<UBig> = lut_polynomial(&p, noise_bound, &scale, lut, *symmetry).unwrap();
-                    assert_eq!(polynomial.coeffs(), centered(&f, &p).as_slice(), "{context}");
+                    assert_eq!(polynomial.coeffs(), Host::centered(&f, &p).as_slice(), "{context}");
                     assert_eq!(polynomial.el(), None, "{context}");
                     // The parity of the table's symmetry, full without one.
                     let parity: Parity = match symmetry {
@@ -290,7 +291,7 @@ where
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
     let dim: usize = t.n();
     let lut: Vec<UBig> = (0..4u8).map(UBig::from).collect();
-    let layout: GLWELayout = ct_layout(module.n(), 1);
+    let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
     for variant in [
         GBFVBootstrappingVariant::Ring { stc_first: false },
         GBFVBootstrappingVariant::Field {
@@ -456,10 +457,10 @@ where
     let degree: String =
         format!("{PREP}: the ciphertext degree must be a power of two between the dimension and the module degree");
     for n in [32, 2 * module.n()] {
-        let layout: GLWELayout = ct_layout(n, 1);
+        let layout: GLWELayout = TestLayouts::ct(n, 1);
         assert_eq!(prepare_error(&layout, 0), degree, "n={n}");
     }
-    let layout: GLWELayout = ct_layout(module.n(), 1);
+    let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
     let bytes: usize = setup.prepare_tmp_bytes(module, &layout);
     assert_eq!(prepare_error(&layout, bytes - 1), format!("{PREP}: scratch below its query"));
 }

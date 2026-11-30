@@ -9,13 +9,11 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVInnerProductImpl},
     test_suite::helpers::{
-        encoding::pseudo_random,
+        Host, HostCiphertext, TestLayouts,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, RawSwitchingKey, ciphertext_state, ct_layout_at, dirty,
-            encapsulation_keys_raw, encrypt, flattened_plaintext, prepare, prepare_switching_key, secret_pair,
-            switching_key_layout, transfer_ciphertext, transfer_switching_key,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, RawSwitchingKey,
         },
-        inner_product::{inner_product, inner_product_sparse_k},
+        inner_product::InnerProductTestOps,
     },
 };
 
@@ -39,26 +37,24 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let n: usize = module.n();
-        let layout: GLWELayout = ct_layout_at(n, 1, 14 * CT_BASE2K);
-        let (raw, sk) = secret_pair(module, &layout, 1);
+        let layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
+        let (raw, sk) = module.secret_pair(&layout, 1);
         let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
-        let sparse_k: usize = inner_product_sparse_k(&t);
-        let (dense_to_sparse, sparse_to_dense) = encapsulation_keys_raw(
-            module,
-            &switching_key_layout(&ct_layout_at(n, 1, sparse_k), CT_BASE2K),
-            &switching_key_layout(&layout, CT_BASE2K),
+        let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
+        let (dense_to_sparse, sparse_to_dense) = module.encapsulation_keys_raw(
+            &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K),
+            &TestLayouts::switching_key(&layout, CT_BASE2K),
             &raw,
             32.min(n / 4),
             5,
         );
         let mut sources: EncryptionSources = EncryptionSources::new(0xB0 + (p % 7) as u8);
-        let (pt, _) = flattened_plaintext(module, &t, &pseudo_random(n, p as u64 % 83, 52));
+        let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 83, 52));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(
-            module,
+        module.encrypt(
             &mut ct,
             &pt,
-            &prepare(module, &t, &layout, pt.encoded_k()),
+            &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
             &sk,
             &mut sources,
         );
@@ -77,27 +73,19 @@ where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVInnerProductImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
-        let layout: GLWELayout = ct_layout_at(module.n(), 1, 14 * CT_BASE2K);
+        let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, 14 * CT_BASE2K);
         let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
-        let sparse_k: usize = inner_product_sparse_k(&t);
-        let [dense_to_sparse, sparse_to_dense] = keys.each_ref().map(|key| prepare_switching_key(module, key));
+        let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
+        let [dense_to_sparse, sparse_to_dense] = keys.each_ref().map(|key| module.prepare_switching_key(key));
         [Arc::new(t.square().unwrap()), t.clone()]
             .iter()
             .map(|modulus| {
                 let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus).unwrap();
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                dirty::<BE>(&mut dst, fill);
-                inner_product(
-                    module,
-                    &grid,
-                    &mut dst,
-                    ct,
-                    sparse_k,
-                    &dense_to_sparse,
-                    &sparse_to_dense,
-                    None,
-                )
-                .unwrap();
+                HostCiphertext::dirty::<BE>(&mut dst, fill);
+                module
+                    .inner_product(&grid, &mut dst, ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
+                    .unwrap();
                 dst
             })
             .collect()
@@ -105,10 +93,8 @@ where
 
     for p in [65_537i64, 4_179_340_454_199_820_289] {
         let (ct_ref, keys_ref) = fixtures(module_ref, p);
-        let ct_test: GBFVCiphertextOwned<BT> = transfer_ciphertext::<BR, BT>(module_test, &ct_ref);
-        let keys_test = keys_ref
-            .each_ref()
-            .map(|key| transfer_switching_key::<BR, BT>(module_test, key));
+        let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
+        let keys_test = keys_ref.each_ref().map(|key| module_test.transfer_switching_key::<BR>(key));
         let got_ref = products(module_ref, p, &ct_ref, &keys_ref, 0x11);
         let got_test = products(module_test, p, &ct_test, &keys_test, 0x77);
         for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
@@ -117,7 +103,7 @@ where
                 "inner product: the reference output carries a noise estimate"
             );
             assert!(
-                ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
+                CiphertextState::of::<BR>(ct_ref) == CiphertextState::of::<BT>(ct_test),
                 "inner product: p={p}, grid {i}"
             );
         }

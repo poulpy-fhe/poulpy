@@ -14,11 +14,8 @@ use crate::{
     numerics::reduce,
     oep::GBFVEncodingImpl,
     test_suite::helpers::{
-        BASE2K,
-        encoding::{
-            digits, download_host_plaintext, download_host_residues, embed, evaluate, magma_encoder, magma_modulus, plaintext,
-            plaintext_holding, pseudo_random, reduced, retrieve, upload_host_plaintext, wide_encoder, with_residues,
-        },
+        BASE2K, Host, HostPlaintext, HostResidues,
+        encoding::{EncodingTestOps, magma_modulus},
     },
 };
 
@@ -81,7 +78,7 @@ fn slot_exponents(n: usize) -> Vec<usize> {
 fn slots_of<BE: GBFVEncodingImpl>(encoder: &GBFVBatchEncoder<BE>, poly: &[UBig]) -> Vec<UBig> {
     slot_exponents(poly.len())
         .into_iter()
-        .map(|e| evaluate(encoder, poly, e))
+        .map(|e| Host::evaluate(encoder, poly, e))
         .collect()
 }
 
@@ -96,19 +93,19 @@ fn host_budgets_refused<BE: GBFVEncodingImpl>(module: &Module<BE>, encoder: &GBF
 /// Encoding then decoding returns the slots modulo `p^e`, for every degree up to the
 /// maximum and every sparsity, at 49 and 186 bits, as Magma's "SIMD batching" test.
 pub fn test_gbfv_encode_decode_slots_host_round_trip<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [magma_encoder(module), wide_encoder(module)] {
+    for encoder in [module.magma_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for log_n in 0..=encoder.log_n() {
             for log_sparsity in 0..=log_n {
                 for base2k in BASE2K {
-                    let slots: Vec<IBig> = pseudo_random(1 << (log_n - log_sparsity), log_n as u64, q.bit_len());
-                    let poly: Vec<UBig> = embed(module, &encoder, &slots, 1 << log_sparsity, base2k).unwrap();
+                    let slots: Vec<IBig> = Host::pseudo_random(1 << (log_n - log_sparsity), log_n as u64, q.bit_len());
+                    let poly: Vec<UBig> = module.embed(&encoder, &slots, 1 << log_sparsity, base2k).unwrap();
                     assert_eq!(poly.len(), 1 << log_n);
                     assert!(poly.iter().all(|c| *c < q));
-                    let retrieved: Vec<UBig> = retrieve(module, &encoder, &signed(&poly), 1 << log_sparsity).unwrap();
+                    let retrieved: Vec<UBig> = module.retrieve(&encoder, &signed(&poly), 1 << log_sparsity).unwrap();
                     assert_eq!(
                         retrieved,
-                        reduced(&slots, &q),
+                        Host::reduced(&slots, &q),
                         "log_n={log_n}, log_sparsity={log_sparsity}, base2k={base2k}"
                     );
                 }
@@ -120,14 +117,14 @@ pub fn test_gbfv_encode_decode_slots_host_round_trip<BE: GBFVEncodingImpl<ZnxWor
 /// The encoding of degree 16 at sparsity 2 takes slot `k` at the root of position `2k`,
 /// `w'^(5^k mod 32)`, and zero at the roots `w'^(-5^i)` of the odd positions.
 pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
     let q: UBig = encoder.modulus().clone();
-    let slots: Vec<IBig> = pseudo_random(8, 3, q.bit_len());
-    let poly: Vec<UBig> = embed(module, &encoder, &slots, 2, BASE2K[0]).unwrap();
+    let slots: Vec<IBig> = Host::pseudo_random(8, 3, q.bit_len());
+    let poly: Vec<UBig> = module.embed(&encoder, &slots, 2, BASE2K[0]).unwrap();
     let mut power: usize = 1;
     for slot in &slots {
-        assert_eq!(evaluate(&encoder, &poly, power), reduce(slot, &q));
-        assert_eq!(evaluate(&encoder, &poly, 32 - power), UBig::ZERO);
+        assert_eq!(Host::evaluate(&encoder, &poly, power), reduce(slot, &q));
+        assert_eq!(Host::evaluate(&encoder, &poly, 32 - power), UBig::ZERO);
         power = power * 5 % 32;
     }
 }
@@ -136,26 +133,30 @@ pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWor
 /// `X -> X^(5^(-1))` rotates by one pair; at sparsity 4, `X -> X^(25^(-1))` rotates by one
 /// slot.
 pub fn test_gbfv_encode_decode_slots_host_automorphisms<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
     let q: UBig = encoder.modulus().clone();
     for log_n in 2..=9 {
         let (n, conductor): (usize, usize) = (1 << log_n, 2 << log_n);
 
-        let slots: Vec<UBig> = reduced(&pseudo_random(n, log_n as u64, q.bit_len()), &q);
-        let poly: Vec<UBig> = embed(module, &encoder, &signed(&slots), 1, BASE2K[0]).unwrap();
+        let slots: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, log_n as u64, q.bit_len()), &q);
+        let poly: Vec<UBig> = module.embed(&encoder, &signed(&slots), 1, BASE2K[0]).unwrap();
         let swapped: Vec<UBig> = slots.chunks(2).flat_map(|pair| [pair[1].clone(), pair[0].clone()]).collect();
-        let retrieved: Vec<UBig> = retrieve(module, &encoder, &automorphism(&poly, conductor - 1), 1).unwrap();
+        let retrieved: Vec<UBig> = module.retrieve(&encoder, &automorphism(&poly, conductor - 1), 1).unwrap();
         assert_eq!(retrieved, swapped, "log_n={log_n}: conjugation");
         let mut rotated: Vec<UBig> = slots.clone();
         rotated.rotate_right(2);
-        let retrieved: Vec<UBig> = retrieve(module, &encoder, &automorphism(&poly, inverse_mod(5, conductor)), 1).unwrap();
+        let retrieved: Vec<UBig> = module
+            .retrieve(&encoder, &automorphism(&poly, inverse_mod(5, conductor)), 1)
+            .unwrap();
         assert_eq!(retrieved, rotated, "log_n={log_n}: rotation by one pair");
 
-        let sparse: Vec<UBig> = reduced(&pseudo_random(n / 4, log_n as u64 + 16, q.bit_len()), &q);
-        let poly: Vec<UBig> = embed(module, &encoder, &signed(&sparse), 4, BASE2K[0]).unwrap();
+        let sparse: Vec<UBig> = Host::reduced(&Host::pseudo_random(n / 4, log_n as u64 + 16, q.bit_len()), &q);
+        let poly: Vec<UBig> = module.embed(&encoder, &signed(&sparse), 4, BASE2K[0]).unwrap();
         let mut rotated: Vec<UBig> = sparse.clone();
         rotated.rotate_right(1);
-        let retrieved: Vec<UBig> = retrieve(module, &encoder, &automorphism(&poly, inverse_mod(25, conductor)), 4).unwrap();
+        let retrieved: Vec<UBig> = module
+            .retrieve(&encoder, &automorphism(&poly, inverse_mod(25, conductor)), 4)
+            .unwrap();
         assert_eq!(retrieved, rotated, "log_n={log_n}: rotation at sparsity 4");
     }
 }
@@ -163,11 +164,14 @@ pub fn test_gbfv_encode_decode_slots_host_automorphisms<BE: GBFVEncodingImpl<Znx
 /// The negacyclic product of two encodings has the pointwise product as its slots, at 186
 /// bits.
 pub fn test_gbfv_encode_decode_slots_host_pointwise_product<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let q: UBig = encoder.modulus().clone();
-    let (u, v): (Vec<IBig>, Vec<IBig>) = (pseudo_random(16, 1, q.bit_len()), pseudo_random(16, 2, q.bit_len()));
-    let a: Vec<UBig> = embed(module, &encoder, &u, 2, BASE2K[0]).unwrap();
-    let b: Vec<UBig> = embed(module, &encoder, &v, 2, BASE2K[0]).unwrap();
+    let (u, v): (Vec<IBig>, Vec<IBig>) = (
+        Host::pseudo_random(16, 1, q.bit_len()),
+        Host::pseudo_random(16, 2, q.bit_len()),
+    );
+    let a: Vec<UBig> = module.embed(&encoder, &u, 2, BASE2K[0]).unwrap();
+    let b: Vec<UBig> = module.embed(&encoder, &v, 2, BASE2K[0]).unwrap();
     let mut product: Vec<IBig> = vec![IBig::ZERO; 32];
     for (i, x) in a.iter().enumerate() {
         for (j, y) in b.iter().enumerate() {
@@ -180,13 +184,13 @@ pub fn test_gbfv_encode_decode_slots_host_pointwise_product<BE: GBFVEncodingImpl
         }
     }
     let expected: Vec<UBig> = u.iter().zip(&v).map(|(x, y)| reduce(&(x * y), &q)).collect();
-    assert_eq!(retrieve(module, &encoder, &product, 2).unwrap(), expected);
+    assert_eq!(module.retrieve(&encoder, &product, 2).unwrap(), expected);
 }
 
 /// Encoding and decoding refuse a zero sparsity, a sparsity that does not divide the
 /// degree, and a degree that is not a power of two at most `n`.
 pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = magma_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
     let one: Vec<IBig> = vec![IBig::ONE];
     let ones = |len: usize| vec![IBig::ONE; len];
     let (positive, power_of_two, divide): (&str, &str, &str) = (
@@ -195,7 +199,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
         "batch encoder: sparsity must divide the ring degree",
     );
     for (slots, sparsity, message) in [(1, 0, positive), (3, 1, power_of_two), (512, 2, power_of_two)] {
-        let refused = embed(module, &encoder, &ones(slots), sparsity, BASE2K[0]);
+        let refused = module.embed(&encoder, &ones(slots), sparsity, BASE2K[0]);
         assert_eq!(
             refused.unwrap_err().to_string(),
             message,
@@ -203,7 +207,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
         );
     }
     for (len, sparsity, message) in [(1, 0, divide), (6, 1, power_of_two), (8, 16, divide), (1024, 1, power_of_two)] {
-        let refused = retrieve(module, &encoder, &ones(len), sparsity);
+        let refused = module.retrieve(&encoder, &ones(len), sparsity);
         assert_eq!(
             refused.unwrap_err().to_string(),
             message,
@@ -212,7 +216,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
     }
 
     // A degree far above the encoder is refused, not sized: its query would overflow.
-    let mut res: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 8, BASE2K[0]);
+    let mut res: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, 8, BASE2K[0]);
     with_scratch::<BE, _>(0, |scratch| {
         let refused = module.gbfv_encode_slots_host(&mut res, &one, 1 << 61, &encoder, scratch);
         assert_eq!(
@@ -225,7 +229,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
     });
 
     // Retrieving refuses such a degree before its query too, at any budget.
-    let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, 1024, BASE2K[0]);
+    let a: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, 1024, BASE2K[0]);
     let mut slots: Vec<UBig> = vec![UBig::ZERO; 1024];
     with_scratch::<BE, _>(0, |scratch| {
         let refused = module.gbfv_decode_slots_host(&mut slots, &a, 1, &encoder, scratch);
@@ -250,32 +254,39 @@ pub fn test_gbfv_batch_encoder_new_rejects_degree_above_module<BE: GBFVEncodingI
 /// `gbfv_encode_slots` takes the slot values at the roots of `X^n + 1`, at both widths and
 /// every degree, overwriting a receiver that held other content and preserving its input.
 pub fn test_gbfv_encode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [magma_encoder(module), wide_encoder(module)] {
+    for encoder in [module.magma_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         assert_eq!(encoder.plaintext_min_k().as_usize(), q.bit_len() + 2);
         for log_n in 0..=encoder.log_n() {
             let n: usize = 1 << log_n;
-            let values: Vec<UBig> = reduced(&pseudo_random(n, log_n as u64, q.bit_len()), &q);
+            let values: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, log_n as u64, q.bit_len()), &q);
             for base2k in BASE2K {
-                let mut res: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, n, base2k);
-                upload_host_plaintext::<BE>(&mut res, &pseudo_random(n, 9, 8));
-                with_residues::<BE, _>(
+                let mut res: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, n, base2k);
+                HostPlaintext::upload::<BE>(&mut res, &Host::pseudo_random(n, 9, 8));
+                HostResidues::with::<BE, _>(
                     encoder.limbs(),
                     &values,
                     module.gbfv_encoding_tmp_bytes(n, &encoder),
                     |a, rest| {
                         module.gbfv_encode_slots(&mut res, a, &encoder, rest).unwrap();
-                        assert_eq!(download_host_residues(a), values, "the input changed");
+                        assert_eq!(HostResidues::download(a), values, "the input changed");
                     },
                 );
                 let half: i64 = 1 << (base2k - 1);
                 assert!(
-                    digits::<BE>(&res).iter().flatten().all(|d| (-half..half).contains(d)),
+                    HostPlaintext::digits::<BE>(&res)
+                        .iter()
+                        .flatten()
+                        .all(|d| (-half..half).contains(d)),
                     "digits not canonical: n={n}, base2k={base2k}"
                 );
-                let poly: Vec<UBig> = reduced(&download_host_plaintext::<BE>(&res), &q);
+                let poly: Vec<UBig> = Host::reduced(&HostPlaintext::download::<BE>(&res), &q);
                 for (pos, e) in slot_exponents(n).into_iter().enumerate() {
-                    assert_eq!(evaluate(&encoder, &poly, e), values[pos], "n={n}, base2k={base2k}, pos={pos}");
+                    assert_eq!(
+                        Host::evaluate(&encoder, &poly, e),
+                        values[pos],
+                        "n={n}, base2k={base2k}, pos={pos}"
+                    );
                 }
             }
         }
@@ -285,24 +296,31 @@ pub fn test_gbfv_encode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Modu
 /// `gbfv_encode_slots` keeps digits canonical on coefficients with a digit exactly at the
 /// balance point, `2^(base2k - 1)` on some limb, which random values do not reach.
 pub fn test_gbfv_encode_slots_balance_point<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [magma_encoder(module), wide_encoder(module)] {
+    for encoder in [module.magma_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for base2k in BASE2K {
             let poly: Vec<UBig> = (0..4)
                 .map(|limb| UBig::ONE << (limb * base2k + base2k - 1))
                 .map(|c| if c < q { c } else { UBig::ZERO })
                 .collect();
-            let mut res: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, poly.len(), base2k);
-            with_residues::<BE, _>(
+            let mut res: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, poly.len(), base2k);
+            HostResidues::with::<BE, _>(
                 encoder.limbs(),
                 &slots_of(&encoder, &poly),
                 module.gbfv_encoding_tmp_bytes(poly.len(), &encoder),
                 |a, rest| module.gbfv_encode_slots(&mut res, a, &encoder, rest).unwrap(),
             );
-            assert_eq!(reduced(&download_host_plaintext::<BE>(&res), &q), poly, "base2k={base2k}");
+            assert_eq!(
+                Host::reduced(&HostPlaintext::download::<BE>(&res), &q),
+                poly,
+                "base2k={base2k}"
+            );
             let half: i64 = 1 << (base2k - 1);
             assert!(
-                digits::<BE>(&res).iter().flatten().all(|d| (-half..half).contains(d)),
+                HostPlaintext::digits::<BE>(&res)
+                    .iter()
+                    .flatten()
+                    .all(|d| (-half..half).contains(d)),
                 "digits not canonical: base2k={base2k}"
             );
         }
@@ -313,29 +331,29 @@ pub fn test_gbfv_encode_slots_balance_point<BE: GBFVEncodingImpl<ZnxWord = i64>>
 /// roots of `X^n + 1`, at both widths and every degree, overwriting a receiver that held
 /// other content and preserving its input.
 pub fn test_gbfv_decode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [magma_encoder(module), wide_encoder(module)] {
+    for encoder in [module.magma_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for log_n in 0..=encoder.log_n() {
             let n: usize = 1 << log_n;
-            let poly: Vec<IBig> = pseudo_random(n, log_n as u64, q.bit_len() + 8);
+            let poly: Vec<IBig> = Host::pseudo_random(n, log_n as u64, q.bit_len() + 8);
             for base2k in BASE2K {
-                let a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &poly, base2k);
+                let a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&poly, base2k);
                 let dirty: Vec<UBig> = vec![UBig::ONE; n];
-                let got: Vec<UBig> = with_residues::<BE, _>(
+                let got: Vec<UBig> = HostResidues::with::<BE, _>(
                     encoder.limbs(),
                     &dirty,
                     module.gbfv_encoding_tmp_bytes(n, &encoder),
                     |res, rest| {
                         module.gbfv_decode_slots(res, &a, &encoder, rest).unwrap();
-                        download_host_residues(res)
+                        HostResidues::download(res)
                     },
                 );
-                assert_eq!(download_host_plaintext::<BE>(&a), poly, "the input changed");
-                let canonical: Vec<UBig> = reduced(&poly, &q);
+                assert_eq!(HostPlaintext::download::<BE>(&a), poly, "the input changed");
+                let canonical: Vec<UBig> = Host::reduced(&poly, &q);
                 for (pos, e) in slot_exponents(n).into_iter().enumerate() {
                     assert_eq!(
                         got[pos],
-                        evaluate(&encoder, &canonical, e),
+                        Host::evaluate(&encoder, &canonical, e),
                         "n={n}, base2k={base2k}, pos={pos}"
                     );
                 }
@@ -350,7 +368,7 @@ pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     module: &Module<BE>,
     small: &Module<BE>,
 ) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let above_small: usize = 2 * small.n();
     assert!(
         above_small <= encoder.n(),
@@ -361,14 +379,14 @@ pub fn test_gbfv_encode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
         let (res_base2k, width): (usize, u32) = k.unwrap_or((base2k, encoder.plaintext_min_k().0));
         let mut res: GBFVPlaintextOwned<BE> =
             module.gbfv_plaintext_alloc(Degree(res_n as u32), Base2K(res_base2k as u32), TorusPrecision(width));
-        let before: Vec<IBig> = pseudo_random(res_n, 5, 8);
-        upload_host_plaintext::<BE>(&mut res, &before);
+        let before: Vec<IBig> = Host::pseudo_random(res_n, 5, 8);
+        HostPlaintext::upload::<BE>(&mut res, &before);
         let values: Vec<UBig> = vec![UBig::ONE; a_n];
-        let refused: String = with_residues::<BE, _>(a_limbs, &values, 1 << 16, |a, rest| {
+        let refused: String = HostResidues::with::<BE, _>(a_limbs, &values, 1 << 16, |a, rest| {
             module.gbfv_encode_slots(&mut res, a, &encoder, rest).unwrap_err().to_string()
         });
         assert_eq!(refused, message, "res_n={res_n}, a_n={a_n}, a_limbs={a_limbs}, k={k:?}");
-        assert_eq!(download_host_plaintext::<BE>(&res), before, "a refused call wrote res");
+        assert_eq!(HostPlaintext::download::<BE>(&res), before, "a refused call wrote res");
     };
     // Degrees that differ, that are not a power of two, above the encoder, above the module.
     refuses(module, 16, 8, limbs, None, SAME_DEGREE);
@@ -387,7 +405,7 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     module: &Module<BE>,
     small: &Module<BE>,
 ) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let above_small: usize = 2 * small.n();
     assert!(
         above_small <= encoder.n(),
@@ -395,15 +413,15 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
     );
     let limbs: usize = encoder.limbs();
     let refuses = |module: &Module<BE>, res_n: usize, a_n: usize, res_limbs: usize, message: &str| {
-        let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, a_n, BASE2K[0]);
+        let a: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); res_n];
-        with_residues::<BE, _>(res_limbs, &before, 1 << 16, |res, rest| {
+        HostResidues::with::<BE, _>(res_limbs, &before, 1 << 16, |res, rest| {
             assert_eq!(
                 module.gbfv_decode_slots(res, &a, &encoder, rest).unwrap_err().to_string(),
                 message,
                 "res_n={res_n}, a_n={a_n}, res_limbs={res_limbs}"
             );
-            assert_eq!(download_host_residues(res), before, "a refused call wrote res");
+            assert_eq!(HostResidues::download(res), before, "a refused call wrote res");
         });
     };
     refuses(module, 16, 8, limbs, SAME_DEGREE);
@@ -416,12 +434,12 @@ pub fn test_gbfv_decode_slots_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxW
 /// Embedding refuses before writing `res`: a sparsity that is zero or overflows the degree,
 /// a degree the encoder does not serve, a plaintext of another degree or too narrow.
 pub fn test_gbfv_encode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let refuses = |slots: usize, sparsity: usize, res_n: usize, (base2k, width): (usize, u32), message: &str| {
         let mut res: GBFVPlaintextOwned<BE> =
             module.gbfv_plaintext_alloc(Degree(res_n as u32), Base2K(base2k as u32), TorusPrecision(width));
-        let before: Vec<IBig> = pseudo_random(res_n, 5, 8);
-        upload_host_plaintext::<BE>(&mut res, &before);
+        let before: Vec<IBig> = Host::pseudo_random(res_n, 5, 8);
+        HostPlaintext::upload::<BE>(&mut res, &before);
         let slots: Vec<IBig> = vec![IBig::ONE; slots];
         let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(res_n, &encoder), |scratch| {
             module.gbfv_encode_slots_host(&mut res, &slots, sparsity, &encoder, scratch)
@@ -431,7 +449,7 @@ pub fn test_gbfv_encode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl
             message,
             "sparsity={sparsity}, res_n={res_n}, base2k={base2k}, width={width}"
         );
-        assert_eq!(download_host_plaintext::<BE>(&res), before, "a refused call wrote res");
+        assert_eq!(HostPlaintext::download::<BE>(&res), before, "a refused call wrote res");
     };
     let layout: (usize, u32) = (BASE2K[0], encoder.plaintext_min_k().0);
     // A zero sparsity, and one that overflows the degree.
@@ -454,9 +472,9 @@ pub fn test_gbfv_encode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl
 /// Retrieving refuses before writing `res`: a degree the encoder does not serve, a sparsity
 /// that is zero or does not divide the degree, a destination of the wrong length.
 pub fn test_gbfv_decode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let refuses = |a_n: usize, sparsity: usize, len: usize, message: &str| {
-        let a: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, a_n, BASE2K[0]);
+        let a: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, a_n, BASE2K[0]);
         let before: Vec<UBig> = vec![UBig::from(7u8); len];
         let mut res: Vec<UBig> = before.clone();
         let refused = with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(a_n, &encoder), |scratch| {
@@ -487,45 +505,45 @@ pub fn test_gbfv_decode_slots_host_rejects_invalid_operands<BE: GBFVEncodingImpl
 /// `gbfv_encode_slots` runs on exactly its query's bytes, and refuses one byte less before
 /// writing `res`.
 pub fn test_gbfv_encode_slots_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let q: &UBig = encoder.modulus();
     let n: usize = 64;
     let bytes: usize = module.gbfv_encoding_tmp_bytes(n, &encoder);
-    let values: Vec<UBig> = reduced(&pseudo_random(n, 1, 186), q);
-    let mut pt: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, n, BASE2K[0]);
-    with_residues::<BE, _>(encoder.limbs(), &values, bytes, |a, rest| {
+    let values: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, 1, 186), q);
+    let mut pt: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, n, BASE2K[0]);
+    HostResidues::with::<BE, _>(encoder.limbs(), &values, bytes, |a, rest| {
         module.gbfv_encode_slots(&mut pt, a, &encoder, rest).unwrap();
     });
-    let before: Vec<IBig> = download_host_plaintext::<BE>(&pt);
-    assert_eq!(slots_of(&encoder, &reduced(&before, q)), values);
+    let before: Vec<IBig> = HostPlaintext::download::<BE>(&pt);
+    assert_eq!(slots_of(&encoder, &Host::reduced(&before, q)), values);
     if bytes > 0 {
-        let other: Vec<UBig> = reduced(&pseudo_random(n, 2, 186), q);
-        with_residues::<BE, _>(encoder.limbs(), &other, bytes - 1, |a, rest| {
+        let other: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, 2, 186), q);
+        HostResidues::with::<BE, _>(encoder.limbs(), &other, bytes - 1, |a, rest| {
             let refused = module.gbfv_encode_slots(&mut pt, a, &encoder, rest);
             assert_eq!(refused.unwrap_err().to_string(), SCRATCH);
         });
-        assert_eq!(download_host_plaintext::<BE>(&pt), before, "a refused call wrote res");
+        assert_eq!(HostPlaintext::download::<BE>(&pt), before, "a refused call wrote res");
     }
 }
 
 /// `gbfv_decode_slots` runs on exactly its query's bytes, and refuses one byte less before
 /// writing `res`.
 pub fn test_gbfv_decode_slots_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let n: usize = 64;
     let bytes: usize = module.gbfv_encoding_tmp_bytes(n, &encoder);
-    let poly: Vec<UBig> = reduced(&pseudo_random(n, 1, 186), encoder.modulus());
-    let a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &signed(&poly), BASE2K[0]);
+    let poly: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, 1, 186), encoder.modulus());
+    let a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&signed(&poly), BASE2K[0]);
     let dirty: Vec<UBig> = vec![UBig::ONE; n];
-    with_residues::<BE, _>(encoder.limbs(), &dirty, bytes, |res, rest| {
+    HostResidues::with::<BE, _>(encoder.limbs(), &dirty, bytes, |res, rest| {
         module.gbfv_decode_slots(res, &a, &encoder, rest).unwrap();
-        assert_eq!(download_host_residues(res), slots_of(&encoder, &poly));
+        assert_eq!(HostResidues::download(res), slots_of(&encoder, &poly));
     });
     if bytes > 0 {
-        with_residues::<BE, _>(encoder.limbs(), &dirty, bytes - 1, |res, rest| {
+        HostResidues::with::<BE, _>(encoder.limbs(), &dirty, bytes - 1, |res, rest| {
             let refused = module.gbfv_decode_slots(res, &a, &encoder, rest);
             assert_eq!(refused.unwrap_err().to_string(), SCRATCH);
-            assert_eq!(download_host_residues(res), dirty, "a refused call wrote res");
+            assert_eq!(HostResidues::download(res), dirty, "a refused call wrote res");
         });
     }
 }
@@ -533,34 +551,34 @@ pub fn test_gbfv_decode_slots_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>
 /// `gbfv_encode_slots_host` runs on exactly its query's bytes, and refuses one byte
 /// below its query and one byte below its own carve, before writing `res`.
 pub fn test_gbfv_encode_slots_host_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let q: &UBig = encoder.modulus();
     let n: usize = 64;
-    let slots: Vec<IBig> = pseudo_random(n, 1, 186);
-    let mut pt: GBFVPlaintextOwned<BE> = plaintext(module, &encoder, n, BASE2K[0]);
+    let slots: Vec<IBig> = Host::pseudo_random(n, 1, 186);
+    let mut pt: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, n, BASE2K[0]);
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(n, &encoder), |scratch| {
         module.gbfv_encode_slots_host(&mut pt, &slots, 1, &encoder, scratch).unwrap();
     });
-    let before: Vec<IBig> = download_host_plaintext::<BE>(&pt);
-    assert_eq!(slots_of(&encoder, &reduced(&before, q)), reduced(&slots, q));
+    let before: Vec<IBig> = HostPlaintext::download::<BE>(&pt);
+    assert_eq!(slots_of(&encoder, &Host::reduced(&before, q)), Host::reduced(&slots, q));
 
-    let other: Vec<IBig> = pseudo_random(n, 2, 186);
+    let other: Vec<IBig> = Host::pseudo_random(n, 2, 186);
     for bytes in host_budgets_refused(module, &encoder, n) {
         let refused = with_scratch::<BE, _>(bytes, |scratch| {
             module.gbfv_encode_slots_host(&mut pt, &other, 1, &encoder, scratch)
         });
         assert_eq!(refused.unwrap_err().to_string(), SCRATCH, "{bytes} bytes");
-        assert_eq!(download_host_plaintext::<BE>(&pt), before, "a refused call wrote res");
+        assert_eq!(HostPlaintext::download::<BE>(&pt), before, "a refused call wrote res");
     }
 }
 
 /// `gbfv_decode_slots_host` runs on exactly its query's bytes, and refuses one byte
 /// below its query and one byte below its own carve, before writing `res`.
 pub fn test_gbfv_decode_slots_host_scratch_budget<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = wide_encoder(module);
+    let encoder: GBFVBatchEncoder<BE> = module.wide_encoder();
     let n: usize = 64;
-    let poly: Vec<UBig> = reduced(&pseudo_random(n, 1, 186), encoder.modulus());
-    let a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &signed(&poly), BASE2K[0]);
+    let poly: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, 1, 186), encoder.modulus());
+    let a: GBFVPlaintextOwned<BE> = module.plaintext_holding(&signed(&poly), BASE2K[0]);
     let mut res: Vec<UBig> = vec![UBig::ZERO; n];
     with_scratch::<BE, _>(module.gbfv_encoding_host_tmp_bytes(n, &encoder), |scratch| {
         module.gbfv_decode_slots_host(&mut res, &a, 1, &encoder, scratch).unwrap();

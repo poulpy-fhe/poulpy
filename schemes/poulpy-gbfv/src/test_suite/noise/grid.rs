@@ -13,18 +13,17 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVGridImpl},
     test_suite::helpers::{
-        BASE2K,
-        encoding::{magma_modulus, pseudo_random},
+        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        encoding::magma_modulus,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, ciphertext_digits, ciphertext_state,
-            ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, prepare, secret,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT, decrypt,
         },
-        grid::{grid_moduli, random_digits, round_to_grid, upload_ciphertext_digits},
+        grid::GridTestOps,
     },
 };
 
 /// The host model of the rounding to the grid `(1 / m) Z`, on the digits of a ciphertext as
-/// [`ciphertext_digits`] lists them: each coefficient `X / 2^W` of `a` becomes the nearest
+/// `HostCiphertext::digits` lists them: each coefficient `X / 2^W` of `a` becomes the nearest
 /// multiple `y / m` of `1 / m`, `y` taken in `[-m/2, m/2)`, then `y / m` at `res_k` bits, in the
 /// balanced digits of `res_size` limbs of `res_base2k` bits.
 fn round_to_grid_model(
@@ -73,7 +72,7 @@ where
 {
     let n: usize = module.n();
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    for (index, modulus) in grid_moduli().iter().enumerate() {
+    for (index, modulus) in TestModuli::grid().iter().enumerate() {
         let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus).unwrap();
         assert!(
             Arc::ptr_eq(grid.modulus(), modulus),
@@ -95,16 +94,17 @@ where
                     };
                     let cols: usize = rank as usize + 1;
                     let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a_layout);
-                    let digits: Vec<Vec<i64>> = random_digits(n, cols, a.size(), base2k, index as u64 * 10 + rank as u64);
-                    upload_ciphertext_digits::<BE>(&mut a, &digits);
+                    let digits: Vec<Vec<i64>> =
+                        HostCiphertext::random_digits(n, cols, a.size(), base2k, index as u64 * 10 + rank as u64);
+                    HostCiphertext::upload_digits::<BE>(&mut a, &digits);
                     a.set_ptxt_mod(t.clone());
                     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&res_layout);
-                    dirty::<BE>(&mut dst, 0x5A);
-                    round_to_grid(module, &grid, &mut dst, &a).unwrap();
+                    HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
+                    module.round_to_grid(&grid, &mut dst, &a).unwrap();
                     let expected: Vec<Vec<i64>> =
                         round_to_grid_model(&digits, cols, base2k, modulus.characteristic(), base2k, res_k, dst.size());
-                    assert!(ciphertext_digits::<BE>(&dst) == expected, "{context}: digits");
-                    assert!(ciphertext_digits::<BE>(&a) == digits, "{context}: the input changed");
+                    assert!(HostCiphertext::digits::<BE>(&dst) == expected, "{context}: digits");
+                    assert!(HostCiphertext::digits::<BE>(&a) == digits, "{context}: the input changed");
                     assert!(GLWEToBackendRef::<BE>::is_canonical(&dst), "{context}: canonical");
                     assert!(dst.noise().is_none(), "{context}: no noise estimate");
                     assert!(
@@ -129,8 +129,8 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x81);
     let n: usize = module.n();
-    let out_layout: GLWELayout = ct_layout_at(n, 1, 14 * CT_BASE2K);
-    let sk = secret(module, &out_layout, 1);
+    let out_layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
+    let sk = module.secret(&out_layout, 1);
     // The rounding errors are at most 1/2 per coefficient, times a secret of `HAMMING_WEIGHT`
     // ternary coefficients.
     let bound: UBig = UBig::from(HAMMING_WEIGHT as u64 / 2 + 1);
@@ -138,18 +138,17 @@ where
         let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
         // The rounding multiplies the error of the input by `M`: the input holds four limbs past
         // `p^2`, so that it stays far below `1 / 2`.
-        let in_layout: GLWELayout = ct_layout_at(
+        let in_layout: GLWELayout = TestLayouts::ct_at(
             n,
             1,
             (t.square().unwrap().characteristic().bit_len() / CT_BASE2K + 4) * CT_BASE2K,
         );
-        let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, p as u64 % 97, 52));
+        let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 97, 52));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&in_layout);
-        encrypt(
-            module,
+        module.encrypt(
             &mut ct,
             &pt,
-            &prepare(module, &t, &in_layout, pt.encoded_k()),
+            &module.prepare_ptxt_mod(&t, &in_layout, pt.encoded_k()),
             &sk,
             &mut sources,
         );
@@ -158,8 +157,8 @@ where
             let context: String = format!("p={p}, M={m}");
             let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
             let mut raised: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-            round_to_grid(module, &grid, &mut raised, &ct).unwrap();
-            let prepared = prepare(module, &modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
+            module.round_to_grid(&grid, &mut raised, &ct).unwrap();
+            let prepared = module.prepare_ptxt_mod(&modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
             let decrypted: Vec<IBig> = decrypt(module, &raised, &prepared, &sk, CT_BASE2K);
             for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
                 let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
@@ -179,7 +178,7 @@ where
 {
     const OP: &str = "gbfv_round_to_grid";
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout_at(n, 1, 2 * CT_BASE2K);
+    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 2 * CT_BASE2K);
     assert_eq!(
         GBFVGrid::<BE>::new(module, &Arc::new(magma_modulus()))
             .err()
@@ -187,16 +186,16 @@ where
             .to_string(),
         "grid: the modulus must be an integer"
     );
-    let grid: GBFVGrid<BE> = GBFVGrid::new(module, &grid_moduli()[1]).unwrap();
+    let grid: GBFVGrid<BE> = GBFVGrid::new(module, &TestModuli::grid()[1]).unwrap();
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, message: &str| {
-        dirty::<BE>(dst, 0x3C);
-        let before = ciphertext_state::<BE>(dst);
+        HostCiphertext::dirty::<BE>(dst, 0x3C);
+        let before = CiphertextState::of::<BE>(dst);
         assert_eq!(
-            round_to_grid(module, &grid, dst, a).unwrap_err().to_string(),
+            module.round_to_grid(&grid, dst, a).unwrap_err().to_string(),
             format!("{OP}: {message}")
         );
         assert!(
-            ciphertext_state::<BE>(dst) == before,
+            CiphertextState::of::<BE>(dst) == before,
             "{message}: a refused call wrote the destination"
         );
     };
@@ -204,9 +203,9 @@ where
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     refused(&mut dst, &a, "the ciphertext records no plaintext modulus");
     a.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 2, 2 * CT_BASE2K));
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 2 * CT_BASE2K));
     refused(&mut rank2, &a, "ciphertext operand and destination ranks differ");
-    let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n / 2, 1, 2 * CT_BASE2K));
+    let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n / 2, 1, 2 * CT_BASE2K));
     refused(
         &mut half,
         &a,

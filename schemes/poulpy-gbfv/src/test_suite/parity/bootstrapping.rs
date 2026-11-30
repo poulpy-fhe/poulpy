@@ -17,7 +17,7 @@ use crate::{
             TestBootstrapping, bootstrapped_slots, bootstrapping_input, magma_field_variant, small_bootstrapping_and_keys,
             small_bootstrapping_with_keys, small_levels, transfer_key_set,
         },
-        encryption::{GBFVEncryptionTestModule, ciphertext_state, transfer_ciphertext},
+        encryption::{CiphertextState, EncryptionTestOps, GBFVEncryptionTestModule},
     },
 };
 
@@ -104,7 +104,7 @@ where
         let set_test = transfer_key_set::<BR, BT>(module_test, &set_ref);
         let boot_test: TestBootstrapping<BT> =
             small_bootstrapping_with_keys(module_test, 64, &[1, 1, 2], &[2, 1, 1], variant.clone(), &set_test);
-        let ct_test: GBFVCiphertextOwned<BT> = transfer_ciphertext::<BR, BT>(module_test, &ct_ref);
+        let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
         let got_ref = run(module_ref, boot_ref, &variant, &ct_ref, Some(&expected));
         let got_test = run(module_test, boot_test, &variant, &ct_test, None);
         for (form, (ref_ct, test_ct)) in ["without a schedule", "on the schedule"]
@@ -112,7 +112,7 @@ where
             .zip(got_ref.iter().zip(&got_test))
         {
             assert!(
-                ciphertext_state::<BR>(ref_ct) == ciphertext_state::<BT>(test_ct),
+                CiphertextState::of::<BR>(ref_ct) == CiphertextState::of::<BT>(test_ct),
                 "{variant:?}, {form}: the backends differ"
             );
         }

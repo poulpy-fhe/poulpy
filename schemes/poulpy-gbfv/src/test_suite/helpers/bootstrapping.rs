@@ -37,14 +37,13 @@ use crate::{
     },
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
+        Host, TestLayouts,
         bootstrapping_n14::{BOOT_BASE2K, BOOT_K, MAGMA_K, MAGMA_SPARSE_H},
-        encoding::{embed, magma_modulus, pseudo_random, reduced, retrieve},
+        encoding::{EncodingTestOps, magma_modulus},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, HAMMING_WEIGHT, PreparedSecret, RawSecret,
-            automorphism_key_layout, ct_layout_at, decrypt, embedded, encrypt, flattened_plaintext_at, prepare, secret_pair,
-            switching_key_layout, transfer_automorphism_keys, transfer_switching_key, transfer_tensor_key,
+            CT_BASE2K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT, PreparedSecret, RawSecret,
+            decrypt,
         },
-        inner_product::inner_product_sparse_k,
     },
 };
 
@@ -126,7 +125,7 @@ where
 /// in digits of one limb, and both encapsulation keys at the digit width of `layout`.
 pub(crate) fn bootstrapping_keys_layout(galois: &[i64], layout: &GLWELayout, k_in: usize) -> GBFVBootstrappingKeysLayout {
     GBFVBootstrappingKeysLayout {
-        automorphism_keys: galois.iter().map(|&g| (g, automorphism_key_layout(layout))).collect(),
+        automorphism_keys: galois.iter().map(|&g| (g, TestLayouts::automorphism_key(layout))).collect(),
         tensor_key: GLWETensorKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
@@ -135,8 +134,8 @@ pub(crate) fn bootstrapping_keys_layout(galois: &[i64], layout: &GLWELayout, k_i
             rank: layout.rank,
             k_digit: TorusPrecision(CT_BASE2K as u32),
         },
-        dense_to_sparse: switching_key_layout(layout, CT_BASE2K),
-        sparse_to_dense: switching_key_layout(layout, CT_BASE2K),
+        dense_to_sparse: TestLayouts::switching_key(layout, CT_BASE2K),
+        sparse_to_dense: TestLayouts::switching_key(layout, CT_BASE2K),
     }
 }
 
@@ -236,7 +235,7 @@ where
         + GBFVMulOps<BE>,
 {
     let mut boot: TestBootstrapping<BE> = small_setup(module, dim, stc, cts, variant);
-    let (raw, sk) = secret_pair(module, &boot.layout, 0x2B);
+    let (raw, sk) = module.secret_pair(&boot.layout, 0x2B);
     let set = generate_bootstrapping_keys(
         module,
         &boot.setup,
@@ -301,8 +300,8 @@ where
         variant,
     };
     let setup: GBFVBootstrappingSetup<BE> = bootstrapping_setup(module, &moduli, params).unwrap();
-    let layout: GLWELayout = ct_layout_at(module.n(), 1, BOOT_K);
-    let sparse_k: usize = inner_product_sparse_k(moduli.p());
+    let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, BOOT_K);
+    let sparse_k: usize = TestLayouts::inner_product_sparse_k(moduli.p());
     let prepared: GBFVBootstrappingSetupPrepared<BE> = prepare_setup_at(module, &setup, &layout, sparse_k).unwrap();
     let galois: Vec<i64> = setup.galois_elements(module, layout.n);
     let keys_layout: GBFVBootstrappingKeysLayout =
@@ -391,10 +390,10 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     GBFVBootstrappingKeys {
-        automorphism_keys: transfer_automorphism_keys::<BC, BE>(module, &set.automorphism_keys),
-        tensor_key: transfer_tensor_key::<BC, BE>(module, &set.tensor_key),
-        dense_to_sparse: transfer_switching_key::<BC, BE>(module, &set.dense_to_sparse),
-        sparse_to_dense: transfer_switching_key::<BC, BE>(module, &set.sparse_to_dense),
+        automorphism_keys: module.transfer_automorphism_keys::<BC>(&set.automorphism_keys),
+        tensor_key: module.transfer_tensor_key::<BC>(&set.tensor_key),
+        dense_to_sparse: module.transfer_switching_key::<BC>(&set.dense_to_sparse),
+        sparse_to_dense: module.transfer_switching_key::<BC>(&set.sparse_to_dense),
     }
 }
 
@@ -414,12 +413,13 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     pub(crate) fn message(&self, module: &Module<BE>, vector: &[UBig]) -> Vec<IBig> {
         let dim: usize = self.setup.params().dim;
         let slots: Vec<IBig> = vector.iter().cloned().map(IBig::from).collect();
-        let poly: Vec<IBig> = embed(module, self.moduli.encoder(), &slots, dim / vector.len(), CT_BASE2K)
+        let poly: Vec<IBig> = module
+            .embed(self.moduli.encoder(), &slots, dim / vector.len(), CT_BASE2K)
             .unwrap()
             .into_iter()
             .map(IBig::from)
             .collect();
-        embedded(&poly, module.n())
+        Host::embedded(&poly, module.n())
     }
 
     /// `t` prepared for the ciphertexts of the setup's layout and plaintexts of `pt_k` bits.
@@ -427,7 +427,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
-        prepare(module, self.moduli.t(), &self.layout, pt_k)
+        module.prepare_ptxt_mod(self.moduli.t(), &self.layout, pt_k)
     }
 
     /// A fresh encryption under `t` of the slots `vector`, from the sources of `seed`.
@@ -435,15 +435,10 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
     where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
-        let (pt, _) = flattened_plaintext_at(
-            module,
-            self.moduli.t(),
-            &self.message(module, vector),
-            self.layout.base2k.as_usize(),
-        );
+        let (pt, _) =
+            module.flattened_plaintext_at(self.moduli.t(), &self.message(module, vector), self.layout.base2k.as_usize());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&self.layout);
-        encrypt(
-            module,
+        module.encrypt(
             &mut ct,
             &pt,
             &self.t_prepared(module, pt.encoded_k()),
@@ -487,8 +482,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let dim: usize = self.setup.params().dim;
-        let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(
-            module,
+        let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(
             self.moduli.t(),
             &GLWELayout {
                 k: ct.k(),
@@ -506,7 +500,8 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
         }
         let subring: Vec<IBig> = decrypted.into_iter().step_by(stride).collect();
         let p: &UBig = self.moduli.encoder().characteristic();
-        retrieve(module, self.moduli.encoder(), &subring, dim / nb_slots)
+        module
+            .retrieve(self.moduli.encoder(), &subring, dim / nb_slots)
             .unwrap()
             .into_iter()
             .map(|slot| slot % p)
@@ -776,7 +771,7 @@ pub(crate) fn bootstrapping_input(variant: &GBFVBootstrappingVariant, nb_slots: 
         GBFVBootstrappingVariant::Ring { .. } => p.clone(),
         GBFVBootstrappingVariant::Field { lut, .. } => UBig::from(lut.len()),
     };
-    reduced(&pseudo_random(nb_slots, seed, 20), &modulus)
+    Host::reduced(&Host::pseudo_random(nb_slots, seed, 20), &modulus)
 }
 
 /// Magma's lookup table of `Field_bootstrapping_test.m`, as a field bootstrapping variant.

@@ -8,11 +8,7 @@ use poulpy_hal::layouts::Module;
 use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVGridImpl,
-    test_suite::helpers::{
-        BASE2K,
-        encryption::{ciphertext_state, dirty},
-        grid::{digits_ciphertext, grid_moduli, random_digits, round_to_grid},
-    },
+    test_suite::helpers::{BASE2K, HostCiphertext, TestModuli, encryption::CiphertextState, grid::GridTestOps},
 };
 
 /// The rounding to a grid gives the same digits on both backends, from the same input digits,
@@ -24,7 +20,7 @@ where
 {
     let n: usize = module_ref.n().min(module_test.n());
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    for (index, modulus) in grid_moduli().iter().enumerate() {
+    for (index, modulus) in TestModuli::grid().iter().enumerate() {
         let grid_ref: GBFVGrid<BR> = GBFVGrid::new(module_ref, modulus).unwrap();
         let grid_test: GBFVGrid<BT> = GBFVGrid::new(module_test, modulus).unwrap();
         for base2k in BASE2K {
@@ -38,18 +34,18 @@ where
                 k: (8 * base2k - 5).into(),
                 ..a_layout
             };
-            let digits: Vec<Vec<i64>> = random_digits(n, 2, a_layout.size(), base2k, 100 + index as u64);
-            let a_ref: GBFVCiphertextOwned<BR> = digits_ciphertext(module_ref, &a_layout, &digits, &t);
-            let a_test: GBFVCiphertextOwned<BT> = digits_ciphertext(module_test, &a_layout, &digits, &t);
+            let digits: Vec<Vec<i64>> = HostCiphertext::random_digits(n, 2, a_layout.size(), base2k, 100 + index as u64);
+            let a_ref: GBFVCiphertextOwned<BR> = module_ref.digits_ciphertext(&a_layout, &digits, &t);
+            let a_test: GBFVCiphertextOwned<BT> = module_test.digits_ciphertext(&a_layout, &digits, &t);
             let mut res_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&res_layout);
             let mut res_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&res_layout);
-            dirty::<BR>(&mut res_ref, 0x11);
-            dirty::<BT>(&mut res_test, 0x77);
-            round_to_grid(module_ref, &grid_ref, &mut res_ref, &a_ref).unwrap();
-            round_to_grid(module_test, &grid_test, &mut res_test, &a_test).unwrap();
+            HostCiphertext::dirty::<BR>(&mut res_ref, 0x11);
+            HostCiphertext::dirty::<BT>(&mut res_test, 0x77);
+            module_ref.round_to_grid(&grid_ref, &mut res_ref, &a_ref).unwrap();
+            module_test.round_to_grid(&grid_test, &mut res_test, &a_test).unwrap();
             assert!(res_ref.noise().is_none(), "the reference output carries a noise estimate");
             assert!(
-                ciphertext_state::<BR>(&res_ref) == ciphertext_state::<BT>(&res_test),
+                CiphertextState::of::<BR>(&res_ref) == CiphertextState::of::<BT>(&res_test),
                 "M={}, base2k={base2k}: the backends differ",
                 modulus.characteristic()
             );

@@ -14,13 +14,14 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
-        encoding::{magma_modulus, pseudo_random},
+        Host, HostCiphertext, TestLayouts,
+        encoding::magma_modulus,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, automorphism_keys, ciphertext_state,
-            ct_layout, ct_layout_at, decrypt, dirty, encrypt, flattened_plaintext, prepare, secret,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
+            decrypt,
         },
-        mul::copy_ciphertext,
-        scaled_trace::{project_subring, scaled_trace, scaled_trace_assign, scaled_trace_bytes, scaled_trace_subrings},
+        mul::MulTestOps,
+        scaled_trace::ScaledTraceTestOps,
     },
 };
 
@@ -37,17 +38,17 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0xC1);
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout(n, 1);
-    let narrow: GLWELayout = ct_layout_at(n, 1, 5 * CT_BASE2K);
-    let sk = secret(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let narrow: GLWELayout = TestLayouts::ct_at(n, 1, 5 * CT_BASE2K);
+    let sk = module.secret(&layout, 1);
     let moduli: [GBFVPlaintextModulus; 2] = [GBFVPlaintextModulus::new(&[65_537]).unwrap(), magma_modulus()];
     for (index, t) in moduli.iter().enumerate() {
-        let (pt, flat) = flattened_plaintext(module, t, &pseudo_random(n, 40 + index as u64, 52));
-        let prepared = prepare(module, t, &layout, pt.encoded_k());
-        let prepared_narrow = prepare(module, t, &narrow, pt.encoded_k());
+        let (pt, flat) = module.flattened_plaintext(t, &Host::pseudo_random(n, 40 + index as u64, 52));
+        let prepared = module.prepare_ptxt_mod(t, &layout, pt.encoded_k());
+        let prepared_narrow = module.prepare_ptxt_mod(t, &narrow, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
-        for subring_n in scaled_trace_subrings(t, n) {
+        module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
+        for subring_n in Host::scaled_trace_subrings(t, n) {
             let context: String = format!("t={:?}, d={subring_n}", t.ptxt_mod());
             let galois: Vec<i64> = module.gbfv_scaled_trace_galois_elements(Degree(n as u32), Degree(subring_n as u32));
             assert_eq!(
@@ -59,26 +60,26 @@ where
                 galois.iter().all(|g| g.rem_euclid(2 * subring_n as i64) == 1),
                 "{context}: every automorphism fixes the subring"
             );
-            let keys = automorphism_keys(module, &layout, 1, &galois);
-            let expected: Vec<IBig> = t.flatten(&project_subring(&flat, subring_n)).unwrap();
+            let keys = module.automorphism_keys(&layout, 1, &galois);
+            let expected: Vec<IBig> = t.flatten(&Host::project_subring(&flat, subring_n)).unwrap();
 
             let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            dirty::<BE>(&mut dst, 0x3C);
-            scaled_trace(module, subring_n, &mut dst, &ct, &keys, None).unwrap();
+            HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
+            module.scaled_trace(subring_n, &mut dst, &ct, &keys, None).unwrap();
             assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(dst.noise().is_none(), "{context}: no noise estimate");
             let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
             assert_decrypts_to(t, &decrypted, &expected, &context);
 
             let mut low: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-            scaled_trace(module, subring_n, &mut low, &ct, &keys, None).unwrap();
+            module.scaled_trace(subring_n, &mut low, &ct, &keys, None).unwrap();
             let decrypted: Vec<IBig> = decrypt(module, &low, &prepared_narrow, &sk, CT_BASE2K);
             assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: lower precision"));
 
-            let mut in_place: GBFVCiphertextOwned<BE> = copy_ciphertext(module, &ct);
-            scaled_trace_assign(module, subring_n, &mut in_place, &keys).unwrap();
+            let mut in_place: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
+            module.scaled_trace_assign(subring_n, &mut in_place, &keys).unwrap();
             assert!(
-                ciphertext_state::<BE>(&in_place) == ciphertext_state::<BE>(&dst),
+                CiphertextState::of::<BE>(&in_place) == CiphertextState::of::<BE>(&dst),
                 "{context}: the in-place trace differs from the out-of-place one"
             );
         }
@@ -96,22 +97,21 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0xC2);
     let n: usize = module.n();
-    let layout: GLWELayout = ct_layout(n, 1);
-    let sk = secret(module, &layout, 1);
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let sk = module.secret(&layout, 1);
     let t: GBFVPlaintextModulus = magma_modulus();
-    let (pt, _) = flattened_plaintext(module, &t, &pseudo_random(n, 41, 52));
+    let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 41, 52));
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(
-        module,
+    module.encrypt(
         &mut ct,
         &pt,
-        &prepare(module, &t, &layout, pt.encoded_k()),
+        &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
         &sk,
         &mut sources,
     );
     let galois: Vec<i64> = module.gbfv_scaled_trace_galois_elements(Degree(n as u32), Degree(16));
-    let keys = automorphism_keys(module, &layout, 1, &galois);
-    let bytes: usize = scaled_trace_bytes(module, &ct, &ct);
+    let keys = module.automorphism_keys(&layout, 1, &galois);
+    let bytes: usize = module.scaled_trace_bytes(&ct, &ct);
 
     let refused = |dst: &mut GBFVCiphertextOwned<BE>,
                    a: &GBFVCiphertextOwned<BE>,
@@ -119,12 +119,12 @@ where
                    keys: &HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
                    bytes: usize,
                    message: &str| {
-        dirty::<BE>(dst, 0x3C);
-        let before = ciphertext_state::<BE>(dst);
-        let err = scaled_trace(module, subring_n, dst, a, keys, Some(bytes)).unwrap_err();
+        HostCiphertext::dirty::<BE>(dst, 0x3C);
+        let before = CiphertextState::of::<BE>(dst);
+        let err = module.scaled_trace(subring_n, dst, a, keys, Some(bytes)).unwrap_err();
         assert_eq!(err.to_string(), format!("gbfv_scaled_trace: {message}"));
         assert!(
-            ciphertext_state::<BE>(dst) == before,
+            CiphertextState::of::<BE>(dst) == before,
             "{message}: a refused call wrote the destination"
         );
     };
@@ -138,7 +138,7 @@ where
         bytes,
         "the ciphertext records no plaintext modulus",
     );
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 2));
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 2));
     refused(
         &mut rank2,
         &ct,
@@ -151,7 +151,7 @@ where
     refused(&mut dst, &ct, 24, &keys, bytes, degree);
     refused(&mut dst, &ct, 2 * n, &keys, bytes, degree);
     refused(&mut dst, &ct, 8, &keys, bytes, "the subring must hold the plaintext modulus");
-    let mut partial = automorphism_keys(module, &layout, 1, &galois);
+    let mut partial = module.automorphism_keys(&layout, 1, &galois);
     partial.remove(&galois[1]);
     refused(
         &mut dst,

@@ -27,7 +27,7 @@ use crate::{
             GBFVBootstrappingStep, TestBootstrapping, bootstrapped_slots, bootstrapping_input, bootstrapping_setup,
             bootstrapping_steps, prepare_setup_at, seeded_key_set, seeded_keys, transfer_key_set,
         },
-        encryption::{GBFVEncryptionTestModule, noise_budget, transfer_ciphertext},
+        encryption::{EncryptionTestOps, GBFVEncryptionTestModule, noise_budget},
     },
 };
 
@@ -286,10 +286,10 @@ where
         };
         boot.n14_schedule(module, ring, scheduled, params);
         let (vector, expected) = n14_slots(&boot, &variant);
-        let input: GBFVCiphertextOwned<BE> = transfer_ciphertext::<BC, BE>(module, &client_boot.encrypt(&client, &vector, 0xB2));
+        let input: GBFVCiphertextOwned<BE> = module.transfer_ciphertext::<BC>(&client_boot.encrypt(&client, &vector, 0xB2));
         let nb_slots: usize = boot.setup.nb_slots();
         let on_client: ClientCheck<BE> = Box::new(move |out: &GBFVCiphertextOwned<BE>| {
-            let out: GBFVCiphertextOwned<BC> = transfer_ciphertext::<BE, BC>(&client, out);
+            let out: GBFVCiphertextOwned<BC> = client.transfer_ciphertext::<BE>(out);
             let slots: Vec<UBig> = client_boot.slots(&client, &out, nb_slots);
             (slots, noise_budget(&client, &out, client_boot.sk()))
         });

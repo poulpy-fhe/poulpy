@@ -12,17 +12,12 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
-        BASE2K,
-        add::assert_add_refused,
-        encoding::{plaintext_holding, pseudo_random, retrieve},
+        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        encoding::EncodingTestOps,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, embedded, encrypt,
-            noise_budget, prepare, secret, tensor_key,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, decrypt, noise_budget,
         },
-        polynomial_evaluation::{
-            DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain,
-            evaluate_polynomial, prepare_polynomial,
-        },
+        polynomial_evaluation::{DIGIT_P, DigitRemovalCase, DigitRemovalPlain, POLY_K, PolynomialEvaluationTestOps},
     },
 };
 
@@ -44,14 +39,16 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x18);
     let q: UBig = UBig::from(DIGIT_P) * UBig::from(DIGIT_P);
-    for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {
-        let case: DigitRemovalCase<BE> = digit_removal_case(module, t0, t, 900 + 10 * index as u64, &mut sources);
+    for (index, (label, t0, t)) in TestModuli::digit_removal().iter().enumerate() {
+        let case: DigitRemovalCase<BE> = DigitRemovalCase::new(module, t0, t, 900 + 10 * index as u64, &mut sources);
         let mut g: Vec<IBig> = case.f.clone();
         g[0] += 7;
         // An `el` of degree 4, below the backend's minimum degree, standing for its embedding.
-        let small: Vec<IBig> = pseudo_random(4, 950 + index as u64, 20);
-        let small_el: GBFVPlaintextOwned<BE> = plaintext_holding(module, &small, CT_BASE2K);
-        let small_slots: Vec<UBig> = retrieve(module, &case.encoder, &embedded(&small, 512), case.sparsity).unwrap();
+        let small: Vec<IBig> = Host::pseudo_random(4, 950 + index as u64, 20);
+        let small_el: GBFVPlaintextOwned<BE> = module.plaintext_holding(&small, CT_BASE2K);
+        let small_slots: Vec<UBig> = module
+            .retrieve(&case.encoder, &Host::embedded(&small, 512), case.sparsity)
+            .unwrap();
         for (coeffs, el, parity, constant, form) in [
             (&case.f, None, Parity::Odd, 0u64, "digit removal, odd"),
             (&g, None, Parity::Full, 7, "digit removal plus 7, full parity"),
@@ -78,11 +75,14 @@ where
             ),
         ] {
             let context: String = format!("{label}, {form}");
-            let poly: GBFVPolynomialPrepared<BE> =
-                prepare_polynomial(module, coeffs, el.map(|(el, _)| el), parity, &case.prepared).unwrap();
+            let poly: GBFVPolynomialPrepared<BE> = module
+                .prepare_polynomial(coeffs, el.map(|(el, _)| el), parity, &case.prepared)
+                .unwrap();
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
-            dirty::<BE>(&mut res, 0x5A);
-            evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
+            HostCiphertext::dirty::<BE>(&mut res, 0x5A);
+            module
+                .evaluate_polynomial(&mut res, &case.ct, &poly, &case.prepared, &case.tsk)
+                .unwrap();
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
             let budget: f64 = noise_budget(module, &res, &case.sk);
@@ -101,7 +101,7 @@ where
                 })
                 .collect();
             assert_eq!(
-                retrieve(module, &case.encoder, &decrypted, case.sparsity).unwrap(),
+                module.retrieve(&case.encoder, &decrypted, case.sparsity).unwrap(),
                 want,
                 "{context}: the slots are not (el) (p m + {constant})"
             );
@@ -121,15 +121,16 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x19);
-    let [(_, t0, t), (_, other_t0, other_t)] = digit_removal_moduli();
-    let case: DigitRemovalCase<BE> = digit_removal_case(module, &t0, &t, 950, &mut sources);
+    let [(_, t0, t), (_, other_t0, other_t)] = TestModuli::digit_removal();
+    let case: DigitRemovalCase<BE> = DigitRemovalCase::new(module, &t0, &t, 950, &mut sources);
     let refused = |coeffs: &[IBig], parity: Parity, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>, message: &str| {
-        let err = prepare_polynomial(module, coeffs, None, parity, ptxt_mod)
+        let err = module
+            .prepare_polynomial(coeffs, None, parity, ptxt_mod)
             .err()
             .expect("refused");
         assert_eq!(err.to_string(), message);
     };
-    let layout: GLWELayout = ct_layout_at(512, 1, POLY_K);
+    let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&t.prepared_layout(&layout, case.prepared.pt_k()));
     refused(
@@ -152,7 +153,9 @@ where
     );
     // `|c| <= 2^(pt_k - 2)` is accepted, one more refused.
     let bound: IBig = IBig::ONE << (case.prepared.pt_k().as_usize() - 2);
-    prepare_polynomial(module, &[IBig::ZERO, -&bound], None, Parity::Odd, &case.prepared).unwrap();
+    module
+        .prepare_polynomial(&[IBig::ZERO, -&bound], None, Parity::Odd, &case.prepared)
+        .unwrap();
     let wide: Vec<IBig> = vec![IBig::ZERO, &bound + IBig::ONE];
     refused(
         &wide,
@@ -161,8 +164,9 @@ where
         "gbfv_polynomial_prepare_host: a coefficient is wider than the plaintext modulus is prepared for",
     );
 
-    let el50: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(512, 3, 20), BASE2K[1]);
-    let err = prepare_polynomial(module, &case.f, Some(&el50), Parity::Odd, &case.prepared)
+    let el50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(512, 3, 20), BASE2K[1]);
+    let err = module
+        .prepare_polynomial(&case.f, Some(&el50), Parity::Odd, &case.prepared)
         .err()
         .expect("refused");
     assert_eq!(
@@ -170,36 +174,37 @@ where
         "gbfv_polynomial_prepare_host: plaintext and ciphertext base2k differ"
     );
 
-    let poly: GBFVPolynomialPrepared<BE> = prepare_polynomial(module, &case.f, None, Parity::Odd, &case.prepared).unwrap();
-    let other: DigitRemovalCase<BE> = digit_removal_case(module, &other_t0, &other_t, 960, &mut sources);
-    let poly_other: GBFVPolynomialPrepared<BE> =
-        prepare_polynomial(module, &other.f, None, Parity::Odd, &other.prepared).unwrap();
-    let evaluate =
+    let poly: GBFVPolynomialPrepared<BE> = module.prepare_polynomial(&case.f, None, Parity::Odd, &case.prepared).unwrap();
+    let other: DigitRemovalCase<BE> = DigitRemovalCase::new(module, &other_t0, &other_t, 960, &mut sources);
+    let poly_other: GBFVPolynomialPrepared<BE> = module
+        .prepare_polynomial(&other.f, None, Parity::Odd, &other.prepared)
+        .unwrap();
+    let eval =
         |dst: &mut GBFVCiphertextOwned<BE>,
          x: &GBFVCiphertextOwned<BE>,
          poly: &GBFVPolynomialPrepared<BE>,
-         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>| { evaluate_polynomial(module, dst, x, poly, ptxt_mod, &case.tsk) };
+         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>| { module.evaluate_polynomial(dst, x, poly, ptxt_mod, &case.tsk) };
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: the ciphertext records no plaintext modulus",
-        |dst| evaluate(dst, &fresh, &poly, &case.prepared),
+        |dst| eval(dst, &fresh, &poly, &case.prepared),
     );
     let elsewhere: GBFVPlaintextModulusPrepared<BE> =
-        prepare(module, &t, &ct_layout_at(512, 1, POLY_K - CT_BASE2K), case.prepared.pt_k());
-    assert_add_refused::<BE>(
+        module.prepare_ptxt_mod(&t, &TestLayouts::ct_at(512, 1, POLY_K - CT_BASE2K), case.prepared.pt_k());
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: plaintext modulus prepared for another ciphertext layout",
-        |dst| evaluate(dst, &case.ct, &poly, &elsewhere),
+        |dst| eval(dst, &case.ct, &poly, &elsewhere),
     );
-    assert_add_refused::<BE>(
+    CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: the polynomial is precomputed for another plaintext modulus",
-        |dst| evaluate(dst, &case.ct, &poly_other, &case.prepared),
+        |dst| eval(dst, &case.ct, &poly_other, &case.prepared),
     );
 }
 
@@ -218,30 +223,33 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     const DRAWS: u8 = 8;
-    for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {
+    for (index, (label, t0, t)) in TestModuli::digit_removal().iter().enumerate() {
         let mut cost: [f64; 2] = [0.0; 2];
         for draw in 0..DRAWS {
             let tag: u8 = 0x1D + DRAWS * index as u8 + draw;
             let seed: u64 = 1900 + 10 * u64::from(DRAWS * index as u8 + draw);
-            let (plain, pt) = digit_removal_plain(module, t0, t, seed);
-            let layout: GLWELayout = ct_layout_at(512, 1, POLY_K);
-            let sk = secret(module, &layout, tag);
-            let tsk = tensor_key(module, &layout, tag, POLY_K + plain.prepared.t_k().as_usize());
+            let (plain, pt) = DigitRemovalPlain::new(module, t0, t, seed);
+            let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
+            let sk = module.secret(&layout, tag);
+            let tsk = module.tensor_key(&layout, tag, POLY_K + plain.prepared.t_k().as_usize());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, &pt, &plain.prepared, &sk, &mut EncryptionSources::new(tag));
-            let mut poly: GBFVPolynomialPrepared<BE> =
-                prepare_polynomial(module, &plain.f, Some(&plain.el), Parity::Odd, &plain.prepared).unwrap();
+            module.encrypt(&mut ct, &pt, &plain.prepared, &sk, &mut EncryptionSources::new(tag));
+            let mut poly: GBFVPolynomialPrepared<BE> = module
+                .prepare_polynomial(&plain.f, Some(&plain.el), Parity::Odd, &plain.prepared)
+                .unwrap();
             assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
             let mut reference: Option<(Vec<UBig>, f64)> = None;
             for (step, drop) in [0u32, 4, 8].into_iter().enumerate() {
                 let context: String = format!("{label}, draw {draw}, drop {drop}");
                 poly.set_level_drop(TorusPrecision(drop));
                 let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct);
-                evaluate_polynomial(module, &mut res, &ct, &poly, &plain.prepared, &tsk).unwrap();
+                module
+                    .evaluate_polynomial(&mut res, &ct, &poly, &plain.prepared, &tsk)
+                    .unwrap();
                 assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
                 let budget: f64 = noise_budget(module, &res, &sk);
                 let decrypted: Vec<IBig> = decrypt(module, &res, &plain.prepared, &sk, CT_BASE2K);
-                let slots: Vec<UBig> = retrieve(module, &plain.encoder, &decrypted, plain.sparsity).unwrap();
+                let slots: Vec<UBig> = module.retrieve(&plain.encoder, &decrypted, plain.sparsity).unwrap();
                 match &reference {
                     None => reference = Some((slots, budget)),
                     Some((want, base)) => {

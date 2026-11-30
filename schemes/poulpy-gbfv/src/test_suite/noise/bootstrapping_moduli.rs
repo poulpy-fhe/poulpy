@@ -13,12 +13,12 @@ use crate::{
     },
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
-        encoding::{magma_modulus, pseudo_random},
+        Host, HostCiphertext, TestLayouts,
+        encoding::magma_modulus,
         encryption::{
-            CT_BASE2K, CT_K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ciphertext_digits,
-            ciphertext_state, ct_layout, ct_layout_at, decrypt, dirty, embedded, encrypt, flattened_plaintext, prepare, secret,
+            CT_BASE2K, CT_K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
+            decrypt,
         },
-        mul::negacyclic_product,
     },
 };
 
@@ -101,14 +101,14 @@ where
     ];
     for (index, (t, e, log_n, k)) in cases.into_iter().enumerate() {
         let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
-        let layout: GLWELayout = ct_layout_at(n, 1, k);
-        let sk = secret(module, &layout, 1);
-        let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, index as u64, 52));
-        let prepared = |which: GBFVBootstrappingModulus| prepare(module, moduli.get(which), &layout, pt.encoded_k());
+        let layout: GLWELayout = TestLayouts::ct_at(n, 1, k);
+        let sk = module.secret(&layout, 1);
+        let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, index as u64, 52));
+        let prepared = |which: GBFVBootstrappingModulus| module.prepare_ptxt_mod(moduli.get(which), &layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared(T), &sk, &mut sources);
+        module.encrypt(&mut ct, &pt, &prepared(T), &sk, &mut sources);
         assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
-        let before = (ciphertext_digits::<BE>(&ct), GLWEToBackendRef::<BE>::is_canonical(&ct));
+        let before = (HostCiphertext::digits::<BE>(&ct), GLWEToBackendRef::<BE>::is_canonical(&ct));
 
         // `M / t` for each target `M`.
         let p: IBig = IBig::from(t.characteristic().clone());
@@ -128,11 +128,11 @@ where
                 "{context}: must record the instance of the target"
             );
             assert!(
-                (ciphertext_digits::<BE>(ct), GLWEToBackendRef::<BE>::is_canonical(ct)) == before,
+                (HostCiphertext::digits::<BE>(ct), GLWEToBackendRef::<BE>::is_canonical(ct)) == before,
                 "{context}: the switch changed the data or the canonical flag"
             );
             assert!(ct.noise().is_none(), "{context}: the switch keeps no noise estimate");
-            let message: Vec<IBig> = negacyclic_product(&flat, &embedded(&ratio(which), n));
+            let message: Vec<IBig> = Host::negacyclic_product(&flat, &Host::embedded(&ratio(which), n));
             let expected: Vec<IBig> = target.flatten(&message).unwrap();
             let decrypted: Vec<IBig> = decrypt(module, ct, &prepared(which), &sk, CT_BASE2K);
             assert_decrypts_to(target, &decrypted, &expected, context);
@@ -166,18 +166,18 @@ where
     let n: usize = module.n();
     let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &magma_modulus(), 2, 9).unwrap();
     let refused = |ct: &mut GBFVCiphertextOwned<BE>, message: &str| {
-        let before = ciphertext_state::<BE>(ct);
+        let before = CiphertextState::of::<BE>(ct);
         let err = moduli.switch_ptxt_mod(ct, GBFVBootstrappingModulus::P).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
-            ciphertext_state::<BE>(ct) == before,
+            CiphertextState::of::<BE>(ct) == before,
             "{message}: a refused call wrote the ciphertext"
         );
     };
 
-    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(n, 1));
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(n, 1));
     refused(&mut ct, "the ciphertext records no plaintext modulus");
-    dirty::<BE>(&mut ct, 0x3C);
+    HostCiphertext::dirty::<BE>(&mut ct, 0x3C);
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
     let other: GBFVBootstrappingModuli<BE> =
         GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), 2, 3).unwrap();
