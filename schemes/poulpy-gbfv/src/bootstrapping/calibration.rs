@@ -35,7 +35,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ModuleN, VecZnxSwitchRing},
-    execution::{for_each_with_scratch, scratch_workers, worker_scratch_bytes},
+    execution::{for_each_with_scratch, worker_count, worker_scratch_bytes},
     layouts::{Module, ScratchArena},
     source::Source,
 };
@@ -60,6 +60,10 @@ use crate::{
 pub struct GBFVBootstrappingCalibration {
     /// The number of seeds, each drawing its own dense secret, keys and encryption.
     pub seeds: usize,
+    /// The number of threads the seeds of a round run on, through the backend's task executor:
+    /// the arena holds one share per worker, `worker_count(threads, seeds)` of them on a parallel
+    /// executor and one on a serial executor.
+    pub threads: usize,
     /// The noise budget each point of the schedule may lose on its own, in bits: with every other
     /// point at full precision, a majority of the seeds keep their budget within this much of
     /// their own without a schedule. The points' losses add up in the schedule, and a ciphertext
@@ -79,11 +83,12 @@ pub struct GBFVBootstrappingCalibration {
 }
 
 impl GBFVBootstrappingCalibration {
-    /// Five seeds, a tolerance of 1 bit per point and of 5 bits for the combined schedule, for a
-    /// dense secret of the distribution `dense` and the sparse precision `sparse_k`.
+    /// Five seeds on one thread, a tolerance of 1 bit per point and of 5 bits for the combined
+    /// schedule, for a dense secret of the distribution `dense` and the sparse precision `sparse_k`.
     pub fn new(dense: Distribution, sparse_k: TorusPrecision) -> Self {
         Self {
             seeds: 5,
+            threads: 1,
             tolerance_bits: 1.0,
             combined_tolerance_bits: 5.0,
             dense,
@@ -144,8 +149,13 @@ where
     /// ([`Self::full_levels`]) and keys of the layouts `keys_layout`: the largest of the generation and
     /// preparation of the keys, of the preparation of the setup and of the plaintext modulus, of
     /// the encoding and encryption of the slots, and of the seeds of a round, one share each for
-    /// the executor's workers (one on a serial executor): the bootstrapped ciphertext, carved,
-    /// beside its bootstrapping, decryption, slot retrieval and noise measurement.
+    /// `worker_count(calibration.threads, calibration.seeds)` workers of the backend's executor
+    /// (one on a serial executor): the bootstrapped ciphertext, carved, beside its bootstrapping,
+    /// decryption, slot retrieval and noise measurement.
+    ///
+    /// # Panics
+    ///
+    /// When `calibration.threads` is zero, or the size overflows `usize`.
     /// A schedule only lowers precisions, so the setup without one bounds every candidate.
     pub fn calibrate_levels_tmp_bytes(
         &self,
@@ -165,8 +175,9 @@ where
             module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
             module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_layout),
             // The seeds of a round, each on its own share.
-            scratch_workers::<BE::TaskExecutor>(calibration.seeds)
-                * self.calibration_seed_tmp_bytes(module, prepared, keys_layout),
+            worker_count::<BE::TaskExecutor>(calibration.threads, calibration.seeds)
+                .checked_mul(self.calibration_seed_tmp_bytes(module, prepared, keys_layout))
+                .expect("gbfv bootstrapping calibration: scratch size overflows usize"),
         ]
         .into_iter()
         .max()
@@ -221,14 +232,19 @@ where
                 k: pt_k,
             }))
         };
+        let nested: usize = bootstrap
+            .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_layout))
+            .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
+            .max(module.gbfv_noise_budget_host_tmp_bytes(&layout));
         worker_scratch_bytes::<BE>(
-            BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout))
-                + plaintext(layout.n)
-                + plaintext(Degree(self.params().dim as u32))
-                + bootstrap
-                    .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_layout))
-                    .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
-                    .max(module.gbfv_noise_budget_host_tmp_bytes(&layout)),
+            [
+                BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout)),
+                plaintext(layout.n),
+                plaintext(Degree(self.params().dim as u32)),
+            ]
+            .into_iter()
+            .try_fold(nested, usize::checked_add)
+            .expect("gbfv bootstrapping calibration: scratch size overflows usize"),
         )
     }
 
@@ -253,13 +269,13 @@ where
     /// The calibration bootstraps about six times per seed and knob, with key generation per
     /// seed: it is far heavier than [`Self::prepare`], and its result can be stored and passed
     /// to [`Self::prepare`] again. The seeds of a candidate run in rounds through the
-    /// backend's task executor, as many at once as it has workers, each on its own share of the
+    /// backend's task executor on `calibration.threads` threads, each on its own share of the
     /// arena (one at a time on a serial executor), and a candidate stops after the round in which
     /// a majority within the tolerance becomes unreachable.
     ///
     /// # Errors
     ///
-    /// When `calibration` has no seed, a negative tolerance or a dense distribution it cannot draw
+    /// When `calibration` has no seed or no thread, a negative tolerance or a dense distribution it cannot draw
     /// at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a weight above the degree, a
     /// probability outside `[0, 1]`, a block not dividing the degree), `prepared` was not prepared
     /// from this setup or not on the full schedule of `calibration.sparse_k`, the
@@ -277,6 +293,7 @@ where
     ) -> Result<GBFVCalibratedLevels> {
         const OP: &str = "gbfv bootstrapping calibration";
         ensure!(calibration.seeds > 0, "{OP}: the calibration needs a seed");
+        ensure!(calibration.threads > 0, "{OP}: the calibration needs a thread");
         ensure!(
             calibration.tolerance_bits >= 0.0 && calibration.combined_tolerance_bits >= 0.0,
             "{OP}: the tolerances must not be negative"
@@ -398,7 +415,7 @@ where
         // without a schedule and the tolerance), the rounds stop once a majority within the
         // tolerance can no longer be reached, the remaining seeds left out.
         let majority: usize = calibration.seeds / 2 + 1;
-        let workers: usize = scratch_workers::<BE::TaskExecutor>(calibration.seeds);
+        let workers: usize = worker_count::<BE::TaskExecutor>(calibration.threads, calibration.seeds);
         let per_seed_bytes: usize = self.calibration_seed_tmp_bytes(module, prepared, keys_layout);
         let run = |setup: &GBFVBootstrappingSetupPrepared<BE>,
                    out_k: TorusPrecision,

@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-/// The calibration of a precision schedule refuses, before any draw, a calibration without seeds,
+/// The calibration of a precision schedule refuses, before any draw, a calibration without seeds or threads,
 /// a negative tolerance (per point or combined), a dense distribution it cannot draw (none, zero, a weight above the
 /// degree, a probability outside `[0, 1]`), a setup prepared from another setup or on another
 /// schedule than the full one of the calibration's sparse precision, and an arena below its query.
@@ -55,6 +55,12 @@ where
         &GBFVBootstrappingCalibration { seeds: 0, ..valid },
         bytes,
         "the calibration needs a seed",
+    );
+    refused(
+        &boot.prepared,
+        &GBFVBootstrappingCalibration { threads: 0, ..valid },
+        bytes,
+        "the calibration needs a thread",
     );
     refused(
         &boot.prepared,
@@ -171,7 +177,11 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let calibration = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
+    let new = GBFVBootstrappingCalibration::new(Distribution::TernaryFixed(boot.dense_h), boot.sparse_k.into());
+    let calibration = GBFVBootstrappingCalibration {
+        threads: new.seeds,
+        ..new
+    };
     with_scratch::<BE, _>(
         boot.setup
             .calibrate_levels_tmp_bytes(module, &boot.prepared, &boot.keys_layout, &calibration),
