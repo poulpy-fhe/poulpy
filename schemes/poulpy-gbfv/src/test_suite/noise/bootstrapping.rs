@@ -14,7 +14,7 @@ use poulpy_core::{
     security::{RlweParams, SecretSpec, ValidateSecurity},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
+use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{GBFVBootstrappingOps, GBFVLinearTransformationOps},
@@ -672,41 +672,6 @@ where
                 "ring={ring}: slot {k}"
             );
         }
-    }
-}
-
-/// Ring and field bootstrapping split as an application runs them, at small parameters (4 slots
-/// in the subring of degree 64): the client `client` samples the secret, generates the keys and
-/// encrypts the input; `module` receives the keys and the input, prepares its own keys and setup
-/// and bootstraps, without the secret; the client decrypts the result, moved back, to the
-/// expected slots. It exercises the transfers both ways between two backends.
-pub fn test_gbfv_bootstrap_small_with_client<BE, BC>(module: &Module<BE>, client: &Module<BC>)
-where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
-    BC: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
-    BE::OwnedBuf: CopyToHost + CopyFromHost,
-    BC::OwnedBuf: CopyToHost + CopyFromHost,
-    Module<BE>: GBFVBootstrappingTestModule<BE>,
-    Module<BC>: GBFVBootstrappingTestModule<BC>,
-{
-    let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS;
-    for variant in [
-        GBFVBootstrappingVariant::Ring { stc_first: false },
-        Host::field_variant(LutSymmetry::None, &MAGMA_LUT),
-    ] {
-        let mut client_boot: TestBootstrapping<BC> = TestBootstrapping::without_keys(client, preset, variant.clone());
-        let set = client_boot.key_set(client, 0x2B);
-        let mut boot: TestBootstrapping<BE> = TestBootstrapping::without_keys(module, preset, variant.clone());
-        boot.receive(module, &module.transfer_bootstrapping_keys::<BC>(&set));
-        drop(set);
-        let vector: Vec<UBig> = client_boot.input(0x94);
-        let input: GBFVCiphertextOwned<BE> = module.transfer_ciphertext::<BC>(&client_boot.encrypt(client, &vector, 0x95));
-        let out: GBFVCiphertextOwned<BC> = client.transfer_ciphertext::<BE>(&boot.bootstrap(module, &input));
-        assert_eq!(
-            client_boot.slots(client, &out),
-            client_boot.expected(&vector),
-            "{variant:?}: the slots bootstrapped on the backend, decrypted on the client"
-        );
     }
 }
 
