@@ -8,10 +8,13 @@ use dashu_int::{
     IBig, UBig,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{Degree, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEToBackendMut, Parity, TorusPrecision};
+use poulpy_core::{
+    GLWEPlaintextBytesOf,
+    layouts::{Degree, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEToBackendMut, Parity, TorusPrecision},
+};
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Module, ScratchArena},
 };
 
 use crate::{
@@ -29,8 +32,8 @@ use crate::{
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
         GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
-        GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, coeffs::upload_coeffs, layout_at,
-        validation::check_scratch,
+        GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, ScratchArenaTakeGBFVPlaintext,
+        coeffs::upload_coeffs, layout_at, validation::check_scratch,
     },
     numerics::poly_centered,
     oep::{GBFVEncodingImpl, GBFVGridImpl},
@@ -542,24 +545,39 @@ where
     /// schedule `levels`: the largest of the preparations of the stages, of the plaintext modulus
     /// of the polynomial at the precision `levels.poly_k`, of the polynomial, and of the plaintext
     /// modulus and the multiplier of each unfolded constant, each sized from the layouts they are
-    /// prepared at.
+    /// prepared at, the plaintext of `el` or of a constant carved beside the preparation reading
+    /// it.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A, levels: &GBFVBootstrappingLevels) -> usize {
         let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&layout_at(ct_infos, levels.poly_k));
         self.prepare_query(module, ct_infos, &layout)
             .max(self.multipliers_query(module, ct_infos))
     }
 
+    /// The layout of the plaintext holding `el`, at its degree, carved beside the preparation of
+    /// the polynomial.
+    fn el_layout<A: GLWEInfos>(&self, ct_infos: &A) -> Option<GLWEPlaintextLayout> {
+        self.polynomial.el.as_ref().map(|el| GLWEPlaintextLayout {
+            n: Degree(el.len() as u32),
+            base2k: ct_infos.base2k(),
+            k: self.polynomial.pt_k(),
+        })
+    }
+
     /// The largest preparation of an unfolded constant: its plaintext modulus, then the
-    /// constant as a multiplier through it.
+    /// constant as a multiplier through it, beside the plaintext holding the constant.
     fn multipliers_query<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
         self.unfolded()
             .into_iter()
             .filter_map(|(constant, which)| constant.map(|c| (c, which)))
             .map(|(constant, which)| {
                 let (ptxt_mod_layout, pt_layout) = self.multiplier_layouts(which, constant, ct_infos);
-                module
-                    .gbfv_plaintext_modulus_prepare_host_tmp_bytes(&ptxt_mod_layout)
-                    .max(module.gbfv_right_operand_prepare_tmp_bytes(&pt_layout, &ptxt_mod_layout))
+                let pt: usize = BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&pt_layout));
+                module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&ptxt_mod_layout).max(
+                    module
+                        .gbfv_right_operand_prepare_tmp_bytes(&pt_layout, &ptxt_mod_layout)
+                        .checked_add(pt)
+                        .expect("gbfv bootstrapping setup preparation: scratch size overflows usize"),
+                )
             })
             .max()
             .unwrap_or(0)
@@ -571,12 +589,20 @@ where
         ct_infos: &A,
         layout: &GBFVPlaintextModulusPreparedLayout,
     ) -> usize {
+        let el: usize = self
+            .el_layout(ct_infos)
+            .map_or(0, |el| BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&el)));
         self.stc_maps
             .iter()
             .chain(&self.cts_maps)
             .map(|map| module.gbfv_linear_transformation_prepare_host_tmp_bytes(map, ct_infos.base2k()))
             .fold(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(layout), usize::max)
-            .max(module.gbfv_polynomial_prepare_host_tmp_bytes(layout))
+            .max(
+                module
+                    .gbfv_polynomial_prepare_host_tmp_bytes(layout)
+                    .checked_add(el)
+                    .expect("gbfv bootstrapping setup preparation: scratch size overflows usize"),
+            )
     }
 
     /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
@@ -636,17 +662,24 @@ where
         )?;
 
         module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(self.polynomial.modulus), scratch)?;
-        let el: Option<GBFVPlaintextOwned<BE>> = self.polynomial.el.as_deref().map(|el| {
-            let layout = GLWEPlaintextLayout {
-                n: Degree(el.len() as u32),
-                base2k: ct_infos.base2k(),
-                k: self.polynomial.pt_k(),
-            };
-            plaintext_of(module, el, &layout)
-        });
         let mut polynomial: GBFVPolynomialPrepared<BE> =
             module.gbfv_polynomial_prepared_alloc_from_infos(&self.polynomial.coeffs, self.polynomial.parity, &ptxt_mod);
-        module.gbfv_polynomial_prepare_host(&mut polynomial, &self.polynomial.coeffs, el.as_ref(), &ptxt_mod, scratch)?;
+        match (self.polynomial.el.as_deref(), self.el_layout(ct_infos)) {
+            (Some(el), Some(layout)) => {
+                let (mut pt, mut rest) = scratch
+                    .borrow()
+                    .take_gbfv_plaintext_scratch(layout.n, layout.base2k, layout.k);
+                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), el);
+                module.gbfv_polynomial_prepare_host(&mut polynomial, &self.polynomial.coeffs, Some(&pt), &ptxt_mod, &mut rest)?;
+            }
+            _ => module.gbfv_polynomial_prepare_host(
+                &mut polynomial,
+                &self.polynomial.coeffs,
+                None::<&GBFVPlaintextOwned<BE>>,
+                &ptxt_mod,
+                scratch,
+            )?,
+        }
         polynomial.set_level_drop(levels.poly_level_drop);
         let mut prepare_stages = |maps: &[GBFVLinearTransformation]| -> Result<Vec<GBFVLinearTransformationPrepared<BE>>> {
             maps.iter()
@@ -668,10 +701,14 @@ where
                         let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> =
                             module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
                         module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(which), scratch)?;
-                        let pt: GBFVPlaintextOwned<BE> = plaintext_of(module, constant, &pt_layout);
                         let mut prepared: GBFVRightOperandPrepared<BE> =
                             module.gbfv_right_operand_prepared_alloc_from_infos(&ptxt_mod_layout);
-                        module.gbfv_right_operand_prepare(&mut prepared, &pt, &ptxt_mod, scratch)?;
+                        let (mut pt, mut rest) =
+                            scratch
+                                .borrow()
+                                .take_gbfv_plaintext_scratch(pt_layout.n, pt_layout.base2k, pt_layout.k);
+                        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), constant);
+                        module.gbfv_right_operand_prepare(&mut prepared, &pt, &ptxt_mod, &mut rest)?;
                         Ok(prepared)
                     })
                     .transpose()
@@ -817,17 +854,6 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
     pub fn galois_elements(&self) -> &[i64] {
         &self.galois_elements
     }
-}
-
-/// The plaintext of `layout`, of the degree of `values`, holding the ring element `values`.
-fn plaintext_of<BE>(module: &Module<BE>, values: &[IBig], layout: &GLWEPlaintextLayout) -> GBFVPlaintextOwned<BE>
-where
-    BE: Backend<ZnxWord = i64>,
-    Module<BE>: GBFVPlaintextAlloc<BE>,
-{
-    let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, layout.k);
-    upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), values);
-    pt
 }
 
 #[cfg(test)]
