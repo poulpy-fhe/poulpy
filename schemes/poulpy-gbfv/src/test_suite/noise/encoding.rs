@@ -129,27 +129,35 @@ pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWor
     }
 }
 
-/// Magma's automorphism tests: at sparsity 1, `X -> X^(-1)` swaps the slot pairs and
-/// `X -> X^(5^(-1))` rotates by one pair; at sparsity 4, `X -> X^(25^(-1))` rotates by one
-/// slot.
+/// Magma's automorphism tests at every degree the encoder serves, from 1: at sparsity 1,
+/// `X -> X^(-1)` swaps the slot pairs, and is the identity on the one slot of degree 1, and
+/// `X -> X^(5^(-1))` rotates by one pair; at sparsity 4, from degree 4, `X -> X^(25^(-1))`
+/// rotates by one slot.
 pub fn test_gbfv_encode_decode_slots_host_automorphisms<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
     let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
     let q: UBig = encoder.modulus().clone();
-    for log_n in 2..=9 {
+    for log_n in 0..=encoder.log_n() {
         let (n, conductor): (usize, usize) = (1 << log_n, 2 << log_n);
 
         let slots: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, log_n as u64, q.bit_len()), &q);
         let poly: Vec<UBig> = module.embed(&encoder, &signed(&slots), 1, BASE2K[0]).unwrap();
-        let swapped: Vec<UBig> = slots.chunks(2).flat_map(|pair| [pair[1].clone(), pair[0].clone()]).collect();
+        let swapped: Vec<UBig> = if n == 1 {
+            slots.clone()
+        } else {
+            slots.chunks(2).flat_map(|pair| [pair[1].clone(), pair[0].clone()]).collect()
+        };
         let retrieved: Vec<UBig> = module.retrieve(&encoder, &automorphism(&poly, conductor - 1), 1).unwrap();
         assert_eq!(retrieved, swapped, "log_n={log_n}: conjugation");
         let mut rotated: Vec<UBig> = slots.clone();
-        rotated.rotate_right(2);
+        rotated.rotate_right(2 % n);
         let retrieved: Vec<UBig> = module
             .retrieve(&encoder, &automorphism(&poly, inverse_mod(5, conductor)), 1)
             .unwrap();
         assert_eq!(retrieved, rotated, "log_n={log_n}: rotation by one pair");
 
+        if n < 4 {
+            continue;
+        }
         let sparse: Vec<UBig> = Host::reduced(&Host::pseudo_random(n / 4, log_n as u64 + 16, q.bit_len()), &q);
         let poly: Vec<UBig> = module.embed(&encoder, &signed(&sparse), 4, BASE2K[0]).unwrap();
         let mut rotated: Vec<UBig> = sparse.clone();
