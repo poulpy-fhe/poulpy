@@ -76,7 +76,7 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {
         const OP: &str = "gbfv_scaled_trace";
-        let (recorded, levels) = check_scaled_trace_operands(OP, self.n(), &*res, a, subring_n)?;
+        let (recorded, levels) = check_scaled_trace_operands::<BE, _, _>(OP, self.n(), &*res, a, subring_n)?;
         let recorded = recorded.clone();
         let width: TorusPrecision = a.k().max(res.k());
         let galois: Vec<i64> = self.glwe_trace_galois_elements(res.n(), levels.clone(), false);
@@ -112,7 +112,7 @@ pub trait GBFVScaledTraceReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWETrace<BE> + GLWECopy<BE>,
     {
         const OP: &str = "gbfv_scaled_trace_assign";
-        let (_, levels) = check_scaled_trace_operands(OP, self.n(), &*res, &*res, subring_n)?;
+        let (_, levels) = check_scaled_trace_operands::<BE, _, _>(OP, self.n(), &*res, &*res, subring_n)?;
         let galois: Vec<i64> = self.glwe_trace_galois_elements(res.n(), levels.clone(), false);
         let mut bytes: usize = self.glwe_copy_tmp_bytes(&*res, &*res);
         for &g in &galois {

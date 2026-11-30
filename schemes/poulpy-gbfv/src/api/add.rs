@@ -33,7 +33,8 @@ use crate::layouts::{
 ///
 /// Before writing, when an operand records no plaintext modulus, the operands record
 /// different ones, the destination and an operand differ in degree, `base2k` or rank, the
-/// degree exceeds the module degree, or `scratch` is below the query. The plaintext additions
+/// degree exceeds the module degree or is below the backend's minimum degree, or `scratch` is
+/// below the query. The plaintext additions
 /// also refuse a plaintext not scaled, scaled for another ciphertext layout than the
 /// destination's, or by the inverse of another plaintext modulus than the ciphertext
 /// records. The scaling refuses a plaintext modulus not prepared, a plaintext it is not

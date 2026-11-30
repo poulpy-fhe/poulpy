@@ -436,6 +436,20 @@ where
         &sk,
         "gbfv encryption: scratch below its query",
     );
+    if min_n > 1 {
+        let below: GLWELayout = TestLayouts::ct(min_n / 2, 1);
+        let sk_below: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc_from_infos(&below);
+        let mut ct_below: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        assert_encrypt_sk_refused(
+            module,
+            0,
+            &mut ct_below,
+            &pt,
+            &prepared,
+            &sk_below,
+            "gbfv encryption: the ciphertext degree is below the backend's minimum degree",
+        );
+    }
 
     // A plaintext above the ring of a ciphertext at the minimum degree.
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
@@ -580,6 +594,20 @@ where
         &sk,
         "gbfv decryption: scratch below its query",
     );
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
+        let sk_below: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc_from_infos(&below);
+        let ct_below: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        assert_decrypt_refused(
+            module,
+            0,
+            &mut res,
+            &ct_below,
+            &prepared,
+            &sk_below,
+            "gbfv decryption: the ciphertext degree is below the backend's minimum degree",
+        );
+    }
 }
 
 /// Right after encryption, the noise budget is close to the ciphertext modulus: the fresh
@@ -686,4 +714,15 @@ where
     let sk_rank2 = module.secret(&TestLayouts::ct(n, 2), 1);
     refuses(&ct, &sk_rank2, bytes, "gbfv noise budget: ciphertext and secret ranks differ");
     refuses(&ct, &sk, bytes - 1, "gbfv noise budget: scratch below its query");
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
+        let sk_below: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc_from_infos(&below);
+        let ct_below: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        refuses(
+            &ct_below,
+            &sk_below,
+            0,
+            "gbfv noise budget: the ciphertext degree is below the backend's minimum degree",
+        );
+    }
 }

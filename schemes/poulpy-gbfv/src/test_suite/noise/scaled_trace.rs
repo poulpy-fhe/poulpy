@@ -162,6 +162,19 @@ where
         &format!("no automorphism key for X -> X^{} covering the input", galois[1]),
     );
     refused(&mut dst, &ct, 16, &keys, bytes - 1, "scratch below its query");
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct(BE::MIN_DEGREE / 2, 1);
+        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        refused(
+            &mut small_dst,
+            &small,
+            1,
+            &keys,
+            0,
+            "the destination degree is below the backend's minimum degree",
+        );
+    }
     let mut unrecorded: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let err = with_scratch::<BE, _>(bytes, |scratch| {
         module.gbfv_scaled_trace_assign(Degree(16), &mut unrecorded, &keys, scratch)

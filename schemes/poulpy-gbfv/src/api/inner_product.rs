@@ -32,7 +32,8 @@ use crate::{
 ///
 /// Before writing, when the ciphertext records no plaintext modulus or one that is not an
 /// integer `p` with `M = p` or `M = p^2`, the destination and the ciphertext differ in degree,
-/// `base2k` or rank or exceed the module degree, `sparse_k` is zero, a key does not cover its
+/// `base2k` or rank, exceed the module degree or lie below the backend's minimum degree,
+/// `sparse_k` is zero, a key does not cover its
 /// input (`dense_to_sparse` the ciphertext at the smaller of its precision and `sparse_k`,
 /// `sparse_to_dense` the destination) or has another degree, `base2k` or rank than the
 /// ciphertext, or `scratch` is below [`Self::gbfv_inner_product_tmp_bytes`].

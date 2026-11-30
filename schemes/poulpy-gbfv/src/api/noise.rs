@@ -40,15 +40,15 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     ///
     /// # Errors
     ///
-    /// Before decrypting, when the ciphertext and secret degrees differ or exceed the module
-    /// degree, their ranks differ, the ciphertext records no plaintext modulus or one outside
+    /// Before decrypting, when the ciphertext and secret degrees differ, exceed the module degree
+    /// or lie below the backend's minimum degree, their ranks differ, the ciphertext records no plaintext modulus or one outside
     /// its ring, or `scratch` is below [`Self::gbfv_noise_budget_host_tmp_bytes`].
     fn gbfv_noise_budget_host<C, S>(&self, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<f64>
     where
         C: GBFVCiphertextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
-        let ptxt_mod = check_noise_budget_operands(self.n(), ct, sk)?;
+        let ptxt_mod = check_noise_budget_operands::<BE, _, _>(self.n(), ct, sk)?;
         let tmp_bytes: usize = self.gbfv_noise_budget_host_tmp_bytes(ct);
         check_scratch("gbfv noise budget", tmp_bytes, scratch.available())?;
         let (y, width): (Vec<IBig>, usize) = {

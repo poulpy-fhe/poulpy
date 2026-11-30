@@ -120,6 +120,17 @@ where
     if bytes > 0 {
         refused(&mut dst, &a, Some(bytes - 1), "scratch below its query");
     }
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 5 * CT_BASE2K);
+        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        refused(
+            &mut small_dst,
+            &small,
+            Some(0),
+            "the destination degree is below the backend's minimum degree",
+        );
+    }
 
     // The in-place form refuses, leaving the ciphertext unchanged, the same operands, a
     // precision of zero or above the ciphertext's, and an arena below its query.

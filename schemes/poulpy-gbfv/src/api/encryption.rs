@@ -36,7 +36,8 @@ use crate::layouts::{
 /// # Errors
 ///
 /// Before changing the ciphertext or drawing randomness, when the ciphertext and secret
-/// degrees differ or exceed the module degree, their ranks differ, the secret is not set (of
+/// degrees differ, exceed the module degree or lie below the backend's minimum degree, their
+/// ranks differ, the secret is not set (of
 /// distribution `Distribution::NONE`), `ptxt_mod` is not prepared
 /// or prepared for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
 /// than the ciphertext or a degree that does not divide the ciphertext degree, or `scratch` is
@@ -90,8 +91,8 @@ pub trait GBFVEncryptOps<BE: Backend> {
 ///
 /// # Errors
 ///
-/// Before changing the plaintext, when the ciphertext and secret degrees differ or exceed
-/// the module degree, their ranks differ, `ptxt_mod` is not prepared or prepared for another
+/// Before changing the plaintext, when the ciphertext and secret degrees differ, exceed the
+/// module degree or lie below the backend's minimum degree, their ranks differ, `ptxt_mod` is not prepared or prepared for another
 /// ciphertext layout, the ciphertext records no plaintext modulus or another one than `ptxt_mod`, `pt`
 /// has another degree or is too narrow, or `scratch` is below
 /// [`Self::gbfv_decrypt_tmp_bytes`].

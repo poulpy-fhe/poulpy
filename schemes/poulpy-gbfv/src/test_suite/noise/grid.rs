@@ -231,4 +231,14 @@ where
         ..layout
     });
     refused(&mut base2k16, &a, "ciphertext operand and destination base2k differ");
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 2 * CT_BASE2K);
+        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        refused(
+            &mut small_dst,
+            &small,
+            "the destination degree is below the backend's minimum degree",
+        );
+    }
 }

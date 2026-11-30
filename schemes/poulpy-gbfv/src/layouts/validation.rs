@@ -105,15 +105,21 @@ pub(crate) fn check_sparsity_divides(n: usize, sparsity: usize) -> Result<()> {
 }
 
 /// Refuses a ciphertext and a secret of different degrees or ranks, or of a degree above
-/// the module degree `module_n`, with the operation `op` in the message.
-fn check_ciphertext_and_secret<C, S>(op: &'static str, module_n: usize, ct: &C, sk: &S) -> Result<()>
+/// the module degree `module_n` or below the backend's minimum degree, with the operation `op` in
+/// the message.
+fn check_ciphertext_and_secret<BE, C, S>(op: &'static str, module_n: usize, ct: &C, sk: &S) -> Result<()>
 where
+    BE: Backend,
     C: GLWEInfos,
     S: GLWEInfos,
 {
     ensure!(
         ct.n() == sk.n() && ct.n().as_usize() <= module_n,
         "{op}: ciphertext and secret degrees differ or exceed the module degree"
+    );
+    ensure!(
+        ct.n().as_usize() >= BE::MIN_DEGREE,
+        "{op}: the ciphertext degree is below the backend's minimum degree"
     );
     ensure!(ct.rank() == sk.rank(), "{op}: ciphertext and secret ranks differ");
     Ok(())
@@ -136,7 +142,7 @@ where
     S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     P: GLWEInfos + IntPolyInfos,
 {
-    check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
+    check_ciphertext_and_secret::<BE, _, _>("gbfv encryption", module_n, ct, sk)?;
     ensure!(
         *sk.to_backend_ref().dist() != Distribution::NONE,
         "gbfv encryption: the secret is not set"
@@ -197,7 +203,7 @@ where
     C: GLWEInfos + GBFVInfos,
     S: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv decryption", module_n, ct, sk)?;
+    check_ciphertext_and_secret::<BE, _, _>("gbfv decryption", module_n, ct, sk)?;
     let prepared = ptxt_mod
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv decryption: plaintext modulus not prepared"))?;
@@ -229,12 +235,17 @@ pub(crate) fn check_scratch(op: &'static str, required: usize, available: usize)
 /// Refuses noise-budget operands: a ciphertext and a secret that do not match, or a
 /// ciphertext without a plaintext modulus or recording one outside its ring, which it
 /// returns otherwise.
-pub(crate) fn check_noise_budget_operands<'a, C, S>(module_n: usize, ct: &'a C, sk: &S) -> Result<&'a Arc<GBFVPlaintextModulus>>
+pub(crate) fn check_noise_budget_operands<'a, BE, C, S>(
+    module_n: usize,
+    ct: &'a C,
+    sk: &S,
+) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
+    BE: Backend,
     C: GLWEInfos + GBFVInfos,
     S: GLWEInfos,
 {
-    check_ciphertext_and_secret("gbfv noise budget", module_n, ct, sk)?;
+    check_ciphertext_and_secret::<BE, _, _>("gbfv noise budget", module_n, ct, sk)?;
     let recorded = ct
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))?;
@@ -247,9 +258,9 @@ where
 
 /// Refuses the operands of an addition into `res`: an operand without a plaintext modulus,
 /// operands under different ones, or a destination and operands of different degrees,
-/// digit widths or ranks, or of a degree above the module degree `module_n`. Returns the
-/// plaintext modulus of the operands otherwise.
-pub(crate) fn check_add_operands<'a, D, A, B>(
+/// digit widths or ranks, or of a degree above the module degree `module_n` or below the
+/// backend's minimum degree. Returns the plaintext modulus of the operands otherwise.
+pub(crate) fn check_add_operands<'a, BE, D, A, B>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -257,12 +268,13 @@ pub(crate) fn check_add_operands<'a, D, A, B>(
     b: &B,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
     B: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "first", module_n, res, a)?;
-    check_add_shape(op, "second", module_n, res, b)?;
+    check_add_shape::<BE, _, _>(op, "first", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "second", module_n, res, b)?;
     let (Some(t_a), Some(t_b)) = (a.ptxt_mod(), b.ptxt_mod()) else {
         anyhow::bail!("{op}: an operand records no plaintext modulus");
     };
@@ -271,11 +283,22 @@ where
 }
 
 /// Refuses an addition operand `x`, named `name`, of another degree, digit width or rank than
-/// the destination `res`, or a destination of a degree above `module_n`.
-fn check_add_shape<D: GLWEInfos, X: GLWEInfos>(op: &'static str, name: &str, module_n: usize, res: &D, x: &X) -> Result<()> {
+/// the destination `res`, or a destination of a degree above `module_n` or below the backend's
+/// minimum degree.
+fn check_add_shape<BE: Backend, D: GLWEInfos, X: GLWEInfos>(
+    op: &'static str,
+    name: &str,
+    module_n: usize,
+    res: &D,
+    x: &X,
+) -> Result<()> {
     ensure!(
         x.n() == res.n() && res.n().as_usize() <= module_n,
         "{op}: {name} operand and destination degrees differ or exceed the module degree"
+    );
+    ensure!(
+        res.n().as_usize() >= BE::MIN_DEGREE,
+        "{op}: the destination degree is below the backend's minimum degree"
     );
     ensure!(
         x.base2k() == res.base2k(),
@@ -302,7 +325,7 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -392,7 +415,7 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -425,7 +448,7 @@ where
     A: GLWEInfos + GBFVInfos,
     B: GLWEInfos + GBFVInfos,
 {
-    let recorded = check_add_operands(op, module_n, res, a, b)?;
+    let recorded = check_add_operands::<BE, _, _, _>(op, module_n, res, a, b)?;
     ensure!(res.rank().as_usize() == 1, "{op}: only rank 1 is supported");
     let prepared = ptxt_mod
         .ptxt_mod()
@@ -503,7 +526,7 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     ensure!(res.rank().as_usize() == 1, "{op}: only rank 1 is supported");
     let recorded = a
         .ptxt_mod()
@@ -529,7 +552,7 @@ where
 /// `n_t` the degree of the smallest subring holding `t` and `m` the index of its cyclotomic
 /// field, `2` for an integer `t`. The automorphism fixes that subring, so `t`, exactly then.
 /// Returns the plaintext modulus otherwise.
-pub(crate) fn check_automorphism_operands<'a, D, A>(
+pub(crate) fn check_automorphism_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -537,10 +560,11 @@ pub(crate) fn check_automorphism_operands<'a, D, A>(
     galois: i64,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -578,7 +602,7 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -628,12 +652,13 @@ pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
 /// Refuses the operands of the rounding of the ciphertext `a` to a grid into `res`: a ciphertext
 /// and destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext
 /// without a plaintext modulus.
-pub(crate) fn check_grid_operands<D, A>(op: &'static str, module_n: usize, res: &D, a: &A) -> Result<()>
+pub(crate) fn check_grid_operands<BE, D, A>(op: &'static str, module_n: usize, res: &D, a: &A) -> Result<()>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     ensure!(a.ptxt_mod().is_some(), "{op}: the ciphertext records no plaintext modulus");
     Ok(())
 }
@@ -643,7 +668,7 @@ where
 /// them, a ciphertext without a plaintext modulus or with one that is not an integer `p` whose
 /// first or second power is the grid's modulus `M`, and a zero sparse precision. Returns the
 /// plaintext modulus of the ciphertext otherwise.
-pub(crate) fn check_inner_product_operands<'a, D, A>(
+pub(crate) fn check_inner_product_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -652,10 +677,11 @@ pub(crate) fn check_inner_product_operands<'a, D, A>(
     sparse_k: TorusPrecision,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -686,7 +712,7 @@ pub(crate) fn scaled_trace_levels(n: usize, subring_n: usize) -> Result<std::ops
 /// of two at most the degree, and a subring that does not hold the plaintext modulus `t`, which
 /// the automorphisms would then not fix. Returns the plaintext modulus and the core trace levels
 /// otherwise.
-pub(crate) fn check_scaled_trace_operands<'a, D, A>(
+pub(crate) fn check_scaled_trace_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -694,10 +720,11 @@ pub(crate) fn check_scaled_trace_operands<'a, D, A>(
     subring_n: Degree,
 ) -> Result<(&'a Arc<GBFVPlaintextModulus>, std::ops::Range<usize>)>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
@@ -712,17 +739,18 @@ where
 /// Refuses the operands of a modulus switch of the ciphertext `a` into `res`: a ciphertext and
 /// destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext without
 /// a plaintext modulus. Returns the plaintext modulus otherwise.
-pub(crate) fn check_mod_switch_operands<'a, D, A>(
+pub(crate) fn check_mod_switch_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &'a A,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, a)?;
     a.ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))
 }
@@ -875,7 +903,7 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, x)?;
+    check_add_shape::<BE, _, _>(op, "ciphertext", module_n, res, x)?;
     let recorded = x
         .ptxt_mod()
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;

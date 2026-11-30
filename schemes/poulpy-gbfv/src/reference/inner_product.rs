@@ -90,7 +90,7 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
         const OP: &str = "gbfv_inner_product";
-        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, grid.modulus(), sparse_k)?.clone();
+        let recorded = check_inner_product_operands::<BE, _, _>(OP, self.n(), &*res, a, grid.modulus(), sparse_k)?.clone();
         let sparse: GLWELayout = layout_at(a, sparse_k);
         check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;

@@ -29,7 +29,8 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// # Errors
 ///
 /// Before writing, when the ciphertext records no plaintext modulus, the destination and the
-/// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `subring_n` is not
+/// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
+/// backend's minimum degree, `subring_n` is not
 /// a power of two at most the degree or does not hold `t`, `keys` lacks a key of
 /// [`Self::gbfv_scaled_trace_galois_elements`] covering the input or holds one of another
 /// degree, `base2k` or rank, or `scratch` is below the query.

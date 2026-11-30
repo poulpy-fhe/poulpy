@@ -58,7 +58,7 @@ use crate::layouts::{
 /// ciphertext layout or by another plaintext modulus, a prepared plaintext allocated for
 /// another layout, and an arena below the query. The multiplication refuses, before writing, a
 /// ciphertext without a plaintext modulus, a destination of another degree, `base2k` or rank
-/// than the ciphertext or a degree above the module degree, a plaintext not prepared, of
+/// than the ciphertext or a degree above the module degree or below the backend's minimum degree, a plaintext not prepared, of
 /// another degree or `base2k` than the ciphertext or reduced modulo another plaintext modulus
 /// than the ciphertext records, and an arena below the query. The ciphertext
 /// multiplication refuses, before writing, operands without a plaintext modulus or under

@@ -27,7 +27,8 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// # Errors
 ///
 /// Before writing, when the ciphertext records no plaintext modulus, the destination and the
-/// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `k` is zero or
+/// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
+/// backend's minimum degree, `k` is zero or
 /// above the ciphertext's precision (`_assign`), or `scratch` is below
 /// [`Self::gbfv_mod_switch_tmp_bytes`].
 pub trait GBFVModSwitchOps<BE: Backend> {

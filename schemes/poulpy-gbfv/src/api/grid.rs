@@ -27,7 +27,8 @@ use crate::{
 /// # Errors
 ///
 /// Before writing, when the ciphertext records no plaintext modulus, the destination and the
-/// ciphertext differ in degree, `base2k` or rank or exceed the module degree, or `scratch` is
+/// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
+/// backend's minimum degree, or `scratch` is
 /// below [`Self::gbfv_round_to_grid_tmp_bytes`].
 pub trait GBFVGridOps<BE: GBFVGridImpl> {
     /// Scratch of [`Self::gbfv_round_to_grid`] at degree `n`.

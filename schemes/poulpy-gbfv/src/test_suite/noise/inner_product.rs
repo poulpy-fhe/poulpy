@@ -226,4 +226,18 @@ where
         Some(bytes - 1),
         "scratch below its query",
     );
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 8 * CT_BASE2K);
+        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        refused(
+            &mut small_dst,
+            &small,
+            &grid,
+            sparse_k,
+            keys,
+            Some(0),
+            "the destination degree is below the backend's minimum degree",
+        );
+    }
 }
