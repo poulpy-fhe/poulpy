@@ -12,8 +12,8 @@ use crate::{
     test_suite::helpers::{
         encoding::{plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, encrypt, prepare,
-            secret, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, dirty, encrypt,
+            prepare, secret, transfer_ciphertext,
         },
         keys::{automorphism_keys_raw, prepare_automorphism_keys, transfer_automorphism_keys},
         magma_modulus,
@@ -68,7 +68,8 @@ where
         (ct, keys)
     }
 
-    fn traces<BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>, keys: &Keys<BE>) -> Vec<GBFVCiphertextOwned<BE>>
+    /// The traces into destinations dirtied with `fill`, and in place on a copy of `ct`.
+    fn traces<BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>, keys: &Keys<BE>, fill: u8) -> Vec<GBFVCiphertextOwned<BE>>
     where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
         Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -79,8 +80,10 @@ where
         for (subring_n, keys) in keys {
             let (subring_n, keys) = (*subring_n, prepare_automorphism_keys(module, keys));
             let mut into: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            dirty::<BE>(&mut into, fill);
             scaled_trace(module, subring_n, &mut into, ct, &keys, None).unwrap();
             let mut low: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+            dirty::<BE>(&mut low, fill);
             scaled_trace(module, subring_n, &mut low, ct, &keys, None).unwrap();
             let mut in_place: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct);
             scaled_trace_assign(module, subring_n, &mut in_place, &keys).unwrap();
@@ -97,8 +100,8 @@ where
             .iter()
             .map(|(subring_n, keys)| (*subring_n, transfer_automorphism_keys::<BR, BT>(module_test, keys)))
             .collect();
-        let got_ref = traces(module_ref, &ct_ref, &keys_ref);
-        let got_test = traces(module_test, &ct_test, &keys_test);
+        let got_ref = traces(module_ref, &ct_ref, &keys_ref, 0x11);
+        let got_test = traces(module_test, &ct_test, &keys_test, 0x77);
         assert_eq!(got_ref.len(), got_test.len());
         for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
             assert!(

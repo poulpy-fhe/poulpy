@@ -9,7 +9,7 @@ use crate::{
     oep::GBFVEncodingImpl,
     test_suite::helpers::{
         BASE2K,
-        encoding::{digits, download_host_residues, plaintext, pseudo_random, reduced, with_residues},
+        encoding::{digits, download_host_residues, plaintext, pseudo_random, reduced, upload_host_plaintext, with_residues},
         magma_encoder, wide_encoder,
     },
 };
@@ -35,6 +35,8 @@ where
             for base2k in BASE2K {
                 let mut pt_ref: GBFVPlaintextOwned<BR> = plaintext(module_ref, &encoder_ref, n, base2k);
                 let mut pt_test: GBFVPlaintextOwned<BT> = plaintext(module_test, &encoder_test, n, base2k);
+                upload_host_plaintext::<BR>(&mut pt_ref, &pseudo_random(n, 0x11, 8));
+                upload_host_plaintext::<BT>(&mut pt_test, &pseudo_random(n, 0x77, 8));
                 with_residues::<BR, _>(
                     limbs,
                     &values,
@@ -56,10 +58,9 @@ where
                     digits::<BT>(&pt_test),
                     "encode: n={n}, base2k={base2k}"
                 );
-                let dirty: Vec<UBig> = vec![UBig::ONE; n];
                 let got_ref: Vec<UBig> = with_residues::<BR, _>(
                     limbs,
-                    &dirty,
+                    &vec![UBig::ONE; n],
                     module_ref.gbfv_encoding_tmp_bytes(n, &encoder_ref),
                     |res, rest| {
                         module_ref.gbfv_decode_slots(res, &pt_ref, &encoder_ref, rest).unwrap();
@@ -68,7 +69,7 @@ where
                 );
                 let got_test: Vec<UBig> = with_residues::<BT, _>(
                     limbs,
-                    &dirty,
+                    &vec![UBig::from(2u8); n],
                     module_test.gbfv_encoding_tmp_bytes(n, &encoder_test),
                     |res, rest| {
                         module_test.gbfv_decode_slots(res, &pt_test, &encoder_test, rest).unwrap();

@@ -6,12 +6,12 @@ use poulpy_core::layouts::{GLWELayout, LWEInfos, Rank};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus, SetGBFVInfos},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVGridImpl,
     test_suite::helpers::{
         BASE2K,
-        encryption::ciphertext_state,
-        grid::{grid_moduli, random_digits, round_to_grid, upload_ciphertext_digits},
+        encryption::{ciphertext_state, dirty},
+        grid::{digits_ciphertext, grid_moduli, random_digits, round_to_grid},
     },
 };
 
@@ -38,17 +38,16 @@ where
                 k: (8 * base2k - 5).into(),
                 ..a_layout
             };
-            let mut a_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&a_layout);
-            let mut a_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&a_layout);
-            let digits: Vec<Vec<i64>> = random_digits(n, 2, a_ref.size(), base2k, 100 + index as u64);
-            upload_ciphertext_digits::<BR>(&mut a_ref, &digits);
-            upload_ciphertext_digits::<BT>(&mut a_test, &digits);
-            a_ref.set_ptxt_mod(t.clone());
-            a_test.set_ptxt_mod(t.clone());
+            let digits: Vec<Vec<i64>> = random_digits(n, 2, a_layout.size(), base2k, 100 + index as u64);
+            let a_ref: GBFVCiphertextOwned<BR> = digits_ciphertext(module_ref, &a_layout, &digits, &t);
+            let a_test: GBFVCiphertextOwned<BT> = digits_ciphertext(module_test, &a_layout, &digits, &t);
             let mut res_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&res_layout);
             let mut res_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&res_layout);
+            dirty::<BR>(&mut res_ref, 0x11);
+            dirty::<BT>(&mut res_test, 0x77);
             round_to_grid(module_ref, &grid_ref, &mut res_ref, &a_ref).unwrap();
             round_to_grid(module_test, &grid_test, &mut res_test, &a_test).unwrap();
+            assert!(res_ref.noise().is_none(), "the reference output carries a noise estimate");
             assert!(
                 ciphertext_state::<BR>(&res_ref) == ciphertext_state::<BT>(&res_test),
                 "M={}, base2k={base2k}: the backends differ",

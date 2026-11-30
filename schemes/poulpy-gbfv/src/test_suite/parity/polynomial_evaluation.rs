@@ -1,6 +1,6 @@
 //! Parity of polynomial evaluation between two backends.
 
-use poulpy_core::layouts::{GLWETensorKey, Parity};
+use poulpy_core::layouts::{GLWETensorKey, LWEInfos, Parity};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPreparedInfos, GBFVPolynomialPrepared},
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
-        encryption::{EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, transfer_ciphertext},
+        encryption::{EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, transfer_ciphertext},
         keys::{prepare_tensor_key, tensor_key_raw, transfer_tensor_key},
         polynomial_evaluation::{
             DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain, evaluate_polynomial,
@@ -33,10 +33,12 @@ where
     BT: GBFVPolynomialEvaluationImpl,
     Module<BT>: GBFVEncryptionTestModule<BT> + GBFVPolynomialEvaluationOps<BT> + GBFVPolynomialPreparedFactory<BT>,
 {
+    /// The evaluation at `ct` into a destination dirtied with `fill`.
     fn evaluated<BE>(
         module: &Module<BE>,
         ct: &GBFVCiphertextOwned<BE>,
         tsk: &GLWETensorKey<BE::OwnedBuf, i64>,
+        fill: u8,
     ) -> GBFVCiphertextOwned<BE>
     where
         BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -49,6 +51,7 @@ where
         let poly: GBFVPolynomialPrepared<BE> =
             prepare_polynomial(module, &plain.f, Some(&plain.el), Parity::Odd, &plain.prepared).unwrap();
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(ct);
+        dirty::<BE>(&mut res, fill);
         evaluate_polynomial(module, &mut res, ct, &poly, &plain.prepared, &tsk).unwrap();
         res
     }
@@ -66,9 +69,13 @@ where
     );
     let ct_test: GBFVCiphertextOwned<BT> = transfer_ciphertext::<BR, BT>(module_test, &case.ct);
     let tsk_test = transfer_tensor_key::<BR, BT>(module_test, &tsk_ref);
+    let got_ref: GBFVCiphertextOwned<BR> = evaluated(module_ref, &case.ct, &tsk_ref, 0x11);
     assert!(
-        ciphertext_state::<BR>(&evaluated(module_ref, &case.ct, &tsk_ref))
-            == ciphertext_state::<BT>(&evaluated(module_test, &ct_test, &tsk_test)),
+        got_ref.noise().is_none(),
+        "polynomial evaluation: the reference output carries a noise estimate"
+    );
+    assert!(
+        ciphertext_state::<BR>(&got_ref) == ciphertext_state::<BT>(&evaluated(module_test, &ct_test, &tsk_test, 0x77)),
         "polynomial evaluation differs between the backends"
     );
 }

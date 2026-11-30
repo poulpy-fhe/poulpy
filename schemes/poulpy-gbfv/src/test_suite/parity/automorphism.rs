@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use poulpy_core::layouts::{GLWEAutomorphismKey, GLWELayout, IntPolyInfos};
+use poulpy_core::layouts::{GLWEAutomorphismKey, GLWELayout, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
@@ -13,10 +13,11 @@ use crate::{
         automorphism::{allowed_galois, automorphism_assign, automorphism_into},
         encoding::{plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, encrypt,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout, ct_layout_at, dirty, encrypt,
             encryption_moduli, prepare, secret, transfer_ciphertext,
         },
         keys::{automorphism_keys_raw, prepare_automorphism_keys, transfer_automorphism_keys},
+        mul::copy_ciphertext,
     },
 };
 
@@ -57,11 +58,13 @@ where
         (ct, keys)
     }
 
+    /// The images into destinations dirtied with `fill`, and in place on a copy of `ct`.
     fn images<BE>(
         module: &Module<BE>,
         ptxt_mod: &GBFVPlaintextModulus,
         ct: &GBFVCiphertextOwned<BE>,
         keys: &HashMap<i64, GLWEAutomorphismKey<BE::OwnedBuf, i64>>,
+        fill: u8,
     ) -> Vec<GBFVCiphertextOwned<BE>>
     where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
@@ -76,11 +79,12 @@ where
         let mut res: Vec<GBFVCiphertextOwned<BE>> = Vec::new();
         for g in galois {
             let mut into: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            dirty::<BE>(&mut into, fill);
             automorphism_into(module, g, &mut into, ct, &keys).unwrap();
             let mut narrow_into: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
+            dirty::<BE>(&mut narrow_into, fill);
             automorphism_into(module, g, &mut narrow_into, &twice, &keys).unwrap();
-            let mut assign: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            add_into(module, &mut assign, ct, &twice).unwrap();
+            let mut assign: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct);
             automorphism_assign(module, g, &mut assign, &keys).unwrap();
             res.extend([into, narrow_into, assign]);
         }
@@ -91,10 +95,14 @@ where
         let (ct_ref, keys_ref) = fixtures(module_ref, ptxt_mod, index);
         let ct_test: GBFVCiphertextOwned<BT> = transfer_ciphertext::<BR, BT>(module_test, &ct_ref);
         let keys_test = transfer_automorphism_keys::<BR, BT>(module_test, &keys_ref);
-        let got_ref = images(module_ref, ptxt_mod, &ct_ref, &keys_ref);
-        let got_test = images(module_test, ptxt_mod, &ct_test, &keys_test);
+        let got_ref = images(module_ref, ptxt_mod, &ct_ref, &keys_ref, 0x11);
+        let got_test = images(module_test, ptxt_mod, &ct_test, &keys_test, 0x77);
         assert_eq!(got_ref.len(), got_test.len());
         for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
+            assert!(
+                ct_ref.noise().is_none(),
+                "automorphism, image {i}: the reference output carries a noise estimate"
+            );
             assert!(
                 ciphertext_state::<BR>(ct_ref) == ciphertext_state::<BT>(ct_test),
                 "automorphism: t={:?}, image {i}",

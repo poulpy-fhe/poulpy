@@ -5,16 +5,17 @@ use std::sync::Arc;
 use anyhow::Result;
 use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
-    layouts::{GLWEToBackendMut, LWEInfos},
+    ComponentNoise, Distribution,
+    layouts::{GLWELayout, GLWEToBackendMut, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
     api::GBFVGridOps,
-    layouts::{GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus, SetGBFVInfos},
     oep::GBFVGridImpl,
-    test_suite::helpers::encoding::pseudo_random,
+    test_suite::helpers::{encoding::pseudo_random, encryption::HAMMING_WEIGHT},
 };
 
 /// Overwrites the digits of `ct`, column by column and limb by limb as [`ciphertext_digits`]
@@ -34,6 +35,32 @@ pub(crate) fn upload_ciphertext_digits<BE: Backend<ZnxWord = i64>>(ct: &mut GBFV
         }
     }
     BE::copy_host_to_view(view.data_mut().data_mut(), host.data().as_ref());
+}
+
+/// A ciphertext of `layout` holding `digits` ([`random_digits`]), recording `t` and the noise
+/// estimate of a fresh encryption, the input of an operation whose output must carry none.
+pub(crate) fn digits_ciphertext<BE>(
+    module: &Module<BE>,
+    layout: &GLWELayout,
+    digits: &[Vec<i64>],
+    t: &Arc<GBFVPlaintextModulus>,
+) -> GBFVCiphertextOwned<BE>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GBFVCiphertextAlloc<BE>,
+{
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
+    upload_ciphertext_digits::<BE>(&mut ct, digits);
+    GLWEToBackendMut::<BE>::set_noise(
+        &mut ct,
+        Some(ComponentNoise::from_secret_at(
+            Distribution::TernaryFixed(HAMMING_WEIGHT),
+            layout.k,
+            layout.rank.as_usize(),
+        )),
+    );
+    ct.set_ptxt_mod(t.clone());
+    ct
 }
 
 /// Digits of a ciphertext of `cols` columns and `size` limbs of `base2k` bits at degree `n`:

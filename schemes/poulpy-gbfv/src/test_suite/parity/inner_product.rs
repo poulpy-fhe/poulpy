@@ -11,8 +11,8 @@ use crate::{
     test_suite::helpers::{
         encoding::pseudo_random,
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, encrypt, flattened_plaintext,
-            prepare, transfer_ciphertext,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ciphertext_state, ct_layout_at, dirty, encrypt,
+            flattened_plaintext, prepare, transfer_ciphertext,
         },
         inner_product::{inner_product, inner_product_sparse_k},
         keys::{
@@ -68,11 +68,13 @@ where
         (ct, [dense_to_sparse, sparse_to_dense])
     }
 
+    /// The inner products into destinations dirtied with `fill`.
     fn products<BE>(
         module: &Module<BE>,
         p: i64,
         ct: &GBFVCiphertextOwned<BE>,
         keys: &[RawSwitchingKey<BE>; 2],
+        fill: u8,
     ) -> Vec<GBFVCiphertextOwned<BE>>
     where
         BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVInnerProductImpl,
@@ -87,6 +89,7 @@ where
             .map(|modulus| {
                 let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus).unwrap();
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                dirty::<BE>(&mut dst, fill);
                 inner_product(
                     module,
                     &grid,
@@ -109,8 +112,8 @@ where
         let keys_test = keys_ref
             .each_ref()
             .map(|key| transfer_switching_key::<BR, BT>(module_test, key));
-        let got_ref = products(module_ref, p, &ct_ref, &keys_ref);
-        let got_test = products(module_test, p, &ct_test, &keys_test);
+        let got_ref = products(module_ref, p, &ct_ref, &keys_ref, 0x11);
+        let got_test = products(module_test, p, &ct_test, &keys_test, 0x77);
         for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
             assert!(
                 ct_ref.noise().is_none(),

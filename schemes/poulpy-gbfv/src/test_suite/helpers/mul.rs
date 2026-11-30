@@ -4,7 +4,7 @@
 use anyhow::Result;
 use dashu_int::IBig;
 use poulpy_core::{
-    layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef},
+    layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module};
@@ -208,8 +208,8 @@ where
     })
 }
 
-/// A copy of `ct`: its digits, uploaded into a ciphertext of its layout, its canonical flag and
-/// its plaintext modulus, with no noise estimate.
+/// A copy of `ct`: its digits, uploaded into a ciphertext of its layout, its canonical flag, its
+/// plaintext modulus and its noise estimate, which a copy shares.
 pub(crate) fn copy_ciphertext<BE>(module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>) -> GBFVCiphertextOwned<BE>
 where
     BE: Backend<ZnxWord = i64>,
@@ -218,6 +218,7 @@ where
     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct.glwe_layout());
     upload_ciphertext_digits::<BE>(&mut res, &ciphertext_digits::<BE>(ct));
     GLWEToBackendMut::<BE>::set_canonical(&mut res, GLWEToBackendRef::<BE>::is_canonical(ct));
+    GLWEToBackendMut::<BE>::set_noise(&mut res, ct.noise());
     if let Some(t) = ct.ptxt_mod() {
         res.set_ptxt_mod(t.clone());
     }
