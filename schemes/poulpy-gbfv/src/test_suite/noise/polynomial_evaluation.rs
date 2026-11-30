@@ -1,7 +1,10 @@
 //! Polynomial evaluation: digit removal, the precision drop and its refusals.
 
 use dashu_int::{IBig, UBig};
-use poulpy_core::layouts::{GLWELayout, GLWEToBackendRef, LWEInfos, Parity, TorusPrecision};
+use poulpy_core::{
+    layouts::{GLWELayout, GLWEToBackendRef, LWEInfos, Parity, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::{DataView, Module};
 
 use crate::{
@@ -30,8 +33,8 @@ use crate::{
 /// of full parity, adds the constant: the slots are `p m + 7`. Both composed with a ring
 /// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
 /// slots `s p m` and `s (p m + 7)`, also for an `el` of degree 4, below the backend's minimum
-/// degree. Every result records `t`, has
-/// no noise estimate and a positive noise budget.
+/// degree, and one of degree 128, a quarter of the ciphertext degree. Every result records `t`,
+/// has no noise estimate and a positive noise budget, and the input is left unchanged.
 pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -49,6 +52,12 @@ where
         let small_el: GBFVPlaintextOwned<BE> = module.plaintext_holding(&small, CT_BASE2K);
         let small_slots: Vec<UBig> = module
             .retrieve(&case.encoder, &Host::embedded(&small, 512), case.sparsity)
+            .unwrap();
+        // An `el` of degree 128, a quarter of the ciphertext degree.
+        let quarter: Vec<IBig> = Host::pseudo_random(128, 960 + index as u64, 20);
+        let quarter_el: GBFVPlaintextOwned<BE> = module.plaintext_holding(&quarter, CT_BASE2K);
+        let quarter_slots: Vec<UBig> = module
+            .retrieve(&case.encoder, &Host::embedded(&quarter, 512), case.sparsity)
             .unwrap();
         for (coeffs, el, parity, constant, form) in [
             (&case.f, None, Parity::Odd, 0u64, "digit removal, odd"),
@@ -74,6 +83,13 @@ where
                 7,
                 "el of degree 4 times digit removal plus 7, full parity",
             ),
+            (
+                &case.f,
+                Some((&quarter_el, &quarter_slots)),
+                Parity::Odd,
+                0,
+                "el of degree 128 times digit removal, odd",
+            ),
         ] {
             let context: String = format!("{label}, {form}");
             let poly: GBFVPolynomialPrepared<BE> = module
@@ -81,9 +97,11 @@ where
                 .unwrap();
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
             HostCiphertext::dirty::<BE>(&mut res, 0x5A);
+            let x_before: CiphertextState = CiphertextState::of::<BE>(&case.ct);
             module
                 .evaluate_polynomial(&mut res, &case.ct, &poly, &case.prepared, &case.tsk)
                 .unwrap();
+            assert!(CiphertextState::of::<BE>(&case.ct) == x_before, "{context}: wrote its input");
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
             let budget: f64 = noise_budget(module, &res, &case.sk);
@@ -112,9 +130,14 @@ where
 
 /// Precomputing a polynomial refuses a plaintext modulus not prepared, a polynomial of degree
 /// below 1, coefficients that break the parity, one wider than the plaintexts the modulus
-/// serves (`|c| > 2^(pt_k - 2)`, the bound itself being accepted), and an `el` of another digit
-/// width; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
-/// prepared for another layout, and a polynomial precomputed for another plaintext modulus.
+/// serves (`|c| > 2^(pt_k - 2)`, the bound itself being accepted), a destination allocated for
+/// other coefficients or another layout, an `el` of another digit width, wider than the
+/// plaintexts the modulus serves or of a degree not dividing the ciphertext degree, and an arena
+/// below its query, each into a polynomial already prepared, which then evaluates as before.
+/// Evaluating refuses a ciphertext without a plaintext modulus, a destination of another rank, a
+/// plaintext modulus not prepared, prepared for another layout or another modulus than the
+/// ciphertext records, a polynomial precomputed for another plaintext modulus, and an arena
+/// below its query. Every check but the arena's runs on an empty arena.
 pub fn test_gbfv_polynomial_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -124,87 +147,170 @@ where
     let mut sources: EncryptionSources = EncryptionSources::new(0x19);
     let [(_, t0, t), (_, other_t0, other_t)] = TestModuli::digit_removal();
     let case: DigitRemovalCase<BE> = DigitRemovalCase::new(module, &t0, &t, 950, &mut sources);
-    let refused = |coeffs: &[IBig], parity: Parity, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>, message: &str| {
-        let err = module
-            .prepare_polynomial(coeffs, None, parity, ptxt_mod)
-            .expect_err("refused");
-        assert_eq!(err.to_string(), message);
-    };
     let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
+    let evaluated = |poly: &GBFVPolynomialPrepared<BE>| {
+        let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        module
+            .evaluate_polynomial(&mut res, &case.ct, poly, &case.prepared, &case.tsk)
+            .unwrap();
+        CiphertextState::of::<BE>(&res)
+    };
+    let refused = |res: &mut GBFVPolynomialPrepared<BE>,
+                   coeffs: &[IBig],
+                   el: Option<&GBFVPlaintextOwned<BE>>,
+                   ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+                   bytes: usize,
+                   message: &str| {
+        let recorded = res.ptxt_mod().cloned();
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_polynomial_prepare_host(res, coeffs, el, ptxt_mod, scratch)
+        })
+        .expect_err(message);
+        assert_eq!(err.to_string(), message);
+        assert!(
+            res.ptxt_mod().cloned() == recorded,
+            "{message}: a refused preparation changed the recorded t"
+        );
+    };
+    const OP: &str = "gbfv_polynomial_prepare_host";
+    let mut res: GBFVPolynomialPrepared<BE> = module.prepare_polynomial(&case.f, None, Parity::Odd, &case.prepared).unwrap();
+    let want: CiphertextState = evaluated(&res);
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&t.prepared_layout(&layout, case.prepared.pt_k()));
     refused(
+        &mut res,
         &case.f,
-        Parity::Odd,
+        None,
         &unprepared,
-        "gbfv_polynomial_prepare_host: plaintext modulus not prepared",
+        0,
+        &format!("{OP}: plaintext modulus not prepared"),
     );
     refused(
+        &mut res,
         &[IBig::from(3)],
-        Parity::Full,
+        None,
         &case.prepared,
-        "gbfv_polynomial_prepare_host: the polynomial must have degree at least 1",
+        0,
+        &format!("{OP}: the polynomial must have degree at least 1"),
     );
+    let mut g: Vec<IBig> = case.f.clone();
+    g[0] += 7;
     refused(
-        &case.f,
-        Parity::Even,
+        &mut res,
+        &g,
+        None,
         &case.prepared,
-        "gbfv_polynomial_prepare_host: the coefficient of x^1 breaks the parity of the polynomial",
+        0,
+        &format!("{OP}: the coefficient of x^0 breaks the parity of the polynomial"),
     );
     // `|c| <= 2^(pt_k - 2)` is accepted, one more refused.
     let bound: IBig = IBig::ONE << (case.prepared.pt_k().as_usize() - 2);
     module
         .prepare_polynomial(&[IBig::ZERO, -&bound], None, Parity::Odd, &case.prepared)
         .unwrap();
-    let wide: Vec<IBig> = vec![IBig::ZERO, &bound + IBig::ONE];
     refused(
-        &wide,
-        Parity::Odd,
+        &mut res,
+        &[IBig::ZERO, &bound + IBig::ONE],
+        None,
         &case.prepared,
-        "gbfv_polynomial_prepare_host: a coefficient is wider than the plaintext modulus is prepared for",
+        0,
+        &format!("{OP}: a coefficient is wider than the plaintext modulus is prepared for"),
     );
-
-    let el50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(512, 3, 20), BASE2K[1]);
-    let err = module
-        .prepare_polynomial(&case.f, Some(&el50), Parity::Odd, &case.prepared)
-        .expect_err("refused");
-    assert_eq!(
-        err.to_string(),
-        "gbfv_polynomial_prepare_host: plaintext and ciphertext base2k differ"
+    let mut longer: Vec<IBig> = case.f.clone();
+    longer.resize(12, IBig::ZERO);
+    longer[11] = IBig::ONE;
+    let allocated_for_other: String =
+        format!("{OP}: the prepared polynomial was allocated for other coefficients or another layout");
+    refused(&mut res, &longer, None, &case.prepared, 0, &allocated_for_other);
+    let half_degree: GBFVPlaintextModulusPrepared<BE> =
+        module.prepare_ptxt_mod(&t, &TestLayouts::ct_at(256, 1, POLY_K), case.prepared.pt_k());
+    refused(&mut res, &case.f, None, &half_degree, 0, &allocated_for_other);
+    let elsewhere: GBFVPlaintextModulusPrepared<BE> =
+        module.prepare_ptxt_mod(&t, &TestLayouts::ct_at(512, 1, POLY_K - CT_BASE2K), case.prepared.pt_k());
+    for (el, message) in [
+        (
+            module.plaintext_holding(&Host::pseudo_random(512, 3, 20), BASE2K[1]),
+            "plaintext and ciphertext base2k differ",
+        ),
+        (
+            module.plaintext_holding(&Host::pseudo_random(512, 4, case.prepared.pt_k().as_usize() + 8), CT_BASE2K),
+            "plaintext wider than the plaintext modulus is prepared for",
+        ),
+        (
+            module.plaintext_holding(&Host::pseudo_random(1024, 5, 20), CT_BASE2K),
+            "plaintext degree must divide the ciphertext degree",
+        ),
+    ] {
+        refused(&mut res, &case.f, Some(&el), &case.prepared, 0, &format!("{OP}: {message}"));
+    }
+    refused(
+        &mut res,
+        &case.f,
+        None,
+        &case.prepared,
+        module.gbfv_polynomial_prepare_host_tmp_bytes(&case.prepared) - 1,
+        &format!("{OP}: scratch below its query"),
     );
+    assert!(evaluated(&res) == want, "a refused preparation wrote the polynomial");
 
-    let poly: GBFVPolynomialPrepared<BE> = module.prepare_polynomial(&case.f, None, Parity::Odd, &case.prepared).unwrap();
+    let poly: GBFVPolynomialPrepared<BE> = res;
     let other: DigitRemovalCase<BE> = DigitRemovalCase::new(module, &other_t0, &other_t, 960, &mut sources);
     let poly_other: GBFVPolynomialPrepared<BE> = module
         .prepare_polynomial(&other.f, None, Parity::Odd, &other.prepared)
         .unwrap();
-    let eval =
-        |dst: &mut GBFVCiphertextOwned<BE>,
-         x: &GBFVCiphertextOwned<BE>,
-         poly: &GBFVPolynomialPrepared<BE>,
-         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>| { module.evaluate_polynomial(dst, x, poly, ptxt_mod, &case.tsk) };
+    let eval_bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(&layout, &case.ct, &poly, &case.prepared, &case.tsk);
+    let eval = |dst: &mut GBFVCiphertextOwned<BE>,
+                x: &GBFVCiphertextOwned<BE>,
+                poly: &GBFVPolynomialPrepared<BE>,
+                ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+                bytes: usize| {
+        with_scratch::<BE, _>(bytes, |scratch| {
+            module.gbfv_polynomial_eval(dst, x, poly, ptxt_mod, &case.tsk, scratch)
+        })
+    };
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: the ciphertext records no plaintext modulus",
-        |dst| eval(dst, &fresh, &poly, &case.prepared),
+        |dst| eval(dst, &fresh, &poly, &case.prepared, 0),
     );
-    let elsewhere: GBFVPlaintextModulusPrepared<BE> =
-        module.prepare_ptxt_mod(&t, &TestLayouts::ct_at(512, 1, POLY_K - CT_BASE2K), case.prepared.pt_k());
+    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(512, 2, POLY_K));
+    CiphertextState::assert_refused::<BE>(
+        &mut rank2,
+        false,
+        "gbfv_polynomial_eval: ciphertext operand and destination ranks differ",
+        |dst| eval(dst, &case.ct, &poly, &case.prepared, 0),
+    );
+    CiphertextState::assert_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_polynomial_eval: plaintext modulus not prepared",
+        |dst| eval(dst, &case.ct, &poly, &unprepared, 0),
+    );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: plaintext modulus prepared for another ciphertext layout",
-        |dst| eval(dst, &case.ct, &poly, &elsewhere),
+        |dst| eval(dst, &case.ct, &poly, &elsewhere, 0),
+    );
+    let prepared_other: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&other_t, &layout, case.prepared.pt_k());
+    CiphertextState::assert_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_polynomial_eval: the ciphertext records another plaintext modulus than the prepared one",
+        |dst| eval(dst, &case.ct, &poly, &prepared_other, 0),
     );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_polynomial_eval: the polynomial is precomputed for another plaintext modulus",
-        |dst| eval(dst, &case.ct, &poly_other, &case.prepared),
+        |dst| eval(dst, &case.ct, &poly_other, &case.prepared, 0),
     );
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_polynomial_eval: scratch below its query", |dst| {
+        eval(dst, &case.ct, &poly, &case.prepared, eval_bytes - 1)
+    });
 }
 
 /// A polynomial evaluated with a precision drop per product, the powers and the giant-step
