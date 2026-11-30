@@ -1,7 +1,10 @@
 use poulpy_cpu_portable::kernels::vec_znx::vec_znx_fill_uniform_portable;
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{ConjugateInvariant, HostBytesBackend, Module, Ring, ScratchArena, VecZnx, VecZnxBackendMut, VecZnxBackendRef},
+    layouts::{
+        ConjugateInvariant, HostBytesBackend, HostDataRef, Module, Ring, ScratchArena, VecZnx, VecZnxBackendMut,
+        VecZnxBackendRef, ZnxView,
+    },
     oep::{HalMatZnxImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
     source::Source,
 };
@@ -240,19 +243,25 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
             let mut host_mut: VecZnxBackendMut<'_, HostBytesBackend, R> = VecZnx::from_data(&mut host.data_mut()[..], n, 1, size);
             vec_znx_fill_uniform_portable::<HostBytesBackend, R>(base2k, k, &mut host_mut, 0, &mut source);
         }
-        upload_column::<RT, R>(res, res_col, host.data());
+        upload_column::<RT, R, _>(res, res_col, &host, 0);
     }
 }
 
-/// Writes the `size * n` coefficients of `host`, limb after limb, into column `col` of `res`.
-fn upload_column<RT: GpuRuntime, Rg: Ring>(res: &mut VecZnx<GpuMut<'_, RT>, i64, Rg>, col: usize, host: &[u8]) {
+/// Writes column `host_col` of the host container `host`, of the degree and limb count of `res`,
+/// into column `col` of `res`, one transfer per limb.
+pub(crate) fn upload_column<RT: GpuRuntime, Rg: Ring, D: HostDataRef>(
+    res: &mut VecZnx<GpuMut<'_, RT>, i64, Rg>,
+    col: usize,
+    host: &VecZnx<D, i64, Rg>,
+    host_col: usize,
+) {
     let shape = res.shape();
     let limb_bytes = shape.n() * size_of::<i64>();
     for limb in 0..shape.size() {
         let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
         res.data_mut()
             .region_mut(offset, limb_bytes)
-            .write_prefix(&host[limb * limb_bytes..(limb + 1) * limb_bytes]);
+            .write_prefix(bytemuck::cast_slice(host.at(host_col, limb)));
     }
 }
 

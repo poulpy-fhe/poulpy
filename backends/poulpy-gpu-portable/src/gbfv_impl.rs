@@ -18,30 +18,20 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{Module, ScratchArena, VecZnx, ZnxView, ZnxViewMut, transfer_buf_into},
+    layouts::{HostBytesBackend, Module, ScratchArena, Standard, VecZnx, ZnxViewMut, transfer_buf_into, vec_znx_alloc_zeroed},
 };
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{column_mut, column_ref},
+    hal_impl::{column_mut, column_ref, upload_column},
     runtime::{GpuMut, GpuRef, GpuRuntime, Label, launch},
 };
-
-/// A zeroed dense host container of `n` coefficients, `cols` columns and `size` limbs.
-pub(crate) fn host_zeroed(n: usize, cols: usize, size: usize) -> VecZnx<AlignedBuf, i64> {
-    VecZnx::from_data(
-        AlignedBuf::from(vec![0u8; VecZnx::<AlignedBuf, i64>::bytes_of(n, cols, size)]),
-        n,
-        cols,
-        size,
-    )
-}
 
 /// A dense host copy of the device view `a`: one transfer when the view is
 /// dense, one per limb of a column otherwise.
 fn download<RT: GpuRuntime>(a: &VecZnx<GpuRef<'_, RT>, i64>) -> VecZnx<AlignedBuf, i64> {
     let shape = a.shape();
-    let mut host = host_zeroed(shape.n(), shape.cols(), shape.size());
+    let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(shape.n(), shape.cols(), shape.size());
     if shape.is_dense() {
         let bytes = host.data().len().min(a.data().len());
         transfer_buf_into(&a.data().region(0, bytes), &mut &mut host.data_mut()[..bytes]);
@@ -74,15 +64,8 @@ fn upload<RT: GpuRuntime>(res: &mut VecZnx<GpuMut<'_, RT>, i64>, host: &VecZnx<A
         transfer_buf_into(&&host.data()[..bytes], &mut res.data_mut().region_mut(0, bytes));
         return;
     }
-    let limb_bytes = shape.n() * size_of::<i64>();
     for col in cols {
-        for limb in 0..shape.size() {
-            let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
-            transfer_buf_into(
-                &bytemuck::cast_slice::<i64, u8>(host.at(col, limb)),
-                &mut res.data_mut().region_mut(offset, limb_bytes),
-            );
-        }
+        upload_column(res, col, host, col);
     }
 }
 
@@ -110,7 +93,7 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         transfer_buf_into(&a.data().region(0, bytes), &mut residues);
         let data = res.data_mut();
         // The encoder writes every limb of column 0: nothing is read back first.
-        let mut host = host_zeroed(data.n(), data.cols(), data.size());
+        let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(data.n(), data.cols(), data.size());
         plans.encode_slots(&mut host, base2k, &residues, &mut vec![0; plans.tmp_words(data.n())]);
         upload(data, &host, 0..1);
     }
@@ -381,7 +364,7 @@ unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
         let host_a = download(a.data());
         let data = res.data_mut();
         // The rounding writes every limb of every column: nothing is read back first.
-        let mut host = host_zeroed(data.n(), data.cols(), data.size());
+        let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(data.n(), data.cols(), data.size());
         plan.host.round_to_grid(&mut host, res_base2k, res_k, &host_a, a_base2k);
         let cols = 0..data.cols();
         upload(data, &host, cols);

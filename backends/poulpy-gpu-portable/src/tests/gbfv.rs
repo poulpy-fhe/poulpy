@@ -6,7 +6,15 @@ poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv, backend = crate::tests::Gpu, ntt
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable, backend_test = crate::tests::Gpu);
 
-use crate::gbfv_impl::host_zeroed;
+use poulpy_hal::{
+    AlignedBuf,
+    layouts::{HostBytesBackend, Standard, VecZnx, vec_znx_alloc_zeroed},
+};
+
+/// A zeroed host container of `n` coefficients, `cols` columns and `size` limbs.
+fn host_zeroed(n: usize, cols: usize, size: usize) -> VecZnx<AlignedBuf, i64> {
+    vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(n, cols, size)
+}
 
 /// A xorshift64 stream of `seed`: the random words of the grid kernel tests.
 fn xorshift(seed: u64) -> impl FnMut() -> u64 {
