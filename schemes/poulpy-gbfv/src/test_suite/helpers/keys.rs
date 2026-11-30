@@ -18,12 +18,9 @@ use poulpy_core::{
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::{
-    layouts::{Backend, CopyFromHost, CopyToHost, Module},
-    source::Source,
-};
+use poulpy_hal::layouts::{Backend, CopyFromHost, CopyToHost, Module};
 
-use crate::test_suite::helpers::encryption::{CT_BASE2K, GBFVEncryptionTestModule, HAMMING_WEIGHT};
+use crate::test_suite::helpers::encryption::{CT_BASE2K, GBFVEncryptionTestModule, HAMMING_WEIGHT, SeedRole};
 
 /// A prepared tensor key of the secret [`secret`] samples from `seed` for `layout`, covering
 /// products of width `k_in`, in digits of one limb: [`tensor_key_raw`] prepared.
@@ -71,7 +68,7 @@ where
     module.glwe_secret_fill_ternary_hw(
         &mut raw,
         HAMMING_WEIGHT.min(layout.n.as_usize()),
-        &mut Source::new([seed; 32]),
+        &mut SeedRole::Secret.source(seed),
     );
     let tsk_layout = GLWETensorKeyLayout {
         n: layout.n,
@@ -86,8 +83,8 @@ where
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &raw,
-            &mut Source::new([seed ^ 0x55; 32]),
-            &mut Source::new([seed ^ 0xAA; 32]),
+            &mut SeedRole::TensorKeyError.source(seed),
+            &mut SeedRole::TensorKeyMask.source(seed),
             scratch,
         )
     });
@@ -146,23 +143,20 @@ where
     module.glwe_secret_fill_ternary_hw(
         &mut raw,
         HAMMING_WEIGHT.min(layout.n.as_usize()),
-        &mut Source::new([seed; 32]),
+        &mut SeedRole::Secret.source(seed),
     );
     let key_layout: GLWEAutomorphismKeyLayout = automorphism_key_layout(layout);
     let bytes: usize = module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&key_layout);
+    let (mut source_xe, mut source_xa) = (
+        SeedRole::AutomorphismKeyError.source(seed),
+        SeedRole::AutomorphismKeyMask.source(seed),
+    );
     galois
         .iter()
         .map(|&g| {
             let mut key = module.glwe_automorphism_key_alloc_from_infos(&key_layout);
             with_scratch::<BE, _>(bytes, |scratch| {
-                module.glwe_automorphism_key_encrypt_sk(
-                    &mut key,
-                    g,
-                    &raw,
-                    &mut Source::new([seed ^ 0x33; 32]),
-                    &mut Source::new([seed ^ 0xCC; 32]),
-                    scratch,
-                )
+                module.glwe_automorphism_key_encrypt_sk(&mut key, g, &raw, &mut source_xe, &mut source_xa, scratch)
             });
             (g, key)
         })
@@ -204,7 +198,7 @@ where
     module.glwe_secret_fill_ternary_hw(
         &mut raw,
         HAMMING_WEIGHT.min(layout.n.as_usize()),
-        &mut Source::new([seed; 32]),
+        &mut SeedRole::Secret.source(seed),
     );
     let mut sk = module.glwe_secret_prepared_alloc_from_infos(layout);
     module.glwe_secret_prepare(&mut sk, &raw);
@@ -257,9 +251,12 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let mut sk_sparse: RawSecret<BE> = module.glwe_secret_alloc_from_infos(sk);
-    module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, &mut Source::new([seed; 32]));
+    module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, &mut SeedRole::SparseSecret.source(seed));
     *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
-    let (mut source_xe, mut source_xa) = (Source::new([seed ^ 0x5A; 32]), Source::new([!seed; 32]));
+    let (mut source_xe, mut source_xa) = (
+        SeedRole::SwitchingKeyError.source(seed),
+        SeedRole::SwitchingKeyMask.source(seed),
+    );
     let mut encrypt = |layout: &GLWESwitchingKeyLayout, sk_in: &RawSecret<BE>, sk_out: &RawSecret<BE>| {
         let mut key = module.glwe_switching_key_alloc_from_infos(layout);
         with_scratch::<BE, _>(module.glwe_switching_key_encrypt_sk_tmp_bytes(layout), |scratch| {

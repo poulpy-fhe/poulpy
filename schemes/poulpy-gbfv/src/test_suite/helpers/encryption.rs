@@ -199,6 +199,34 @@ pub(crate) fn flattened_plaintext_at<BE: Backend<ZnxWord = i64>>(
     (plaintext_holding(module, &flat, base2k), flat)
 }
 
+/// The random roles of the fixtures. The fixtures tagged `tag` draw the seed of each role from
+/// the root `[tag; 32]`, one `new_seed()` per role in this order, so two roles never share a seed
+/// and no drawn seed equals a literal one.
+#[derive(Clone, Copy)]
+pub(crate) enum SeedRole {
+    Secret,
+    SparseSecret,
+    EncryptionError,
+    EncryptionMask,
+    TensorKeyError,
+    TensorKeyMask,
+    AutomorphismKeyError,
+    AutomorphismKeyMask,
+    SwitchingKeyError,
+    SwitchingKeyMask,
+}
+
+impl SeedRole {
+    /// The source of this role in the fixtures tagged `tag`.
+    pub(crate) fn source(self, tag: u8) -> Source {
+        let mut root: Source = Source::new([tag; 32]);
+        for _ in 0..self as usize {
+            root.new_seed();
+        }
+        Source::new(root.new_seed())
+    }
+}
+
 /// The error and mask sources of the encryptions of one test: every encryption draws from
 /// them in turn, so each samples fresh randomness.
 pub(crate) struct EncryptionSources {
@@ -210,8 +238,8 @@ impl EncryptionSources {
     /// The sources of the test tagged `tag`.
     pub(crate) fn new(tag: u8) -> Self {
         Self {
-            xe: Source::new([tag; 32]),
-            xa: Source::new([!tag; 32]),
+            xe: SeedRole::EncryptionError.source(tag),
+            xa: SeedRole::EncryptionMask.source(tag),
         }
     }
 }

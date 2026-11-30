@@ -16,10 +16,13 @@ use crate::{
         add::assert_add_refused,
         encoding::{plaintext_holding, pseudo_random, retrieve},
         encryption::{
-            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, embedded, noise_budget, prepare,
+            CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, decrypt, dirty, embedded, encrypt,
+            noise_budget, prepare, secret,
         },
+        keys::tensor_key,
         polynomial_evaluation::{
-            DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, evaluate_polynomial, prepare_polynomial,
+            DIGIT_P, DigitRemovalCase, POLY_K, digit_removal_case, digit_removal_moduli, digit_removal_plain,
+            evaluate_polynomial, prepare_polynomial,
         },
     },
 };
@@ -203,40 +206,57 @@ where
 
 /// A polynomial evaluated with a precision drop per product, the powers and the giant-step
 /// products at the lower precision of their factors less the drop, gives the same slots as
-/// without one and keeps its noise budget within 2 bits: the digit removal polynomial, times
-/// `el`, for both moduli of the digit removal tests, with drops of 4 and 8 bits.
+/// without one and keeps its noise budget: the digit removal polynomial, times `el`, for both
+/// moduli of the digit removal tests, with drops of 4 and 8 bits. The budget a drop costs,
+/// averaged over 8 independent draws (messages, secret, tensor key and encryption), is at most
+/// 1 bit: per draw the cost has a mean within 0.1 bit of zero and a standard deviation of about
+/// 0.45 bits (64 draws per modulus and drop), so 1 bit lies over 5 standard deviations of the
+/// average above its mean.
 pub fn test_gbfv_polynomial_eval_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x1D);
+    const DRAWS: u8 = 8;
     for (index, (label, t0, t)) in digit_removal_moduli().iter().enumerate() {
-        let case: DigitRemovalCase<BE> = digit_removal_case(module, t0, t, 1900 + 10 * index as u64, &mut sources);
-        let mut poly: GBFVPolynomialPrepared<BE> =
-            prepare_polynomial(module, &case.f, Some(&case.el), Parity::Odd, &case.prepared).unwrap();
-        assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
-        let mut reference: Option<(Vec<UBig>, f64)> = None;
-        for drop in [0u32, 4, 8] {
-            let context: String = format!("{label}, drop {drop}");
-            poly.set_level_drop(TorusPrecision(drop));
-            let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
-            evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
-            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
-            let budget: f64 = noise_budget(module, &res, &case.sk);
-            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
-            let slots: Vec<UBig> = retrieve(module, &case.encoder, &decrypted, case.sparsity).unwrap();
-            match &reference {
-                None => reference = Some((slots, budget)),
-                Some((want, base)) => {
-                    assert_eq!(&slots, want, "{context}: other slots than without a drop");
-                    assert!(
-                        budget >= base - 2.0,
-                        "{context}: budget {budget} against {base} without a drop"
-                    );
+        let mut cost: [f64; 2] = [0.0; 2];
+        for draw in 0..DRAWS {
+            let tag: u8 = 0x1D + DRAWS * index as u8 + draw;
+            let seed: u64 = 1900 + 10 * u64::from(DRAWS * index as u8 + draw);
+            let (plain, pt) = digit_removal_plain(module, t0, t, seed);
+            let layout: GLWELayout = ct_layout_at(512, 1, POLY_K);
+            let sk = secret(module, &layout, tag);
+            let tsk = tensor_key(module, &layout, tag, POLY_K + plain.prepared.t_k().as_usize());
+            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            encrypt(module, &mut ct, &pt, &plain.prepared, &sk, &mut EncryptionSources::new(tag));
+            let mut poly: GBFVPolynomialPrepared<BE> =
+                prepare_polynomial(module, &plain.f, Some(&plain.el), Parity::Odd, &plain.prepared).unwrap();
+            assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
+            let mut reference: Option<(Vec<UBig>, f64)> = None;
+            for (step, drop) in [0u32, 4, 8].into_iter().enumerate() {
+                let context: String = format!("{label}, draw {draw}, drop {drop}");
+                poly.set_level_drop(TorusPrecision(drop));
+                let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct);
+                evaluate_polynomial(module, &mut res, &ct, &poly, &plain.prepared, &tsk).unwrap();
+                assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+                let budget: f64 = noise_budget(module, &res, &sk);
+                let decrypted: Vec<IBig> = decrypt(module, &res, &plain.prepared, &sk, CT_BASE2K);
+                let slots: Vec<UBig> = retrieve(module, &plain.encoder, &decrypted, plain.sparsity).unwrap();
+                match &reference {
+                    None => reference = Some((slots, budget)),
+                    Some((want, base)) => {
+                        assert_eq!(&slots, want, "{context}: other slots than without a drop");
+                        cost[step - 1] += (base - budget) / f64::from(DRAWS);
+                    }
                 }
             }
+        }
+        for (drop, cost) in [4, 8].into_iter().zip(cost) {
+            assert!(
+                cost <= 1.0,
+                "{label}, drop {drop}: costs {cost} bits of budget on average over {DRAWS} draws"
+            );
         }
     }
 }
