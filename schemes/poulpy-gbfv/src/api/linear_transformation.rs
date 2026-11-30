@@ -117,6 +117,13 @@ pub trait GBFVLinearTransformationOps<BE: Backend> {
         K: GGLWEInfos;
 
     /// Computes `res = M(a)`, `M` the prepared `map`, with the automorphism keys of `keys`.
+    ///
+    /// A map whose constants were flattened modulo a defining modulus `dm`
+    /// ([`GBFVLinearTransformation::defining_modulus`]) has constants that differ from those of
+    /// the matrix by multiples of `dm`, so it applies the matrix only to an input whose message
+    /// carries information only in the slots where `dm` vanishes, and is defined only modulo it,
+    /// as the input of a bootstrapping stage is: a caller obligation, which the evaluation does
+    /// not check.
     fn gbfv_linear_transformation_eval<D, A, H>(
         &self,
         res: &mut D,
