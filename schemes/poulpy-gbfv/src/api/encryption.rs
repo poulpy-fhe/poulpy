@@ -36,7 +36,8 @@ use crate::layouts::{
 /// # Errors
 ///
 /// Before changing the ciphertext or drawing randomness, when the ciphertext and secret
-/// degrees differ or exceed the module degree, their ranks differ, `ptxt_mod` is not prepared
+/// degrees differ or exceed the module degree, their ranks differ, the secret is not set (of
+/// distribution `Distribution::NONE`), `ptxt_mod` is not prepared
 /// or prepared for another ciphertext layout, `pt` is wider than `ptxt_mod` serves, has another `base2k`
 /// than the ciphertext or a degree that does not divide the ciphertext degree or lies below
 /// the backend's minimum degree, or `scratch` is below [`Self::gbfv_encrypt_sk_tmp_bytes`].

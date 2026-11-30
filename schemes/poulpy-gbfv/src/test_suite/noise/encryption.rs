@@ -6,7 +6,10 @@ use dashu_int::{
     IBig,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{GLWELayout, GLWESecretPrepared, IntPolyInfos, LWEInfos, TorusPrecision};
+use poulpy_core::{
+    api::GLWESecretPreparedFactory,
+    layouts::{GLWELayout, GLWESecretPrepared, IntPolyInfos, LWEInfos, TorusPrecision},
+};
 use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
@@ -275,7 +278,8 @@ fn modulus_above(n: usize) -> GBFVPlaintextModulus {
 /// Encryption refuses, before writing the ciphertext or drawing from a source: a plaintext
 /// wider than the prepared modulus serves, of another digit width, above the ciphertext ring
 /// or below the minimum degree, a plaintext modulus not prepared or prepared for another
-/// ciphertext layout, a secret of another degree or rank, and an arena below the query.
+/// ciphertext layout, a secret of another degree or rank or not set, and an arena below the
+/// query.
 pub fn test_gbfv_encrypt_sk_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -365,6 +369,16 @@ where
         &prepared,
         &sk_small,
         "gbfv encryption: ciphertext and secret degrees differ or exceed the module degree",
+    );
+    let unset: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
+    assert_encrypt_sk_refused(
+        module,
+        bytes,
+        &mut ct,
+        &pt,
+        &prepared,
+        &unset,
+        "gbfv encryption: the secret is not set",
     );
     assert_encrypt_sk_refused(
         module,

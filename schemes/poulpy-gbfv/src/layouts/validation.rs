@@ -4,9 +4,13 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use poulpy_core::layouts::{
-    Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos, TorusPrecision,
-    prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
+use poulpy_core::{
+    Distribution, GetDistribution,
+    layouts::{
+        Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GetAutomorphismKey, GetTensorKey,
+        IntPolyInfos, LWEInfos, TorusPrecision,
+        prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
+    },
 };
 use poulpy_hal::layouts::{Backend, Module};
 
@@ -115,11 +119,11 @@ where
     Ok(())
 }
 
-/// Refuses encryption operands: a ciphertext and a secret that do not match, a plaintext
-/// modulus not prepared or prepared for another ciphertext layout, which it returns otherwise,
-/// a plaintext wider than it serves, of another `base2k` than the ciphertext, or of a degree
-/// that does not divide the ciphertext degree or lies below `min_degree`, the backend's floor
-/// for an embedded operand.
+/// Refuses encryption operands: a ciphertext and a secret that do not match, a secret that is
+/// not set, a plaintext modulus not prepared or prepared for another ciphertext layout, which
+/// it returns otherwise, a plaintext wider than it serves, of another `base2k` than the
+/// ciphertext, or of a degree that does not divide the ciphertext degree or lies below
+/// `min_degree`, the backend's floor for an embedded operand.
 pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
     module_n: usize,
     ct: &C,
@@ -131,10 +135,14 @@ pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
 where
     BE: Backend,
     C: GLWEInfos,
-    S: GLWEInfos,
+    S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     P: GLWEInfos + IntPolyInfos,
 {
     check_ciphertext_and_secret("gbfv encryption", module_n, ct, sk)?;
+    ensure!(
+        *sk.to_backend_ref().dist() != Distribution::NONE,
+        "gbfv encryption: the secret is not set"
+    );
     check_plaintext_operand("gbfv encryption", ct, pt, ptxt_mod, min_degree)
 }
 
