@@ -102,7 +102,8 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
 pub trait GBFVLinearTransformationOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_linear_transformation_eval`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the prepared `map` and automorphism
-    /// keys of the layout of `key_infos`, the widest the evaluation switches with.
+    /// keys of the layout of `key_infos`. With keys of several layouts, the evaluation needs the
+    /// largest of this query over them, which it checks its arena against.
     fn gbfv_linear_transformation_eval_tmp_bytes<R, A, K>(
         &self,
         res_infos: &R,

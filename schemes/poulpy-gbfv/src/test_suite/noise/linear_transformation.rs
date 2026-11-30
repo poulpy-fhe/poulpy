@@ -737,8 +737,9 @@ where
 /// The online evaluation of a linear transformation refuses, before writing: a ciphertext without a
 /// plaintext modulus, one whose plaintext modulus an automorphism of the map does not fix, a map
 /// prepared for another `base2k`, a ciphertext of a degree the map's does not divide, a key
-/// store without one of its keys, and an arena below its query; the preparation refuses a
-/// prepared map allocated for another map.
+/// store without one of its keys, and an arena below its query, with keys of one layout or, at
+/// the largest query over their layouts, of two; the preparation refuses a prepared map
+/// allocated for another map.
 pub fn test_gbfv_linear_transformation_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVEncodingImpl,
@@ -848,6 +849,26 @@ where
     );
 
     refused(&ct, &prepared, &keys, bytes - 1, &format!("{OP}: scratch below its query"));
+
+    // Keys of two layouts: the arena covers the query at the layout of each.
+    let mut wider = module.automorphism_keys(&TestLayouts::ct_at(n, 1, LT_CT_K + 2 * CT_BASE2K), 1, &galois);
+    let mut mixed = module.automorphism_keys(&layout, 1, &galois);
+    mixed.insert(galois[0], wider.remove(&galois[0]).unwrap());
+    let mixed_bytes: usize = module
+        .gbfv_linear_transformation_eval_tmp_bytes(&layout, &layout, &prepared, &mixed[&galois[0]])
+        .max(module.gbfv_linear_transformation_eval_tmp_bytes(&layout, &layout, &prepared, &mixed[&galois[1]]));
+    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    with_scratch::<BE, _>(mixed_bytes, |scratch| {
+        module.gbfv_linear_transformation_eval(&mut dst, &ct, &prepared, &mixed, scratch)
+    })
+    .unwrap();
+    refused(
+        &ct,
+        &prepared,
+        &mixed,
+        mixed_bytes - 1,
+        &format!("{OP}: scratch below its query"),
+    );
 
     // A prepared map allocated for another map is refused before any write.
     let other_map: GBFVLinearTransformation =

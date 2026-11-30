@@ -95,8 +95,10 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_linear_transformation_eval_reference`]: the baby-step cache beside the
-    /// larger of its preparation and core's evaluation.
+    /// Scratch of [`Self::gbfv_linear_transformation_eval_reference`] with automorphism keys of the
+    /// layout of `key_infos`: the baby-step cache beside the larger of its preparation and core's
+    /// evaluation. The evaluation checks its arena against the largest of this query over the
+    /// layouts of the keys it reads.
     fn gbfv_linear_transformation_eval_tmp_bytes_reference<R, A, K>(
         &self,
         res_infos: &R,
@@ -147,21 +149,26 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     {
         const OP: &str = "gbfv_linear_transformation_eval";
         let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?.clone();
-        // The keys core looks up: the baby steps covering `a`, the giant ones covering `res`.
-        let mut key_layouts: Vec<GGLWELayout> = Vec::new();
+        // The keys core looks up, the baby steps covering `a` and the giant ones covering `res`: the
+        // arena covers the query at the layout of each, as the query is not monotone in the layout.
         let plan: &LinearTransformationPlan = map.plan();
+        let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * a.n().as_usize() as i64;
+        let mut bytes: Option<usize> = None;
+        let mut sized: Option<GGLWELayout> = None;
         for (steps, k) in [(&plan.baby_galois, a.k()), (&plan.giant_galois, res.k())] {
             for &p in steps.iter().filter(|&&p| !galois_is_identity(p)) {
-                let galois: i64 = galois_at(p, Standard::CYCLOTOMIC_ORDER_FACTOR * a.n().as_usize() as i64);
-                key_layouts.push(check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout());
+                let layout: GGLWELayout = check_automorphism_key(OP, &*res, keys, galois_at(p, order), k)?.gglwe_layout();
+                if sized != Some(layout) {
+                    let query: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &layout);
+                    bytes = Some(bytes.map_or(query, |bytes| bytes.max(query)));
+                    sized = Some(layout);
+                }
             }
         }
-        // The widest key sizes the query; without an automorphism, no key is read.
-        let key_layout: GGLWELayout = key_layouts
-            .into_iter()
-            .max_by_key(|layout| (layout.dnum.as_usize(), layout.max_input_k()))
-            .unwrap_or_else(|| GGLWELayout::covering(&*res));
-        let bytes: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &key_layout);
+        // Without an automorphism, no key is read.
+        let bytes: usize = bytes.unwrap_or_else(|| {
+            self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &GGLWELayout::covering(&*res))
+        });
         check_scratch(OP, bytes, scratch.available())?;
 
         let (mut babies, mut rest) = scratch
