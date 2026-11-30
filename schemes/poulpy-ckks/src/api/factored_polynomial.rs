@@ -17,14 +17,15 @@ use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 /// serve, or constants of another slot layout, `PlaintextBase2KMismatch` for a constant of another radix than the
 /// inputs, `PlaintextDegreeMismatch` for a constant of a degree that does not embed in the inputs',
 /// `MultiplicationPrecisionUnderflow` for a product the budgets its operands carry through the program cannot pay, and
-/// `Internal` for an arena below [`Self::ckks_eval_poly_factored_tmp_bytes`], sized for a program with a product with
-/// the key `tsk` answers, unchecked, for the widest input's product, or below the temporaries when `tsk` answers none.
+/// `Internal` for an arena below [`Self::ckks_eval_poly_factored_tmp_bytes`], sized with the key `tsk` answers,
+/// unchecked, for the widest input's product, or, for a program with a product whose key `tsk` does not answer, below
+/// the temporaries and prepared right operands.
 /// Then each step propagates its selected operation's refusals, tensor-key errors and the capacity of a destination
 /// narrower than its value included, which can come after `res` is written: `res` is untouched only on the first
 /// refusals.
 pub trait CKKSFactoredPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
-    /// Sizes the simultaneously live temporaries, at the layout of the first input, and the largest selected
-    /// operation.
+    /// Sizes the simultaneously live temporaries, at the layout of the first input, the prepared right operands, at the
+    /// widest input allocation, and the largest selected operation.
     fn ckks_eval_poly_factored_tmp_bytes<R, A, P, T>(
         &self,
         res: &R,

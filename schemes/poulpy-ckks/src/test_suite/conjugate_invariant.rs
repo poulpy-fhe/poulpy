@@ -674,56 +674,48 @@ macro_rules! conjugate_invariant_ckks_test_suite {
                 let host = Module::<HostBytesBackend>::new(params.n as u64);
                 $crate::test_suite::conjugate_invariant::test_conjugate_invariant_inner_sum(params, &module, &host);
             }
-            // Replicated-layout tests shared with the standard suites.
-            macro_rules! run_replicated {
-                ($test:ident) => {
+            // Replicated-layout and factored polynomial tests shared with the standard suites.
+            macro_rules! run_shared {
+                ($suite:ident, $test:ident) => {
                     #[test]
                     fn $test() -> anyhow::Result<()> {
                         let params = $params;
                         let module = Module::<$backend>::new(params.n as u64);
                         let host = Module::<HostBytesBackend>::new(params.n as u64);
-                        $crate::test_suite::replicated::$test::<$backend, f64, ConjugateInvariant>(params, &module, &host)
+                        $crate::test_suite::$suite::$test::<$backend, f64, ConjugateInvariant>(params, &module, &host)
                     }
                 };
             }
-            run_replicated!(test_replicated_encoding_is_shaped);
-            run_replicated!(test_replicated_unit_shaping_encodes_plainly);
-            run_replicated!(test_replicated_encryption_is_shaped);
-            run_replicated!(test_replicated_encoding_rejects_batch_size);
-            run_replicated!(test_replicated_products_are_shaped);
-            run_replicated!(test_replicated_units_shape_products);
-            run_replicated!(test_replicated_encryption_refuses_before_drawing);
-            run_replicated!(test_replicated_round_then_add);
-            run_replicated!(test_replicated_layouts_do_not_mix);
-            run_replicated!(test_replicated_plain_rounding_is_rejected);
-            run_replicated!(test_replicated_rotations_are_shaped);
-            run_replicated!(test_replicated_rotations_are_admissible);
-            run_replicated!(test_replicated_masked_constants);
-            run_replicated!(test_replicated_product_key_width);
-            run_replicated!(test_replicated_polynomials_are_shaped);
-            run_replicated!(test_replicated_polynomial_fallback_is_shaped);
-            run_replicated!(test_replicated_eval_mod_is_shaped);
-            run_replicated!(test_ckks_to_and_from_replicated);
-            run_replicated!(test_ckks_to_and_from_replicated_apply_matrices);
-            // Factored polynomial tests shared with the standard suites.
-            macro_rules! run_factored {
-                ($test:ident) => {
-                    #[test]
-                    fn $test() -> anyhow::Result<()> {
-                        let params = $params;
-                        let module = Module::<$backend>::new(params.n as u64);
-                        let host = Module::<HostBytesBackend>::new(params.n as u64);
-                        $crate::test_suite::polynomial_evaluation::$test::<$backend, f64, ConjugateInvariant>(
-                            params, &module, &host,
-                        )
-                    }
-                };
-            }
-            run_factored!(test_eval_poly_factored);
-            run_factored!(test_eval_poly_factored_rejects_scratch_below_query);
-            run_factored!(test_eval_poly_factored_rejects_input_count);
-            run_factored!(test_eval_poly_factored_rejects_operands);
-            run_factored!(test_eval_poly_factored_rejects_unencodable_constants);
+            run_shared!(replicated, test_replicated_encoding_is_shaped);
+            run_shared!(replicated, test_replicated_unit_shaping_encodes_plainly);
+            run_shared!(replicated, test_replicated_encryption_is_shaped);
+            run_shared!(replicated, test_replicated_encoding_rejects_batch_size);
+            run_shared!(replicated, test_replicated_products_are_shaped);
+            run_shared!(replicated, test_replicated_units_shape_products);
+            run_shared!(replicated, test_replicated_encryption_refuses_before_drawing);
+            run_shared!(replicated, test_replicated_round_then_add);
+            run_shared!(replicated, test_replicated_layouts_do_not_mix);
+            run_shared!(replicated, test_replicated_plain_rounding_is_rejected);
+            run_shared!(replicated, test_replicated_rotations_are_shaped);
+            run_shared!(replicated, test_replicated_rotations_are_admissible);
+            run_shared!(replicated, test_replicated_masked_constants);
+            run_shared!(replicated, test_replicated_product_key_width);
+            run_shared!(replicated, test_replicated_polynomials_are_shaped);
+            run_shared!(replicated, test_replicated_polynomial_fallback_is_shaped);
+            run_shared!(replicated, test_replicated_eval_mod_is_shaped);
+            run_shared!(replicated, test_ckks_to_and_from_replicated);
+            run_shared!(replicated, test_ckks_to_and_from_replicated_apply_matrices);
+            run_shared!(polynomial_evaluation, test_eval_poly_factored);
+            run_shared!(
+                polynomial_evaluation,
+                test_eval_poly_factored_rejects_scratch_below_query
+            );
+            run_shared!(polynomial_evaluation, test_eval_poly_factored_rejects_input_count);
+            run_shared!(polynomial_evaluation, test_eval_poly_factored_rejects_operands);
+            run_shared!(
+                polynomial_evaluation,
+                test_factored_polynomial_encode_rejects_unencodable_constants
+            );
             #[test]
             fn ckks_ci_round_error_is_shaped() {
                 let params = $params;

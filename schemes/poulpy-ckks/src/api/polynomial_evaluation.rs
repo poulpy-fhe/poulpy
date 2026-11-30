@@ -40,9 +40,8 @@ pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// Before anything is written: `InvalidOperand` when `poly` has no baby step, an empty one or a basis other than
     /// that of `power_basis`, or when its constants are of another [slot layout](crate::SlotLayout) than the power
-    /// basis, `PlaintextDegreeMismatch` for a constant whose degree does not embed into the power basis', an untyped
-    /// error for a power `power_basis` lacks, `InvalidOperand` for a power of another degree or slot layout than the
-    /// first, and `Internal` for an arena below the query of the program it runs, with the first power standing for
+    /// basis, `PlaintextDegreeMismatch` for a constant whose degree does not embed into the power basis',
+    /// `InvalidOperand` for a power `power_basis` lacks or of another degree or slot layout than the first, and `Internal` for an arena below the query of the program it runs, with the first power standing for
     /// every power, sized with the key `tsk` answers for the widest power's product, unchecked, then the refusals of
     /// [`CKKSFactoredPolynomialEvaluationOps::ckks_eval_poly_factored`](crate::api::CKKSFactoredPolynomialEvaluationOps::ckks_eval_poly_factored)
     /// before any write, `MultiplicationPrecisionUnderflow` included. Then the errors of the evaluation's products and
@@ -90,7 +89,8 @@ pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     /// Before any work: `InvalidOperand` when `bsgs` has no baby step or an empty one, or when its constants are of
     /// another slot layout than `src`, `PlaintextDegreeMismatch` for a constant whose degree does not embed into
     /// `src`'s, and `Internal` for an arena below [`Self::ckks_eval_poly_tmp_bytes`], sized with the key `tsk` answers
-    /// for the product of `src`, unchecked. Then the errors of the input transform and of
+    /// for the product of `src`, unchecked, or, when `tsk` answers none, below the transformed input and the powers.
+    /// Then the errors of the input transform and of
     /// the power basis' products, which write only temporaries in `scratch`, then those of
     /// [`Self::ckks_eval_poly_from_power_basis`] and, for the transforms times the input, of the
     /// final product by `src`, which can come after `dst` is written: `dst` is untouched only on the errors before

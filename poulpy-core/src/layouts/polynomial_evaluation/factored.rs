@@ -565,6 +565,10 @@ mod tests {
             "a program needs inputs and an output step"
         );
         assert_eq!(refusal(FactoredPolynomial::new(1, vec![0], value())), "empty plaintext table");
+        assert_eq!(
+            refusal(FactoredPolynomial::new(usize::MAX, vec![], value())),
+            "program value count overflows"
+        );
     }
 
     #[test]

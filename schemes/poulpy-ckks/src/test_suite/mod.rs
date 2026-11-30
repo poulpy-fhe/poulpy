@@ -206,7 +206,7 @@ pub const BASE52_PARAMS_QUAD: CKKSTestParams = CKKSTestParams {
 
 /// Registers the **rank-generic arithmetic subset** of the CKKS suite for a
 /// parameter set with `rank > 1`: encrypt/decrypt, add/sub (ct and pt), mul
-/// (ct, square, prepared, pt), the ct and prepared dot products, the dot
+/// (ct, square, prepared, pt), factored polynomial evaluation, the ct and prepared dot products, the dot
 /// products by plaintexts, constants and prepared plaintexts, the linear
 /// transformation of ciphertext diagonals, neg, copy, pow2, rotate, inner sum
 /// and replicate, and conjugate.
@@ -401,6 +401,26 @@ macro_rules! ckks_backend_rank2_test_suite {
                 $crate::test_suite::mul::test_mul_ct_smaller_output_exact_scratch
             );
             run_test!(square_aligned, $crate::test_suite::mul::test_square_aligned);
+            run_ring_test_result!(
+                eval_poly_factored,
+                $crate::test_suite::polynomial_evaluation::test_eval_poly_factored
+            );
+            run_ring_test_result!(
+                eval_poly_factored_rejects_scratch_below_query,
+                $crate::test_suite::polynomial_evaluation::test_eval_poly_factored_rejects_scratch_below_query
+            );
+            run_ring_test_result!(
+                eval_poly_factored_rejects_input_count,
+                $crate::test_suite::polynomial_evaluation::test_eval_poly_factored_rejects_input_count
+            );
+            run_ring_test_result!(
+                eval_poly_factored_rejects_operands,
+                $crate::test_suite::polynomial_evaluation::test_eval_poly_factored_rejects_operands
+            );
+            run_ring_test_result!(
+                factored_polynomial_encode_rejects_unencodable_constants,
+                $crate::test_suite::polynomial_evaluation::test_factored_polynomial_encode_rejects_unencodable_constants
+            );
             run_test!(dot_product_lazy, $crate::test_suite::dot_product::test_dot_product_lazy);
             run_test!(
                 dot_product_prepared,
@@ -1196,8 +1216,8 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::polynomial_evaluation::test_eval_poly_factored_rejects_operands
             );
             run_ring_test_result!(
-                eval_poly_factored_rejects_unencodable_constants,
-                $crate::test_suite::polynomial_evaluation::test_eval_poly_factored_rejects_unencodable_constants
+                factored_polynomial_encode_rejects_unencodable_constants,
+                $crate::test_suite::polynomial_evaluation::test_factored_polynomial_encode_rejects_unencodable_constants
             );
             run_test!(
                 power_basis_populate_degree7,

@@ -31,7 +31,6 @@ pub mod mul;
 pub mod neg;
 pub mod paco;
 pub mod plaintext;
-pub(crate) mod polynomial_evaluation;
 pub mod pow2;
 pub mod ring_map;
 pub mod rotate;

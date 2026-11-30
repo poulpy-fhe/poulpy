@@ -245,7 +245,9 @@ where
     eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, scratch.borrow())
 }
 
-pub(crate) fn ckks_eval_poly_from_power_basis_derived<BE, R, B, A, G, H, Rg: Ring>(
+/// Public for counting probes of the hook, which has no reference to forward to; it carries no stability promise.
+#[doc(hidden)]
+pub fn ckks_eval_poly_from_power_basis_derived<BE, R, B, A, G, H, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     basis: &G,
@@ -275,6 +277,11 @@ where
     let compiled = poly
         .program(fold)
         .ok_or_else(|| anyhow::anyhow!("{OP}: the polynomial carries no compiled program"))?;
+    ckks_ensure_operand!(
+        OP,
+        compiled.powers().iter().all(|&n| basis.has_power(n)),
+        "the power basis lacks a power the polynomial reads"
+    );
     let inputs = compiled
         .powers()
         .iter()
@@ -308,7 +315,9 @@ fn baby_step_tables<BE: Backend, B: BSGSPolynomialInfos<BE, Rg>, Rg: Ring>(poly:
     (0..poly.baby_steps()).map(|i| poly.baby_step(i)).collect()
 }
 
-pub(crate) fn ckks_eval_poly_from_power_basis_tmp_bytes_derived<BE, R, A, B, T, Rg: Ring>(
+/// Public for counting probes of the hook, which has no reference to forward to; it carries no stability promise.
+#[doc(hidden)]
+pub fn ckks_eval_poly_from_power_basis_tmp_bytes_derived<BE, R, A, B, T, Rg: Ring>(
     module: &Module<BE>,
     res: &R,
     x: &A,

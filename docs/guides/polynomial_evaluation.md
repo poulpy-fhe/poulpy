@@ -118,8 +118,8 @@ let plan = FactoredPolynomial::new(1, vec![2], vec![
 A constant is a pre-encoded plaintext: `(table, index)` names one entry of a table of plaintexts.
 Call `plan.encode(&module, base2k, meta, &[&[1.0, -1.0]], scratch)` from `CKKSFactoredPolynomialEncode`, with the module, the base 2^k, the `CoeffsMeta` of the coefficients and one slice of values per table, which encodes each coefficient as a plaintext of the slot layout of its coefficient metadata; `CKKSEncodingBuffer::bytes_of` of the module's degree sizes its arena.
 To borrow plaintexts already encoded, such as the baby steps of a BSGS polynomial, use `plan.bind`.
-Import `CKKSFactoredPolynomialEvaluationOps` from `poulpy_ckks::api`, size the arena with `module.ckks_eval_poly_factored_tmp_bytes(&res, &[&x], &encoded, &key_layout)`, which counts the temporaries and the largest operation, then call `module.ckks_eval_poly_factored(&mut res, &[&x], &encoded, &keys, scratch)`.
-Before any write, the evaluation refuses operands it cannot take, a product the inputs' budgets cannot pay, and an arena below that query when the keys answer at the widest product, below its temporaries otherwise.
+Import `CKKSFactoredPolynomialEvaluationOps` from `poulpy_ckks::api`, size the arena with `module.ckks_eval_poly_factored_tmp_bytes(&res, &[&x], &encoded, &key_layout)`, which counts the temporaries, the prepared right operands and the largest operation, then call `module.ckks_eval_poly_factored(&mut res, &[&x], &encoded, &keys, scratch)`.
+Before any write, the evaluation refuses operands it cannot take, a product the inputs' budgets cannot pay, and an arena below that query, or below its temporaries and prepared right operands when a program with a product finds no key at the widest product.
 
 A prepared right operand can supply several products. The evaluator recycles ciphertext storage at the final use of each value.
 

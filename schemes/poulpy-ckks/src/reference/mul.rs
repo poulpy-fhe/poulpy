@@ -12,7 +12,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{CnvOps, ModuleN, VecZnxCopy},
-    layouts::{Backend, Ring, ScratchArena, Standard},
+    layouts::{Backend, CnvPVecRToBackendMut, CnvPVecRToBackendRef, Ring, ScratchArena, Standard},
 };
 
 use crate::{
@@ -234,14 +234,15 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
 
     /// As [`Self::ckks_left_operand_prepare_reference`], by `glwe_right_operand_prepare` into a right operand, which
     /// embeds a plaintext below the backend's minimum degree at it.
-    fn ckks_right_operand_prepare_reference<A>(
+    fn ckks_right_operand_prepare_reference<P, A>(
         &self,
-        res: &mut CKKSRightOperandPrepared<BE, Rg>,
+        res: &mut CKKSRightOperandPrepared<BE, Rg, P>,
         a: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Self: CnvOps<BE, Rg> + GLWENormalize<BE, Rg> + Sized,
+        P: CnvPVecRToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg> + CKKSInfos + GLWEInfos,
     {
         const OP: &str = "ckks_right_operand_prepare";
@@ -253,16 +254,17 @@ pub trait CKKSMulReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         Ok(())
     }
 
-    fn ckks_mul_prepared_assign_reference<Dst, T>(
+    fn ckks_mul_prepared_assign_reference<Dst, P, T>(
         &self,
         dst: &mut Dst,
-        prepared: &CKKSRightOperandPrepared<BE, Rg>,
+        prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
         tsk: &T,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Self: GLWETensoring<BE, Rg> + CKKSRoundOps<BE, Rg> + GLWEBytesOf<BE> + GLWETensorBytesOf<BE>,
         Dst: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSInfos + SetCKKSInfos + GLWEInfos,
+        P: CnvPVecRToBackendRef<BE, Rg>,
         T: GetTensorKey<BE, Rg>,
     {
         const OP: &str = "ckks_mul_prepared_assign";
@@ -786,9 +788,9 @@ fn check_source_layout(op: &'static str, res: &impl GLWEInfos, a: &impl GLWEInfo
 /// Batch delegates call this for every lane before resolving any bound or
 /// writing any destination, so a late insufficient-budget error cannot leave
 /// an earlier lane modified.
-pub(crate) fn get_mul_prepared_params<BE: Backend, D: GLWEInfos + CKKSInfos, Rg: Ring>(
+pub(crate) fn get_mul_prepared_params<BE: Backend, D: GLWEInfos + CKKSInfos, P, Rg: Ring>(
     dst: &D,
-    prepared: &CKKSRightOperandPrepared<BE, Rg>,
+    prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
 ) -> Result<(usize, usize, usize, TorusPrecision)> {
     const OP: &str = "ckks_mul_prepared_assign";
     check_prepared_layout(OP, dst, prepared)?;
@@ -934,11 +936,11 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn mul_prepared_into_at<BE, M, Out, L, T, Rg: Ring>(
+fn mul_prepared_into_at<BE, M, Out, L, P, T, Rg: Ring>(
     module: &M,
     out: &mut Out,
     left: &L,
-    prepared: &CKKSRightOperandPrepared<BE, Rg>,
+    prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
     tsk: &T,
     cnv_offset: usize,
     tensor_k: TorusPrecision,
@@ -950,6 +952,7 @@ where
     M: GLWETensoring<BE, Rg> + ?Sized,
     Out: GLWEToBackendMut<BE, Rg> + CKKSInfos + SetCKKSInfos + GLWEInfos,
     L: GLWEToBackendRef<BE, Rg> + CKKSInfos + GLWEInfos,
+    P: CnvPVecRToBackendRef<BE, Rg>,
     T: GetTensorKey<BE, Rg>,
 {
     let one_pass = mul_one_pass(out, &[left.base2k(), prepared.base2k()], tensor_k, cnv_offset, tsk).then_some(

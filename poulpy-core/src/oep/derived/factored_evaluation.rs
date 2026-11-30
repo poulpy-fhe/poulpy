@@ -18,9 +18,12 @@ use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 type SpareTerms<'s, BE, Rg> = Vec<(GLWEBackendRef<'s, BE, Rg>, usize, usize)>;
 
 /// Runs the steps of `encoded` in order, each into the holder the program assigns it: a temporary, written in place
-/// over the value it takes over or reset from the first input, a prepared slot, or `res` for the last step.
+/// over the value it takes over or reset from the first input, a prepared slot, or `res` for the last step. The default
+/// body of [`GLWEFactoredEvaluationImpl::glwe_eval_factored`](crate::oep::GLWEFactoredEvaluationImpl::glwe_eval_factored),
+/// public for counting probes, which have no reference to forward to; it carries no stability promise.
+#[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn glwe_eval_factored_derived<BE, Ops, R, A, V, P, H, Rg>(
+pub fn glwe_eval_factored_derived<BE, Ops, R, A, V, P, H, Rg>(
     module: &Module<BE>,
     res: &mut R,
     inputs: &[&A],

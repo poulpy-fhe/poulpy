@@ -622,10 +622,13 @@ pub fn test_eval_poly_rejects_power_basis_mismatch<BE, F, E>(
             .expect_err("the basis cannot serve the polynomial")
     };
     let err = refuse(&monomial, &mut res);
-    assert_ckks_internal(
+    assert_ckks_error(
         "eval_poly_rejects_power_basis_mismatch: missing power",
         &err,
-        "PowerBasis: X^2 not computed; call gen_power or populate first",
+        CKKSCompositionError::InvalidOperand {
+            op: "ckks_eval_poly_from_power_basis",
+            reason: "the power basis lacks a power the polynomial reads".into(),
+        },
     );
     assert_eq!(snapshot::<BE, _, Standard>(&res), before, "a refused evaluation wrote res");
     let half = CKKSTestParams {
@@ -2171,7 +2174,8 @@ fn three_quarters<F: TestScalar>() -> F {
 
 fn factored_value<F: TestScalar>(x: F) -> F {
     let square = x * x;
-    (three_quarters::<F>() * square * square + F::one()) * (square - quarter::<F>())
+    let cube = square * x;
+    (three_quarters::<F>() * cube * cube + F::one()) * (square - quarter::<F>())
 }
 
 /// Budget a factored program consumes above the output scale, for inputs at `input_log_delta` and plaintexts at
@@ -2197,8 +2201,9 @@ fn program_consumed_bits(program: &FactoredPolynomial, input_log_delta: usize, c
     used.into_iter().max().unwrap_or(0)
 }
 
-/// The program `(0.75 x^4 + 1)(x^2 - 0.25)`: a square, a product of two values, a square of a temporary in place, a
-/// weighted sum with its constant, an update in place, a prepared right operand and a prepared product into the result.
+/// The program `(0.75 x^6 + 1)(x^2 - 0.25)`: a square, a product of two distinct values, a square of a temporary in
+/// place, a weighted sum with its constant, an update in place, a prepared right operand and a prepared product into the
+/// result.
 fn factored_program() -> anyhow::Result<FactoredPolynomial> {
     use Factor::{PrepareRight, PreparedProduct, Product, Square, Value, WeightedSum};
     use FactorUpdate::AddPlaintext;
@@ -2207,7 +2212,7 @@ fn factored_program() -> anyhow::Result<FactoredPolynomial> {
         vec![2, 1],
         vec![
             FactorStep::new(Square(0), []),
-            FactorStep::new(Product(0, 0), []),
+            FactorStep::new(Product(0, 1), []),
             FactorStep::new(Square(2), []),
             FactorStep::new(
                 WeightedSum {
@@ -2381,7 +2386,7 @@ where
 /// Operands the factored evaluator cannot take are refused before any write, on an empty arena, with the result
 /// unchanged: inputs of another degree, rank, radix or slot layout than the first, a result of another degree or
 /// rank, or of a degree the module does not serve, constants of another slot layout, radix or a degree that does not
-/// embed, and a product the inputs' budgets cannot pay.
+/// embed, and a product of two ciphertexts or of a ciphertext by a constant the inputs' budgets cannot pay.
 pub fn test_eval_poly_factored_rejects_operands<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -2539,6 +2544,23 @@ where
                 rhs_log_delta: delta,
             },
         );
+        let same = constant(base2k, slots)?;
+        let pt = same.plaintext((0, 0));
+        let (pt_delta, pt_budget) = (pt.log_delta(), pt.log_budget());
+        let short = dirty_ct(module, &setup.x, delta + pt_delta - 1);
+        refuse(
+            &mut res,
+            &[&short],
+            &same,
+            "a product by a constant the input's budget cannot pay",
+            CKKSCompositionError::MultiplicationPrecisionUnderflow {
+                op: OP,
+                lhs_log_budget: pt_delta - 1,
+                rhs_log_budget: pt_budget,
+                lhs_log_delta: delta,
+                rhs_log_delta: pt_delta,
+            },
+        );
         assert_eq!(unchanged, snapshot::<BE, _, Rg>(&res), "{label}: a refusal wrote res");
         Ok(())
     })
@@ -2546,7 +2568,7 @@ where
 
 /// Values [`CKKSFactoredPolynomialEncode::encode`] cannot encode are refused with `InvalidOperand` before any encoding:
 /// a zero radix or width, tables of other lengths than the program's, and a nonfinite value.
-pub fn test_eval_poly_factored_rejects_unencodable_constants<BE, F, Rg: Ring>(
+pub fn test_factored_polynomial_encode_rejects_unencodable_constants<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
     host: &Module<HostBytesBackend>,

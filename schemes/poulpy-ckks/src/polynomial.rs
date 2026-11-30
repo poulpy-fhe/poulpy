@@ -186,7 +186,7 @@ where
 
     /// Decomposes both parts with their shared parity and `strategy`, on one baby-step schedule, and encodes each
     /// coefficient `re + i·im` as one constant plaintext `(re + i·im)·π_S` of the slot layout of `coeff_meta`, at the
-    /// degree of a real constant raised to 2 on the full layout, the smallest degree holding `i`.
+    /// degree of a real constant, raised to 2, the smallest degree holding `i`, on the full layout for a nonzero `im`.
     ///
     /// # Errors
     ///

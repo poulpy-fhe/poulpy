@@ -638,7 +638,8 @@ unsafe impl<F: CKKSEncodingScalar + DftScalar> CKKSDFTMatrixImpl<F> for Override
     }
 }
 
-/// The bootstrap queries take the selected DFT's workspace and each step hook's extra one for one.
+/// The bootstrap queries take the selected DFT's workspace and the extra of each step, polynomial and factored hook one
+/// for one.
 #[test]
 fn bootstrap_sizing_includes_selected_dft_workspace() {
     use poulpy_ckks::layouts::DFTType;
@@ -710,9 +711,12 @@ fn bootstrap_sizing_includes_selected_dft_workspace() {
     );
     DFT_EXTRA.set(DFT_EXTRA_DEFAULT);
     let assert_steps_take_extras = |context: &Context| {
+        super::EVAL_MOD_FORWARD.set(true);
         for (extra, default) in [
             (&RAISE_EXTRA, RAISE_EXTRA_DEFAULT),
             (&BOOTSTRAP_EVAL_MOD_EXTRA, BOOTSTRAP_EVAL_MOD_EXTRA_DEFAULT),
+            (&super::POLY_EXTRA, super::POLY_EXTRA_DEFAULT),
+            (&super::FACTORED_EXTRA, super::FACTORED_EXTRA_DEFAULT),
         ] {
             assert_query_takes_extra(
                 "ckks_bootstrap_tmp_bytes",
@@ -721,6 +725,7 @@ fn bootstrap_sizing_includes_selected_dft_workspace() {
             );
             extra.set(default);
         }
+        super::EVAL_MOD_FORWARD.set(false);
     };
     assert_steps_take_extras(&context);
     DFT_QUERIES.set(0);
@@ -777,7 +782,12 @@ fn bootstrap_sizing_includes_selected_dft_workspace() {
     .unwrap();
     let context = compile(&functional);
     let luts = [lut.transfer_to(&module)];
-    for (extra, default) in [(&RAISE_EXTRA, RAISE_EXTRA_DEFAULT), (&EVAL_LUT_EXTRA, EVAL_LUT_EXTRA_DEFAULT)] {
+    for (extra, default) in [
+        (&RAISE_EXTRA, RAISE_EXTRA_DEFAULT),
+        (&EVAL_LUT_EXTRA, EVAL_LUT_EXTRA_DEFAULT),
+        (&super::POLY_EXTRA, super::POLY_EXTRA_DEFAULT),
+        (&super::FACTORED_EXTRA, super::FACTORED_EXTRA_DEFAULT),
+    ] {
         assert_query_takes_extra(
             "ckks_functional_bootstrap_tmp_bytes",
             |bytes| extra.set(bytes),
@@ -935,12 +945,15 @@ fn replicated_bootstrap_enters_each_step_hook() {
     };
     let module = Module::<OverrideBackend>::new(64);
     let case = replicated_bootstrap_case::<OverrideBackend, f64>(params, &module, REPLICATED_BOOTSTRAP_ROUTES[0]);
+    super::EVAL_MOD_FORWARD.set(true);
     for (input, output) in &case.layouts {
         for (extra, default) in [
             (&DFT_EXTRA, DFT_EXTRA_DEFAULT),
             (&RAISE_EXTRA, RAISE_EXTRA_DEFAULT),
             (&BOOTSTRAP_EVAL_MOD_EXTRA, BOOTSTRAP_EVAL_MOD_EXTRA_DEFAULT),
             (&TRACE_EXTRA, 0),
+            (&super::POLY_EXTRA, super::POLY_EXTRA_DEFAULT),
+            (&super::FACTORED_EXTRA, super::FACTORED_EXTRA_DEFAULT),
         ] {
             assert_query_takes_extra(
                 "ckks_bootstrap_tmp_bytes",
@@ -961,7 +974,6 @@ fn replicated_bootstrap_enters_each_step_hook() {
     DFT_FORWARD.set(true);
     DFT_EXTRA.set(PROBE_DFT_EXTRA);
     TRACE_EXTRA.set(PROBE_DFT_EXTRA);
-    super::EVAL_MOD_FORWARD.set(true);
     let got = run_replicated_bootstrap(&module, &case);
     let counts = || counters.map(|counter| counter.get());
     // Four packed bootstrappings, two inputs canonical and flag-clear, each a raise, one EvalMod and two transforms, each

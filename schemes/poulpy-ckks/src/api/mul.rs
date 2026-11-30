@@ -4,7 +4,7 @@ use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendRef, GetTensorKey};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, Ring, ScratchArena, Standard},
+    layouts::{Backend, CnvPVecRToBackendMut, CnvPVecRToBackendRef, PrepareHint, Ring, ScratchArena, Standard},
 };
 
 use crate::{
@@ -183,15 +183,16 @@ pub trait CKKSMulOps<BE: Backend, Rg: Ring = Standard> {
     /// Equivalent to [`Self::ckks_mul_assign`] with `a` pre-prepared by
     /// [`CKKSRightOperandPreparedFactory::ckks_right_operand_prepare_alloc`]; same metadata rule and scratch bound
     /// ([`Self::ckks_mul_tmp_bytes`]).
-    fn ckks_mul_prepared_assign<Dst, H>(
+    fn ckks_mul_prepared_assign<Dst, P, H>(
         &self,
         dst: &mut Dst,
-        prepared: &CKKSRightOperandPrepared<BE, Rg>,
+        prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Dst: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        P: CnvPVecRToBackendRef<BE, Rg>,
         H: GetTensorKey<BE, Rg>;
 
     /// Computes `dst = a * a` (squaring) using tensor-product keyswitching.
@@ -329,6 +330,7 @@ where
             size,
             layout: infos.glwe_layout(),
             meta: None,
+            _backend: std::marker::PhantomData,
         }
     }
 
@@ -360,13 +362,14 @@ where
     ///
     /// As [`CKKSLeftOperandPreparedFactory::ckks_left_operand_prepare`], except for a plaintext below the backend's
     /// minimum degree, which preparation embeds at it.
-    fn ckks_right_operand_prepare<A>(
+    fn ckks_right_operand_prepare<P, A>(
         &self,
-        res: &mut CKKSRightOperandPrepared<BE, Rg>,
+        res: &mut CKKSRightOperandPrepared<BE, Rg, P>,
         a: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        P: CnvPVecRToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds;
 
     /// Prepares `a` as a reusable right operand for [`CKKSMulOps::ckks_mul_prepared_assign`]

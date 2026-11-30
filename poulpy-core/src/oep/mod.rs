@@ -112,6 +112,8 @@ pub use ci_conversion::*;
 pub use conversion::*;
 pub use decompression::*;
 pub use decryption::*;
+#[doc(hidden)]
+pub use derived::factored_evaluation::glwe_eval_factored_derived;
 pub use encryption::*;
 pub use external_product::*;
 pub use factored_evaluation::*;

@@ -347,7 +347,7 @@ where
     (value, budget, delta, ops.prepared.get(), ops.released.take())
 }
 
-/// Runs a refused evaluation and checks that it wrote neither the result nor a temporary.
+/// Runs a refused evaluation and checks that it wrote neither the result nor a temporary nor a prepared slot.
 fn refuse<BE: ParityBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     ops: &ExactOps,
@@ -365,10 +365,12 @@ fn refuse<BE: ParityBackend<Rg>, Rg: Ring>(
         (res.snapshot(), temporaries.iter().map(Value::snapshot).collect::<Vec<_>>())
     };
     let before = snapshot(&res, &temporaries);
-    let mut prepared = vec![(0, 0); prepared];
+    let slots: Vec<Slot> = (0..prepared as i64).map(|i| (-55 - i, 7)).collect();
+    let mut prepared = slots.clone();
     let error = evaluate(module, ops, &mut res, inputs, &mut temporaries, &mut prepared, encoded).unwrap_err();
     assert_eq!(error.to_string(), expected);
     assert_eq!(snapshot(&res, &temporaries), before);
+    assert_eq!(prepared, slots, "a refused evaluation wrote a prepared slot");
 }
 
 /// A program over `x = 3` and `y = 2` of every factor kind but the zero and the weighted sum, with products in place

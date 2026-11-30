@@ -1,6 +1,6 @@
 //! Paired polynomial engines, one-shot derived schedules, and EvalMod.
 use super::{
-    helpers::{Snapshot, assert_untagged, fixture_ciphertext, snapshot, with_scratch},
+    helpers::{Snapshot, assert_untagged, fixture_ciphertext, fixture_operand, snapshot, with_scratch},
     keys::{key_layout, prepared_tensor_key},
 };
 use crate::Scale;
@@ -17,7 +17,7 @@ use crate::{
     test_suite::CKKSTestParams,
 };
 use poulpy_core::{
-    GLWEFill,
+    GLWEAdd, GLWEFill,
     api::GLWETensorKeyPreparedFactory,
     layouts::{GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWETensorKeyPrepared, LWEInfos},
 };
@@ -327,11 +327,12 @@ where
 
 /// Two distinct inputs share a prepared square on both layouts, also below the module degree, beside a product of two
 /// values, a square and a product in place and a final copy, into an aligned, a narrower off-grid and a wider
-/// destination, from inputs of one scale and from inputs of unequal scales, one sparse.
+/// destination, from inputs of one scale, from inputs of unequal scales, one sparse, from a complex input and from a
+/// flag-clear input.
 fn factored_products<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Snapshot>
 where
     BE: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
-    Module<BE>: GLWETensorKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg>,
+    Module<BE>: GLWETensorKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg> + GLWEAdd<BE, Rg>,
 {
     use crate::{
         api::CKKSFactoredPolynomialEvaluationOps,
@@ -371,7 +372,7 @@ where
             SlotLayout::Replicated(crate::ReplicatedLayout::new(0, 1, &[1, -1, 0, 1]).unwrap()),
         ] {
             let input_k = 12 * params.base2k + 1;
-            let layout = |k: usize, log_delta: usize, log_sparsity: usize| CKKSLayout {
+            let layout = |k: usize, log_delta: usize, log_sparsity: usize, kind: SlotsKind| CKKSLayout {
                 glwe_layout: GLWELayout {
                     n: n.into(),
                     rank: params.rank.into(),
@@ -380,17 +381,22 @@ where
                 },
                 meta: GLWEPlaintextMeta {
                     scale: Scale::Log(log_delta),
-                    slots: SlotsKind::Real,
+                    slots: kind,
                     slot_layout: slots,
                     log_sparsity,
                 },
             };
-            for (b_log_delta, a_log_sparsity) in [(10, 0), (12, 1)] {
-                let a = fixture_ciphertext(module, &layout(input_k, 10, a_log_sparsity), 33);
-                let b = fixture_ciphertext(module, &layout(input_k, b_log_delta, 0), 97);
+            for (b_log_delta, a_log_sparsity, b_kind, a_lazy) in [
+                (10, 0, SlotsKind::Real, false),
+                (12, 1, SlotsKind::Real, false),
+                (10, 0, SlotsKind::Complex, false),
+                (10, 0, SlotsKind::Real, true),
+            ] {
+                let a = fixture_operand(module, &layout(input_k, 10, a_log_sparsity, SlotsKind::Real), 33, a_lazy);
+                let b = fixture_ciphertext(module, &layout(input_k, b_log_delta, 0, b_kind), 97);
                 let inputs = [&a, &b];
                 for out_k in [input_k, input_k - params.base2k - 3, input_k + 2 * params.base2k] {
-                    let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0), 129);
+                    let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0, SlotsKind::Real), 129);
                     let bytes = module.ckks_eval_poly_factored_tmp_bytes(&out, &inputs, &poly, &key);
                     with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly_factored(&mut out, &inputs, &poly, &tsk, s)).unwrap();
                     outputs.push(snapshot::<BE, _, Rg>(&out));
@@ -407,8 +413,8 @@ where
     BR: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
     BT: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
     F: CKKSEncodingScalar,
-    Module<BR>: CKKSAllOpsTmpBytes<BR> + GLWETensorKeyPreparedFactory<BR, Rg> + GLWEFill<BR, Rg>,
-    Module<BT>: CKKSAllOpsTmpBytes<BT> + GLWETensorKeyPreparedFactory<BT, Rg> + GLWEFill<BT, Rg>,
+    Module<BR>: CKKSAllOpsTmpBytes<BR> + GLWETensorKeyPreparedFactory<BR, Rg> + GLWEFill<BR, Rg> + GLWEAdd<BR, Rg>,
+    Module<BT>: CKKSAllOpsTmpBytes<BT> + GLWETensorKeyPreparedFactory<BT, Rg> + GLWEFill<BT, Rg> + GLWEAdd<BT, Rg>,
 {
     assert_eq!(module_ref.n(), module_test.n());
     let want = real_polynomials::<BR, F, Rg>(params, module_ref);
