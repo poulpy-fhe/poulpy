@@ -1,18 +1,18 @@
 //! Parity of secret-key encryption under controlled sampling between two backends.
 
 use dashu_int::IBig;
-use poulpy_core::layouts::{GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos};
+use poulpy_core::layouts::{GLWELayout, IntPolyInfos};
 use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
     api::GBFVEncryptOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned},
     oep::GBFVEncryptionImpl,
     test_suite::helpers::{
         BASE2K,
         encoding::{plaintext_holding, pseudo_random},
         encryption::{
-            CT_BASE2K, GBFVEncryptionTestModule, ciphertext_digits, ct_layout, decrypt, dirty, encrypt_from, encryption_moduli,
+            CT_BASE2K, GBFVEncryptionTestModule, ciphertext_state, ct_layout, decrypt, dirty, encrypt_from, encryption_moduli,
             prepare, secret,
         },
     },
@@ -67,28 +67,20 @@ where
             &mut xa_test,
         );
         let context: String = format!("encrypt: t={:?}", ptxt_mod.ptxt_mod());
-        assert_eq!(
-            ciphertext_digits::<BR>(&ct_ref),
-            ciphertext_digits::<BT>(&ct_test),
-            "{context}"
+        assert!(
+            ciphertext_state::<BR>(&ct_ref) == ciphertext_state::<BT>(&ct_test),
+            "{context}: the ciphertexts differ"
         );
-        assert_eq!(ct_ref.noise(), ct_test.noise(), "{context}: noise estimate");
-        assert_eq!(
-            GLWEToBackendRef::<BR>::is_canonical(&ct_ref),
-            GLWEToBackendRef::<BT>::is_canonical(&ct_test),
-            "{context}: canonical flag"
-        );
-        assert_eq!(ct_ref.ptxt_mod(), ct_test.ptxt_mod(), "{context}: recorded t");
         assert_eq!(
             (xe_ref.new_seed(), xa_ref.new_seed()),
             (xe_test.new_seed(), xa_test.new_seed()),
             "{context}: sources after the call"
         );
         for base2k in BASE2K {
-            assert_eq!(
-                decrypt(module_ref, &ct_ref, &prepared_ref, &sk_ref, base2k),
-                decrypt(module_test, &ct_test, &prepared_test, &sk_test, base2k),
-                "decrypt: t={:?}, base2k={base2k}",
+            assert!(
+                decrypt(module_ref, &ct_ref, &prepared_ref, &sk_ref, base2k)
+                    == decrypt(module_test, &ct_test, &prepared_test, &sk_test, base2k),
+                "decrypt: t={:?}, base2k={base2k}: the plaintexts differ",
                 ptxt_mod.ptxt_mod()
             );
         }

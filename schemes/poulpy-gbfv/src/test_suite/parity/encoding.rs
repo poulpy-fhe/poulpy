@@ -53,10 +53,9 @@ where
                         module_test.gbfv_encode_slots(&mut pt_test, a, &encoder_test, rest).unwrap();
                     },
                 );
-                assert_eq!(
-                    digits::<BR>(&pt_ref),
-                    digits::<BT>(&pt_test),
-                    "encode: n={n}, base2k={base2k}"
+                assert!(
+                    digits::<BR>(&pt_ref) == digits::<BT>(&pt_test),
+                    "encode: n={n}, base2k={base2k}: the digits differ"
                 );
                 let got_ref: Vec<UBig> = with_residues::<BR, _>(
                     limbs,
@@ -76,8 +75,8 @@ where
                         download_host_residues(res)
                     },
                 );
-                assert_eq!(got_ref, got_test, "decode: n={n}, base2k={base2k}");
-                assert_eq!(got_ref, values, "decode: n={n}, base2k={base2k}");
+                assert!(got_ref == got_test, "decode: n={n}, base2k={base2k}: the slots differ");
+                assert!(got_ref == values, "decode: n={n}, base2k={base2k}: not the encoded slots");
             }
         }
     }
