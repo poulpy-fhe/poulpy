@@ -486,10 +486,7 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let mut moved: GBFVCiphertextOwned<BE> = self.gbfv_ciphertext_alloc_from_infos(ct);
-        (**ct).transfer_into(&mut *moved);
-        if let Some(ptxt_mod) = ct.ptxt_mod() {
-            moved.set_ptxt_mod(ptxt_mod.clone());
-        }
+        ct.transfer_into(&mut moved);
         moved
     }
 

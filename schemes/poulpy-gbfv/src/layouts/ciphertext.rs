@@ -2,18 +2,25 @@
 
 use std::{
     fmt,
+    io::{self, Read},
     ops::{Deref, DerefMut},
     sync::Arc,
 };
 
+use dashu_int::{
+    IBig, UBig,
+    ops::{BitTest, UnsignedAbs},
+};
 use poulpy_core::{
-    ComponentNoise, ScratchArenaTakeGLWE,
+    ComponentNoise, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
         BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut,
         LWEInfos, ModuleCoreAlloc, Rank, SetBSGSMeta, TorusPrecision,
     },
 };
-use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, ZnxWord};
+use poulpy_hal::layouts::{
+    Backend, CopyFromHost, CopyToHost, Data, HostDataMut, HostDataRef, Module, ReaderFrom, ScratchArena, WriterTo, ZnxWord,
+};
 
 use super::GBFVPlaintextModulus;
 
@@ -21,6 +28,21 @@ use super::GBFVPlaintextModulus;
 /// which it records.
 ///
 /// Encryption sets `t`; a freshly allocated ciphertext has none, and decryption refuses it.
+///
+/// # Serialization
+///
+/// [`WriterTo`] writes the recorded `t`, then the format of the inner [`GLWE`], every field
+/// little-endian: the `u32` count `n_t` of the coefficients of `t` in its smallest subring, the
+/// `u32` width `w` in bytes of each coefficient, then the `n_t` coefficients, lowest degree
+/// first, each in `w` bytes of two's complement. It refuses, writing nothing, a ciphertext that
+/// records no `t` or whose canonical flag is clear, with [`std::io::ErrorKind::InvalidInput`].
+///
+/// [`ReaderFrom`] reads `t` first and refuses with [`std::io::ErrorKind::InvalidData`], before
+/// the inner [`GLWE`] is read and the receiver changed, a count `n_t` that is not a power of two
+/// at most the receiver's degree, a zero width, or coefficients that are not a plaintext modulus
+/// (zero or a unit); it then reads the inner [`GLWE`] as core does, which refuses a stream of
+/// another shape or ring, and records `t` once that payload is read. Reading rebuilds the inverse of `t`, at a cost quadratic in
+/// `n_t`: a stream is trusted input, as for every reader.
 pub struct GBFVCiphertext<D: Data, W: ZnxWord> {
     inner: GLWE<D, W>,
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
@@ -63,6 +85,121 @@ where
 }
 
 impl<D: Data, W: ZnxWord> Eq for GBFVCiphertext<D, W> where GLWE<D, W>: Eq {}
+
+// Without this, `ct.clone()` silently resolves through `Deref` to `GLWE::clone`.
+impl<D: Data, W: ZnxWord> Clone for GBFVCiphertext<D, W>
+where
+    GLWE<D, W>: Clone,
+{
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            ptxt_mod: self.ptxt_mod.clone(),
+        }
+    }
+}
+
+impl<D1, D2, W> TransferInto<GBFVCiphertext<D2, W>> for GBFVCiphertext<D1, W>
+where
+    D1: Data + CopyToHost,
+    D2: Data + CopyFromHost,
+    W: ZnxWord,
+{
+    /// Moves the inner [`GLWE`], which asserts every layout parameter and shape equal and copies
+    /// its metadata, and records the plaintext modulus of `self`, or none.
+    fn transfer_into(&self, dst: &mut GBFVCiphertext<D2, W>) {
+        self.inner.transfer_into(&mut dst.inner);
+        dst.ptxt_mod = self.ptxt_mod.clone();
+    }
+}
+
+impl<D: HostDataRef, W: ZnxWord> WriterTo for GBFVCiphertext<D, W> {
+    /// The format documented on [`GBFVCiphertext`]: `t`, then the inner [`GLWE`].
+    fn write_to<Wr: io::Write>(&self, writer: &mut Wr) -> io::Result<()> {
+        let refused = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("GBFV ciphertext: {what}"));
+        let ptxt_mod: &GBFVPlaintextModulus = self
+            .ptxt_mod
+            .as_deref()
+            .ok_or_else(|| refused("it records no plaintext modulus"))?;
+        if !self.inner.is_canonical() {
+            return Err(refused("it is not canonical: normalize it before serializing"));
+        }
+        // Two's complement holds `c` in `bits(|c|) + 1` bits.
+        let width: usize = ptxt_mod
+            .ptxt_mod()
+            .iter()
+            .map(|c| (c.unsigned_abs().bit_len() + 1).div_ceil(8))
+            .max()
+            .unwrap_or(1);
+        let header: [u32; 2] = [
+            u32::try_from(ptxt_mod.n()).map_err(|_| refused("the plaintext modulus degree overflows u32"))?,
+            u32::try_from(width).map_err(|_| refused("a plaintext modulus coefficient overflows the format"))?,
+        ];
+        for field in header {
+            writer.write_all(&field.to_le_bytes())?;
+        }
+        let modulus: IBig = IBig::ONE << (8 * width);
+        for c in ptxt_mod.ptxt_mod() {
+            let wrapped: IBig = if *c < IBig::ZERO { c + &modulus } else { c.clone() };
+            let mut bytes: Vec<u8> = UBig::try_from(wrapped)
+                .expect("a wrapped coefficient is non-negative")
+                .to_le_bytes()
+                .into_vec();
+            bytes.resize(width, 0);
+            writer.write_all(&bytes)?;
+        }
+        self.inner.write_to(writer)
+    }
+}
+
+impl<D: HostDataMut, W: ZnxWord> ReaderFrom for GBFVCiphertext<D, W> {
+    /// Reads the format documented on [`GBFVCiphertext`], refusing a malformed `t` before
+    /// reading the inner [`GLWE`] and recording `t` after it.
+    fn read_from<Rd: io::Read>(&mut self, reader: &mut Rd) -> io::Result<()> {
+        let malformed = |what: String| io::Error::new(io::ErrorKind::InvalidData, format!("GBFV ciphertext: {what}"));
+        let mut field = [0u8; 4];
+        reader.read_exact(&mut field)?;
+        let count: u32 = u32::from_le_bytes(field);
+        reader.read_exact(&mut field)?;
+        let width: u32 = u32::from_le_bytes(field);
+        let (count, width): (usize, usize) = (
+            usize::try_from(count).map_err(|_| malformed("the plaintext modulus degree overflows usize".into()))?,
+            usize::try_from(width).map_err(|_| malformed("the coefficient width overflows usize".into()))?,
+        );
+        if !count.is_power_of_two() || count > self.n().as_usize() {
+            return Err(malformed(
+                "the plaintext modulus degree must be a power of two at most the ciphertext degree".into(),
+            ));
+        }
+        if width == 0 {
+            return Err(malformed("the coefficient width must be positive".into()));
+        }
+        let len: usize = count
+            .checked_mul(width)
+            .ok_or_else(|| malformed("the plaintext modulus size overflows usize".into()))?;
+        let mut bytes: Vec<u8> = Vec::new();
+        reader.by_ref().take(len as u64).read_to_end(&mut bytes)?;
+        if bytes.len() != len {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let (modulus, half): (IBig, UBig) = (IBig::ONE << (8 * width), UBig::ONE << (8 * width - 1));
+        let coeffs: Vec<IBig> = bytes
+            .chunks_exact(width)
+            .map(|chunk| {
+                let value: UBig = UBig::from_le_bytes(chunk);
+                if value >= half {
+                    IBig::from(value) - &modulus
+                } else {
+                    IBig::from(value)
+                }
+            })
+            .collect();
+        let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::from_coeffs(coeffs).map_err(|e| malformed(e.to_string()))?;
+        self.inner.read_from(reader)?;
+        self.ptxt_mod = Some(Arc::new(ptxt_mod));
+        Ok(())
+    }
+}
 
 impl<D: Data, W: ZnxWord> Deref for GBFVCiphertext<D, W> {
     type Target = GLWE<D, W>;
@@ -309,5 +446,177 @@ pub(crate) fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayou
     GLWELayout {
         k,
         ..infos.glwe_layout()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_core::layouts::Rank;
+    use poulpy_hal::layouts::{HostBytesBackend, ZnxViewMut};
+
+    use super::*;
+
+    type BE = HostBytesBackend;
+
+    fn layout(n: usize) -> GLWELayout {
+        GLWELayout {
+            n: n.into(),
+            base2k: 12usize.into(),
+            k: 36usize.into(),
+            rank: Rank(1),
+        }
+    }
+
+    /// A ciphertext of `layout(n)` holding balanced digits from `seed`, recording `t` when given.
+    fn ciphertext(module: &Module<BE>, n: usize, seed: i64, t: Option<&[i64]>) -> GBFVCiphertextOwned<BE> {
+        let mut ct = module.gbfv_ciphertext_alloc_from_infos(&layout(n));
+        ct.data_mut()
+            .raw_mut()
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, x)| *x = (i as i64 * 7 + seed) % 11 - 5);
+        if let Some(t) = t {
+            ct.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(t).unwrap()));
+        }
+        ct
+    }
+
+    fn bytes_of(ct: &GBFVCiphertextOwned<BE>) -> Vec<u8> {
+        let mut bytes: Vec<u8> = Vec::new();
+        ct.write_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn round_trip_carries_t_into_a_receiver_holding_another() {
+        let module: Module<BE> = Module::new(16);
+        let moduli: [&[i64]; 4] = [&[-7], &[-2, 1], &[3, -2, 0, -2], &[4_179_340_454_199_820_289, -1]];
+        for t in moduli {
+            let ct = ciphertext(&module, 16, 3, Some(t));
+            let bytes: Vec<u8> = bytes_of(&ct);
+            let mut back = ciphertext(&module, 16, 8, Some(&[65_537]));
+            back.read_from(&mut bytes.as_slice()).unwrap();
+            assert!(back == ct, "t={t:?}: the read ciphertext differs");
+            assert!(
+                bytes_of(&back) == bytes,
+                "t={t:?}: a read ciphertext serializes as the original"
+            );
+        }
+    }
+
+    #[test]
+    fn t_precedes_the_glwe_format_in_two_s_complement() {
+        let module: Module<BE> = Module::new(16);
+        let ct = ciphertext(&module, 16, 3, Some(&[-2, 1]));
+        let bytes: Vec<u8> = bytes_of(&ct);
+        assert_eq!(bytes[..10], [2, 0, 0, 0, 1, 0, 0, 0, 0xFE, 0x01]);
+        let mut inner: Vec<u8> = Vec::new();
+        ct.inner.write_to(&mut inner).unwrap();
+        assert!(bytes[10..] == inner[..], "the GLWE format follows t");
+    }
+
+    #[test]
+    fn writer_refuses_a_ciphertext_without_t_or_flag_clear() {
+        let module: Module<BE> = Module::new(16);
+        let mut bytes: Vec<u8> = Vec::new();
+        let err = ciphertext(&module, 16, 3, None).write_to(&mut bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(err.to_string(), "GBFV ciphertext: it records no plaintext modulus");
+        let mut flag_clear = ciphertext(&module, 16, 3, Some(&[-7]));
+        GLWEToBackendMut::<BE>::set_canonical(&mut flag_clear, false);
+        let err = flag_clear.write_to(&mut bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            err.to_string(),
+            "GBFV ciphertext: it is not canonical: normalize it before serializing"
+        );
+        assert!(bytes.is_empty(), "a refused write wrote bytes");
+    }
+
+    #[test]
+    fn reader_refuses_a_malformed_t_leaving_the_receiver() {
+        let module: Module<BE> = Module::new(16);
+        let glwe: Vec<u8> = {
+            let mut inner: Vec<u8> = Vec::new();
+            ciphertext(&module, 16, 3, None).inner.write_to(&mut inner).unwrap();
+            inner
+        };
+        let header = |count: u32, width: u32| [count.to_le_bytes(), width.to_le_bytes()].concat();
+        const DEGREE: &str = "GBFV ciphertext: the plaintext modulus degree must be a power of two at most the ciphertext degree";
+        let cases: [(Vec<u8>, io::ErrorKind, &str); 7] = [
+            (
+                [header(3, 1), vec![1, 2, 3], glwe.clone()].concat(),
+                io::ErrorKind::InvalidData,
+                DEGREE,
+            ),
+            ([header(0, 1), glwe.clone()].concat(), io::ErrorKind::InvalidData, DEGREE),
+            (
+                [header(32, 1), vec![1; 32], glwe.clone()].concat(),
+                io::ErrorKind::InvalidData,
+                DEGREE,
+            ),
+            (
+                [header(1, 0), glwe.clone()].concat(),
+                io::ErrorKind::InvalidData,
+                "GBFV ciphertext: the coefficient width must be positive",
+            ),
+            (
+                [header(2, 1), vec![0, 0], glwe.clone()].concat(),
+                io::ErrorKind::InvalidData,
+                "GBFV ciphertext: plaintext modulus: must be non-zero",
+            ),
+            (
+                [header(2, 1), vec![0, 1], glwe.clone()].concat(),
+                io::ErrorKind::InvalidData,
+                "GBFV ciphertext: plaintext modulus: must not be a unit",
+            ),
+            ([header(4, 2), vec![1, 0, 2]].concat(), io::ErrorKind::UnexpectedEof, ""),
+        ];
+        for (bytes, kind, message) in cases {
+            let mut receiver = ciphertext(&module, 16, 8, Some(&[65_537]));
+            let before = receiver.clone();
+            let err = receiver.read_from(&mut bytes.as_slice()).unwrap_err();
+            assert_eq!(err.kind(), kind, "{message}");
+            if !message.is_empty() {
+                assert_eq!(err.to_string(), message);
+            }
+            assert!(receiver == before, "{message}: a refused read changed the receiver");
+        }
+    }
+
+    #[test]
+    fn reader_keeps_t_when_the_glwe_is_refused() {
+        let module: Module<BE> = Module::new(32);
+        let bytes: Vec<u8> = bytes_of(&ciphertext(&module, 32, 3, Some(&[-2, 1])));
+        let mut receiver = ciphertext(&module, 16, 8, Some(&[65_537]));
+        let before = receiver.clone();
+        assert_eq!(
+            receiver.read_from(&mut bytes.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(receiver == before, "a stream of another degree changed the receiver");
+    }
+
+    #[test]
+    fn transfer_copies_the_digits_and_t() {
+        let module: Module<BE> = Module::new(16);
+        for t in [Some(&[-2i64, 1][..]), None] {
+            let ct = ciphertext(&module, 16, 3, t);
+            let mut dst = ciphertext(&module, 16, 8, Some(&[65_537]));
+            ct.transfer_into(&mut dst);
+            assert!(dst == ct, "t={t:?}: the transfer differs");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "transfer_into")]
+    fn transfer_refuses_another_shape() {
+        let module: Module<BE> = Module::new(16);
+        let ct = ciphertext(&module, 16, 3, Some(&[-7]));
+        let mut dst = module.gbfv_ciphertext_alloc_from_infos(&GLWELayout {
+            k: 48usize.into(),
+            ..layout(16)
+        });
+        ct.transfer_into(&mut dst);
     }
 }
