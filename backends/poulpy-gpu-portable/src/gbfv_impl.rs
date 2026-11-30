@@ -1,6 +1,6 @@
 //! Registration of the `poulpy-gbfv` extension points.
 //!
-//! The homomorphic families are the reference and derived bodies, on the
+//! The homomorphic families are the reference bodies, on the
 //! device. Encoding and grid rounding are exact big-integer work whose result
 //! every backend reaches bit for bit. Grid rounding runs on the device for a
 //! modulus below `2^62` and an output precision of at least 63 bits, the
@@ -371,7 +371,7 @@ unsafe impl<RT: GpuRuntime> GBFVGridImpl for NTT4x30Gpu<RT> {
     }
 }
 
-// The reference and derived families, on the device.
+// The reference families, on the device.
 #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
 ::poulpy_gbfv::impl_gbfv_reference_full!(crate::NTT4x30Wgpu);
 #[cfg(feature = "enable-cuda")]

@@ -266,7 +266,7 @@ macro_rules! impl_oracle_gbfv_grid {
 }
 
 /// The GBFV families of an oracle type: the encoding and grid rounding hooks and the
-/// reference and derived families.
+/// reference families.
 macro_rules! impl_oracle_gbfv {
     ($be:ty) => {
         impl_oracle_gbfv_encoding!($be);

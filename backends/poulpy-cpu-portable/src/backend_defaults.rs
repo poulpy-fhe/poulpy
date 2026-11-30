@@ -53,7 +53,7 @@ macro_rules! impl_cpu_ckks_defaults {
     };
 }
 
-/// Registers every GBFV family for a CPU backend: the reference and derived families
+/// Registers every GBFV family for a CPU backend: the reference families
 /// (`impl_gbfv_reference_full!`) with the portable encoding and grid rounding kernels.
 #[cfg(feature = "enable-gbfv")]
 #[macro_export]
