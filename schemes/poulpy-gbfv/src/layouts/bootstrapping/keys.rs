@@ -29,7 +29,10 @@
 //! `keys_layout.validate_security_128(&secrets, &RlweParams)` checks against core's 128-bit
 //! table. The validation is opt-in: key generation checks nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
+};
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
@@ -102,7 +105,7 @@ pub trait GBFVBootstrappingKeySource<BE: Backend>: GetAutomorphismKey<BE> + GetT
 /// The layouts of the keys [`GBFVBootstrappingSetup::generate_keys`] generates.
 ///
 /// Key generation uses [`poulpy_core::Noise::ENCRYPTION`] at each key's precision.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GBFVBootstrappingKeysLayout {
     /// The layouts of the automorphism keys, by Galois element: exactly the elements of
     /// [`GBFVBootstrappingSetup::galois_elements`] at the degree of the secret. Each must cover
@@ -148,6 +151,21 @@ impl ValidateSecurity for GBFVBootstrappingKeysLayout {
         moduli.push(Modulus::of("dense-to-sparse key", secrets.sparse, &self.dense_to_sparse));
         moduli.push(Modulus::of("sparse-to-dense key", dense, &self.sparse_to_dense));
         moduli
+    }
+}
+
+impl fmt::Debug for GBFVBootstrappingKeysLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBootstrappingKeysLayout")
+            .field("automorphism_keys", &self.automorphism_keys.len())
+            .field(
+                "automorphism_key_layouts",
+                &self.automorphism_key_layouts().collect::<Vec<_>>(),
+            )
+            .field("tensor_key", &self.tensor_key)
+            .field("dense_to_sparse", &self.dense_to_sparse)
+            .field("sparse_to_dense", &self.sparse_to_dense)
+            .finish()
     }
 }
 
@@ -637,5 +655,16 @@ mod tests {
         };
         assert_eq!(exceeded(keys(6, 3)), "automorphism key");
         assert_eq!(exceeded(keys(5, 4)), "dense-to-sparse key");
+    }
+
+    /// The layouts compare by value, and their `Debug` counts the automorphism keys and prints
+    /// each distinct layout once.
+    #[test]
+    fn layouts_compare_and_print_bounded() {
+        assert_eq!(keys(5, 3), keys(5, 3));
+        assert_ne!(keys(5, 3), keys(6, 3));
+        let printed: String = format!("{:?}", keys(5, 3));
+        assert!(printed.contains("automorphism_keys: 2"), "{printed}");
+        assert_eq!(printed.matches("GLWEAutomorphismKeyLayout").count(), 1, "{printed}");
     }
 }

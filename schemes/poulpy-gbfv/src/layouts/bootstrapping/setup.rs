@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// The variant of GBFV bootstrapping, with the parameters only it takes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum GBFVBootstrappingVariant {
     /// Ring bootstrapping, eprint 2025/1104: digit extraction modulo `p^2` with the lowest digit
     /// removal polynomial, evaluated under `t^2`.
@@ -57,6 +57,21 @@ pub enum GBFVBootstrappingVariant {
         /// The symmetry of the table, Magma's `is_structured_lut`.
         symmetry: LutSymmetry,
     },
+}
+
+/// At most 16 entries of the lookup table, and its length.
+impl fmt::Debug for GBFVBootstrappingVariant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ring { stc_first } => f.debug_struct("Ring").field("stc_first", stc_first).finish(),
+            Self::Field { lut, symmetry } => f
+                .debug_struct("Field")
+                .field("lut_len", &lut.len())
+                .field("lut", &&lut[..lut.len().min(16)])
+                .field("symmetry", symmetry)
+                .finish(),
+        }
+    }
 }
 
 /// The parameters of [`GBFVBootstrappingSetup`], Magma's arguments of `RingBootstrappingSetup`
@@ -116,12 +131,26 @@ pub struct GBFVBootstrappingLevels {
 
 /// The polynomial of the digit extraction, on the host: `el f(x)`, `f` of integer coefficients,
 /// evaluated under one of the bootstrapping moduli.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GBFVBootstrappingPolynomial {
     coeffs: Vec<IBig>,
     el: Option<Vec<IBig>>,
     parity: Parity,
     modulus: GBFVBootstrappingModulus,
+}
+
+/// The degrees and at most 16 coefficients of `f` and of `el`.
+impl fmt::Debug for GBFVBootstrappingPolynomial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GBFVBootstrappingPolynomial")
+            .field("coeffs_len", &self.coeffs.len())
+            .field("coeffs", &&self.coeffs[..self.coeffs.len().min(16)])
+            .field("el_len", &self.el.as_ref().map(Vec::len))
+            .field("el", &self.el.as_ref().map(|el| &el[..el.len().min(16)]))
+            .field("parity", &self.parity)
+            .field("modulus", &self.modulus)
+            .finish()
+    }
 }
 
 impl GBFVBootstrappingPolynomial {
@@ -859,4 +888,39 @@ where
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, layout.k);
     upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &embedded);
     pt
+}
+
+#[cfg(test)]
+mod tests {
+    use dashu_int::{IBig, UBig};
+    use poulpy_core::layouts::Parity;
+
+    use super::{GBFVBootstrappingPolynomial, GBFVBootstrappingVariant};
+    use crate::{bootstrapping::LutSymmetry, layouts::GBFVBootstrappingModulus};
+
+    /// The `Debug` of a lookup table and of a polynomial prints their lengths and at most 16 of
+    /// their entries.
+    #[test]
+    fn debug_is_bounded() {
+        let variant = GBFVBootstrappingVariant::Field {
+            lut: (0..100u32).map(UBig::from).collect(),
+            symmetry: LutSymmetry::None,
+        };
+        let printed: String = format!("{variant:?}");
+        assert!(
+            printed.contains("lut_len: 100") && printed.contains("15]") && !printed.contains("16,"),
+            "{printed}"
+        );
+        let polynomial = GBFVBootstrappingPolynomial {
+            coeffs: (0..40).map(IBig::from).collect(),
+            el: Some(vec![IBig::from(7); 20]),
+            parity: Parity::Full,
+            modulus: GBFVBootstrappingModulus::T,
+        };
+        let printed: String = format!("{polynomial:?}");
+        assert!(
+            printed.contains("coeffs_len: 40") && printed.contains("el_len: Some(20)") && !printed.contains("16,"),
+            "{printed}"
+        );
+    }
 }
