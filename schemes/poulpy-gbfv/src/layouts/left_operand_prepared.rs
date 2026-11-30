@@ -76,7 +76,13 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
 
     /// The precision `k + t_k` of the scaled ciphertext.
     pub fn scaled_k(&self) -> TorusPrecision {
-        TorusPrecision(self.layout.k.as_u32() + self.t_k.as_u32())
+        TorusPrecision(
+            self.layout
+                .k
+                .as_u32()
+                .checked_add(self.t_k.as_u32())
+                .expect("gbfv left operand: precision overflows u32"),
+        )
     }
 
     /// The limbs of the prepared operand: `ceil((k + t_k) / base2k)`.
@@ -97,7 +103,12 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
 
 /// The limbs of a ciphertext of the layout of `infos` scaled by a `t` of width `t_k`.
 pub(crate) fn scaled_size<A: GLWEInfos>(infos: &A, t_k: TorusPrecision) -> usize {
-    (infos.k().as_usize() + t_k.as_usize()).div_ceil(infos.base2k().as_usize())
+    infos
+        .k()
+        .as_usize()
+        .checked_add(t_k.as_usize())
+        .expect("gbfv left operand: precision overflows usize")
+        .div_ceil(infos.base2k().as_usize())
 }
 
 impl<BE: Backend> GBFVInfos for GBFVLeftOperandPrepared<BE> {

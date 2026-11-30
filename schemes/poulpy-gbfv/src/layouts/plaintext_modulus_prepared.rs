@@ -53,10 +53,16 @@ pub trait GBFVPlaintextModulusPreparedInfos {
     fn t_k(&self) -> TorusPrecision;
 
     /// The precision of the inverse of `t` on the torus: `k + pt_k + log2(n) + 10`.
+    ///
+    /// # Panics
+    ///
+    /// When it overflows `u32`.
     fn tau_k(&self) -> TorusPrecision {
-        TorusPrecision(
-            (self.k().as_usize() + self.pt_k().as_usize() + self.n().as_usize().trailing_zeros() as usize + GUARD_BITS) as u32,
-        )
+        [self.pt_k().as_u32(), self.n().as_u32().trailing_zeros(), GUARD_BITS as u32]
+            .into_iter()
+            .try_fold(self.k().as_u32(), u32::checked_add)
+            .map(TorusPrecision)
+            .expect("gbfv plaintext modulus: precision overflows u32")
     }
 
     /// The torus plaintext holding the inverse of `t`.
@@ -90,9 +96,19 @@ pub trait GBFVPlaintextModulusPreparedInfos {
     /// The layout of `t a 2^-t_k` for a ciphertext `a` of the layout of `ct_infos`: its
     /// precision widened by the width `t_k` of `t`, so the product by `t` loses no bit. A
     /// ciphertext prepared as a left operand holds it on `ceil((k + t_k) / base2k)` limbs.
+    ///
+    /// # Panics
+    ///
+    /// When the precision overflows `u32`.
     fn scaled_by_t_layout<A: GLWEInfos>(&self, ct_infos: &A) -> GLWELayout {
         GLWELayout {
-            k: TorusPrecision(ct_infos.k().as_u32() + self.t_k().as_u32()),
+            k: TorusPrecision(
+                ct_infos
+                    .k()
+                    .as_u32()
+                    .checked_add(self.t_k().as_u32())
+                    .expect("gbfv plaintext modulus: precision overflows u32"),
+            ),
             ..ct_infos.glwe_layout()
         }
     }
