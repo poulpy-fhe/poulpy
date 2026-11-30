@@ -47,7 +47,9 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
             .glwe_copy_tmp_bytes(res_infos, a_infos)
             .max(self.glwe_copy_tmp_bytes(&narrowest, res_infos))
             .max(self.glwe_copy_tmp_bytes(res_infos, res_infos));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(res_infos)) + copies
+        BE::scratch_aligned(self.glwe_bytes_of_from_infos(res_infos))
+            .checked_add(copies)
+            .expect("gbfv mod switch: scratch size overflows usize")
     }
 
     /// Writes `a` at the precision of `res` into `res`: the core `glwe_copy`, which rounds to the
