@@ -39,17 +39,16 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
         P: GBFVPlaintextModulusPreparedInfos,
     {
         let layout: GLWELayout = ct_infos.glwe_layout();
-        let t_k: TorusPrecision = ptxt_mod_infos.t_k();
         Self {
             ptxt_mod: None,
             prep: module.cnv_pvec_left_alloc(
                 layout.n.as_usize(),
                 layout.rank.as_usize() + 1,
-                scaled_size(&layout, t_k),
+                ptxt_mod_infos.scaled_by_t_layout(&layout).size(),
                 PrepareHint::Reuse,
             ),
             layout,
-            t_k,
+            t_k: ptxt_mod_infos.t_k(),
         }
     }
 
@@ -87,7 +86,7 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
 
     /// The limbs of the prepared operand: `ceil((k + t_k) / base2k)`.
     pub fn scaled_size(&self) -> usize {
-        scaled_size(&self.layout, self.t_k)
+        self.scaled_layout().size()
     }
 
     /// The layout of the scaled ciphertext it holds, at the precision [`Self::scaled_k`]: the
@@ -99,16 +98,6 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
             ..self.layout
         }
     }
-}
-
-/// The limbs of a ciphertext of the layout of `infos` scaled by a `t` of width `t_k`.
-pub(crate) fn scaled_size<A: GLWEInfos>(infos: &A, t_k: TorusPrecision) -> usize {
-    infos
-        .k()
-        .as_usize()
-        .checked_add(t_k.as_usize())
-        .expect("gbfv left operand: precision overflows usize")
-        .div_ceil(infos.base2k().as_usize())
 }
 
 impl<BE: Backend> GBFVInfos for GBFVLeftOperandPrepared<BE> {

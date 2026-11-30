@@ -327,11 +327,10 @@ where
         C: GLWEInfos,
         P: GBFVPlaintextModulusPreparedInfos,
     {
-        let size: usize = (ct_infos.k().as_usize() + ptxt_mod_infos.t_k().as_usize()).div_ceil(ct_infos.base2k().as_usize());
         self.cnv_pvec_left_bytes_of(
             ct_infos.n().as_usize(),
             ct_infos.rank().as_usize() + 1,
-            size,
+            ptxt_mod_infos.scaled_by_t_layout(ct_infos).size(),
             PrepareHint::Reuse,
         )
     }

@@ -230,7 +230,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             self.gbfv_mul_pt_tmp_bytes_reference(&*res, &*res, pt),
             scratch.available(),
         )?;
-        let (a_size, a_k): (usize, usize) = (prepared_size(&*res), res.k().as_usize());
+        let (a_size, a_k): (usize, usize) = (res.size(), res.k().as_usize());
         let (mut a_prepared, mut rest) = scratch.borrow().take_cnv_pvec_left_scratch(
             res.n().as_usize(),
             res.rank().as_usize() + 1,
@@ -664,7 +664,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             mul_prepared_tmp_bytes(self, &*res, &*res, &b.scaled_layout(), &key),
             scratch.available(),
         )?;
-        let (a_size, a_k): (usize, TorusPrecision) = (prepared_size(&*res), res.k());
+        let (a_size, a_k): (usize, TorusPrecision) = (res.size(), res.k());
         let (mut a_prepared, mut rest) = scratch.borrow().take_cnv_pvec_right_scratch(
             res.n().as_usize(),
             res.rank().as_usize() + 1,
@@ -692,11 +692,6 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
 
 impl<BE: Backend<ZnxWord = i64>> GBFVMulReference<BE> for Module<BE> {}
 
-/// The limbs a ciphertext of the layout of `infos` is prepared on: `ceil(k / base2k)`.
-fn prepared_size<A: GLWEInfos>(infos: &A) -> usize {
-    infos.k().as_usize().div_ceil(infos.base2k().as_usize())
-}
-
 /// Scratch of [`mul_prepared`] into a destination of the layout of `res_infos`, of a ciphertext
 /// of the layout of `a_infos` by a prepared left operand holding a scaled ciphertext of the layout
 /// `b_scaled`, with the tensor key of `tsk`: the ciphertext prepared as a right operand beside
@@ -709,7 +704,7 @@ where
     A: GLWEInfos,
     T: GGLWEInfos,
 {
-    let a_size: usize = prepared_size(a_infos);
+    let a_size: usize = a_infos.size();
     let a_prepared: usize = module.cnv_pvec_right_bytes_of(
         a_infos.n().as_usize(),
         a_infos.rank().as_usize() + 1,
@@ -744,7 +739,7 @@ fn mul_integer<BE, M, R, A, BP>(
     A: GLWEToBackendRef<BE> + GLWEInfos,
     BP: CnvPVecRToBackendRef<BE>,
 {
-    let a_size: usize = prepared_size(a);
+    let a_size: usize = a.size();
     let (mut a_prepared, mut rest) =
         scratch
             .borrow()
@@ -762,7 +757,7 @@ where
     R: GLWEInfos,
     A: GLWEInfos,
 {
-    let a_size: usize = prepared_size(a_infos);
+    let a_size: usize = a_infos.size();
     let a_prepared: usize = module.cnv_pvec_left_bytes_of(
         a_infos.n().as_usize(),
         a_infos.rank().as_usize() + 1,
@@ -1044,8 +1039,8 @@ where
     let scaled: GLWELayout = ptxt_mod_infos.scaled_by_t_layout(a_infos);
     let tensor_k: TorusPrecision = scaled.k().max(b_infos.k());
     let (left, right): (usize, usize) = match scaled_left {
-        true => (scaled.size(), prepared_size(b_infos)),
-        false => (prepared_size(b_infos), scaled.size()),
+        true => (scaled.size(), b_infos.size()),
+        false => (b_infos.size(), scaled.size()),
     };
     let one_pass: usize = module.glwe_mul_relinearize_tmp_bytes(res_infos, left, right, tensor_k, tsk);
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(&scaled))
@@ -1101,7 +1096,7 @@ fn mul_prepared<BE, M, D, A, H>(
     A: GLWEToBackendRef<BE> + GLWEInfos,
     H: GetTensorKey<BE>,
 {
-    let a_size: usize = prepared_size(a);
+    let a_size: usize = a.size();
     let (mut a_prepared, mut rest) =
         scratch
             .borrow()
