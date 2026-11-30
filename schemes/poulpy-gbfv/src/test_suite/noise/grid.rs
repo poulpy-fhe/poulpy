@@ -188,8 +188,8 @@ where
 }
 
 /// `gbfv_round_to_grid` refuses, leaving the destination unchanged, a ciphertext that records no
-/// plaintext modulus and a destination of another rank, degree or digit width; a grid of a
-/// modulus that is not an integer is refused.
+/// plaintext modulus, a destination of another rank, degree or digit width and, when the query
+/// takes any byte, an arena below it; a grid of a modulus that is not an integer is refused.
 pub fn test_gbfv_round_to_grid_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVGridImpl,
@@ -234,6 +234,18 @@ where
         ..layout
     });
     refused(&mut base2k16, &a, "ciphertext operand and destination base2k differ");
+    let bytes: usize = module.gbfv_round_to_grid_tmp_bytes(n, &grid);
+    if bytes > 0 {
+        HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
+        let before = CiphertextState::of::<BE>(&dst);
+        let err =
+            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_round_to_grid(&mut dst, &a, &grid, scratch)).unwrap_err();
+        assert_eq!(err.to_string(), format!("{OP}: scratch below its query"));
+        assert!(
+            CiphertextState::of::<BE>(&dst) == before,
+            "scratch below its query: a refused call wrote the destination"
+        );
+    }
     if BE::MIN_DEGREE > 1 {
         let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 2 * CT_BASE2K);
         let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
