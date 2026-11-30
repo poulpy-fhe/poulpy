@@ -13,7 +13,6 @@ readme = "README.md"
 criterion = {workspace = true}
 rand = {workspace = true}
 serde = {workspace = true, features = ["derive"]}
-serde_json = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 poulpy-bin-fhe = {workspace = true}

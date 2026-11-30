@@ -3313,14 +3313,12 @@ dependencies = [
  "poulpy-libm",
  "rand 0.10.3",
  "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "poulpy-bin-fhe"
 version = "0.10.0"
 dependencies = [
- "anyhow",
  "byteorder",
  "itertools 0.15.0",
  "paste",
@@ -3368,8 +3366,6 @@ dependencies = [
  "dashu-int",
  "itertools 0.15.0",
  "num-traits",
- "once_cell",
- "paste",
  "poulpy-hal",
  "rand 0.10.3",
  "rand_distr",
@@ -3382,12 +3378,10 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "byteorder",
  "criterion",
  "dashu-int",
  "itertools 0.15.0",
  "once_cell",
- "paste",
  "poulpy-bench",
  "poulpy-bin-fhe",
  "poulpy-blas",
@@ -3401,9 +3395,6 @@ dependencies = [
  "poulpy-libm",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
- "rand_core 0.10.1",
- "rand_distr",
- "rayon",
 ]
 
 [[package]]
@@ -3412,12 +3403,10 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "byteorder",
  "criterion",
  "dashu-int",
  "itertools 0.15.0",
  "once_cell",
- "paste",
  "poulpy-bench",
  "poulpy-bin-fhe",
  "poulpy-blas",
@@ -3431,7 +3420,6 @@ dependencies = [
  "poulpy-libm",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
- "rand_core 0.10.1",
  "rand_distr",
 ]
 
@@ -3441,7 +3429,6 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "byteorder",
  "criterion",
  "dashu-int",
  "itertools 0.15.0",
@@ -3462,7 +3449,6 @@ dependencies = [
  "poulpy-libm",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
- "rand_core 0.10.1",
  "rand_distr",
  "rayon",
 ]
@@ -3492,11 +3478,9 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "byteorder",
  "criterion",
  "dashu-float",
  "dashu-int",
- "itertools 0.15.0",
  "once_cell",
  "paste",
  "poulpy-bench",
@@ -3510,7 +3494,6 @@ dependencies = [
  "poulpy-libm",
  "poulpy-mhe",
  "rand 0.10.3",
- "rand_chacha 0.10.0",
  "rand_core 0.10.1",
  "rand_distr",
 ]
@@ -3524,7 +3507,6 @@ dependencies = [
  "criterion",
  "dashu-int",
  "once_cell",
- "paste",
  "poulpy-bench",
  "poulpy-bin-fhe",
  "poulpy-blas",
@@ -3584,7 +3566,6 @@ dependencies = [
  "itertools 0.15.0",
  "libc",
  "once_cell",
- "paste",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",

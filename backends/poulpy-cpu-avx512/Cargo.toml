@@ -35,18 +35,16 @@ poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 poulpy-cpu-portable = {workspace = true}
 poulpy-cpu-rayon = {workspace = true, optional = true}
-itertools = {workspace = true}
-rand = {workspace = true}
 rand_distr = {workspace = true}
-rand_core = {workspace = true}
-byteorder = {workspace = true}
-once_cell = {workspace = true}
-rand_chacha = {workspace = true}
-paste = {workspace = true}
 rayon = {workspace = true, optional = true}
 libc = {version = "0.2.190", optional = true}
 
 [dev-dependencies]
+once_cell = {workspace = true}
+paste = {workspace = true}
+rand = {workspace = true}
+rand_chacha = {workspace = true}
+itertools = {workspace = true}
 # Independent arithmetic for the direct, blas and GBFV parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-core", "enable-blas"]}
 # Shared test helpers and portable comparison backends.
