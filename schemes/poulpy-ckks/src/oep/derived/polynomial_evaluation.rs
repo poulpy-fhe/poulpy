@@ -268,6 +268,7 @@ where
     const OP: &str = "ckks_eval_poly_from_power_basis";
     ensure_baby_steps(OP, poly)?;
     ensure_power_basis(OP, poly.basis(), basis.basis())?;
+    ckks_ensure_operand!(OP, basis.has_power(1), "the power basis lacks a power the polynomial reads");
     let x = basis.get(1)?;
     crate::ensure_operand_degrees(OP, module, [res.n(), x.n()])?;
     let tables = baby_step_tables(poly);

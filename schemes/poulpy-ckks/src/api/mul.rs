@@ -9,7 +9,7 @@ use poulpy_hal::{
 
 use crate::{
     CKKSCtBounds, CKKSInfos, SetCKKSInfos,
-    layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared},
+    layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared, mul::prepared_shape},
 };
 
 /// Ciphertext–ciphertext and ciphertext–plaintext multiplication.
@@ -254,9 +254,9 @@ where
     where
         A: GLWEInfos,
     {
-        let (n, size) = (infos.n().as_usize().max(BE::MIN_DEGREE), infos.size());
+        let (n, cols, size) = prepared_shape::<BE>(infos);
         CKKSLeftOperandPrepared {
-            prep: self.cnv_pvec_left_alloc(n, infos.rank().as_usize() + 1, size, hint),
+            prep: self.cnv_pvec_left_alloc(n, cols, size, hint),
             size,
             layout: infos.glwe_layout(),
             meta: None,
@@ -268,12 +268,8 @@ where
     where
         A: GLWEInfos,
     {
-        self.cnv_pvec_left_bytes_of(
-            infos.n().as_usize().max(BE::MIN_DEGREE),
-            infos.rank().as_usize() + 1,
-            infos.size(),
-            hint,
-        )
+        let (n, cols, size) = prepared_shape::<BE>(infos);
+        self.cnv_pvec_left_bytes_of(n, cols, size, hint)
     }
 
     /// Scratch bytes of [`Self::ckks_left_operand_prepare`] and [`Self::ckks_left_operand_prepare_alloc`] for an
@@ -324,9 +320,9 @@ where
     where
         A: GLWEInfos,
     {
-        let (n, size) = (infos.n().as_usize().max(BE::MIN_DEGREE), infos.size());
+        let (n, cols, size) = prepared_shape::<BE>(infos);
         CKKSRightOperandPrepared {
-            prep: self.cnv_pvec_right_alloc(n, infos.rank().as_usize() + 1, size, hint),
+            prep: self.cnv_pvec_right_alloc(n, cols, size, hint),
             size,
             layout: infos.glwe_layout(),
             meta: None,
@@ -340,12 +336,8 @@ where
     where
         A: GLWEInfos,
     {
-        self.cnv_pvec_right_bytes_of(
-            infos.n().as_usize().max(BE::MIN_DEGREE),
-            infos.rank().as_usize() + 1,
-            infos.size(),
-            hint,
-        )
+        let (n, cols, size) = prepared_shape::<BE>(infos);
+        self.cnv_pvec_right_bytes_of(n, cols, size, hint)
     }
 
     /// As [`CKKSLeftOperandPreparedFactory::ckks_left_operand_prepare_tmp_bytes`], for

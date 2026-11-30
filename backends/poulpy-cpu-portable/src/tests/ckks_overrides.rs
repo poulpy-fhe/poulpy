@@ -496,23 +496,21 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
     let quadratic = polynomial_of(&[0.125, -0.25, 0.0625]);
     let mut dst = fixture_ciphertext(&module_test, &layout, 62);
     let before = snapshot::<OverrideBackend, _, Standard>(&dst);
-    for (label, basis, poly, reason) in [
+    for (label, basis, reason) in [
         (
             "basis mismatch",
             PowerBasis::new(Basis::Chebyshev, src.clone()),
-            &quadratic,
             "polynomial basis Monomial does not match power basis Chebyshev",
         ),
         (
             "missing power",
             PowerBasis::new(Basis::Monomial, src.clone()),
-            &quadratic,
             "the power basis lacks a power the polynomial reads",
         ),
     ] {
         reset();
         let err = with_scratch::<OverrideBackend, _>(0, |s| {
-            module_test.ckks_eval_poly_from_power_basis(&mut dst, &basis, poly, &NoTensorKey, s)
+            module_test.ckks_eval_poly_from_power_basis(&mut dst, &basis, &quadratic, &NoTensorKey, s)
         })
         .unwrap_err();
         assert_ckks_error(

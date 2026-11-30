@@ -6,7 +6,7 @@ use crate::{
         CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRoundOps,
         CKKSSubOps,
     },
-    ckks_bail, ckks_ensure_operand, ensure_plaintext_degree_embeds,
+    ckks_bail, ckks_ensure_operand, ckks_offset_unary, ensure_plaintext_degree_embeds,
     error::{checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ensure_base2k_match},
     layouts::{
         CKKSCiphertextViewRef, ScratchArenaTakeCKKSCiphertext,
@@ -352,8 +352,7 @@ where
     fn zero_like(&self, module: &Module<BE>, dst: &mut D, seed: &GLWEBackendRef<'_, BE, Rg>) -> anyhow::Result<()> {
         let seed = CKKSCiphertextViewRef::<BE, Rg>::of(seed);
         // A narrower destination drops budget, as every write into it does.
-        let offset = seed.k().as_usize().saturating_sub(dst.max_k().as_usize());
-        let log_budget = checked_log_budget_sub(self.op, seed.log_budget(), offset).map_err(lift)?;
+        let log_budget = checked_log_budget_sub(self.op, seed.log_budget(), ckks_offset_unary(&*dst, &seed)).map_err(lift)?;
         dst.set_log_delta(seed.log_delta());
         dst.set_log_budget(log_budget);
         dst.set_slots(seed.slots());
@@ -692,7 +691,7 @@ where
     let Some(budget) = baby_budget(ops.op, terms, coeffs, delta, kb) else {
         return Ok(false);
     };
-    if budget + delta > res.max_k().as_usize() {
+    if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
     let running = || baby_terms(ops.op, terms, coeffs, delta);
@@ -781,7 +780,7 @@ where
     let Some(budget) = baby_budget(op, terms, coeffs, delta, kb) else {
         return Ok(false);
     };
-    if budget + delta > res.max_k().as_usize() {
+    if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
     let running = || baby_terms(op, terms, coeffs, delta);

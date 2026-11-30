@@ -1,19 +1,25 @@
+use std::collections::HashMap;
+
 use crate::{Scale, ckks_log_delta};
 use poulpy_core::{
+    GLWEBytesOf,
     layouts::GLWETensorKeyPrepared,
     layouts::{
-        BSGSProgram, GGLWEInfos, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos,
-        prepared::GLWETensorKeyPreparedToBackendRef,
+        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef,
+        IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ReimFFT, ReimIFFT, ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, Ring, ScratchArena, Standard},
+    layouts::{HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard},
 };
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSResult, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    api::{BSGSPolynomialInfos, CKKSFactoredPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps},
+    api::{
+        BSGSPolynomialInfos, CKKSFactoredPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps,
+        CKKSRightOperandPreparedFactory,
+    },
     error::DIVISOR,
     layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, CKKSPlaintextVecHostCodec},
     polynomial::{
@@ -2347,6 +2353,42 @@ where
             unchanged,
             snapshot::<BE, _, Rg>(&refused),
             "{label}: the arena refusal changed the output"
+        );
+
+        // Without a tensor key at the widest product, the arena is checked against the temporaries and prepared right
+        // operands only, and the first product then refuses the missing key.
+        let program = rebound.program();
+        let carved = program.temporaries() * BE::scratch_aligned(module.glwe_bytes_of_from_infos(&setup.x))
+            + program.prepared_operands()
+                * BE::scratch_aligned(module.ckks_right_operand_prepared_bytes_of_from_infos(&setup.x, PrepareHint::Reuse));
+        let no_key: HashMap<i64, BackendGLWEAutomorphismKeyPrepared<BE, Rg>> = HashMap::new();
+        let err = with_scratch::<BE, _>(carved - 1, |s| {
+            module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &no_key, s)
+        })
+        .unwrap_err();
+        assert_ckks_internal(
+            label,
+            &err,
+            &format!(
+                "ckks_eval_poly_factored needs a scratch arena of {carved} bytes, got {}",
+                carved - 1
+            ),
+        );
+        let err = with_scratch::<BE, _>(carved, |s| {
+            module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &no_key, s)
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                err.composition(),
+                Some(CKKSCompositionError::MissingRelinearizationKey { .. })
+            ),
+            "{label}: {err}"
+        );
+        assert_eq!(
+            unchanged,
+            snapshot::<BE, _, Rg>(&refused),
+            "{label}: a refusal without a tensor key changed the output"
         );
         Ok(())
     })

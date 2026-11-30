@@ -969,6 +969,9 @@ fn replicated_bootstrap_enters_each_step_hook() {
         &DFT_CALLS,
         &super::EVAL_MOD_CALLS,
         &TRACE_ASSIGN_CALLS,
+        &super::POLY_CALLS,
+        &super::FACTORED_CALLS,
+        &super::counted_trace::CORE_FACTORED_CALLS,
     ];
     counters.iter().for_each(|counter| counter.set(0));
     DFT_FORWARD.set(true);
@@ -977,11 +980,11 @@ fn replicated_bootstrap_enters_each_step_hook() {
     let got = run_replicated_bootstrap(&module, &case);
     let counts = || counters.map(|counter| counter.get());
     // Four packed bootstrappings, two inputs canonical and flag-clear, each a raise, one EvalMod and two transforms, each
-    // transform behind a trace.
-    assert_eq!(counts(), [4, 4, 8, 4, 8]);
+    // transform behind a trace, and each EvalMod one polynomial through the polynomial, factored and core hooks.
+    assert_eq!(counts(), [4, 4, 8, 4, 8, 4, 4, 4]);
     counters.iter().for_each(|counter| counter.set(0));
     let refused = run_refused_replicated_bootstraps(&module, &case);
-    assert_eq!(counts(), [0; 5], "a refused replicated bootstrap entered a hook");
+    assert_eq!(counts(), [0; 8], "a refused replicated bootstrap entered a hook");
     DFT_FORWARD.set(false);
     DFT_EXTRA.set(DFT_EXTRA_DEFAULT);
     TRACE_EXTRA.set(0);

@@ -327,8 +327,8 @@ where
 
 /// Two distinct inputs share a prepared square on both layouts, also below the module degree, beside a product of two
 /// values, a square and a product in place and a final copy, into an aligned, a narrower off-grid and a wider
-/// destination, from inputs of one scale, from inputs of unequal scales, one sparse, from a complex input and from a
-/// flag-clear input.
+/// destination, from inputs of one scale, from inputs of unequal scales, one sparse, from a complex input, from a
+/// flag-clear input and from a second input a limb wider, which a preparation reads.
 fn factored_products<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Snapshot>
 where
     BE: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
@@ -349,7 +349,9 @@ where
             FactorStep::new(Factor::Product(0, 1), []),
             FactorStep::new(Factor::Square(5), []),
             FactorStep::new(Factor::Product(7, 6), []),
-            FactorStep::new(Factor::Value(8), [FactorUpdate::MulPow2(1)]),
+            FactorStep::new(Factor::PrepareRight(1), []),
+            FactorStep::new(Factor::PreparedProduct(8, 9), []),
+            FactorStep::new(Factor::Value(10), [FactorUpdate::MulPow2(1)]),
         ],
     )
     .unwrap();
@@ -386,14 +388,15 @@ where
                     log_sparsity,
                 },
             };
-            for (b_log_delta, a_log_sparsity, b_kind, a_lazy) in [
-                (10, 0, SlotsKind::Real, false),
-                (12, 1, SlotsKind::Real, false),
-                (10, 0, SlotsKind::Complex, false),
-                (10, 0, SlotsKind::Real, true),
+            for (b_k, b_log_delta, a_log_sparsity, b_kind, a_lazy) in [
+                (input_k, 10, 0, SlotsKind::Real, false),
+                (input_k, 12, 1, SlotsKind::Real, false),
+                (input_k, 10, 0, SlotsKind::Complex, false),
+                (input_k, 10, 0, SlotsKind::Real, true),
+                (input_k + params.base2k, 10, 0, SlotsKind::Real, false),
             ] {
                 let a = fixture_operand(module, &layout(input_k, 10, a_log_sparsity, SlotsKind::Real), 33, a_lazy);
-                let b = fixture_ciphertext(module, &layout(input_k, b_log_delta, 0, b_kind), 97);
+                let b = fixture_ciphertext(module, &layout(b_k, b_log_delta, 0, b_kind), 97);
                 let inputs = [&a, &b];
                 for out_k in [input_k, input_k - params.base2k - 3, input_k + 2 * params.base2k] {
                     let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0, SlotsKind::Real), 129);

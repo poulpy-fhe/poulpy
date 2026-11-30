@@ -10,8 +10,8 @@ pub use poulpy_core::layouts::{BSGSPolynomialInfos, Basis, Parity, PolynomialInp
 
 pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     /// Scratch bytes for [`Self::ckks_eval_poly_from_power_basis`] into `res`, `x`, the first power, standing for
-    /// every power of the basis, none wider than it: the temporaries of the compiled program, folded or not, and its
-    /// largest operation.
+    /// every power of the basis, none wider than it: the temporaries and prepared right operands of the compiled
+    /// program, folded or not, and its largest operation.
     fn ckks_eval_poly_from_power_basis_tmp_bytes<R, A, B, T>(&self, res: &R, x: &A, poly: &B, tsk: &T) -> usize
     where
         R: CKKSCtBounds,
@@ -89,7 +89,8 @@ pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     /// Before any work: `InvalidOperand` when `bsgs` has no baby step or an empty one, or when its constants are of
     /// another slot layout than `src`, `PlaintextDegreeMismatch` for a constant whose degree does not embed into
     /// `src`'s, and `Internal` for an arena below [`Self::ckks_eval_poly_tmp_bytes`], sized with the key `tsk` answers
-    /// for the product of `src`, unchecked, or, when `tsk` answers none, below the transformed input and the powers.
+    /// for the product of `src`, unchecked, or, for a polynomial with a product whose key `tsk` does not answer, below the
+    /// transformed input and the powers.
     /// Then the errors of the input transform and of
     /// the power basis' products, which write only temporaries in `scratch`, then those of
     /// [`Self::ckks_eval_poly_from_power_basis`] and, for the transforms times the input, of the

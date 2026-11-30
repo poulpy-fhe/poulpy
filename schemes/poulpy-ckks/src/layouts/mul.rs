@@ -85,6 +85,16 @@ impl<BE: Backend, Rg: Ring, P> CKKSRightOperandPrepared<BE, Rg, P> {
     }
 }
 
+/// Degree, columns and limbs of an operand prepared from a source of `infos`: its degree, held at least at the
+/// backend's minimum, its `rank + 1` columns and its `ceil(k / base2k)` limbs.
+pub(crate) fn prepared_shape<BE: Backend>(infos: &impl GLWEInfos) -> (usize, usize, usize) {
+    (
+        infos.n().as_usize().max(BE::MIN_DEGREE),
+        infos.rank().as_usize() + 1,
+        infos.size(),
+    )
+}
+
 /// The convolution storage of a right operand carved from scratch for the widest source it is prepared from, viewed at
 /// the shape of its last preparation.
 pub(crate) struct CnvPVecRSlot<'a, BE: Backend + 'a, Rg: Ring> {
@@ -156,7 +166,7 @@ impl<'a, BE: Backend + 'a, Rg: Ring> CKKSRightOperandPrepared<BE, Rg, CnvPVecRSl
 
     /// Shapes the operand for a preparation from `a`, as one allocated from its infos.
     pub(crate) fn reshape<A: GLWEInfos>(&mut self, a: &A) {
-        let (n, cols, size) = (a.n().as_usize().max(BE::MIN_DEGREE), a.rank().as_usize() + 1, a.size());
+        let (n, cols, size) = prepared_shape::<BE>(a);
         assert!(
             BE::cnv_pvec_right_bytes_of(n, cols, size, PrepareHint::Reuse) <= BE::len_bytes_mut(&self.prep.buf),
             "the source is wider than the prepared slot"
@@ -185,12 +195,8 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeCKKSRightOperandPrepared<'a, BE> for 
         count: usize,
         infos: &A,
     ) -> (Vec<CKKSRightOperandPreparedSlot<'a, BE, Rg>>, Self) {
-        let bytes = BE::cnv_pvec_right_bytes_of(
-            infos.n().as_usize().max(BE::MIN_DEGREE),
-            infos.rank().as_usize() + 1,
-            infos.size(),
-            PrepareHint::Reuse,
-        );
+        let (n, cols, size) = prepared_shape::<BE>(infos);
+        let bytes = BE::cnv_pvec_right_bytes_of(n, cols, size, PrepareHint::Reuse);
         let mut slots = Vec::with_capacity(count);
         let mut arena = self;
         for _ in 0..count {
