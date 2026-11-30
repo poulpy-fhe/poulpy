@@ -110,7 +110,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
     {
         const OP: &str = "gbfv_bootstrap";
         let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
-        let tmp_bytes: usize = self.gbfv_bootstrap_tmp_bytes_reference(&*res, a, setup, &keys.keys_layout());
+        let tmp_bytes: usize = self.gbfv_bootstrap_tmp_bytes_reference(&*res, a, setup, keys.keys_layout());
         let resolved: ResolvedKeys<'_, BE, K> =
             check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
         bootstrap_steps(self, setup, res, a, keys, &resolved, ring, scratch)

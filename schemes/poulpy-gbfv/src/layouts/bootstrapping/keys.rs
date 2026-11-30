@@ -96,7 +96,7 @@ pub trait GBFVBootstrappingKeySource<BE: Backend>: GetAutomorphismKey<BE> + GetT
     }
 
     /// The layouts of the keys, which size the scratch of the bootstrapping.
-    fn keys_layout(&self) -> GBFVBootstrappingKeysLayout;
+    fn keys_layout(&self) -> &GBFVBootstrappingKeysLayout;
 }
 
 /// The layouts of the keys [`GBFVBootstrappingSetup::generate_keys`] generates.
@@ -206,6 +206,7 @@ pub struct GBFVBootstrappingKeysPrepared<D: Data, BE: Backend> {
     pub(crate) tensor_key: GLWETensorKeyPrepared<D, BE>,
     pub(crate) dense_to_sparse: GLWESwitchingKeyPrepared<D, BE>,
     pub(crate) sparse_to_dense: GLWESwitchingKeyPrepared<D, BE>,
+    keys_layout: GBFVBootstrappingKeysLayout,
 }
 
 impl<D: Data, BE: Backend> GBFVBootstrappingKeysPrepared<D, BE> {
@@ -268,17 +269,8 @@ where
         Ok(&self.sparse_to_dense)
     }
 
-    fn keys_layout(&self) -> GBFVBootstrappingKeysLayout {
-        GBFVBootstrappingKeysLayout {
-            automorphism_keys: self
-                .automorphism_keys
-                .iter()
-                .map(|(&galois, key)| (galois, key.gglwe_layout().into()))
-                .collect(),
-            tensor_key: self.tensor_key.gglwe_layout().into(),
-            dense_to_sparse: self.dense_to_sparse.gglwe_layout().into(),
-            sparse_to_dense: self.sparse_to_dense.gglwe_layout().into(),
-        }
+    fn keys_layout(&self) -> &GBFVBootstrappingKeysLayout {
+        &self.keys_layout
     }
 }
 
@@ -339,6 +331,25 @@ impl<D: Data, W: ZnxWord> GBFVBootstrappingKeys<D, W> {
     /// The encapsulation key from the sparse secret back to the dense one.
     pub fn sparse_to_dense(&self) -> &GLWESwitchingKey<D, W> {
         &self.sparse_to_dense
+    }
+
+    /// The layouts of the keys, which the prepared keys keep.
+    fn keys_layout(&self) -> GBFVBootstrappingKeysLayout
+    where
+        GLWEAutomorphismKey<D, W>: GGLWEInfos,
+        GLWETensorKey<D, W>: GGLWEInfos,
+        GLWESwitchingKey<D, W>: GGLWEInfos,
+    {
+        GBFVBootstrappingKeysLayout {
+            automorphism_keys: self
+                .automorphism_keys
+                .iter()
+                .map(|(&galois, key)| (galois, key.gglwe_layout().into()))
+                .collect(),
+            tensor_key: self.tensor_key.gglwe_layout().into(),
+            dense_to_sparse: self.dense_to_sparse.gglwe_layout().into(),
+            sparse_to_dense: self.sparse_to_dense.gglwe_layout().into(),
+        }
     }
 
     /// The scratch [`Self::prepare`] takes: the largest preparation of a key of the set.
@@ -408,6 +419,7 @@ impl<D: Data, W: ZnxWord> GBFVBootstrappingKeys<D, W> {
             tensor_key,
             dense_to_sparse,
             sparse_to_dense,
+            keys_layout: self.keys_layout(),
         })
     }
 }
