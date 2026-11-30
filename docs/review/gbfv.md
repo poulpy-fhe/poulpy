@@ -4,7 +4,7 @@
 
 - **`t` is a ring element.** A new operation takes a `GBFVPlaintextModulus` and holds for every `t`, never assuming an integer: dividing by `t` goes through `numerator / characteristic`, and its tests run a constant and a non-constant `t`.
 - **Subrings.** A new operation taking a ring element accepts it in its smallest subring and acts through the embedding `X -> X^(N/n)`, with a test at `n < N`.
-- **Encoding stays free of `t`.** A new encoding operation reads no `t` and reduces nothing modulo `t`: only an operation that fixes a plaintext modulus (encryption, decryption, plaintext arithmetic) does.
+- **Encoding stays free of `t`.** A new encoding operation reads no `t`, reduces nothing modulo `t` and takes its constants from the generic encoder: only an operation that fixes a plaintext modulus (encryption, decryption, plaintext arithmetic) or a multiplier preparation, flattening encoded constants modulo the defining modulus of their map, reduces modulo a plaintext modulus.
 - **One encoder per slot space.** A new operation combining plaintexts takes one encoder, so their slots line up, and positions come from its slot order, tested against the automorphism the operation relies on.
 
 ## 2. Integration with the workspace
