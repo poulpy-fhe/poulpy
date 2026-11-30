@@ -25,7 +25,7 @@ pub use linear_transformation::{
     GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory,
 };
 pub use mod_switch::GBFVModSwitchOps;
-pub use mul::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory};
+pub use mul::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory};
 pub use noise::GBFVNoiseHostOps;
 pub use polynomial_evaluation::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory};
 pub use scaled_trace::GBFVScaledTraceOps;

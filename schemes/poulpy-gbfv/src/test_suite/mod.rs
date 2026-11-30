@@ -355,8 +355,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_plaintext_scaled_prepare() {
-                noise::mul::test_gbfv_plaintext_scaled_prepare(&module());
+            fn gbfv_right_operand_prepare_scaled() {
+                noise::mul::test_gbfv_right_operand_prepare_scaled(&module());
             }
 
             #[test]

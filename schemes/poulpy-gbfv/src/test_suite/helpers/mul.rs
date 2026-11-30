@@ -7,10 +7,10 @@ use poulpy_core::layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, G
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
-    api::{GBFVCiphertextPreparedFactory, GBFVMulOps, GBFVPlaintextPreparedFactory},
+    api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVInfos, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextOwned, GBFVPlaintextPrepared, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextOwned, GBFVRightOperandPrepared, SetGBFVInfos,
     },
     oep::GBFVMulImpl,
     test_suite::helpers::{
@@ -45,14 +45,14 @@ pub(crate) fn prepare_plaintext<BE>(
     module: &Module<BE>,
     pt: &GBFVPlaintextOwned<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-) -> GBFVPlaintextPrepared<BE>
+) -> GBFVRightOperandPrepared<BE>
 where
     BE: GBFVMulImpl,
-    Module<BE>: GBFVPlaintextPreparedFactory<BE>,
+    Module<BE>: GBFVRightOperandPreparedFactory<BE>,
 {
-    let mut res: GBFVPlaintextPrepared<BE> = module.gbfv_plaintext_prepared_alloc_from_infos(ptxt_mod);
-    with_scratch::<BE, _>(module.gbfv_plaintext_prepare_tmp_bytes(pt, ptxt_mod), |scratch| {
-        module.gbfv_plaintext_prepare(&mut res, pt, ptxt_mod, scratch)
+    let mut res: GBFVRightOperandPrepared<BE> = module.gbfv_right_operand_prepared_alloc_from_infos(ptxt_mod);
+    with_scratch::<BE, _>(module.gbfv_right_operand_prepare_tmp_bytes(pt, ptxt_mod), |scratch| {
+        module.gbfv_right_operand_prepare(&mut res, pt, ptxt_mod, scratch)
     })
     .unwrap();
     assert_eq!(res.ptxt_mod(), ptxt_mod.ptxt_mod(), "the prepared plaintext records t");
@@ -64,7 +64,7 @@ pub(crate) fn mul_pt_into<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     a: &GBFVCiphertextOwned<BE>,
-    pt: &GBFVPlaintextPrepared<BE>,
+    pt: &GBFVRightOperandPrepared<BE>,
 ) -> Result<()>
 where
     BE: GBFVMulImpl,
@@ -78,7 +78,7 @@ where
 pub(crate) fn mul_pt_assign<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
-    pt: &GBFVPlaintextPrepared<BE>,
+    pt: &GBFVRightOperandPrepared<BE>,
 ) -> Result<()>
 where
     BE: GBFVMulImpl,
@@ -127,14 +127,14 @@ pub(crate) fn prepare_ciphertext<BE>(
     module: &Module<BE>,
     a: &GBFVCiphertextOwned<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-) -> GBFVCiphertextPrepared<BE>
+) -> GBFVLeftOperandPrepared<BE>
 where
     BE: GBFVMulImpl,
-    Module<BE>: GBFVCiphertextPreparedFactory<BE>,
+    Module<BE>: GBFVLeftOperandPreparedFactory<BE>,
 {
-    let mut res: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(a, ptxt_mod);
-    with_scratch::<BE, _>(module.gbfv_ciphertext_prepare_tmp_bytes(a, ptxt_mod), |scratch| {
-        module.gbfv_ciphertext_prepare(&mut res, a, ptxt_mod, scratch)
+    let mut res: GBFVLeftOperandPrepared<BE> = module.gbfv_left_operand_prepared_alloc_from_infos(a, ptxt_mod);
+    with_scratch::<BE, _>(module.gbfv_left_operand_prepare_tmp_bytes(a, ptxt_mod), |scratch| {
+        module.gbfv_left_operand_prepare(&mut res, a, ptxt_mod, scratch)
     })
     .unwrap();
     assert_eq!(res.ptxt_mod(), a.ptxt_mod(), "the prepared ciphertext records t");
@@ -146,7 +146,7 @@ pub(crate) fn mul_prepared_into<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     a: &GBFVCiphertextOwned<BE>,
-    b: &GBFVCiphertextPrepared<BE>,
+    b: &GBFVLeftOperandPrepared<BE>,
     tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
 ) -> Result<()>
 where
@@ -161,7 +161,7 @@ where
 pub(crate) fn mul_prepared_assign<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
-    b: &GBFVCiphertextPrepared<BE>,
+    b: &GBFVLeftOperandPrepared<BE>,
     tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
 ) -> Result<()>
 where

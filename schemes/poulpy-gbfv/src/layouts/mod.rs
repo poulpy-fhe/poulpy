@@ -3,26 +3,26 @@
 mod batch_encoder;
 mod bootstrapping;
 mod ciphertext;
-mod ciphertext_prepared;
 pub(crate) mod coeffs;
 mod grid;
+mod left_operand_prepared;
 pub(crate) mod linear_transformation;
 pub(crate) mod linear_transformation_prepared;
 mod plaintext;
 mod plaintext_modulus;
 mod plaintext_modulus_prepared;
-mod plaintext_prepared;
 mod plaintext_scaled;
 pub(crate) mod polynomial_prepared;
 mod residues;
+mod right_operand_prepared;
 pub(crate) mod validation;
 
 pub use batch_encoder::GBFVBatchEncoder;
 pub(crate) use batch_encoder::is_prime;
 pub use bootstrapping::*;
 pub use ciphertext::*;
-pub use ciphertext_prepared::GBFVCiphertextPrepared;
 pub use grid::GBFVGrid;
+pub use left_operand_prepared::GBFVLeftOperandPrepared;
 pub use linear_transformation::GBFVLinearTransformation;
 pub use linear_transformation_prepared::GBFVLinearTransformationPrepared;
 pub use plaintext::*;
@@ -31,8 +31,8 @@ pub(crate) use plaintext_modulus_prepared::SPARSE_T_MAX_TERMS;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
-pub use plaintext_prepared::GBFVPlaintextPrepared;
 pub use plaintext_scaled::GBFVPlaintextScaled;
 pub(crate) use plaintext_scaled::scaled_layout as plaintext_scaled_layout;
 pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
 pub use residues::*;
+pub use right_operand_prepared::GBFVRightOperandPrepared;

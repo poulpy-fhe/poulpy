@@ -5,8 +5,8 @@ use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextPrepared,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLeftOperandPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVRightOperandPrepared,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl, GBFVMulImpl},
     test_suite::helpers::{
@@ -71,7 +71,7 @@ where
         let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
         let pt_b: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n / 4, 300 + index as u64, 52), CT_BASE2K);
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
-        let pt_b_prepared: GBFVPlaintextPrepared<BE> = prepare_plaintext(module, &pt_b, &prepared);
+        let pt_b_prepared: GBFVRightOperandPrepared<BE> = prepare_plaintext(module, &pt_b, &prepared);
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         mul_pt_into(module, &mut res, ct_a, &pt_b_prepared).unwrap();
         let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -179,7 +179,7 @@ where
         let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
         mul_into(module, &mut res_narrow, ct_b, &acc, &prepared, &tsk).unwrap();
         mul_assign(module, &mut acc, ct_b, &prepared, &tsk).unwrap();
-        let b: GBFVCiphertextPrepared<BE> = prepare_ciphertext(module, ct_b, &prepared);
+        let b: GBFVLeftOperandPrepared<BE> = prepare_ciphertext(module, ct_b, &prepared);
         let mut res_prepared: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         mul_prepared_into(module, &mut res_prepared, ct_a, &b, &tsk).unwrap();
         let mut acc_prepared: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);

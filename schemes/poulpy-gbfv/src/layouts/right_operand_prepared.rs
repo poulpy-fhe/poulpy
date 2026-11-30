@@ -1,4 +1,4 @@
-//! The GBFV plaintext prepared as the multiplier of a ciphertext.
+//! The GBFV plaintext prepared as the right operand of a ciphertext multiplication.
 
 use std::sync::Arc;
 
@@ -10,8 +10,8 @@ use poulpy_hal::{
 
 use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 
-/// A GBFV plaintext reduced modulo the plaintext modulus `t` and prepared as the multiplier
-/// of the ciphertexts under `t`.
+/// A GBFV plaintext reduced modulo the plaintext modulus `t` and prepared as the right operand
+/// of the products of the ciphertexts under `t`.
 ///
 /// It holds the representative `round(t y)` of the plaintext `pt`, `y = round_k(pt tau)` its
 /// message `pt / t` on the torus: the integer polynomial congruent to `pt` modulo `t` with
@@ -22,17 +22,17 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// transforms it again, and it records `t`.
 ///
 /// Allocated by
-/// [`gbfv_plaintext_prepared_alloc_from_infos`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepared_alloc_from_infos)
+/// [`gbfv_right_operand_prepared_alloc_from_infos`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepared_alloc_from_infos)
 /// without a plaintext, and filled on the backend by
-/// [`gbfv_plaintext_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare).
-pub struct GBFVPlaintextPrepared<BE: Backend> {
+/// [`gbfv_right_operand_prepare`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare).
+pub struct GBFVRightOperandPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     prep: CnvPVecROwned<BE>,
     layout: GLWEPlaintextLayout,
 }
 
-impl<BE: Backend> GBFVPlaintextPrepared<BE> {
-    /// The prepared plaintext of the layout of `infos`, holding none yet: the reduced
+impl<BE: Backend> GBFVRightOperandPrepared<BE> {
+    /// The right operand of the layout of `infos`, holding none yet: the reduced
     /// plaintext at the ciphertext degree and `base2k`, on the width of `t`.
     pub(crate) fn alloc_from_infos<M, A>(module: &M, infos: &A) -> Self
     where
@@ -63,14 +63,14 @@ impl<BE: Backend> GBFVPlaintextPrepared<BE> {
     }
 }
 
-impl<BE: Backend> GBFVInfos for GBFVPlaintextPrepared<BE> {
+impl<BE: Backend> GBFVInfos for GBFVRightOperandPrepared<BE> {
     /// The plaintext modulus the plaintext is reduced modulo, once prepared.
     fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
         self.ptxt_mod.as_ref()
     }
 }
 
-impl<BE: Backend> LWEInfos for GBFVPlaintextPrepared<BE> {
+impl<BE: Backend> LWEInfos for GBFVRightOperandPrepared<BE> {
     fn n(&self) -> Degree {
         self.layout.n
     }
@@ -88,14 +88,14 @@ impl<BE: Backend> LWEInfos for GBFVPlaintextPrepared<BE> {
     }
 }
 
-impl<BE: Backend> GLWEInfos for GBFVPlaintextPrepared<BE> {
+impl<BE: Backend> GLWEInfos for GBFVRightOperandPrepared<BE> {
     fn rank(&self) -> Rank {
         Rank(0)
     }
 }
 
 // The core products read the prepared plaintext where it is, through its convolution operand.
-impl<BE: Backend> CnvPVecRToBackendRef<BE> for GBFVPlaintextPrepared<BE> {
+impl<BE: Backend> CnvPVecRToBackendRef<BE> for GBFVRightOperandPrepared<BE> {
     fn to_backend_ref(&self) -> CnvPVecRBackendRef<'_, BE> {
         self.prep.to_backend_ref()
     }

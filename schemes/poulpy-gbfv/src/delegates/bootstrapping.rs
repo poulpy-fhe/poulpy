@@ -7,7 +7,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::{GBFVBootstrappingOps, GBFVCiphertextPreparedFactory},
+    api::{GBFVBootstrappingOps, GBFVLeftOperandPreparedFactory},
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
@@ -17,8 +17,11 @@ use crate::{
 
 impl<BE: GBFVBootstrappingImpl> GBFVBootstrappingOps<BE> for Module<BE>
 where
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
+    Module<BE>: GBFVCiphertextAlloc<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
+        + GLWEZero<BE>
+        + GLWEShift<BE>
+        + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
     fn gbfv_bootstrap_tmp_bytes<R, A>(

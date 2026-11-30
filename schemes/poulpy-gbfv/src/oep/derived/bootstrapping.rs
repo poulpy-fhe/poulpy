@@ -13,7 +13,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::GBFVCiphertextPreparedFactory,
+    api::GBFVLeftOperandPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
@@ -37,7 +37,7 @@ pub(crate) fn gbfv_bootstrap_tmp_bytes_derived<BE, R, A>(
 ) -> usize
 where
     BE: GBFVBootstrappingImpl,
-    Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
+    Module<BE>: GBFVLeftOperandPreparedFactory<BE> + GLWEShift<BE>,
     R: GLWEInfos,
     A: GLWEInfos,
 {
@@ -67,7 +67,7 @@ fn steps_tmp_bytes<BE, A>(
 ) -> usize
 where
     BE: GBFVBootstrappingImpl,
-    Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
+    Module<BE>: GBFVLeftOperandPreparedFactory<BE> + GLWEShift<BE>,
     A: GLWEInfos,
 {
     let layout: GLWELayout = *layout;
@@ -202,8 +202,11 @@ pub(crate) fn gbfv_bootstrap_derived<BE, D, A, K>(
 ) -> Result<()>
 where
     BE: GBFVBootstrappingImpl,
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
+    Module<BE>: GBFVCiphertextAlloc<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
+        + GLWEZero<BE>
+        + GLWEShift<BE>
+        + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,
@@ -237,8 +240,11 @@ fn gbfv_bootstrap_steps<BE, D, A, K>(
 ) -> Result<()>
 where
     BE: GBFVBootstrappingImpl,
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
+    Module<BE>: GBFVCiphertextAlloc<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
+        + GLWEZero<BE>
+        + GLWEShift<BE>
+        + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,

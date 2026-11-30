@@ -7,7 +7,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::GBFVCiphertextPreparedFactory,
+    api::GBFVLeftOperandPreparedFactory,
     layouts::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextAlloc,
         GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
@@ -50,7 +50,7 @@ pub unsafe trait GBFVBootstrappingImpl:
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
-        Module<Self>: GBFVCiphertextPreparedFactory<Self> + GLWEShift<Self>,
+        Module<Self>: GBFVLeftOperandPreparedFactory<Self> + GLWEShift<Self>,
         R: GLWEInfos,
         A: GLWEInfos,
     {
@@ -86,7 +86,7 @@ pub unsafe trait GBFVBootstrappingImpl:
     ) -> Result<()>
     where
         Module<Self>: GBFVCiphertextAlloc<Self>
-            + GBFVCiphertextPreparedFactory<Self>
+            + GBFVLeftOperandPreparedFactory<Self>
             + GLWEZero<Self>
             + GLWEShift<Self>
             + GLWEPolynomialEvaluation<Self>,

@@ -38,11 +38,11 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
         validation::{
-            check_ciphertext_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
-            check_plaintext_prepare_operands, check_plaintext_scaled_prepare_operands, check_scratch, check_tensor_key,
+            check_left_operand_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
+            check_plaintext_prepare_operands, check_right_operand_prepare_scaled_operands, check_scratch, check_tensor_key,
         },
     },
     reference::encryption::{scale, scale_tmp_bytes, times_t, times_t_tmp_bytes},
@@ -52,10 +52,14 @@ use crate::{
 /// [`impl_gbfv_mul_reference_full!`](crate::impl_gbfv_mul_reference_full) forwards to; an
 /// override reproduces them bit for bit.
 pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
-    /// Scratch of [`Self::gbfv_plaintext_prepare_reference`] for a plaintext of the layout of
+    /// Scratch of [`Self::gbfv_right_operand_prepare_reference`] for a plaintext of the layout of
     /// `pt_infos`: the message beside the larger of its product by the inverse of `t` and the
     /// reduced plaintext with its product by `t` or its preparation.
-    fn gbfv_plaintext_prepare_tmp_bytes_reference<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_right_operand_prepare_tmp_bytes_reference<P>(
+        &self,
+        pt_infos: &P,
+        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    ) -> usize
     where
         P: GLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
@@ -79,11 +83,11 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// phase, an integer polynomial congruent to `pt` modulo `t` on the width of `t`; then `x`
     /// prepared as a right operand into `res`, which records `t`. Refuses, before writing,
     /// the operands
-    /// [`GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_prepare)
+    /// [`GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare)
     /// documents.
-    fn gbfv_plaintext_prepare_reference<P>(
+    fn gbfv_right_operand_prepare_reference<P>(
         &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
+        res: &mut GBFVRightOperandPrepared<BE>,
         pt: &P,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -98,12 +102,12 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        const OP: &str = "gbfv_plaintext_prepare";
+        const OP: &str = "gbfv_right_operand_prepare";
         let recorded =
             check_plaintext_prepare_operands(OP, "prepared", &*res, ptxt_mod.t_layout(), pt, ptxt_mod, BE::MIN_DEGREE)?.clone();
         check_scratch(
             OP,
-            self.gbfv_plaintext_prepare_tmp_bytes_reference(pt, ptxt_mod),
+            self.gbfv_right_operand_prepare_tmp_bytes_reference(pt, ptxt_mod),
             scratch.available(),
         )?;
         let (mut y, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
@@ -113,9 +117,9 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_plaintext_scaled_prepare_reference`]: `round(t y)` beside the
+    /// Scratch of [`Self::gbfv_right_operand_prepare_scaled_reference`]: `round(t y)` beside the
     /// larger of its product and its preparation.
-    fn gbfv_plaintext_scaled_prepare_tmp_bytes_reference(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_right_operand_prepare_scaled_tmp_bytes_reference(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         Self: GLWEMulPreparedPlainSum<BE>
             + CnvOps<BE>
@@ -130,13 +134,13 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
 
     /// Prepares the scaled plaintext `pt`, a message `y` on the torus, into `res` as the
     /// multiplier of the ciphertexts under the plaintext modulus `t` of `ptxt_mod`: the last
-    /// step of [`Self::gbfv_plaintext_prepare_reference`], `x = round(t y)` prepared as a right
+    /// step of [`Self::gbfv_right_operand_prepare_reference`], `x = round(t y)` prepared as a right
     /// operand. `res` records `t`. Refuses, before writing, the operands
-    /// [`GBFVPlaintextPreparedFactory::gbfv_plaintext_scaled_prepare`](crate::api::GBFVPlaintextPreparedFactory::gbfv_plaintext_scaled_prepare)
+    /// [`GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare_scaled`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare_scaled)
     /// documents.
-    fn gbfv_plaintext_scaled_prepare_reference(
+    fn gbfv_right_operand_prepare_scaled_reference(
         &self,
-        res: &mut GBFVPlaintextPrepared<BE>,
+        res: &mut GBFVRightOperandPrepared<BE>,
         pt: &GBFVPlaintextScaled<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -150,11 +154,11 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        const OP: &str = "gbfv_plaintext_scaled_prepare";
-        let recorded = check_plaintext_scaled_prepare_operands(OP, &*res, pt, ptxt_mod)?.clone();
+        const OP: &str = "gbfv_right_operand_prepare_scaled";
+        let recorded = check_right_operand_prepare_scaled_operands(OP, &*res, pt, ptxt_mod)?.clone();
         check_scratch(
             OP,
-            self.gbfv_plaintext_scaled_prepare_tmp_bytes_reference(ptxt_mod),
+            self.gbfv_right_operand_prepare_scaled_tmp_bytes_reference(ptxt_mod),
             scratch.available(),
         )?;
         multiplier_from_message(self, res, pt, ptxt_mod, scratch);
@@ -187,7 +191,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         &self,
         res: &mut D,
         a: &A,
-        pt: &GBFVPlaintextPrepared<BE>,
+        pt: &GBFVRightOperandPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -213,7 +217,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     fn gbfv_mul_pt_assign_reference<D>(
         &self,
         res: &mut D,
-        pt: &GBFVPlaintextPrepared<BE>,
+        pt: &GBFVRightOperandPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -502,10 +506,10 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_ciphertext_prepare_reference`] for a ciphertext of the layout
+    /// Scratch of [`Self::gbfv_left_operand_prepare_reference`] for a ciphertext of the layout
     /// of `ct_infos`: the scaled ciphertext beside the larger of its product by `t` and its
     /// preparation.
-    fn gbfv_ciphertext_prepare_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_left_operand_prepare_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         C: GLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
@@ -531,11 +535,11 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     /// the backend: `t a 2^-t_k`, as [`Self::gbfv_mul_reference`] scales its first
     /// operand, prepared as a left operand at the precision `k + t_k`; `res` records `t`.
     /// Refuses, before writing, the operands
-    /// [`GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare)
+    /// [`GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare`](crate::api::GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare)
     /// documents.
-    fn gbfv_ciphertext_prepare_reference<A>(
+    fn gbfv_left_operand_prepare_reference<A>(
         &self,
-        res: &mut GBFVCiphertextPrepared<BE>,
+        res: &mut GBFVLeftOperandPrepared<BE>,
         a: &A,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -554,11 +558,11 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + GLWEBytesOf<BE>
             + Sized,
     {
-        const OP: &str = "gbfv_ciphertext_prepare";
-        let recorded = check_ciphertext_prepare_operands(OP, self.n(), res, a, ptxt_mod)?.clone();
+        const OP: &str = "gbfv_left_operand_prepare";
+        let recorded = check_left_operand_prepare_operands(OP, self.n(), res, a, ptxt_mod)?.clone();
         check_scratch(
             OP,
-            self.gbfv_ciphertext_prepare_tmp_bytes_reference(a, ptxt_mod),
+            self.gbfv_left_operand_prepare_tmp_bytes_reference(a, ptxt_mod),
             scratch.available(),
         )?;
         let (mut scaled, mut rest) = scratch.borrow().take_glwe_scratch(&scaled_by_t(a, ptxt_mod));
@@ -578,7 +582,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         &self,
         res_infos: &R,
         a_infos: &A,
-        b: &GBFVCiphertextPrepared<BE>,
+        b: &GBFVLeftOperandPrepared<BE>,
         tsk: &T,
     ) -> usize
     where
@@ -602,7 +606,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             .expect("gbfv multiplication: scratch size overflows usize")
     }
 
-    /// Writes `a b` into `res`, `b` prepared by [`Self::gbfv_ciphertext_prepare_reference`]:
+    /// Writes `a b` into `res`, `b` prepared by [`Self::gbfv_left_operand_prepare_reference`]:
     /// `a` prepared as a right operand at its precision, then the core one-pass
     /// `glwe_mul_prepared_relinearize_sum` of the one pair at the offset `t_k`, which is
     /// [`Self::gbfv_mul_reference`] of `b` by `a`, bit for bit. `res` records `t` and no
@@ -613,7 +617,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         &self,
         res: &mut D,
         a: &A,
-        b: &GBFVCiphertextPrepared<BE>,
+        b: &GBFVLeftOperandPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -646,7 +650,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
     fn gbfv_mul_prepared_assign_reference<D, H>(
         &self,
         res: &mut D,
-        b: &GBFVCiphertextPrepared<BE>,
+        b: &GBFVLeftOperandPrepared<BE>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -1024,7 +1028,7 @@ fn mul_prepared<BE, M, D, A, H>(
     module: &M,
     res: &mut D,
     a: &A,
-    b: &GBFVCiphertextPrepared<BE>,
+    b: &GBFVLeftOperandPrepared<BE>,
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -1080,7 +1084,7 @@ where
 /// it is the representative of `pt` modulo `t` with coefficients at most about `|t|_1 / 2`.
 pub(crate) fn multiplier_from_message<BE, M, Y>(
     module: &M,
-    res: &mut GBFVPlaintextPrepared<BE>,
+    res: &mut GBFVRightOperandPrepared<BE>,
     y: &Y,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     scratch: &mut ScratchArena<'_, BE>,

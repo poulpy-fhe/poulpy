@@ -17,8 +17,8 @@ use poulpy_hal::{
 use crate::{
     api::{
         GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory, GBFVMulOps,
-        GBFVPlaintextModulusPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPolynomialEvaluationOps,
-        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+        GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
+        GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
@@ -29,7 +29,7 @@ use crate::{
     layouts::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
         GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
-        GBFVPlaintextOwned, GBFVPlaintextPrepared, GBFVPolynomialPrepared, coeffs::upload_coeffs, layout_at,
+        GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, coeffs::upload_coeffs, layout_at,
         validation::check_scratch,
     },
     numerics::{centered_rem, negacyclic_mul},
@@ -497,7 +497,7 @@ where
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
         + GBFVScaledTraceOps<BE>
         + ModuleN,
@@ -537,7 +537,7 @@ where
                     module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
                 module
                     .gbfv_plaintext_modulus_prepare_host_tmp_bytes(&ptxt_mod_layout)
-                    .max(module.gbfv_plaintext_prepare_tmp_bytes(&pt_layout, &ptxt_mod))
+                    .max(module.gbfv_right_operand_prepare_tmp_bytes(&pt_layout, &ptxt_mod))
             })
             .max()
             .unwrap_or(0)
@@ -683,7 +683,7 @@ where
         };
         let stc_maps: Vec<GBFVLinearTransformationPrepared<BE>> = prepare_stages(&self.stc_maps)?;
         let cts_maps: Vec<GBFVLinearTransformationPrepared<BE>> = prepare_stages(&self.cts_maps)?;
-        let [stc_multiplier, cts_multiplier]: [Result<Option<GBFVPlaintextPrepared<BE>>>; 2] =
+        let [stc_multiplier, cts_multiplier]: [Result<Option<GBFVRightOperandPrepared<BE>>>; 2] =
             self.unfolded().map(|(constant, which)| {
                 constant
                     .map(|constant| {
@@ -692,9 +692,9 @@ where
                             module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
                         module.gbfv_plaintext_modulus_prepare_host(&mut ptxt_mod, self.moduli.get(which), scratch)?;
                         let pt: GBFVPlaintextOwned<BE> = embedded_plaintext(module, constant, &pt_layout);
-                        let mut prepared: GBFVPlaintextPrepared<BE> =
-                            module.gbfv_plaintext_prepared_alloc_from_infos(&ptxt_mod_layout);
-                        module.gbfv_plaintext_prepare(&mut prepared, &pt, &ptxt_mod, scratch)?;
+                        let mut prepared: GBFVRightOperandPrepared<BE> =
+                            module.gbfv_right_operand_prepared_alloc_from_infos(&ptxt_mod_layout);
+                        module.gbfv_right_operand_prepare(&mut prepared, &pt, &ptxt_mod, scratch)?;
                         Ok(prepared)
                     })
                     .transpose()
@@ -736,8 +736,8 @@ pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
     stc_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
     cts_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
     stc_deferred: usize,
-    stc_multiplier: Option<GBFVPlaintextPrepared<BE>>,
-    cts_multiplier: Option<GBFVPlaintextPrepared<BE>>,
+    stc_multiplier: Option<GBFVRightOperandPrepared<BE>>,
+    cts_multiplier: Option<GBFVRightOperandPrepared<BE>>,
     polynomial: GBFVPolynomialPrepared<BE>,
     polynomial_ptxt_mod: GBFVPlaintextModulusPrepared<BE>,
     galois_elements: Vec<i64>,
@@ -814,14 +814,14 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
 
     /// [`GBFVBootstrappingSetup::stc_multiplier`] prepared as the multiplier of the ciphertexts
     /// under `p`, Magma's `MulConstant` after SlotToCoeff when there is no stage to fold it into.
-    pub fn stc_multiplier(&self) -> Option<&GBFVPlaintextPrepared<BE>> {
+    pub fn stc_multiplier(&self) -> Option<&GBFVRightOperandPrepared<BE>> {
         self.stc_multiplier.as_ref()
     }
 
     /// [`GBFVBootstrappingSetup::cts_multiplier`] prepared as the multiplier of the ciphertexts
     /// under `p^2` (ring bootstrapping) or `p` (field bootstrapping), Magma's `MulConstant` after
     /// CoeffToSlot when there is no stage to fold it into.
-    pub fn cts_multiplier(&self) -> Option<&GBFVPlaintextPrepared<BE>> {
+    pub fn cts_multiplier(&self) -> Option<&GBFVRightOperandPrepared<BE>> {
         self.cts_multiplier.as_ref()
     }
 

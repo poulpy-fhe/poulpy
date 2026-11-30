@@ -49,12 +49,12 @@ The crate currently exposes:
   scales it into a `GBFVPlaintextScaled`, through the extension point `GBFVAddImpl` and its
   reference implementation in `reference`;
 - `GBFVMulOps`: multiplication of a ciphertext by a plaintext, an integer polynomial,
-  reduced modulo `t` once on the backend into a `GBFVPlaintextPrepared` (scaled by the
+  reduced modulo `t` once on the backend into a `GBFVRightOperandPrepared` (scaled by the
   inverse of `t` as encryption does, then by `t` and rounded as decryption does, the last
   step also on its own for a scaled plaintext), through
   the extension point `GBFVMulImpl` and its reference implementation in `reference`, and of
   two ciphertexts, `t` times their tensor reduced modulo 1 and relinearized with a core
-  tensor key, also by a ciphertext prepared once with `t` in it (`GBFVCiphertextPrepared`),
+  tensor key, also by a ciphertext prepared once with `t` in it (`GBFVLeftOperandPrepared`),
   and squaring;
 - `GBFVAutomorphismOps`: the automorphisms `X -> X^galois` that fix the plaintext modulus,
   `galois = 1` modulo the index of its cyclotomic field, with a core automorphism key, through

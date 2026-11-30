@@ -25,8 +25,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncryptOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
-        GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
+        GBFVDecryptOps, GBFVEncryptOps, GBFVLeftOperandPreparedFactory, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
+        GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory,
     },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
@@ -50,9 +50,9 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GLWESecretSampling<BE>
     + GLWESecretPreparedFactory<BE>
     + GBFVPlaintextModulusPreparedFactory<BE>
-    + GBFVPlaintextPreparedFactory<BE>
+    + GBFVRightOperandPreparedFactory<BE>
     + GBFVPlaintextScaledFactory<BE>
-    + GBFVCiphertextPreparedFactory<BE>
+    + GBFVLeftOperandPreparedFactory<BE>
     + GLWETensorKeyAlloc
     + GLWETensorKeyEncryptSk<BE>
     + GLWETensorKeyPreparedFactory<BE>
@@ -73,9 +73,9 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GLWESecretSampling<BE>
         + GLWESecretPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
-        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextScaledFactory<BE>
-        + GBFVCiphertextPreparedFactory<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
         + GLWETensorKeyAlloc
         + GLWETensorKeyEncryptSk<BE>
         + GLWETensorKeyPreparedFactory<BE>

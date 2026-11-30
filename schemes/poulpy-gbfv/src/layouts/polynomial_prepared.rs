@@ -6,7 +6,7 @@ use dashu_int::IBig;
 use poulpy_core::layouts::{Basis, GLWEPlaintextAlloc, ModuleCoreAlloc, Parity, SplitStrategy, TorusPrecision};
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextPrepared, GBFVPlaintextScaled};
+use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextScaled, GBFVRightOperandPrepared};
 use crate::layouts::GBFVPlaintextModulusPreparedInfos;
 
 /// One coefficient of a [`GBFVPolynomialBabyStep`], precomputed for the plaintext modulus `t`:
@@ -18,7 +18,7 @@ pub enum GBFVPolynomialCoefficient<BE: Backend> {
     Constant(GBFVPlaintextScaled<BE>),
     /// A non-zero coefficient of a power `x^i`, `i >= 1`: the constant reduced modulo `t` and
     /// prepared as the multiplier of a ciphertext.
-    Term(GBFVPlaintextPrepared<BE>),
+    Term(GBFVRightOperandPrepared<BE>),
 }
 
 /// One baby step of a [`GBFVPolynomialPrepared`]: the coefficients of the powers `x^0` to
@@ -53,7 +53,7 @@ impl<BE: Backend> GBFVPolynomialBabyStep<BE> {
     }
 
     /// The prepared coefficient of `x^i`, `i >= 1`, if non-zero.
-    pub fn term(&self, i: usize) -> Option<&GBFVPlaintextPrepared<BE>> {
+    pub fn term(&self, i: usize) -> Option<&GBFVRightOperandPrepared<BE>> {
         match self.coeffs.get(i) {
             Some(GBFVPolynomialCoefficient::Term(term)) => Some(term),
             _ => None,
@@ -120,7 +120,7 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
                                 GBFVPolynomialCoefficient::Constant(GBFVPlaintextScaled::alloc_from_infos(module, infos))
                             }
                             (true, false) => {
-                                GBFVPolynomialCoefficient::Term(GBFVPlaintextPrepared::alloc_from_infos(module, infos))
+                                GBFVPolynomialCoefficient::Term(GBFVRightOperandPrepared::alloc_from_infos(module, infos))
                             }
                         })
                         .collect(),

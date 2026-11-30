@@ -4,9 +4,9 @@
 //! The core engine owns the schedule: the baby steps over the stored powers, and the giant
 //! steps as a binary tree that prepares each giant power once per level. Every operation
 //! is a GBFV one: a coefficient multiplies a ciphertext as its flattened representative,
-//! prepared beforehand ([`GBFVPlaintextPrepared`]); a constant term is added as its scaled
+//! prepared beforehand ([`GBFVRightOperandPrepared`]); a constant term is added as its scaled
 //! message ([`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled)); a giant power is
-//! prepared with `t` in it ([`GBFVCiphertextPrepared`]).
+//! prepared with `t` in it ([`GBFVLeftOperandPrepared`]).
 
 use anyhow::{Result, bail};
 use dashu_int::IBig;
@@ -23,12 +23,12 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
     api::{
-        GBFVAddOps, GBFVCiphertextPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextPreparedFactory,
-        GBFVPlaintextScaledFactory,
+        GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextScaledFactory,
+        GBFVRightOperandPreparedFactory,
     },
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextPrepared, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef,
-        GBFVCiphertextViewMut, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut,
+        GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
         GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
         ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         coeffs::upload_coeffs,
@@ -81,11 +81,11 @@ impl<BE, A, R> GLWEBSGSOps<BE, GBFVCiphertextOwned<BE>, GBFVPolynomialCoefficien
 where
     A: GBFVCiphertextToBackendRef<BE>,
     BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
-    Module<BE>: GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE>,
+    Module<BE>: GBFVCiphertextAlloc<BE> + GBFVLeftOperandPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     R: GBFVCiphertextToBackendMut<BE>,
 {
-    type Prepared = GBFVCiphertextPrepared<BE>;
+    type Prepared = GBFVLeftOperandPrepared<BE>;
 
     /// Zeroes `res`, which records the plaintext modulus of `seed`.
     fn init_accumulator(
@@ -162,8 +162,8 @@ where
 
     /// `a` prepared with `t` in it, once per giant-step level.
     fn prepare_right(&self, module: &Module<BE>, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<Self::Prepared> {
-        let mut prepared: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(a, self.ptxt_mod);
-        module.gbfv_ciphertext_prepare(&mut prepared, a, self.ptxt_mod, scratch)?;
+        let mut prepared: GBFVLeftOperandPrepared<BE> = module.gbfv_left_operand_prepared_alloc_from_infos(a, self.ptxt_mod);
+        module.gbfv_left_operand_prepare(&mut prepared, a, self.ptxt_mod, scratch)?;
         Ok(prepared)
     }
 
@@ -251,7 +251,7 @@ where
     module
         .gbfv_plaintext_scale_tmp_bytes(&element_layout(ptxt_mod), ptxt_mod)
         .max(module.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant_layout(ptxt_mod)))
-        .max(module.gbfv_plaintext_scaled_prepare_tmp_bytes(ptxt_mod))
+        .max(module.gbfv_right_operand_prepare_scaled_tmp_bytes(ptxt_mod))
 }
 
 /// The widest ring element `el` the precomputation takes: a plaintext at the ciphertext degree
@@ -299,7 +299,7 @@ where
     BE: GBFVMulImpl + GBFVAddImpl,
     P: GBFVPlaintextToBackendRef<BE>,
     Module<BE>: GBFVPlaintextAlloc<BE>
-        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextScaledFactory<BE>
         + GLWEPlaintextAlloc
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -356,7 +356,7 @@ where
                     stage(&mut staged, c);
                     module.glwe_mul_plain(offset, y_c.inner_mut(), &y_el, &staged, scratch);
                     y_c.set_ptxt_mod(recorded.clone());
-                    module.gbfv_plaintext_scaled_prepare(prepared, &y_c, ptxt_mod, scratch)?;
+                    module.gbfv_right_operand_prepare_scaled(prepared, &y_c, ptxt_mod, scratch)?;
                 }
             }
         }
@@ -381,12 +381,12 @@ pub(crate) fn gbfv_polynomial_eval_tmp_bytes_derived<BE, R, A, T>(
 ) -> usize
 where
     BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
-    Module<BE>: GBFVCiphertextPreparedFactory<BE> + GLWEShift<BE>,
+    Module<BE>: GBFVLeftOperandPreparedFactory<BE> + GLWEShift<BE>,
     R: GLWEInfos,
     A: GLWEInfos,
     T: GGLWEInfos,
 {
-    let prepared: GBFVCiphertextPrepared<BE> = module.gbfv_ciphertext_prepared_alloc_from_infos(x_infos, ptxt_mod);
+    let prepared: GBFVLeftOperandPrepared<BE> = module.gbfv_left_operand_prepared_alloc_from_infos(x_infos, ptxt_mod);
     let product: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(x_infos));
     let mod_switch: usize = module.gbfv_mod_switch_tmp_bytes(x_infos, x_infos);
     let steps: usize = [
@@ -397,7 +397,7 @@ where
             + module
                 .gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod.t_layout())
                 .max(module.gbfv_add_tmp_bytes(x_infos.size())),
-        module.gbfv_ciphertext_prepare_tmp_bytes(x_infos, ptxt_mod),
+        module.gbfv_left_operand_prepare_tmp_bytes(x_infos, ptxt_mod),
         product
             + module
                 .gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk)
@@ -432,8 +432,11 @@ pub(crate) fn gbfv_polynomial_eval_derived<BE, D, A, H>(
 ) -> Result<()>
 where
     BE: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl,
-    Module<BE>:
-        GBFVCiphertextAlloc<BE> + GBFVCiphertextPreparedFactory<BE> + GLWEZero<BE> + GLWEShift<BE> + GLWEPolynomialEvaluation<BE>,
+    Module<BE>: GBFVCiphertextAlloc<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
+        + GLWEZero<BE>
+        + GLWEShift<BE>
+        + GLWEPolynomialEvaluation<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,

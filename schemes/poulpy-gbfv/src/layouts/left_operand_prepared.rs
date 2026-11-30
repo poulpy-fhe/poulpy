@@ -1,4 +1,4 @@
-//! The GBFV ciphertext prepared as the reusable factor of ciphertext multiplications.
+//! The GBFV ciphertext prepared as the left operand of ciphertext multiplications.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use poulpy_hal::{
 
 use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 
-/// A GBFV ciphertext `b` prepared once as a factor of ciphertext multiplications.
+/// A GBFV ciphertext `b` prepared once as the left operand of ciphertext multiplications.
 ///
 /// It holds `t b 2^-t_k`, the ciphertext times the plaintext modulus `t` that every product
 /// with it needs, scaled down by the width `t_k` of `t` so it does not wrap, at the precision
@@ -19,19 +19,19 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// product by `t`. It records `t`, and its infos report the ciphertext it was prepared from.
 ///
 /// Allocated by
-/// [`gbfv_ciphertext_prepared_alloc_from_infos`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepared_alloc_from_infos)
+/// [`gbfv_left_operand_prepared_alloc_from_infos`](crate::api::GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepared_alloc_from_infos)
 /// without a ciphertext, and filled on the backend by
-/// [`gbfv_ciphertext_prepare`](crate::api::GBFVCiphertextPreparedFactory::gbfv_ciphertext_prepare).
-pub struct GBFVCiphertextPrepared<BE: Backend> {
+/// [`gbfv_left_operand_prepare`](crate::api::GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare).
+pub struct GBFVLeftOperandPrepared<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     prep: CnvPVecLOwned<BE>,
     layout: GLWELayout,
     t_k: TorusPrecision,
 }
 
-impl<BE: Backend> GBFVCiphertextPrepared<BE> {
-    /// The prepared ciphertext of the layout of `ct_infos`, for a plaintext modulus `t` of the
-    /// width of `ptxt_mod_infos`, holding none yet.
+impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
+    /// The left operand of a ciphertext of the layout of `ct_infos`, for a plaintext modulus `t`
+    /// of the width of `ptxt_mod_infos`, holding none yet.
     pub(crate) fn alloc_from_infos<M, C, P>(module: &M, ct_infos: &C, ptxt_mod_infos: &P) -> Self
     where
         M: CnvPVecAlloc<BE> + ?Sized,
@@ -90,7 +90,7 @@ pub(crate) fn scaled_size<A: GLWEInfos>(infos: &A, t_k: TorusPrecision) -> usize
     (infos.k().as_usize() + t_k.as_usize()).div_ceil(infos.base2k().as_usize())
 }
 
-impl<BE: Backend> GBFVInfos for GBFVCiphertextPrepared<BE> {
+impl<BE: Backend> GBFVInfos for GBFVLeftOperandPrepared<BE> {
     /// The plaintext modulus the ciphertext encrypts under, once prepared.
     fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
         self.ptxt_mod.as_ref()
@@ -98,7 +98,7 @@ impl<BE: Backend> GBFVInfos for GBFVCiphertextPrepared<BE> {
 }
 
 // The infos report the ciphertext the operand is prepared from.
-impl<BE: Backend> LWEInfos for GBFVCiphertextPrepared<BE> {
+impl<BE: Backend> LWEInfos for GBFVLeftOperandPrepared<BE> {
     fn n(&self) -> Degree {
         self.layout.n
     }
@@ -116,14 +116,14 @@ impl<BE: Backend> LWEInfos for GBFVCiphertextPrepared<BE> {
     }
 }
 
-impl<BE: Backend> GLWEInfos for GBFVCiphertextPrepared<BE> {
+impl<BE: Backend> GLWEInfos for GBFVLeftOperandPrepared<BE> {
     fn rank(&self) -> Rank {
         self.layout.rank
     }
 }
 
 // The core products read the prepared ciphertext where it is, through its convolution operand.
-impl<BE: Backend> CnvPVecLToBackendRef<BE> for GBFVCiphertextPrepared<BE> {
+impl<BE: Backend> CnvPVecLToBackendRef<BE> for GBFVLeftOperandPrepared<BE> {
     fn to_backend_ref(&self) -> CnvPVecLBackendRef<'_, BE> {
         self.prep.to_backend_ref()
     }

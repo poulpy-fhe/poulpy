@@ -8,7 +8,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::{GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory},
+    api::{GBFVLeftOperandPreparedFactory, GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
         GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
@@ -43,7 +43,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
 
     /// Default body: `gbfv_polynomial_prepare_host_derived`, which scales `el` with
     /// `gbfv_plaintext_scale`, multiplies its message by each coefficient with the core
-    /// `glwe_mul_plain`, and prepares the products with `gbfv_plaintext_scaled_prepare`.
+    /// `glwe_mul_plain`, and prepares the products with `gbfv_right_operand_prepare_scaled`.
     fn gbfv_polynomial_prepare_host<P>(
         module: &Module<Self>,
         res: &mut GBFVPolynomialPrepared<Self>,
@@ -55,7 +55,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
     where
         P: GBFVPlaintextToBackendRef<Self>,
         Module<Self>: GBFVPlaintextAlloc<Self>
-            + GBFVPlaintextPreparedFactory<Self>
+            + GBFVRightOperandPreparedFactory<Self>
             + GBFVPlaintextScaledFactory<Self>
             + GLWEPlaintextAlloc
             + ModuleCoreAlloc<OwnedBuf = Self::OwnedBuf, ZnxWord = Self::ZnxWord>
@@ -76,7 +76,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
         tsk: &T,
     ) -> usize
     where
-        Module<Self>: GBFVCiphertextPreparedFactory<Self> + GLWEShift<Self>,
+        Module<Self>: GBFVLeftOperandPreparedFactory<Self> + GLWEShift<Self>,
         R: GLWEInfos,
         A: GLWEInfos,
         T: GGLWEInfos,
@@ -86,7 +86,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
 
     /// Default body: `gbfv_polynomial_eval_derived`, the powers by `gbfv_square` and
     /// `gbfv_mul`, the baby steps by `gbfv_mul_pt` and `gbfv_add_pt_assign`, and the
-    /// giant steps by `gbfv_ciphertext_prepare` and `gbfv_mul_prepared_assign`, scheduled by the
+    /// giant steps by `gbfv_left_operand_prepare` and `gbfv_mul_prepared_assign`, scheduled by the
     /// core BSGS engine; with a precision drop, the giant-step products by
     /// `gbfv_mul_prepared` and `gbfv_mod_switch`, and the baby steps narrowed by
     /// `gbfv_mod_switch_assign`.
@@ -101,7 +101,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
     ) -> Result<()>
     where
         Module<Self>: GBFVCiphertextAlloc<Self>
-            + GBFVCiphertextPreparedFactory<Self>
+            + GBFVLeftOperandPreparedFactory<Self>
             + GLWEZero<Self>
             + GLWEShift<Self>
             + GLWEPolynomialEvaluation<Self>,

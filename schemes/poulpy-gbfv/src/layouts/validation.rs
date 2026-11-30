@@ -11,9 +11,9 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use super::{
-    GBFVBatchEncoder, GBFVCiphertextPrepared, GBFVInfos, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
-    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextPrepared, GBFVPlaintextScaled,
-    GBFVPolynomialPrepared, GBFVResiduesInfos,
+    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPrepared, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
+    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialPrepared,
+    GBFVResiduesInfos, GBFVRightOperandPrepared,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -344,9 +344,9 @@ where
 /// ciphertext layout than the plaintext modulus serves or by another plaintext modulus, or a
 /// destination of another degree, `base2k` or width than the multipliers it serves. Returns the
 /// plaintext modulus otherwise.
-pub(crate) fn check_plaintext_scaled_prepare_operands<'a, BE: Backend>(
+pub(crate) fn check_right_operand_prepare_scaled_operands<'a, BE: Backend>(
     op: &'static str,
-    res: &GBFVPlaintextPrepared<BE>,
+    res: &GBFVRightOperandPrepared<BE>,
     pt: &GBFVPlaintextScaled<BE>,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>> {
@@ -381,7 +381,7 @@ pub(crate) fn check_mul_pt_operands<'a, BE, D, A>(
     module_n: usize,
     res: &D,
     a: &'a A,
-    pt: &GBFVPlaintextPrepared<BE>,
+    pt: &GBFVRightOperandPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,
@@ -463,10 +463,10 @@ where
 /// rank other than 1, a plaintext modulus not prepared, prepared for another degree or
 /// `base2k` or another than the ciphertext records, or a destination allocated for another
 /// ciphertext layout or width of `t`. Returns the plaintext modulus otherwise.
-pub(crate) fn check_ciphertext_prepare_operands<'a, BE, A>(
+pub(crate) fn check_left_operand_prepare_operands<'a, BE, A>(
     op: &'static str,
     module_n: usize,
-    res: &GBFVCiphertextPrepared<BE>,
+    res: &GBFVLeftOperandPrepared<BE>,
     a: &'a A,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
@@ -492,7 +492,7 @@ pub(crate) fn check_mul_prepared_operands<'a, BE, D, A>(
     module_n: usize,
     res: &D,
     a: &'a A,
-    b: &GBFVCiphertextPrepared<BE>,
+    b: &GBFVLeftOperandPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
     BE: Backend,

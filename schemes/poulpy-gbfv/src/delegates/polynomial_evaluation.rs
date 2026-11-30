@@ -12,8 +12,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVCiphertextPreparedFactory, GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialEvaluationOps,
-        GBFVPolynomialPreparedFactory,
+        GBFVLeftOperandPreparedFactory, GBFVPlaintextScaledFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
+        GBFVRightOperandPreparedFactory,
     },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
@@ -25,9 +25,9 @@ use crate::{
 impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Module<BE>
 where
     Module<BE>: GBFVCiphertextAlloc<BE>
-        + GBFVCiphertextPreparedFactory<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
-        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextScaledFactory<BE>
         + GLWEPlaintextAlloc
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -80,9 +80,9 @@ where
 impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialPreparedFactory<BE> for Module<BE>
 where
     Module<BE>: GBFVCiphertextAlloc<BE>
-        + GBFVCiphertextPreparedFactory<BE>
+        + GBFVLeftOperandPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
-        + GBFVPlaintextPreparedFactory<BE>
+        + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextScaledFactory<BE>
         + GLWEPlaintextAlloc
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>

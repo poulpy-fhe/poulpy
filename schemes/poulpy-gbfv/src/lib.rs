@@ -50,9 +50,9 @@ pub mod layouts;
 pub mod prelude {
     pub use crate::{
         api::{
-            GBFVAddOps, GBFVAutomorphismOps, GBFVCiphertextPreparedFactory, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps,
-            GBFVEncryptOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
-            GBFVPlaintextPreparedFactory, GBFVPlaintextScaledFactory,
+            GBFVAddOps, GBFVAutomorphismOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps,
+            GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
+            GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory,
         },
         layouts::{
             GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintext,
