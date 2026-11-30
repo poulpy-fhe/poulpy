@@ -234,41 +234,41 @@ pub(crate) fn required_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) ->
     powers
 }
 
-/// Scratch of [`gbfv_polynomial_prepare_host_derived`]: the largest of the scaling of `el`, the
-/// product of its message by a coefficient and the preparation of a multiplier from it.
-pub(crate) fn gbfv_polynomial_prepare_host_tmp_bytes_derived<BE>(
-    module: &Module<BE>,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-) -> usize
+/// Scratch of [`gbfv_polynomial_prepare_host_derived`] through a plaintext modulus prepared at
+/// the layout of `ptxt_mod_infos`: the largest of the scaling of `el`, sized at the ciphertext
+/// degree, which covers an `el` of any degree dividing it, the product of its message by a
+/// coefficient and the preparation of a multiplier from it.
+pub(crate) fn gbfv_polynomial_prepare_host_tmp_bytes_derived<BE, M>(module: &Module<BE>, ptxt_mod_infos: &M) -> usize
 where
     BE: GBFVMulImpl + GBFVAddImpl,
     Module<BE>: GLWEMulPlain<BE>,
+    M: GBFVPlaintextModulusPreparedInfos,
 {
-    let scaled: GLWEPlaintextLayout = ptxt_mod.scaled_layout();
+    let scaled: GLWEPlaintextLayout = ptxt_mod_infos.scaled_layout();
     module
-        .gbfv_plaintext_scale_tmp_bytes(&element_layout(ptxt_mod), ptxt_mod)
-        .max(module.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant_layout(ptxt_mod)))
-        .max(module.gbfv_right_operand_prepare_scaled_tmp_bytes(ptxt_mod))
+        .gbfv_plaintext_scale_tmp_bytes(&element_layout(ptxt_mod_infos), ptxt_mod_infos)
+        .max(module.glwe_mul_plain_tmp_bytes(&scaled, &scaled, &constant_layout(ptxt_mod_infos)))
+        .max(module.gbfv_right_operand_prepare_scaled_tmp_bytes(ptxt_mod_infos))
 }
 
 /// The widest ring element `el` the precomputation takes: a plaintext at the ciphertext degree
-/// on the plaintext width `ptxt_mod` serves.
-fn element_layout<BE: Backend>(ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GLWEPlaintextLayout {
+/// on the plaintext width of `ptxt_mod_infos`.
+fn element_layout<M: GBFVPlaintextModulusPreparedInfos>(ptxt_mod_infos: &M) -> GLWEPlaintextLayout {
     GLWEPlaintextLayout {
-        n: ptxt_mod.n(),
-        base2k: ptxt_mod.base2k(),
-        k: ptxt_mod.pt_k(),
+        n: ptxt_mod_infos.n(),
+        base2k: ptxt_mod_infos.base2k(),
+        k: ptxt_mod_infos.pt_k(),
     }
 }
 
 /// The plaintext a coefficient is staged in for its product with a message: a constant, of
-/// degree 1, on the plaintext width `ptxt_mod` serves, rounded up to whole digits.
-fn constant_layout<BE: Backend>(ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GLWEPlaintextLayout {
-    let base2k: u32 = ptxt_mod.base2k().as_u32();
+/// degree 1, on the plaintext width of `ptxt_mod_infos`, rounded up to whole digits.
+fn constant_layout<M: GBFVPlaintextModulusPreparedInfos>(ptxt_mod_infos: &M) -> GLWEPlaintextLayout {
+    let base2k: u32 = ptxt_mod_infos.base2k().as_u32();
     GLWEPlaintextLayout {
         n: Degree(1),
-        base2k: ptxt_mod.base2k(),
-        k: TorusPrecision(ptxt_mod.pt_k().as_u32().next_multiple_of(base2k)),
+        base2k: ptxt_mod_infos.base2k(),
+        k: TorusPrecision(ptxt_mod_infos.pt_k().as_u32().next_multiple_of(base2k)),
     }
 }
 
@@ -364,17 +364,18 @@ where
 }
 
 /// Scratch of [`gbfv_polynomial_eval_derived`] for a destination of the layout of
-/// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor key
-/// of `tsk`: the copy of `x` and every power the evaluation of `poly` stores
-/// ([`stored_powers`]), each carved at the layout of `x`, beside the largest query of the
-/// operations it runs at that layout, the copy into the destination aside, a product of a
-/// baby-step term or of a giant step together with its temporary at that layout.
-pub(crate) fn gbfv_polynomial_eval_tmp_bytes_derived<BE, R, A, T>(
+/// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly`, a plaintext
+/// modulus prepared at the layout of `ptxt_mod_infos` and the tensor key of `tsk`: the copy of
+/// `x` and every power the evaluation of `poly` stores ([`stored_powers`]), each carved at the
+/// layout of `x`, beside the largest query of the operations it runs at that layout, the copy
+/// into the destination aside, a product of a baby-step term or of a giant step together with
+/// its temporary at that layout.
+pub(crate) fn gbfv_polynomial_eval_tmp_bytes_derived<BE, R, A, M, T>(
     module: &Module<BE>,
     res_infos: &R,
     x_infos: &A,
     poly: &GBFVPolynomialPrepared<BE>,
-    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+    ptxt_mod_infos: &M,
     tsk: &T,
 ) -> usize
 where
@@ -382,24 +383,22 @@ where
     Module<BE>: GBFVLeftOperandPreparedFactory<BE> + GLWEShift<BE>,
     R: GLWEInfos,
     A: GLWEInfos,
+    M: GBFVPlaintextModulusPreparedInfos,
     T: GGLWEInfos,
 {
-    let prepared: GBFVLeftOperandPrepared<BE> = module.gbfv_left_operand_prepared_alloc_from_infos(x_infos, ptxt_mod);
     let product: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(x_infos));
     let mod_switch: usize = module.gbfv_mod_switch_tmp_bytes(x_infos, x_infos);
+    let mul_prepared: usize = module.gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod_infos, tsk);
     let steps: usize = [
-        module.gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod, tsk),
-        module.gbfv_square_tmp_bytes(x_infos, x_infos, ptxt_mod, tsk),
-        module.gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk),
+        module.gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod_infos, tsk),
+        module.gbfv_square_tmp_bytes(x_infos, x_infos, ptxt_mod_infos, tsk),
+        mul_prepared,
         product
             + module
-                .gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod.t_layout())
+                .gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod_infos.t_layout())
                 .max(module.gbfv_add_tmp_bytes(x_infos.size())),
-        module.gbfv_left_operand_prepare_tmp_bytes(x_infos, ptxt_mod),
-        product
-            + module
-                .gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, &prepared, tsk)
-                .max(mod_switch),
+        module.gbfv_left_operand_prepare_tmp_bytes(x_infos, ptxt_mod_infos),
+        product + mul_prepared.max(mod_switch),
         mod_switch,
         module.glwe_shift_tmp_bytes(res_infos.max_size().max(x_infos.max_size())),
     ]

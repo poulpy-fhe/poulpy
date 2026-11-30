@@ -83,6 +83,16 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
     pub fn scaled_size(&self) -> usize {
         scaled_size(&self.layout, self.t_k)
     }
+
+    /// The layout of the scaled ciphertext it holds, at the precision [`Self::scaled_k`]: the
+    /// [`scaled_by_t_layout`](GBFVPlaintextModulusPreparedInfos::scaled_by_t_layout) of its
+    /// ciphertext.
+    pub(crate) fn scaled_layout(&self) -> GLWELayout {
+        GLWELayout {
+            k: self.scaled_k(),
+            ..self.layout
+        }
+    }
 }
 
 /// The limbs of a ciphertext of the layout of `infos` scaled by a `t` of width `t_k`.

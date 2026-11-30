@@ -57,19 +57,22 @@ use crate::layouts::{
 /// cover a product.
 pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_polynomial_eval`] for a destination of the layout of
-    /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly` and the tensor
-    /// key of `tsk`: the powers of `x` the evaluation of `poly` stores come from the arena.
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
+    /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly`, a plaintext
+    /// modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus or its
+    /// layout) and the tensor key of `tsk`: the powers of `x` the evaluation of `poly` stores
+    /// come from the arena.
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
         x_infos: &A,
         poly: &GBFVPolynomialPrepared<BE>,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        ptxt_mod_infos: &M,
         tsk: &T,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
     /// Computes `res = f(x)`, `f` precomputed for the plaintext modulus of `x` and `ptxt_mod`,
@@ -140,8 +143,12 @@ where
             + (degree + 1).div_ceil(base) * view
     }
 
-    /// Scratch of [`Self::gbfv_polynomial_prepare_host`] through `ptxt_mod`.
-    fn gbfv_polynomial_prepare_host_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize;
+    /// Scratch of [`Self::gbfv_polynomial_prepare_host`] through a plaintext modulus prepared at
+    /// the layout of `ptxt_mod_infos` (a prepared plaintext modulus or its layout), for an `el`
+    /// of any degree it serves.
+    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
+    where
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Precomputes `el f(x) = sum_i (el coeffs[i]) x^i` into `res`, allocated for `coeffs`, `f` the
     /// integer polynomial of coefficients `coeffs` and `el` a ring element, `1` when `None`, for

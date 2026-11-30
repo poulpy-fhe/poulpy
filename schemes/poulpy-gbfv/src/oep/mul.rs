@@ -4,7 +4,7 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
     GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
 };
 
 /// Backend contract of [`GBFVMulOps`](crate::api::GBFVMulOps).
@@ -17,13 +17,10 @@ use crate::layouts::{
 pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_right_operand_prepare`]; may report less than the reference,
     /// never less than the body takes.
-    fn gbfv_right_operand_prepare_tmp_bytes<P>(
-        module: &Module<Self>,
-        pt_infos: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
-    ) -> usize
+    fn gbfv_right_operand_prepare_tmp_bytes<P, M>(module: &Module<Self>, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
-        P: GLWEInfos;
+        P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_right_operand_prepare_reference`](crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_reference)
@@ -40,8 +37,9 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_right_operand_prepare_scaled`]; may report less than the
     /// reference, never less than the body takes.
-    fn gbfv_right_operand_prepare_scaled_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>)
-    -> usize;
+    fn gbfv_right_operand_prepare_scaled_tmp_bytes<M>(module: &Module<Self>, ptxt_mod_infos: &M) -> usize
+    where
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_right_operand_prepare_scaled_reference`](crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_scaled_reference)
@@ -90,18 +88,19 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_mul`] and [`Self::gbfv_mul_assign`]; may report less
     /// than the reference, never less than the body takes.
-    fn gbfv_mul_tmp_bytes<R, A, B, T>(
+    fn gbfv_mul_tmp_bytes<R, A, B, M, T>(
         module: &Module<Self>,
         res_infos: &R,
         a_infos: &A,
         b_infos: &B,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        ptxt_mod_infos: &M,
         tsk: &T,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
         B: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
     /// Reproduces
@@ -140,16 +139,11 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_square`] and [`Self::gbfv_square_assign`]; may report less than
     /// the reference, never less than the body takes.
-    fn gbfv_square_tmp_bytes<R, A, T>(
-        module: &Module<Self>,
-        res_infos: &R,
-        a_infos: &A,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
-        tsk: &T,
-    ) -> usize
+    fn gbfv_square_tmp_bytes<R, A, M, T>(module: &Module<Self>, res_infos: &R, a_infos: &A, ptxt_mod_infos: &M, tsk: &T) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
     /// Reproduces
@@ -184,13 +178,10 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_left_operand_prepare`]; may report less than the reference, never
     /// less than the body takes.
-    fn gbfv_left_operand_prepare_tmp_bytes<C>(
-        module: &Module<Self>,
-        ct_infos: &C,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
-    ) -> usize
+    fn gbfv_left_operand_prepare_tmp_bytes<C, M>(module: &Module<Self>, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
-        C: GLWEInfos;
+        C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_left_operand_prepare_reference`](crate::reference::mul::GBFVMulReference::gbfv_left_operand_prepare_reference)
@@ -207,16 +198,19 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_mul_prepared`] and [`Self::gbfv_mul_prepared_assign`]; may report less than
     /// the reference, never less than the body takes.
-    fn gbfv_mul_prepared_tmp_bytes<R, A, T>(
+    fn gbfv_mul_prepared_tmp_bytes<R, A, B, M, T>(
         module: &Module<Self>,
         res_infos: &R,
         a_infos: &A,
-        b: &GBFVLeftOperandPrepared<Self>,
+        b_infos: &B,
+        ptxt_mod_infos: &M,
         tsk: &T,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        B: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
     /// Reproduces
@@ -255,16 +249,19 @@ pub unsafe trait GBFVMulImpl: Backend<ZnxWord = i64> {
 macro_rules! impl_gbfv_mul_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::GBFVMulImpl for $be {
-            fn gbfv_right_operand_prepare_tmp_bytes<P>(
+            fn gbfv_right_operand_prepare_tmp_bytes<P, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 pt_infos: &P,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
             ) -> usize
             where
                 P: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_tmp_bytes_reference(
-                    module, pt_infos, ptxt_mod,
+                    module,
+                    pt_infos,
+                    ptxt_mod_infos,
                 )
             }
 
@@ -281,11 +278,17 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_reference(module, res, pt, ptxt_mod, scratch)
             }
 
-            fn gbfv_right_operand_prepare_scaled_tmp_bytes(
+            fn gbfv_right_operand_prepare_scaled_tmp_bytes<M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
-            ) -> usize {
-                $crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_scaled_tmp_bytes_reference(module, ptxt_mod)
+                ptxt_mod_infos: &M,
+            ) -> usize
+            where
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
+            {
+                $crate::reference::mul::GBFVMulReference::gbfv_right_operand_prepare_scaled_tmp_bytes_reference(
+                    module,
+                    ptxt_mod_infos,
+                )
             }
 
             fn gbfv_right_operand_prepare_scaled(
@@ -340,22 +343,28 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_pt_assign_reference(module, res, pt, scratch)
             }
 
-            fn gbfv_mul_tmp_bytes<R, A, B, T>(
+            fn gbfv_mul_tmp_bytes<R, A, B, M, T>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
                 b_infos: &B,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
                 tsk: &T,
             ) -> usize
             where
                 R: ::poulpy_core::layouts::GLWEInfos,
                 A: ::poulpy_core::layouts::GLWEInfos,
                 B: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
                 T: ::poulpy_core::layouts::GGLWEInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_tmp_bytes_reference(
-                    module, res_infos, a_infos, b_infos, ptxt_mod, tsk,
+                    module,
+                    res_infos,
+                    a_infos,
+                    b_infos,
+                    ptxt_mod_infos,
+                    tsk,
                 )
             }
 
@@ -393,20 +402,25 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_assign_reference(module, res, a, ptxt_mod, tsk, scratch)
             }
 
-            fn gbfv_square_tmp_bytes<R, A, T>(
+            fn gbfv_square_tmp_bytes<R, A, M, T>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
                 tsk: &T,
             ) -> usize
             where
                 R: ::poulpy_core::layouts::GLWEInfos,
                 A: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
                 T: ::poulpy_core::layouts::GGLWEInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_square_tmp_bytes_reference(
-                    module, res_infos, a_infos, ptxt_mod, tsk,
+                    module,
+                    res_infos,
+                    a_infos,
+                    ptxt_mod_infos,
+                    tsk,
                 )
             }
 
@@ -440,16 +454,19 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_square_assign_reference(module, res, ptxt_mod, tsk, scratch)
             }
 
-            fn gbfv_left_operand_prepare_tmp_bytes<C>(
+            fn gbfv_left_operand_prepare_tmp_bytes<C, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
             ) -> usize
             where
                 C: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_left_operand_prepare_tmp_bytes_reference(
-                    module, ct_infos, ptxt_mod,
+                    module,
+                    ct_infos,
+                    ptxt_mod_infos,
                 )
             }
 
@@ -466,20 +483,28 @@ macro_rules! impl_gbfv_mul_reference_full {
                 $crate::reference::mul::GBFVMulReference::gbfv_left_operand_prepare_reference(module, res, a, ptxt_mod, scratch)
             }
 
-            fn gbfv_mul_prepared_tmp_bytes<R, A, T>(
+            fn gbfv_mul_prepared_tmp_bytes<R, A, B, M, T>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
-                b: &$crate::layouts::GBFVLeftOperandPrepared<Self>,
+                b_infos: &B,
+                ptxt_mod_infos: &M,
                 tsk: &T,
             ) -> usize
             where
                 R: ::poulpy_core::layouts::GLWEInfos,
                 A: ::poulpy_core::layouts::GLWEInfos,
+                B: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
                 T: ::poulpy_core::layouts::GGLWEInfos,
             {
                 $crate::reference::mul::GBFVMulReference::gbfv_mul_prepared_tmp_bytes_reference(
-                    module, res_infos, a_infos, b, tsk,
+                    module,
+                    res_infos,
+                    a_infos,
+                    b_infos,
+                    ptxt_mod_infos,
+                    tsk,
                 )
             }
 

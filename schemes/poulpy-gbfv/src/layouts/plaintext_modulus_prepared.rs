@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use poulpy_core::layouts::{
-    Base2K, Degree, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, LWEInfos, ModuleCoreAlloc, TorusPrecision,
+    Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, LWEInfos, ModuleCoreAlloc,
+    TorusPrecision,
 };
 use poulpy_hal::{
     api::CnvPVecAlloc,
@@ -73,6 +74,26 @@ pub trait GBFVPlaintextModulusPreparedInfos {
             n: self.n(),
             base2k: self.base2k(),
             k: self.t_k(),
+        }
+    }
+
+    /// The torus plaintext an encryption scales the message into: the ciphertext layout
+    /// without its mask.
+    fn scaled_layout(&self) -> GLWEPlaintextLayout {
+        GLWEPlaintextLayout {
+            n: self.n(),
+            base2k: self.base2k(),
+            k: self.k(),
+        }
+    }
+
+    /// The layout of `t a 2^-t_k` for a ciphertext `a` of the layout of `ct_infos`: its
+    /// precision widened by the width `t_k` of `t`, so the product by `t` loses no bit. A
+    /// ciphertext prepared as a left operand holds it on `ceil((k + t_k) / base2k)` limbs.
+    fn scaled_by_t_layout<A: GLWEInfos>(&self, ct_infos: &A) -> GLWELayout {
+        GLWELayout {
+            k: TorusPrecision(ct_infos.k().as_u32() + self.t_k().as_u32()),
+            ..ct_infos.glwe_layout()
         }
     }
 }
@@ -236,16 +257,6 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
     /// its terms, once prepared.
     pub fn t_terms(&self) -> &[usize] {
         &self.t_terms
-    }
-
-    /// The torus plaintext an encryption scales the message into: the ciphertext layout
-    /// without its mask.
-    pub fn scaled_layout(&self) -> GLWEPlaintextLayout {
-        GLWEPlaintextLayout {
-            n: self.layout.n,
-            base2k: self.layout.base2k,
-            k: self.layout.k,
-        }
     }
 
     /// Whether the ciphertext layout of `ct_infos` is the one this modulus is prepared for.

@@ -42,17 +42,19 @@ use crate::layouts::{
 /// than the ciphertext or a degree that does not divide the ciphertext degree, or `scratch` is
 /// below [`Self::gbfv_encrypt_sk_tmp_bytes`].
 pub trait GBFVEncryptOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_encrypt_sk`] for a ciphertext of the layout of `ct_infos` and a
-    /// plaintext of the layout of `pt_infos`.
+    /// Scratch of [`Self::gbfv_encrypt_sk`] for a ciphertext of the layout of `ct_infos`, a
+    /// plaintext of the layout of `pt_infos` and a plaintext modulus prepared at the layout of
+    /// `ptxt_mod_infos` (a prepared plaintext modulus or its layout).
     ///
     /// # Panics
     ///
-    /// As the core product it sizes, when `pt_infos` has another `base2k` than `ptxt_mod`
-    /// serves or a degree that does not embed into the ciphertext degree.
-    fn gbfv_encrypt_sk_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    /// As the core product it sizes, when `pt_infos` has another `base2k` than
+    /// `ptxt_mod_infos` or a degree that does not embed into the ciphertext degree.
+    fn gbfv_encrypt_sk_tmp_bytes<C, P, M>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
-        P: GLWEInfos;
+        P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     #[allow(clippy::too_many_arguments)]
     fn gbfv_encrypt_sk<C, P, S>(
@@ -94,10 +96,13 @@ pub trait GBFVEncryptOps<BE: Backend> {
 /// has another degree or is too narrow, or `scratch` is below
 /// [`Self::gbfv_decrypt_tmp_bytes`].
 pub trait GBFVDecryptOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_decrypt`] for a ciphertext of the layout of `ct_infos`.
-    fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    /// Scratch of [`Self::gbfv_decrypt`] for a ciphertext of the layout of `ct_infos` and a
+    /// plaintext modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus
+    /// or its layout).
+    fn gbfv_decrypt_tmp_bytes<C, M>(&self, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
-        C: GLWEInfos;
+        C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     fn gbfv_decrypt<P, C, S>(
         &self,

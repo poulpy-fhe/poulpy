@@ -23,15 +23,11 @@ use crate::layouts::{
 pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_encrypt_sk`]; may report less than the reference, never
     /// less than the body takes.
-    fn gbfv_encrypt_sk_tmp_bytes<C, P>(
-        module: &Module<Self>,
-        ct_infos: &C,
-        pt_infos: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
-    ) -> usize
+    fn gbfv_encrypt_sk_tmp_bytes<C, P, M>(module: &Module<Self>, ct_infos: &C, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
-        P: GLWEInfos;
+        P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_encrypt_sk_reference`](crate::reference::encryption::GBFVEncryptionReference::gbfv_encrypt_sk_reference)
@@ -53,9 +49,10 @@ pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_decrypt`]; may report less than the reference, never less
     /// than the body takes.
-    fn gbfv_decrypt_tmp_bytes<C>(module: &Module<Self>, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
+    fn gbfv_decrypt_tmp_bytes<C, M>(module: &Module<Self>, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
-        C: GLWEInfos;
+        C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_decrypt_reference`](crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_reference)
@@ -95,18 +92,22 @@ pub unsafe trait GBFVEncryptionImpl: Backend<ZnxWord = i64> {
 macro_rules! impl_gbfv_encryption_reference_full {
     ($be:ty) => {
         unsafe impl $crate::oep::GBFVEncryptionImpl for $be {
-            fn gbfv_encrypt_sk_tmp_bytes<C, P>(
+            fn gbfv_encrypt_sk_tmp_bytes<C, P, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
                 pt_infos: &P,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
             ) -> usize
             where
                 C: ::poulpy_core::layouts::GLWEInfos,
                 P: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
                 $crate::reference::encryption::GBFVEncryptionReference::gbfv_encrypt_sk_tmp_bytes_reference(
-                    module, ct_infos, pt_infos, ptxt_mod,
+                    module,
+                    ct_infos,
+                    pt_infos,
+                    ptxt_mod_infos,
                 )
             }
 
@@ -130,16 +131,19 @@ macro_rules! impl_gbfv_encryption_reference_full {
                 )
             }
 
-            fn gbfv_decrypt_tmp_bytes<C>(
+            fn gbfv_decrypt_tmp_bytes<C, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
             ) -> usize
             where
                 C: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
                 $crate::reference::encryption::GBFVEncryptionReference::gbfv_decrypt_tmp_bytes_reference(
-                    module, ct_infos, ptxt_mod,
+                    module,
+                    ct_infos,
+                    ptxt_mod_infos,
                 )
             }
 

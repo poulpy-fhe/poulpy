@@ -141,35 +141,38 @@ where
     res
 }
 
-/// Computes `dst = a b`, `b` prepared, in an arena of exactly its query.
+/// Computes `dst = a b`, `b` prepared through `ptxt_mod`, in an arena of exactly its query.
 pub(crate) fn mul_prepared_into<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     a: &GBFVCiphertextOwned<BE>,
     b: &GBFVLeftOperandPrepared<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
 ) -> Result<()>
 where
     BE: GBFVMulImpl,
 {
-    with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, a, b, tsk), |scratch| {
+    with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, a, b, ptxt_mod, tsk), |scratch| {
         module.gbfv_mul_prepared(dst, a, b, tsk, scratch)
     })
 }
 
-/// Computes `dst *= b`, `b` prepared, in an arena of exactly its query.
+/// Computes `dst *= b`, `b` prepared through `ptxt_mod`, in an arena of exactly its query.
 pub(crate) fn mul_prepared_assign<BE>(
     module: &Module<BE>,
     dst: &mut GBFVCiphertextOwned<BE>,
     b: &GBFVLeftOperandPrepared<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
 ) -> Result<()>
 where
     BE: GBFVMulImpl,
 {
-    with_scratch::<BE, _>(module.gbfv_mul_prepared_tmp_bytes(&*dst, &*dst, b, tsk), |scratch| {
-        module.gbfv_mul_prepared_assign(dst, b, tsk, scratch)
-    })
+    with_scratch::<BE, _>(
+        module.gbfv_mul_prepared_tmp_bytes(&*dst, &*dst, b, ptxt_mod, tsk),
+        |scratch| module.gbfv_mul_prepared_assign(dst, b, tsk, scratch),
+    )
 }
 
 /// Computes `dst = a^2`, in an arena of exactly its query.

@@ -3,8 +3,8 @@ use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
-    GBFVPlaintextToBackendRef,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
 };
 
 /// Backend contract of [`GBFVAddOps`](crate::api::GBFVAddOps).
@@ -40,13 +40,10 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
 
     /// Scratch bound of [`Self::gbfv_plaintext_scale`]; may report less than the reference,
     /// never less than the body takes.
-    fn gbfv_plaintext_scale_tmp_bytes<P>(
-        module: &Module<Self>,
-        pt_infos: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
-    ) -> usize
+    fn gbfv_plaintext_scale_tmp_bytes<P, M>(module: &Module<Self>, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
-        P: GLWEInfos;
+        P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
     /// [`gbfv_plaintext_scale_reference`](crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference)
@@ -125,15 +122,20 @@ macro_rules! impl_gbfv_add_reference_full {
                 $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, res, a, scratch)
             }
 
-            fn gbfv_plaintext_scale_tmp_bytes<P>(
+            fn gbfv_plaintext_scale_tmp_bytes<P, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 pt_infos: &P,
-                ptxt_mod: &$crate::layouts::GBFVPlaintextModulusPrepared<Self>,
+                ptxt_mod_infos: &M,
             ) -> usize
             where
                 P: ::poulpy_core::layouts::GLWEInfos,
+                M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_tmp_bytes_reference(module, pt_infos, ptxt_mod)
+                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_tmp_bytes_reference(
+                    module,
+                    pt_infos,
+                    ptxt_mod_infos,
+                )
             }
 
             fn gbfv_plaintext_scale<P>(

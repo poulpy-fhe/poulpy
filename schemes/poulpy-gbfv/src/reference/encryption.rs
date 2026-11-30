@@ -41,17 +41,15 @@ use crate::layouts::{
 /// [`impl_gbfv_encryption_reference_full!`](crate::impl_gbfv_encryption_reference_full)
 /// forwards to; an override reproduces them bit for bit.
 pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
-    /// Scratch of [`Self::gbfv_encrypt_sk_reference`]: the scaled message beside the larger
-    /// of its product and the core encryption.
-    fn gbfv_encrypt_sk_tmp_bytes_reference<C, P>(
-        &self,
-        ct_infos: &C,
-        pt_infos: &P,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-    ) -> usize
+    /// Scratch of [`Self::gbfv_encrypt_sk_reference`] for a ciphertext of the layout of
+    /// `ct_infos`, a plaintext of the layout of `pt_infos` and a plaintext modulus prepared at
+    /// the layout of `ptxt_mod_infos`: the scaled message beside the larger of its product and
+    /// the core encryption.
+    fn gbfv_encrypt_sk_tmp_bytes_reference<C, P, M>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
         P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         Self: GLWEEncryptSk<BE>
             + GLWEMulPreparedPlainSum<BE>
             + CnvOps<BE>
@@ -61,8 +59,8 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&ptxt_mod.scaled_layout()))
-            .checked_add(scale_tmp_bytes(self, pt_infos, ptxt_mod).max(self.glwe_encrypt_sk_tmp_bytes(ct_infos)))
+        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&ptxt_mod_infos.scaled_layout()))
+            .checked_add(scale_tmp_bytes(self, pt_infos, ptxt_mod_infos).max(self.glwe_encrypt_sk_tmp_bytes(ct_infos)))
             .expect("gbfv encryption: scratch size overflows usize")
     }
 
@@ -112,11 +110,13 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_decrypt_reference`]: the phase beside the larger of the core
-    /// decryption and the product by `t` with its output and normalization.
-    fn gbfv_decrypt_tmp_bytes_reference<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    /// Scratch of [`Self::gbfv_decrypt_reference`] for a ciphertext of the layout of `ct_infos`
+    /// and a plaintext modulus prepared at the layout of `ptxt_mod_infos`: the phase beside the
+    /// larger of the core decryption and the product by `t` with its output and normalization.
+    fn gbfv_decrypt_tmp_bytes_reference<C, M>(&self, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         Self: GLWEDecrypt<BE>
             + GLWEMulPreparedPlainSum<BE>
             + CnvOps<BE>
@@ -128,7 +128,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + VecZnxNormalizeTmpBytes,
     {
         let phase: GLWEPlaintextLayout = phase_layout(ct_infos);
-        let x: GLWEPlaintextLayout = ptxt_mod.t_layout();
+        let x: GLWEPlaintextLayout = ptxt_mod_infos.t_layout();
         let phase_size: usize = phase.size();
         let phase_prepared: usize = self.cnv_pvec_left_bytes_of(phase.n().as_usize(), 1, phase_size, PrepareHint::OneShot);
         let steps: usize = glwe_left_operand_prepare_tmp_bytes(self, phase_size, &phase)
@@ -315,18 +315,24 @@ fn phase_layout<C: GLWEInfos>(ct_infos: &C) -> GLWEPlaintextLayout {
 
 impl<BE: Backend<ZnxWord = i64>> GBFVEncryptionReference<BE> for Module<BE> {}
 
-/// Scratch of [`scale`] for a plaintext of the layout of `pt_infos`.
-pub(crate) fn scale_tmp_bytes<BE, M, P>(module: &M, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+/// Scratch of [`scale`] for a plaintext of the layout of `pt_infos` through a plaintext modulus
+/// prepared at the layout of `ptxt_mod_infos`.
+pub(crate) fn scale_tmp_bytes<BE, M, P, Q>(module: &M, pt_infos: &P, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
     P: GLWEInfos,
+    Q: GBFVPlaintextModulusPreparedInfos,
 {
     let pt_size: usize = pt_infos.size();
     let pt_prepared: usize =
         module.cnv_pvec_right_bytes_of(pt_infos.n().as_usize().max(BE::MIN_DEGREE), 1, pt_size, PrepareHint::OneShot);
-    let product: usize = glwe_right_operand_prepare_tmp_bytes(module, pt_size, pt_infos)
-        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&ptxt_mod.scaled_layout(), ptxt_mod.tau_layout().size(), pt_size));
+    let product: usize =
+        glwe_right_operand_prepare_tmp_bytes(module, pt_size, pt_infos).max(module.glwe_mul_prepared_plain_sum_tmp_bytes(
+            &ptxt_mod_infos.scaled_layout(),
+            ptxt_mod_infos.tau_layout().size(),
+            pt_size,
+        ));
     BE::scratch_aligned(pt_prepared)
         .checked_add(product)
         .expect("gbfv encryption: scratch size overflows usize")
@@ -369,17 +375,19 @@ pub(crate) fn scale<BE, M, R, P>(
     );
 }
 
-/// Scratch of [`times_t`] for a torus plaintext of the layout of `y_infos`.
-pub(crate) fn times_t_tmp_bytes<BE, M, Y>(module: &M, y_infos: &Y, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+/// Scratch of [`times_t`] for a torus plaintext of the layout of `y_infos` through a plaintext
+/// modulus prepared at the layout of `ptxt_mod_infos`.
+pub(crate) fn times_t_tmp_bytes<BE, M, Y, Q>(module: &M, y_infos: &Y, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
     Y: GLWEInfos,
+    Q: GBFVPlaintextModulusPreparedInfos,
 {
     let y_size: usize = y_infos.size();
     let y_prepared: usize = module.cnv_pvec_left_bytes_of(y_infos.n().as_usize(), 1, y_size, PrepareHint::OneShot);
     let product: usize = glwe_left_operand_prepare_tmp_bytes(module, y_size, y_infos)
-        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&ptxt_mod.t_layout(), y_size, ptxt_mod.t_layout().size()));
+        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(&ptxt_mod_infos.t_layout(), y_size, ptxt_mod_infos.t_layout().size()));
     BE::scratch_aligned(y_prepared)
         .checked_add(product)
         .expect("gbfv: scratch size overflows usize")

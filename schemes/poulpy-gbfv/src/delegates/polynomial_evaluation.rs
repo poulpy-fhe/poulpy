@@ -17,7 +17,8 @@ use crate::{
     },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef,
+        GBFVPolynomialPrepared,
     },
     oep::GBFVPolynomialEvaluationImpl,
 };
@@ -44,20 +45,21 @@ where
         + GLWEPlaintextBytesOf<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
         x_infos: &A,
         poly: &GBFVPolynomialPrepared<BE>,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+        ptxt_mod_infos: &M,
         tsk: &T,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod, tsk)
+        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod_infos, tsk)
     }
 
     fn gbfv_polynomial_eval<D, A, H>(
@@ -100,8 +102,11 @@ where
         + GLWEPlaintextBytesOf<BE>,
     GBFVCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
 {
-    fn gbfv_polynomial_prepare_host_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
-        BE::gbfv_polynomial_prepare_host_tmp_bytes(self, ptxt_mod)
+    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
+    where
+        M: GBFVPlaintextModulusPreparedInfos,
+    {
+        BE::gbfv_polynomial_prepare_host_tmp_bytes(self, ptxt_mod_infos)
     }
 
     fn gbfv_polynomial_prepare_host<P>(

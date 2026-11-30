@@ -19,8 +19,8 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
-        GBFVPlaintextToBackendRef,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
         validation::{check_add_operands, check_add_pt_operands, check_plaintext_prepare_operands, check_scratch},
     },
     reference::encryption::{scale, scale_tmp_bytes},
@@ -91,13 +91,15 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     }
 
     /// Scratch of [`Self::gbfv_plaintext_scale_reference`] for a plaintext of the layout of
-    /// `pt_infos`: the product by the inverse of `t`.
-    fn gbfv_plaintext_scale_tmp_bytes_reference<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    /// `pt_infos` through a plaintext modulus prepared at the layout of `ptxt_mod_infos`: the
+    /// product by the inverse of `t`.
+    fn gbfv_plaintext_scale_tmp_bytes_reference<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        scale_tmp_bytes(self, pt_infos, ptxt_mod)
+        scale_tmp_bytes(self, pt_infos, ptxt_mod_infos)
     }
 
     /// Scales the plaintext `pt` into `res` as the addend of the ciphertexts of the layout

@@ -181,9 +181,9 @@ where
         mul_assign(module, &mut acc, ct_b, &prepared, &tsk).unwrap();
         let b: GBFVLeftOperandPrepared<BE> = prepare_ciphertext(module, ct_b, &prepared);
         let mut res_prepared: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        mul_prepared_into(module, &mut res_prepared, ct_a, &b, &tsk).unwrap();
+        mul_prepared_into(module, &mut res_prepared, ct_a, &b, &prepared, &tsk).unwrap();
         let mut acc_prepared: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);
-        mul_prepared_assign(module, &mut acc_prepared, &b, &tsk).unwrap();
+        mul_prepared_assign(module, &mut acc_prepared, &b, &prepared, &tsk).unwrap();
         let mut res_square: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         square_into(module, &mut res_square, ct_a, &prepared, &tsk).unwrap();
         let mut acc_square: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_b);

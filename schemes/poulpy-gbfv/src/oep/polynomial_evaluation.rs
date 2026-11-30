@@ -11,7 +11,8 @@ use crate::{
     api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef,
+        GBFVPolynomialPrepared,
     },
     oep::{
         GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl,
@@ -34,11 +35,12 @@ use crate::{
 pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVModSwitchImpl {
     /// Default body: `gbfv_polynomial_prepare_host_tmp_bytes_derived`, the largest query of the
     /// operations [`Self::gbfv_polynomial_prepare_host`] runs.
-    fn gbfv_polynomial_prepare_host_tmp_bytes(module: &Module<Self>, ptxt_mod: &GBFVPlaintextModulusPrepared<Self>) -> usize
+    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(module: &Module<Self>, ptxt_mod_infos: &M) -> usize
     where
+        M: GBFVPlaintextModulusPreparedInfos,
         Module<Self>: GLWEMulPlain<Self>,
     {
-        gbfv_polynomial_prepare_host_tmp_bytes_derived(module, ptxt_mod)
+        gbfv_polynomial_prepare_host_tmp_bytes_derived(module, ptxt_mod_infos)
     }
 
     /// Default body: `gbfv_polynomial_prepare_host_derived`, which scales `el` with
@@ -68,21 +70,22 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
     /// Default body: `gbfv_polynomial_eval_tmp_bytes_derived`, the copy of `x` and the
     /// powers the evaluation of `poly` stores beside the largest query of the operations
     /// [`Self::gbfv_polynomial_eval`] runs.
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, T>(
+    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         module: &Module<Self>,
         res_infos: &R,
         x_infos: &A,
         poly: &GBFVPolynomialPrepared<Self>,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<Self>,
+        ptxt_mod_infos: &M,
         tsk: &T,
     ) -> usize
     where
         Module<Self>: GBFVLeftOperandPreparedFactory<Self> + GLWEShift<Self>,
         R: GLWEInfos,
         A: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        gbfv_polynomial_eval_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod, tsk)
+        gbfv_polynomial_eval_tmp_bytes_derived(module, res_infos, x_infos, poly, ptxt_mod_infos, tsk)
     }
 
     /// Default body: `gbfv_polynomial_eval_derived`, the powers by `gbfv_square` and

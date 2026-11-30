@@ -5,8 +5,8 @@ use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
-    GBFVPlaintextToBackendRef,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaled, GBFVPlaintextToBackendRef,
 };
 
 /// Ciphertext and plaintext addition.
@@ -76,15 +76,18 @@ pub trait GBFVAddOps<BE: Backend> {
     where
         D: GBFVCiphertextToBackendMut<BE>;
 
-    /// Scratch of [`Self::gbfv_plaintext_scale`] for a plaintext of the layout of `pt_infos`.
+    /// Scratch of [`Self::gbfv_plaintext_scale`] for a plaintext of the layout of `pt_infos`
+    /// and a plaintext modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext
+    /// modulus or its layout).
     ///
     /// # Panics
     ///
-    /// As the core product it sizes, when `pt_infos` has another `base2k` than `ptxt_mod`
-    /// serves or a degree that does not embed into the ciphertext degree.
-    fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    /// As the core product it sizes, when `pt_infos` has another `base2k` than
+    /// `ptxt_mod_infos` or a degree that does not embed into the ciphertext degree.
+    fn gbfv_plaintext_scale_tmp_bytes<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
-        P: GLWEInfos;
+        P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos;
 
     /// Scales the plaintext `pt` into `res` as the addend of the ciphertexts of the layout
     /// `ptxt_mod` is prepared for: `round_k(pt tau)`, as encryption scales it. As in

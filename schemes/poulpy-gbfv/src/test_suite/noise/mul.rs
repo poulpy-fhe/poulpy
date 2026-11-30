@@ -662,7 +662,7 @@ where
         ] {
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             dirty::<BE>(&mut res, 0x5A);
-            mul_prepared_into(module, &mut res, a, &b, &tsk).unwrap();
+            mul_prepared_into(module, &mut res, a, &b, &prepared, &tsk).unwrap();
             check(
                 &res,
                 &unprepared(&layout, a),
@@ -674,7 +674,7 @@ where
 
         let m_ab: Vec<IBig> = negacyclic_product(&messages[0], &messages[1]);
         let mut acc: GBFVCiphertextOwned<BE> = copy_ciphertext(module, ct_a);
-        mul_prepared_assign(module, &mut acc, &b, &tsk).unwrap();
+        mul_prepared_assign(module, &mut acc, &b, &prepared, &tsk).unwrap();
         check(&acc, &unprepared(&layout, ct_a), &prepared, &m_ab, "assign");
 
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -682,7 +682,7 @@ where
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
         let mut res_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
         dirty::<BE>(&mut res_narrow, 0xA5);
-        mul_prepared_into(module, &mut res_narrow, &twice, &b, &tsk).unwrap();
+        mul_prepared_into(module, &mut res_narrow, &twice, &b, &prepared, &tsk).unwrap();
         check(
             &res_narrow,
             &unprepared(&narrow, &twice),
@@ -834,7 +834,7 @@ where
 
     // Multiplication by a prepared ciphertext.
     let b: GBFVLeftOperandPrepared<BE> = prepare_ciphertext(module, &ct, &prepared);
-    let bytes: usize = module.gbfv_mul_prepared_tmp_bytes(&layout, &layout, &b, &tsk);
+    let bytes: usize = module.gbfv_mul_prepared_tmp_bytes(&layout, &layout, &b, &prepared, &tsk);
     let into =
         |dst: &mut GBFVCiphertextOwned<BE>,
          a: &GBFVCiphertextOwned<BE>,
@@ -953,7 +953,6 @@ where
 {
     use crate::reference::mul::{
         SPARSE_T_MAX_TERMS, scale_by_t_dense, scale_by_t_dense_tmp_bytes, scale_by_t_sparse, scale_by_t_sparse_tmp_bytes,
-        scaled_by_t,
     };
     let mut sources: EncryptionSources = EncryptionSources::new(0x15);
     let n: usize = module.n();
@@ -977,7 +976,7 @@ where
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         add_into(module, &mut twice, &ct, &ct).unwrap();
         for (a, form) in [(&ct, "fresh"), (&twice, "unnormalized")] {
-            let scaled = scaled_by_t(a, &prepared);
+            let scaled = prepared.scaled_by_t_layout(a);
             let mut sparse: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&scaled);
             let mut dense: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&scaled);
             dirty::<BE>(&mut sparse, 0x5A);

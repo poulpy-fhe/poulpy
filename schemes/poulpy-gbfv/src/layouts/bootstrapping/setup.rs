@@ -504,9 +504,8 @@ where
 {
     /// Scratch of [`Self::prepare`] for the ciphertexts of the layout of `ct_infos`: the largest
     /// of the preparations of the stages, of the plaintext modulus of the polynomial, of the
-    /// polynomial, and of the plaintext modulus and the multiplier of each unfolded constant.
-    /// The queries of the polynomial and of the multipliers take a prepared plaintext modulus,
-    /// so this allocates them, unprepared, at their layouts.
+    /// polynomial, and of the plaintext modulus and the multiplier of each unfolded constant,
+    /// each sized from the layouts they are prepared at.
     pub fn prepare_tmp_bytes<A: GLWEInfos>(&self, module: &Module<BE>, ct_infos: &A) -> usize {
         self.prepare_with_levels_tmp_bytes(module, ct_infos, &self.full_levels(ct_infos.k()))
     }
@@ -520,8 +519,7 @@ where
         levels: &GBFVBootstrappingLevels,
     ) -> usize {
         let layout: GBFVPlaintextModulusPreparedLayout = self.polynomial_ptxt_mod_layout(&layout_at(ct_infos, levels.poly_k));
-        let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
-        self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
+        self.prepare_query(module, ct_infos, &layout)
             .max(self.multipliers_query(module, ct_infos))
     }
 
@@ -533,11 +531,9 @@ where
             .filter_map(|(constant, which)| constant.map(|c| (c, which)))
             .map(|(constant, which)| {
                 let (ptxt_mod_layout, pt_layout) = self.multiplier_layouts(which, constant, ct_infos);
-                let ptxt_mod: GBFVPlaintextModulusPrepared<BE> =
-                    module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod_layout);
                 module
                     .gbfv_plaintext_modulus_prepare_host_tmp_bytes(&ptxt_mod_layout)
-                    .max(module.gbfv_right_operand_prepare_tmp_bytes(&pt_layout, &ptxt_mod))
+                    .max(module.gbfv_right_operand_prepare_tmp_bytes(&pt_layout, &ptxt_mod_layout))
             })
             .max()
             .unwrap_or(0)
@@ -548,14 +544,13 @@ where
         module: &Module<BE>,
         ct_infos: &A,
         layout: &GBFVPlaintextModulusPreparedLayout,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     ) -> usize {
         self.stc_maps
             .iter()
             .chain(&self.cts_maps)
             .map(|map| module.gbfv_linear_transformation_prepare_host_tmp_bytes(map, ct_infos.base2k()))
             .fold(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(layout), usize::max)
-            .max(module.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod))
+            .max(module.gbfv_polynomial_prepare_host_tmp_bytes(layout))
     }
 
     /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
@@ -653,7 +648,7 @@ where
         let mut ptxt_mod: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&layout);
         check_scratch(
             OP,
-            self.prepare_query(module, ct_infos, &layout, &ptxt_mod)
+            self.prepare_query(module, ct_infos, &layout)
                 .max(self.multipliers_query(module, ct_infos)),
             scratch.available(),
         )?;

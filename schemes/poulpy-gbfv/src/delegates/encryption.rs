@@ -19,12 +19,13 @@ use crate::{
 };
 
 impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
-    fn gbfv_encrypt_sk_tmp_bytes<C, P>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_encrypt_sk_tmp_bytes<C, P, M>(&self, ct_infos: &C, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
         P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        BE::gbfv_encrypt_sk_tmp_bytes(self, ct_infos, pt_infos, ptxt_mod)
+        BE::gbfv_encrypt_sk_tmp_bytes(self, ct_infos, pt_infos, ptxt_mod_infos)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -48,11 +49,12 @@ impl<BE: GBFVEncryptionImpl> GBFVEncryptOps<BE> for Module<BE> {
 }
 
 impl<BE: GBFVEncryptionImpl> GBFVDecryptOps<BE> for Module<BE> {
-    fn gbfv_decrypt_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_decrypt_tmp_bytes<C, M>(&self, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        BE::gbfv_decrypt_tmp_bytes(self, ct_infos, ptxt_mod)
+        BE::gbfv_decrypt_tmp_bytes(self, ct_infos, ptxt_mod_infos)
     }
 
     fn gbfv_decrypt<P, C, S>(

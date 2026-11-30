@@ -9,7 +9,7 @@ use crate::{
     api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
     },
     oep::GBFVMulImpl,
 };
@@ -50,21 +50,15 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         BE::gbfv_mul_pt_assign(self, res, pt, scratch)
     }
 
-    fn gbfv_mul_tmp_bytes<R, A, B, T>(
-        &self,
-        res_infos: &R,
-        a_infos: &A,
-        b_infos: &B,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        tsk: &T,
-    ) -> usize
+    fn gbfv_mul_tmp_bytes<R, A, B, M, T>(&self, res_infos: &R, a_infos: &A, b_infos: &B, ptxt_mod_infos: &M, tsk: &T) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
         B: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_mul_tmp_bytes(self, res_infos, a_infos, b_infos, ptxt_mod, tsk)
+        BE::gbfv_mul_tmp_bytes(self, res_infos, a_infos, b_infos, ptxt_mod_infos, tsk)
     }
 
     fn gbfv_mul<D, A, B, H>(
@@ -101,19 +95,14 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         BE::gbfv_mul_assign(self, res, a, ptxt_mod, tsk, scratch)
     }
 
-    fn gbfv_square_tmp_bytes<R, A, T>(
-        &self,
-        res_infos: &R,
-        a_infos: &A,
-        ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
-        tsk: &T,
-    ) -> usize
+    fn gbfv_square_tmp_bytes<R, A, M, T>(&self, res_infos: &R, a_infos: &A, ptxt_mod_infos: &M, tsk: &T) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_square_tmp_bytes(self, res_infos, a_infos, ptxt_mod, tsk)
+        BE::gbfv_square_tmp_bytes(self, res_infos, a_infos, ptxt_mod_infos, tsk)
     }
 
     fn gbfv_square<D, A, H>(
@@ -146,13 +135,22 @@ impl<BE: GBFVMulImpl> GBFVMulOps<BE> for Module<BE> {
         BE::gbfv_square_assign(self, res, ptxt_mod, tsk, scratch)
     }
 
-    fn gbfv_mul_prepared_tmp_bytes<R, A, T>(&self, res_infos: &R, a_infos: &A, b: &GBFVLeftOperandPrepared<BE>, tsk: &T) -> usize
+    fn gbfv_mul_prepared_tmp_bytes<R, A, B, M, T>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        ptxt_mod_infos: &M,
+        tsk: &T,
+    ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        B: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_mul_prepared_tmp_bytes(self, res_infos, a_infos, b, tsk)
+        BE::gbfv_mul_prepared_tmp_bytes(self, res_infos, a_infos, b_infos, ptxt_mod_infos, tsk)
     }
 
     fn gbfv_mul_prepared<D, A, H>(
@@ -190,11 +188,12 @@ impl<BE: GBFVMulImpl> GBFVRightOperandPreparedFactory<BE> for Module<BE>
 where
     Module<BE>: CnvPVecAlloc<BE> + CnvPVecBytesOf,
 {
-    fn gbfv_right_operand_prepare_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_right_operand_prepare_tmp_bytes<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         P: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        BE::gbfv_right_operand_prepare_tmp_bytes(self, pt_infos, ptxt_mod)
+        BE::gbfv_right_operand_prepare_tmp_bytes(self, pt_infos, ptxt_mod_infos)
     }
 
     fn gbfv_right_operand_prepare<P>(
@@ -210,8 +209,11 @@ where
         BE::gbfv_right_operand_prepare(self, res, pt, ptxt_mod, scratch)
     }
 
-    fn gbfv_right_operand_prepare_scaled_tmp_bytes(&self, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize {
-        BE::gbfv_right_operand_prepare_scaled_tmp_bytes(self, ptxt_mod)
+    fn gbfv_right_operand_prepare_scaled_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
+    where
+        M: GBFVPlaintextModulusPreparedInfos,
+    {
+        BE::gbfv_right_operand_prepare_scaled_tmp_bytes(self, ptxt_mod_infos)
     }
 
     fn gbfv_right_operand_prepare_scaled(
@@ -229,11 +231,12 @@ impl<BE: GBFVMulImpl> GBFVLeftOperandPreparedFactory<BE> for Module<BE>
 where
     Module<BE>: CnvPVecAlloc<BE> + CnvPVecBytesOf,
 {
-    fn gbfv_left_operand_prepare_tmp_bytes<C>(&self, ct_infos: &C, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
+    fn gbfv_left_operand_prepare_tmp_bytes<C, M>(&self, ct_infos: &C, ptxt_mod_infos: &M) -> usize
     where
         C: GLWEInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        BE::gbfv_left_operand_prepare_tmp_bytes(self, ct_infos, ptxt_mod)
+        BE::gbfv_left_operand_prepare_tmp_bytes(self, ct_infos, ptxt_mod_infos)
     }
 
     fn gbfv_left_operand_prepare<A>(

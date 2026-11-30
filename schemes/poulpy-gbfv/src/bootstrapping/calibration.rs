@@ -46,8 +46,8 @@ use crate::{
     layouts::{
         GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingSetup,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVPlaintext,
-        validation::check_scratch,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext,
+        ScratchArenaTakeGBFVPlaintext, validation::check_scratch,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
 };
@@ -152,14 +152,14 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let (pt, t_prepared) = self.calibration_plaintext(module, &layout);
+        let (pt, t_layout) = self.calibration_layouts(&layout);
         [
             self.generate_keys_tmp_bytes(module, keys_layout),
             keys_layout.prepare_tmp_bytes(module),
             self.prepare_tmp_bytes(module, &layout),
-            module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_prepared),
+            module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_layout),
             module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
-            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_prepared),
+            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_layout),
             // The seeds of a round, each on its own share.
             scratch_workers::<BE::TaskExecutor>(calibration.seeds)
                 * self.calibration_seed_tmp_bytes(module, prepared, keys_layout),
@@ -169,21 +169,30 @@ where
         .unwrap_or(0)
     }
 
-    /// The plaintext of the calibration's slots, at the subring's degree, and `t` allocated for it
-    /// and the ciphertexts of `layout`, unprepared.
+    /// The layouts of the plaintext of the calibration's slots, at the subring's degree, and of
+    /// `t` prepared for it and the ciphertexts of `layout`.
+    fn calibration_layouts(&self, layout: &GLWELayout) -> (GLWEPlaintextLayout, GBFVPlaintextModulusPreparedLayout) {
+        let pt: GLWEPlaintextLayout = GLWEPlaintextLayout {
+            n: Degree(self.params().dim as u32),
+            base2k: layout.base2k,
+            k: self.moduli().encoder().plaintext_min_k(),
+        };
+        let t_layout: GBFVPlaintextModulusPreparedLayout = self.moduli().t().prepared_layout(layout, pt.encoded_k());
+        (pt, t_layout)
+    }
+
+    /// The plaintext of the calibration's slots and `t` allocated for it and the ciphertexts of
+    /// `layout`, unprepared, at their [`Self::calibration_layouts`].
     fn calibration_plaintext(
         &self,
         module: &Module<BE>,
         layout: &GLWELayout,
     ) -> (GBFVPlaintextOwned<BE>, GBFVPlaintextModulusPrepared<BE>) {
-        let pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(
-            Degree(self.params().dim as u32),
-            layout.base2k,
-            self.moduli().encoder().plaintext_min_k(),
-        );
-        let t_prepared: GBFVPlaintextModulusPrepared<BE> =
-            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&self.moduli().t().prepared_layout(layout, pt.encoded_k()));
-        (pt, t_prepared)
+        let (pt, t_layout) = self.calibration_layouts(layout);
+        (
+            module.gbfv_plaintext_alloc(pt.n, pt.base2k, pt.k),
+            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&t_layout),
+        )
     }
 
     /// The arena share of one seed's run, aligned for a worker: the bootstrapped ciphertext, its
@@ -197,7 +206,7 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let (_, t_prepared) = self.calibration_plaintext(module, &layout);
+        let (_, t_layout) = self.calibration_layouts(&layout);
         let bootstrap: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, prepared, keys_layout);
         let pt_k: TorusPrecision =
             TorusPrecision((self.moduli().t().plaintext_min_k().as_u32()).next_multiple_of(layout.base2k.as_u32()));
@@ -213,7 +222,7 @@ where
                 + plaintext(layout.n)
                 + plaintext(Degree(self.params().dim as u32))
                 + bootstrap
-                    .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_prepared))
+                    .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_layout))
                     .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
                     .max(module.gbfv_noise_budget_host_tmp_bytes(&layout)),
         )
