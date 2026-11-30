@@ -93,7 +93,8 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// of the giant-step tree and a ciphertext per baby step at that layout, the largest query
     /// of the operations of the baby and giant steps at that layout, the copy into the
     /// destination aside, a product of a baby-step term or of a giant step together with its
-    /// temporary at that layout.
+    /// temporary at that layout, and the switches a drop runs at each precision below that of
+    /// `x`: a giant-step product into its factor, a baby step in place.
     fn gbfv_polynomial_eval_tmp_bytes_reference<R, A, M, T>(
         &self,
         res_infos: &R,
@@ -266,7 +267,17 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
     {
         let product: usize = BE::scratch_aligned(self.glwe_bytes_of_from_infos(x_infos));
         let giant: usize = BE::scratch_aligned(self.gbfv_left_operand_prepared_bytes_of_from_infos(x_infos, ptxt_mod_infos));
-        let mod_switch: usize = self.gbfv_mod_switch_tmp_bytes(x_infos, x_infos);
+        // The switches run at the precisions a drop leaves, any below that of `x`, whatever drop the
+        // polynomial is set to after the query: a giant-step product into its narrowed factor, and a
+        // baby step narrowed in place from the layout of `x` to that of its deepest power.
+        let mod_switch: usize = (1..=x_infos.k().as_u32())
+            .map(|k| {
+                let narrowed: GLWELayout = layout_at(x_infos, TorusPrecision(k));
+                self.gbfv_mod_switch_tmp_bytes(&narrowed, &narrowed)
+                    .max(self.gbfv_mod_switch_tmp_bytes(&narrowed, x_infos))
+            })
+            .max()
+            .unwrap_or(0);
         let mul_prepared: usize = self.gbfv_mul_prepared_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod_infos, tsk);
         let products: usize = self
             .gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod_infos, tsk)

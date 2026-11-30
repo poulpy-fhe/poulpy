@@ -320,7 +320,8 @@ where
 /// averaged over 8 independent draws (messages, secret, tensor key and encryption), is at most
 /// 1 bit: per draw the cost has a mean within 0.1 bit of zero and a standard deviation of about
 /// 0.45 bits (64 draws per modulus and drop), so 1 bit lies over 5 standard deviations of the
-/// average above its mean.
+/// average above its mean. The query does not depend on the drop, so an arena sized before the
+/// drop is set serves the evaluation with it.
 pub fn test_gbfv_polynomial_eval_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -343,10 +344,16 @@ where
                 .prepare_polynomial(&plain.f, Some(&plain.el), Parity::Odd, &plain.prepared)
                 .unwrap();
             assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
+            let bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk);
             let mut reference: Option<(Vec<UBig>, f64)> = None;
             for (step, drop) in [0u32, 4, 8].into_iter().enumerate() {
                 let context: String = format!("{label}, draw {draw}, drop {drop}");
                 poly.set_level_drop(TorusPrecision(drop));
+                assert_eq!(
+                    module.gbfv_polynomial_eval_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk),
+                    bytes,
+                    "{context}: the query depends on the drop"
+                );
                 let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct);
                 module
                     .evaluate_polynomial(&mut res, &ct, &poly, &plain.prepared, &tsk)
