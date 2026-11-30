@@ -10,6 +10,7 @@ use poulpy_core::{
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{GLWELayout, GLWESecretAlloc, GLWEToBackendMut, IntPolyInfos, LWEInfos, Parity, TorusPrecision},
     security::{RlweParams, SecretSpec, ValidateSecurity},
+    test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::{
     layouts::{CopyFromHost, CopyToHost, Module},
@@ -46,7 +47,6 @@ use crate::{
         grid::upload_ciphertext_digits,
         keys::{PreparedSecret, RawSecret},
         mul::copy_ciphertext,
-        with_scratch, with_wiped_scratch,
     },
 };
 
@@ -187,18 +187,23 @@ where
     layout.validate_security_128(&dense, &RlweParams).unwrap();
     keys_layout.validate_security_128(&secrets, &RlweParams).unwrap();
     let start = std::time::Instant::now();
-    let set = with_wiped_scratch::<BE, _>(setup.generate_keys_tmp_bytes(module, &keys_layout), |scratch| {
-        setup.generate_keys(
-            module,
-            &raw,
-            &keys_layout,
-            &mut Source::new([0x81; 32]),
-            &mut Source::new([0x82; 32]),
-            &mut Source::new([0x83; 32]),
-            scratch,
+    let mut set = None;
+    assert_wipes_scratch::<BE>(setup.generate_keys_tmp_bytes(module, &keys_layout), |scratch| {
+        set = Some(
+            setup
+                .generate_keys(
+                    module,
+                    &raw,
+                    &keys_layout,
+                    &mut Source::new([0x81; 32]),
+                    &mut Source::new([0x82; 32]),
+                    &mut Source::new([0x83; 32]),
+                    scratch,
+                )
+                .unwrap(),
         )
-    })
-    .unwrap();
+    });
+    let set = set.unwrap();
     let mut keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> =
         with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap();
     drop(set);
@@ -237,9 +242,9 @@ where
     let (pt, _) = flattened_plaintext(module, t, &embedded);
     let t_prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1)).unwrap();
+    encrypt(module, &mut ct, &pt, &t_prepared, &sk, &mut EncryptionSources::new(0xB1));
     ct.set_ptxt_mod(moduli.t().clone());
-    let before: f64 = noise_budget(module, &ct, &sk).unwrap();
+    let before: f64 = noise_budget(module, &ct, &sk);
 
     let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &layout, &prepared, &keys_layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -287,10 +292,10 @@ where
         "the result records the setup's t"
     );
     assert!(dst.noise().is_none(), "no noise estimate");
-    let after: f64 = noise_budget(module, &dst, &sk).unwrap();
+    let after: f64 = noise_budget(module, &dst, &sk);
     eprintln!("{name}: noise budget {before:.1} bits before, {after:.1} bits after, of {BOOT_K}");
 
-    let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, BOOT_BASE2K).unwrap();
+    let decrypted: Vec<IBig> = decrypt(module, &dst, &t_prepared, &sk, BOOT_BASE2K);
     let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
         .unwrap()
         .into_iter()
@@ -321,13 +326,13 @@ where
         ciphertext_state::<BE>(&ct) == input,
         "the schedule leaves the ciphertext unchanged"
     );
-    let leveled_after: f64 = noise_budget(module, &leveled_dst, &sk).unwrap();
+    let leveled_after: f64 = noise_budget(module, &leveled_dst, &sk);
     eprintln!(
         "{name}: noise budget {leveled_after:.1} bits after bootstrapping on the schedule, of {}",
         out_layout.k.as_usize()
     );
     let t_out: GBFVPlaintextModulusPrepared<BE> = prepare(module, t, &out_layout, pt.encoded_k());
-    let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K).unwrap();
+    let decrypted: Vec<IBig> = decrypt(module, &leveled_dst, &t_out, &sk, BOOT_BASE2K);
     let result: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
         .unwrap()
         .into_iter()
@@ -349,7 +354,7 @@ where
     let bootstraps = |input: &GBFVCiphertextOwned<BE>| -> bool {
         let mut out: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         magma_bootstrap(module, &prepared, &mut out, input, &keys, bytes).unwrap();
-        let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K).unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, &out, &t_prepared, &sk, BOOT_BASE2K);
         let slots: Vec<UBig> = retrieve(module, moduli.encoder(), &decrypted, sparsity)
             .unwrap()
             .into_iter()
@@ -372,7 +377,7 @@ where
         upload_ciphertext_digits::<BE>(&mut noisy, &digits);
         GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
         noisy.set_ptxt_mod(moduli.t().clone());
-        let budget: f64 = noise_budget(module, &noisy, &sk).unwrap();
+        let budget: f64 = noise_budget(module, &noisy, &sk);
         let ok: bool = bootstraps(&noisy);
         eprintln!(
             "{name}: input noise 2^{level}, budget {budget:.1} bits: {}",
@@ -606,8 +611,7 @@ where
             &prepare(module, input, &boot.layout, pt.encoded_k()),
             boot.sk(),
             &mut EncryptionSources::new(0x82),
-        )
-        .unwrap();
+        );
         ct.set_ptxt_mod(input.clone());
 
         for map in boot.prepared.cts_maps() {
@@ -632,8 +636,7 @@ where
             &prepare(module, output, &boot.layout, TorusPrecision(64)),
             boot.sk(),
             CT_BASE2K,
-        )
-        .unwrap();
+        );
         let subring: Vec<IBig> = decrypted.into_iter().step_by(n / dim).collect();
         let got: Vec<UBig> = retrieve(module, moduli.encoder(), &subring, 1).unwrap();
         for k in 0..nb {
@@ -728,7 +731,7 @@ where
             let vector: Vec<UBig> = bootstrapping_input(&variant, nb, &p, 0xC1);
             let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC2);
             let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
-            let plain_budget: f64 = noise_budget(module, &plain, boot.sk()).unwrap();
+            let plain_budget: f64 = noise_budget(module, &plain, boot.sk());
 
             let levels: GBFVBootstrappingLevels = small_levels(
                 matches!(variant, GBFVBootstrappingVariant::Ring { .. }),
@@ -752,7 +755,7 @@ where
                 bootstrapped_slots(&variant, &vector, &p),
                 "{context}: the slots"
             );
-            let budget: f64 = noise_budget(module, &out, boot.sk()).unwrap();
+            let budget: f64 = noise_budget(module, &out, boot.sk());
             assert!(
                 fresh_passes(
                     budget,

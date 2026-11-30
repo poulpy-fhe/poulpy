@@ -16,16 +16,14 @@ use poulpy_core::{
         GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
         GLWETensorKeyPrepared, TorusPrecision,
     },
+    test_suite::with_scratch,
 };
 use poulpy_hal::{
     layouts::{Backend, CopyFromHost, CopyToHost, Module},
     source::Source,
 };
 
-use crate::test_suite::helpers::{
-    encryption::{CT_BASE2K, GBFVEncryptionTestModule, HAMMING_WEIGHT},
-    with_scratch,
-};
+use crate::test_suite::helpers::encryption::{CT_BASE2K, GBFVEncryptionTestModule, HAMMING_WEIGHT};
 
 /// A prepared tensor key of the secret [`secret`] samples from `seed` for `layout`, covering
 /// products of width `k_in`, in digits of one limb: [`tensor_key_raw`] prepared.

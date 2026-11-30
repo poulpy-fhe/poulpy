@@ -44,7 +44,7 @@ where
             let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, seed + index as u64, 52), CT_BASE2K);
             let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
             ct
         })
     }

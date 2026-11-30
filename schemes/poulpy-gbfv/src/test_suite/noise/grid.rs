@@ -153,8 +153,7 @@ where
             &prepare(module, &t, &in_layout, pt.encoded_k()),
             &sk,
             &mut sources,
-        )
-        .unwrap();
+        );
         for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
             let m: IBig = IBig::from(modulus.characteristic().clone());
             let context: String = format!("p={p}, M={m}");
@@ -162,7 +161,7 @@ where
             let mut raised: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
             round_to_grid(module, &grid, &mut raised, &ct).unwrap();
             let prepared = prepare(module, &modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
-            let decrypted: Vec<IBig> = decrypt(module, &raised, &prepared, &sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &raised, &prepared, &sk, CT_BASE2K);
             for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
                 let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
                 assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");

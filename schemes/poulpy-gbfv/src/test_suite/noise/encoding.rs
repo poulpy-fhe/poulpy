@@ -2,7 +2,10 @@
 //! scratch budgets and their refusals.
 
 use dashu_int::{IBig, UBig, ops::BitTest};
-use poulpy_core::layouts::{Base2K, Degree, TorusPrecision};
+use poulpy_core::{
+    layouts::{Base2K, Degree, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -16,7 +19,7 @@ use crate::{
             digits, download_host_plaintext, download_host_residues, embed, evaluate, plaintext, plaintext_holding,
             pseudo_random, reduced, retrieve, upload_host_plaintext, with_residues,
         },
-        magma_encoder, magma_modulus, wide_encoder, with_scratch,
+        magma_encoder, magma_modulus, wide_encoder,
     },
 };
 

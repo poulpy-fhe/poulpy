@@ -3,7 +3,10 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use dashu_int::{IBig, UBig};
-use poulpy_core::layouts::{Degree, GLWELayout, Parity};
+use poulpy_core::{
+    layouts::{Degree, GLWELayout, Parity},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -28,7 +31,6 @@ use crate::{
         encryption::ct_layout,
         linear_transformation::precompute_linear_transformation_at,
         polynomial_evaluation::centered,
-        with_scratch,
     },
 };
 

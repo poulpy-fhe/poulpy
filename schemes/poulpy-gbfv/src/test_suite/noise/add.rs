@@ -2,7 +2,10 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision};
+use poulpy_core::{
+    layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -20,7 +23,7 @@ use crate::{
             CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, assert_decrypts_to, ct_layout, ct_layout_at, decrypt, dirty,
             embedded, encrypt, encryption_moduli, prepare, secret,
         },
-        magma_modulus, with_scratch,
+        magma_modulus,
     },
 };
 
@@ -59,7 +62,7 @@ where
         let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt_k);
         let encrypted = |pt: &GBFVPlaintextOwned<BE>, sources: &mut EncryptionSources| {
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, pt, &prepared, &sk, sources).unwrap();
+            encrypt(module, &mut ct, pt, &prepared, &sk, sources);
             ct
         };
         let (ct_a, ct_b) = (encrypted(&pt_a, &mut sources), encrypted(&pt_b, &mut sources));
@@ -73,7 +76,7 @@ where
             assert!(ct.noise().is_none(), "{context}: the sum keeps no noise estimate");
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, ct, prepared, &sk, CT_BASE2K).unwrap(),
+                &decrypt(module, ct, prepared, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(message).unwrap(),
                 &context,
             );
@@ -101,7 +104,7 @@ where
         );
 
         let mut acc_narrow: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
-        encrypt(module, &mut acc_narrow, &pt_b, &prepared_narrow, &sk, &mut sources).unwrap();
+        encrypt(module, &mut acc_narrow, &pt_b, &prepared_narrow, &sk, &mut sources);
         add_assign(module, &mut acc_narrow, &res).unwrap();
         check(
             &acc_narrow,
@@ -128,7 +131,7 @@ where
         let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 1, 20), CT_BASE2K);
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&magma_modulus(), &mut sources);
@@ -237,7 +240,7 @@ where
             let pt_b_scaled: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt_b, &prepared);
             let pt_b_scaled_narrow: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt_b, &prepared_narrow);
             let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
             let m_ab: Vec<IBig> = sum(&m_a, &embedded(&m_b, n));
             let check =
                 |ct: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
@@ -250,7 +253,7 @@ where
                     assert!(ct.noise().is_none(), "{context}: the sum keeps no noise estimate");
                     assert_decrypts_to(
                         ptxt_mod,
-                        &decrypt(module, ct, prepared, &sk, CT_BASE2K).unwrap(),
+                        &decrypt(module, ct, prepared, &sk, CT_BASE2K),
                         &ptxt_mod.flatten(message).unwrap(),
                         &context,
                     );
@@ -262,7 +265,7 @@ where
             check(&res, &prepared, &m_ab, "into");
 
             let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut acc, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut acc, &pt_a, &prepared, &sk, &mut sources);
             add_pt_assign(module, &mut acc, &pt_b_scaled).unwrap();
             check(&acc, &prepared, &m_ab, "assign");
 
@@ -363,7 +366,7 @@ where
     let pt_scaled: GBFVPlaintextScaled<BE> = scale_plaintext(module, &pt, &prepared);
     let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);

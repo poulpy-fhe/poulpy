@@ -8,9 +8,12 @@ use dashu_int::{
     fast_div::ConstDivisor,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{
-    Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, galois_at,
-    galois_from_parts, galois_parts,
+use poulpy_core::{
+    layouts::{
+        Base2K, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, galois_at,
+        galois_from_parts, galois_parts,
+    },
+    test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module};
 
@@ -37,7 +40,7 @@ use crate::{
         linear_transformation::precompute_linear_transformation_at,
         magma_modulus,
         mul::negacyclic_product,
-        wide_encoder, with_scratch,
+        wide_encoder,
     },
 };
 
@@ -522,13 +525,13 @@ where
                     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, message, CT_BASE2K);
                     let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
                     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+                    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources);
                     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                     dirty::<BE>(&mut res, 0x5A);
                     apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
                     assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
                     assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
-                    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+                    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
                     let want: Vec<IBig> = evaluate_linear_transformation_host(&map, message);
                     assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
                     if std::ptr::eq(message, &periodic) {
@@ -561,11 +564,11 @@ where
     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &periodic, CT_BASE2K);
     let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+    encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources);
     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     dirty::<BE>(&mut res, 0x5A);
     apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
-    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+    let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
     let want: Vec<IBig> = evaluate_linear_transformation_host(&map, &periodic);
     assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), "map of degree 4");
     let expected: Vec<UBig> = (0..n).map(|k| mv[k % 4].clone()).collect();
@@ -592,12 +595,12 @@ where
             let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
             let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n.into()));
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources);
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             dirty::<BE>(&mut res, 0x5A);
             apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
-            let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+            let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
             // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
             let want: Vec<IBig> = evaluate_linear_transformation_unreduced(&map, &message);
             assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
@@ -620,12 +623,12 @@ where
         let prepared: GBFVLinearTransformationPrepared<BE> = prepare_linear_transformation(module, &map);
         let keys = automorphism_keys(module, &layout, 1, &prepared.galois_elements(n.into()));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources);
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         dirty::<BE>(&mut res, 0x5A);
         apply_linear_transformation(module, &mut res, &ct, &prepared, &keys).unwrap();
         assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
-        let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+        let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
         let want: Vec<IBig> = evaluate_linear_transformation_unreduced(&map, &message);
         assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
     }
@@ -693,13 +696,13 @@ where
                 let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &message, CT_BASE2K);
                 let ptxt_mod: GBFVPlaintextModulusPrepared<BE> = prepare(module, &t, &layout, pt.encoded_k());
                 let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources).unwrap();
+                encrypt(module, &mut ct, &pt, &ptxt_mod, &sk, &mut sources);
                 for map in &prepared {
                     let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                     apply_linear_transformation(module, &mut res, &ct, map, &keys).unwrap();
                     ct = res;
                 }
-                let got: Vec<IBig> = decrypt(module, &ct, &ptxt_mod, &sk, CT_BASE2K).unwrap();
+                let got: Vec<IBig> = decrypt(module, &ct, &ptxt_mod, &sk, CT_BASE2K);
                 let want: Vec<IBig> = maps
                     .iter()
                     .fold(message.clone(), |x, map| evaluate_linear_transformation_host(map, &x));
@@ -758,7 +761,7 @@ where
         let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(layout.n.as_usize(), 3, 20), CT_BASE2K);
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&t, &layout, &mut sources);

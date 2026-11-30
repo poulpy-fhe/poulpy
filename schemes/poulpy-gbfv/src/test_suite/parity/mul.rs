@@ -51,7 +51,7 @@ where
         let pt_a: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, index as u64, 52), CT_BASE2K);
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt_a.encoded_k());
         let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
         ct_a
     }
 
@@ -151,7 +151,7 @@ where
         let tsk = tensor_key_raw(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
         let cts = pts.each_ref().map(|pt| {
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources);
             ct
         });
         (cts, tsk)

@@ -5,7 +5,10 @@ use dashu_int::{
     IBig, UBig,
     ops::{BitTest, UnsignedAbs},
 };
-use poulpy_core::layouts::{Base2K, Degree, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision};
+use poulpy_core::{
+    layouts::{Base2K, Degree, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena, ZnxView};
 
 use crate::{
@@ -17,7 +20,7 @@ use crate::{
     },
     numerics::reduce,
     oep::GBFVEncodingImpl,
-    test_suite::helpers::{BASE2K, pow_mod, with_scratch},
+    test_suite::helpers::{BASE2K, pow_mod},
 };
 
 /// Deterministic signed values of at least `bits + 8` bits, in whole 32-bit words above

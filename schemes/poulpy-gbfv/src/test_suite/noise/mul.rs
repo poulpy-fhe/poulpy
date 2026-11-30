@@ -8,6 +8,7 @@ use poulpy_core::{
     GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate,
     api::GLWEBytesOf,
     layouts::{GLWELayout, GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
+    test_suite::with_scratch,
 };
 use poulpy_hal::{
     api::{CnvOps, CnvPVecBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes},
@@ -37,7 +38,6 @@ use crate::{
             MUL_K, copy_ciphertext, mul_assign, mul_into, mul_prepared_assign, mul_prepared_into, mul_pt_assign, mul_pt_into,
             negacyclic_product, prepare_ciphertext, prepare_plaintext, square_assign, square_into,
         },
-        with_scratch,
     },
 };
 
@@ -73,7 +73,7 @@ where
             let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &narrow, pt_k);
             let pt_b_prepared: GBFVRightOperandPrepared<BE> = prepare_plaintext(module, &pt_b, &prepared);
             let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
             let m_ab: Vec<IBig> = negacyclic_product(&m_a, &embedded(&m_b, n));
             let context = |form: &str| format!("t={:?}, pt_n={pt_n}, {form}", ptxt_mod.ptxt_mod());
             let check =
@@ -91,7 +91,7 @@ where
                     );
                     assert_decrypts_to(
                         ptxt_mod,
-                        &decrypt(module, ct, prepared, &sk, CT_BASE2K).unwrap(),
+                        &decrypt(module, ct, prepared, &sk, CT_BASE2K),
                         &ptxt_mod.flatten(message).unwrap(),
                         &context,
                     );
@@ -101,7 +101,7 @@ where
             dirty::<BE>(&mut res, 0x5A);
             mul_pt_into(module, &mut res, &ct_a, &pt_b_prepared).unwrap();
             check(&res, &prepared, &m_ab, "into");
-            let drop: f64 = noise_budget(module, &ct_a, &sk).unwrap() - noise_budget(module, &res, &sk).unwrap();
+            let drop: f64 = noise_budget(module, &ct_a, &sk) - noise_budget(module, &res, &sk);
             assert!(
                 drop <= (n as f64 * norm_1).log2() + 1e-9,
                 "{}: the product costs {drop} bits of budget",
@@ -123,7 +123,7 @@ where
             );
 
             let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut acc, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut acc, &pt_a, &prepared, &sk, &mut sources);
             mul_pt_assign(module, &mut acc, &pt_b_prepared).unwrap();
             check(&acc, &prepared, &m_ab, "assign");
 
@@ -226,7 +226,7 @@ where
     let pt_prepared: GBFVRightOperandPrepared<BE> = prepare_plaintext(module, &pt, &prepared);
     let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
@@ -336,7 +336,7 @@ where
                 "{context}: the prepared plaintext records t"
             );
             let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut ct_a, &pt_a, &prepared, &sk, &mut sources);
             let mut want: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             mul_pt_into(module, &mut want, &ct_a, &prepare_plaintext(module, &pt_b, &prepared)).unwrap();
             let mut got: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -439,7 +439,7 @@ where
         let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
         let encrypted = |pt: &GBFVPlaintextOwned<BE>, sources: &mut EncryptionSources| {
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut ct, pt, &prepared, &sk, sources).unwrap();
+            encrypt(module, &mut ct, pt, &prepared, &sk, sources);
             ct
         };
         let (ct_a, ct_b) = (encrypted(&pt_a, &mut sources), encrypted(&pt_b, &mut sources));
@@ -458,12 +458,12 @@ where
                 "{context}: the product is normalized"
             );
             assert!(
-                noise_budget(module, ct, &sk).unwrap() > 0.0,
+                noise_budget(module, ct, &sk) > 0.0,
                 "{context}: the product has no budget left"
             );
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, ct, prepared, &sk, CT_BASE2K).unwrap(),
+                &decrypt(module, ct, prepared, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(message).unwrap(),
                 &context,
             );
@@ -515,7 +515,7 @@ where
     let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
     let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
@@ -627,7 +627,7 @@ where
             .iter()
             .map(|pt| {
                 let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
+                encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources);
                 ct
             })
             .collect();
@@ -645,7 +645,7 @@ where
             );
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, got, prepared, &sk, CT_BASE2K).unwrap(),
+                &decrypt(module, got, prepared, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(message).unwrap(),
                 &context,
             );
@@ -712,7 +712,7 @@ where
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
         let tsk = tensor_key(module, &layout, 1, MUL_K + prepared.t_k().as_usize());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         add_into(module, &mut twice, &ct, &ct).unwrap();
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
@@ -724,7 +724,7 @@ where
             mul_into(module, &mut want, a, a, &prepared, &tsk).unwrap();
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, &want, &prepared, &sk, CT_BASE2K).unwrap(),
+                &decrypt(module, &want, &prepared, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(&message).unwrap(),
                 &context,
             );
@@ -773,7 +773,7 @@ where
     let short_tsk = tensor_key(module, &layout, 1, MUL_K);
     let encrypted = |prepared: &GBFVPlaintextModulusPrepared<BE>, sources: &mut EncryptionSources| {
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, prepared, &sk, sources).unwrap();
+        encrypt(module, &mut ct, &pt, prepared, &sk, sources);
         ct
     };
     let ct: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
@@ -972,7 +972,7 @@ where
             continue;
         }
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         add_into(module, &mut twice, &ct, &ct).unwrap();
         for (a, form) in [(&ct, "fresh"), (&twice, "unnormalized")] {

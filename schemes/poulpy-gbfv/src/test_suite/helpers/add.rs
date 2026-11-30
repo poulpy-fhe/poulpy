@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::LWEInfos;
+use poulpy_core::{layouts::LWEInfos, test_suite::with_scratch};
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
@@ -12,10 +12,7 @@ use crate::{
         GBFVPlaintextScaledAlloc,
     },
     oep::GBFVAddImpl,
-    test_suite::helpers::{
-        encryption::{ciphertext_state, dirty},
-        with_scratch,
-    },
+    test_suite::helpers::encryption::{ciphertext_state, dirty},
 };
 
 /// Computes `dst = a + b`, in an arena of exactly its query.

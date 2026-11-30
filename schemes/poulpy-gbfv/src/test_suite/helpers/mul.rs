@@ -3,7 +3,10 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_core::{
+    layouts::{GLWEInfos, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
@@ -16,7 +19,6 @@ use crate::{
     test_suite::helpers::{
         encryption::{CT_BASE2K, ciphertext_digits},
         grid::upload_ciphertext_digits,
-        with_scratch,
     },
 };
 

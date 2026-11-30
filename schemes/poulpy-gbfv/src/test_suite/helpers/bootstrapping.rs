@@ -11,6 +11,7 @@ use poulpy_core::{
         Degree, Dnum, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, GLWETensorKeyLayout, IntPolyInfos, LWEInfos,
         TorusPrecision,
     },
+    test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::{
     layouts::{Backend, CopyFromHost, CopyToHost, Module},
@@ -47,7 +48,7 @@ use crate::{
             PreparedSecret, RawSecret, automorphism_key_layout, secret_pair, switching_key_layout, transfer_automorphism_keys,
             transfer_switching_key, transfer_tensor_key,
         },
-        magma_modulus, with_scratch, with_wiped_scratch,
+        magma_modulus,
     },
 };
 
@@ -151,22 +152,28 @@ pub(crate) fn generate_bootstrapping_keys<BE>(
     sk: &RawSecret<BE>,
     layout: &GBFVBootstrappingKeysLayout,
     bytes: usize,
-) -> Result<GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>>
+) -> GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    with_wiped_scratch::<BE, _>(bytes, |scratch| {
-        setup.generate_keys(
-            module,
-            sk,
-            layout,
-            &mut Source::new([0x71; 32]),
-            &mut Source::new([0x72; 32]),
-            &mut Source::new([0x73; 32]),
-            scratch,
+    let mut set = None;
+    assert_wipes_scratch::<BE>(bytes, |scratch| {
+        set = Some(
+            setup
+                .generate_keys(
+                    module,
+                    sk,
+                    layout,
+                    &mut Source::new([0x71; 32]),
+                    &mut Source::new([0x72; 32]),
+                    &mut Source::new([0x73; 32]),
+                    scratch,
+                )
+                .unwrap(),
         )
-    })
+    });
+    set.unwrap()
 }
 
 /// A bootstrapping of the tests: its moduli, setup prepared for one ciphertext layout, keys and
@@ -240,8 +247,7 @@ where
         &raw,
         &boot.keys_layout,
         boot.setup.generate_keys_tmp_bytes(module, &boot.keys_layout),
-    )
-    .unwrap();
+    );
     boot.keys = Some(with_scratch::<BE, _>(set.prepare_tmp_bytes(module), |scratch| set.prepare(module, scratch)).unwrap());
     boot.sk = Some(sk);
     (boot, set)
@@ -356,18 +362,23 @@ where
     module.glwe_secret_fill_ternary_hw(&mut raw, dense_h, &mut Source::new([seed; 32]));
     let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(layout);
     module.glwe_secret_prepare(&mut sk, &raw);
-    let set = with_wiped_scratch::<BE, _>(setup.generate_keys_tmp_bytes(module, keys_layout), |scratch| {
-        setup.generate_keys(
-            module,
-            &raw,
-            keys_layout,
-            &mut Source::new([seed ^ 0x11; 32]),
-            &mut Source::new([seed ^ 0x22; 32]),
-            &mut Source::new([seed ^ 0x33; 32]),
-            scratch,
+    let mut set = None;
+    assert_wipes_scratch::<BE>(setup.generate_keys_tmp_bytes(module, keys_layout), |scratch| {
+        set = Some(
+            setup
+                .generate_keys(
+                    module,
+                    &raw,
+                    keys_layout,
+                    &mut Source::new([seed ^ 0x11; 32]),
+                    &mut Source::new([seed ^ 0x22; 32]),
+                    &mut Source::new([seed ^ 0x33; 32]),
+                    scratch,
+                )
+                .unwrap(),
         )
-    })
-    .unwrap();
+    });
+    let set = set.unwrap();
     (sk, set)
 }
 
@@ -442,8 +453,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             &self.t_prepared(module, pt.encoded_k()),
             self.sk(),
             &mut EncryptionSources::new(seed),
-        )
-        .unwrap();
+        );
         ct.set_ptxt_mod(self.moduli.t().clone());
         ct
     }
@@ -490,7 +500,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynom
             },
             TorusPrecision(64),
         );
-        let decrypted: Vec<IBig> = decrypt(module, ct, &t_prepared, self.sk(), self.layout.base2k.as_usize()).unwrap();
+        let decrypted: Vec<IBig> = decrypt(module, ct, &t_prepared, self.sk(), self.layout.base2k.as_usize());
         let stride: usize = module.n() / dim;
         for (index, c) in decrypted.iter().enumerate() {
             assert!(

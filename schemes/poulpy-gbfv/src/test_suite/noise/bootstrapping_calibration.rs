@@ -1,7 +1,7 @@
 //! The calibration of the precision schedule of bootstrapping and its refusals.
 
 use dashu_int::UBig;
-use poulpy_core::{Distribution, layouts::TorusPrecision};
+use poulpy_core::{Distribution, layouts::TorusPrecision, test_suite::with_scratch};
 use poulpy_hal::{layouts::Module, source::Source};
 
 use crate::{
@@ -20,7 +20,6 @@ use crate::{
         },
         bootstrapping_n14::n14_bootstrapping,
         encryption::{GBFVEncryptionTestModule, noise_budget},
-        with_scratch,
     },
 };
 
@@ -151,11 +150,11 @@ where
         let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, vector, seed);
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
         assert_eq!(boot.slots(module, &out, nb), expected, "seed {seed:#x}: without a schedule");
-        let plain: f64 = noise_budget(module, &out, boot.sk()).unwrap();
+        let plain: f64 = noise_budget(module, &out, boot.sk());
         std::mem::swap(&mut boot.prepared, &mut scheduled);
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
         assert_eq!(boot.slots(module, &out, nb), expected, "seed {seed:#x}: on the schedule");
-        let leveled: f64 = noise_budget(module, &out, boot.sk()).unwrap();
+        let leveled: f64 = noise_budget(module, &out, boot.sk());
         std::mem::swap(&mut boot.prepared, &mut scheduled);
         std::mem::swap(&mut boot.sk, &mut sk);
         std::mem::swap(&mut boot.keys, &mut keys);

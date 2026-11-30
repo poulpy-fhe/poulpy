@@ -5,14 +5,17 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::{Degree, GLWEAutomorphismKeyPrepared, GLWEInfos};
+use poulpy_core::{
+    layouts::{Degree, GLWEAutomorphismKeyPrepared, GLWEInfos},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVScaledTraceOps,
     layouts::{GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVScaledTraceImpl,
-    test_suite::helpers::{keys::automorphism_key_layout, with_scratch},
+    test_suite::helpers::keys::automorphism_key_layout,
 };
 
 /// Writes the scaled trace of `a` onto the subring of degree `subring_n` into `dst`, in an arena of

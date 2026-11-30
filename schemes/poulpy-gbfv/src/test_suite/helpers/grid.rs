@@ -4,14 +4,17 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use dashu_int::{IBig, ops::RemEuclid};
-use poulpy_core::layouts::{GLWEToBackendMut, LWEInfos};
+use poulpy_core::{
+    layouts::{GLWEToBackendMut, LWEInfos},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
     api::GBFVGridOps,
     layouts::{GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVGridImpl,
-    test_suite::helpers::{encoding::pseudo_random, with_scratch},
+    test_suite::helpers::encoding::pseudo_random,
 };
 
 /// Overwrites the digits of `ct`, column by column and limb by limb as [`ciphertext_digits`]

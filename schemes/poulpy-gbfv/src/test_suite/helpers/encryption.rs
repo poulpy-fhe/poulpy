@@ -16,6 +16,7 @@ use poulpy_core::{
         GLWEAutomorphismKeyAlloc, GLWELayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc, GLWEToBackendMut,
         GLWEToBackendRef, LWEInfos, Rank, TorusPrecision,
     },
+    test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::{
     api::VecZnxSwitchRing,
@@ -36,7 +37,7 @@ use crate::{
     test_suite::helpers::{
         encoding::{download_host_plaintext, plaintext_holding, pseudo_random, upload_host_plaintext},
         keys::secret_pair,
-        magma_modulus, with_scratch, with_wiped_scratch,
+        magma_modulus,
     },
 };
 
@@ -223,8 +224,7 @@ pub(crate) fn encrypt<BE>(
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
     sources: &mut EncryptionSources,
-) -> Result<()>
-where
+) where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
@@ -233,8 +233,8 @@ where
 }
 
 /// Encrypts `pt` into `ct` from the sources `source_xe` and `source_xa`, in an arena of
-/// `bytes`, and checks what every encryption leaves: a canonical ciphertext in balanced
-/// digits, a noise estimate and the recorded `t`.
+/// `bytes` it must wipe, and checks what every encryption leaves: a canonical ciphertext in
+/// balanced digits, a noise estimate and the recorded `t`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn encrypt_from<BE>(
     module: &Module<BE>,
@@ -245,14 +245,15 @@ pub(crate) fn encrypt_from<BE>(
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
     source_xe: &mut Source,
     source_xa: &mut Source,
-) -> Result<()>
-where
+) where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    with_wiped_scratch::<BE, _>(bytes, |scratch| {
-        module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
-    })?;
+    assert_wipes_scratch::<BE>(bytes, |scratch| {
+        module
+            .gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
+            .unwrap()
+    });
     let half: i64 = 1 << (ct.base2k().as_usize() - 1);
     assert!(
         GLWEToBackendRef::<BE>::is_canonical(ct),
@@ -264,7 +265,6 @@ where
     );
     assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
     assert_eq!(ct.ptxt_mod(), ptxt_mod.ptxt_mod(), "encryption records t");
-    Ok(())
 }
 
 /// Fills every digit of `ct` with the word of the repeated byte `fill`, clears its canonical
@@ -284,15 +284,15 @@ pub(crate) fn dirty<BE: Backend<ZnxWord = i64>>(ct: &mut GBFVCiphertextOwned<BE>
 }
 
 /// Decrypts `ct` under the plaintext modulus `ptxt_mod` into a plaintext at `base2k` of the
-/// minimum width of that modulus, in an arena of exactly its query, and returns its
-/// coefficients.
+/// minimum width of that modulus, in an arena of exactly its query it must wipe, and returns
+/// its coefficients.
 pub(crate) fn decrypt<BE>(
     module: &Module<BE>,
     ct: &GBFVCiphertextOwned<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
     base2k: usize,
-) -> Result<Vec<IBig>>
+) -> Vec<IBig>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
@@ -302,10 +302,10 @@ where
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
     upload_host_plaintext::<BE>(&mut pt, &pseudo_random(ct.n().as_usize(), 0xD1, k));
-    with_wiped_scratch::<BE, _>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
-        module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch)
-    })?;
-    Ok(download_host_plaintext::<BE>(&pt))
+    assert_wipes_scratch::<BE>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
+        module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch).unwrap()
+    });
+    download_host_plaintext::<BE>(&pt)
 }
 
 /// Asserts that `decrypted` decrypts a message whose flattened form at the ciphertext degree
@@ -358,19 +358,21 @@ pub(crate) fn ciphertext_state<BE: Backend<ZnxWord = i64>>(
     )
 }
 
-/// The noise budget of `ct` under `sk`, in an arena of exactly its query.
+/// The noise budget of `ct` under `sk`, in an arena of exactly its query it must wipe.
 pub(crate) fn noise_budget<BE>(
     module: &Module<BE>,
     ct: &GBFVCiphertextOwned<BE>,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
-) -> Result<f64>
+) -> f64
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    with_wiped_scratch::<BE, _>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
-        module.gbfv_noise_budget_host(ct, sk, scratch)
-    })
+    let mut budget: f64 = f64::NAN;
+    assert_wipes_scratch::<BE>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
+        budget = module.gbfv_noise_budget_host(ct, sk, scratch).unwrap()
+    });
+    budget
 }
 
 /// The ciphertext `ct` of another backend, moved to the backend of `module`, with its plaintext

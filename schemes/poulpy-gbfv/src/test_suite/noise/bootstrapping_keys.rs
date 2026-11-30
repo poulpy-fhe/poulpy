@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use poulpy_core::{
     GLWEKeyswitch,
     layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, IntPolyInfos},
+    test_suite::with_scratch,
 };
 use poulpy_hal::{
     layouts::{Backend, Module},
@@ -29,7 +30,6 @@ use crate::{
         keys::{PreparedSwitchingKey, RawSecret, automorphism_key_layout, secret_pair},
         mul::{MUL_K, negacyclic_product, square_into},
         scaled_trace::{project_subring, scaled_trace_bytes},
-        with_scratch,
     },
 };
 
@@ -95,8 +95,7 @@ where
         &raw,
         &keys_layout,
         setup.generate_keys_tmp_bytes(module, &keys_layout),
-    )
-    .unwrap();
+    );
     assert_eq!(
         set.automorphism_keys.keys().copied().collect::<BTreeSet<i64>>(),
         galois.iter().copied().collect::<BTreeSet<i64>>(),
@@ -117,7 +116,7 @@ where
     assert!(std::ptr::eq(dense_to_sparse, &keys.dense_to_sparse) && std::ptr::eq(sparse_to_dense, &keys.sparse_to_dense));
 
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
 
     let mut traced: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     with_scratch::<BE, _>(scaled_trace_bytes(module, &traced, &ct), |scratch| {
@@ -126,7 +125,7 @@ where
     .unwrap();
     assert_decrypts_to(
         &t,
-        &decrypt(module, &traced, &prepared, &sk, CT_BASE2K).unwrap(),
+        &decrypt(module, &traced, &prepared, &sk, CT_BASE2K),
         &t.flatten(&project_subring(&flat, setup.nb_slots())).unwrap(),
         "scaled trace with the automorphism keys",
     );
@@ -135,7 +134,7 @@ where
     square_into(module, &mut squared, &ct, &prepared, &keys.tensor_key).unwrap();
     assert_decrypts_to(
         &t,
-        &decrypt(module, &squared, &prepared, &sk, CT_BASE2K).unwrap(),
+        &decrypt(module, &squared, &prepared, &sk, CT_BASE2K),
         &t.flatten(&negacyclic_product(&flat, &flat)).unwrap(),
         "square with the tensor key",
     );
@@ -146,7 +145,7 @@ where
     keyswitch_into(module, &mut back, &sparse, &keys.sparse_to_dense);
     assert_decrypts_to(
         &t,
-        &decrypt(module, &back, &prepared, &sk, CT_BASE2K).unwrap(),
+        &decrypt(module, &back, &prepared, &sk, CT_BASE2K),
         &flat,
         "to the sparse secret and back",
     );
@@ -225,7 +224,7 @@ where
     refused(&setup, &raw, &keys_layout, bytes - 1, "scratch below its query");
 
     // A backend whose preparation takes no scratch has no short arena to refuse.
-    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, bytes).unwrap();
+    let set = generate_bootstrapping_keys(module, &setup, &raw, &keys_layout, bytes);
     let prepare_bytes: usize = set.prepare_tmp_bytes(module);
     if prepare_bytes > 0 {
         let Err(err) = with_scratch::<BE, _>(prepare_bytes - 1, |scratch| set.prepare(module, scratch)) else {

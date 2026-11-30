@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 
 use dashu_int::IBig;
-use poulpy_core::layouts::{Degree, GLWEAutomorphismKeyPrepared, GLWELayout, IntPolyInfos, LWEInfos};
+use poulpy_core::{
+    layouts::{Degree, GLWEAutomorphismKeyPrepared, GLWELayout, IntPolyInfos, LWEInfos},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -20,7 +23,6 @@ use crate::{
         magma_modulus,
         mul::copy_ciphertext,
         scaled_trace::{project_subring, scaled_trace, scaled_trace_assign, scaled_trace_bytes, scaled_trace_subrings},
-        with_scratch,
     },
 };
 
@@ -46,7 +48,7 @@ where
         let prepared = prepare(module, t, &layout, pt.encoded_k());
         let prepared_narrow = prepare(module, t, &narrow, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         for subring_n in scaled_trace_subrings(t, n) {
             let context: String = format!("t={:?}, d={subring_n}", t.ptxt_mod());
             let galois: Vec<i64> = module.gbfv_scaled_trace_galois_elements(Degree(n as u32), Degree(subring_n as u32));
@@ -67,12 +69,12 @@ where
             scaled_trace(module, subring_n, &mut dst, &ct, &keys, None).unwrap();
             assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(dst.noise().is_none(), "{context}: no noise estimate");
-            let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
             assert_decrypts_to(t, &decrypted, &expected, &context);
 
             let mut low: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&narrow);
             scaled_trace(module, subring_n, &mut low, &ct, &keys, None).unwrap();
-            let decrypted: Vec<IBig> = decrypt(module, &low, &prepared_narrow, &sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &low, &prepared_narrow, &sk, CT_BASE2K);
             assert_decrypts_to(t, &decrypted, &expected, &format!("{context}: lower precision"));
 
             let mut in_place: GBFVCiphertextOwned<BE> = copy_ciphertext(module, &ct);
@@ -108,8 +110,7 @@ where
         &prepare(module, &t, &layout, pt.encoded_k()),
         &sk,
         &mut sources,
-    )
-    .unwrap();
+    );
     let galois: Vec<i64> = module.gbfv_scaled_trace_galois_elements(Degree(n as u32), Degree(16));
     let keys = automorphism_keys(module, &layout, 1, &galois);
     let bytes: usize = scaled_trace_bytes(module, &ct, &ct);

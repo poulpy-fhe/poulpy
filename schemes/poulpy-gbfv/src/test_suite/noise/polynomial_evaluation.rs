@@ -83,9 +83,9 @@ where
             evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
-            let budget: f64 = noise_budget(module, &res, &case.sk).unwrap();
+            let budget: f64 = noise_budget(module, &res, &case.sk);
             assert!(budget > 0.0, "{context}: no noise budget left ({budget})");
-            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let want: Vec<UBig> = case
                 .messages
                 .iter()
@@ -224,8 +224,8 @@ where
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&case.ct);
             evaluate_polynomial(module, &mut res, &case.ct, &poly, &case.prepared, &case.tsk).unwrap();
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
-            let budget: f64 = noise_budget(module, &res, &case.sk).unwrap();
-            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K).unwrap();
+            let budget: f64 = noise_budget(module, &res, &case.sk);
+            let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let slots: Vec<UBig> = retrieve(module, &case.encoder, &decrypted, case.sparsity).unwrap();
             match &reference {
                 None => reference = Some((slots, budget)),

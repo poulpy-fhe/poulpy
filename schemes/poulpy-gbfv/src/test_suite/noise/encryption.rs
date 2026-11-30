@@ -9,6 +9,7 @@ use dashu_int::{
 use poulpy_core::{
     api::GLWESecretPreparedFactory,
     layouts::{GLWELayout, GLWESecretPrepared, IntPolyInfos, LWEInfos, TorusPrecision},
+    test_suite::with_scratch,
 };
 use poulpy_hal::{layouts::Module, source::Source};
 
@@ -29,7 +30,7 @@ use crate::{
             ciphertext_state, ct_layout, ct_layout_at, decrypt, dirty, embedded, encrypt, encryption_moduli, flattened_plaintext,
             noise_budget, prepare, prepare_into, secret, wide_characteristic_modulus,
         },
-        magma_modulus, with_scratch,
+        magma_modulus,
     },
 };
 
@@ -54,12 +55,12 @@ where
             let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, unreduced.encoded_k());
             for (form, pt) in [("flattened", &flattened), ("unreduced", &unreduced)] {
                 let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources).unwrap();
+                encrypt(module, &mut ct, pt, &prepared, &sk, &mut sources);
                 assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
                 for base2k in BASE2K {
                     assert_decrypts_to(
                         ptxt_mod,
-                        &decrypt(module, &ct, &prepared, &sk, base2k).unwrap(),
+                        &decrypt(module, &ct, &prepared, &sk, base2k),
                         &embedded(&flat, n),
                         &format!("t={:?}, pt_n={pt_n}, {form}, base2k={base2k}", ptxt_mod.ptxt_mod()),
                     );
@@ -93,12 +94,12 @@ where
             "k={k}: the characteristic must exceed the precision {tau_k} of the inverse"
         );
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         for base2k in BASE2K {
-            let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, base2k).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, base2k);
             assert_decrypts_to(&ptxt_mod, &decrypted, &flat, &format!("k={k}, base2k={base2k}"));
         }
-        let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+        let budget: f64 = noise_budget(module, &ct, &sk);
         let (low, high): (f64, f64) = (k as f64 - 3f64.log2() - 6.0, k as f64 - 1.0);
         assert!(
             (low..=high + 1e-9).contains(&budget),
@@ -128,8 +129,8 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &ct_layout(512, 1), pt.encoded_k());
     let sk = secret(module, &ct_layout(512, 1), 2);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(512, 1));
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
-    let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, BASE2K[0]).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
+    let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, BASE2K[0]);
     assert_eq!(
         retrieve(module, &encoder, &decrypted, sparsity).unwrap(),
         reduced(&slots, encoder.modulus())
@@ -150,11 +151,11 @@ where
 {
     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(module.n(), 7, 20), CT_BASE2K);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout(module.n(), 1));
-    encrypt(module, &mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70)).unwrap();
+    encrypt(module, &mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70));
     (
         prepared.ptxt_mod().map(|t| (**t).clone()),
         ciphertext_digits::<BE>(&ct),
-        decrypt(module, &ct, prepared, sk, BASE2K[0]).unwrap(),
+        decrypt(module, &ct, prepared, sk, BASE2K[0]),
     )
 }
 
@@ -411,7 +412,7 @@ where
     let (pt, _) = flattened_plaintext(module, &ptxt_mod, &pseudo_random(n, 1, 20));
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, TorusPrecision(128));
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
     let bytes: usize = module.gbfv_decrypt_tmp_bytes(&ct, &prepared);
     let min_k: usize = ptxt_mod.plaintext_min_k().as_usize();
     let mut res: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), min_k.into(), min_k.into());
@@ -460,7 +461,7 @@ where
         "gbfv decryption: ciphertext records another plaintext modulus",
     );
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources);
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     assert_decrypt_refused(
         module,
@@ -548,8 +549,8 @@ where
         for k in [CT_K, 5 * CT_BASE2K] {
             let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &ct_layout_at(n, 1, k), pt.encoded_k());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&ct_layout_at(n, 1, k));
-            encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
-            let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+            encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
+            let budget: f64 = noise_budget(module, &ct, &sk);
             let (low, high): (f64, f64) = (k as f64 - norm_1.log2() - 6.0, k as f64 - norm_inf.log2());
             assert!(
                 (low..=high + 1e-9).contains(&budget),
@@ -572,8 +573,8 @@ where
     let pt: GBFVPlaintextOwned<BE> = plaintext_holding(module, &pseudo_random(n, 7, 20), CT_BASE2K);
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
-    let budget: f64 = noise_budget(module, &ct, &sk).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
+    let budget: f64 = noise_budget(module, &ct, &sk);
     assert!(budget < 2.0, "exhausted budget {budget}");
 }
 
@@ -592,7 +593,7 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
     let sk = secret(module, &layout, 1);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
     let bytes: usize = module.gbfv_noise_budget_host_tmp_bytes(&ct);
     let refuses = |ct: &GBFVCiphertextOwned<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, bytes: usize, message: &str| {
         let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_noise_budget_host(ct, sk, scratch));
@@ -607,7 +608,7 @@ where
         "gbfv noise budget: ciphertext records no plaintext modulus",
     );
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut above, &pt, &prepared, &sk, &mut sources);
     above.set_ptxt_mod(Arc::new(modulus_above(n)));
     refuses(
         &above,

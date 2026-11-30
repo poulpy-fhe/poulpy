@@ -3,7 +3,10 @@
 
 use anyhow::Result;
 use dashu_int::{IBig, UBig, ops::UnsignedAbs};
-use poulpy_core::layouts::{GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, IntPolyInfos, Parity};
+use poulpy_core::{
+    layouts::{GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, IntPolyInfos, Parity},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -18,7 +21,7 @@ use crate::{
         encoding::{plaintext, pseudo_random, reduced},
         encryption::{CT_BASE2K, EncryptionSources, GBFVEncryptionTestModule, ct_layout_at, encrypt, prepare, secret},
         keys::tensor_key,
-        magma_modulus, with_scratch,
+        magma_modulus,
     },
 };
 
@@ -144,7 +147,7 @@ where
     let sk = secret(module, &layout, 1);
     let tsk = tensor_key(module, &layout, 1, POLY_K + plain.prepared.t_k().as_usize());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &plain.prepared, &sk, sources).unwrap();
+    encrypt(module, &mut ct, &pt, &plain.prepared, &sk, sources);
     let DigitRemovalPlain {
         encoder,
         sparsity,

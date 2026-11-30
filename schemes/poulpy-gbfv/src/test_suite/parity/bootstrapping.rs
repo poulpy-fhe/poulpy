@@ -1,7 +1,7 @@
 //! Parity of bootstrapping between two backends.
 
 use dashu_int::UBig;
-use poulpy_core::layouts::TorusPrecision;
+use poulpy_core::{layouts::TorusPrecision, test_suite::with_scratch};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
@@ -18,7 +18,6 @@ use crate::{
             small_bootstrapping_with_keys, small_levels, transfer_key_set,
         },
         encryption::{GBFVEncryptionTestModule, ciphertext_state, transfer_ciphertext},
-        with_scratch,
     },
 };
 

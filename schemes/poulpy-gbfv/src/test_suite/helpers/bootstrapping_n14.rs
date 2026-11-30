@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use dashu_int::UBig;
-use poulpy_core::layouts::{GLWELayout, TorusPrecision};
+use poulpy_core::{
+    layouts::{GLWELayout, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
@@ -25,7 +28,6 @@ use crate::{
             bootstrapping_steps, prepare_setup_at, seeded_key_set, seeded_keys, transfer_key_set,
         },
         encryption::{GBFVEncryptionTestModule, noise_budget, transfer_ciphertext},
-        with_scratch,
     },
 };
 
@@ -289,7 +291,7 @@ where
         let on_client: ClientCheck<BE> = Box::new(move |out: &GBFVCiphertextOwned<BE>| {
             let out: GBFVCiphertextOwned<BC> = transfer_ciphertext::<BE, BC>(&client, out);
             let slots: Vec<UBig> = client_boot.slots(&client, &out, nb_slots);
-            (slots, noise_budget(&client, &out, client_boot.sk()).unwrap())
+            (slots, noise_budget(&client, &out, client_boot.sk()))
         });
         Self {
             boot,
@@ -352,7 +354,7 @@ where
             Some(on_client) => on_client(out),
             None => (
                 self.boot.slots(module, out, self.boot.setup.nb_slots()),
-                noise_budget(module, out, self.boot.sk()).unwrap(),
+                noise_budget(module, out, self.boot.sk()),
             ),
         };
         assert_eq!(slots, self.expected, "the bootstrapping decrypts to the expected slots");

@@ -107,7 +107,7 @@ where
         let (pt, flat) = flattened_plaintext(module, &t, &pseudo_random(n, index as u64, 52));
         let prepared = |which: GBFVBootstrappingModulus| prepare(module, moduli.get(which), &layout, pt.encoded_k());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared(T), &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared(T), &sk, &mut sources);
         assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
         let before = (ciphertext_digits::<BE>(&ct), GLWEToBackendRef::<BE>::is_canonical(&ct));
 
@@ -135,7 +135,7 @@ where
             assert!(ct.noise().is_none(), "{context}: the switch keeps no noise estimate");
             let message: Vec<IBig> = negacyclic_product(&flat, &embedded(&ratio(which), n));
             let expected: Vec<IBig> = target.flatten(&message).unwrap();
-            let decrypted: Vec<IBig> = decrypt(module, ct, &prepared(which), &sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, ct, &prepared(which), &sk, CT_BASE2K);
             assert_decrypts_to(target, &decrypted, &expected, context);
         };
 

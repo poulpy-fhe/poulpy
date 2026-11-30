@@ -54,9 +54,8 @@ where
             &prepare(module, t, &layout, pt.encoded_k()),
             sk,
             &mut sources,
-        )
-        .unwrap();
-        let fresh: f64 = noise_budget(module, &ct, sk).unwrap();
+        );
+        let fresh: f64 = noise_budget(module, &ct, sk);
         for k in [5 * CT_BASE2K, 5 * CT_BASE2K - 7, 8 * CT_BASE2K, 10 * CT_BASE2K] {
             let context: String = format!("t={:?}, k={k}", t.ptxt_mod());
             let out_layout: GLWELayout = ct_layout_at(n, 1, k);
@@ -65,8 +64,7 @@ where
             mod_switch(module, &mut dst, &ct, None).unwrap();
             assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(dst.noise().is_none(), "{context}: no noise estimate");
-            let decrypted: Vec<IBig> =
-                decrypt(module, &dst, &prepare(module, t, &out_layout, pt.encoded_k()), sk, CT_BASE2K).unwrap();
+            let decrypted: Vec<IBig> = decrypt(module, &dst, &prepare(module, t, &out_layout, pt.encoded_k()), sk, CT_BASE2K);
             assert_decrypts_to(t, &decrypted, &flat, &context);
             if k == 8 * CT_BASE2K {
                 assert!(
@@ -84,7 +82,7 @@ where
                     "{context}: in place differs from into a destination"
                 );
             }
-            let budget: f64 = noise_budget(module, &dst, sk).unwrap();
+            let budget: f64 = noise_budget(module, &dst, sk);
             if k >= 8 * CT_BASE2K {
                 assert!(
                     (budget - fresh).abs() < 0.5,

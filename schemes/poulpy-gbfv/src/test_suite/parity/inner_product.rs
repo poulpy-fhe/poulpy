@@ -64,8 +64,7 @@ where
             &prepare(module, &t, &layout, pt.encoded_k()),
             &sk,
             &mut sources,
-        )
-        .unwrap();
+        );
         (ct, [dense_to_sparse, sparse_to_dense])
     }
 

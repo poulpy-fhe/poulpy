@@ -53,7 +53,7 @@ where
         let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, ptxt_mod, &layout, pt.encoded_k());
         let keys = automorphism_keys_raw(module, &layout, 1, &allowed_galois(n, 2 * ptxt_mod.n()));
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         (ct, keys)
     }
 

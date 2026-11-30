@@ -57,8 +57,7 @@ where
             &prepare(module, t, &layout, pt.encoded_k()),
             &sk,
             &mut sources,
-        )
-        .unwrap();
+        );
         let keys: Keys<BE> = scaled_trace_subrings(t, n)
             .into_iter()
             .map(|subring_n| {

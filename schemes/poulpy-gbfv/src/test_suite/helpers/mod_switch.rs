@@ -4,6 +4,7 @@ use anyhow::Result;
 use poulpy_core::{
     ComponentNoise,
     layouts::{GLWEInfos, LWEInfos},
+    test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module};
 
@@ -11,7 +12,7 @@ use crate::{
     api::GBFVModSwitchOps,
     layouts::{GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVModSwitchImpl,
-    test_suite::helpers::{encryption::ciphertext_state, with_scratch},
+    test_suite::helpers::encryption::ciphertext_state,
 };
 
 /// Switches `a` to the precision of `dst`, in an arena of `bytes`, or of exactly its query.

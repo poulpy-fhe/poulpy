@@ -55,8 +55,7 @@ where
             &sk_ref,
             &mut xe_ref,
             &mut xa_ref,
-        )
-        .unwrap();
+        );
         encrypt_from(
             module_test,
             module_test.gbfv_encrypt_sk_tmp_bytes(&ct_test, &pt_test, &prepared_test),
@@ -66,8 +65,7 @@ where
             &sk_test,
             &mut xe_test,
             &mut xa_test,
-        )
-        .unwrap();
+        );
         let context: String = format!("encrypt: t={:?}", ptxt_mod.ptxt_mod());
         assert_eq!(
             ciphertext_digits::<BR>(&ct_ref),
@@ -88,8 +86,8 @@ where
         );
         for base2k in BASE2K {
             assert_eq!(
-                decrypt(module_ref, &ct_ref, &prepared_ref, &sk_ref, base2k).unwrap(),
-                decrypt(module_test, &ct_test, &prepared_test, &sk_test, base2k).unwrap(),
+                decrypt(module_ref, &ct_ref, &prepared_ref, &sk_ref, base2k),
+                decrypt(module_test, &ct_test, &prepared_test, &sk_test, base2k),
                 "decrypt: t={:?}, base2k={base2k}",
                 ptxt_mod.ptxt_mod()
             );

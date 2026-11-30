@@ -5,14 +5,15 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::layouts::{GLWEAutomorphismKeyPrepared, GLWEInfos};
+use poulpy_core::{
+    layouts::{GLWEAutomorphismKeyPrepared, GLWEInfos},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::GBFVAutomorphismOps,
-    layouts::GBFVCiphertextOwned,
-    oep::GBFVAutomorphismImpl,
-    test_suite::helpers::{keys::automorphism_key_layout, with_scratch},
+    api::GBFVAutomorphismOps, layouts::GBFVCiphertextOwned, oep::GBFVAutomorphismImpl,
+    test_suite::helpers::keys::automorphism_key_layout,
 };
 
 /// `a(X^galois)` in `Z[X] / (X^n + 1)`, `n = a.len()`.

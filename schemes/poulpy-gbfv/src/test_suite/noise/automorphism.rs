@@ -1,7 +1,10 @@
 //! Automorphisms that fix the plaintext modulus and their refusals.
 
 use dashu_int::IBig;
-use poulpy_core::layouts::{GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos};
+use poulpy_core::{
+    layouts::{GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -20,7 +23,7 @@ use crate::{
             encrypt, encryption_moduli, prepare, secret,
         },
         keys::automorphism_keys,
-        magma_modulus, with_scratch,
+        magma_modulus,
     },
 };
 
@@ -47,7 +50,7 @@ where
         let galois: Vec<i64> = allowed_galois(n, 2 * ptxt_mod.n());
         let keys = automorphism_keys(module, &layout, 1, &galois);
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+        encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         add_into(module, &mut twice, &ct, &ct).unwrap();
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
@@ -57,7 +60,7 @@ where
             assert!(got.noise().is_none(), "{context}: keeps no noise estimate");
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, got, prepared, &sk, CT_BASE2K).unwrap(),
+                &decrypt(module, got, prepared, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(message).unwrap(),
                 &context,
             );
@@ -71,7 +74,7 @@ where
             check(&res, &prepared, &image, &format!("g={g}, into"));
 
             let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources).unwrap();
+            encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources);
             automorphism_assign(module, g, &mut acc, &keys).unwrap();
             check(&acc, &prepared, &image, &format!("g={g}, assign"));
 
@@ -107,7 +110,7 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = prepare(module, &ptxt_mod, &layout, pt.encoded_k());
     let keys = automorphism_keys(module, &layout, 1, &[33, 17]);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut ct, &pt, &prepared, &sk, &mut sources);
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let bytes: usize = module.gbfv_automorphism_tmp_bytes(&layout, &layout, &keys[&33]);
     let into = |g: i64, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, bytes: usize| {
@@ -147,7 +150,7 @@ where
         into(33, dst, &ct, bytes - 1)
     });
     let mut acc: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources).unwrap();
+    encrypt(module, &mut acc, &pt, &prepared, &sk, &mut sources);
     assert_add_refused::<BE>(
         &mut acc,
         true,

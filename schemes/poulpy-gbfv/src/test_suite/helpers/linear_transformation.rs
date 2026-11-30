@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
+use poulpy_core::test_suite::with_scratch;
 use poulpy_hal::layouts::Module;
 
 use crate::{
@@ -9,7 +10,6 @@ use crate::{
     encoding::GBFVSparseMatrix,
     layouts::{GBFVBatchEncoder, GBFVLinearTransformation, GBFVPlaintextModulus},
     oep::GBFVEncodingImpl,
-    test_suite::helpers::with_scratch,
 };
 
 /// `map` precomputed at degree `n`, in an arena of exactly its query.

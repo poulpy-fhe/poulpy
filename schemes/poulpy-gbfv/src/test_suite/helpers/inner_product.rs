@@ -2,14 +2,17 @@
 
 use anyhow::Result;
 use dashu_int::ops::BitTest;
-use poulpy_core::layouts::{GGLWEPreparedToBackendRef, TorusPrecision};
+use poulpy_core::{
+    layouts::{GGLWEPreparedToBackendRef, TorusPrecision},
+    test_suite::with_scratch,
+};
 use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVInnerProductOps,
     layouts::{GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVInnerProductImpl,
-    test_suite::helpers::{encryption::CT_BASE2K, keys::PreparedSwitchingKey, with_scratch},
+    test_suite::helpers::{encryption::CT_BASE2K, keys::PreparedSwitchingKey},
 };
 
 /// Runs the inner product of `a` into `dst` on `grid` at the sparse precision `sparse_k`, in an
