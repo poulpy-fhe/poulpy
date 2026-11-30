@@ -13,7 +13,7 @@ its own rules, and links here.
 | Delegate | The blanket `impl Api<BE> for Module<BE>`. It forwards every call, unchanged, to the backend's OEP method and checks nothing. |
 | OEP family | An `unsafe` trait the backend implements (`GLWERotateImpl`); OEP means open extension point. Its methods take `module: &Module<Self>`, then the API method's parameters. |
 | Reference | A public `<ApiTrait>Reference<BE[, Rg]>` trait, blanket-implemented on `Module<BE>`, whose `<op>_reference` methods define the result by composing lower-layer operations through their public APIs. |
-| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal, crate-private above it, except a body a counting probe forwards to, `#[doc(hidden)] pub` and re-exported from `oep`. |
+| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal, crate-private above it, except a body a counting probe forwards to, `#[doc(hidden)] pub` with its `<op>_tmp_bytes_derived` query when it has one and re-exported from `oep`. |
 
 A call runs `api -> delegate -> oep`. Only the reference and derived bodies
 define a result: an OEP method forwards to the reference, inherits its derived

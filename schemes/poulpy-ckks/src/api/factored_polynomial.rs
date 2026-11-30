@@ -6,9 +6,10 @@ use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 ///
 /// # Metadata
 ///
-/// Each step inherits the scale, capacity, slots and sparsity of its selected CKKS operations. The intermediate values
-/// take the layout and metadata of the first input; the last step writes the result at its width. Inputs have a common
-/// degree and slot layout.
+/// Each step inherits the scale, capacity, slots and sparsity of its selected CKKS operations. A zero step, which
+/// selects none, takes its seed's scale, slots, slot layout and sparsity at the smaller of the seed's and its
+/// destination's `k`. The intermediate values take the layout and metadata of the first input; the last step writes the
+/// result at its width. Inputs have a common degree and slot layout.
 ///
 /// # Errors
 ///
