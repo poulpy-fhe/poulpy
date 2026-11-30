@@ -27,6 +27,7 @@ pub struct GBFVLinearTransformationPrepared<BE: Backend> {
     pub(crate) base2k: Base2K,
     pub(crate) width: TorusPrecision,
     pub(crate) transform: LinearTransformationPrepared<BE>,
+    plan: LinearTransformationPlan,
 }
 
 /// The width every constant of `map` is stored at for `base2k`: the smallest multiple of
@@ -62,12 +63,19 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
     {
         assert!(base2k.as_usize() > 0, "gbfv linear transformation: base2k must be positive");
         let layout: GLWEPlaintextLayout = constant_layout(map, base2k);
+        let index: LinearTransformationPlan = map.transform().index();
+        let transform = LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &index, &layout);
+        // The baby-step cache holds the identity first.
+        let mut plan: LinearTransformationPlan = index;
+        plan.baby_galois.retain(|&b| !galois_is_identity(b));
+        plan.baby_galois.insert(0, galois_of_rotation(0));
         Self {
             n: map.n(),
             dim: map.dim(),
             base2k,
             width: layout.k,
-            transform: LinearTransformationPrepared::<BE>::alloc_prepared_from_index(module, &map.transform().index(), &layout),
+            transform,
+            plan,
         }
     }
 
@@ -99,21 +107,14 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
 
     /// The Galois elements of the baby steps, the identity first, then in core's order: those
     /// the baby-step cache holds.
-    pub fn baby_galois(&self) -> Vec<i64> {
-        self.plan().baby_galois
+    pub fn baby_galois(&self) -> &[i64] {
+        &self.plan.baby_galois
     }
 
-    /// The Galois elements of the giant steps, in core's order.
-    pub(crate) fn giant_galois(&self) -> Vec<i64> {
-        self.plan().giant_galois
-    }
-
-    /// The schedule of the evaluation: the baby steps, one key each, and the giant ones.
-    pub(crate) fn plan(&self) -> LinearTransformationPlan {
-        let mut plan: LinearTransformationPlan = self.transform.index();
-        plan.baby_galois.retain(|&b| !galois_is_identity(b));
-        plan.baby_galois.insert(0, galois_of_rotation(0));
-        plan
+    /// The schedule of the evaluation, built once at allocation: the baby steps, one key each,
+    /// and the giant ones.
+    pub(crate) fn plan(&self) -> &LinearTransformationPlan {
+        &self.plan
     }
 
     /// The Galois elements of the automorphisms its evaluation at ciphertexts of degree `n`

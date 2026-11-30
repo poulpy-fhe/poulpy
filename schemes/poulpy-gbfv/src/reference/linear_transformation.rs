@@ -12,8 +12,8 @@ use poulpy_core::{
     api::GLWELinearTransformationBabyStepsBytesOf,
     layouts::{
         Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
-        GetTensorKey, LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, galois_at,
-        galois_is_identity, galois_of_rotation,
+        GetTensorKey, LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+        LinearTransformationPlan, galois_at, galois_is_identity, galois_of_rotation,
     },
 };
 use poulpy_hal::{
@@ -110,16 +110,16 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         A: GLWEInfos,
         K: GGLWEInfos,
     {
-        let plan = map.plan();
+        let plan: &LinearTransformationPlan = map.plan();
         let constants = GLWEPlaintextLayout {
             n: map.n().into(),
             base2k: map.base2k(),
             k: map.width(),
         };
-        let cache: usize = self.glwe_linear_transformation_baby_steps_bytes_of(&plan, a_infos);
+        let cache: usize = self.glwe_linear_transformation_baby_steps_bytes_of(plan, a_infos);
         let work: usize = self
-            .glwe_linear_transformation_baby_steps_prepare_tmp_bytes(a_infos, &plan, key_infos)
-            .max(self.glwe_linear_transformation_eval_tmp_bytes(res_infos, a_infos, &constants, &plan, key_infos, key_infos));
+            .glwe_linear_transformation_baby_steps_prepare_tmp_bytes(a_infos, plan, key_infos)
+            .max(self.glwe_linear_transformation_eval_tmp_bytes(res_infos, a_infos, &constants, plan, key_infos, key_infos));
         BE::scratch_aligned(cache)
             .checked_add(work)
             .expect("gbfv linear transformation: scratch size overflows usize")
@@ -149,8 +149,9 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?.clone();
         // The keys core looks up: the baby steps covering `a`, the giant ones covering `res`.
         let mut key_layouts: Vec<GGLWELayout> = Vec::new();
-        for (steps, k) in [(map.baby_galois(), a.k()), (map.giant_galois(), res.k())] {
-            for p in steps.into_iter().filter(|&p| !galois_is_identity(p)) {
+        let plan: &LinearTransformationPlan = map.plan();
+        for (steps, k) in [(&plan.baby_galois, a.k()), (&plan.giant_galois, res.k())] {
+            for &p in steps.iter().filter(|&&p| !galois_is_identity(p)) {
                 let galois: i64 = galois_at(p, Standard::CYCLOTOMIC_ORDER_FACTOR * a.n().as_usize() as i64);
                 key_layouts.push(check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout());
             }
@@ -163,10 +164,9 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         let bytes: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &key_layout);
         check_scratch(OP, bytes, scratch.available())?;
 
-        let plan = map.plan();
         let (mut babies, mut rest) = scratch
             .borrow()
-            .take_glwe_linear_transformation_baby_steps_scratch(self, &plan, a);
+            .take_glwe_linear_transformation_baby_steps_scratch(self, plan, a);
         self.glwe_linear_transformation_baby_steps_prepare(&mut babies, a, keys, &mut rest.borrow());
         self.glwe_linear_transformation_eval_into(map.width().as_usize(), res, &babies, map.transform(), keys, &mut rest);
         res.set_noise(None);
