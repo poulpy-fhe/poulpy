@@ -807,11 +807,18 @@ pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
     if let Some(i) = broken {
         anyhow::bail!("{op}: the coefficient of x^{i} breaks the parity of the polynomial");
     }
-    let bound: usize = ptxt_mod.pt_k().as_usize().saturating_sub(2);
+    // `|c| <= 2^b`, `b = pt_k - 2`, from the bit length, without building `2^b`; below 2 bits
+    // only zero fits.
+    let bound: Option<usize> = ptxt_mod.pt_k().as_usize().checked_sub(2);
     ensure!(
-        coeffs
-            .iter()
-            .all(|c| dashu_int::ops::BitTest::bit_len(&dashu_int::ops::UnsignedAbs::unsigned_abs(c)) <= bound),
+        coeffs.iter().all(|c| {
+            let magnitude: dashu_int::UBig = dashu_int::ops::UnsignedAbs::unsigned_abs(c);
+            let bits: usize = dashu_int::ops::BitTest::bit_len(&magnitude);
+            match bound {
+                None => bits == 0,
+                Some(b) => bits <= b || (bits == b + 1 && dashu_int::ops::PowerOfTwo::is_power_of_two(&magnitude)),
+            }
+        }),
         "{op}: a coefficient is wider than the plaintext modulus is prepared for"
     );
     Ok((prepared, degree))

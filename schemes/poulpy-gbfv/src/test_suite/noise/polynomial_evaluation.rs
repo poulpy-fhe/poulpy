@@ -109,7 +109,8 @@ where
 
 /// Precomputing a polynomial refuses a plaintext modulus not prepared, a polynomial of degree
 /// below 1, coefficients that break the parity, one wider than the plaintexts the modulus
-/// serves, and an `el` of another digit width; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
+/// serves (`|c| > 2^(pt_k - 2)`, the bound itself being accepted), and an `el` of another digit
+/// width; evaluating refuses a ciphertext without a plaintext modulus, a plaintext modulus
 /// prepared for another layout, and a polynomial precomputed for another plaintext modulus.
 pub fn test_gbfv_polynomial_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
@@ -147,7 +148,10 @@ where
         &case.prepared,
         "gbfv_polynomial_prepare_host: the coefficient of x^1 breaks the parity of the polynomial",
     );
-    let wide: Vec<IBig> = vec![IBig::ZERO, IBig::ONE << case.prepared.pt_k().as_usize()];
+    // `|c| <= 2^(pt_k - 2)` is accepted, one more refused.
+    let bound: IBig = IBig::ONE << (case.prepared.pt_k().as_usize() - 2);
+    prepare_polynomial(module, &[IBig::ZERO, -&bound], None, Parity::Odd, &case.prepared).unwrap();
+    let wide: Vec<IBig> = vec![IBig::ZERO, &bound + IBig::ONE];
     refused(
         &wide,
         Parity::Odd,
