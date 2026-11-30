@@ -29,6 +29,11 @@ impl GBFVGridPlan {
     /// `y = rnd(M X / 2^W)` for `X` reduced into `[0, 2^W)`, centred modulo `M`, then
     /// `rnd(y 2^res_k / M)`, rounding ties to even, as the contract of
     /// `gbfv_round_to_grid_with_plan` defines.
+    ///
+    /// # Panics
+    ///
+    /// When `res` and `a` differ in degree or column count, or `res_k` exceeds the width of
+    /// `res`.
     pub fn round_to_grid<D: HostDataMut, E: HostDataRef>(
         &self,
         res: &mut VecZnx<D, i64>,
@@ -37,6 +42,14 @@ impl GBFVGridPlan {
         a: &VecZnx<E, i64>,
         a_base2k: usize,
     ) {
+        assert!(
+            res.n() == a.n() && res.cols() == a.cols(),
+            "gbfv grid: operand and result degrees or column counts differ"
+        );
+        assert!(
+            res_k <= res_base2k * res.size(),
+            "gbfv grid: precision exceeds the result's width"
+        );
         let m: &IBig = &self.modulus;
         let in_scale: IBig = IBig::ONE << (a_base2k * a.size());
         let low_bits: usize = res_base2k * res.size() - res_k;
@@ -131,6 +144,12 @@ mod tests {
         GBFVGridPlan::new(&UBig::from(5u8)).round_to_grid(&mut res, 5, 10, &a, 3);
         assert_eq!(read_column(&res, 0, 5), vec![IBig::from(410)]);
         assert_eq!((res.at(0, 0)[0], res.at(0, 1)[0]), (13, -6));
+    }
+
+    #[test]
+    #[should_panic(expected = "gbfv grid: operand and result degrees or column counts differ")]
+    fn other_shapes_are_refused() {
+        GBFVGridPlan::new(&UBig::from(5u8)).round_to_grid(&mut host(2, 1, 2), 5, 10, &host(1, 1, 1), 3);
     }
 
     #[test]

@@ -173,12 +173,18 @@ impl GBFVEncodingPlans {
     }
 
     /// Writes to `res` the coefficients of the polynomial taking the slot values `a`, in the
-    /// workspace `tmp` of at least [`Self::tmp_words`] words.
+    /// workspace `tmp` of at least [`Self::tmp_words`] words. Each residue of `a` lies in
+    /// `[0, q)`, a caller obligation.
+    ///
+    /// # Panics
+    ///
+    /// When the degree of `res` is not one of the plans', `a` holds fewer residues than that
+    /// degree or `tmp` fewer than [`Self::tmp_words`] words.
     pub fn encode_slots<D: HostDataMut>(&self, res: &mut VecZnx<D, i64>, base2k: usize, a: &[u8], tmp: &mut [u64]) {
         let n: usize = res.n();
+        let tmp: &mut [u64] = self.workspace(n, a.len(), tmp);
         let log_n: usize = n.trailing_zeros() as usize;
         let slot_indices: &[usize] = &self.slot_indices[log_n];
-        let tmp: &mut [u64] = self.workspace(tmp, n);
         let mut values: Vec<IBig> =
             with_word_plans!(&self.transforms, plans => plans.intt(log_n, slot_indices, a, bytemuck::cast_slice_mut(tmp)));
         write_column(res, 0, base2k, &mut values);
@@ -186,18 +192,32 @@ impl GBFVEncodingPlans {
 
     /// Writes to `res` the slot values of the polynomial `a`, in the workspace `tmp` of at least
     /// [`Self::tmp_words`] words.
+    ///
+    /// # Panics
+    ///
+    /// When the degree of `a` is not one of the plans', `res` holds fewer residues than that
+    /// degree or `tmp` fewer than [`Self::tmp_words`] words.
     pub fn decode_slots<D: HostDataRef>(&self, res: &mut [u8], a: &VecZnx<D, i64>, base2k: usize, tmp: &mut [u64]) {
         let n: usize = a.n();
+        let tmp: &mut [u64] = self.workspace(n, res.len(), tmp);
         let log_n: usize = n.trailing_zeros() as usize;
         let slot_indices: &[usize] = &self.slot_indices[log_n];
-        let tmp: &mut [u64] = self.workspace(tmp, n);
         let column: Vec<IBig> = read_column(a, 0, base2k);
         with_word_plans!(&self.transforms, plans => plans.ntt(log_n, slot_indices, res, &column, &self.modulus, bytemuck::cast_slice_mut(tmp)));
     }
 
-    /// The first [`Self::tmp_words`] words of `tmp`, at degree `n`.
-    fn workspace<'a>(&self, tmp: &'a mut [u64], n: usize) -> &'a mut [u64] {
+    /// The entry checks of a transform at degree `n` over `residues` bytes of slot values: the
+    /// first [`Self::tmp_words`] words of `tmp`.
+    fn workspace<'a>(&self, n: usize, residues: usize, tmp: &'a mut [u64]) -> &'a mut [u64] {
+        assert!(
+            n.is_power_of_two() && (n.trailing_zeros() as usize) < self.slot_indices.len(),
+            "gbfv encoding: degree outside the plans"
+        );
         let words: usize = self.tmp_words(n);
+        assert!(
+            residues / size_of::<u64>() >= words,
+            "gbfv encoding: fewer residues than the degree"
+        );
         assert!(tmp.len() >= words, "gbfv encoding: workspace shorter than its query");
         &mut tmp[..words]
     }
@@ -299,6 +319,13 @@ mod tests {
 
     /// Each width holds every value of `VALUES`.
     const SHAPES: [(usize, usize); 3] = [(17, 8), (50, 3), (13, 10)];
+
+    #[test]
+    #[should_panic(expected = "gbfv encoding: fewer residues than the degree")]
+    fn short_residues_are_refused() {
+        let plans = GBFVEncodingPlans::new(&UBig::from(17u8), &[UBig::from(16u8), UBig::from(4u8)]);
+        plans.encode_slots(&mut host_poly(2, 1), 4, &[0; 8], &mut [0; 2]);
+    }
 
     #[test]
     fn digits_match_the_hal_codec() {
