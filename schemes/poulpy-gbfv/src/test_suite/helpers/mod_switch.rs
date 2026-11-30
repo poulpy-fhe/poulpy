@@ -30,7 +30,9 @@ impl<BE: Backend> ModSwitchTestOps<BE> for Module<BE> {
         BE: GBFVModSwitchImpl,
     {
         let bytes: usize = bytes.unwrap_or_else(|| self.gbfv_mod_switch_tmp_bytes(&*dst, a));
-        with_scratch::<BE, _>(bytes, |scratch| self.gbfv_mod_switch(dst, a, scratch))
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_mod_switch(dst, a, scratch))
+        })
     }
 
     fn mod_switch_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, k: usize, bytes: Option<usize>) -> Result<()>

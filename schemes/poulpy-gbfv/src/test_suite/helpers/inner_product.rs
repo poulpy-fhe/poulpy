@@ -14,7 +14,7 @@ use crate::{
     oep::GBFVInnerProductImpl,
     test_suite::helpers::{
         TestLayouts,
-        encryption::{CT_BASE2K, PreparedSwitchingKey},
+        encryption::{CT_BASE2K, CiphertextState, PreparedSwitchingKey},
     },
 };
 
@@ -54,16 +54,18 @@ impl<BE: Backend> InnerProductTestOps<BE> for Module<BE> {
         let sparse_k: TorusPrecision = TorusPrecision(sparse_k as u32);
         let bytes: usize = bytes
             .unwrap_or_else(|| self.gbfv_inner_product_tmp_bytes(sparse_k, &*dst, a, grid, dense_to_sparse, sparse_to_dense));
-        with_scratch::<BE, _>(bytes, |scratch| {
-            self.gbfv_inner_product(
-                sparse_k,
-                dst,
-                a,
-                grid,
-                &dense_to_sparse.to_backend_ref(),
-                &sparse_to_dense.to_backend_ref(),
-                scratch,
-            )
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(bytes, |scratch| {
+                self.gbfv_inner_product(
+                    sparse_k,
+                    dst,
+                    a,
+                    grid,
+                    &dense_to_sparse.to_backend_ref(),
+                    &sparse_to_dense.to_backend_ref(),
+                    scratch,
+                )
+            })
         })
     }
 }

@@ -464,10 +464,15 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         BE: GBFVEncryptionImpl<ZnxWord = i64>,
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
+        let pt_before: Vec<IBig> = HostPlaintext::download::<BE>(pt);
         assert_wipes_scratch::<BE>(bytes, |scratch| {
             self.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, source_xe, source_xa, scratch)
                 .unwrap()
         });
+        assert!(
+            HostPlaintext::download::<BE>(pt) == pt_before,
+            "encryption changed its plaintext"
+        );
         assert!(
             GLWEToBackendRef::<BE>::is_canonical(ct),
             "encryption leaves the ciphertext canonical"
@@ -763,8 +768,10 @@ where
         .map_or(base2k, |t| t.plaintext_min_k().as_usize().next_multiple_of(base2k));
     let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), k.into());
     HostPlaintext::upload::<BE>(&mut pt, &Host::pseudo_random(ct.n().as_usize(), 0xD1, k));
-    assert_wipes_scratch::<BE>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
-        module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch).unwrap()
+    CiphertextState::unchanged::<BE, _>(&[ct], || {
+        assert_wipes_scratch::<BE>(module.gbfv_decrypt_tmp_bytes(ct, ptxt_mod), |scratch| {
+            module.gbfv_decrypt(&mut pt, ct, ptxt_mod, sk, scratch).unwrap()
+        })
     });
     HostPlaintext::download::<BE>(&pt)
 }
@@ -877,6 +884,21 @@ pub(crate) struct CiphertextState {
 }
 
 impl CiphertextState {
+    /// Runs `run`, which borrows the ciphertexts of `operands` shared, and asserts that it left
+    /// their data and metadata as it found them.
+    pub(crate) fn unchanged<BE: Backend<ZnxWord = i64>, T>(operands: &[&GBFVCiphertextOwned<BE>], run: impl FnOnce() -> T) -> T {
+        let before: Vec<CiphertextState> = operands.iter().map(|ct| CiphertextState::of::<BE>(ct)).collect();
+        let res: T = run();
+        assert!(
+            operands
+                .iter()
+                .zip(&before)
+                .all(|(ct, state)| CiphertextState::of::<BE>(ct) == *state),
+            "a call changed an operand it borrows shared"
+        );
+        res
+    }
+
     /// The data and metadata of `ct`, after checking that `ct` holds canonical digits if it is
     /// flagged so.
     pub(crate) fn of<BE: Backend<ZnxWord = i64>>(ct: &GBFVCiphertextOwned<BE>) -> CiphertextState {
@@ -905,8 +927,10 @@ where
 {
     HostCiphertext::assert_flag_honest::<BE>(ct);
     let mut budget: f64 = f64::NAN;
-    assert_wipes_scratch::<BE>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
-        budget = module.gbfv_noise_budget_host(ct, sk, scratch).unwrap()
+    CiphertextState::unchanged::<BE, _>(&[ct], || {
+        assert_wipes_scratch::<BE>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
+            budget = module.gbfv_noise_budget_host(ct, sk, scratch).unwrap()
+        })
     });
     budget
 }

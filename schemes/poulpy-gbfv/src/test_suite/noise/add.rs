@@ -5,7 +5,7 @@ use poulpy_core::{
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory},
@@ -15,7 +15,7 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
-        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        BASE2K, Host, HostCiphertext, HostPlaintext, TestLayouts, TestModuli,
         add::AddTestOps,
         encoding::{EncodingTestOps, magma_modulus},
         encryption::{
@@ -222,14 +222,6 @@ where
     }
 }
 
-/// The digits and the recorded `t` of a scaled plaintext.
-fn scaled_state<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextScaled<BE>) -> (Vec<u8>, Option<GBFVPlaintextModulus>) {
-    let view = GLWEToBackendRef::<BE>::to_backend_ref(pt);
-    let mut bytes: Vec<u8> = vec![0; BE::len_bytes_ref(view.data().data())];
-    BE::copy_view_to_host(view.data().data(), &mut bytes);
-    (bytes, pt.ptxt_mod().map(|t| (**t).clone()))
-}
-
 /// Adding a plaintext, scaled once beforehand, encrypts the sum of the messages modulo `t`,
 /// for every test modulus, an unreduced plaintext at the ciphertext degree, one of a quarter
 /// of it and ones of degrees 4 and 1, below the backend's minimum degree:
@@ -342,11 +334,11 @@ where
                                 ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                                 bytes: usize,
                                 message: &str| {
-        let before = scaled_state(res);
+        let before = HostPlaintext::scaled_state::<BE>(res);
         let err = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_plaintext_scale(res, pt, ptxt_mod, scratch)).unwrap_err();
         assert_eq!(err.to_string(), message);
         assert!(
-            scaled_state(res) == before,
+            HostPlaintext::scaled_state::<BE>(res) == before,
             "{message}: a refused scaling wrote the destination"
         );
     };

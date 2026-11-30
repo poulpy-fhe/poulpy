@@ -15,7 +15,10 @@ use crate::{
     api::GBFVGridOps,
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus, SetGBFVInfos},
     oep::GBFVGridImpl,
-    test_suite::helpers::{Host, HostCiphertext, TestModuli, encryption::HAMMING_WEIGHT},
+    test_suite::helpers::{
+        Host, HostCiphertext, TestModuli,
+        encryption::{CiphertextState, HAMMING_WEIGHT},
+    },
 };
 
 impl HostCiphertext {
@@ -108,7 +111,9 @@ impl<BE: Backend> GridTestOps<BE> for Module<BE> {
         BE: GBFVGridImpl,
     {
         let bytes: usize = self.gbfv_round_to_grid_tmp_bytes(dst.n().as_usize(), grid);
-        with_scratch::<BE, _>(bytes, |scratch| self.gbfv_round_to_grid(dst, a, grid, scratch))
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_round_to_grid(dst, a, grid, scratch))
+        })
     }
 }
 

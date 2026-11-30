@@ -15,7 +15,7 @@ use crate::{
     api::GBFVAutomorphismOps,
     layouts::GBFVCiphertextOwned,
     oep::GBFVAutomorphismImpl,
-    test_suite::helpers::{Host, TestLayouts},
+    test_suite::helpers::{Host, TestLayouts, encryption::CiphertextState},
 };
 
 impl Host {
@@ -87,7 +87,9 @@ impl<BE: Backend> AutomorphismTestOps<BE> for Module<BE> {
         BE: GBFVAutomorphismImpl,
     {
         let bytes: usize = self.gbfv_automorphism_tmp_bytes(&*dst, a, &TestLayouts::automorphism_key(&a.glwe_layout()));
-        with_scratch::<BE, _>(bytes, |scratch| self.gbfv_automorphism(galois, dst, a, keys, scratch))
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_automorphism(galois, dst, a, keys, scratch))
+        })
     }
 
     fn automorphism_assign(

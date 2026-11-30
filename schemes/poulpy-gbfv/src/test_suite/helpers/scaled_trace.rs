@@ -15,7 +15,7 @@ use crate::{
     api::GBFVScaledTraceOps,
     layouts::{GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVScaledTraceImpl,
-    test_suite::helpers::{Host, TestLayouts},
+    test_suite::helpers::{Host, TestLayouts, encryption::CiphertextState},
 };
 
 /// Scaled traces of the tests and their query.
@@ -64,8 +64,10 @@ impl<BE: Backend> ScaledTraceTestOps<BE> for Module<BE> {
         BE: GBFVScaledTraceImpl,
     {
         let bytes: usize = bytes.unwrap_or_else(|| self.scaled_trace_bytes(dst, a));
-        with_scratch::<BE, _>(bytes, |scratch| {
-            self.gbfv_scaled_trace(Degree(subring_n as u32), dst, a, keys, scratch)
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(bytes, |scratch| {
+                self.gbfv_scaled_trace(Degree(subring_n as u32), dst, a, keys, scratch)
+            })
         })
     }
 

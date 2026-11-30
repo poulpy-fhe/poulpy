@@ -2,17 +2,17 @@
 
 use anyhow::Result;
 use dashu_int::IBig;
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::{layouts::GLWEToBackendRef, test_suite::with_scratch};
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::GBFVAddOps,
     layouts::{
-        GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaled,
-        GBFVPlaintextScaledAlloc,
+        GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned,
+        GBFVPlaintextScaled, GBFVPlaintextScaledAlloc,
     },
     oep::GBFVAddImpl,
-    test_suite::helpers::{Host, HostCiphertext, encryption::CiphertextState},
+    test_suite::helpers::{Host, HostCiphertext, HostPlaintext, encryption::CiphertextState},
 };
 
 /// Additions and plaintext scaling of the tests, each on exactly its query.
@@ -58,7 +58,9 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     where
         BE: GBFVAddImpl<ZnxWord = i64>,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| self.gbfv_add(dst, a, b, scratch))
+        CiphertextState::unchanged::<BE, _>(&[a, b], || {
+            with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| self.gbfv_add(dst, a, b, scratch))
+        })
     }
 
     fn scale_plaintext(&self, pt: &GBFVPlaintextOwned<BE>, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> GBFVPlaintextScaled<BE>
@@ -67,10 +69,15 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
         Module<BE>: GBFVPlaintextScaledAlloc<BE> + GBFVAddOps<BE>,
     {
         let mut res: GBFVPlaintextScaled<BE> = self.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
+        let pt_before: Vec<IBig> = HostPlaintext::download::<BE>(pt);
         with_scratch::<BE, _>(self.gbfv_plaintext_scale_tmp_bytes(pt, ptxt_mod), |scratch| {
             self.gbfv_plaintext_scale(&mut res, pt, ptxt_mod, scratch)
         })
         .unwrap();
+        assert!(
+            HostPlaintext::download::<BE>(pt) == pt_before,
+            "the scaling changed its plaintext"
+        );
         assert_eq!(res.ptxt_mod(), ptxt_mod.ptxt_mod(), "the scaled plaintext records t");
         res
     }
@@ -84,17 +91,27 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     where
         BE: GBFVAddImpl,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
-            self.gbfv_add_pt(dst, a, pt, scratch)
-        })
+        let pt_before = HostPlaintext::scaled_state::<BE>(pt);
+        let res: Result<()> = CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
+                self.gbfv_add_pt(dst, a, pt, scratch)
+            })
+        });
+        assert!(
+            HostPlaintext::scaled_state::<BE>(pt) == pt_before,
+            "the addition changed its plaintext"
+        );
+        res
     }
 
     fn add_assign(&self, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
     where
         BE: GBFVAddImpl,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
-            self.gbfv_add_assign(dst, a, scratch)
+        CiphertextState::unchanged::<BE, _>(&[a], || {
+            with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
+                self.gbfv_add_assign(dst, a, scratch)
+            })
         })
     }
 
@@ -102,9 +119,27 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     where
         BE: GBFVAddImpl,
     {
-        with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
+        let pt_before = HostPlaintext::scaled_state::<BE>(pt);
+        let res: Result<()> = with_scratch::<BE, _>(self.gbfv_add_tmp_bytes(&*dst), |scratch| {
             self.gbfv_add_pt_assign(dst, pt, scratch)
-        })
+        });
+        assert!(
+            HostPlaintext::scaled_state::<BE>(pt) == pt_before,
+            "the addition changed its plaintext"
+        );
+        res
+    }
+}
+
+impl HostPlaintext {
+    /// The digits and the recorded `t` of a scaled plaintext.
+    pub(crate) fn scaled_state<BE: Backend<ZnxWord = i64>>(
+        pt: &GBFVPlaintextScaled<BE>,
+    ) -> (Vec<u8>, Option<GBFVPlaintextModulus>) {
+        let view = GLWEToBackendRef::<BE>::to_backend_ref(pt);
+        let mut bytes: Vec<u8> = vec![0; BE::len_bytes_ref(view.data().data())];
+        BE::copy_view_to_host(view.data().data(), &mut bytes);
+        (bytes, pt.ptxt_mod().map(|t| (**t).clone()))
     }
 }
 
