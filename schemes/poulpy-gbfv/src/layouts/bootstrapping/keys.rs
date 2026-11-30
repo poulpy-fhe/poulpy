@@ -174,29 +174,45 @@ impl GBFVBootstrappingKeysLayout {
 ///
 /// The form [`GBFVBootstrappingSetup::generate_keys`] produces and the form to serialize or
 /// store. [`Self::prepare`] gives the prepared [`GBFVBootstrappingKeysPrepared`], or a caller
-/// prepares individual keys on the fly from the public fields.
+/// prepares individual keys on the fly from the parts. Every automorphism key is stored under
+/// its Galois element, and every key has the degree and output rank of the others, which
+/// [`Self::new`] checks.
 pub struct GBFVBootstrappingKeys<D: Data, W: ZnxWord> {
-    /// The automorphism keys, by Galois element.
-    pub automorphism_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
-    /// The tensor (relinearization) key of the polynomial evaluation.
-    pub tensor_key: GLWETensorKey<D, W>,
-    /// The encapsulation key from the dense secret to the sparse one.
-    pub dense_to_sparse: GLWESwitchingKey<D, W>,
-    /// The encapsulation key from the sparse secret back to the dense one.
-    pub sparse_to_dense: GLWESwitchingKey<D, W>,
+    pub(crate) automorphism_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
+    pub(crate) tensor_key: GLWETensorKey<D, W>,
+    pub(crate) dense_to_sparse: GLWESwitchingKey<D, W>,
+    pub(crate) sparse_to_dense: GLWESwitchingKey<D, W>,
 }
 
 /// The **prepared** keys of a GBFV bootstrapping, ready for the pipeline: built eagerly by
-/// [`GBFVBootstrappingKeys::prepare`], and the [`GBFVBootstrappingKeySource`] of the CPU path.
+/// [`GBFVBootstrappingKeys::prepare`], and a [`GBFVBootstrappingKeySource`] on every backend.
 pub struct GBFVBootstrappingKeysPrepared<D: Data, BE: Backend> {
+    pub(crate) automorphism_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<D, BE>>,
+    pub(crate) tensor_key: GLWETensorKeyPrepared<D, BE>,
+    pub(crate) dense_to_sparse: GLWESwitchingKeyPrepared<D, BE>,
+    pub(crate) sparse_to_dense: GLWESwitchingKeyPrepared<D, BE>,
+}
+
+impl<D: Data, BE: Backend> GBFVBootstrappingKeysPrepared<D, BE> {
     /// The prepared automorphism keys, by Galois element.
-    pub automorphism_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<D, BE>>,
+    pub fn automorphism_keys(&self) -> &HashMap<i64, GLWEAutomorphismKeyPrepared<D, BE>> {
+        &self.automorphism_keys
+    }
+
     /// The prepared tensor key of the polynomial evaluation.
-    pub tensor_key: GLWETensorKeyPrepared<D, BE>,
+    pub fn tensor_key(&self) -> &GLWETensorKeyPrepared<D, BE> {
+        &self.tensor_key
+    }
+
     /// The prepared encapsulation key from the dense secret to the sparse one.
-    pub dense_to_sparse: GLWESwitchingKeyPrepared<D, BE>,
+    pub fn dense_to_sparse(&self) -> &GLWESwitchingKeyPrepared<D, BE> {
+        &self.dense_to_sparse
+    }
+
     /// The prepared encapsulation key from the sparse secret back to the dense one.
-    pub sparse_to_dense: GLWESwitchingKeyPrepared<D, BE>,
+    pub fn sparse_to_dense(&self) -> &GLWESwitchingKeyPrepared<D, BE> {
+        &self.sparse_to_dense
+    }
 }
 
 impl<D: Data, BE: Backend> GetAutomorphismKey<BE> for GBFVBootstrappingKeysPrepared<D, BE>
@@ -253,6 +269,64 @@ where
 }
 
 impl<D: Data, W: ZnxWord> GBFVBootstrappingKeys<D, W> {
+    /// The keys of a bootstrapping from their parts: the automorphism keys by Galois element, the
+    /// tensor key of the polynomial evaluation and the encapsulation keys from the dense secret
+    /// to the sparse one and back.
+    ///
+    /// # Errors
+    ///
+    /// When an automorphism key is stored under another Galois element than its own, or a key
+    /// has another degree or output rank than the tensor key.
+    pub fn new(
+        automorphism_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
+        tensor_key: GLWETensorKey<D, W>,
+        dense_to_sparse: GLWESwitchingKey<D, W>,
+        sparse_to_dense: GLWESwitchingKey<D, W>,
+    ) -> Result<Self>
+    where
+        GLWEAutomorphismKey<D, W>: GetGaloisElement + GGLWEInfos,
+        GLWETensorKey<D, W>: GGLWEInfos,
+        GLWESwitchingKey<D, W>: GGLWEInfos,
+    {
+        const OP: &str = "gbfv bootstrapping keys";
+        ensure!(
+            automorphism_keys.iter().all(|(&p, key)| key.p() == p),
+            "{OP}: an automorphism key is stored under another Galois element than its own"
+        );
+        let (n, rank) = (tensor_key.n(), tensor_key.rank_out());
+        let matches = |key: &dyn GGLWEInfos| key.n() == n && key.rank_out() == rank;
+        ensure!(
+            automorphism_keys.values().all(|key| matches(key)) && matches(&dense_to_sparse) && matches(&sparse_to_dense),
+            "{OP}: a key has another degree or output rank than the tensor key"
+        );
+        Ok(Self {
+            automorphism_keys,
+            tensor_key,
+            dense_to_sparse,
+            sparse_to_dense,
+        })
+    }
+
+    /// The automorphism keys, by Galois element.
+    pub fn automorphism_keys(&self) -> &HashMap<i64, GLWEAutomorphismKey<D, W>> {
+        &self.automorphism_keys
+    }
+
+    /// The tensor (relinearization) key of the polynomial evaluation.
+    pub fn tensor_key(&self) -> &GLWETensorKey<D, W> {
+        &self.tensor_key
+    }
+
+    /// The encapsulation key from the dense secret to the sparse one.
+    pub fn dense_to_sparse(&self) -> &GLWESwitchingKey<D, W> {
+        &self.dense_to_sparse
+    }
+
+    /// The encapsulation key from the sparse secret back to the dense one.
+    pub fn sparse_to_dense(&self) -> &GLWESwitchingKey<D, W> {
+        &self.sparse_to_dense
+    }
+
     /// The scratch [`Self::prepare`] takes: the largest preparation of a key of the set.
     pub fn prepare_tmp_bytes<BE>(&self, module: &Module<BE>) -> usize
     where

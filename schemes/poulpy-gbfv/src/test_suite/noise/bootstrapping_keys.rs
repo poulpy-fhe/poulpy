@@ -1,6 +1,6 @@
 //! The bootstrapping keys: their generation, preparation and use, and their refusals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use poulpy_core::{
     GLWEKeyswitch,
@@ -15,9 +15,9 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     layouts::{
-        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingParams,
-        GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
-        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
+        GBFVBootstrappingParams, GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
+        GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
     oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
     test_suite::helpers::{
@@ -155,7 +155,8 @@ where
 /// The key generation refuses, before any draw, a secret that is not set or of a degree below
 /// the dimension, automorphism key layouts other than those of the Galois elements of the setup,
 /// a key layout of another degree, a sparse Hamming weight of zero, and an arena below its
-/// query; the preparation refuses an arena below its query, when it takes any.
+/// query; the preparation refuses an arena below its query, when it takes any; the bundle of the
+/// keys refuses a key stored under another Galois element or of another degree.
 pub fn test_gbfv_bootstrapping_keys_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -236,4 +237,33 @@ where
             "gbfv bootstrapping keys preparation: scratch below its query"
         );
     }
+
+    // The bundle of the keys refuses a key stored under another Galois element and a key of
+    // another degree than the tensor key.
+    let GBFVBootstrappingKeys {
+        mut automorphism_keys,
+        tensor_key,
+        dense_to_sparse,
+        sparse_to_dense,
+    } = set;
+    let (first, second): (i64, i64) = (galois[0], galois[1]);
+    let key = automorphism_keys.remove(&first).unwrap();
+    let other = automorphism_keys.insert(second, key).unwrap();
+    let Err(err) = GBFVBootstrappingKeys::new(automorphism_keys, tensor_key, dense_to_sparse, sparse_to_dense) else {
+        panic!("the bundle accepted a key under another Galois element");
+    };
+    assert_eq!(
+        err.to_string(),
+        format!("{OP}: an automorphism key is stored under another Galois element than its own")
+    );
+    let narrow = module.tensor_key_raw(&TestLayouts::ct(n / 2, 1), 1, CT_K);
+    let (dense_to_sparse, sparse_to_dense) =
+        module.encapsulation_keys_raw(&keys_layout.dense_to_sparse, &keys_layout.sparse_to_dense, &raw, 32, 0x3C);
+    let Err(err) = GBFVBootstrappingKeys::new(HashMap::from([(second, other)]), narrow, dense_to_sparse, sparse_to_dense) else {
+        panic!("the bundle accepted a key of another degree");
+    };
+    assert_eq!(
+        err.to_string(),
+        format!("{OP}: a key has another degree or output rank than the tensor key")
+    );
 }

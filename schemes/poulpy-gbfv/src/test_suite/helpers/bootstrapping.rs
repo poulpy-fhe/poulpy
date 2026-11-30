@@ -384,12 +384,13 @@ where
     BE::OwnedBuf: CopyFromHost,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    GBFVBootstrappingKeys {
-        automorphism_keys: module.transfer_automorphism_keys::<BC>(&set.automorphism_keys),
-        tensor_key: module.transfer_tensor_key::<BC>(&set.tensor_key),
-        dense_to_sparse: module.transfer_switching_key::<BC>(&set.dense_to_sparse),
-        sparse_to_dense: module.transfer_switching_key::<BC>(&set.sparse_to_dense),
-    }
+    GBFVBootstrappingKeys::new(
+        module.transfer_automorphism_keys::<BC>(set.automorphism_keys()),
+        module.transfer_tensor_key::<BC>(set.tensor_key()),
+        module.transfer_switching_key::<BC>(set.dense_to_sparse()),
+        module.transfer_switching_key::<BC>(set.sparse_to_dense()),
+    )
+    .unwrap()
 }
 
 impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstrapping<BE> {
