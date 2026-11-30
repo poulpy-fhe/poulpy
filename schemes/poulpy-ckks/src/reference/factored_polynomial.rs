@@ -98,20 +98,9 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
         for dst in [&bound, &out] {
             nested = nested.max(self.ckks_copy_tmp_bytes(dst, &bound));
             if products {
-                // A product into a destination wider than its operands reserves another route, so narrower powers are
-                // sized too, one bit under `dst`.
-                let narrow = CKKSLayout {
-                    glwe_layout: GLWELayout {
-                        k: bound.k().min(dst.k().as_usize().saturating_sub(1).into()),
-                        ..bound.glwe_layout
-                    },
-                    meta: bound.meta,
-                };
-                for x in [&bound, &narrow] {
-                    nested = nested
-                        .max(self.ckks_mul_tmp_bytes(dst, x, x, tsk))
-                        .max(self.ckks_square_tmp_bytes(dst, x, tsk));
-                }
+                nested = nested
+                    .max(self.ckks_mul_tmp_bytes(dst, &bound, &bound, tsk))
+                    .max(self.ckks_square_tmp_bytes(dst, &bound, tsk));
             }
         }
         for t in 0..program.table_sizes().len() {
