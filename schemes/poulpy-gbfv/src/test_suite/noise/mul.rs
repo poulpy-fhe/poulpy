@@ -957,8 +957,9 @@ where
         + GLWENormalize<BE>
         + GLWEBytesOf<BE>,
 {
-    use crate::reference::mul::{
-        SPARSE_T_MAX_TERMS, scale_by_t_dense, scale_by_t_dense_tmp_bytes, scale_by_t_sparse, scale_by_t_sparse_tmp_bytes,
+    use crate::{
+        layouts::SPARSE_T_MAX_TERMS,
+        reference::mul::{scale_by_t_dense, scale_by_t_dense_tmp_bytes, scale_by_t_sparse, scale_by_t_sparse_tmp_bytes},
     };
     let mut sources: EncryptionSources = EncryptionSources::new(0x15);
     let n: usize = module.n();

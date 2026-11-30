@@ -40,6 +40,7 @@ use crate::{
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVRightOperandPrepared,
+        SPARSE_T_MAX_TERMS,
         validation::{
             check_left_operand_prepare_operands, check_mul_operands, check_mul_prepared_operands, check_mul_pt_operands,
             check_plaintext_prepare_operands, check_right_operand_prepare_scaled_operands, check_scratch, check_tensor_key,
@@ -795,12 +796,10 @@ fn product<BE, M, R, AP, BP>(
     module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
 }
 
-pub(crate) use crate::layouts::SPARSE_T_MAX_TERMS;
-
 /// Scratch of [`scale_by_t`] for a ciphertext of the layout of `a_infos` through a plaintext
 /// modulus prepared at the layout of `ptxt_mod_infos`: the larger of its two paths, as the
 /// layout does not fix the number of terms of `t` that selects one.
-pub(crate) fn scale_by_t_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
+fn scale_by_t_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE>
@@ -837,7 +836,7 @@ where
 /// [`SPARSE_T_MAX_TERMS`] terms ([`scale_by_t_sparse`]), otherwise one product by the
 /// prepared `t` at the offset 0 ([`scale_by_t_dense`]). Both normalize the same integer
 /// polynomial at the precision of `res`.
-pub(crate) fn scale_by_t<BE, M, R, A>(
+fn scale_by_t<BE, M, R, A>(
     module: &M,
     res: &mut R,
     a: &A,
@@ -1123,7 +1122,7 @@ fn mul_prepared<BE, M, D, A, H>(
 /// Scratch of [`multiplier_from_message`] for a message of the layout of `y_infos` through a
 /// plaintext modulus prepared at the layout of `ptxt_mod_infos`: `round(t y)` beside the larger
 /// of its product and its preparation.
-pub(crate) fn multiplier_from_message_tmp_bytes<BE, M, Y, Q>(module: &M, y_infos: &Y, ptxt_mod_infos: &Q) -> usize
+fn multiplier_from_message_tmp_bytes<BE, M, Y, Q>(module: &M, y_infos: &Y, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE>,
@@ -1142,7 +1141,7 @@ where
 /// `ptxt_mod` serves: `round(t y)`, the product decryption takes of the phase, an integer
 /// polynomial on the width of `t`, then prepared as a right operand. For `y = round_k(pt tau)`
 /// it is the representative of `pt` modulo `t` with coefficients at most about `|t|_1 / 2`.
-pub(crate) fn multiplier_from_message<BE, M, Y>(
+fn multiplier_from_message<BE, M, Y>(
     module: &M,
     res: &mut GBFVRightOperandPrepared<BE>,
     y: &Y,
