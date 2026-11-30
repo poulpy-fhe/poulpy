@@ -125,6 +125,12 @@ mod tests;
 
 pub use poulpy_hal::cast_mut;
 
+/// Re-exports for the crate's macros. Not a stable API.
+#[doc(hidden)]
+pub mod __private {
+    pub use ::dashu_int;
+}
+
 pub mod api {
     pub use poulpy_hal::api::*;
 }

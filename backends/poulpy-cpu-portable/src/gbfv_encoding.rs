@@ -188,8 +188,8 @@ macro_rules! impl_gbfv_encoding {
 
             fn gbfv_encoding_plans_create(
                 _module: &::poulpy_hal::layouts::Module<$be>,
-                q: &::dashu_int::UBig,
-                roots: &[::dashu_int::UBig],
+                q: &$crate::__private::dashu_int::UBig,
+                roots: &[$crate::__private::dashu_int::UBig],
             ) -> Self::Plans {
                 $crate::gbfv_encoding::GBFVEncodingPlans::new(q, roots)
             }

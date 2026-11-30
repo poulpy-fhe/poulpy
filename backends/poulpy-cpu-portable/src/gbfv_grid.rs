@@ -63,7 +63,10 @@ macro_rules! impl_gbfv_grid {
         unsafe impl ::poulpy_gbfv::oep::GBFVGridImpl for $be {
             type GridPlan = $crate::gbfv_grid::GBFVGridPlan;
 
-            fn gbfv_grid_plan_create(_module: &::poulpy_hal::layouts::Module<$be>, m: &::dashu_int::UBig) -> Self::GridPlan {
+            fn gbfv_grid_plan_create(
+                _module: &::poulpy_hal::layouts::Module<$be>,
+                m: &$crate::__private::dashu_int::UBig,
+            ) -> Self::GridPlan {
                 $crate::gbfv_grid::GBFVGridPlan::new(m)
             }
 

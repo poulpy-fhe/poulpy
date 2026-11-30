@@ -18,13 +18,11 @@ enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
 enable-ckks = ["enable-core", "dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe", "poulpy-cpu-portable/enable-bin-fhe"]
 enable-mhe = ["enable-core", "dep:poulpy-mhe", "poulpy-cpu-portable/enable-mhe"]
-enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
+enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 
 [dependencies]
 bytemuck = {workspace = true}
-# Named by the GBFV registration macros of `poulpy-cpu-portable`.
-dashu-int = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-ckks = {workspace = true, optional = true}

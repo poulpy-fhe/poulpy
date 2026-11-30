@@ -18,7 +18,7 @@ enable-avx = []
 enable-rayon = ["enable-avx", "dep:poulpy-cpu-rayon"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
-enable-gbfv = ["dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
+enable-gbfv = ["dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv"]
 
 [dependencies]
 poulpy-bin-fhe = {workspace = true, optional = true}
@@ -26,8 +26,6 @@ poulpy-blas = {workspace = true, optional = true}
 bytemuck = {workspace = true}
 poulpy-ckks = {workspace = true, optional = true}
 poulpy-gbfv = {workspace = true, optional = true}
-# Named by the GBFV registration macros of `poulpy-cpu-portable`.
-dashu-int = {workspace = true, optional = true}
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-cpu-portable = {workspace = true}
