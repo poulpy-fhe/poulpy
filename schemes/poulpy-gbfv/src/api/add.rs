@@ -1,15 +1,12 @@
 //! Public GBFV addition.
 
 use anyhow::Result;
-use poulpy_core::{
-    GLWEPlaintextBytesOf,
-    layouts::{GLWEInfos, GLWEPlaintextAlloc, ModuleCoreAlloc},
-};
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-    GBFVPlaintextScaled, GBFVPlaintextToBackendRef, plaintext_scaled_layout,
+    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
+    GBFVPlaintextToBackendRef,
 };
 
 /// Ciphertext and plaintext addition.
@@ -26,7 +23,7 @@ use crate::layouts::{
 ///
 /// A plaintext `pt`, an integer polynomial, is added as the message `pt / t`: the product
 /// `round_k(pt tau)` by the inverse `tau` of `t` on the torus, exactly as encryption adds it
-/// to a zero encryption. [`GBFVPlaintextScaledFactory::gbfv_plaintext_scale`] computes it once, on the backend,
+/// to a zero encryption. [`Self::gbfv_plaintext_scale`] computes it once, on the backend,
 /// into a [`GBFVPlaintextScaled`] for one ciphertext layout, and each plaintext addition
 /// adds that torus plaintext to the body of the ciphertext limb by limb. As
 /// `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`; it may be of a degree
@@ -79,29 +76,6 @@ pub trait GBFVAddOps<BE: Backend> {
     fn gbfv_add_pt_assign<D>(&self, res: &mut D, pt: &GBFVPlaintextScaled<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>;
-}
-
-/// Allocates, sizes and scales [`GBFVPlaintextScaled`] on a module. The scaling goes through
-/// the extension point [`GBFVAddImpl`](crate::oep::GBFVAddImpl).
-pub trait GBFVPlaintextScaledFactory<BE: Backend>
-where
-    Self: Sized + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc + GLWEPlaintextBytesOf<BE>,
-{
-    /// The scaled plaintext of the ciphertext layout of `infos`, a plaintext modulus prepared
-    /// or its layout, holding none yet: the addition refuses it until it is scaled.
-    fn gbfv_plaintext_scaled_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextScaled<BE>
-    where
-        A: GBFVPlaintextModulusPreparedInfos,
-    {
-        GBFVPlaintextScaled::alloc_from_infos(self, infos)
-    }
-
-    fn gbfv_plaintext_scaled_bytes_of_from_infos<A>(&self, infos: &A) -> usize
-    where
-        A: GBFVPlaintextModulusPreparedInfos,
-    {
-        self.glwe_plaintext_bytes_of_from_infos(&plaintext_scaled_layout(infos))
-    }
 
     /// Scratch of [`Self::gbfv_plaintext_scale`] for a plaintext of the layout of `pt_infos`.
     ///

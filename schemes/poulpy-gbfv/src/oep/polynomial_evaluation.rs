@@ -8,10 +8,10 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::{GBFVLeftOperandPreparedFactory, GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory},
+    api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef, GBFVPolynomialPrepared,
     },
     oep::{
         GBFVAddImpl, GBFVModSwitchImpl, GBFVMulImpl,
@@ -56,7 +56,8 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: GBFVMulImpl + GBFVAddImpl + GBFVM
         P: GBFVPlaintextToBackendRef<Self>,
         Module<Self>: GBFVPlaintextAlloc<Self>
             + GBFVRightOperandPreparedFactory<Self>
-            + GBFVPlaintextScaledFactory<Self>
+            + GBFVPlaintextScaledAlloc<Self>
+            + GBFVAddOps<Self>
             + GLWEPlaintextAlloc
             + ModuleCoreAlloc<OwnedBuf = Self::OwnedBuf, ZnxWord = Self::ZnxWord>
             + GLWEMulPlain<Self>,

@@ -25,12 +25,12 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVDecryptOps, GBFVEncryptOps, GBFVLeftOperandPreparedFactory, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
-        GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory,
+        GBFVAddOps, GBFVDecryptOps, GBFVEncryptOps, GBFVLeftOperandPreparedFactory, GBFVNoiseHostOps,
+        GBFVPlaintextModulusPreparedFactory, GBFVRightOperandPreparedFactory,
     },
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, SetGBFVInfos,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, SetGBFVInfos,
     },
     oep::GBFVEncryptionImpl,
     test_suite::helpers::{
@@ -51,7 +51,8 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GLWESecretPreparedFactory<BE>
     + GBFVPlaintextModulusPreparedFactory<BE>
     + GBFVRightOperandPreparedFactory<BE>
-    + GBFVPlaintextScaledFactory<BE>
+    + GBFVPlaintextScaledAlloc<BE>
+    + GBFVAddOps<BE>
     + GBFVLeftOperandPreparedFactory<BE>
     + GLWETensorKeyAlloc
     + GLWETensorKeyEncryptSk<BE>
@@ -74,7 +75,8 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GLWESecretPreparedFactory<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVRightOperandPreparedFactory<BE>
-        + GBFVPlaintextScaledFactory<BE>
+        + GBFVPlaintextScaledAlloc<BE>
+        + GBFVAddOps<BE>
         + GBFVLeftOperandPreparedFactory<BE>
         + GLWETensorKeyAlloc
         + GLWETensorKeyEncryptSk<BE>

@@ -22,15 +22,12 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
-    api::{
-        GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPlaintextScaledFactory,
-        GBFVRightOperandPreparedFactory,
-    },
+    api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut,
         GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextToBackendRef, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
-        ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextToBackendRef, GBFVPolynomialCoefficient,
+        GBFVPolynomialPrepared, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
         coeffs::upload_coeffs,
         layout_at,
         validation::{
@@ -300,7 +297,8 @@ where
     P: GBFVPlaintextToBackendRef<BE>,
     Module<BE>: GBFVPlaintextAlloc<BE>
         + GBFVRightOperandPreparedFactory<BE>
-        + GBFVPlaintextScaledFactory<BE>
+        + GBFVPlaintextScaledAlloc<BE>
+        + GBFVAddOps<BE>
         + GLWEPlaintextAlloc
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEMulPlain<BE>,

@@ -31,8 +31,8 @@ pub(crate) use plaintext_modulus_prepared::SPARSE_T_MAX_TERMS;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
 };
-pub use plaintext_scaled::GBFVPlaintextScaled;
 pub(crate) use plaintext_scaled::scaled_layout as plaintext_scaled_layout;
+pub use plaintext_scaled::{GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf};
 pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
 pub use residues::*;
 pub use right_operand_prepared::GBFVRightOperandPrepared;

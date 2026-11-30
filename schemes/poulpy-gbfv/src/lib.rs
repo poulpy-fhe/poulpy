@@ -52,12 +52,12 @@ pub mod prelude {
         api::{
             GBFVAddOps, GBFVAutomorphismOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncodingOps, GBFVEncryptOps,
             GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps, GBFVPlaintextModulusPreparedFactory,
-            GBFVPlaintextScaledFactory, GBFVRightOperandPreparedFactory,
+            GBFVRightOperandPreparedFactory,
         },
         layouts::{
             GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintext,
             GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-            GBFVPlaintextOwned, SetGBFVInfos,
+            GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf, SetGBFVInfos,
         },
     };
 }

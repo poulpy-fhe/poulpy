@@ -105,7 +105,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     /// plaintext by the prepared inverse of `t` that encryption adds to a zero encryption,
     /// normalized at the precision `k` of that layout; `res` records `t`. Refuses, before
     /// writing, the operands
-    /// [`GBFVPlaintextScaledFactory::gbfv_plaintext_scale`](crate::api::GBFVPlaintextScaledFactory::gbfv_plaintext_scale)
+    /// [`GBFVAddOps::gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale)
     /// documents.
     fn gbfv_plaintext_scale_reference<P>(
         &self,

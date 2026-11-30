@@ -6,10 +6,10 @@ use poulpy_core::layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, L
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextScaledFactory},
+    api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextOwned, GBFVPlaintextScaled,
+        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl},
     test_suite::helpers::{

@@ -1,12 +1,9 @@
 use anyhow::Result;
-use poulpy_core::{
-    GLWEPlaintextBytesOf,
-    layouts::{GLWEInfos, GLWEPlaintextAlloc, ModuleCoreAlloc},
-};
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
-    api::{GBFVAddOps, GBFVPlaintextScaledFactory},
+    api::GBFVAddOps,
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVPlaintextModulusPrepared, GBFVPlaintextScaled,
         GBFVPlaintextToBackendRef,
@@ -56,12 +53,7 @@ impl<BE: GBFVAddImpl> GBFVAddOps<BE> for Module<BE> {
     {
         BE::gbfv_add_pt_assign(self, res, pt, scratch)
     }
-}
 
-impl<BE: GBFVAddImpl> GBFVPlaintextScaledFactory<BE> for Module<BE>
-where
-    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc + GLWEPlaintextBytesOf<BE>,
-{
     fn gbfv_plaintext_scale_tmp_bytes<P>(&self, pt_infos: &P, ptxt_mod: &GBFVPlaintextModulusPrepared<BE>) -> usize
     where
         P: GLWEInfos,

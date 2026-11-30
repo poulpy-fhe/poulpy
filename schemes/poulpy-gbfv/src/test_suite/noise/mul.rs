@@ -15,14 +15,11 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{
-        GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVPlaintextScaledFactory,
-        GBFVRightOperandPreparedFactory,
-    },
+    api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVPlaintextModulusPreparedFactory, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextModulus,
         GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextScaled,
-        GBFVRightOperandPrepared, SetGBFVInfos,
+        GBFVPlaintextScaledAlloc, GBFVRightOperandPrepared, SetGBFVInfos,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl, GBFVMulImpl},
     test_suite::helpers::{

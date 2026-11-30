@@ -14,7 +14,7 @@ mod noise;
 mod polynomial_evaluation;
 mod scaled_trace;
 
-pub use add::{GBFVAddOps, GBFVPlaintextScaledFactory};
+pub use add::GBFVAddOps;
 pub use automorphism::GBFVAutomorphismOps;
 pub use bootstrapping::GBFVBootstrappingOps;
 pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};

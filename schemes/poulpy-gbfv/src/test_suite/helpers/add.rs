@@ -6,8 +6,11 @@ use poulpy_core::layouts::LWEInfos;
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
-    api::{GBFVAddOps, GBFVPlaintextScaledFactory},
-    layouts::{GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaled},
+    api::GBFVAddOps,
+    layouts::{
+        GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaled,
+        GBFVPlaintextScaledAlloc,
+    },
     oep::GBFVAddImpl,
     test_suite::helpers::{
         encryption::{ciphertext_state, dirty},
@@ -61,7 +64,7 @@ pub(crate) fn scale_plaintext<BE>(
 ) -> GBFVPlaintextScaled<BE>
 where
     BE: GBFVAddImpl,
-    Module<BE>: GBFVPlaintextScaledFactory<BE>,
+    Module<BE>: GBFVPlaintextScaledAlloc<BE> + GBFVAddOps<BE>,
 {
     let mut res: GBFVPlaintextScaled<BE> = module.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
     with_scratch::<BE, _>(module.gbfv_plaintext_scale_tmp_bytes(pt, ptxt_mod), |scratch| {

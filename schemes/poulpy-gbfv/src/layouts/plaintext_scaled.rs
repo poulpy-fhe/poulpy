@@ -2,11 +2,14 @@
 
 use std::sync::Arc;
 
-use poulpy_core::layouts::{
-    Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendRef, LWEInfos,
-    ModuleCoreAlloc, Rank, TorusPrecision,
+use poulpy_core::{
+    GLWEPlaintextBytesOf,
+    layouts::{
+        Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendRef, LWEInfos,
+        ModuleCoreAlloc, Rank, TorusPrecision,
+    },
 };
-use poulpy_hal::layouts::Backend;
+use poulpy_hal::layouts::{Backend, Module};
 
 use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 
@@ -19,9 +22,9 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// records `t`. An addition reads it as it is, limb by limb.
 ///
 /// Allocated by
-/// [`gbfv_plaintext_scaled_alloc_from_infos`](crate::api::GBFVPlaintextScaledFactory::gbfv_plaintext_scaled_alloc_from_infos)
+/// [`gbfv_plaintext_scaled_alloc_from_infos`](GBFVPlaintextScaledAlloc::gbfv_plaintext_scaled_alloc_from_infos)
 /// without a plaintext, and filled on the backend by
-/// [`gbfv_plaintext_scale`](crate::api::GBFVPlaintextScaledFactory::gbfv_plaintext_scale).
+/// [`gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale).
 pub struct GBFVPlaintextScaled<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
     inner: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
@@ -59,6 +62,37 @@ impl<BE: Backend> GBFVPlaintextScaled<BE> {
         &mut self.inner
     }
 }
+
+/// Allocates [`GBFVPlaintextScaled`]s on a [`Module`].
+pub trait GBFVPlaintextScaledAlloc<BE: Backend>:
+    Sized + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWEPlaintextAlloc
+{
+    /// The scaled plaintext of the ciphertext layout of `infos`, a plaintext modulus prepared
+    /// or its layout, holding none yet: the addition refuses it until it is scaled.
+    fn gbfv_plaintext_scaled_alloc_from_infos<A>(&self, infos: &A) -> GBFVPlaintextScaled<BE>
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        GBFVPlaintextScaled::alloc_from_infos(self, infos)
+    }
+}
+
+impl<BE: Backend> GBFVPlaintextScaledAlloc<BE> for Module<BE> where
+    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+{
+}
+
+/// Sizes [`GBFVPlaintextScaled`]s on a [`Module`].
+pub trait GBFVPlaintextScaledBytesOf<BE: Backend>: GLWEPlaintextBytesOf<BE> {
+    fn gbfv_plaintext_scaled_bytes_of_from_infos<A>(&self, infos: &A) -> usize
+    where
+        A: GBFVPlaintextModulusPreparedInfos,
+    {
+        self.glwe_plaintext_bytes_of_from_infos(&scaled_layout(infos))
+    }
+}
+
+impl<BE: Backend> GBFVPlaintextScaledBytesOf<BE> for Module<BE> {}
 
 impl<BE: Backend> GBFVInfos for GBFVPlaintextScaled<BE> {
     /// The plaintext modulus the plaintext is scaled by the inverse of, once scaled.
