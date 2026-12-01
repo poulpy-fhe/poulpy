@@ -15,8 +15,9 @@ use crate::{
     layouts::{
         GGLWEInfos, TorusPrecision,
         prepared::{
-            GLWEAutomorphismKeyPrepared, GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef,
-            GLWETensorKeyPrepared, GLWETensorKeyPreparedBackendRef, GLWETensorKeyPreparedToBackendRef,
+            GGLWEPreparedToBackendRef, GLWEAutomorphismKeyPrepared, GLWEAutomorphismKeyPreparedBackendRef,
+            GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPrepared, GLWETensorKeyPreparedBackendRef,
+            GLWETensorKeyPreparedToBackendRef,
         },
     },
 };
@@ -113,5 +114,12 @@ where
 {
     fn lookup_tensor_key(&self, _k: TorusPrecision) -> Result<GLWETensorKeyPreparedBackendRef<'_, BE, Rg>> {
         Ok(self.to_backend_ref())
+    }
+}
+
+/// A key a source answered is its own source, as answered: a caller that resolved a key once passes the view on.
+impl<BE: Backend, Rg: Ring> GetTensorKey<BE, Rg> for &GLWETensorKeyPreparedBackendRef<'_, BE, Rg> {
+    fn lookup_tensor_key(&self, _k: TorusPrecision) -> Result<GLWETensorKeyPreparedBackendRef<'_, BE, Rg>> {
+        Ok(GLWETensorKeyPrepared(GGLWEPreparedToBackendRef::to_backend_ref(self)))
     }
 }

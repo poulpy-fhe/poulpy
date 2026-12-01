@@ -29,8 +29,8 @@ use crate::{
         keyswitching::GGLWEProductReference,
         linear_transformation::giant_steps::GiantProducts,
         operations::{
-            GLWETensoringReference, OnePassShape, Resolved, glwe_relinearize_columns, glwe_relinearize_columns_tmp_bytes,
-            one_pass_shape, product_tensor_k,
+            GLWETensoringReference, OnePassShape, glwe_relinearize_columns, glwe_relinearize_columns_tmp_bytes, one_pass_shape,
+            product_tensor_k,
         },
     },
 };
@@ -218,7 +218,7 @@ where
                 &mut diag,
                 &mut cross,
                 &self.shape,
-                &Resolved(&self.tsk),
+                &&self.tsk,
                 &mut scratch,
                 Some(prod),
             );

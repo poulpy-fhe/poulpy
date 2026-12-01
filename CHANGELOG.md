@@ -101,6 +101,7 @@
 - **Breaking:** `BSGSPolynomial` compiles its programs at decomposition and returns them from `BSGSPolynomial::program`, and `BSGSPolynomialInfos` gains the required `program(folded)`.
   Migration: an implementation of `BSGSPolynomialInfos` wrapping a `BSGSPolynomial` forwards `program(folded)` to it.
 - **Breaking, behaviour:** `BsgsRotations::giant_key_galois` returns the non-identity giant steps for `PerRotation`, as its doc states, where it returned none. `BsgsRotations::galois_elements`, the key check of CKKS's linear transformations and blas's rotation uses call it in place of their own `PerRotation` arm; blas no longer reports a use for an identity giant step, which every look-up skipped.
+- `GetTensorKey` for `&GLWETensorKeyPreparedBackendRef`: a tensor key a source answered is the source of the products it serves, so a caller that resolved it once passes the view on. It replaces the crate-private `Resolved` wrapper of the one-pass products and ciphertext-diagonal transformations.
 
 ### `poulpy-ckks`
 

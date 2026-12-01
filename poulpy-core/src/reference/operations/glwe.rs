@@ -31,7 +31,6 @@ use crate::{
     layouts::{
         Base2K, DiagonalOperand, GGLWEInfos, GLWE, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
         IntPolyInfos, LWEInfos, TorusPrecision,
-        prepared::{GGLWEPreparedToBackendRef, GLWETensorKeyPrepared, GLWETensorKeyPreparedBackendRef},
     },
     reference::keyswitching::GGLWEProductReference,
 };
@@ -1914,15 +1913,6 @@ pub(crate) fn product_tensor_k(operands_k: TorusPrecision, res_k: TorusPrecision
     operands_k.max(res_k.min(tsk.gglwe_layout().max_input_k()))
 }
 
-/// A tensor key looked up once, the source of every product it serves.
-pub(crate) struct Resolved<'k, 'a, BE: Backend + 'a, Rg: Ring>(pub(crate) &'k GLWETensorKeyPreparedBackendRef<'a, BE, Rg>);
-
-impl<'a, BE: Backend + 'a, Rg: Ring> GetTensorKey<BE, Rg> for Resolved<'_, 'a, BE, Rg> {
-    fn lookup_tensor_key(&self, _k: TorusPrecision) -> crate::Result<GLWETensorKeyPreparedBackendRef<'_, BE, Rg>> {
-        Ok(GLWETensorKeyPrepared(GGLWEPreparedToBackendRef::to_backend_ref(&self.0)))
-    }
-}
-
 /// The limbs and route of a one-pass product, from [`one_pass_shape`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnePassShape {
@@ -2453,7 +2443,7 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
         &mut diag,
         &mut cross,
         &shape,
-        &Resolved(tsk),
+        &tsk,
         &mut scratch,
         None,
     );
