@@ -215,8 +215,12 @@ pub fn cnv_offset_to_limb_offset(cnv_offset: usize, base2k: usize) -> (usize, i6
 /// For a `base2k` of zero.
 pub fn cnv_offset_to_plaintext_shift(cnv_offset: usize, base2k: usize) -> (usize, usize) {
     assert!(base2k >= 1, "cnv_offset_to_plaintext_shift: base2k is at least 1");
-    let limb_offset = cnv_offset.div_ceil(base2k).saturating_sub(1);
-    ((limb_offset + 1) * base2k - cnv_offset, limb_offset)
+    // The convolution skips no fewer than zero limbs: a zero offset shifts the plaintext by one whole limb.
+    if cnv_offset == 0 {
+        return (base2k, 0);
+    }
+    let shift = (base2k - cnv_offset % base2k) % base2k;
+    (shift, (cnv_offset + shift) / base2k - 1)
 }
 
 #[inline]
