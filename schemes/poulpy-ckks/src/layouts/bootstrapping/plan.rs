@@ -2,7 +2,7 @@
 
 use anyhow::{Result, ensure};
 
-use poulpy_core::{Distribution, security::SecretSpec};
+use poulpy_core::{Distribution, security::SecretDescription};
 use poulpy_hal::layouts::galois_element;
 
 use crate::{
@@ -587,8 +587,8 @@ impl BootstrappingPlan {
     /// [`BootstrappingKeysLayout`](crate::layouts::BootstrappingKeysLayout) validates them: `dense`, and the ephemeral
     /// sparse secret of the plan's weight on the subring of its gap, of distribution [`Distribution::NONE`], which
     /// [`RlweParams`](poulpy_core::security::RlweParams) does not bound, without sparse-secret encapsulation.
-    pub fn secrets(&self, dense: SecretSpec) -> BootstrappingSecrets {
-        let sparse = SecretSpec::new(
+    pub fn secrets(&self, dense: SecretDescription) -> BootstrappingSecrets {
+        let sparse = SecretDescription::new(
             dense.n >> self.log_gap,
             self.sparse_secret_hamming_weight()
                 .map_or(Distribution::NONE, Distribution::TernaryFixed),

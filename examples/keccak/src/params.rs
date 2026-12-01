@@ -13,7 +13,7 @@ use poulpy_core::{
         Degree, Diagonals, GGLWELayout, GLWEAutomorphismKeyLayout, GLWETensorKeyLayout, LinearTransformationLayout, Rank,
         TorusPrecision, optimal_bsgs_giant_step,
     },
-    security::{Modulus, RlweParams, SecretSpec, SecurityTable, ValidateSecurity},
+    security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
 };
 
 use crate::{
@@ -41,12 +41,14 @@ pub(crate) const DENSE_HAMMING_WEIGHT: usize = 1024;
 /// Hamming weight of the ternary secret the raise switches to and back.
 pub(crate) const SPARSE_HAMMING_WEIGHT: usize = 32;
 /// The client's secret, as the bounds see it.
-pub(crate) const DENSE_SECRET: SecretSpec = SecretSpec::new(1 << LOG_N, Distribution::TernaryFixed(DENSE_HAMMING_WEIGHT));
+pub(crate) const DENSE_SECRET: SecretDescription =
+    SecretDescription::new(1 << LOG_N, Distribution::TernaryFixed(DENSE_HAMMING_WEIGHT));
 /// The secret of the raise, on the same ring.
-pub(crate) const SPARSE_SECRET: SecretSpec = SecretSpec::new(1 << LOG_N, Distribution::TernaryFixed(SPARSE_HAMMING_WEIGHT));
+pub(crate) const SPARSE_SECRET: SecretDescription =
+    SecretDescription::new(1 << LOG_N, Distribution::TernaryFixed(SPARSE_HAMMING_WEIGHT));
 
 /// The 128-bit bound of `secret`, which every modulus under it stays below.
-pub(crate) fn bound(secret: SecretSpec) -> Result<usize> {
+pub(crate) fn bound(secret: SecretDescription) -> Result<usize> {
     Ok(RlweParams.max_log_q(128, secret)?)
 }
 
@@ -126,9 +128,9 @@ impl Params {
 /// The ciphertexts of a round, the raised one of the bootstrapping and every key, under the client's secret `dense`
 /// and the sparse secret of the raise.
 impl ValidateSecurity for Params {
-    type Secrets = SecretSpec;
+    type Secrets = SecretDescription;
 
-    fn moduli(&self, dense: &SecretSpec) -> Vec<Modulus> {
+    fn moduli(&self, dense: &SecretDescription) -> Vec<Modulus> {
         let boot = &self.bootstrapping;
         let mut moduli = vec![
             Modulus {

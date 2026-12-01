@@ -68,7 +68,7 @@ use poulpy_core::{
         Base2K, BsgsRotations, Degree, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWELayout, LinearTransformationLayout, Rank,
         TorusPrecision,
     },
-    security::{Modulus, RlweParams, SecretSpec, SecurityTable, ValidateSecurity},
+    security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
 };
 use poulpy_hal::layouts::{ConjugateInvariant, MaxBase2k, Module, Standard};
 
@@ -175,13 +175,13 @@ pub(crate) struct PresetSpec {
 
 impl PresetSpec {
     /// The dense secret, in the ring of degree `n`.
-    fn dense_secret(&self, n: usize) -> SecretSpec {
-        SecretSpec::new(n, Distribution::TernaryFixed(self.dense_hamming_weight))
+    fn dense_secret(&self, n: usize) -> SecretDescription {
+        SecretDescription::new(n, Distribution::TernaryFixed(self.dense_hamming_weight))
     }
 
     /// The sparse secret, in the subring of the gap of the ring of degree `n`.
-    fn sparse_secret(&self, n: usize) -> SecretSpec {
-        SecretSpec::new(n >> self.log_gap, Distribution::TernaryFixed(self.sparse_hamming_weight))
+    fn sparse_secret(&self, n: usize) -> SecretDescription {
+        SecretDescription::new(n >> self.log_gap, Distribution::TernaryFixed(self.sparse_hamming_weight))
     }
 
     /// Bounds, in bits, of the dense and sparse secrets in the ring of degree `n`.
@@ -307,12 +307,12 @@ impl BootstrappingPreset {
     }
 
     /// The dense secret the preset is shaped and validated for, in its ring (see [Security](self#security)).
-    pub fn dense_secret(&self) -> SecretSpec {
+    pub fn dense_secret(&self) -> SecretDescription {
         self.spec.dense_secret(self.n)
     }
 
     /// The ephemeral sparse secret the preset is shaped and validated for, on the subring of its gap.
-    pub fn sparse_secret(&self) -> SecretSpec {
+    pub fn sparse_secret(&self) -> SecretDescription {
         self.spec.sparse_secret(self.n)
     }
 
@@ -1425,9 +1425,9 @@ fn finish(op: &'static str, spec: PresetSpec, n: usize, plan: BootstrappingPlan)
 /// The raised ciphertext and every key, under `dense` and the sparse secret of the plan (see
 /// [`BootstrappingPlan::secrets`]).
 impl ValidateSecurity for BootstrappingPreset {
-    type Secrets = SecretSpec;
+    type Secrets = SecretDescription;
 
-    fn moduli(&self, dense: &SecretSpec) -> Vec<Modulus> {
+    fn moduli(&self, dense: &SecretDescription) -> Vec<Modulus> {
         let mut moduli = vec![Modulus {
             what: "raised ciphertext",
             secret: *dense,
@@ -1452,7 +1452,7 @@ mod tests {
     };
 
     /// Bound of `secret` in the table the presets read.
-    fn bound(secret: SecretSpec) -> usize {
+    fn bound(secret: SecretDescription) -> usize {
         RlweParams.max_log_q(128, secret).unwrap()
     }
 
@@ -1962,7 +1962,7 @@ mod tests {
             let dense = preset.dense_secret();
             assert_eq!(
                 dense,
-                SecretSpec::new(preset.n(), Distribution::TernaryFixed(preset.dense_secret_hamming_weight()))
+                SecretDescription::new(preset.n(), Distribution::TernaryFixed(preset.dense_secret_hamming_weight()))
             );
             assert_eq!(preset.validate_security_128(dense), Ok(()));
             // Every key is listed: the rotation keys and one tensor key, with the encapsulation of every preset.
@@ -2013,7 +2013,7 @@ mod tests {
             })
         );
         // A dense secret the table has no cell for, such as a structured one, validates nothing.
-        let block = SecretSpec::new(preset.n(), Distribution::BinaryBlock(8));
+        let block = SecretDescription::new(preset.n(), Distribution::BinaryBlock(8));
         assert_eq!(
             preset.validate_security_128(block),
             Err(CoreError::SecurityUnsupported {
@@ -2024,7 +2024,7 @@ mod tests {
         );
         // A dense secret of weight 192 at 2^16 is bounded below the keys of the logN16 presets.
         let preset = n16_d35_k636_p20_c2s().unwrap();
-        let light = SecretSpec::new(preset.n(), Distribution::TernaryFixed(192));
+        let light = SecretDescription::new(preset.n(), Distribution::TernaryFixed(192));
         assert!(matches!(
             preset.validate_security_128(light),
             Err(CoreError::SecurityBoundExceeded { max_log_q, .. }) if max_log_q == bound(light)

@@ -8,7 +8,7 @@
 //!
 //! # Validating
 //!
-//! A [`SecurityTable`] gives, for a target in bits and a [`SecretSpec`], the
+//! A [`SecurityTable`] gives, for a target in bits and a [`SecretDescription`], the
 //! largest `log2(q)` of any object under that secret. [`RlweParams`] is the
 //! vendored rlwe-params table, and any other table implements the trait.
 //!
@@ -16,14 +16,14 @@
 //! [`Modulus`] it holds with the secret its samples are encrypted under, given the
 //! secrets it is used with, and [`validate`] checks every entry of the list against
 //! the table. [`ValidateSecurity::validate_security_128`] validates at 128 bits against
-//! [`RlweParams`] under a secret or its [`SecretSpec`], and
+//! [`RlweParams`] under a secret or its [`SecretDescription`], and
 //! [`ValidateSecurity::validate_security_against`] at any target of any table.
 //!
 //! ```
 //! use poulpy_core::{
 //!     Distribution,
 //!     layouts::{Base2K, Degree, GLWELayout, Rank, TorusPrecision},
-//!     security::{SecretSpec, ValidateSecurity},
+//!     security::{SecretDescription, ValidateSecurity},
 //! };
 //!
 //! let ct = GLWELayout {
@@ -32,7 +32,7 @@
 //!     k: TorusPrecision(832),
 //!     rank: Rank(1),
 //! };
-//! let secret = SecretSpec::new(1 << 15, Distribution::TernaryFixed(1024));
+//! let secret = SecretDescription::new(1 << 15, Distribution::TernaryFixed(1024));
 //! assert!(ct.validate_security_128(secret).is_ok());
 //! ```
 //!
@@ -49,12 +49,12 @@
 //!
 //! The bound is the one of the ring the secret lives in, which is not always the
 //! ring of the object: a secret of a subring, embedded in a larger ring, is
-//! bounded at the subring's degree. [`SecretSpec::new`] takes that degree, and
-//! [`SecretSpec::from`] reads it from a secret.
+//! bounded at the subring's degree. [`SecretDescription::new`] takes that degree, and
+//! [`SecretDescription::from`] reads it from a secret.
 //! A secret of a larger ring than its object is [unsupported](CoreError::SecurityUnsupported).
 //!
 //! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), which a test pins to the error of the table.
-//! [`SecretSpec::from`] takes the distribution recorded on a secret as given.
+//! [`SecretDescription::from`] takes the distribution recorded on a secret as given.
 //! The seeds of the random sources are the caller's.
 //!
 //! # The rlwe-params table
@@ -133,7 +133,7 @@ pub trait SecurityTable {
     ///
     /// [`CoreError::SecurityUnsupported`] when the table has no bound for the
     /// target or the secret.
-    fn max_log_q(&self, target_bits: usize, secret: SecretSpec) -> Result<usize>;
+    fn max_log_q(&self, target_bits: usize, secret: SecretDescription) -> Result<usize>;
 }
 
 /// The vendored rlwe-params table, see [the module](self#the-rlwe-params-table).
@@ -146,7 +146,7 @@ impl RlweParams {
 }
 
 impl SecurityTable for RlweParams {
-    fn max_log_q(&self, target_bits: usize, secret: SecretSpec) -> Result<usize> {
+    fn max_log_q(&self, target_bits: usize, secret: SecretDescription) -> Result<usize> {
         let unsupported = |reason| CoreError::SecurityUnsupported {
             target_bits,
             secret,
@@ -185,7 +185,7 @@ impl SecurityTable for RlweParams {
 /// A secret as the tables see it: the degree of the ring it lives in and its
 /// distribution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SecretSpec {
+pub struct SecretDescription {
     /// Degree of the ring of the secret, which for a secret embedded from a
     /// subring is the subring's.
     pub n: usize,
@@ -193,7 +193,7 @@ pub struct SecretSpec {
     pub dist: Distribution,
 }
 
-impl SecretSpec {
+impl SecretDescription {
     /// A secret of `dist` in a ring of degree `n`.
     pub const fn new(n: usize, dist: Distribution) -> Self {
         Self { n, dist }
@@ -201,8 +201,8 @@ impl SecretSpec {
 }
 
 /// The degree and distribution recorded on `sk`. An embedded secret records the
-/// degree of the larger ring: build its spec with [`SecretSpec::new`].
-impl<S: LWEInfos + GetDistribution + ?Sized> From<&S> for SecretSpec {
+/// degree of the larger ring: build its description with [`SecretDescription::new`].
+impl<S: LWEInfos + GetDistribution + ?Sized> From<&S> for SecretDescription {
     fn from(sk: &S) -> Self {
         Self::new(sk.n().as_usize(), *sk.dist())
     }
@@ -214,7 +214,7 @@ pub struct Modulus {
     /// The object, named in errors.
     pub what: &'static str,
     /// The secret its samples are encrypted under.
-    pub secret: SecretSpec,
+    pub secret: SecretDescription,
     /// Degree of its ring, at least that of its secret.
     pub n: usize,
     /// Its modulus in bits.
@@ -224,7 +224,7 @@ pub struct Modulus {
 impl Modulus {
     /// The modulus of `obj` under `secret`: its [`LWEInfos::k`], auxiliary guard
     /// and row offset included, at its degree [`LWEInfos::n`].
-    pub fn of<I: LWEInfos + ?Sized>(what: &'static str, secret: SecretSpec, obj: &I) -> Self {
+    pub fn of<I: LWEInfos + ?Sized>(what: &'static str, secret: SecretDescription, obj: &I) -> Self {
         Self {
             what,
             secret,
@@ -275,14 +275,14 @@ pub trait ValidateSecurity {
     fn moduli(&self, secrets: &Self::Secrets) -> Vec<Modulus>;
 
     /// Validates the layout at 128 bits against [`RlweParams`] under `secret`, the
-    /// secret its keys are generated with or its [`SecretSpec`].
+    /// secret its keys are generated with or its [`SecretDescription`].
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_128(&self, secret: impl Into<SecretSpec>) -> Result<()>
+    fn validate_security_128(&self, secret: impl Into<SecretDescription>) -> Result<()>
     where
-        Self: ValidateSecurity<Secrets = SecretSpec>,
+        Self: ValidateSecurity<Secrets = SecretDescription>,
     {
         self.validate_security_against(128, &secret.into(), &RlweParams)
     }
@@ -306,9 +306,9 @@ macro_rules! impl_validate_security {
     ($($layout:ty => $what:literal),* $(,)?) => {
         $(
             impl ValidateSecurity for $layout {
-                type Secrets = SecretSpec;
+                type Secrets = SecretDescription;
 
-                fn moduli(&self, secret: &SecretSpec) -> Vec<Modulus> {
+                fn moduli(&self, secret: &SecretDescription) -> Vec<Modulus> {
                     vec![Modulus::of($what, *secret, self)]
                 }
             }
@@ -340,7 +340,7 @@ mod tests {
     const WEIGHT: usize = 1024;
 
     fn bound(log_n: u32, dist: Distribution) -> Result<usize> {
-        RlweParams.max_log_q(128, SecretSpec::new(1 << log_n, dist))
+        RlweParams.max_log_q(128, SecretDescription::new(1 << log_n, dist))
     }
 
     /// The reason of a [`CoreError::SecurityUnsupported`], panicking on anything else.
@@ -477,11 +477,11 @@ mod tests {
             "the table has no bound for this secret at this degree"
         );
         assert_eq!(
-            reason(RlweParams.max_log_q(128, SecretSpec::new(630, Distribution::BinaryProb(0.5)))),
+            reason(RlweParams.max_log_q(128, SecretDescription::new(630, Distribution::BinaryProb(0.5)))),
             "the degree is not a power of two"
         );
         assert!(matches!(
-            RlweParams.max_log_q(192, SecretSpec::new(1 << 16, Distribution::TernaryFixed(WEIGHT))),
+            RlweParams.max_log_q(192, SecretDescription::new(1 << 16, Distribution::TernaryFixed(WEIGHT))),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 192,
                 reason: "the table has no bounds for this target",
@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn a_key_is_validated_on_its_whole_modulus() {
         // 4 digits of 20 bits and the guard reach the bound.
-        let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
+        let secret = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
         let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
         let guard = max_log_q as u32 - 80;
         assert_eq!(key(guard, 0).validate_security_128(secret), Ok(()));
@@ -545,14 +545,14 @@ mod tests {
     struct Linear;
 
     impl SecurityTable for Linear {
-        fn max_log_q(&self, target_bits: usize, _: SecretSpec) -> Result<usize> {
+        fn max_log_q(&self, target_bits: usize, _: SecretDescription) -> Result<usize> {
             Ok(target_bits - 20)
         }
     }
 
     #[test]
     fn validate_takes_any_table_and_target_and_stops_at_the_first_failure() {
-        let secret = SecretSpec::new(1 << 12, Distribution::NONE);
+        let secret = SecretDescription::new(1 << 12, Distribution::NONE);
         assert_eq!(key(25, 0).validate_security_against(125, &secret, &Linear), Ok(()));
         let moduli = [
             Modulus::of("first", secret, &key(25, 0)),
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn a_secret_of_a_larger_ring_than_its_object_is_unsupported() {
         // The bound at 2^13 is looser than that of the 2^12 key.
-        let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(WEIGHT));
+        let secret = SecretDescription::new(1 << 13, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(
             key(25, 0).validate_security_128(secret),
             Err(CoreError::SecurityUnsupported {
@@ -592,7 +592,7 @@ mod tests {
             n: Degree(1 << 13),
             ..key(25, 0)
         };
-        let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
+        let subring = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(larger.validate_security_128(subring), Ok(()));
     }
 }
