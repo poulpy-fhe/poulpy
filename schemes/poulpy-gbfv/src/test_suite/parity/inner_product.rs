@@ -80,7 +80,7 @@ where
         [Arc::new(t.square().unwrap()), t.clone()]
             .iter()
             .map(|modulus| {
-                let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus).unwrap();
+                let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus, layout.base2k, layout.k).unwrap();
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                 HostCiphertext::dirty::<BE>(&mut dst, fill);
                 module

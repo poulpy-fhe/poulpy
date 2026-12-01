@@ -8,7 +8,11 @@ use poulpy_hal::layouts::Module;
 use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
     oep::GBFVGridImpl,
-    test_suite::helpers::{BASE2K, HostCiphertext, TestModuli, encryption::CiphertextState, grid::GridTestOps},
+    test_suite::helpers::{
+        HostCiphertext, TestModuli,
+        encryption::CiphertextState,
+        grid::{GRID_BASE2K, GridTestOps},
+    },
 };
 
 /// The rounding to a grid gives the same digits on both backends, from the same input digits,
@@ -21,9 +25,10 @@ where
     let n: usize = module_ref.n().min(module_test.n());
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
     for (index, modulus) in TestModuli::grid().iter().enumerate() {
-        let grid_ref: GBFVGrid<BR> = GBFVGrid::new(module_ref, modulus).unwrap();
-        let grid_test: GBFVGrid<BT> = GBFVGrid::new(module_test, modulus).unwrap();
-        for base2k in BASE2K {
+        for base2k in GRID_BASE2K {
+            let (base2k_, k) = (base2k.into(), (8 * base2k).into());
+            let grid_ref: GBFVGrid<BR> = GBFVGrid::new(module_ref, modulus, base2k_, k).unwrap();
+            let grid_test: GBFVGrid<BT> = GBFVGrid::new(module_test, modulus, base2k_, k).unwrap();
             let a_layout: GLWELayout = GLWELayout {
                 n: n.into(),
                 base2k: base2k.into(),

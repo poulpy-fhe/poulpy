@@ -1,5 +1,5 @@
-//! `poulpy-gbfv` extension points of the AVX-512 backends: the portable encoding and grid
-//! kernels, and the reference families, as on `poulpy-cpu-portable`.
+//! `poulpy-gbfv` extension points of the AVX-512 backends: the portable encoding kernels, and
+//! the reference families, as on `poulpy-cpu-portable`.
 
 poulpy_cpu_portable::impl_cpu_gbfv_defaults!(crate::FFT64Avx512);
 poulpy_cpu_portable::impl_cpu_gbfv_defaults!(crate::NTT4x30Avx512);

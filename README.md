@@ -128,7 +128,7 @@ bootstrap another.
 3. Implement the core `*Impl` traits, or use family macros to select reference algorithms and derived defaults.
 4. Optionally, do the same for `poulpy-ckks` using its opt-in macros (`impl_<family>_reference_full!`) or direct OEP trait implementations.
 5. Optionally, do the same for `poulpy-blas` using `impl_blas_reference_full!`, its per-family macros or direct OEP trait implementations; see [implementing BLAS operations](libs/poulpy-blas/docs/blas-contracts.md).
-6. Optionally, do the same for `poulpy-gbfv` using `impl_gbfv_reference_full!` beside the encoding and grid hooks the backend implements; see [implementing GBFV operations](schemes/poulpy-gbfv/docs/gbfv-contracts.md).
+6. Optionally, do the same for `poulpy-gbfv` using `impl_gbfv_reference_full!` beside the encoding hooks the backend implements; see [implementing GBFV operations](schemes/poulpy-gbfv/docs/gbfv-contracts.md).
 
 A family macro and a handwritten implementation of the same trait are mutually
 exclusive. Use individual family macros when customizing a core backend, and

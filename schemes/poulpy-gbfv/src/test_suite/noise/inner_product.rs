@@ -91,7 +91,7 @@ where
             for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
                 let m: IBig = IBig::from(modulus.characteristic().clone());
                 let context: String = format!("p={p}, M={m}, k={}", a_layout.k.as_usize());
-                let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
+                let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus, layout.base2k, layout.k).unwrap();
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                 HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
                 module
@@ -132,7 +132,7 @@ where
     let sparse_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K);
     let dense_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&layout, CT_BASE2K);
     let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(module, &sparse_key, &dense_key, &raw, 16, 6);
-    let grid: GBFVGrid<BE> = GBFVGrid::new(module, &Arc::new(t.square().unwrap())).unwrap();
+    let grid: GBFVGrid<BE> = GBFVGrid::new(module, &Arc::new(t.square().unwrap()), layout.base2k, layout.k).unwrap();
     let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 3, 52));
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(
@@ -175,7 +175,7 @@ where
         "the ciphertext records no plaintext modulus",
     );
     let wide: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap());
-    let other: GBFVGrid<BE> = GBFVGrid::new(module, &Arc::new(wide.square().unwrap())).unwrap();
+    let other: GBFVGrid<BE> = GBFVGrid::new(module, &Arc::new(wide.square().unwrap()), layout.base2k, layout.k).unwrap();
     refused(
         &mut dst,
         &ct,

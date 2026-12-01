@@ -97,7 +97,7 @@
 //!   with `enable-ifma`, it also exports `NTT3x42IfmaRayon`.
 //! - `enable-ckks`: wires these backends into the `poulpy-ckks` reference implementations.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding and grid kernels of
+//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding kernels of
 //!   `poulpy-cpu-portable`.
 //!
 //! # Platform support

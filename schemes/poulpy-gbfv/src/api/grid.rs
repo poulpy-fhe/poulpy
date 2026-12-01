@@ -1,6 +1,7 @@
 //! Public rounding of GBFV ciphertexts to a grid.
 
 use anyhow::Result;
+use poulpy_core::layouts::GLWEInfos;
 use poulpy_hal::layouts::ScratchArena;
 
 use crate::{
@@ -21,18 +22,26 @@ use crate::{
 /// sparse-secret encapsulation around it. The result records `M`, canonical and with no noise
 /// estimate.
 ///
-/// The rounding runs on the backend through the hook of
-/// [`GBFVGridImpl`](crate::oep::GBFVGridImpl), under the plan of the grid.
+/// The rounding is two core products by the constants of the grid, through
+/// [`GBFVGridImpl`](crate::oep::GBFVGridImpl), whose reference derives the result: at a tie of
+/// `M x`, `x` is its centred representative. The products accumulate digit products as every
+/// GBFV product does, so the ciphertext's `base2k` keeps them exact on the backend
+/// (`Module::max_base2k`).
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext records no plaintext modulus, the destination and the
-/// ciphertext differ in degree, `base2k` or rank or exceed the module degree, or `scratch` is
-/// below [`Self::gbfv_round_to_grid_tmp_bytes`]. As a coefficient-domain operation it serves
-/// every degree from 1, the backend's minimum degree included.
+/// Before writing, when the ciphertext records no plaintext modulus or is of another `base2k`
+/// than the grid's, the destination and the ciphertext differ in degree, `base2k` or rank or
+/// exceed the module degree, the destination is below the backend's minimum degree or more
+/// precise than the grid's precision, or `scratch` is below
+/// [`Self::gbfv_round_to_grid_tmp_bytes`].
 pub trait GBFVGridOps<BE: GBFVGridImpl> {
-    /// Scratch of [`Self::gbfv_round_to_grid`] at degree `n`.
-    fn gbfv_round_to_grid_tmp_bytes(&self, n: usize, grid: &GBFVGrid<BE>) -> usize;
+    /// Scratch of [`Self::gbfv_round_to_grid`] for a destination of the layout of `res_infos` and
+    /// a ciphertext of the layout of `a_infos`.
+    fn gbfv_round_to_grid_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A, grid: &GBFVGrid<BE>) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos;
 
     /// Writes `a` rounded to the grid of `grid` into `res`.
     fn gbfv_round_to_grid<D, A>(&self, res: &mut D, a: &A, grid: &GBFVGrid<BE>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>

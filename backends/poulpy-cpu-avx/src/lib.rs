@@ -133,7 +133,7 @@
 //! - `enable-rayon`: exports `FFT64AvxRayon`, `NTT4x30AvxRayon`, and their crate-owned executor.
 //! - `enable-ckks`: wires the enabled backends into `poulpy-ckks`.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding and grid kernels of
+//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding kernels of
 //!   `poulpy-cpu-portable`.
 //!
 //! # Platform support

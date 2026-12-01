@@ -723,7 +723,7 @@ where
             moduli: self.moduli.clone(),
             params: self.params.clone(),
             nb_slots: self.nb_slots,
-            grid: GBFVGrid::new(module, grid_modulus)?,
+            grid: GBFVGrid::new(module, grid_modulus, ct_infos.base2k(), ct_infos.k())?,
             stc_maps,
             cts_maps,
             stc_deferred: self.stc_deferred,

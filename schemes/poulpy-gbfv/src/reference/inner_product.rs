@@ -56,7 +56,7 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
             .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse_infos)
             .max(self.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse_infos))
             .max(self.glwe_shift_tmp_bytes(sparse.max_size()))
-            .max(self.gbfv_round_to_grid_tmp_bytes(res_infos.n().as_usize(), grid));
+            .max(self.gbfv_round_to_grid_tmp_bytes(res_infos, &sparse, grid));
         carve
             .checked_add(encapsulated)
             .expect("gbfv inner product: scratch size overflows usize")

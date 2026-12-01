@@ -17,20 +17,20 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVGridImpl},
     test_suite::helpers::{
-        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        Host, HostCiphertext, TestLayouts, TestModuli,
         encoding::magma_modulus,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT, decrypt,
         },
-        grid::GridTestOps,
+        grid::{GRID_BASE2K, GridTestOps},
     },
 };
 
 /// The host model of the rounding to the grid `(1 / m) Z`, on the digits of a ciphertext as
-/// `HostCiphertext::digits` lists them: each coefficient `X / 2^W` of `a`, `X` reduced into
-/// `[0, 2^W)`, becomes the nearest multiple `y / m` of `1 / m`, `y` taken in `[-m/2, m/2)`, then
-/// `y / m` at `res_k` bits, in the balanced digits of `res_size` limbs of `res_base2k` bits, both
-/// roundings taking the even neighbour at a tie.
+/// `HostCiphertext::digits` lists them: each coefficient `X / 2^W` of `a`, `X` the signed value
+/// its digits sum to, becomes the nearest multiple `y / m` of `1 / m`, `y` taken in
+/// `[-m/2, m/2)`, then `y / m` at `res_k` bits, in the balanced digits of `res_size` limbs of
+/// `res_base2k` bits, both roundings taking the even neighbour at a tie.
 fn round_to_grid_model(
     a: &[Vec<i64>],
     cols: usize,
@@ -57,7 +57,7 @@ fn round_to_grid_model(
     for col in 0..cols {
         for i in 0..n {
             let x: IBig = (0..a_size).fold(IBig::ZERO, |acc, l| (acc << a_base2k) + IBig::from(a[col * a_size + l][i]));
-            let mut y: IBig = round(&m * IBig::from(x.rem_euclid(&in_scale)), &in_scale);
+            let mut y: IBig = round(&m * x, &in_scale);
             y = IBig::from(y.rem_euclid(&m));
             if IBig::from(2) * &y >= m {
                 y -= &m;
@@ -87,12 +87,12 @@ where
     let n: usize = module.n();
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
     for (index, modulus) in TestModuli::grid().iter().enumerate() {
-        let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus).unwrap();
-        assert!(
-            Arc::ptr_eq(grid.modulus(), modulus),
-            "the grid keeps the instance of its modulus"
-        );
-        for base2k in BASE2K {
+        for base2k in GRID_BASE2K {
+            let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus, base2k.into(), (8 * base2k).into()).unwrap();
+            assert!(
+                Arc::ptr_eq(grid.modulus(), modulus),
+                "the grid keeps the instance of its modulus"
+            );
             for rank in [1, 2] {
                 let a_layout: GLWELayout = GLWELayout {
                     n: n.into(),
@@ -174,7 +174,7 @@ where
         for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
             let m: IBig = IBig::from(modulus.characteristic().clone());
             let context: String = format!("p={p}, M={m}");
-            let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus).unwrap();
+            let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus, out_layout.base2k, out_layout.k).unwrap();
             let mut raised: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
             module.round_to_grid(&grid, &mut raised, &ct).unwrap();
             let prepared = module.prepare_ptxt_mod(&modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
@@ -188,8 +188,10 @@ where
 }
 
 /// `gbfv_round_to_grid` refuses, leaving the destination unchanged, a ciphertext that records no
-/// plaintext modulus, a destination of another rank, degree or digit width and, when the query
-/// takes any byte, an arena below it; a grid of a modulus that is not an integer is refused.
+/// plaintext modulus, a destination of another rank, degree or digit width, below the backend's
+/// minimum degree or above the grid's precision, a ciphertext of another digit width than the
+/// grid's and, when the query takes any byte, an arena below it; a grid of a modulus that is not
+/// an integer is refused.
 pub fn test_gbfv_round_to_grid_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVGridImpl,
@@ -199,13 +201,19 @@ where
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, 2 * CT_BASE2K);
     assert_eq!(
-        GBFVGrid::<BE>::new(module, &Arc::new(magma_modulus()))
+        GBFVGrid::<BE>::new(module, &Arc::new(magma_modulus()), layout.base2k, layout.k)
             .err()
             .unwrap()
             .to_string(),
         "grid: the modulus must be an integer"
     );
-    let grid: GBFVGrid<BE> = GBFVGrid::new(module, &TestModuli::grid()[1]).unwrap();
+    let grid: GBFVGrid<BE> = GBFVGrid::new(
+        module,
+        &TestModuli::grid()[1],
+        Base2K(CT_BASE2K as u32),
+        TorusPrecision(8 * CT_BASE2K as u32),
+    )
+    .unwrap();
     // Every refusal is placed before the scratch check: it runs on an empty arena.
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, message: &str| {
         HostCiphertext::dirty::<BE>(dst, 0x3C);
@@ -234,7 +242,15 @@ where
         ..layout
     });
     refused(&mut base2k16, &a, "ciphertext operand and destination base2k differ");
-    let bytes: usize = module.gbfv_round_to_grid_tmp_bytes(n, &grid);
+    let mut a16: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&GLWELayout {
+        base2k: Base2K(16),
+        ..layout
+    });
+    a16.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
+    refused(&mut base2k16, &a16, "the ciphertext's base2k is not the grid's");
+    let mut wide: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 9 * CT_BASE2K));
+    refused(&mut wide, &a, "the destination's precision exceeds the grid's");
+    let bytes: usize = module.gbfv_round_to_grid_tmp_bytes(&dst, &a, &grid);
     if bytes > 0 {
         HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
         let before = CiphertextState::of::<BE>(&dst);
@@ -246,8 +262,15 @@ where
             "scratch below its query: a refused call wrote the destination"
         );
     }
-    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    HostCiphertext::assert_matches_below_floor(module, 2 * CT_BASE2K, 8 * CT_BASE2K, &t, OP, |dst, a| {
-        module.round_to_grid(&grid, dst, a)
-    });
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 2 * CT_BASE2K);
+        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        let mut small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        small.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
+        refused(
+            &mut small_dst,
+            &small,
+            "the destination degree is below the backend's minimum degree",
+        );
+    }
 }

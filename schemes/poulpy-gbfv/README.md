@@ -84,8 +84,8 @@ The crate currently exposes:
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
 - `GBFVGridOps`: the rounding of a ciphertext to the grid `(1 / M) Z` of an integer modulus
-  (`GBFVGrid`), the core of the inner product of bootstrapping, through the backend hook of
-  `GBFVGridImpl`;
+  (`GBFVGrid`), the core of the inner product of bootstrapping, through the extension point
+  `GBFVGridImpl`, whose reference in `reference` is two core products by the grid's constants;
 - `GBFVInnerProductOps`: the inner product of bootstrapping, the rounding to the grid of `p`
   or `p^2` inside the sparse-secret encapsulation, through the extension point
   `GBFVInnerProductImpl`, whose reference in `reference` composes the core key switch, on the
@@ -114,7 +114,7 @@ Fallible operations return `anyhow::Result`.
 
 A backend implements the crate's extension points as
 [implementing GBFV operations](docs/gbfv-contracts.md) describes: the families, the plaintext
-modulus ciphertexts record, the residue format and the rules of the encoding and grid hooks.
+modulus ciphertexts record, the residue format and the rules of the encoding hooks.
 
 ## Multithreading
 

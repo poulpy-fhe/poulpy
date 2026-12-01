@@ -27,7 +27,7 @@ The [`guides/`](guides) folder holds the guides and design notes, [`spec/`](spec
 
 ## GBFV
 
-- [Implementing GBFV operations](../schemes/poulpy-gbfv/docs/gbfv-contracts.md), the families, the plaintext modulus ciphertexts record, the residue format and the rules of the encoding and grid hooks.
+- [Implementing GBFV operations](../schemes/poulpy-gbfv/docs/gbfv-contracts.md), the families, the plaintext modulus ciphertexts record, the residue format and the rules of the encoding hooks.
 
 ## BLAS
 

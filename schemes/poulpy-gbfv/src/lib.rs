@@ -35,7 +35,7 @@
 //! [`anyhow::Result`].
 //!
 //! The rules a backend implementing [`oep`] follows (the families, the plaintext modulus
-//! ciphertexts record, the residue format and the encoding and grid hooks) are in
+//! ciphertexts record, the residue format and the encoding hooks) are in
 //! `schemes/poulpy-gbfv/docs/gbfv-contracts.md`.
 
 pub mod api;

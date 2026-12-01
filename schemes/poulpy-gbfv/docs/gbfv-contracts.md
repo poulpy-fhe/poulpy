@@ -23,11 +23,11 @@ trait's `# Safety`.
 | `GBFVLinearTransformationImpl` | `reference/linear_transformation.rs` (`GBFVLinearTransformationReference`) | `impl_gbfv_linear_transformation_reference_full!` |
 | `GBFVPolynomialEvaluationImpl` | `reference/polynomial_evaluation.rs` (`GBFVPolynomialEvaluationReference`) | `impl_gbfv_polynomial_evaluation_reference_full!` |
 | `GBFVBootstrappingImpl` | `reference/bootstrapping.rs` (`GBFVBootstrappingReference`) | `impl_gbfv_bootstrapping_reference_full!` |
+| `GBFVGridImpl` | `reference/grid.rs` (`GBFVGridReference`) | `impl_gbfv_grid_reference_full!` |
 | `GBFVEncodingImpl` | the contract blocks of its hooks; the API operations are derived defaults, `oep/derived/encoding.rs` | none |
-| `GBFVGridImpl` | the contract block of its hook; the API operation is a derived default, `oep/derived/grid.rs` | none |
 
-`impl_gbfv_reference_full!` selects every family but the encoding and the grid rounding, which
-the backend implements beside it.
+`impl_gbfv_reference_full!` selects every family but the encoding, which the backend implements
+beside it.
 
 ## Operands
 
@@ -60,22 +60,21 @@ when its plans are built for a wider one. Every in-tree backend serves `q < 2^25
 
 ## Hooks
 
-The encoding (`gbfv_encode_slots_with_plan`, `gbfv_decode_slots_with_plan`) and the grid
-rounding (`gbfv_round_to_grid_with_plan`) are hooks without a reference body: their contract
-blocks define the result, which every backend reaches bit for bit, as a poulpy-hal basis
-operation.
+The encoding (`gbfv_encode_slots_with_plan`, `gbfv_decode_slots_with_plan`) is a pair of hooks
+without a reference body: their contract blocks define the result, which every backend reaches
+bit for bit, as a poulpy-hal basis operation.
 
 - **Device ready.** A hook takes backend operands in the fixed formats (`GBFVResidues`, the
-  digits of a GLWE) and only its plan constructor (`gbfv_encoding_plans_create`,
-  `gbfv_grid_plan_create`) takes host values. A plan is opaque, built once per encoder or grid.
+  digits of a GLWE) and only its plan constructor (`gbfv_encoding_plans_create`) takes host
+  values. A plan is opaque, built once per encoder.
 - **Private working format.** A hook picks its working format and its scratch use, which its
   `_with_plan_tmp_bytes` query covers, and writes nothing outside `res` and `scratch`.
 - **Validated operands.** The API operations, derived defaults, validate operands before they
   call a hook; a hook relies on that validation, and its contract's `domain` lists the value
   preconditions no generic code can check, as caller obligations.
 - **Compositions reach the selected hook.** The host adapters, the linear transformation
-  encoding, the inner product and bootstrapping call the hooks through the backend's selected
-  implementation, so an override reaches every operation built on it.
+  encoding and bootstrapping call the hooks through the backend's selected implementation, so an
+  override reaches every operation built on it.
 
 ## Errors
 

@@ -168,12 +168,16 @@ impl<BE: Backend> GridTestOps<BE> for Module<BE> {
     where
         BE: GBFVGridImpl,
     {
-        let bytes: usize = self.gbfv_round_to_grid_tmp_bytes(dst.n().as_usize(), grid);
+        let bytes: usize = self.gbfv_round_to_grid_tmp_bytes(&*dst, a, grid);
         CiphertextState::unchanged::<BE, _>(&[a], || {
             with_scratch::<BE, _>(bytes, |scratch| self.gbfv_round_to_grid(dst, a, grid, scratch))
         })
     }
 }
+
+/// The digit widths of the grid tests: the products by the grid's constants accumulate their
+/// digit products in 64-bit words on every backend.
+pub(crate) const GRID_BASE2K: [usize; 2] = [17, 26];
 
 impl TestModuli {
     /// The integer plaintext moduli `M` of the grid tests: `p` and `p^2` for `p = 2^16 + 1`, and

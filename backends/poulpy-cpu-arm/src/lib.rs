@@ -130,7 +130,7 @@
 //! - `enable-rayon` (optional): exports `FFT64NeonRayon` and `NTT4x30NeonRayon`.
 //! - `enable-ckks` (optional): wires the CKKS scheme OEP impls for enabled backends.
 //! - `enable-blas` (optional): implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
-//! - `enable-gbfv` (optional): wires the enabled backends into `poulpy-gbfv`, with the encoding and grid
+//! - `enable-gbfv` (optional): wires the enabled backends into `poulpy-gbfv`, with the encoding
 //!   kernels of `poulpy-cpu-portable`.
 //!
 //! # Platform support

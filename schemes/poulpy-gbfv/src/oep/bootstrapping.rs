@@ -16,8 +16,8 @@ use crate::{
 /// the scaled trace, the product by a plaintext and the polynomial evaluation through the
 /// selected backend;
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
-/// selects it. The encoding and grid hooks are supertraits because the prepared setup holds
-/// their encoder and grid.
+/// selects it. The encoding hooks and the grid rounding are supertraits because the prepared
+/// setup holds an encoder and a grid.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report in

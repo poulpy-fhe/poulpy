@@ -1,7 +1,7 @@
 //! The GBFV backend suite on the AVX-512 backends, with parity and encryption parity against
 //! their attested links: the AVX backends for the serial types, `NTT4x30Avx512` for
 //! `NTT3x42Ifma`, and its serial base for a Rayon variant. GBFV's results are exact integers, so
-//! the IFMA backend shares the portable NTT backend's encoding and grid kernels.
+//! the IFMA backend shares the portable NTT backend's encoding kernels.
 
 poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64avx512, backend = crate::FFT64Avx512);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64avx512, backend_ref = poulpy_cpu_avx::FFT64Avx, backend_test = crate::FFT64Avx512);

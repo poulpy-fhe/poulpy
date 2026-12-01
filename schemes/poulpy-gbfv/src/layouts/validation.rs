@@ -15,9 +15,9 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 
 use super::{
-    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
-    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
-    GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
+    GBFVBatchEncoder, GBFVGrid, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation,
+    GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+    GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -649,16 +649,22 @@ pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
     Ok(())
 }
 
-/// Refuses the operands of the rounding of the ciphertext `a` to a grid into `res`: a ciphertext
-/// and destination that do not match, as [`check_add_operands`] refuses them, or a ciphertext
-/// without a plaintext modulus.
-pub(crate) fn check_grid_operands<D, A>(op: &'static str, module_n: usize, res: &D, a: &A) -> Result<()>
+/// Refuses the operands of the rounding of the ciphertext `a` to `grid` into `res`: a ciphertext
+/// and destination that do not match, as [`check_add_operands`] refuses them, a destination
+/// below the backend's minimum degree, which the grid's products cannot serve, a ciphertext
+/// without a plaintext modulus or of another `base2k` than the grid's, or a destination of a
+/// higher precision than the grid's.
+pub(crate) fn check_grid_operands<BE, D, A>(op: &'static str, module_n: usize, res: &D, a: &A, grid: &GBFVGrid<BE>) -> Result<()>
 where
+    BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
     check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_transform_degree::<BE, _>(op, res)?;
     ensure!(a.ptxt_mod().is_some(), "{op}: the ciphertext records no plaintext modulus");
+    ensure!(a.base2k() == grid.base2k(), "{op}: the ciphertext's base2k is not the grid's");
+    ensure!(res.k() <= grid.k(), "{op}: the destination's precision exceeds the grid's");
     Ok(())
 }
 

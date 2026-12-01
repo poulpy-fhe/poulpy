@@ -54,13 +54,12 @@ macro_rules! impl_cpu_ckks_defaults {
 }
 
 /// Registers every GBFV family for a CPU backend: the reference families
-/// (`impl_gbfv_reference_full!`) with the portable encoding and grid rounding kernels.
+/// (`impl_gbfv_reference_full!`) with the portable encoding kernels.
 #[cfg(feature = "enable-gbfv")]
 #[macro_export]
 macro_rules! impl_cpu_gbfv_defaults {
     ($be:ty) => {
         $crate::impl_gbfv_encoding!($be);
-        $crate::impl_gbfv_grid!($be);
         ::poulpy_gbfv::impl_gbfv_reference_full!($be);
     };
 }
