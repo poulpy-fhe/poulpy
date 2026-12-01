@@ -42,6 +42,7 @@ poulpy_core::impl_glwe_pack_derived_full!(Probe);
 poulpy_core::impl_glwe_rotate_reference_full!(Probe);
 poulpy_core::impl_ggsw_rotate_derived_full!(Probe);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(Probe);
+poulpy_core::impl_glwe_ci_conversion_reference_full!(Probe);
 poulpy_gbfv::impl_gbfv_reference_full!(Probe);
 
 /// Bytes each hook reserves before the portable kernel's workspace, filled with [`PATTERN`] and checked intact.

@@ -8,8 +8,8 @@ use std::{collections::HashMap, sync::Arc};
 use anyhow::Result;
 use dashu_int::{IBig, UBig, ops::UnsignedAbs};
 use poulpy_core::{
-    ComponentNoise, Distribution, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWESwitchingKeyEncryptSk,
-    GLWETensorKeyEncryptSk, GetDistributionMut, TransferInto,
+    ComponentNoise, Distribution, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWESwitchDegree,
+    GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GetDistributionMut, TransferInto,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
@@ -23,7 +23,6 @@ use poulpy_core::{
     test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::{
-    api::VecZnxSwitchRing,
     layouts::{Backend, CopyFromHost, CopyToHost, Module, VecZnx, ZnxView},
     source::Source,
 };
@@ -68,7 +67,7 @@ pub trait GBFVEncryptionTestModule<BE: Backend<ZnxWord = i64>>:
     + GLWESwitchingKeyAlloc
     + GLWESwitchingKeyEncryptSk<BE>
     + GLWESwitchingKeyPreparedFactory<BE>
-    + VecZnxSwitchRing<BE>
+    + GLWESwitchDegree<BE>
 {
 }
 
@@ -92,7 +91,7 @@ impl<BE: Backend<ZnxWord = i64>, M> GBFVEncryptionTestModule<BE> for M where
         + GLWESwitchingKeyAlloc
         + GLWESwitchingKeyEncryptSk<BE>
         + GLWESwitchingKeyPreparedFactory<BE>
-        + VecZnxSwitchRing<BE>
+        + GLWESwitchDegree<BE>
 {
 }
 

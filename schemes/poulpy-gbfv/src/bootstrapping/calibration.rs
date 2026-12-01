@@ -23,18 +23,15 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
-    Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchDegree, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEBytesOf, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
     },
-    layouts::{
-        Degree, GLWELayout, GLWEPlaintextLayout, GLWESecretAlloc, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos,
-        ModuleCoreAlloc, TorusPrecision,
-    },
+    layouts::{Degree, GLWELayout, GLWEPlaintextLayout, GLWESecretAlloc, IntPolyInfos, ModuleCoreAlloc, TorusPrecision},
 };
 use poulpy_hal::{
-    api::{ModuleN, VecZnxSwitchRing},
+    api::ModuleN,
     execution::{for_each_with_scratch, worker_count, worker_scratch_bytes},
     layouts::{Module, ScratchArena},
     source::Source,
@@ -143,7 +140,7 @@ where
         + GLWEAutomorphismKeyPreparedFactory<BE>
         + GLWETensorKeyPreparedFactory<BE>
         + GLWESwitchingKeyPreparedFactory<BE>
-        + VecZnxSwitchRing<BE>,
+        + GLWESwitchDegree<BE>,
 {
     /// Scratch of [`Self::calibrate_levels`] for the setup `prepared` on the full schedule
     /// ([`Self::full_levels`]) and keys of the layouts `keys_layout`: the largest of the generation and
@@ -397,11 +394,7 @@ where
             module.gbfv_bootstrap(&mut out, &seed.ct, setup, &seed.keys, &mut rest)?;
             module.gbfv_decrypt(&mut decrypted, &out, t_out, &seed.sk, &mut rest)?;
             // The result lives in the subring of degree `dim`, whose slots it holds.
-            {
-                let mut res = GLWEToBackendMut::<BE>::to_backend_mut(&mut subring);
-                let a = GLWEToBackendRef::<BE>::to_backend_ref(&decrypted);
-                module.vec_znx_switch_ring(res.data_mut(), 0, a.data(), 0);
-            }
+            module.glwe_switch_degree(&mut subring, &decrypted);
             let mut got: Vec<UBig> = vec![UBig::ZERO; nb];
             module.gbfv_decode_slots_host(&mut got, &subring, dim / nb, encoder, &mut rest)?;
             if got.iter().zip(&expected).any(|(got, want)| got % &p != *want) {

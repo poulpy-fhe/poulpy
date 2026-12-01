@@ -258,6 +258,10 @@ impl_fft64_delegating_rotate!(ControlledSamplingFFT64Portable);
 unsafe impl HalVecZnxMonomialImpl for ControlledSamplingFFT64Portable {
     crate::hal_impl_vec_znx_monomial!();
 }
+unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for ControlledSamplingFFT64Portable {
+    crate::hal_impl_vec_znx_ci!();
+}
+unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for ControlledSamplingFFT64Portable {}
 
 #[test]
 fn test_znx_normalize_delegating_fft64_portable() {
@@ -274,6 +278,7 @@ poulpy_core::impl_glwe_pack_derived_full!(ControlledSamplingFFT64Portable);
 poulpy_core::impl_glwe_rotate_reference_full!(ControlledSamplingFFT64Portable);
 poulpy_core::impl_ggsw_rotate_derived_full!(ControlledSamplingFFT64Portable);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(ControlledSamplingFFT64Portable);
+poulpy_core::impl_glwe_ci_conversion_reference_full!(ControlledSamplingFFT64Portable);
 
 #[cfg(test)]
 impl_fft64_delegating_backend!(BatchedGiantStepsFFT64Portable, FFT64Portable);
@@ -321,6 +326,12 @@ impl_fft64_delegating_rotate!(GBFVHookProbeFFT64);
 unsafe impl HalVecZnxMonomialImpl for GBFVHookProbeFFT64 {
     crate::hal_impl_vec_znx_monomial!();
 }
+#[cfg(all(test, feature = "enable-gbfv"))]
+unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for GBFVHookProbeFFT64 {
+    crate::hal_impl_vec_znx_ci!();
+}
+#[cfg(all(test, feature = "enable-gbfv"))]
+unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for GBFVHookProbeFFT64 {}
 
 #[cfg(all(test, feature = "enable-bin-fhe"))]
 impl_fft64_delegating_backend!(BinFheOverrideFFT64, FFT64Portable);
