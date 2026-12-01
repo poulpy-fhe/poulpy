@@ -67,6 +67,7 @@ jobs:
           POULPY_REGENERATE_SECURITY_TABLE=1 cargo test -p poulpy-core --lib security::generate
           cargo test -p poulpy-core --lib security
           cargo test -p poulpy-ckks --lib --features test-utils presets::
+          cargo test -p poulpy-keccak --lib
           \`\`\`
 
-          Review the diff of \`poulpy-core/src/security/rlwe_params_128.rs\` cell by cell, then update the pinned key shapes and the CHANGELOG as needed."
+          Review the diff of \`poulpy-core/src/security/rlwe_params_128.rs\` cell by cell, then update the pinned key shapes, the docs quoting them and the CHANGELOG as needed."

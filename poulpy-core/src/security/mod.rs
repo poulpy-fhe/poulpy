@@ -268,23 +268,21 @@ pub fn validate<T: SecurityTable + ?Sized>(target_bits: usize, table: &T, moduli
 /// A layout whose moduli a [`SecurityTable`] validates.
 pub trait ValidateSecurity {
     /// The secrets the layout is used with.
-    type Secrets: ?Sized;
+    type Secrets;
 
     /// Every modulus of the layout, under the secret of `secrets` its samples are
     /// encrypted with.
     fn moduli(&self, secrets: &Self::Secrets) -> Vec<Modulus>;
 
-    /// Validates the layout at 128 bits against [`RlweParams`] under `secret`, the
-    /// secret its keys are generated with or its [`SecretDescription`].
+    /// Validates the layout at 128 bits against [`RlweParams`] under `secrets`, or
+    /// under the secret its keys are generated with for a layout of one
+    /// [`SecretDescription`].
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_128(&self, secret: impl Into<SecretDescription>) -> Result<()>
-    where
-        Self: ValidateSecurity<Secrets = SecretDescription>,
-    {
-        self.validate_security_against(128, &secret.into(), &RlweParams)
+    fn validate_security_128(&self, secrets: impl Into<Self::Secrets>) -> Result<()> {
+        self.validate_security_against(128, &secrets.into(), &RlweParams)
     }
 
     /// [`validate`] on [`Self::moduli`] for `target_bits` bits of security against `table`.
@@ -386,12 +384,19 @@ mod tests {
                 TableSecret::SparseTernary(h) => Distribution::TernaryFixed(h),
                 TableSecret::SparseBinary(h) => Distribution::BinaryFixed(h),
             };
-            assert_eq!(bound(cell.log_n, dist).ok(), cell.max_log_q, "{cell:?}");
+            match cell.max_log_q {
+                Some(max_log_q) => assert_eq!(bound(cell.log_n, dist), Ok(max_log_q), "{cell:?}"),
+                None => assert_eq!(
+                    reason(bound(cell.log_n, dist)),
+                    "the table has no bound for this secret at this degree",
+                    "{cell:?}"
+                ),
+            }
         }
     }
 
     #[test]
-    fn untabulated_weights_and_missing_results_are_unsupported() {
+    fn untabulated_weights_are_unsupported() {
         for log_n in 12..=17 {
             for h in [0, 31, 33, 63, 1000, 2049, 1 << log_n] {
                 for dist in [Distribution::TernaryFixed(h), Distribution::BinaryFixed(h)] {
@@ -588,11 +593,12 @@ mod tests {
             })
         );
         // A secret of a subring is bounded at its own degree.
+        let subring = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
+        let guard = RlweParams.max_log_q(128, subring).unwrap() as u32 - 80;
         let larger = GGLWELayout {
             n: Degree(1 << 13),
-            ..key(25, 0)
+            ..key(guard, 0)
         };
-        let subring = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(larger.validate_security_128(subring), Ok(()));
     }
 }

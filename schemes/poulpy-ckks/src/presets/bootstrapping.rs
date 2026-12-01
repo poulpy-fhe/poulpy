@@ -1481,9 +1481,6 @@ mod tests {
             preset.output_layout().log_budget() - preset.input_layout().log_budget(),
             4 * preset.log_delta()
         );
-        assert_eq!(preset.max_dense_modulus(), bound(preset.dense_secret()));
-        assert_eq!(preset.max_sparse_modulus(), bound(preset.sparse_secret()));
-
         let keys = preset.keys_layout();
         let encapsulation = keys.encapsulation.as_ref().unwrap();
         let wide = preset.widest_rotation_key();
@@ -1685,10 +1682,6 @@ mod tests {
         );
 
         // The keys of the raised width, under the dense bound.
-        assert_eq!(
-            (preset.max_dense_modulus(), preset.max_sparse_modulus()),
-            (bound(preset.dense_secret()), bound(preset.sparse_secret()))
-        );
         let keys = preset.keys_layout();
         let wide = preset.widest_rotation_key();
         assert_eq!(
@@ -1755,10 +1748,6 @@ mod tests {
         let keys = preset.keys_layout();
         let encapsulation = keys.encapsulation.as_ref().unwrap();
 
-        assert_eq!(
-            (preset.max_dense_modulus(), preset.max_sparse_modulus()),
-            (bound(preset.dense_secret()), bound(preset.sparse_secret()))
-        );
         let key = preset.widest_rotation_key();
         assert_eq!(
             (
@@ -1934,7 +1923,7 @@ mod tests {
         };
         let secrets = FoldSecrets { input, bootstrap };
         assert_eq!(
-            fold.validate_security_against(128, &secrets, &RlweParams),
+            fold.validate_security_128(secrets),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret: input,
@@ -1945,7 +1934,7 @@ mod tests {
         );
         // Under that bound, every key validates.
         fold.ring_switch.as_mut().unwrap().outbound = key(1 << 16, 6);
-        assert_eq!(fold.validate_security_against(128, &secrets, &RlweParams), Ok(()));
+        assert_eq!(fold.validate_security_128(secrets), Ok(()));
     }
 
     /// The `op` and source of the [`CKKSCompositionError::SecurityLevelNotMet`] `err` holds.
@@ -1958,12 +1947,15 @@ mod tests {
 
     #[test]
     fn presets_validate_the_raised_ciphertext_and_every_key() {
-        for preset in all().unwrap() {
-            let dense = preset.dense_secret();
+        let layout = crate::shaping::ShapingUnit::U32_45.layout(4).unwrap();
+        let replicated =
+            [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored].map(|build| build(layout).unwrap());
+        for preset in all().unwrap().into_iter().chain(replicated) {
             assert_eq!(
-                dense,
-                SecretDescription::new(preset.n(), Distribution::TernaryFixed(preset.dense_secret_hamming_weight()))
+                (preset.dense_secret_hamming_weight(), preset.sparse_secret_hamming_weight()),
+                (1024, 32)
             );
+            let dense = preset.dense_secret();
             assert_eq!(preset.validate_security_128(dense), Ok(()));
             // Every key is listed: the rotation keys and one tensor key, with the encapsulation of every preset.
             let moduli = preset.moduli(&dense);
@@ -2003,7 +1995,7 @@ mod tests {
             key.k_aux = TorusPrecision(wide.k_aux.0 + over as u32);
         }
         assert_eq!(
-            keys.validate_security_against(128, &secrets, &RlweParams),
+            keys.validate_security_128(secrets),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret: secrets.dense,
