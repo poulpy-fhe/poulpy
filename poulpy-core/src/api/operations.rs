@@ -832,17 +832,18 @@ pub trait GLWECopy<BE: Backend, Rg: Ring = Standard> {
         R: GLWEToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg>;
 
-    /// Scratch of [`Self::glwe_int_copy`] for the given destination and source layouts.
-    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize;
+    /// Scratch of [`Self::glwe_int_extract`] into a destination of `res_size` limbs.
+    fn glwe_int_extract_tmp_bytes(&self, res_size: usize) -> usize;
 
-    /// Writes into `res` the integer polynomial `a` holds, the integer its digits sum to at its
-    /// [`encoded_k`](IntPolyInfos::encoded_k) and radix, at the encoded width and radix of `res`, modulo
-    /// `2^res.encoded_k()`: each column of `a` scaled by `2^(a.encoded_k() - res.encoded_k())`, exactly, and normalized
-    /// into `res`, which is canonical. `res` and `a` share their degree and rank.
-    fn glwe_int_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
+    /// Writes into the integer polynomial `res` the integer part of `a` scaled by `2^k`, rounded, modulo
+    /// `2^res.encoded_k()`: `round(a 2^k)`, `a` the value its digits sum to at its radix, at the
+    /// [`encoded_k`](IntPolyInfos::encoded_k) and radix of `res`, which is canonical. Each column is one normalization
+    /// at the offset `k - res.encoded_k()`. An integer polynomial `a` copied across radices and widths is `k` its own
+    /// `encoded_k`. `res` and `a` share their degree and rank.
+    fn glwe_int_extract<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
-        A: GLWEToBackendRef<BE, Rg> + IntPolyInfos;
+        A: GLWEToBackendRef<BE, Rg>;
 }
 
 /// Copies the first `res.dnum()` rows of a GGLWE into a GGLWE of the same gadget

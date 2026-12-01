@@ -3659,12 +3659,12 @@ pub trait GLWECopyReference<BE: Backend, Rg: Ring = Standard> {
         R: GLWEToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg>;
 
-    fn glwe_int_copy_tmp_bytes_reference<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize;
+    fn glwe_int_extract_tmp_bytes_reference(&self, res_size: usize) -> usize;
 
-    fn glwe_int_copy_reference<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
+    fn glwe_int_extract_reference<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
-        A: GLWEToBackendRef<BE, Rg> + IntPolyInfos;
+        A: GLWEToBackendRef<BE, Rg>;
 }
 
 impl<BE: Backend, Rg: Ring> GLWECopyReference<BE, Rg> for Module<BE>
@@ -3735,27 +3735,27 @@ where
         res.set_noise(noise.map(|noise| noise.with_rank(rank)));
     }
 
-    fn glwe_int_copy_tmp_bytes_reference<R: GLWEInfos, A: GLWEInfos>(&self, _res: &R, _a: &A) -> usize {
+    fn glwe_int_extract_tmp_bytes_reference(&self, _res_size: usize) -> usize {
         self.vec_znx_normalize_tmp_bytes()
     }
 
-    fn glwe_int_copy_reference<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
+    fn glwe_int_extract_reference<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
-        A: GLWEToBackendRef<BE, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<BE, Rg>,
     {
-        let (res_k, a_k) = (res.encoded_k().as_usize(), a.encoded_k().as_usize());
+        let res_k = res.encoded_k().as_usize();
         res.set_canonical(true);
         let mut res = res.to_backend_mut();
         let a = a.to_backend_ref();
         operand_degree(self.n(), &[res.n(), a.n()]);
         assert!(
             res.n() == a.n() && res.rank() == a.rank(),
-            "glwe_int_copy: operands of different degrees or ranks"
+            "glwe_int_extract: operands of different degrees or ranks"
         );
         assert!(
             scratch.available() >= self.vec_znx_normalize_tmp_bytes(),
-            "glwe_int_copy: scratch below its query"
+            "glwe_int_extract: scratch below its query"
         );
         let (res_base2k, a_base2k) = (res.base2k().as_usize(), a.base2k().as_usize());
         for col in 0..res.rank().as_usize() + 1 {
@@ -3763,7 +3763,7 @@ where
                 &mut res.data,
                 res_base2k,
                 res_k,
-                a_k as i64 - res_k as i64,
+                k as i64 - res_k as i64,
                 col,
                 &a.data,
                 a_base2k,
@@ -4320,15 +4320,15 @@ macro_rules! impl_glwe_copy_reference_full {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_copy_reference::<R, A>(module, res, a, scratch)
         }
 
-    fn glwe_int_copy_tmp_bytes<R: $crate::layouts::GLWEInfos, A: $crate::layouts::GLWEInfos>(module: &::poulpy_hal::layouts::Module<$be>, res: &R, a: &A) -> usize {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_int_copy_tmp_bytes_reference::<R, A>(module, res, a)
+    fn glwe_int_extract_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>, res_size: usize) -> usize {
+            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_int_extract_tmp_bytes_reference(module, res_size)
         }
 
-    fn glwe_int_copy<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>)
+    fn glwe_int_extract<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A, k: usize, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>)
     where
         R: $crate::layouts::GLWEToBackendMut<$be, $ring> + $crate::layouts::IntPolyInfos,
-        A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::IntPolyInfos {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_int_copy_reference::<R, A>(module, res, a, scratch)
+        A: $crate::layouts::GLWEToBackendRef<$be, $ring> {
+            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_int_extract_reference::<R, A>(module, res, a, k, scratch)
         }
         }
     };

@@ -1,11 +1,9 @@
 use crate::CKKSResult as Result;
+use poulpy_core::GLWECopy;
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, LWEInfos};
 use poulpy_hal::{
-    api::{
-        ModuleN, VecZnxLsh, VecZnxLshAdd, VecZnxLshSub, VecZnxLshTmpBytes, VecZnxRsh, VecZnxRshAdd, VecZnxRshSub,
-        VecZnxRshTmpBytes,
-    },
+    api::{ModuleN, VecZnxLshAdd, VecZnxLshSub, VecZnxRshAdd, VecZnxRshSub},
     layouts::{Backend, Ring, ScratchArena, Standard},
 };
 
@@ -87,16 +85,16 @@ where
 pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
     fn ckks_extract_pt_tmp_bytes_reference(&self, res_size: usize) -> usize
     where
-        Self: VecZnxLshTmpBytes + VecZnxRshTmpBytes,
+        Self: GLWECopy<BE, Rg>,
     {
-        self.vec_znx_rsh_tmp_bytes(res_size).max(self.vec_znx_lsh_tmp_bytes(res_size))
+        self.glwe_int_extract_tmp_bytes(res_size)
     }
 
     fn ckks_extract_pt_reference<D, S>(&self, dst: &mut D, src: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         D: GLWEToBackendMut<BE, Rg> + CKKSInfos + IntPolyInfos + SetCKKSInfos,
         S: GLWEToBackendRef<BE, Rg> + GLWEInfos + CKKSInfos,
-        Self: VecZnxLsh<BE, Rg> + VecZnxRsh<BE, Rg>,
+        Self: GLWECopy<BE, Rg>,
     {
         self.ckks_extract_pt_with_meta_reference(dst, src, src.meta(), scratch)
     }
@@ -111,7 +109,7 @@ pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
     where
         D: GLWEToBackendMut<BE, Rg> + CKKSInfos + IntPolyInfos + SetCKKSInfos,
         S: GLWEToBackendRef<BE, Rg> + GLWEInfos + LWEInfos,
-        Self: VecZnxLsh<BE, Rg> + VecZnxRsh<BE, Rg>,
+        Self: GLWECopy<BE, Rg>,
     {
         crate::ensure_operand_degrees("ckks_extract_pt", self, [src.n()])?;
         ensure_base2k_match("ckks_extract_pt", src.base2k().as_usize(), dst.base2k().as_usize())?;
@@ -140,34 +138,8 @@ pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             }
             .into());
         }
-        let dst_k = dst.encoded_k().as_usize();
-        let dst_base2k: usize = dst.base2k().into();
-        let mut dst_ref = GLWEToBackendMut::to_backend_mut(dst);
-        let src_ref = GLWEToBackendRef::to_backend_ref(src);
-
-        if available < dst_k {
-            self.vec_znx_rsh(
-                dst_base2k,
-                dst_k - available,
-                dst_ref.data_mut(),
-                0,
-                src_ref.data(),
-                0,
-                scratch,
-            );
-        } else if available > dst_k {
-            self.vec_znx_lsh(
-                dst_base2k,
-                available - dst_k,
-                dst_ref.data_mut(),
-                0,
-                src_ref.data(),
-                0,
-                scratch,
-            );
-        } else {
-            self.vec_znx_rsh(dst_base2k, 0, dst_ref.data_mut(), 0, src_ref.data(), 0, scratch);
-        }
+        // The integer part of the source at the destination's scale: `round(src 2^available)`.
+        self.glwe_int_extract(dst, src, available, scratch);
         Ok(())
     }
 }

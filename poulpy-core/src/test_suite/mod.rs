@@ -53,7 +53,7 @@ macro_rules! core_backend_test_suite {
                 glwe_ci_key_encrypt_sk_wipes_scratch =>
                     $crate::test_suite::noise::encryption::test_glwe_ci_key_encrypt_sk_wipes_scratch,
                 glwe_copy => $crate::test_suite::copy::test_glwe_copy,
-                glwe_int_copy => $crate::test_suite::copy::test_glwe_int_copy,
+                glwe_int_extract => $crate::test_suite::copy::test_glwe_int_extract,
                 glwe_external_product => $crate::test_suite::noise::external_product::test_glwe_external_product,
                 glwe_external_product_assign => $crate::test_suite::noise::external_product::test_glwe_external_product_assign,
                 glwe_external_product_k_digit => $crate::test_suite::noise::test_glwe_external_product_k_digit,

@@ -128,15 +128,15 @@ impl_operations_delegate!(
     {
         BE::glwe_copy(self, res, a, scratch)
     },
-    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize {
-        BE::glwe_int_copy_tmp_bytes(self, res, a)
+    fn glwe_int_extract_tmp_bytes(&self, res_size: usize) -> usize {
+        BE::glwe_int_extract_tmp_bytes(self, res_size)
     },
-    fn glwe_int_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
+    fn glwe_int_extract<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
-        A: GLWEToBackendRef<BE, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<BE, Rg>,
     {
-        BE::glwe_int_copy(self, res, a, scratch)
+        BE::glwe_int_extract(self, res, a, k, scratch)
     }
 );
 

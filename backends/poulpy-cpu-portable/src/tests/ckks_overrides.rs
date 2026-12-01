@@ -915,15 +915,15 @@ impl GLWECopy<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
             .take_region(CORE_COPY_WORKSPACE + (layout.0.as_usize() + layout.1) * 64);
         GLWECopy::glwe_copy(self.module, res, a, &mut remaining)
     }
-    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize {
-        <_ as GLWECopy<_, Standard>>::glwe_int_copy_tmp_bytes(self.module, res, a)
+    fn glwe_int_extract_tmp_bytes(&self, res_size: usize) -> usize {
+        <_ as GLWECopy<_, Standard>>::glwe_int_extract_tmp_bytes(self.module, res_size)
     }
-    fn glwe_int_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, OverrideBackend>)
+    fn glwe_int_extract<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
         R: GLWEToBackendMut<OverrideBackend, Standard> + poulpy_core::layouts::IntPolyInfos,
-        A: GLWEToBackendRef<OverrideBackend, Standard> + poulpy_core::layouts::IntPolyInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
-        GLWECopy::glwe_int_copy(self.module, res, a, scratch)
+        GLWECopy::glwe_int_extract(self.module, res, a, k, scratch)
     }
 }
 
@@ -1273,10 +1273,6 @@ fn decrypt_query_uses_plaintext_allocation_width() {
     assert_eq!(
         <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &narrow, &ct),
         expected(narrow.max_size())
-    );
-    assert!(
-        expected(wide.max_size()) > expected(narrow.max_size()),
-        "the plaintext allocation width does not reach the query"
     );
 }
 

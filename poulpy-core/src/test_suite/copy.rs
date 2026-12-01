@@ -34,9 +34,10 @@ fn digit_sum<Rg: Ring>(data: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, j: 
     value
 }
 
-/// An integer plaintext copied across radices and widths: each coefficient, the integer the source's digits sum to at
-/// its encoded width, modulo the destination's encoded width, written canonical over stale digits.
-pub fn test_glwe_int_copy<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
+/// The integer part of a plaintext scaled by `2^k`, at another radix and width: each coefficient, the integer the
+/// source's digits sum to at the width `k`, rounded where `k` is below the source's width, modulo the destination's
+/// encoded width, written canonical over stale digits; `k` the source's width copies its integer.
+pub fn test_glwe_int_extract<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
 where
     BE::OwnedBuf: HostDataMut,
     for<'a> BE::BufRef<'a>: HostDataRef,
@@ -56,34 +57,49 @@ where
                 *coeff = digits[(j + limb * 5) % digits.len()];
             }
         }
-        let integer = |j: usize| digit_sum(&src.data, 0, j, base, src_w);
+        // `round(a 2^k)` of the integer `m` the digits sum to at the width `src_w`, ties to even.
+        let integer = |j: usize, k: usize| {
+            let m = digit_sum(&src.data, 0, j, base, src_w);
+            if k >= src_w {
+                return m << (k - src_w);
+            }
+            let shift = src_w - k;
+            let (floor, rem, half) = (m >> shift, m & ((1i128 << shift) - 1), 1i128 << (shift - 1));
+            if rem > half || (rem == half && floor & 1 == 1) {
+                floor + 1
+            } else {
+                floor
+            }
+        };
         for dst_base in [base - 1, base, base + 1] {
             for dst_k in [base - 3, base, src_w, src_w + base] {
-                let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> =
-                    module.glwe_plaintext_alloc(dst_base.into(), dst_k.into());
-                let dst_w = dst.encoded_k().as_usize();
-                // The exact decoding holds 127 bits.
-                if dst_w.max(src_w) > 120 {
-                    continue;
-                }
-                for limb in 0..dst.max_size() {
-                    dst.data.at_mut(0, limb).fill(half - 1);
-                }
-                let tmp_bytes = module.glwe_int_copy_tmp_bytes(&dst, &src);
-                module.glwe_int_copy(&mut dst, &src, &mut poisoned_scratch::<BE>(tmp_bytes).borrow());
-                let bound = 1i64 << (dst_base - 1);
-                for j in 0..params.n {
-                    assert_eq!(
-                        numerator(&dst.data, 0, j, dst_base, dst_w),
-                        integer(j).rem_euclid(1i128 << dst_w),
-                        "src_k={src_k} dst_base={dst_base} dst_k={dst_k} j={j}"
-                    );
+                for k in [src_w - 3, src_w, src_w + base] {
+                    let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> =
+                        module.glwe_plaintext_alloc(dst_base.into(), dst_k.into());
+                    let dst_w = dst.encoded_k().as_usize();
+                    // The exact decoding holds 127 bits.
+                    if dst_w.max(src_w).max(k) > 120 {
+                        continue;
+                    }
                     for limb in 0..dst.max_size() {
-                        let digit = dst.data.at(0, limb)[j];
-                        assert!(
-                            (-bound..bound).contains(&digit),
-                            "non-canonical digit {digit}: dst_base={dst_base} dst_k={dst_k} limb={limb}"
+                        dst.data.at_mut(0, limb).fill(half - 1);
+                    }
+                    let tmp_bytes = module.glwe_int_extract_tmp_bytes(dst.max_size());
+                    module.glwe_int_extract(&mut dst, &src, k, &mut poisoned_scratch::<BE>(tmp_bytes).borrow());
+                    let bound = 1i64 << (dst_base - 1);
+                    for j in 0..params.n {
+                        assert_eq!(
+                            numerator(&dst.data, 0, j, dst_base, dst_w),
+                            integer(j, k).rem_euclid(1i128 << dst_w),
+                            "src_k={src_k} dst_base={dst_base} dst_k={dst_k} k={k} j={j}"
                         );
+                        for limb in 0..dst.max_size() {
+                            let digit = dst.data.at(0, limb)[j];
+                            assert!(
+                                (-bound..bound).contains(&digit),
+                                "non-canonical digit {digit}: dst_base={dst_base} dst_k={dst_k} k={k} limb={limb}"
+                            );
+                        }
                     }
                 }
             }

@@ -65,17 +65,17 @@ unsafe impl poulpy_core::oep::GLWECopyImpl<Standard> for OverrideBackend {
         module.glwe_copy_reference(res, a, &mut rest);
         assert!(marker.iter().all(|&x| x == 0x39));
     }
-    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(module: &Module<Self>, res: &R, a: &A) -> usize {
+    fn glwe_int_extract_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         use poulpy_core::reference::operations::GLWECopyReference;
-        GLWECopyReference::<Self, Standard>::glwe_int_copy_tmp_bytes_reference(module, res, a)
+        GLWECopyReference::<Self, Standard>::glwe_int_extract_tmp_bytes_reference(module, res_size)
     }
-    fn glwe_int_copy<R, A>(module: &Module<Self>, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, Self>)
+    fn glwe_int_extract<R, A>(module: &Module<Self>, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, Self>)
     where
         R: GLWEToBackendMut<Self, Standard> + poulpy_core::layouts::IntPolyInfos,
-        A: GLWEToBackendRef<Self, Standard> + poulpy_core::layouts::IntPolyInfos,
+        A: GLWEToBackendRef<Self, Standard>,
     {
         use poulpy_core::reference::operations::GLWECopyReference;
-        module.glwe_int_copy_reference(res, a, scratch)
+        module.glwe_int_extract_reference(res, a, k, scratch)
     }
 }
 const KEYSWITCH_PER_LIMB: usize = 4096;

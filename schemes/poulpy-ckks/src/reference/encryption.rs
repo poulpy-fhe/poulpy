@@ -2,9 +2,9 @@ use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GLWEInfos, GLWELayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, LWEInfos, Rank};
 use poulpy_core::{ComponentNoise, FreshNoiseEstimate, GetDistribution};
-use poulpy_core::{GLWEDecrypt, GLWEEncryptSk, GLWENormalize, ScratchArenaTakeGLWEPlaintext};
+use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWENormalize, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::{
-    api::{ModuleN, VecZnxLsh, VecZnxLshAdd, VecZnxLshTmpBytes, VecZnxRsh, VecZnxRshAdd, VecZnxRshTmpBytes, VecZnxSwitchRing},
+    api::{ModuleN, VecZnxLshAdd, VecZnxLshTmpBytes, VecZnxRshAdd, VecZnxRshTmpBytes, VecZnxSwitchRing},
     layouts::{Backend, Ring, ScratchArena, Standard},
     source::Source,
 };
@@ -150,12 +150,7 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
         Self: GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE>,
         Pt: CKKSInfos,
         Ct: GLWEInfos + CKKSInfos,
-        Self: GLWEDecrypt<BE, Rg>
-            + VecZnxLsh<BE, Rg>
-            + VecZnxLshTmpBytes
-            + VecZnxRsh<BE, Rg>
-            + VecZnxRshTmpBytes
-            + CKKSPlaintextVecReference<BE, Rg>,
+        Self: GLWEDecrypt<BE, Rg> + GLWECopy<BE, Rg> + CKKSPlaintextVecReference<BE, Rg>,
     {
         let below = if pt_infos.n() < ct_infos.n() {
             BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&below_layout(pt_infos, ct_infos)))
@@ -187,10 +182,7 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
             + GLWEDecrypt<BE, Rg>
             + GLWEBytesOf<BE>
             + CKKSPlaintextVecReference<BE, Rg>
-            + VecZnxLsh<BE, Rg>
-            + VecZnxLshTmpBytes
-            + VecZnxRsh<BE, Rg>
-            + VecZnxRshTmpBytes
+            + GLWECopy<BE, Rg>
             + VecZnxSwitchRing<BE, Rg>,
     {
         ensure_encryption_degrees("ckks_decrypt", self.n(), ct.n().as_usize(), sk.n().as_usize())?;
