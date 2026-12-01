@@ -1211,7 +1211,7 @@ pub fn test_glwe_mul_plain_sum_parity<BR, BT, Rg: Ring>(
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
     let (n, base2k) = (params.n, params.base2k);
     let mut source = Source::new([67; 32]);
-    let offsets = [1, base2k - 1, base2k, base2k + 1, 2 * base2k + 1];
+    let offsets = [0, 1, base2k - 1, base2k, base2k + 1, 2 * base2k + 1];
     // Operand and result precisions: equal, a narrower operand, and a narrower result on a partial limb.
     let widths = [
         (3 * base2k - 1, 3 * base2k - 1),

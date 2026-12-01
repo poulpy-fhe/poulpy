@@ -266,8 +266,8 @@ pub fn assert_gglwe_product_from_dft<BE: Backend, Rg: Ring>(
 ///
 /// # Panics
 ///
-/// If the slices are empty or of different lengths, or, naming the term, for an offset of zero, a plaintext of another
-/// degree or radix or encoded past its allocation, a prepared left operand meeting a constant, or a left operand of
+/// If the slices are empty or of different lengths, or, naming the term, for a plaintext of another degree or radix
+/// or encoded past its allocation, a prepared left operand meeting a constant, or a left operand of
 /// another degree, rank, columns or radix.
 pub fn assert_glwe_mul_plain_sum<BE, R, A, B, Rg: Ring>(module: &Module<BE>, res: &R, a: &[&A], b: &[&B], offsets: &[usize])
 where
@@ -281,8 +281,7 @@ where
         !a.is_empty() && a.len() == b.len() && a.len() == offsets.len(),
         "glwe_mul_plain_sum: empty slices or slices of different lengths"
     );
-    for (t, ((a, b), &offset)) in a.iter().zip(b).zip(offsets).enumerate() {
-        assert!(offset != 0, "glwe_mul_plain_sum: term {t}: the offset is zero");
+    for (t, (a, b)) in a.iter().zip(b).enumerate() {
         let b_n = b.n().as_usize();
         assert!(
             b_n.is_power_of_two() && n.is_multiple_of(b_n) && b.base2k() == base2k,

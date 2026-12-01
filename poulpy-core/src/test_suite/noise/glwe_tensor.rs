@@ -1859,7 +1859,7 @@ where
             };
             let b = degrees.map(|b_n| plain(b_n, &mut source));
             let widest = b.iter().max_by_key(|pt| pt.n()).expect("three plaintexts");
-            for offset in [1, base2k - 1, base2k, base2k + 1, 2 * base2k + 1] {
+            for offset in [0, 1, base2k - 1, base2k, base2k + 1, 2 * base2k + 1] {
                 let product = |k: usize, a: &Ct<BE, Rg>, b: &Pt<BE, Rg>, source: &mut Source| {
                     let mut res = fresh(k, source);
                     let bytes = module.glwe_mul_plain_tmp_bytes(&res, a, b);
@@ -1961,9 +1961,6 @@ where
             });
             refused(lists, &mut res, &|res, s| {
                 module.glwe_mul_plain_sum(res, &[&a[0]], &[&b[0], &b[1]], &[1], &mut s.borrow())
-            });
-            refused("glwe_mul_plain_sum: term 1: the offset is zero", &mut res, &|res, s| {
-                module.glwe_mul_plain_sum(res, &[&a[0], &a[1]], &[&b[0], &b[1]], &[1, 0], &mut s.borrow())
             });
             refused(
                 "glwe_mul_plain_sum: term 1: a plaintext of another degree or radix",

@@ -207,19 +207,16 @@ pub fn cnv_offset_to_limb_offset(cnv_offset: usize, base2k: usize) -> (usize, i6
     }
 }
 
-/// Splits `cnv_offset >= 1` into the right shift below `base2k` of a plaintext and the limb offset of its product,
-/// which together scale the product as [`cnv_offset_to_limb_offset`] does.
+/// Splits `cnv_offset` into the right shift of a plaintext, below `base2k` or one whole limb for a zero offset, and the
+/// limb offset of its product, which together scale the product as [`cnv_offset_to_limb_offset`] does.
 ///
 /// # Panics
 ///
-/// For a `cnv_offset` or `base2k` of zero.
+/// For a `base2k` of zero.
 pub fn cnv_offset_to_plaintext_shift(cnv_offset: usize, base2k: usize) -> (usize, usize) {
-    assert!(
-        cnv_offset >= 1 && base2k >= 1,
-        "cnv_offset_to_plaintext_shift: cnv_offset and base2k are at least 1"
-    );
-    let shift = (base2k - cnv_offset % base2k) % base2k;
-    (shift, (cnv_offset + shift) / base2k - 1)
+    assert!(base2k >= 1, "cnv_offset_to_plaintext_shift: base2k is at least 1");
+    let limb_offset = cnv_offset.div_ceil(base2k).saturating_sub(1);
+    ((limb_offset + 1) * base2k - cnv_offset, limb_offset)
 }
 
 #[inline]
@@ -385,10 +382,13 @@ mod tests {
     #[test]
     fn plaintext_shift_scales_as_the_limb_offset() {
         for base2k in [1, 7, 17, 52] {
-            for cnv_offset in 1..4 * base2k {
+            for cnv_offset in 0..4 * base2k {
                 let (shift, limb_offset) = cnv_offset_to_plaintext_shift(cnv_offset, base2k);
                 let (hi, lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
-                assert!(shift < base2k, "base2k={base2k} cnv_offset={cnv_offset}");
+                assert!(
+                    shift < base2k || (cnv_offset, shift) == (0, base2k),
+                    "base2k={base2k} cnv_offset={cnv_offset}"
+                );
                 assert_eq!((limb_offset + 1) * base2k - shift, cnv_offset);
                 assert_eq!((hi + 1) as i64 * base2k as i64 + lo, cnv_offset as i64);
             }
@@ -396,8 +396,8 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "cnv_offset and base2k are at least 1")]
-    fn plaintext_shift_refuses_a_zero_offset() {
-        cnv_offset_to_plaintext_shift(0, 17);
+    #[should_panic(expected = "base2k is at least 1")]
+    fn plaintext_shift_refuses_a_zero_base2k() {
+        cnv_offset_to_plaintext_shift(1, 0);
     }
 }
