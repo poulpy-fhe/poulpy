@@ -12,8 +12,8 @@ use poulpy_ckks::{
     layouts::{CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals},
 };
 use poulpy_core::layouts::{
-    Base2K, DiagonalArithmetic, Diagonals, GLWELayout, GLWEPlaintextInfos, GetDegree, IntPolyInfos, LWEInfos,
-    LinearTransformationStrategy, Rank, TorusPrecision,
+    Base2K, Diagonals, GLWELayout, GLWEPlaintextInfos, GetDegree, IntPolyInfos, LWEInfos, LinearTransformationStrategy, Rank,
+    RealDiagonalArithmetic, TorusPrecision,
 };
 use poulpy_hal::{
     api::CnvPVecAlloc,
@@ -221,7 +221,7 @@ pub(crate) fn encode_map_into<BE, M, F, Rg: Ring>(
 where
     BE: Backend,
     M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
-    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
+    F: RealDiagonalArithmetic + CKKSEncodingScalar,
 {
     ckks_linear_transformation_encode_into(module, lt, map.meta.meta, &map.map, map.strategy, scratch)
 }

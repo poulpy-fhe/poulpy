@@ -27,9 +27,9 @@
 use std::collections::BTreeSet;
 
 use poulpy_core::layouts::{
-    DiagonalArithmetic, Diagonals, Evaluate, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
-    LinearTransformationLayout, LinearTransformationStrategy, galois_compose, galois_inverse, galois_of_rotation,
-    galois_rotation,
+    Diagonals, Evaluate, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+    LinearTransformationLayout, LinearTransformationStrategy, RealDiagonalArithmetic, galois_compose, galois_inverse,
+    galois_of_rotation, galois_rotation,
 };
 
 /// A complex slot-matrix linear map for CKKS.
@@ -110,7 +110,7 @@ impl<T> ComplexDiagonals<T> {
     }
 }
 
-impl<T: DiagonalArithmetic<Context = ()>> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>)> for ComplexDiagonals<T> {
+impl<T: RealDiagonalArithmetic> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>)> for ComplexDiagonals<T> {
     type Context = ();
 
     /// Evaluates the complex `M·(u_re + i·u_im)` in the clear, returning
@@ -144,7 +144,7 @@ impl<T: DiagonalArithmetic<Context = ()>> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>
     }
 }
 
-impl<T: DiagonalArithmetic<Context = ()>> ComplexDiagonals<T> {
+impl<T: RealDiagonalArithmetic> ComplexDiagonals<T> {
     /// Entry-wise complex conjugation of the underlying matrix (negates the
     /// imaginary diagonals in place). Satisfies
     /// `conj(M·v) = conj(M)·conj(v)`.

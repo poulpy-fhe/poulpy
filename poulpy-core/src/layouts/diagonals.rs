@@ -84,6 +84,12 @@ where
     }
 }
 
+/// [`DiagonalArithmetic`] of a scalar needing no context, a float or an integer, which generic code calls with
+/// `&()`: blanket-implemented for every such scalar, the bound of the real and complex diagonal maps of the schemes.
+pub trait RealDiagonalArithmetic: DiagonalArithmetic<Context = ()> {}
+
+impl<T: DiagonalArithmetic<Context = ()>> RealDiagonalArithmetic for T {}
+
 /// A residue `W` in `[0, q)` of the modulus `M`, the scalar of a [`Diagonals`] map over `Z/q`, whose arithmetic is the
 /// modulus's: `M` is the precomputed modulus a backend instantiates its words with, `W` those words.
 pub struct ZqResidue<W, M> {

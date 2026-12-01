@@ -10,7 +10,7 @@ use poulpy_core::{
     GLWEDiagonalProd,
     layouts::{
         Base2K, DiagonalArithmetic, Diagonals, GetDegree, LinearTransformationLayout, LinearTransformationStrategy,
-        galois_of_rotation, optimal_bsgs_giant_step,
+        RealDiagonalArithmetic, galois_of_rotation, optimal_bsgs_giant_step,
     },
 };
 use poulpy_hal::{
@@ -300,7 +300,7 @@ fn terms(layout: &BlasMatVecOperandLayout) -> impl Iterator<Item = (usize, usize
 
 /// The map of block `(o, i)`, entry `(row, col)` of the matrix reading `entry(row, col)` for `row < output.len`, `col <
 /// input.len`, on the layout's schedule, which every block shares.
-pub(crate) fn block_map<F: DiagonalArithmetic<Context = ()>>(
+pub(crate) fn block_map<F: RealDiagonalArithmetic>(
     layout: &BlasMatVecOperandLayout,
     entry: &impl Fn(usize, usize) -> F,
     o: usize,
@@ -310,7 +310,7 @@ pub(crate) fn block_map<F: DiagonalArithmetic<Context = ()>>(
 }
 
 /// The host diagonals of [`block_map`].
-fn block_diagonals<F: DiagonalArithmetic<Context = ()>>(
+fn block_diagonals<F: RealDiagonalArithmetic>(
     layout: &BlasMatVecOperandLayout,
     entry: &impl Fn(usize, usize) -> F,
     o: usize,

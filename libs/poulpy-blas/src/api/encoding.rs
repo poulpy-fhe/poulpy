@@ -2,7 +2,7 @@ use poulpy_ckks::{
     CKKSResult,
     api::{CKKSEncodingScalar, CKKSModuleInfos, CKKSRightOperandPreparedFactory},
 };
-use poulpy_core::layouts::{DiagonalArithmetic, GetDegree};
+use poulpy_core::layouts::{GetDegree, RealDiagonalArithmetic};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{Backend, Ring, ScratchArena, Standard},
@@ -19,7 +19,7 @@ use crate::layouts::{
 /// The scalar is a trait parameter, as for poulpy-ckks's encoder: the delegating impl on `Module<BE>` requires
 /// [`CKKSEncodingImpl<F, Rg>`](poulpy_ckks::oep::CKKSEncodingImpl), and a call that cannot infer `F` from its arguments
 /// names it, `BlasEncodingOps::<BE, f64>::blas_context_encode(&module, &mut ctx, scratch)`.
-pub trait BlasEncodingOps<BE: Backend, F: CKKSEncodingScalar + DiagonalArithmetic<Context = ()>, Rg: Ring = Standard> {
+pub trait BlasEncodingOps<BE: Backend, F: CKKSEncodingScalar + RealDiagonalArithmetic, Rg: Ring = Standard> {
     /// Scratch bytes [`Self::blas_pt_operand_encode`] needs for an operand of `infos`: the encoding of one diagonal
     /// of a map of period `count d^2`.
     ///
