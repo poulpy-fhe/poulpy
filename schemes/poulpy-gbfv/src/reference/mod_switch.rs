@@ -10,8 +10,7 @@
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
-    GLWECopy, ScratchArenaTakeGLWE,
-    api::GLWEBytesOf,
+    GLWECopy, GLWENormalize,
     layouts::{GLWEInfos, GLWELayout, SetK, TorusPrecision},
 };
 use poulpy_hal::{
@@ -31,21 +30,16 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_mod_switch_reference`] for a destination of the layout of
     /// `res_infos` and a ciphertext of the layout of `a_infos`, and of
     /// [`Self::gbfv_mod_switch_assign_reference`] for `res_infos` the layout of `res` at the
-    /// precision `k` and `a_infos` the layout of `res`: the larger of the two forms, the
-    /// temporary of the `_assign` form at the layout of `res_infos` beside the larger of the
-    /// core copies into it and out of it.
+    /// precision `k` and `a_infos` the layout of `res`: the larger of the core copy and the core
+    /// normalization.
     fn gbfv_mod_switch_tmp_bytes_reference<R, A>(&self, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
-        Self: GLWECopy<BE> + GLWEBytesOf<BE>,
+        Self: GLWECopy<BE> + GLWENormalize<BE>,
     {
-        let copies: usize = self
-            .glwe_copy_tmp_bytes(res_infos, a_infos)
-            .max(self.glwe_copy_tmp_bytes(res_infos, res_infos));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(res_infos))
-            .checked_add(copies)
-            .expect("gbfv mod switch: scratch size overflows usize")
+        self.glwe_copy_tmp_bytes(res_infos, a_infos)
+            .max(self.glwe_normalize_tmp_bytes())
     }
 
     /// Writes `a` at the precision of `res` into `res`: the core `glwe_copy`, which rounds to the
@@ -58,7 +52,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
+        Self: ModuleN + GLWECopy<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_mod_switch";
         let recorded = check_mod_switch_operands(OP, self.n(), &*res, a)?.clone();
@@ -69,11 +63,10 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Rounds `res` to the precision `k` in place: the core `glwe_copy` of `res` into a
-    /// temporary at `k`, which rounds it there, ties to even, as
-    /// [`Self::gbfv_mod_switch_reference`] does, then `res` narrowed to `k` within its
-    /// allocation and the exact copy of the temporary back. `res` keeps its plaintext modulus and
-    /// records no noise estimate. Refuses, before writing, the operands
+    /// Rounds `res` to the precision `k` in place: `res` narrowed to `k` within its allocation,
+    /// then the core `glwe_normalize_assign`, which rounds its whole allocation there, ties to
+    /// even, as [`Self::gbfv_mod_switch_reference`] does, and leaves it canonical. `res` keeps
+    /// its plaintext modulus and records no noise estimate. Refuses, before writing, the operands
     /// [`GBFVModSwitchOps::gbfv_mod_switch_assign`](crate::api::GBFVModSwitchOps::gbfv_mod_switch_assign)
     /// documents.
     fn gbfv_mod_switch_assign_reference<D>(
@@ -84,7 +77,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE> + SetK,
-        Self: ModuleN + GLWECopy<BE> + GLWEBytesOf<BE>,
+        Self: ModuleN + GLWECopy<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_mod_switch_assign";
         let recorded = check_mod_switch_operands(OP, self.n(), &*res, &*res)?.clone();
@@ -98,10 +91,8 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
             self.gbfv_mod_switch_tmp_bytes_reference(&layout, &*res),
             scratch.available(),
         )?;
-        let (mut tmp, mut rest) = scratch.borrow().take_glwe_scratch(&layout);
-        self.glwe_copy(&mut tmp, &*res, &mut rest.borrow());
         res.set_k(k);
-        self.glwe_copy(res, &tmp, &mut rest);
+        self.glwe_normalize_assign(res, scratch);
         res.set_noise(None);
         res.set_ptxt_mod(recorded);
         Ok(())

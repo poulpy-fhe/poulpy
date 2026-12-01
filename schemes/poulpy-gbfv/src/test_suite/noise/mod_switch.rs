@@ -156,5 +156,7 @@ where
     refused_assign(&mut a, 0, Some(0), precision);
     refused_assign(&mut a, 8 * CT_BASE2K + 1, Some(0), precision);
     let bytes: usize = module.gbfv_mod_switch_tmp_bytes(&TestLayouts::ct_at(n, 1, 5 * CT_BASE2K), &a);
-    refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
+    if bytes > 0 {
+        refused_assign(&mut a, 5 * CT_BASE2K, Some(bytes - 1), "scratch below its query");
+    }
 }

@@ -16,7 +16,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// less: a key switch, an automorphism or a product reads fewer limbs and gadget digits with the
 /// same keys. The result records the plaintext modulus of `a` and no noise estimate.
 /// [`Self::gbfv_mod_switch_assign`] rounds a ciphertext to a precision `k` at most its own, in
-/// place, through a temporary at `k`.
+/// place, and leaves it canonical.
 ///
 /// The operation goes through the extension point [`GBFVModSwitchImpl`](crate::oep::GBFVModSwitchImpl), whose reference
 /// (`reference::mod_switch`, selected with
