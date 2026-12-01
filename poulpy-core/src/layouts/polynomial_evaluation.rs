@@ -207,23 +207,8 @@ fn estimate_power_basis_muls(degree: usize, log_split: usize, parity: Parity, ba
     if degree < 2 {
         return 0;
     }
-    let log_degree = bit_len(degree);
-    let largest_pow2 = 1usize << (log_degree - 1);
-    let base = 1usize << log_split;
-
-    let mut targets: Vec<usize> = Vec::new();
-    if largest_pow2 >= 2 {
-        targets.push(largest_pow2);
-    }
-    let baby_limit = base.min(degree + 1);
-    match parity {
-        Parity::Even => targets.extend((4..baby_limit).step_by(2)),
-        Parity::Odd => targets.extend((3..baby_limit).step_by(2)),
-        Parity::Full => targets.extend(3..baby_limit),
-    }
-
     let mut needed = std::collections::HashSet::<usize>::new();
-    let mut stack = targets;
+    let mut stack: Vec<usize> = bsgs_power_targets(degree, log_split, parity).collect();
     while let Some(n) = stack.pop() {
         if n <= 1 || !needed.insert(n) {
             continue;
@@ -1303,6 +1288,38 @@ pub trait PowerBasisProducts<A, S> {
     }
 }
 
+/// The powers of `x` a basis is generated for ahead of the BSGS evaluation of a polynomial of `degree`, split into baby
+/// steps of `2^log_split` powers of `parity`, under a split halving powers of two: the largest power of two at most
+/// `degree`, whose halvings give every giant power and `x^2`, and the baby-step powers of `parity` below the base
+/// past `x^2`.
+pub fn bsgs_power_targets(degree: usize, log_split: usize, parity: Parity) -> impl Iterator<Item = usize> {
+    let largest_pow2 = if degree == 0 { 0 } else { 1usize << (bit_len(degree) - 1) };
+    let baby_limit = (1usize << log_split).min(degree + 1);
+    let (first, step) = match parity {
+        Parity::Even => (4, 2),
+        Parity::Odd => (3, 2),
+        Parity::Full => (3, 1),
+    };
+    (largest_pow2 >= 2)
+        .then_some(largest_pow2)
+        .into_iter()
+        .chain((first..baby_limit).step_by(step))
+}
+
+/// The entries [`PowerBasisProducts::gen_power`] adds to a basis holding only `x` when asked for each of
+/// [`bsgs_power_targets`] under `split`, from [`power_basis_gen_count`], or, past the entries it tracks, a bound: every
+/// power below the base and every power of two.
+pub fn bsgs_power_count(
+    degree: usize,
+    log_split: usize,
+    parity: Parity,
+    split: impl Fn(usize) -> (usize, usize),
+    basis: Basis,
+) -> usize {
+    power_basis_gen_count(bsgs_power_targets(degree, log_split, parity), split, basis)
+        .unwrap_or((1usize << log_split).min(degree + 1) + usize::BITS as usize)
+}
+
 /// Largest entry, powers of two aside, [`power_basis_gen_count`] tracks.
 pub const POWER_BASIS_TRACKED_ENTRIES: usize = 1 << 12;
 
@@ -1383,6 +1400,24 @@ mod tests {
         }
         assert_eq!(seen, [true, true]);
         Ok(())
+    }
+
+    /// The entries generated for the BSGS targets under `split_degree` are the products core's estimate counts.
+    #[test]
+    fn bsgs_power_count_matches_the_estimate() {
+        for basis in [Basis::Monomial, Basis::Chebyshev] {
+            for parity in [Parity::Even, Parity::Odd, Parity::Full] {
+                for log_split in 1..6 {
+                    for degree in 2..200 {
+                        assert_eq!(
+                            bsgs_power_count(degree, log_split, parity, split_degree, basis),
+                            estimate_power_basis_muls(degree, log_split, parity, basis),
+                            "degree={degree} log_split={log_split} {parity:?} {basis:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Integer powers: the entry `n` of the monomial basis is `x^n`, of the Chebyshev basis
