@@ -8,7 +8,7 @@ use std::fmt::Debug;
 
 use anyhow::Result;
 use num_traits::{Float, FloatConst, FromPrimitive};
-use poulpy_core::layouts::Base2K;
+use poulpy_core::layouts::{Base2K, PolynomialCoefficient};
 use poulpy_hal::layouts::{HostBytesBackend, Module, Ring};
 
 use crate::{
@@ -236,7 +236,7 @@ where
 
 impl<F> ComplexPolynomial<F>
 where
-    F: Float + FloatConst + FromPrimitive + Debug,
+    F: Float + FloatConst + FromPrimitive + Debug + PolynomialCoefficient,
 {
     /// Combined parity: index `k` is present if `re[k] != 0 || im[k] != 0`.
     fn combined_parity(&self) -> Parity {

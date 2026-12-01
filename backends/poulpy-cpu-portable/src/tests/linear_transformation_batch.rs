@@ -170,25 +170,6 @@ unsafe impl poulpy_core::oep::GLWELinearTransformationImpl<Standard> for Batched
         module.glwe_linear_transformation_rhs_prepare_reference(prepared, lt, scratch)
     }
 
-    fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
-        module: &::poulpy_hal::layouts::Module<Batched>,
-        prepared: &mut poulpy_core::layouts::LinearTransformation<
-            poulpy_core::layouts::prepared::PreparedDiagonal<
-                <Batched as ::poulpy_hal::layouts::Backend>::OwnedBuf,
-                Batched,
-                Standard,
-            >,
-        >,
-        giant: i64,
-        baby: i64,
-        pt: &P,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<Batched>,
-    ) where
-        P: poulpy_core::layouts::GLWEToBackendRef<Batched, Standard> + poulpy_core::layouts::GLWEInfos,
-    {
-        module.glwe_linear_transformation_rhs_prepare_diagonal_reference(prepared, giant, baby, pt, scratch)
-    }
-
     fn glwe_linear_transformation_baby_steps_prepare<A, H, L: poulpy_core::layouts::BabyStepOperand<Batched, Standard>>(
         module: &::poulpy_hal::layouts::Module<Batched>,
         cache: &mut poulpy_core::layouts::prepared::LinearTransformationBabySteps<Batched, Standard, L>,

@@ -124,19 +124,6 @@ where
         BE::glwe_linear_transformation_rhs_prepare(self, prepared, lt, scratch)
     }
 
-    fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
-        &self,
-        prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
-        giant: i64,
-        baby: i64,
-        pt: &P,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        P: GLWEToBackendRef<BE, Rg> + GLWEInfos,
-    {
-        BE::glwe_linear_transformation_rhs_prepare_diagonal(self, prepared, giant, baby, pt, scratch)
-    }
-
     fn glwe_linear_transformation_baby_steps_prepare<A, H, L: BabyStepOperand<BE, Rg>>(
         &self,
         cache: &mut LinearTransformationBabySteps<BE, Rg, L>,

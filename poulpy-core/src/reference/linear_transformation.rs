@@ -38,10 +38,7 @@ pub use eval::{
     glwe_linear_transformation_eval_unprepared_rhs_tmp_bytes_reference,
 };
 pub use inner_product::{glwe_accumulate_giant_steps_reference, glwe_giant_step_batch_reference};
-pub use prepare::{
-    glwe_linear_transformation_rhs_prepare_diagonal_reference, glwe_linear_transformation_rhs_prepare_reference,
-    glwe_linear_transformation_rhs_prepare_tmp_bytes_reference,
-};
+pub use prepare::{glwe_linear_transformation_rhs_prepare_reference, glwe_linear_transformation_rhs_prepare_tmp_bytes_reference};
 
 use poulpy_hal::{
     api::{
@@ -153,16 +150,6 @@ pub trait GLWELinearTransformationReference<BE: Backend, Rg: Ring = Standard> {
         &self,
         prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
         lt: &LinearTransformation<P>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        P: GLWEToBackendRef<BE, Rg> + GLWEInfos;
-
-    fn glwe_linear_transformation_rhs_prepare_diagonal_reference<P>(
-        &self,
-        prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
-        giant: i64,
-        baby: i64,
-        pt: &P,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         P: GLWEToBackendRef<BE, Rg> + GLWEInfos;
@@ -368,19 +355,6 @@ where
         P: GLWEToBackendRef<BE, Rg> + GLWEInfos,
     {
         prepare::glwe_linear_transformation_rhs_prepare_reference(self, prepared, lt, scratch)
-    }
-
-    fn glwe_linear_transformation_rhs_prepare_diagonal_reference<P>(
-        &self,
-        prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
-        giant: i64,
-        baby: i64,
-        pt: &P,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        P: GLWEToBackendRef<BE, Rg> + GLWEInfos,
-    {
-        prepare::glwe_linear_transformation_rhs_prepare_diagonal_reference(self, prepared, giant, baby, pt, scratch)
     }
 
     fn glwe_linear_transformation_baby_steps_prepare_reference<A, H, L: BabyStepOperand<BE, Rg>>(

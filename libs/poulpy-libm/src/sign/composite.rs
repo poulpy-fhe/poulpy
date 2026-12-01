@@ -8,7 +8,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use num_traits::{Float, FloatConst, FromPrimitive};
 use poulpy_ckks::CKKSInfos;
-use poulpy_core::layouts::Base2K;
+use poulpy_core::layouts::{Base2K, PolynomialCoefficient};
 use poulpy_hal::{
     AlignedBuf,
     layouts::{HostBytesBackend, Module},
@@ -196,7 +196,7 @@ impl<F, P> SignComposite<F, P> {
 
 impl<F, P> SignComposite<F, P>
 where
-    F: Float + FloatConst + FromPrimitive + std::fmt::Debug,
+    F: Float + FloatConst + FromPrimitive + std::fmt::Debug + PolynomialCoefficient,
 {
     /// Evaluates the host composition.
     pub fn evaluate(&self, x: F) -> F {

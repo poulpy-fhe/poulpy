@@ -519,26 +519,6 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                         &rhs_t,
                         &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_rhs_prepare_tmp_bytes(&pt)).borrow(),
                     );
-                    // One diagonal at a time, which the evaluations below compare with the whole preparation.
-                    let mut by_diagonal_t: LinearTransformation<PreparedDiagonal<BT::OwnedBuf, BT, Rg>> =
-                        LinearTransformation::alloc_prepared(t, &schedule, &pt);
-                    for giant in &mut by_diagonal_t.giant_steps {
-                        for diagonal in &mut giant.diagonals {
-                            poison::<BT>(diagonal.plaintext.cnv_mut().data_mut());
-                        }
-                    }
-                    by_diagonal_t.set_plaintext_meta(meta);
-                    for gs in &rhs_t.giant_steps {
-                        for d in &gs.diagonals {
-                            t.glwe_linear_transformation_rhs_prepare_diagonal(
-                                &mut by_diagonal_t,
-                                gs.galois,
-                                d.baby_galois,
-                                &d.plaintext,
-                                &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_rhs_prepare_tmp_bytes(&pt)).borrow(),
-                            );
-                        }
-                    }
                     assert_eq!(resident_r.index(), resident_t.index());
                     assert_eq!((resident_r.plaintext_meta(), resident_t.plaintext_meta()), (meta, meta));
                     for (gr, gt) in resident_r.giant_steps.iter().zip(&resident_t.giant_steps) {
@@ -546,13 +526,13 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                             assert_eq!(dr.plaintext.glwe_layout(), dt.plaintext.glwe_layout());
                         }
                     }
-                    (rhs_r, rhs_t, resident_r, resident_t, by_diagonal_t)
+                    (rhs_r, rhs_t, resident_r, resident_t)
                 };
-                let (rhs_r, rhs_t, resident_r, resident_t, by_diagonal_t) = transform(&mut source);
+                let (rhs_r, rhs_t, resident_r, resident_t) = transform(&mut source);
                 // The summed evaluations' second transform: with one transform
                 // for both terms, a sum that applied the first term's transform
                 // to every term would give the same bits.
-                let (rhs2_r, rhs2_t, resident2_r, resident2_t, _) = transform(&mut source);
+                let (rhs2_r, rhs2_t, resident2_r, resident2_t) = transform(&mut source);
                 // Different destination radix forces the per-giant normalized
                 // fallback instead of the lazy DFT accumulation path.
                 for out_base in [base, base - 1] {
@@ -564,8 +544,6 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                         let mut out_r = ref_glwe(r, &out, &mut source);
                         let mut out_t = t.glwe_alloc_from_infos(&out);
                         out_r.transfer_into(&mut out_t);
-                        let mut by_diagonal_out_t = t.glwe_alloc_from_infos(&out);
-                        out_r.transfer_into(&mut by_diagonal_out_t);
                         r.glwe_linear_transformation_eval_into(
                             offset,
                             &mut out_r,
@@ -594,23 +572,6 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                             out_r,
                             have,
                             "resident linear transform rank={rank} k_digit={k_digit} offset={offset} out_base={out_base}"
-                        );
-                        t.glwe_linear_transformation_eval_into(
-                            offset,
-                            &mut by_diagonal_out_t,
-                            &lhs_t,
-                            &by_diagonal_t,
-                            &keys_t,
-                            &mut poisoned_scratch::<BT>(
-                                t.glwe_linear_transformation_eval_tmp_bytes(&out, &ct, &pt, &plan, &key, &key),
-                            )
-                            .borrow(),
-                        );
-                        by_diagonal_out_t.transfer_into(&mut have);
-                        assert_glwe_eq!(
-                            out_r,
-                            have,
-                            "per-diagonal preparation rank={rank} k_digit={k_digit} offset={offset} out_base={out_base}"
                         );
                         let mut streamed_r = ref_glwe(r, &out, &mut source);
                         let mut streamed_t = t.glwe_alloc_from_infos(&out);

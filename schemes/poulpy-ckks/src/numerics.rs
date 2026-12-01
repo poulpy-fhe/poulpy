@@ -6,7 +6,8 @@
 //! when reproducing cached parameters. Custom scalar implementations and callbacks
 //! must uphold the same contract themselves. NaN payload bits are unspecified.
 
-use num_traits::{Float, FromPrimitive};
+use num_traits::{Float, FromPrimitive, One, ToPrimitive};
+use poulpy_core::layouts::PolynomialCoefficient;
 
 use crate::Quad;
 
@@ -24,7 +25,7 @@ pub const ROOT_TABLE_LOG_ORDER: u32 = roots::TABLE_LOG_ORDER;
 /// `f32` and `f64` evaluate through the pure-Rust `libm` and `Quad` through the
 /// pure-Rust binary128 implementation, whatever the target or the `Quad`
 /// routing. Roots of unity are correctly rounded.
-pub trait CKKSFloat: Float + FromPrimitive {
+pub trait CKKSFloat: Float + FromPrimitive + PolynomialCoefficient {
     /// Significand precision, including the implicit bit. At most 126.
     const SIGNIFICAND_BITS: u32;
 
@@ -153,6 +154,21 @@ impl CKKSFloat for f32 {
             return (value as f32) * Self::from_bits(((127 - log_delta) as u32) << 23);
         }
         Self::from_bits(dequantize(value, log_delta, 23, 8) as u32)
+    }
+}
+
+impl PolynomialCoefficient for Quad {
+    fn doubled(&self) -> Self {
+        (Self::one() + Self::one()) * *self
+    }
+    fn minus(&self, rhs: &Self) -> Self {
+        *self - *rhs
+    }
+    fn unit_interval() -> (Self, Self) {
+        (-Self::one(), Self::one())
+    }
+    fn interval_bound(&self) -> f64 {
+        self.to_f64().expect("interval bound must convert to f64")
     }
 }
 
