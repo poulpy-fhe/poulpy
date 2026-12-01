@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use anyhow::{Result, bail, ensure};
 use dashu_int::IBig;
 use poulpy_core::{
-    GLWEMulPlain, GLWEShift, GLWEZero,
+    GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
     api::{GLWEBSGSOps, GLWEBytesOf, GLWEPlaintextBytesOf, GLWEPolynomialEvaluation},
     layouts::{
         BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEToBackendMut, GetTensorKey,
@@ -21,7 +21,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    api::ModuleN,
+    api::{CnvOps, CnvPVecBytesOf, ModuleN},
     layouts::{Backend, Module, ScratchArena},
 };
 
@@ -37,10 +37,11 @@ use crate::{
         layout_at,
         sealed::RecordPtxtMod,
         validation::{
-            check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands,
+            check_mul_pt_operands, check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands,
             check_polynomial_prepare_operands, check_scratch,
         },
     },
+    reference::mul::{mul_integer, mul_integer_tmp_bytes},
 };
 
 /// Reference bodies of [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), which
@@ -92,8 +93,8 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// beside the larger of the products making them and, with a prepared giant power per level
     /// of the giant-step tree and a ciphertext per baby step at that layout, the largest query
     /// of the operations of the baby and giant steps at that layout, the copy into the
-    /// destination aside, a product of a baby-step term or of a giant step together with its
-    /// temporary at that layout, and the switches a drop runs at each precision below that of
+    /// destination aside, a baby-step term added into its baby step, a giant-step product
+    /// together with its temporary at that layout, and the switches a drop runs at each precision below that of
     /// `x`: a giant-step product into its factor, a baby step in place.
     fn gbfv_polynomial_eval_tmp_bytes_reference<R, A, M, T>(
         &self,
@@ -108,13 +109,23 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         A: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
-        Self: GBFVMulOps<BE> + GBFVLeftOperandPreparedFactory<BE> + GBFVAddOps<BE> + GBFVModSwitchOps<BE> + GLWEShift<BE>;
+        Self: GBFVMulOps<BE>
+            + GBFVLeftOperandPreparedFactory<BE>
+            + GBFVAddOps<BE>
+            + GBFVModSwitchOps<BE>
+            + GLWEShift<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>;
 
     /// Writes `f(x)` into `res`, `f` precomputed by [`Self::gbfv_polynomial_prepare_host_reference`]:
     /// the powers of `x` the evaluation reads, each of depth `ceil(log2(power))`, by `gbfv_square`
     /// for a power of two and `gbfv_mul` of its top power of two by the rest otherwise, scheduled
     /// by core's power-basis generator; each baby step by the core `glwe_eval_baby_step`, with the
-    /// precomputed coefficients, by `gbfv_mul_pt` and `gbfv_add_pt_assign`; and the giant steps by
+    /// precomputed coefficients: its constant term by `gbfv_add_pt_assign`, then each other term
+    /// added to it before the one normalization of the core `glwe_mul_prepared_plain_sum_add`;
+    /// and the giant steps by
     /// the core `glwe_eval_giant_steps`, which prepares each giant power once per level with
     /// `gbfv_left_operand_prepare` and multiplies by it with `gbfv_mul_prepared_assign`. With a
     /// precision drop ([`GBFVPolynomialPrepared::level_drop`]), the giant-step products are
@@ -144,6 +155,10 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             + GBFVModSwitchOps<BE>
             + GLWEZero<BE>
             + GLWEShift<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
             + GLWEPolynomialEvaluation<BE>;
 }
 
@@ -262,7 +277,15 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         A: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
-        Self: GBFVMulOps<BE> + GBFVLeftOperandPreparedFactory<BE> + GBFVAddOps<BE> + GBFVModSwitchOps<BE> + GLWEShift<BE>,
+        Self: GBFVMulOps<BE>
+            + GBFVLeftOperandPreparedFactory<BE>
+            + GBFVAddOps<BE>
+            + GBFVModSwitchOps<BE>
+            + GLWEShift<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>,
     {
         let product: usize = BE::scratch_aligned(self.glwe_bytes_of_from_infos(x_infos));
         let giant: usize = BE::scratch_aligned(self.gbfv_left_operand_prepared_bytes_of_from_infos(x_infos, ptxt_mod_infos));
@@ -282,8 +305,15 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             .gbfv_mul_tmp_bytes(x_infos, x_infos, x_infos, ptxt_mod_infos, tsk)
             .max(self.gbfv_square_tmp_bytes(x_infos, x_infos, ptxt_mod_infos, tsk));
         let steps: usize = [
-            product.checked_add(
+            Some(
                 self.gbfv_mul_pt_tmp_bytes(x_infos, x_infos, &ptxt_mod_infos.t_layout())
+                    .max(mul_integer_tmp_bytes(
+                        self,
+                        x_infos,
+                        x_infos,
+                        ptxt_mod_infos.t_layout().size(),
+                        true,
+                    ))
                     .max(self.gbfv_add_tmp_bytes(x_infos)),
             ),
             Some(self.gbfv_left_operand_prepare_tmp_bytes(x_infos, ptxt_mod_infos)),
@@ -329,6 +359,10 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             + GBFVModSwitchOps<BE>
             + GLWEZero<BE>
             + GLWEShift<BE>
+            + GLWEMulPreparedPlainSum<BE>
+            + CnvOps<BE>
+            + CnvPVecBytesOf
+            + GLWENormalize<BE>
             + GLWEPolynomialEvaluation<BE>,
     {
         const OP: &str = "gbfv_polynomial_eval";
@@ -468,7 +502,11 @@ where
         + GBFVModSwitchOps<BE>
         + GBFVLeftOperandPreparedFactory<BE>
         + GLWEZero<BE>
-        + GLWEShift<BE>,
+        + GLWEShift<BE>
+        + GLWEMulPreparedPlainSum<BE>
+        + CnvOps<BE>
+        + CnvPVecBytesOf
+        + GLWENormalize<BE>,
     R: GBFVCiphertextToBackendMut<BE>,
 {
     /// The carve holding the prepared giant power and the preparation that filled it.
@@ -528,7 +566,8 @@ where
         }
     }
 
-    /// `res += a c`, `c` the prepared coefficient `pt`: nothing for a zero coefficient.
+    /// `res += a c`, `c` the prepared coefficient `pt`, added to `res` before the one
+    /// normalization of the core `glwe_mul_prepared_plain_sum_add`: nothing for a zero coefficient.
     fn mul_add_pt(
         &self,
         module: &Module<BE>,
@@ -542,9 +581,20 @@ where
             GBFVPolynomialCoefficient::Zero => return Ok(()),
             GBFVPolynomialCoefficient::Constant(_) => bail!("gbfv polynomial evaluation: the constant term is not multiplied"),
         };
-        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
-        module.gbfv_mul_pt(&mut product, a, c, &mut rest)?;
-        module.gbfv_add_assign(res, &product, &mut rest)
+        const OP: &str = "gbfv polynomial evaluation";
+        let recorded = check_mul_pt_operands(OP, module.n(), &*res, a, c)?;
+        ensure!(
+            res.ptxt_mod() == Some(recorded),
+            "{OP}: a baby step and its term record different plaintext moduli"
+        );
+        check_scratch(
+            OP,
+            mul_integer_tmp_bytes(module, &*res, a, c.size(), true),
+            scratch.available(),
+        )?;
+        mul_integer(module, c.k().as_usize(), res, a, c, c.size(), c.base2k(), true, scratch);
+        res.set_noise(None);
+        Ok(())
     }
 
     /// The giant power `a` prepared with `t` in it, into the carve of its layout.

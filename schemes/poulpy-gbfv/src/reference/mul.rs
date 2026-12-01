@@ -179,7 +179,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         P: GLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        mul_integer_tmp_bytes(self, res_infos, a_infos, pt_infos.size())
+        mul_integer_tmp_bytes(self, res_infos, a_infos, pt_infos.size(), false)
     }
 
     /// Writes `a pt` into `res`: `a`, prepared as a left operand at its precision, normalized
@@ -204,7 +204,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         let recorded = check_mul_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
         check_scratch(OP, self.gbfv_mul_pt_tmp_bytes_reference(&*res, a, pt), scratch.available())?;
         // The offset of an integer operand is its width: the product keeps the scale of the ciphertext.
-        mul_integer(self, pt.k().as_usize(), res, a, pt, pt.size(), pt.base2k(), scratch);
+        mul_integer(self, pt.k().as_usize(), res, a, pt, pt.size(), pt.base2k(), false, scratch);
         res.set_noise(None);
         res.set_ptxt_mod(recorded);
         Ok(())
@@ -249,6 +249,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             pt,
             pt.size(),
             pt.base2k(),
+            false,
             &mut rest,
         );
         res.set_noise(None);
@@ -724,11 +725,11 @@ where
         .expect("gbfv multiplication: scratch size overflows usize")
 }
 
-/// Writes into `res` the product of `a` by the prepared integer polynomial `b`, on `b_size`
-/// limbs, at `cnv_offset`: `a` prepared as a left operand at its precision, then
-/// [`product`].
+/// Writes into `res`, or adds to it with `accumulate`, the product of `a` by the prepared
+/// integer polynomial `b`, on `b_size` limbs, at `cnv_offset`: `a` prepared as a left operand
+/// at its precision, then [`product`].
 #[allow(clippy::too_many_arguments)]
-fn mul_integer<BE, M, R, A, BP>(
+pub(crate) fn mul_integer<BE, M, R, A, BP>(
     module: &M,
     cnv_offset: usize,
     res: &mut R,
@@ -736,6 +737,7 @@ fn mul_integer<BE, M, R, A, BP>(
     b: &BP,
     b_size: usize,
     base2k: Base2K,
+    accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
@@ -750,12 +752,23 @@ fn mul_integer<BE, M, R, A, BP>(
             .borrow()
             .take_cnv_pvec_left_scratch(a.n().as_usize(), a.rank().as_usize() + 1, a_size, PrepareHint::OneShot);
     glwe_left_operand_prepare(module, &mut a_prepared, a, a.k().as_usize(), &mut rest.borrow());
-    product(module, cnv_offset, res, &a_prepared, a_size, b, b_size, base2k, &mut rest);
+    product(
+        module,
+        cnv_offset,
+        res,
+        &a_prepared,
+        a_size,
+        b,
+        b_size,
+        base2k,
+        accumulate,
+        &mut rest,
+    );
 }
 
 /// Scratch of [`mul_integer`] of a ciphertext of the layout of `a_infos` into one of the
 /// layout of `res_infos`, by an operand of `b_size` limbs.
-fn mul_integer_tmp_bytes<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A, b_size: usize) -> usize
+pub(crate) fn mul_integer_tmp_bytes<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A, b_size: usize, accumulate: bool) -> usize
 where
     BE: Backend,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
@@ -769,8 +782,12 @@ where
         a_size,
         PrepareHint::OneShot,
     );
-    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, a_size, a_infos)
-        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, b_size));
+    let product: usize = if accumulate {
+        module.glwe_mul_prepared_plain_sum_add_tmp_bytes(res_infos, a_size, b_size)
+    } else {
+        module.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, b_size)
+    };
+    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, a_size, a_infos).max(product);
     BE::scratch_aligned(a_prepared)
         .checked_add(product)
         .expect("gbfv multiplication: scratch size overflows usize")
@@ -778,7 +795,8 @@ where
 
 /// Writes into `res` the product of the prepared ciphertext `a_prepared`, on `a_size` limbs,
 /// by the prepared integer polynomial `b`, on `b_size` limbs, at `cnv_offset`: `a b`
-/// times `2^(cnv_offset - b_k)`, `b_k` the width `b` was prepared at, normalized into `res`.
+/// times `2^(cnv_offset - b_k)`, `b_k` the width `b` was prepared at, normalized into `res`,
+/// or, with `accumulate`, added to `res` before that one normalization.
 #[allow(clippy::too_many_arguments)]
 fn product<BE, M, R, AP, BP>(
     module: &M,
@@ -789,6 +807,7 @@ fn product<BE, M, R, AP, BP>(
     b: &BP,
     b_size: usize,
     base2k: Base2K,
+    accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
@@ -797,7 +816,11 @@ fn product<BE, M, R, AP, BP>(
     AP: CnvPVecLToBackendRef<BE>,
     BP: CnvPVecRToBackendRef<BE>,
 {
-    module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
+    if accumulate {
+        module.glwe_mul_prepared_plain_sum_add(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
+    } else {
+        module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
+    }
 }
 
 /// Scratch of [`scale_by_t`] for a ciphertext of the layout of `a_infos` through a plaintext
@@ -832,6 +855,7 @@ where
         &ptxt_mod_infos.scaled_by_t_layout(a_infos),
         a_infos,
         ptxt_mod_infos.t_layout().size(),
+        false,
     )
 }
 
@@ -881,6 +905,7 @@ pub(crate) fn scale_by_t_dense<BE, M, R, A>(
         ptxt_mod.t(),
         ptxt_mod.t_layout().size(),
         ptxt_mod.base2k(),
+        false,
         scratch,
     );
 }
