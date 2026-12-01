@@ -532,6 +532,26 @@ pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
         BP: poulpy_hal::layouts::CnvPVecRToBackendRef<BE, Rg>,
         H: GetTensorKey<BE, Rg>;
 
+    /// [`Self::glwe_mul_relinearize`] with a left operand prepared by [`crate::glwe_left_operand_prepare`]: `a_size`
+    /// limbs of a ciphertext of width `a_k`, the ciphertext `b` the right operand.
+    #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_prepared_left_relinearize<R, AP, B, H>(
+        &self,
+        cnv_offset: usize,
+        res: &mut R,
+        res_k: crate::layouts::TorusPrecision,
+        a: &AP,
+        a_size: usize,
+        a_k: crate::layouts::TorusPrecision,
+        b: &B,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
+        AP: poulpy_hal::layouts::CnvPVecLToBackendRef<BE, Rg>,
+        B: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+        H: GetTensorKey<BE, Rg>;
+
     /// [`Self::glwe_mul_prepared_relinearize`] with `res`, read at its current width, as the left operand.
     #[allow(clippy::too_many_arguments)]
     fn glwe_mul_prepared_relinearize_assign<R, AP, H>(

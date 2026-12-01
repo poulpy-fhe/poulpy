@@ -472,8 +472,8 @@ where
 
 /// One-pass product roles of [`test_tensor_relinearize_decrypt_parity_roles`] that hold one product: a product, a
 /// product reading its left operand from the destination and a squaring, the test side reading unnormalized twins (0
-/// to 2) or canonical operands (6 to 8), and one prepared pair (5).
-pub const ONE_PASS_PRODUCT_ROLES: [usize; 7] = [0, 1, 2, 5, 6, 7, 8];
+/// to 2) or canonical operands (6 to 8), one prepared pair (5) and one prepared left operand by a ciphertext (9).
+pub const ONE_PASS_PRODUCT_ROLES: [usize; 8] = [0, 1, 2, 5, 6, 7, 8, 9];
 
 /// One-pass product roles of [`test_tensor_relinearize_decrypt_parity_roles`] that sum three products: over
 /// ciphertexts (3) and over pairs prepared once (4).
@@ -764,7 +764,7 @@ pub fn test_tensor_relinearize_decrypt_parity_roles<BR, BT, Rg: Ring>(
                             // `$x2` and `$y2` hold the values of `$x` and `$y`: the test side passes unnormalized twins.
                             macro_rules! one_pass {
                                 ($be:ty, $m:expr, $out:expr, $x:expr, $y:expr, $x2:expr, $y2:expr, $prep:expr, $key:expr) => {{
-                                    let (op, x2, y2) = if role >= 6 {
+                                    let (op, x2, y2) = if (6..9).contains(&role) {
                                         (role - 6, $x, $y)
                                     } else {
                                         (role, $x2, $y2)
@@ -779,8 +779,8 @@ pub fn test_tensor_relinearize_decrypt_parity_roles<BR, BT, Rg: Ring>(
                                     // role 2 is a squaring, roles 6 to 8 the same on canonical operands, role 3 a
                                     // sum of three products whose second pair the test side reads from the twins,
                                     // role 4 the same sum over pairs prepared once, the test side's second pair
-                                    // prepared from the twins, and role 5 the first prepared pair alone, on a single
-                                    // product's scratch.
+                                    // prepared from the twins, role 5 the first prepared pair alone, on a single
+                                    // product's scratch, and role 9 its prepared left operand by the ciphertext `$y`.
                                     match op {
                                         1 => {
                                             $m.glwe_mul_relinearize_assign(cnv_offset, $out, g.k, y2, $key, &mut scratch.borrow())
@@ -805,6 +805,17 @@ pub fn test_tensor_relinearize_decrypt_parity_roles<BR, BT, Rg: Ring>(
                                             $prep.1[..if role == 5 { 1 } else { 3 }].iter().copied(),
                                             size,
                                             g.k,
+                                            $key,
+                                            &mut scratch.borrow(),
+                                        ),
+                                        9 => $m.glwe_mul_prepared_left_relinearize(
+                                            cnv_offset,
+                                            $out,
+                                            g.k,
+                                            $prep.0[0],
+                                            size,
+                                            g.k,
+                                            y2,
                                             $key,
                                             &mut scratch.borrow(),
                                         ),
@@ -836,6 +847,13 @@ pub fn test_tensor_relinearize_decrypt_parity_roles<BR, BT, Rg: Ring>(
                                 *product,
                                 *prepared,
                                 "one-pass product versus one prepared pair k={precision} k_digit={k_digit} offset={cnv_offset}"
+                            );
+                        }
+                        if let (Some(product), Some(prepared)) = (outs.get(&0), outs.get(&9)) {
+                            assert_glwe_eq!(
+                                *product,
+                                *prepared,
+                                "one-pass product versus a prepared left operand k={precision} k_digit={k_digit} offset={cnv_offset}"
                             );
                         }
                     }

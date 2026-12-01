@@ -480,6 +480,26 @@ impl_operations_delegate!(
         BE::glwe_mul_prepared_relinearize(self, cnv_offset, res, res_k, a, b, b_size, b_k, tsk, scratch)
     },
     #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_prepared_left_relinearize<R, AP, B, H>(
+        &self,
+        cnv_offset: usize,
+        res: &mut R,
+        res_k: crate::layouts::TorusPrecision,
+        a: &AP,
+        a_size: usize,
+        a_k: crate::layouts::TorusPrecision,
+        b: &B,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
+        AP: CnvPVecLToBackendRef<BE, Rg>,
+        B: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+        H: GetTensorKey<BE, Rg>,
+    {
+        BE::glwe_mul_prepared_left_relinearize(self, cnv_offset, res, res_k, a, a_size, a_k, b, tsk, scratch)
+    },
+    #[allow(clippy::too_many_arguments)]
     fn glwe_mul_prepared_relinearize_assign<R, AP, H>(
         &self,
         cnv_offset: usize,
