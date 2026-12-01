@@ -368,11 +368,16 @@ mod tests {
     }
 
     #[test]
-    fn bounds_of_the_bootstrapping_secrets() {
-        assert_eq!(bound(16, Distribution::TernaryFixed(1024)), Ok(1707));
-        assert_eq!(bound(16, Distribution::TernaryFixed(32)), Ok(265));
-        assert_eq!(bound(15, Distribution::TernaryFixed(1024)), Ok(850));
-        assert_eq!(bound(15, Distribution::TernaryFixed(32)), Ok(128));
+    fn every_cell_is_read_by_its_distribution() {
+        for cell in CELLS_128 {
+            let dist = match cell.secret {
+                TableSecret::Ternary => Distribution::TernaryProb(2.0 / 3.0),
+                TableSecret::Binary => Distribution::BinaryProb(0.5),
+                TableSecret::SparseTernary(h) => Distribution::TernaryFixed(h),
+                TableSecret::SparseBinary(h) => Distribution::BinaryFixed(h),
+            };
+            assert_eq!(bound(cell.log_n, dist).ok(), cell.max_log_q, "{cell:?}");
+        }
     }
 
     #[test]
@@ -387,12 +392,6 @@ mod tests {
                 }
             }
         }
-        // This tabulated cell has no estimator result.
-        assert_eq!(
-            reason(bound(12, Distribution::BinaryFixed(32))),
-            "the table has no bound for this secret at this degree"
-        );
-        assert_eq!(bound(12, Distribution::BinaryFixed(64)), Ok(49));
         assert_eq!(
             reason(bound(16, Distribution::TernaryFixed(40_000))),
             "the table has no bound for this secret at this degree"
@@ -406,17 +405,14 @@ mod tests {
 
     #[test]
     fn a_dense_binary_secret_takes_the_bound_of_its_complement() {
-        // `N - 64` ones are 64 zeros: the weight-64 bound, not the weight-2048 one.
-        assert_eq!(bound(12, Distribution::BinaryFixed(4096 - 64)), Ok(49));
-        assert_eq!(
-            bound(16, Distribution::BinaryFixed(65536 - 32)),
-            bound(16, Distribution::BinaryFixed(32))
-        );
-        // The complement of weight 32 at degree 2^12 has no bound, and the all-ones secret none at all.
-        assert_eq!(
-            reason(bound(12, Distribution::BinaryFixed(4096 - 32))),
-            "the table has no bound for this secret at this degree"
-        );
+        // `N - h` ones are `h` zeros: the weight-`h` bound, not the weight-`N - h` one.
+        for cell in CELLS_128 {
+            if let TableSecret::SparseBinary(h) = cell.secret {
+                let complement = Distribution::BinaryFixed((1 << cell.log_n) - h);
+                assert_eq!(bound(cell.log_n, complement).ok(), cell.max_log_q, "{cell:?}");
+            }
+        }
+        // The all-ones secret has no bound.
         assert_eq!(
             reason(bound(12, Distribution::BinaryFixed(4096))),
             "the table has no bound for this secret at this degree"
@@ -426,12 +422,6 @@ mod tests {
             reason(bound(12, Distribution::TernaryFixed(4096 - 64))),
             "the table has no bound for this secret at this degree"
         );
-    }
-
-    #[test]
-    fn uniform_secrets_take_their_own_cells() {
-        assert_eq!(bound(12, Distribution::TernaryProb(2.0 / 3.0)), Ok(106));
-        assert_eq!(bound(12, Distribution::BinaryProb(0.5)), Ok(105));
     }
 
     #[test]
@@ -506,25 +496,27 @@ mod tests {
 
     #[test]
     fn a_key_is_validated_on_its_whole_modulus() {
-        // Bound of 105 bits: 4 digits of 20 bits and a guard of 25 reach it.
+        // 4 digits of 20 bits and the guard reach the bound.
         let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
-        assert_eq!(key(25, 0).validate_security_128(&secret, &RlweParams), Ok(()));
-        for wider in [key(26, 0), key(25, 1)] {
+        let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
+        let guard = max_log_q as u32 - 80;
+        assert_eq!(key(guard, 0).validate_security_128(&secret, &RlweParams), Ok(()));
+        for wider in [key(guard + 1, 0), key(guard, 1)] {
             assert_eq!(
                 wider.validate_security_128(&secret, &RlweParams),
                 Err(CoreError::SecurityBoundExceeded {
                     target_bits: 128,
                     secret,
                     what: "GGLWE".into(),
-                    log_q: 106,
-                    max_log_q: 105,
+                    log_q: max_log_q + 1,
+                    max_log_q,
                 })
             );
         }
         let ct = GLWELayout {
             n: Degree(1 << 12),
             base2k: Base2K(20),
-            k: TorusPrecision(106),
+            k: TorusPrecision(max_log_q as u32 + 1),
             rank: Rank(1),
         };
         assert_eq!(
@@ -533,8 +525,8 @@ mod tests {
                 target_bits: 128,
                 secret,
                 what: "GLWE ciphertext".into(),
-                log_q: 106,
-                max_log_q: 105,
+                log_q: max_log_q + 1,
+                max_log_q,
             })
         );
     }

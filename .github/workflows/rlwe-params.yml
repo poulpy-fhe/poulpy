@@ -69,4 +69,4 @@ jobs:
           cargo test -p poulpy-ckks --lib --features test-utils presets::
           \`\`\`
 
-          Review the diff of \`poulpy-core/src/security/rlwe_params_128.rs\` cell by cell, then update the pinned bounds, key shapes, docs and CHANGELOG as needed."
+          Review the diff of \`poulpy-core/src/security/rlwe_params_128.rs\` cell by cell, then update the pinned key shapes and the CHANGELOG as needed."
