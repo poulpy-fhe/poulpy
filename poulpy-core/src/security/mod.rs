@@ -85,8 +85,7 @@
 //! An untabulated weight, any other distribution, a degree the table does not cover, and a cell the estimators failed on are [unsupported](CoreError::SecurityUnsupported).
 //! Bounds are not interpolated or extrapolated to other weights or probabilities.
 //! A binary secret of weight `h` is as weak as one of weight `N - h`: with `1` the all-ones polynomial, `a * s = a * 1 - a * (1 - s)` and `a * 1` is public, so a fixed-weight binary secret takes the smaller of the two.
-//! The table's sparse ternary secrets have exactly `h / 2` coefficients equal to 1, while [`TernaryFixed`](Distribution::TernaryFixed) draws each sign independently.
-//! Fixing the signs only lowers the entropy of the secret, so the bound holds.
+//! The table's sparse ternary secrets draw each sign independently, as [`TernaryFixed`](Distribution::TernaryFixed) does.
 
 use crate::{
     CoreError, Distribution, GetDistribution, Result,
@@ -371,9 +370,9 @@ mod tests {
     #[test]
     fn bounds_of_the_bootstrapping_secrets() {
         assert_eq!(bound(16, Distribution::TernaryFixed(1024)), Ok(1707));
-        assert_eq!(bound(16, Distribution::TernaryFixed(32)), Ok(342));
-        assert_eq!(bound(15, Distribution::TernaryFixed(1024)), Ok(851));
-        assert_eq!(bound(15, Distribution::TernaryFixed(32)), Ok(162));
+        assert_eq!(bound(16, Distribution::TernaryFixed(32)), Ok(265));
+        assert_eq!(bound(15, Distribution::TernaryFixed(1024)), Ok(850));
+        assert_eq!(bound(15, Distribution::TernaryFixed(32)), Ok(128));
     }
 
     #[test]
@@ -393,7 +392,7 @@ mod tests {
             reason(bound(12, Distribution::BinaryFixed(32))),
             "the table has no bound for this secret at this degree"
         );
-        assert_eq!(bound(12, Distribution::BinaryFixed(64)), Ok(53));
+        assert_eq!(bound(12, Distribution::BinaryFixed(64)), Ok(49));
         assert_eq!(
             reason(bound(16, Distribution::TernaryFixed(40_000))),
             "the table has no bound for this secret at this degree"
@@ -408,7 +407,7 @@ mod tests {
     #[test]
     fn a_dense_binary_secret_takes_the_bound_of_its_complement() {
         // `N - 64` ones are 64 zeros: the weight-64 bound, not the weight-2048 one.
-        assert_eq!(bound(12, Distribution::BinaryFixed(4096 - 64)), Ok(53));
+        assert_eq!(bound(12, Distribution::BinaryFixed(4096 - 64)), Ok(49));
         assert_eq!(
             bound(16, Distribution::BinaryFixed(65536 - 32)),
             bound(16, Distribution::BinaryFixed(32))

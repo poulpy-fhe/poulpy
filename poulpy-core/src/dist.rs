@@ -93,7 +93,8 @@ impl<T: GetDistributionMut + ?Sized> GetDistributionMut for &mut T {
 /// distribution recorded here; see `var_tensor_key` in the noise module.
 #[derive(Clone, Copy, Debug)]
 pub enum Distribution {
-    /// Ternary in {-1, 0, 1} with exactly `h` non-zero coefficients.
+    /// Ternary in {-1, 0, 1} with exactly `h` non-zero coefficients, at uniform positions,
+    /// each `-1` or `1` with probability 1/2, independently.
     TernaryFixed(usize),
     /// Ternary in {-1, 0, 1} where each coefficient is non-zero with probability `p`.
     TernaryProb(f64),

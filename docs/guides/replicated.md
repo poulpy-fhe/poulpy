@@ -104,15 +104,17 @@ The sparse-to-dense key covers the 57-bit lifted ModUp input, with a row offset 
 
 | preset | ring | levels at `2^20` | widest rotation key (digits x `k_digit` + aux) | tensor key | ephemeral key | sparse-to-dense key (offset + gadget + aux) | min precision, k = 16 / 64 |
 |---|---|---|---|---|---|---|---|
-| `n14_d20_k109_p22_s2c` | `2^14` | 2 | 13 x 30 + 34 | 7 x 52 + 60 | 3 x 17 + 26 | 328 + 2 x 29 + 38 | 23.31 / 22.96 bits |
+| `n14_d20_k109_p22_s2c` | `2^14` | 2 | 13 x 30 + 33 | 7 x 52 + 59 | 9 x 6 + 8 | 328 + 2 x 29 + 37 | 23.31 / 22.97 bits |
 | `n15_d20_k389_p21_s2c` | `2^15` | 16 | 7 x 104 + 119 | 7 x 104 + 119 | 1 x 52 + 67 | 562 + 1 x 104 + 119 | 23.31 / 23.00 bits |
 | `n16_d20_k763_p22_s2c_ffr_factored` | `2^16` | 30 | 3 x 416 + 432 | 2 x 520 + 536 | 1 x 52 + 68 | first-factor keys 1 x 208 + 224 | 23.22 / 23.34 bits |
 
-The logN14 and logN15 presets advertise 21 bits of precision on the data slots and the logN16 preset 22 bits, their floors measured on `U32_45` and, at logN15 and logN16, `U8_40`, which the precision test asserts; the other units a preset admits are not measured.
+The logN14 and logN16 presets advertise 22 bits of precision on the data slots, and the logN15 preset advertises 21 bits.
+The precision test checks these floors on `U32_45` and, at logN15 and logN16, on `U8_40`.
+Other units the presets admit remain unmeasured.
 On the rows of `replicated_presets`, with its own keys, the logN16 preset measures 22.89 bits at `k = 2^8` and 22.27 bits at `k = 2^10`, against 23.02 and 22.98 bits with dense maps. The test covers these rows with offset and offset-free return keys, but the logN16 preset, which has no return key, and `U8_40` at `k = 64`.
 The dense rows of `replicated_presets`, `n16_d20_k673_p22_s2c` in the test suite, keep the levels of the logN16 preset and advertise 22 bits, measured at 22.98; a preset refuses every re-derivation but its radix, key digits and output `k`.
 
-With `U8_40`, EvalMod at `2^34` raises the modulus by 48 bits, and the logN14 preset refuses it, its keys over the bound of 424 bits:
+With `U8_40`, EvalMod at `2^34` raises the modulus by 48 bits, and the logN14 preset refuses it, its keys over the bound of 423 bits:
 
 | preset | raised modulus | widest rotation key (digits x `k_digit` + aux) | tensor key | min precision, k = 64 |
 |---|---|---|---|---|
