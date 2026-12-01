@@ -8,16 +8,16 @@ use poulpy_core::{
     Distribution, GetDistribution,
     layouts::{
         Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GetAutomorphismKey, GetTensorKey,
-        IntPolyInfos, LWEInfos, TorusPrecision, galois_at, galois_is_identity,
+        IntPolyInfos, LWEInfos, TorusPrecision,
         prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
     },
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 
 use super::{
-    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformationPrepared, GBFVPlaintextModulus,
-    GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialPrepared,
-    GBFVResiduesInfos, GBFVRightOperandPrepared,
+    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+    GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled,
+    GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -625,18 +625,8 @@ where
         ct_n.is_multiple_of(map_n),
         "{op}: linear transformation degree must divide the ciphertext degree"
     );
-    // The least step not fixing `t` is reported: the first failing one of the sorted `galois_elements`.
-    let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * ct_n as i64;
-    let steps = &map.transform().giant_steps;
-    let babies = steps.iter().flat_map(|gs| gs.diagonals.iter().map(|d| d.baby_galois));
-    let giants = steps.iter().filter(|gs| !gs.diagonals.is_empty()).map(|gs| gs.galois);
-    let unfixing: Option<i64> = babies
-        .chain(giants)
-        .filter(|&p| !galois_is_identity(p))
-        .map(|p| galois_at(p, order))
-        .filter(|&galois| check_galois_fixes(op, recorded, galois).is_err())
-        .min();
-    if let Some(galois) = unfixing {
+    // `galois_elements` is sorted, so the least step not fixing `t` is reported.
+    for galois in GBFVLinearTransformation::transform_galois_elements(map.transform(), a.n()) {
         check_galois_fixes(op, recorded, galois)?;
     }
     Ok(recorded)

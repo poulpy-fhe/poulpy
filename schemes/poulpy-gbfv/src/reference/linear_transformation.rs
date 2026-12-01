@@ -13,7 +13,7 @@ use poulpy_core::{
     layouts::{
         Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GetAutomorphismKey, GetTensorKey,
         LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationPlan,
-        galois_at, galois_is_identity, galois_of_rotation,
+        galois_is_identity, galois_of_rotation,
     },
 };
 use poulpy_hal::{
@@ -165,11 +165,13 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         // arena covers the query at the layout of each, as the query is not monotone in the layout.
         let plan: &LinearTransformationPlan = map.plan();
         let order: i64 = Standard::CYCLOTOMIC_ORDER_FACTOR * a.n().as_usize() as i64;
+        let babies: Vec<i64> = plan.rotations.galois_elements(plan.baby_galois.iter().copied(), [], order);
+        let giants: Vec<i64> = plan.rotations.galois_elements([], plan.giant_galois.iter().copied(), order);
         let mut bytes: Option<usize> = None;
         let mut sized: Option<GGLWELayout> = None;
-        for (steps, k) in [(&plan.baby_galois, a.k()), (&plan.giant_galois, res.k())] {
-            for &p in steps.iter().filter(|&&p| !galois_is_identity(p)) {
-                let layout: GGLWELayout = check_automorphism_key(OP, &*res, keys, galois_at(p, order), k)?.gglwe_layout();
+        for (steps, k) in [(babies, a.k()), (giants, res.k())] {
+            for galois in steps {
+                let layout: GGLWELayout = check_automorphism_key(OP, &*res, keys, galois, k)?.gglwe_layout();
                 if sized != Some(layout) {
                     let query: usize = self.gbfv_linear_transformation_eval_tmp_bytes_reference(&*res, a, map, &layout);
                     bytes = Some(bytes.map_or(query, |bytes| bytes.max(query)));
