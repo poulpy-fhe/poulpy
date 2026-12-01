@@ -1,8 +1,8 @@
 use poulpy_hal::layouts::Backend;
 
 use super::{
-    CKKSAddImpl, CKKSAddManyImpl, CKKSAffineImpl, CKKSApproximationImpl, CKKSCIRingMapImpl, CKKSComplexPolynomialEvaluationImpl,
-    CKKSConjugateImpl, CKKSCopyImpl, CKKSDFTImpl, CKKSDotProductImpl, CKKSEncryptionImpl, CKKSEvalModImpl, CKKSImagImpl,
+    CKKSAddImpl, CKKSAddManyImpl, CKKSAffineImpl, CKKSApproximationImpl, CKKSCIRingMapImpl, CKKSConjugateImpl, CKKSCopyImpl,
+    CKKSDFTImpl, CKKSDotProductImpl, CKKSEncryptionImpl, CKKSEvalModImpl, CKKSFactoredPolynomialEvaluationImpl, CKKSImagImpl,
     CKKSInnerSumImpl, CKKSLinearTransformationImpl, CKKSMulAddImpl, CKKSMulImpl, CKKSMulSubImpl, CKKSNegImpl,
     CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSReplicatedImpl, CKKSRotateImpl, CKKSRoundImpl,
     CKKSSubImpl,
@@ -35,8 +35,8 @@ pub unsafe trait CKKSImpl:
     + CKKSMulImpl
     + CKKSDotProductImpl
     + CKKSLinearTransformationImpl
+    + CKKSFactoredPolynomialEvaluationImpl
     + CKKSPolynomialEvaluationImpl
-    + CKKSComplexPolynomialEvaluationImpl
     + CKKSDFTImpl
     + CKKSEvalModImpl
     + CKKSAddManyImpl
@@ -65,8 +65,8 @@ unsafe impl<BE: Backend> CKKSImpl for BE where
         + CKKSMulImpl
         + CKKSDotProductImpl
         + CKKSLinearTransformationImpl
+        + CKKSFactoredPolynomialEvaluationImpl
         + CKKSPolynomialEvaluationImpl
-        + CKKSComplexPolynomialEvaluationImpl
         + CKKSDFTImpl
         + CKKSEvalModImpl
         + CKKSAddManyImpl

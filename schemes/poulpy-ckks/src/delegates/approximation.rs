@@ -1,9 +1,9 @@
 use poulpy_core::layouts::GetTensorKey;
-use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, SetBSGSMeta};
+use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, SetBSGSMeta};
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
 use crate::{
-    CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos,
+    CKKSCtBounds, CKKSResult as Result, SetCKKSInfos,
     api::{CKKSAllOpsTmpBytes, CKKSApproximationOps},
     layouts::PolynomialApproximation,
     oep::CKKSApproximationImpl,
@@ -24,7 +24,7 @@ where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
         T: GGLWEInfos,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     {
         BE::ckks_polynomial_approximation_eval_tmp_bytes(self, res, input, approximation, tsk)
     }

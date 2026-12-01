@@ -317,7 +317,7 @@ poulpy_core::core_parity_test_suite! {
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
-        polynomial_evaluation => poulpy_core::test_suite::parity::test_polynomial_evaluation_parity,
+        glwe_eval_factored => poulpy_core::test_suite::parity::test_glwe_eval_factored_parity,
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,

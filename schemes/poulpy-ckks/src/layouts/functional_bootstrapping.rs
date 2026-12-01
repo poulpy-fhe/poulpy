@@ -16,7 +16,7 @@ use crate::{
     CKKSInfos, CoeffsMeta,
     eval_lut::{cos_hermite_binary, trig_hermite_lut},
     layouts::{CKKSPlaintext, CKKSPlaintextOwned, CKKSScalar, masked::encode_host_constants},
-    polynomial::{BSGSPolynomial, CKKSPolynomialEncode, ComplexBSGSPolynomial, Polynomial, SplitStrategy},
+    polynomial::{BSGSPolynomial, CKKSPolynomialEncode, Polynomial, SplitStrategy},
 };
 
 /// A lookup table encoded as plaintext polynomial coefficients.
@@ -32,7 +32,8 @@ pub struct EncodedLut<P> {
 }
 
 pub(crate) enum EncodedLutKind<P> {
-    General(ComplexBSGSPolynomial<P>),
+    /// The trigonometric series, each constant one complex plaintext.
+    General(BSGSPolynomial<P>),
     Binary {
         cos: BSGSPolynomial<P>,
         /// Absent without interval reduction.
@@ -179,7 +180,7 @@ impl<P> EncodedLut<P> {
         }
     }
 
-    pub(crate) fn general_series(&self) -> Option<&ComplexBSGSPolynomial<P>> {
+    pub(crate) fn general_series(&self) -> Option<&BSGSPolynomial<P>> {
         match &self.kind {
             EncodedLutKind::General(series) => Some(series),
             EncodedLutKind::Binary { .. } => None,
@@ -203,7 +204,7 @@ impl<P> EncodedLut<P> {
     {
         let coeff_log_delta = self.coeffs().log_delta();
         match &self.kind {
-            EncodedLutKind::General(series) => series.re.consumed_bits(log_delta, coeff_log_delta),
+            EncodedLutKind::General(series) => series.consumed_bits(log_delta, coeff_log_delta),
             EncodedLutKind::Binary { cos, chain } => {
                 cos.consumed_bits(log_delta, coeff_log_delta) + chain.as_ref().map_or(0, DoubleAngleChain::len) * log_delta
             }
@@ -216,7 +217,7 @@ impl<P> EncodedLut<P> {
 
     pub(crate) fn coeffs(&self) -> &P {
         match &self.kind {
-            EncodedLutKind::General(series) => &series.re.baby_step(0)[0],
+            EncodedLutKind::General(series) => &series.baby_step(0)[0],
             EncodedLutKind::Binary { cos, .. } => &cos.baby_step(0)[0],
         }
     }
@@ -255,8 +256,7 @@ mod tests {
             .unwrap();
             assert_eq!(lut.message_modulus(), p);
             let series = lut.general_series().unwrap();
-            assert_eq!(series.re.degree(), p - 1);
-            assert_eq!(series.im.degree(), p - 1);
+            assert_eq!(series.degree(), p - 1);
             let transferred = lut.transfer_to(&module);
             assert_eq!(transferred.message_modulus(), p);
         }

@@ -7,6 +7,9 @@
 //! supplied by the scheme layer through the closure passed to
 //! [`Polynomial::decompose_bsgs_with`].
 
+mod factored;
+pub use factored::{BSGSProgram, EncodedFactoredPolynomial, Factor, FactorStep, FactorUpdate, FactoredPolynomial};
+
 use std::collections::HashMap;
 use std::fmt::Debug;
 
@@ -16,7 +19,7 @@ use poulpy_hal::layouts::{Backend, Ring, Standard};
 use crate::layouts::IntPolyInfos;
 use rand_distr::num_traits::{Float, FloatConst, FromPrimitive};
 
-use crate::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef};
+use crate::layouts::{GLWEInfos, GLWEToBackendRef};
 
 // ── Basis / Parity ───────────────────────────────────────────────────────────
 
@@ -38,6 +41,17 @@ pub enum Parity {
     Even,
     /// Odd polynomial: only odd-degree coefficients are non-zero.
     Odd,
+}
+
+impl Parity {
+    pub(crate) fn baby_powers(self, degree: usize) -> impl Iterator<Item = usize> {
+        let (first, stride) = match self {
+            Self::Full => (1, 1),
+            Self::Even => (2, 2),
+            Self::Odd => (1, 2),
+        };
+        (first..=degree).step_by(stride)
+    }
 }
 
 /// Input rewrite attached to a decomposed polynomial.
@@ -790,11 +804,22 @@ where
             },
         )?;
 
+        let sizes: Vec<usize> = baby_steps.iter().map(Vec::len).collect();
+        let programs = BSGSPrograms {
+            unfolded: FactoredPolynomial::bsgs(degree, self.parity, &sizes, false)?,
+            folded: if sizes.len() >= 2 && sizes.last() == Some(&1) {
+                Some(FactoredPolynomial::bsgs(degree, self.parity, &sizes, true)?)
+            } else {
+                None
+            },
+        };
+
         Ok(BSGSPolynomial {
             basis: self.basis,
             degree,
             base,
             baby_steps,
+            programs,
             parity: self.parity,
             split_strategy,
             input_transform: PolynomialInputTransform::Identity,
@@ -914,6 +939,14 @@ where
 
 // ── BSGSPolynomial ────────────────────────────────────────────────────────────
 
+/// The factored programs compiled once at decomposition.
+#[derive(Clone)]
+struct BSGSPrograms {
+    unfolded: BSGSProgram,
+    /// Present only when the last baby step is a lone constant and there are at least two baby steps.
+    folded: Option<BSGSProgram>,
+}
+
 /// A polynomial decomposed for Baby-Step-Giant-Step (BSGS) evaluation.
 ///
 /// Each baby step holds one encoded value per coefficient, in degree order: `baby_steps[0]` is the lowest-degree baby
@@ -925,6 +958,7 @@ pub struct BSGSPolynomial<C> {
     degree: usize,
     base: usize,
     baby_steps: Vec<Vec<C>>,
+    programs: BSGSPrograms,
     parity: Parity,
     split_strategy: SplitStrategy,
     input_transform: PolynomialInputTransform,
@@ -971,6 +1005,10 @@ where
 
     fn input_transform(&self) -> PolynomialInputTransform {
         self.input_transform
+    }
+
+    fn program(&self, folded: bool) -> Option<&BSGSProgram> {
+        BSGSPolynomial::program(self, folded)
     }
 }
 
@@ -1069,6 +1107,15 @@ impl<C> BSGSPolynomial<C> {
         change_of_basis(self.basis, self.a, self.b)
     }
 
+    /// The factored program of this decomposition, `None` for `folded` without a trailing lone constant.
+    pub fn program(&self, folded: bool) -> Option<&BSGSProgram> {
+        if folded {
+            self.programs.folded.as_ref()
+        } else {
+            Some(&self.programs.unfolded)
+        }
+    }
+
     /// Rebuilds this BSGS polynomial by mapping every borrowed baby-step coefficient.
     pub fn map_baby_steps_ref<D>(&self, mut f: impl FnMut(&C) -> D) -> BSGSPolynomial<D> {
         BSGSPolynomial {
@@ -1076,6 +1123,7 @@ impl<C> BSGSPolynomial<C> {
             degree: self.degree,
             base: self.base,
             baby_steps: self.baby_steps.iter().map(|step| step.iter().map(&mut f).collect()).collect(),
+            programs: self.programs.clone(),
             parity: self.parity,
             split_strategy: self.split_strategy,
             input_transform: self.input_transform,
@@ -1115,14 +1163,8 @@ pub trait BSGSPolynomialInfos<BE: Backend, Rg: Ring = Standard> {
     fn input_transform(&self) -> PolynomialInputTransform {
         PolynomialInputTransform::Identity
     }
-}
-
-/// A single evaluated baby step with its degree.
-pub trait BabyStep<BE: Backend, Rg: Ring = Standard> {
-    type Value: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + GLWEInfos + SetBSGSMeta;
-    fn degree(&self) -> usize;
-    fn get(&self) -> &Self::Value;
-    fn get_mut(&mut self) -> &mut Self::Value;
+    /// The factored program of the decomposition, `None` for `folded` without a trailing lone constant.
+    fn program(&self, folded: bool) -> Option<&BSGSProgram>;
 }
 
 // ── PowerBasis ────────────────────────────────────────────────────────────────
@@ -1277,6 +1319,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decomposition_compiles_the_folded_variant_only_for_a_trailing_constant() -> anyhow::Result<()> {
+        let mut seen = [false; 2];
+        for degree in 1..=40usize {
+            for strategy in [SplitStrategy::MinDepth, SplitStrategy::MinMult] {
+                let p = Polynomial::new(Basis::Chebyshev, vec![1.0f64; degree + 1])
+                    .decompose_bsgs_with(strategy, |c| Ok(c.to_vec()))?;
+                let trailing = p.baby_steps().len() >= 2 && p.baby_steps().last().map(Vec::len) == Some(1);
+                assert_eq!(p.program(true).is_some(), trailing, "degree {degree}");
+                assert!(p.program(false).is_some());
+                seen[usize::from(trailing)] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        Ok(())
+    }
 
     /// Integer powers: the entry `n` of the monomial basis is `x^n`, of the Chebyshev basis
     /// `T_n(x)`, and each product is counted.

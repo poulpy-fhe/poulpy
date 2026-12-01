@@ -42,11 +42,11 @@ mod digits;
 mod encryption;
 mod encryption_keys;
 mod external_product;
+mod factored_evaluation;
 mod gadget;
 mod keyswitch;
 mod linear_transformation;
 mod operations;
-mod polynomial_evaluation;
 mod preparation;
 mod structure;
 
@@ -57,11 +57,11 @@ pub use digits::*;
 pub use encryption::*;
 pub use encryption_keys::*;
 pub use external_product::*;
+pub use factored_evaluation::*;
 pub use gadget::*;
 pub use keyswitch::*;
 pub use linear_transformation::*;
 pub use operations::*;
-pub use polynomial_evaluation::*;
 pub use preparation::*;
 pub use structure::*;
 

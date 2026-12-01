@@ -3,7 +3,9 @@ use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::IntPolyInfos;
 
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, LWEInfos};
-use poulpy_hal::layouts::{Backend, Module, PrepareHint, Ring, ScratchArena, Standard};
+use poulpy_hal::layouts::{
+    Backend, CnvPVecRToBackendMut, CnvPVecRToBackendRef, Module, PrepareHint, Ring, ScratchArena, Standard,
+};
 
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEToBackendMut, GLWEToBackendRef, SetCKKSInfos,
@@ -105,13 +107,14 @@ pub unsafe trait CKKSMulImpl<Rg: Ring = Standard>: Backend {
     /// bit for bit, within [`Self::ckks_right_operand_prepare_tmp_bytes`]; free in kernels and scratch use. As
     /// [`Self::ckks_left_operand_prepare`], into a right operand, except that a plaintext below `MIN_DEGREE` is
     /// prepared at `MIN_DEGREE`, embedded; a ciphertext below it is refused.
-    fn ckks_right_operand_prepare<A>(
+    fn ckks_right_operand_prepare<P, A>(
         module: &Module<Self>,
-        res: &mut CKKSRightOperandPrepared<Self, Rg>,
+        res: &mut CKKSRightOperandPrepared<Self, Rg, P>,
         a: &A,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
+        P: CnvPVecRToBackendMut<Self, Rg>,
         A: GLWEToBackendRef<Self, Rg> + CKKSInfos + GLWEInfos;
 
     /// Default body: `ckks_left_operand_prepare_alloc_derived`, a left operand allocated from `a` under `hint` with
@@ -147,15 +150,16 @@ pub unsafe trait CKKSMulImpl<Rg: Ring = Standard>: Backend {
     /// Reproduces
     /// [`ckks_mul_prepared_assign_reference`](crate::reference::mul::CKKSMulReference::ckks_mul_prepared_assign_reference)
     /// bit for bit, within [`Self::ckks_mul_tmp_bytes`]; free in kernels and scratch use.
-    fn ckks_mul_prepared_assign<Dst, H>(
+    fn ckks_mul_prepared_assign<Dst, P, H>(
         module: &Module<Self>,
         dst: &mut Dst,
-        prepared: &CKKSRightOperandPrepared<Self, Rg>,
+        prepared: &CKKSRightOperandPrepared<Self, Rg, P>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
     where
         Dst: GLWEToBackendMut<Self, Rg> + GLWEToBackendRef<Self, Rg> + CKKSInfos + SetCKKSInfos + GLWEInfos,
+        P: CnvPVecRToBackendRef<Self, Rg>,
         H: GetTensorKey<Self, Rg>;
 
     /// Reproduces [`ckks_square_into_reference`](crate::reference::mul::CKKSMulReference::ckks_square_into_reference)
@@ -323,13 +327,14 @@ macro_rules! impl_ckks_mul_reference_full {
                 )
             }
 
-            fn ckks_right_operand_prepare<A>(
+            fn ckks_right_operand_prepare<P, A>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                res: &mut $crate::layouts::CKKSRightOperandPrepared<Self, $ring>,
+                res: &mut $crate::layouts::CKKSRightOperandPrepared<Self, $ring, P>,
                 a: &A,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::CKKSResult<()>
             where
+                P: ::poulpy_hal::layouts::CnvPVecRToBackendMut<Self, $ring>,
                 A: ::poulpy_core::layouts::GLWEToBackendRef<Self, $ring> + $crate::CKKSInfos + ::poulpy_core::layouts::GLWEInfos,
             {
                 $crate::reference::mul::CKKSMulReference::<Self, $ring>::ckks_right_operand_prepare_reference(
@@ -337,10 +342,10 @@ macro_rules! impl_ckks_mul_reference_full {
                 )
             }
 
-            fn ckks_mul_prepared_assign<Dst, H>(
+            fn ckks_mul_prepared_assign<Dst, P, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &mut Dst,
-                prepared: &$crate::layouts::CKKSRightOperandPrepared<Self, $ring>,
+                prepared: &$crate::layouts::CKKSRightOperandPrepared<Self, $ring, P>,
                 tsk: &H,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::CKKSResult<()>
@@ -350,6 +355,7 @@ macro_rules! impl_ckks_mul_reference_full {
                     + $crate::CKKSInfos
                     + $crate::SetCKKSInfos
                     + ::poulpy_core::layouts::GLWEInfos,
+                P: ::poulpy_hal::layouts::CnvPVecRToBackendRef<Self, $ring>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self, $ring>,
             {
                 $crate::reference::mul::CKKSMulReference::<Self, $ring>::ckks_mul_prepared_assign_reference(

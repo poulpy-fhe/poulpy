@@ -652,8 +652,8 @@ pub trait GLWETensoringReference<BE: Backend, Rg: Ring = Standard> {
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
         BP: CnvPVecRToBackendRef<BE, Rg>;
 
-    /// Scratch bytes of [`Self::glwe_mul_relinearize_reference`] for a result as wide as `res`, operands of
-    /// `a_size` and `b_size` limbs and a product of width `tensor_k`.
+    /// Scratch bytes of [`Self::glwe_mul_relinearize_reference`] for a result as wide as `res` and operands of up to
+    /// `a_size` and `b_size` limbs and `tensor_k` bits.
     fn glwe_mul_relinearize_tmp_bytes_reference<R, B>(
         &self,
         res: &R,
@@ -1992,9 +1992,48 @@ pub(crate) fn one_pass_shape<BE: Backend, Rg: Ring>(
 }
 
 /// Scratch of [`glwe_mul_relinearize_one_pass`]: one product of ciphertexts, or a sum of them, or either over
-/// prepared pairs.
+/// prepared pairs, of operands of up to `a_size` and `b_size` limbs and `tensor_k` bits. That is the larger of the
+/// scratch of those operands and of the widest operands narrower than `res`, which may take the tensor route whatever
+/// the gadget covers.
 #[allow(clippy::too_many_arguments)]
 fn one_pass_tmp_bytes<BE, R, B, Rg: Ring>(
+    module: &Module<BE>,
+    res: &R,
+    a_size: usize,
+    b_size: usize,
+    tensor_k: TorusPrecision,
+    tsk: &B,
+    prepared_operands: bool,
+    summed: bool,
+) -> usize
+where
+    BE: GLWETensoringImpl<Rg> + crate::oep::GGLWEProductDigitsStridedImpl<Rg>,
+    Module<BE>: GLWETensoringReference<BE, Rg>
+        + CnvPVecBytesOf
+        + CnvOps<BE, Rg>
+        + GLWENormalize<BE, Rg>
+        + VecZnxIdftNormalizeTmpBytes
+        + GGLWEProductReference<BE, Rg>
+        + poulpy_hal::api::VecZnxGadgetDecomposeTmpBytes,
+    R: GLWEInfos,
+    B: GGLWEInfos,
+{
+    let bytes = |a_size, b_size, operands_k| {
+        one_pass_operands_tmp_bytes(module, res, a_size, b_size, operands_k, tsk, prepared_operands, summed)
+    };
+    let full = bytes(a_size, b_size, tensor_k);
+    match res.k().as_u32().checked_sub(1) {
+        Some(k) if k > 0 && k < tensor_k.as_u32() => {
+            let size = (k as usize).div_ceil(res.base2k().as_usize());
+            full.max(bytes(a_size.min(size), b_size.min(size), TorusPrecision(k)))
+        }
+        _ => full,
+    }
+}
+
+/// [`one_pass_tmp_bytes`] of operands of `a_size` and `b_size` limbs, the larger exactly `tensor_k` bits wide.
+#[allow(clippy::too_many_arguments)]
+fn one_pass_operands_tmp_bytes<BE, R, B, Rg: Ring>(
     module: &Module<BE>,
     res: &R,
     a_size: usize,

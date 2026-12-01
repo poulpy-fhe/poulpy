@@ -3,14 +3,12 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard, galois_element};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, CKKSModuleInfos, SetCKKSInfos,
+    CKKSCtBounds, CKKSModuleInfos, SetCKKSInfos,
     api::{CKKSAddOps, CKKSCopyOps, CKKSRotateOps},
     layouts::ScratchArenaTakeCKKSCiphertext,
 };
@@ -53,11 +51,18 @@ pub trait CKKSReductionOps<BE: Backend, Rg: Ring = Standard> {
         H: GetAutomorphismKey<BE, Rg>;
 
     /// Scratch bytes for [`Self::ckks_fmax_slots`].
-    fn ckks_fmax_slots_tmp_bytes<R, I, P, T, K>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_fmax_slots_tmp_bytes<R, I, F, P, T, K>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -91,11 +96,18 @@ pub trait CKKSReductionOps<BE: Backend, Rg: Ring = Standard> {
         K: GetAutomorphismKey<BE, Rg>;
 
     /// Scratch bytes for [`Self::ckks_fmin_slots`].
-    fn ckks_fmin_slots_tmp_bytes<R, I, P, T, K>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_fmin_slots_tmp_bytes<R, I, F, P, T, K>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -175,15 +187,22 @@ where
         })
     }
 
-    fn ckks_fmax_slots_tmp_bytes<R, I, P, T, K>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_fmax_slots_tmp_bytes<R, I, F, P, T, K>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
-        extrema_slots_tmp_bytes(self, res, input, coeff_prec, tsk, keys)
+        extrema_slots_tmp_bytes(self, res, input, composite, tsk, keys)
     }
 
     fn ckks_fmax_slots<R, I, F, P, H, K>(
@@ -205,15 +224,22 @@ where
         extrema_slots(self, true, res, input, composite, tsk, keys, scratch)
     }
 
-    fn ckks_fmin_slots_tmp_bytes<R, I, P, T, K>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_fmin_slots_tmp_bytes<R, I, F, P, T, K>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
-        extrema_slots_tmp_bytes(self, res, input, coeff_prec, tsk, keys)
+        extrema_slots_tmp_bytes(self, res, input, composite, tsk, keys)
     }
 
     fn ckks_fmin_slots<R, I, F, P, H, K>(
@@ -248,11 +274,11 @@ fn slot_shifts<BE: Backend, Rg: Ring>(module: &Module<BE>, input: &impl CKKSCtBo
 }
 
 /// Query of [`extrema_slots`]: the accumulator, the rotation and the comparison, each with the layout of `input`.
-fn extrema_slots_tmp_bytes<BE, Rg, R, I, P, T, K>(
+fn extrema_slots_tmp_bytes<BE, Rg, R, I, F, P, T, K>(
     module: &Module<BE>,
     res: &R,
     input: &I,
-    coeff_prec: &P,
+    composite: &SignComposite<F, P>,
     tsk: &T,
     keys: &K,
 ) -> usize
@@ -262,7 +288,7 @@ where
     Module<BE>: CKKSComparisonOps<BE, Rg> + CKKSCopyOps<BE, Rg> + CKKSRotateOps<BE, Rg> + GLWEBytesOf<BE>,
     R: CKKSCtBounds,
     I: CKKSCtBounds,
-    P: CKKSInfos + LWEInfos,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     T: GGLWEInfos,
     K: GGLWEInfos,
 {
@@ -270,7 +296,7 @@ where
         + module
             .ckks_copy_tmp_bytes(input, input)
             .max(module.ckks_rotate_tmp_bytes(input, keys))
-            .max(module.ckks_comparison_tmp_bytes(input, input, input, coeff_prec, tsk, keys))
+            .max(module.ckks_comparison_tmp_bytes(input, input, input, composite, tsk, keys))
             .max(module.ckks_copy_tmp_bytes(res, input))
 }
 

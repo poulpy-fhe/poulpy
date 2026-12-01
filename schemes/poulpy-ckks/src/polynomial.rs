@@ -1,3 +1,9 @@
+mod factored;
+pub(crate) use factored::program_has_products;
+pub use factored::{
+    CKKSFactoredPolynomialEncode, EncodedFactoredPolynomial, Factor, FactorStep, FactorUpdate, FactoredPolynomial,
+};
+
 use std::fmt::Debug;
 
 use anyhow::Result;
@@ -7,7 +13,11 @@ use poulpy_hal::layouts::{HostBytesBackend, Module, Ring};
 
 use crate::{
     CoeffsMeta,
-    layouts::{CKKSPlaintextOwned, CKKSScalar, eval_mod::encode_bsgs_with, masked::encode_host_constants},
+    layouts::{
+        CKKSPlaintextOwned, CKKSScalar,
+        eval_mod::{encode_bsgs_with, encode_complex_bsgs_with},
+        masked::{encode_host_complex_constants, encode_host_constants},
+    },
 };
 
 pub use poulpy_core::layouts::{
@@ -124,15 +134,6 @@ pub struct ComplexPolynomial<F> {
     pub b: F,
 }
 
-/// A complex polynomial decomposed for BSGS evaluation.
-///
-/// `re`/`im` share an identical baby-step schedule (same degree split and
-/// parity), so the two halves align step-for-step during evaluation.
-pub struct ComplexBSGSPolynomial<C> {
-    pub re: BSGSPolynomial<C>,
-    pub im: BSGSPolynomial<C>,
-}
-
 impl<F> ComplexPolynomial<F>
 where
     F: Float + FloatConst + FromPrimitive + Debug + CKKSScalar,
@@ -172,45 +173,65 @@ where
         change_of_basis(self.basis, self.a, self.b)
     }
 
-    /// Encodes both parts into a [`ComplexBSGSPolynomial`] using
-    /// [`DEFAULT_SPLIT_STRATEGY`].
+    /// Decomposes both parts on one schedule using [`DEFAULT_SPLIT_STRATEGY`] and encodes each coefficient
+    /// `re + i·im` on its own plaintext; see [`Self::encode_bsgs_with`].
     pub fn encode_bsgs<Rg: Ring>(
         &self,
         module: &Module<HostBytesBackend>,
         base2k: Base2K,
         coeff_meta: CoeffsMeta,
-    ) -> Result<ComplexBSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
-        self.encode_bsgs_with(module, base2k, coeff_meta, DEFAULT_SPLIT_STRATEGY)
+    ) -> Result<BSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
+        encode_host_complex_bsgs("encode_bsgs", self, module, base2k, coeff_meta, DEFAULT_SPLIT_STRATEGY, false)
     }
 
-    /// Encodes both parts with a shared parity and `strategy`, yielding two
-    /// `BSGSPolynomial`s with identical baby-step structure.
+    /// Decomposes both parts with their shared parity and `strategy`, on one baby-step schedule, and encodes each
+    /// coefficient `re + i·im` as one constant plaintext `(re + i·im)·π_S` of the slot layout of `coeff_meta`, at the
+    /// degree of a real constant, raised to 2, the smallest degree holding `i`, on the full layout for a nonzero `im`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CKKSPolynomialEncode`], and
+    /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a nonzero imaginary part on the
+    /// conjugate-invariant ring, which holds none.
     pub fn encode_bsgs_with<Rg: Ring>(
         &self,
         module: &Module<HostBytesBackend>,
         base2k: Base2K,
         coeff_meta: CoeffsMeta,
         strategy: SplitStrategy,
-    ) -> Result<ComplexBSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
-        let (re_poly, im_poly) = self.split_with_shared_parity();
-        let re = re_poly.encode_bsgs_with(module, base2k, coeff_meta, strategy)?;
-        let im = im_poly.encode_bsgs_with(module, base2k, coeff_meta, strategy)?;
-        Ok(ComplexBSGSPolynomial { re, im })
+    ) -> Result<BSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
+        encode_host_complex_bsgs("encode_bsgs_with", self, module, base2k, coeff_meta, strategy, false)
     }
 
-    /// Encodes both components through the same even/odd quadratic fold.
+    /// Encodes both parts through the same even/odd quadratic fold; see [`Self::encode_bsgs_with`].
     pub fn encode_bsgs_folded_with<Rg: Ring>(
         &self,
         module: &Module<HostBytesBackend>,
         base2k: Base2K,
         coeff_meta: CoeffsMeta,
         strategy: SplitStrategy,
-    ) -> Result<ComplexBSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
-        let (re_poly, im_poly) = self.split_with_shared_parity();
-        let re = re_poly.encode_bsgs_folded_with(module, base2k, coeff_meta, strategy)?;
-        let im = im_poly.encode_bsgs_folded_with(module, base2k, coeff_meta, strategy)?;
-        Ok(ComplexBSGSPolynomial { re, im })
+    ) -> Result<BSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
+        encode_host_complex_bsgs("encode_bsgs_folded_with", self, module, base2k, coeff_meta, strategy, true)
     }
+}
+
+/// The encoders of [`ComplexPolynomial`], refusing under `op`.
+fn encode_host_complex_bsgs<F, Rg: Ring>(
+    op: &'static str,
+    polynomial: &ComplexPolynomial<F>,
+    module: &Module<HostBytesBackend>,
+    base2k: Base2K,
+    coeff_meta: CoeffsMeta,
+    strategy: SplitStrategy,
+    folded: bool,
+) -> Result<BSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>>
+where
+    F: Float + FloatConst + FromPrimitive + Debug + CKKSScalar,
+{
+    coeff_meta.ensure_width(op)?;
+    encode_complex_bsgs_with(polynomial, strategy, folded, &mut |re: &[F], im: &[F]| {
+        encode_host_complex_constants(op, module, base2k, coeff_meta, re, im)
+    })
 }
 
 impl<F> ComplexPolynomial<F>
@@ -257,23 +278,30 @@ where
     }
 }
 
-impl<C> ComplexBSGSPolynomial<C> {
-    /// The approximation interval `[a, b]` (shared by both `re`/`im` halves).
-    pub fn interval(&self) -> (f64, f64) {
-        self.re.interval()
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CKKSCompositionError, CKKSError};
+    use poulpy_hal::layouts::ConjugateInvariant;
 
-    /// Affine change of basis `(u, w)` mapping `x ∈ [a, b]` to the coefficient
-    /// variable (`y = u·x + w`); see [`change_of_basis`].
-    pub fn change_of_basis(&self) -> (f64, f64) {
-        self.re.change_of_basis()
-    }
-
-    /// Rebuilds by mapping borrowed baby-step coefficients of both parts.
-    pub fn map_baby_steps_ref<D>(&self, mut f: impl FnMut(&C) -> D) -> ComplexBSGSPolynomial<D> {
-        ComplexBSGSPolynomial {
-            re: self.re.map_baby_steps_ref(&mut f),
-            im: self.im.map_baby_steps_ref(&mut f),
-        }
+    #[test]
+    fn complex_encoder_refuses_an_imaginary_part_on_the_conjugate_invariant_ring() {
+        let module = Module::<HostBytesBackend>::new(64);
+        let coeff_meta = CoeffsMeta::from_delta_budget(8, 24);
+        let real = ComplexPolynomial::new(Basis::Monomial, vec![0.5f64, 0.25], vec![0.0, 0.0]);
+        assert!(
+            real.encode_bsgs::<ConjugateInvariant>(&module, Base2K(16), coeff_meta)
+                .is_ok()
+        );
+        let complex = ComplexPolynomial::new(Basis::Monomial, vec![0.5f64, 0.25], vec![0.0, 0.125]);
+        let err = complex
+            .encode_bsgs::<ConjugateInvariant>(&module, Base2K(16), coeff_meta)
+            .err()
+            .expect("a nonzero imaginary part on the conjugate-invariant ring");
+        let want = CKKSCompositionError::InvalidOperand {
+            op: "encode_bsgs",
+            reason: "the conjugate-invariant ring holds no imaginary part".into(),
+        };
+        assert_eq!(CKKSError::from(err).composition(), Some(&want));
     }
 }

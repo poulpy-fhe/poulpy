@@ -1,5 +1,5 @@
-//! Validation shared across modules: generic key and operand layouts, and the refusals of the bootstrap steps and of the
-//! bodies composing them.
+//! Validation shared across modules: generic key and operand layouts, the widths at which products look their keys up,
+//! and the refusals of the bootstrap steps and of the bodies composing them.
 //!
 //! The generic helpers check the structural invariants (degree, rank, radix, decomposition shape, storage capacity, backend-view consistency) that any gadget key or runtime ciphertext operand must satisfy before entering the arithmetic primitives, whichever pipeline consumes them, and the uniformity of a linear transformation's diagonals.
 //! The bootstrap refusals sit here because `oep::derived` and `reference` both read them, and `oep` names no `reference`; a check only one `reference` module reads, as PaCo's plan-against-material checks, stays there.
@@ -10,8 +10,9 @@ use anyhow::{Context, Result, ensure};
 use poulpy_core::{
     LinearTransformationPrepared,
     layouts::{
-        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos,
-        LWEInfos, LinearTransformation, TorusPrecision, galois_is_identity, prepared::GGLWEPreparedToBackendRef,
+        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWETensorKeyLayout, GLWEToBackendRef, GetAutomorphismKey,
+        GetTensorKey, IntPolyInfos, LWEInfos, LinearTransformation, TorusPrecision, galois_is_identity,
+        prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -22,7 +23,7 @@ use poulpy_hal::{
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSLayout, CKKSResult, GLWEPlaintextInfos, GLWEPlaintextMeta,
     Scale, SlotLayout, SlotsKind,
-    api::{CKKSBootstrappingOps, LtDiagonalMeta},
+    api::{BSGSPolynomialInfos, Basis, CKKSBootstrappingOps, LtDiagonalMeta},
     checked_log_budget_sub, ckks_bail, ckks_ensure, ckks_ensure_operand, ckks_log_delta,
     error::ensure_plaintext_operand,
     layouts::{
@@ -33,6 +34,7 @@ use crate::{
         slots::{OneCoeffs, one_coeffs},
     },
     presets::first_factor::{first_factor_small_bits, first_factor_work},
+    shaping::product_depth,
 };
 
 /// `InvalidOperand` for `op` unless `prepared` was allocated for `lt`'s layout: the same schedule, every diagonal of
@@ -1320,4 +1322,58 @@ pub(crate) fn checked_one<BE: Backend, Dst: CKKSCtBounds, Rg: Ring>(
     check_add_pt(op, module, dst, &layout)?;
     ensure_plaintext_operand(op, dst.base2k().as_usize(), dst.n().as_usize(), dst.log_budget(), &layout)?;
     Ok(one)
+}
+
+/// `InvalidOperand` for `op` unless `poly` has a baby step.
+pub(crate) fn ensure_baby_steps<BE: Backend, B: BSGSPolynomialInfos<BE, Rg>, Rg: Ring>(
+    op: &'static str,
+    poly: &B,
+) -> CKKSResult<()> {
+    ckks_ensure_operand!(op, poly.baby_steps() > 0, "the polynomial has no baby step");
+    Ok(())
+}
+
+pub(crate) fn ensure_power_basis(op: &'static str, poly: Basis, power_basis: Basis) -> CKKSResult<()> {
+    ckks_ensure_operand!(
+        op,
+        poly == power_basis,
+        "polynomial basis {poly:?} does not match power basis {power_basis:?}"
+    );
+    Ok(())
+}
+
+/// Width the relinearization of a product decomposes, at which its key is looked up and pre-checked on either path:
+/// the operands' `tensor_k`, or the result's `res_k` where wider, which a shaped product computes `lambda` bits under its
+/// scale.
+pub(crate) fn product_key_k(tensor_k: TorusPrecision, res_k: usize, lambda: Option<usize>) -> TorusPrecision {
+    tensor_intermediate_k(tensor_k, res_k + lambda.unwrap_or(0))
+}
+
+/// Width of the tensor intermediate of a product of operands up to `tensor_k` into a result of `res_k` bits.
+pub(crate) fn tensor_intermediate_k(tensor_k: TorusPrecision, res_k: usize) -> TorusPrecision {
+    tensor_k.max(res_k.into())
+}
+
+/// The width at which the widest product of an evaluation on `inputs` relinearizes, which no product of the inputs
+/// or of their descendants exceeds: the widest input and its product, shaped on a replicated layout.
+pub(crate) fn widest_product_key_k<A: CKKSCtBounds>(inputs: &[&A]) -> TorusPrecision {
+    let widest = inputs.iter().max_by_key(|a| a.k()).expect("an evaluation reads an input");
+    let (k, log_delta) = (widest.k().as_usize(), widest.log_delta());
+    product_key_k(
+        widest.k(),
+        k.saturating_sub(log_delta),
+        product_depth(widest.slot_layout(), log_delta),
+    )
+}
+
+/// A key layout for sizing an evaluation that takes no product, whose query reads none.
+pub(crate) fn unkeyed_layout<C: GLWEInfos>(ct: &C) -> GLWETensorKeyLayout {
+    GLWETensorKeyLayout {
+        n: ct.n(),
+        base2k: ct.base2k(),
+        dnum: 1usize.into(),
+        k_aux: 0usize.into(),
+        rank: ct.rank(),
+        k_digit: ct.base2k().as_usize().into(),
+    }
 }

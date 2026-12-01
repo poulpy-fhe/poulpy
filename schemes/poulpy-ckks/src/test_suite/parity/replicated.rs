@@ -492,19 +492,9 @@ where
             })
         })
         .unwrap();
-        let pt_layout = CKKSLayout {
-            glwe_layout: GLWELayout {
-                k: coeff_meta.k,
-                rank: 0usize.into(),
-                ..la.glwe_layout
-            },
-            meta: coeff_meta.meta,
-        };
         let mut out = fixture_ciphertext::<B, Rg>(module, &la, 99);
-        with_scratch::<B, _>(module.ckks_all_ops_tmp_bytes(&la, &pt_layout, &tsk_layout), |s| {
-            module.ckks_eval_poly_real_const_coeffs(&mut out, &a, &bsgs, &tsk, s)
-        })
-        .unwrap();
+        let bytes = module.ckks_eval_poly_tmp_bytes(&out, &a, &bsgs, &tsk);
+        with_scratch::<B, _>(bytes, |s| module.ckks_eval_poly(&mut out, &a, &bsgs, &tsk, s)).unwrap();
         results.push(("eval_poly", snapshot::<B, _, Rg>(&out)));
     }
 

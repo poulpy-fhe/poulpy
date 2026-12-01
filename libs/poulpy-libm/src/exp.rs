@@ -7,12 +7,12 @@ use anyhow::{Context, Result, ensure};
 use num_traits::{Float, FloatConst, FromPrimitive, ToPrimitive};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos},
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, CKKSLayout, SetCKKSInfos,
+    CKKSCtBounds, CKKSLayout, SetCKKSInfos,
     api::{CKKSAddOps, CKKSCopyOps, CKKSMulOps},
     layouts::{CKKSPlaintext, CKKSPlaintextVecHostCodec, CKKSScalar, ScratchArenaTakeCKKSCiphertext},
     polynomial::SplitStrategy,
@@ -376,7 +376,7 @@ pub trait CKKSExpOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates `exp(input)`.
@@ -413,7 +413,7 @@ pub trait CKKSExpOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates `exp2(input)`.
@@ -450,7 +450,7 @@ pub trait CKKSExpOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates `exp10(input)`.
@@ -487,7 +487,7 @@ pub trait CKKSExpOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates `expm1(input)`.
@@ -528,7 +528,7 @@ where
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         reduced_tmp_bytes(self, false, res, input, &plan.approximation, tsk)
@@ -565,7 +565,7 @@ where
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         reduced_tmp_bytes(self, false, res, input, &plan.approximation, tsk)
@@ -602,7 +602,7 @@ where
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         reduced_tmp_bytes(self, false, res, input, &plan.approximation, tsk)
@@ -639,7 +639,7 @@ where
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         reduced_tmp_bytes(self, true, res, input, &plan.approximation, tsk)
@@ -688,7 +688,7 @@ where
     Module<BE>: CKKSAddOps<BE, Rg> + CKKSApproximationOps<BE, Rg> + CKKSCopyOps<BE, Rg> + CKKSMulOps<BE, Rg> + GLWEBytesOf<BE>,
     R: CKKSCtBounds,
     I: CKKSCtBounds,
-    P: CKKSInfos + LWEInfos,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     T: GGLWEInfos,
 {
     let ct = BE::scratch_aligned(module.glwe_bytes_of_from_infos(input));

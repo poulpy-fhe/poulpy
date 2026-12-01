@@ -22,7 +22,7 @@
 //! An override must reproduce the reference circuit and pass parity against a
 //! caller-selected comparison backend. Validation across backends is transitive.
 //!
-//! Conjugation, multiplication by `i`, complex polynomial evaluation, DFT,
+//! Conjugation, multiplication by `i`, DFT,
 //! encapsulated ModUp, PaCo and SHIP exist only on the standard ring: their
 //! traits take standard-ring operands only and no ring parameter. The
 //! conjugate-invariant ring maps carry no ring parameter either: they take one
@@ -44,6 +44,7 @@ mod dot_product;
 mod encoding;
 mod encryption;
 mod eval_mod;
+mod factored_polynomial;
 mod fold;
 mod imag;
 mod inner_sum;
@@ -78,12 +79,17 @@ pub use conjugate::CKKSConjugateImpl;
 pub use conjugate::impl_ckks_conjugate_reference_full;
 pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
+#[doc(hidden)]
+pub use derived::polynomial_evaluation::{
+    ckks_eval_poly_from_power_basis_derived, ckks_eval_poly_from_power_basis_tmp_bytes_derived,
+};
 pub use dft::{CKKSDFTImpl, CKKSDFTMatrixImpl, impl_ckks_dft_matrix_reference_full, impl_ckks_dft_reference_full};
 pub use dot_product::{CKKSDotProductImpl, impl_ckks_dot_product_reference_full};
 pub use encoding::CKKSEncodingImpl;
 pub use encryption::CKKSEncryptionImpl;
 pub use encryption::impl_ckks_encryption_reference_full;
 pub use eval_mod::{CKKSEvalModImpl, impl_ckks_eval_mod_reference_full};
+pub use factored_polynomial::{CKKSFactoredPolynomialEvaluationImpl, impl_ckks_factored_polynomial_evaluation_reference_full};
 pub use fold::{CKKSFoldImpl, CKKSFoldLayoutImpl, impl_ckks_fold_layout_reference_full, impl_ckks_fold_reference_full};
 pub use imag::CKKSImagImpl;
 pub use imag::impl_ckks_imag_reference_full;
@@ -96,10 +102,7 @@ pub use neg::impl_ckks_neg_reference_full;
 pub use paco::{CKKSPaCoCoeffEncodingImpl, CKKSPaCoImpl, impl_ckks_paco_reference_full};
 pub use plaintext::CKKSPlaintextVecImpl;
 pub use plaintext::impl_ckks_plaintext_vec_reference_full;
-pub use polynomial_evaluation::{
-    CKKSComplexPolynomialEvaluationImpl, CKKSPolynomialEvaluationImpl, impl_ckks_complex_polynomial_evaluation_reference_full,
-    impl_ckks_polynomial_evaluation_reference_full,
-};
+pub use polynomial_evaluation::{CKKSPolynomialEvaluationImpl, impl_ckks_polynomial_evaluation_derived_full};
 pub use pow2::CKKSPow2Impl;
 pub use pow2::impl_ckks_pow2_reference_full;
 pub use replicated::{CKKSReplicatedImpl, impl_ckks_replicated_derived_full};
@@ -115,7 +118,7 @@ pub use sub::impl_ckks_sub_reference_full;
 /// families [`CKKSImpl`] bundles minus the standard-only and cross-ring ones.
 ///
 /// Left out, each selected by its own macro: the standard-only families (`CKKSImagImpl`, `CKKSConjugateImpl`,
-/// `CKKSComplexPolynomialEvaluationImpl`, `CKKSDFTImpl`, `CKKSBootstrappingImpl`, `CKKSEncapsulatedModUpImpl`,
+/// `CKKSDFTImpl`, `CKKSBootstrappingImpl`, `CKKSEncapsulatedModUpImpl`,
 /// `CKKSModUpFirstFactorImpl`, `CKKSPaCoImpl`, `CKKSShipImpl`) and the cross-ring ones, the ring maps
 /// (`CKKSCIRingMapImpl`) and the fold of inputs of either ring into standard ciphertexts (`CKKSFoldLayoutImpl`,
 /// `CKKSFoldImpl<R>`). Also left out: the scalar-generic families (`CKKSEncodingImpl<F, Rg>`, which each backend
@@ -143,7 +146,8 @@ macro_rules! impl_ckks_reference_full {
         $crate::impl_ckks_mul_reference_full!($be, $ring);
         $crate::impl_ckks_dot_product_reference_full!($be, $ring);
         $crate::impl_ckks_linear_transformation_reference_full!($be, $ring);
-        $crate::impl_ckks_polynomial_evaluation_reference_full!($be, $ring);
+        $crate::impl_ckks_factored_polynomial_evaluation_reference_full!($be, $ring);
+        $crate::impl_ckks_polynomial_evaluation_derived_full!($be, $ring);
         $crate::impl_ckks_eval_mod_reference_full!($be, $ring);
         $crate::impl_ckks_add_many_reference_full!($be, $ring);
         $crate::impl_ckks_mul_add_derived_full!($be, $ring);

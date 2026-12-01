@@ -419,9 +419,9 @@ pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
         B: GGLWEInfos;
 
     /// Scratch bytes of [`Self::glwe_mul_relinearize`], [`Self::glwe_square_relinearize`],
-    /// [`Self::glwe_mul_prepared_relinearize`] and their `_assign` forms, for a result at the `k` of `res` and operands
-    /// of `a_size` and `b_size` limbs, the larger operand `k` exactly `tensor_k`: a result wider than its operands takes
-    /// the tensor route, which the query reserves from `tensor_k`.
+    /// [`Self::glwe_mul_prepared_relinearize`] and their `_assign` forms, for a result at the `k` of `res` and any
+    /// operands of up to `a_size` and `b_size` limbs and `tensor_k` bits, those narrower than `res`, which may take the
+    /// tensor route, included.
     fn glwe_mul_relinearize_tmp_bytes<R, B>(
         &self,
         res: &R,

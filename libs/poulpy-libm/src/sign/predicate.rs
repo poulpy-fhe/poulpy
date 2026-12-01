@@ -6,14 +6,12 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, SetCKKSInfos,
+    CKKSCtBounds, SetCKKSInfos,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCopyOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
@@ -29,12 +27,20 @@ use super::{SignComposite, SignRingOps, ckks_sign_into, ckks_sign_tmp_bytes, ens
 pub trait CKKSPredicateOps<BE: Backend, Rg: Ring = Standard> {
     /// Scratch bytes for the sign-based predicates, whose two ciphertext operands are `a` and `b`: `x` and `y` for
     /// [`Self::ckks_copysign`], `x` for both in [`Self::ckks_fabs`] and [`Self::ckks_indicator`].
-    fn ckks_predicate_tmp_bytes<R, A, B, P, T, K>(&self, res: &R, a: &A, b: &B, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_predicate_tmp_bytes<R, A, B, F, P, T, K>(
+        &self,
+        res: &R,
+        a: &A,
+        b: &B,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         B: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -360,12 +366,20 @@ where
         + CKKSPolynomialEvaluationOps<BE, Rg>
         + GLWEBytesOf<BE>,
 {
-    fn ckks_predicate_tmp_bytes<R, A, B, P, T, K>(&self, res: &R, a: &A, b: &B, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_predicate_tmp_bytes<R, A, B, F, P, T, K>(
+        &self,
+        res: &R,
+        a: &A,
+        b: &B,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         B: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
@@ -373,8 +387,8 @@ where
         let ct = BE::scratch_aligned(self.glwe_bytes_of_from_infos(a)).max(BE::scratch_aligned(self.glwe_bytes_of_from_infos(b)));
         let size = a.size().max(b.size());
         3 * ct
-            + ckks_sign_tmp_bytes::<Rg, _>(self, a, a, coeff_prec, tsk, keys)
-                .max(ckks_sign_tmp_bytes::<Rg, _>(self, b, b, coeff_prec, tsk, keys))
+            + ckks_sign_tmp_bytes::<Rg, _, _, _>(self, a, a, composite, tsk, keys)
+                .max(ckks_sign_tmp_bytes::<Rg, _, _, _>(self, b, b, composite, tsk, keys))
                 .max(self.ckks_sub_tmp_bytes(size))
                 .max(self.ckks_add_tmp_bytes(size))
                 .max(self.ckks_mul_tmp_bytes(a, a, a, tsk))

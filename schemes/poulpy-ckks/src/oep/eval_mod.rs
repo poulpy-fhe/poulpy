@@ -21,7 +21,7 @@ pub unsafe trait CKKSEvalModImpl<Rg: Ring = Standard>: Backend {
     where
         R: CKKSCtBounds,
         C: CKKSCtBounds,
-        P: CKKSCtBounds,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Reproduces
@@ -61,7 +61,7 @@ macro_rules! impl_ckks_eval_mod_reference_full {
             where
                 R: $crate::CKKSCtBounds,
                 C: $crate::CKKSCtBounds,
-                P: $crate::CKKSCtBounds,
+                P: $crate::CKKSCtBounds + ::poulpy_core::layouts::BSGSMeta + ::poulpy_core::layouts::IntPolyInfos,
                 T: ::poulpy_core::layouts::GGLWEInfos,
             {
                 $crate::reference::eval_mod::CKKSEvalModReference::<Self, $ring>::ckks_eval_mod_tmp_bytes_reference(

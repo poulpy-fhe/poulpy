@@ -23,7 +23,7 @@ poulpy_core::impl_glwe_rotate_reference_full!(OverrideBackend);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(OverrideBackend);
 poulpy_core::impl_glwe_shift_reference_full!(OverrideBackend, Standard);
 poulpy_core::impl_glwe_normalize_reference_full!(OverrideBackend, Standard);
-poulpy_core::impl_glwe_polynomial_evaluation_derived_full!(OverrideBackend, Standard);
+poulpy_core::impl_glwe_factored_evaluation_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_gglwe_external_product_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_gglwe_keyswitch_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_ggsw_external_product_derived_full!(OverrideBackend, Standard);

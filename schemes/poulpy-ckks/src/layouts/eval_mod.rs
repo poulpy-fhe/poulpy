@@ -23,7 +23,7 @@
 //!
 //! 1. **Base polynomial.** A polynomial approximation of `f` over the *reduced*
 //!    range `[-K/2^r, K/2^r]`, evaluated homomorphically by baby-step/giant-step
-//!    ([`EvalModBsgs`]). `K = f_mod_interval`, `r = f_mod_log_interval_reduction`.
+//!    ([`EvalMod::f_mod_bsgs`]). `K = f_mod_interval`, `r = f_mod_log_interval_reduction`.
 //! 2. **Range extension.** `r` applications of a doubling identity specific to `f`
 //!    (for the trigonometric families `cos 2θ = 2cos²θ − 1` and `exp 2θ = (exp θ)²`)
 //!    extend the reduced range back to the full `[-K, K]`. This trades
@@ -52,12 +52,12 @@ use crate::{
     SetCKKSInfos, SlotLayout,
     api::{Basis, CKKSEncodingOps, CKKSEncodingScalar, Parity},
     ckks_log_delta, cosine,
-    polynomial::{BSGSPolynomial, ComplexBSGSPolynomial, ComplexPolynomial, Polynomial, SplitStrategy},
+    polynomial::{BSGSPolynomial, ComplexPolynomial, Polynomial, SplitStrategy},
 };
 
 use super::{
     CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSScalar, EncodedLut, EvalModCIPrepared,
-    masked::{encode_masked_constants, encode_masked_constants_phased},
+    masked::{encode_masked_complex_constants, encode_masked_constants, encode_masked_constants_phased},
 };
 
 // Fallible scalar conversions: building the host-side polynomials goes through
@@ -129,7 +129,8 @@ pub enum EvalModType {
     /// 3. Two real degree-`f_mod_degree` **Chebyshev interpolants** over
     ///    `[−k_eff, k_eff]`: `re(x) ≈ s·cos(2π·x)` and `im(x) ≈ s·sin(2π·x)` — the
     ///    real and imaginary parts of `s·exp(2πi·x)`.
-    /// 4. Packed into a [`ComplexBSGSPolynomial`] (Chebyshev basis) and BSGS-encoded.
+    /// 4. Packed into a [`ComplexPolynomial`] (Chebyshev basis) and BSGS-encoded, each coefficient `re + i·im` on
+    ///    one constant plaintext.
     ///
     /// At evaluation the base polynomial yields `s·exp(2πi·t)` for `|t| ≤ k_eff`,
     /// and the `r` complex squarings (`exp(iθ)² = exp(2iθ)`) extend it to the
@@ -243,6 +244,12 @@ impl EvalModPlan {
     /// The slot layout of the ciphertexts EvalMod runs on.
     pub(crate) fn slot_layout(&self) -> SlotLayout {
         self.coeffs_meta.meta.slot_layout
+    }
+
+    /// Whether the range extension squares, `res ← res²`, as the complex exponential does, rather than doubling the
+    /// angle of a cosine with one constant per step, `res ← 2·res² − c`.
+    pub(crate) fn squares_to_extend(&self) -> bool {
+        self.eval_mod_type == EvalModType::ExpCmplx
     }
 
     /// The rotation that brings the second batch of a packed EvalMod onto the first, `None` unpacked.
@@ -524,16 +531,6 @@ impl EvalModPlan {
     }
 }
 
-/// BSGS-encoded base polynomial driving the homomorphic evaluation. Its
-/// coefficients are stored as the plaintexts `P` (host-side after
-/// [`ckks_eval_mod_compile`].
-pub enum EvalModBsgs<P> {
-    /// Real-valued `f` (e.g. the `sin`/`cos` families).
-    Real(BSGSPolynomial<P>),
-    /// Complex-valued `f` (e.g. [`EvalModType::ExpCmplx`]).
-    Complex(ComplexBSGSPolynomial<P>),
-}
-
 /// Host-side polynomials retained alongside their BSGS-encoded counterparts in
 /// [`EvalMod`]. These are the exact functions the circuit evaluates,
 /// usable for reference evaluation via [`Polynomial::evaluate`].
@@ -555,16 +552,17 @@ pub enum EvalModPoly<F> {
 pub struct EvalMod<F, P> {
     /// Copy of [`EvalModPlan`].
     pub plan: EvalModPlan,
-    /// Encoded constants subtracted at each real range-extension step: constant `i`
+    /// Encoded constants subtracted at each cosine range-extension step: constant `i`
     /// is the step-`i` constant `s^(2^(i+1))` (see [`Self::range_extension_scale`]),
     /// for the trigonometric families the `cos 2θ = 2cos²θ − dac` identity, with the
-    /// baked-in scaling. `None` when no per-step constant is needed (no range extension, or the complex
-    /// [`EvalModType::ExpCmplx`] path, whose squaring is exact).
+    /// baked-in scaling. `None` when no per-step constant is needed (no range extension, or an
+    /// [`EvalModType::ExpCmplx`] plan, whose squaring is exact).
     pub range_extension_consts: Option<Vec<P>>,
     /// Encoded offset added before evaluating the centred base polynomial.
     pub f_mod_input_offset: Option<P>,
-    /// BSGS-encoded base polynomial actually evaluated on the ciphertext.
-    pub f_mod_bsgs: EvalModBsgs<P>,
+    /// BSGS-encoded base polynomial actually evaluated on the ciphertext, each constant one plaintext `P`, complex for
+    /// [`EvalModType::ExpCmplx`].
+    pub f_mod_bsgs: BSGSPolynomial<P>,
     /// BSGS-encoded inverse `f⁻¹` post-composition (the arcsine for the
     /// trigonometric families), present when `f_mod_inv_degree` is `Some`.
     pub f_mod_inv_bsgs: Option<BSGSPolynomial<P>>,
@@ -702,20 +700,32 @@ where
     }
 }
 
-/// [`encode_bsgs_with`] for both halves of a complex polynomial.
+/// [`encode_bsgs_with`] of a complex polynomial: both parts decomposed with their shared parity on one schedule, the
+/// real and imaginary coefficients of each baby step encoded together by `encode`.
 pub(crate) fn encode_complex_bsgs_with<F, C>(
     polynomial: &ComplexPolynomial<F>,
     strategy: SplitStrategy,
-    encode: &mut impl FnMut(&[F]) -> Result<Vec<C>>,
-) -> Result<ComplexBSGSPolynomial<C>>
+    folded: bool,
+    encode: &mut impl FnMut(&[F], &[F]) -> Result<Vec<C>>,
+) -> Result<BSGSPolynomial<C>>
 where
-    F: CKKSEncodingScalar,
+    F: CKKSScalar + FloatConst,
 {
     let (re, im) = polynomial.split_with_shared_parity();
-    Ok(ComplexBSGSPolynomial {
-        re: encode_bsgs_with(&re, strategy, false, encode)?,
-        im: encode_bsgs_with(&im, strategy, false, encode)?,
-    })
+    let im = encode_bsgs_with(&im, strategy, folded, &mut |values: &[F]| Ok(values.to_vec()))?;
+    let mut im_steps = im.baby_steps().iter();
+    let bsgs = encode_bsgs_with(&re, strategy, folded, &mut |values: &[F]| {
+        let im = im_steps
+            .next()
+            .filter(|im| im.len() == values.len())
+            .ok_or_else(|| anyhow!("the real and imaginary parts decompose on different schedules"))?;
+        encode(values, im)
+    })?;
+    ensure!(
+        im_steps.next().is_none(),
+        "the real and imaginary parts decompose on different schedules"
+    );
+    Ok(bsgs)
 }
 
 /// Compiles an [`EvalModPlan`] directly into destination-backend plaintexts.
@@ -736,7 +746,7 @@ where
 /// layout of at least two values or other than a cosine EvalMod without inverse, and
 /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a packed plan on the conjugate-invariant ring,
 /// which has no imaginary parts for the second batch, or whose `2^log_k·R` slots exceed the module's, before any
-/// encoding.
+/// encoding, and for an [`EvalModType::ExpCmplx`] plan on that ring, whose constants have imaginary parts.
 pub fn ckks_eval_mod_compile<BE, F, Rg: Ring>(
     base2k: Base2K,
     lit: EvalModPlan,
@@ -772,6 +782,11 @@ where
         let angle = pi * scalar_from_u64::<F>("phase", m)? / scalar_from_u64::<F>("2^(r+1)", 2u64 << r)?;
         Ok((angle.ckks_cos(), angle.ckks_sin()))
     };
+    if lit.eval_mod_type == EvalModType::ExpCmplx {
+        return compile_eval_mod_exp(lit, &mut |re: &[F], im: &[F]| {
+            encode_masked_complex_constants("ckks_eval_mod_compile", module, base2k, lit.coeffs_meta, re, im, scratch)
+        });
+    }
     compile_eval_mod_with(lit, &mut |values: &[F], role| match lit.slot_layout() {
         SlotLayout::Replicated(layout) if lit.packed => {
             let phases = (0..values.len())
@@ -803,9 +818,10 @@ fn compile_eval_mod_with<F, C>(
 where
     F: CKKSEncodingScalar,
 {
-    if lit.eval_mod_type == EvalModType::ExpCmplx {
-        return compile_eval_mod_exp(lit, &mut |values: &[F]| encode(values, EvalModConstant::Polynomial));
-    }
+    ensure!(
+        lit.eval_mod_type != EvalModType::ExpCmplx,
+        "the complex exponential compiles through its complex encoder"
+    );
 
     let f_mod_log_interval_reduction = match lit.eval_mod_type {
         EvalModType::SinCheby => 0,
@@ -934,7 +950,7 @@ where
         plan: lit,
         range_extension_consts,
         f_mod_input_offset,
-        f_mod_bsgs: EvalModBsgs::Real(f_mod_bsgs),
+        f_mod_bsgs,
         f_mod_inv_bsgs,
         f_mod_poly: EvalModPoly::Real(f_mod_poly),
         f_mod_inv_poly: f_mod_inv_poly_opt,
@@ -946,7 +962,7 @@ where
 /// single [`ComplexPolynomial`] and BSGS-encodes it. The `r` range-extension
 /// steps are plain complex squarings (`exp 2θ = (exp θ)²`), so no offset or
 /// per-step constant is needed.
-fn compile_eval_mod_exp<F, C>(lit: EvalModPlan, encode: &mut impl FnMut(&[F]) -> Result<Vec<C>>) -> Result<EvalMod<F, C>>
+fn compile_eval_mod_exp<F, C>(lit: EvalModPlan, encode: &mut impl FnMut(&[F], &[F]) -> Result<Vec<C>>) -> Result<EvalMod<F, C>>
 where
     F: CKKSEncodingScalar,
 {
@@ -974,13 +990,13 @@ where
         F::ckks_cos,
     )?;
     let exp_poly = ComplexPolynomial::new(Basis::Chebyshev, re.coeffs, im.coeffs);
-    let exp_bsgs = encode_complex_bsgs_with(&exp_poly, lit.split_strategy, encode)?;
+    let exp_bsgs = encode_complex_bsgs_with(&exp_poly, lit.split_strategy, false, encode)?;
 
     Ok(EvalMod {
         plan: lit,
         range_extension_consts: None,
         f_mod_input_offset: None,
-        f_mod_bsgs: EvalModBsgs::Complex(exp_bsgs),
+        f_mod_bsgs: exp_bsgs,
         f_mod_inv_bsgs: None,
         f_mod_poly: EvalModPoly::Complex(exp_poly),
         f_mod_inv_poly: None,
@@ -997,10 +1013,7 @@ impl<F, P> EvalMod<F, P> {
     /// the chosen [`SplitStrategy`] — so this is exact for `MinMult` as well as
     /// `MinDepth` (a `MinMult` split can cost one extra level).
     pub fn eval_depth(&self) -> usize {
-        let base = match &self.f_mod_bsgs {
-            EvalModBsgs::Real(p) => p.eval_depth(),
-            EvalModBsgs::Complex(p) => p.re.eval_depth(),
-        };
+        let base = self.f_mod_bsgs.eval_depth();
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.eval_depth());
         base + self.plan.f_mod_log_interval_reduction + inv
     }
@@ -1013,10 +1026,7 @@ impl<F, P> EvalMod<F, P> {
     pub fn consumed_bits(&self) -> usize {
         let coeff = ckks_log_delta(&self.plan.coeffs_meta.meta);
         let log_delta = self.plan.f_mod_log_delta;
-        let base = match &self.f_mod_bsgs {
-            EvalModBsgs::Real(p) => p.consumed_bits(log_delta, coeff),
-            EvalModBsgs::Complex(p) => p.re.consumed_bits(log_delta, coeff),
-        };
+        let base = self.f_mod_bsgs.consumed_bits(log_delta, coeff);
         let range_ext = self.plan.f_mod_log_interval_reduction * log_delta;
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.consumed_bits(log_delta, coeff));
         base + range_ext + inv
@@ -1034,13 +1044,9 @@ impl<F, P> EvalMod<F, P> {
     }
 
     /// The constants of every group, in the order of [`Self::map_plaintexts`]: the range extension, the input offset and
-    /// each baby step of the base polynomial, real part first, then of the inverse.
+    /// each baby step of the base polynomial, then of the inverse.
     pub(crate) fn constants(&self) -> impl Iterator<Item = &[P]> {
-        let (re, im) = match &self.f_mod_bsgs {
-            EvalModBsgs::Real(bsgs) => (bsgs, None),
-            EvalModBsgs::Complex(bsgs) => (&bsgs.re, Some(&bsgs.im)),
-        };
-        let polynomials = [Some(re), im, self.f_mod_inv_bsgs.as_ref()].into_iter().flatten();
+        let polynomials = [Some(&self.f_mod_bsgs), self.f_mod_inv_bsgs.as_ref()].into_iter().flatten();
         self.range_extension_consts
             .as_deref()
             .into_iter()
@@ -1068,10 +1074,7 @@ impl<F, P> EvalMod<F, P> {
             plan,
             range_extension_consts: range_extension_consts.map(|consts| consts.iter().map(&mut f).collect()),
             f_mod_input_offset: f_mod_input_offset.as_ref().map(&mut f),
-            f_mod_bsgs: match f_mod_bsgs {
-                EvalModBsgs::Real(p) => EvalModBsgs::Real(p.map_baby_steps_ref(&mut f)),
-                EvalModBsgs::Complex(p) => EvalModBsgs::Complex(p.map_baby_steps_ref(&mut f)),
-            },
+            f_mod_bsgs: f_mod_bsgs.map_baby_steps_ref(&mut f),
             f_mod_inv_bsgs: f_mod_inv_bsgs.as_ref().map(|p| p.map_baby_steps_ref(&mut f)),
             f_mod_poly,
             f_mod_inv_poly,

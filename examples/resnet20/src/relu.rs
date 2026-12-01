@@ -1,9 +1,9 @@
 use anyhow::Result;
 use poulpy_ckks::{
     CKKSInfos, CoeffsMeta, SetGLWEPlaintextInfos, SlotsKind,
-    api::{CKKSAddOps, CKKSAllOpsTmpBytes, CKKSComplexPolynomialEvaluationOps, CKKSConjugateOps},
+    api::{CKKSAddOps, CKKSAllOpsTmpBytes, CKKSConjugateOps, CKKSPolynomialEvaluationOps},
     layouts::{CKKSPlaintextAlloc, ScratchArenaTakeCKKSCiphertext},
-    polynomial::{Basis, CKKSPolynomialEncode, ComplexBSGSPolynomial, Parity, Polynomial, SplitStrategy},
+    polynomial::{BSGSPolynomial, Basis, ComplexPolynomial, SplitStrategy},
 };
 use poulpy_core::{
     GLWEBytesOf,
@@ -20,7 +20,7 @@ const LOG_COEFFS_RANGE: usize = 2;
 /// The ReLU of [`relu`](crate::model::relu) on the unit circle the raise leaves in the slots: `z(a) + conj(z(a))` for
 /// [`RELU_TRIG`], a BSGS evaluation in the powers of `a` and a conjugation, slot by slot.
 pub(crate) struct Relu {
-    z: ComplexBSGSPolynomial<Pt>,
+    z: BSGSPolynomial<Pt>,
 }
 
 impl Relu {
@@ -33,24 +33,15 @@ impl Relu {
         log_delta: usize,
     ) -> Result<Self> {
         let meta = CoeffsMeta::from_delta_budget(log_delta, LOG_COEFFS_RANGE);
-        let encode = |coeffs: Vec<f64>| -> Result<_> {
-            let bsgs = Polynomial::new_with_parity(Basis::Monomial, coeffs, Parity::Full).encode_bsgs_with(
-                host,
-                base2k,
-                meta,
-                SplitStrategy::MinDepth,
-            )?;
-            Ok(bsgs.map_baby_steps_ref(|pt| {
+        let (re, im) = RELU_TRIG.iter().copied().unzip();
+        let bsgs =
+            ComplexPolynomial::new(Basis::Monomial, re, im).encode_bsgs_with(host, base2k, meta, SplitStrategy::MinDepth)?;
+        Ok(Self {
+            z: bsgs.map_baby_steps_ref(|pt| {
                 let mut moved: Pt = module.ckks_plaintext_alloc_from_infos(pt);
                 pt.transfer_into(&mut moved);
                 moved
-            }))
-        };
-        Ok(Self {
-            z: ComplexBSGSPolynomial {
-                re: encode(RELU_TRIG.iter().map(|c| c.0).collect())?,
-                im: encode(RELU_TRIG.iter().map(|c| c.1).collect())?,
-            },
+            }),
         })
     }
 
@@ -60,7 +51,14 @@ impl Relu {
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
-        module.glwe_bytes_of_from_infos(a) + module.ckks_all_ops_with_atk_tmp_bytes(a, &self.z.re.baby_step(0)[0], tsk, atk)
+        module.glwe_bytes_of_from_infos(a)
+            + module
+                .ckks_all_ops_with_atk_tmp_bytes(a, &self.z.baby_step(0)[0], tsk, atk)
+                .max(
+                    <Module<ServerBackend> as CKKSPolynomialEvaluationOps<ServerBackend>>::ckks_eval_poly_tmp_bytes(
+                        module, a, a, &self.z, tsk,
+                    ),
+                )
     }
 
     /// `res = z(a) + conj(z(a)) + offset`, in real slots. The sum vanishes where `a` is 1, on the slots the mask of the
@@ -82,7 +80,7 @@ impl Relu {
     {
         let (mut conjugate, mut scratch) = scratch.borrow().take_ckks_ciphertext_scratch(a, a.meta());
         res.set_k(a.k());
-        module.ckks_eval_poly_complex_const_coeffs(res, a, &self.z, tsk, &mut scratch)?;
+        module.ckks_eval_poly(res, a, &self.z, tsk, &mut scratch)?;
         module.ckks_conjugate_into(&mut conjugate, res, atk, &mut scratch)?;
         module.ckks_add_assign(res, &conjugate, &mut scratch)?;
         res.set_slots(SlotsKind::Real);

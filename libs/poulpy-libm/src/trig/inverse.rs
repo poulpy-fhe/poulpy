@@ -7,9 +7,7 @@ use anyhow::{Context, Result, ensure};
 use num_traits::{Float, FloatConst, FromPrimitive, ToPrimitive};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
@@ -375,7 +373,7 @@ pub trait CKKSAtan2Ops<BE: Backend, Rg: Ring = Standard> {
         R: CKKSCtBounds,
         Y: CKKSCtBounds,
         X: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -431,15 +429,15 @@ where
         R: CKKSCtBounds,
         Y: CKKSCtBounds,
         X: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
         // Both signs, the ratio, the correction and the angle. All but the sign of `y` have the layout of `x`.
         let ct = BE::scratch_aligned(self.glwe_bytes_of_from_infos(x)).max(BE::scratch_aligned(self.glwe_bytes_of_from_infos(y)));
         5 * ct
-            + ckks_sign_tmp_bytes::<Rg, _>(self, x, x, &plan.constants[0], tsk, keys)
-                .max(ckks_sign_tmp_bytes::<Rg, _>(self, y, y, &plan.constants[0], tsk, keys))
+            + ckks_sign_tmp_bytes::<Rg, _, _, _>(self, x, x, &plan.sign, tsk, keys)
+                .max(ckks_sign_tmp_bytes::<Rg, _, _, _>(self, y, y, &plan.sign, tsk, keys))
                 .max(self.ckks_copy_tmp_bytes(x, x))
                 .max(self.ckks_copy_tmp_bytes(x, y))
                 .max(self.ckks_mul_pt_tmp_bytes(x, x, &plan.constants[0]))

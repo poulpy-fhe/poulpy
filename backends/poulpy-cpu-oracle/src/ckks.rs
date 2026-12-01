@@ -234,7 +234,6 @@ macro_rules! impl_oracle_ckks_standard {
         ::poulpy_ckks::impl_ckks_bootstrapping_reference_full!($be);
         ::poulpy_ckks::impl_ckks_fold_layout_reference_full!($be);
         ::poulpy_ckks::impl_ckks_fold_reference_full!($be);
-        ::poulpy_ckks::impl_ckks_complex_polynomial_evaluation_reference_full!($be);
         ::poulpy_ckks::impl_ckks_dft_reference_full!($be);
         ::poulpy_ckks::impl_ckks_dft_matrix_reference_full!($be);
         ::poulpy_ckks::impl_ckks_ci_ring_map_reference_full!($be);

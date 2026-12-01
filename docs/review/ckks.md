@@ -111,7 +111,7 @@
 
 - **Depth from core's model.** Degree and depth selection uses core's model, never a local formula.
 - **`consumed_bits` is the budget prediction.** Every compiled plan or approximation exposes `consumed_bits()` from its evaluation's accounting, the evaluation checks it before any write, and a budget change updates it and its pinned tests.
-- **Shared scratch bound.** Polynomial evaluation has no query of its own, so anything new inside it updates the shared all-operations bound, which takes each query at both rings.
+- **Polynomial evaluation queries.** Polynomial evaluation is sized by its own queries, `ckks_eval_poly[_from_power_basis]_tmp_bytes` and `ckks_eval_poly_factored_tmp_bytes`, which every composition over it (EvalMod, approximation, LUT, poulpy-libm) takes beside its own terms; the shared all-operations bound does not cover it; `ckks_eval_poly_from_power_basis_tmp_bytes` takes the first power's layout for every power of the basis, and its method refuses a power wider than the first.
 - **Approximation entry points.** A host fitting or selection entry point validates every scalar argument first and documents its callbacks as pure.
 
 ## 14. Containers, secrets and serialization

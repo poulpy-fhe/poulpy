@@ -60,12 +60,11 @@ use crate::{
     CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextInfos, GLWEPlaintextMeta, ReplicatedLayout, Scale, SetCKKSInfos,
     SetGLWEPlaintextInfos, SlotLayout, SlotsKind,
     api::{
-        CKKSAddManyOps, CKKSAddOps, CKKSAffineOps, CKKSAllOpsTmpBytes, CKKSBootstrappingOps, CKKSCIRingMapOps,
-        CKKSComplexPolynomialEvaluationOps, CKKSConjugateOps, CKKSCopyOps, CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory,
-        CKKSDFTOps, CKKSDecryptOps, CKKSDotProductOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSEncryptOps,
-        CKKSEvalModOps, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory, CKKSLinearTransformationOps, CKKSModuleInfos,
-        CKKSMulAddOps, CKKSMulOps, CKKSMulSubOps, CKKSPolynomialEvaluationOps, CKKSReplicatedOps,
-        CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
+        CKKSAddManyOps, CKKSAddOps, CKKSAffineOps, CKKSBootstrappingOps, CKKSCIRingMapOps, CKKSConjugateOps, CKKSCopyOps,
+        CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSDecryptOps, CKKSDotProductOps, CKKSEncodingHostOps,
+        CKKSEncodingOps, CKKSEncodingScalar, CKKSEncryptOps, CKKSEvalModOps, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory,
+        CKKSLinearTransformationOps, CKKSModuleInfos, CKKSMulAddOps, CKKSMulOps, CKKSMulSubOps, CKKSPolynomialEvaluationOps,
+        CKKSReplicatedOps, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
     },
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeyWidths, BootstrappingKeysLayout, BootstrappingKeysPrepared,
@@ -82,10 +81,10 @@ use crate::{
     test_suite::CKKSTestParams,
 };
 
-const LOG_DELTA: usize = 20;
-const LOG_K: u8 = 2;
+pub(crate) const LOG_DELTA: usize = 20;
+pub(crate) const LOG_K: u8 = 2;
 
-fn layout() -> ReplicatedLayout {
+pub(crate) fn layout() -> ReplicatedLayout {
     ShapingUnit::U32_45.layout(LOG_K).unwrap()
 }
 
@@ -1183,15 +1182,14 @@ fn coefficients<F: TestScalar>(len: usize, shift: usize) -> Vec<F> {
 
 /// An encrypted batch of real inputs in `[-1, 1]`, and the setup of a
 /// polynomial evaluation on it with constants at the ciphertext scale.
-struct PolynomialSetup<BE: Backend, F, Rg: Ring = Standard> {
-    sk: GLWESecretPrepared<BE::OwnedBuf, BE, Rg>,
-    tsk: poulpy_core::layouts::GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg>,
-    xs: Vec<F>,
-    x: CKKSCiphertextOwned<BE, Rg>,
-    out: CKKSCiphertextOwned<BE, Rg>,
-    coeff_meta: CoeffsMeta,
-    scratch: ScratchOwned<BE>,
-    encoding: ScratchOwned<BE>,
+pub(crate) struct PolynomialSetup<BE: Backend, F, Rg: Ring = Standard> {
+    pub(crate) sk: GLWESecretPrepared<BE::OwnedBuf, BE, Rg>,
+    pub(crate) tsk: poulpy_core::layouts::GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg>,
+    pub(crate) xs: Vec<F>,
+    pub(crate) x: CKKSCiphertextOwned<BE, Rg>,
+    pub(crate) out: CKKSCiphertextOwned<BE, Rg>,
+    pub(crate) coeff_meta: CoeffsMeta,
+    pub(crate) encoding: ScratchOwned<BE>,
 }
 
 /// `params` with its keys `MAX_PASS_BITS` wider: a shaped product looks its tensor key up its shaping depth above its
@@ -1203,7 +1201,7 @@ fn shaped_key_params(params: &CKKSTestParams) -> CKKSTestParams {
     }
 }
 
-fn polynomial_setup<BE, F, Rg: Ring>(
+pub(crate) fn polynomial_setup<BE, F, Rg: Ring>(
     params: &CKKSTestParams,
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
@@ -1229,7 +1227,6 @@ where
     let x = encrypt_batch(params, module, &sk, slot_layout, (&xs, &zero), LOG_DELTA, k, 1)?;
     let out = alloc_ct(params, module, k);
     let coeff_prec = ckks_spec(params.n, params.base2k, LOG_DELTA, 10);
-    let scratch = ScratchOwned::<BE>::alloc(module.ckks_all_ops_tmp_bytes(&x, &coeff_prec, &key_params.tsk_layout()));
     let encoding = ScratchOwned::<BE>::alloc(module.ckks_encoding_host_tmp_bytes(params.n));
     let mut coeff_meta = CoeffsMeta::from(coeff_prec);
     coeff_meta.meta.slot_layout = slot_layout;
@@ -1240,7 +1237,6 @@ where
         x,
         out,
         coeff_meta,
-        scratch,
         encoding,
     })
 }
@@ -1272,7 +1268,10 @@ where
     let bsgs = poly
         .encode_bsgs(host_module, base2k, setup.coeff_meta)?
         .map_baby_steps_ref(|pt| upload_pt(module, pt));
-    module.ckks_eval_poly_real_const_coeffs(&mut setup.out, &setup.x, &bsgs, &setup.tsk, &mut setup.scratch.borrow())?;
+    let bytes = module.ckks_eval_poly_tmp_bytes(&setup.out, &setup.x, &bsgs, &setup.tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly(&mut setup.out, &setup.x, &bsgs, &setup.tsk, s)
+    })?;
     assert_eq!(setup.out.slot_layout(), slot_layout, "{case:?}");
     let got = decrypt_batch::<BE, F, Rg>(params, module, &setup.sk, &setup.out, len);
     let want: Vec<F> = setup.xs.iter().map(|&x| poly.evaluate(x)).collect();
@@ -1291,7 +1290,7 @@ where
     for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
     F: TestScalar,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSPolynomialEvaluationOps<BE>,
 {
     let len = 1 << LOG_K;
     let mut setup = polynomial_setup::<BE, F, Standard>(params, module, host_module, slot_layout)?;
@@ -1300,7 +1299,10 @@ where
     let bsgs = poly
         .encode_bsgs(host_module, base2k, setup.coeff_meta)?
         .map_baby_steps_ref(|pt| upload_pt(module, pt));
-    module.ckks_eval_poly_complex_const_coeffs(&mut setup.out, &setup.x, &bsgs, &setup.tsk, &mut setup.scratch.borrow())?;
+    let bytes = module.ckks_eval_poly_tmp_bytes(&setup.out, &setup.x, &bsgs, &setup.tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly(&mut setup.out, &setup.x, &bsgs, &setup.tsk, s)
+    })?;
     assert_eq!(setup.out.slot_layout(), slot_layout);
     let got = decrypt_batch::<BE, F, Standard>(params, module, &setup.sk, &setup.out, len);
     let want: (Vec<F>, Vec<F>) = setup.xs.iter().map(|&x| poly.evaluate(x)).unzip();
@@ -1316,7 +1318,7 @@ where
     BE: TestContextBackend,
     for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + CKKSPolynomialEvaluationOps<BE>,
     F: TestScalar,
     E: ReimNew<F>,
 {
@@ -1376,8 +1378,8 @@ where
     // Refused at entry, before any work or scratch check.
     refused!(
         Rg,
-        "ckks_eval_poly_real_const_coeffs",
-        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_real_const_coeffs(&mut out, &x, &bsgs, &tsk, s)),
+        "ckks_eval_poly",
+        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly(&mut out, &x, &bsgs, &tsk, s)),
         [out, x]
     );
     // Constants of the full layout.
@@ -1390,8 +1392,8 @@ where
         .map_baby_steps_ref(|pt| upload_pt(module, pt));
     refused!(
         Rg,
-        "ckks_eval_poly_real_const_coeffs",
-        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_real_const_coeffs(&mut out, &x, &plain, &tsk, s)),
+        "ckks_eval_poly",
+        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly(&mut out, &x, &plain, &tsk, s)),
         [out, x]
     );
     Ok(())
@@ -1441,11 +1443,9 @@ where
             })
             .collect::<Result<Vec<_>>>()
     })?;
-    // Polynomial evaluation has no query of its own: it runs on exactly the shared bound.
-    let coeff_prec = ckks_spec(params.n, params.base2k, LOG_DELTA, 10);
-    let bytes = module.ckks_all_ops_tmp_bytes(&setup.x, &coeff_prec, &shaped_key_params(&params).tsk_layout());
+    let bytes = module.ckks_eval_poly_tmp_bytes(&setup.out, &setup.x, &bsgs, &setup.tsk);
     with_scratch::<BE, _>(bytes, |s| {
-        module.ckks_eval_poly_real_const_coeffs(&mut setup.out, &setup.x, &bsgs, &setup.tsk, s)
+        module.ckks_eval_poly(&mut setup.out, &setup.x, &bsgs, &setup.tsk, s)
     })?;
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &setup.sk, &setup.out, len);
     let want: Vec<F> = setup.xs.iter().map(|&x| poly.evaluate(x)).collect();

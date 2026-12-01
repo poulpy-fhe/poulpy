@@ -51,7 +51,6 @@ pub(super) struct Setup<BE: TestContextBackend> {
     pub(super) keys: std::collections::HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE>>,
     pub(super) composite: SignComposite<f64, Pt<BE>>,
     pub(super) bounds: [Pt<BE>; 2],
-    pub(super) coeff_meta: CKKSLayout,
 }
 
 impl<BE: TestContextBackend> Setup<BE>
@@ -107,7 +106,6 @@ where
             keys,
             composite: composite.map_plaintexts(|pt| upload_pt(module, pt)),
             bounds,
-            coeff_meta,
         }
     }
 
@@ -365,38 +363,37 @@ where
     let (tsk, keys, comp, bounds) = (&setup.tsk, &setup.keys, &setup.composite, &setup.bounds);
     let tl = setup.params.tsk_layout();
     let al = setup.params.atk_layout();
-    let cm = setup.coeff_meta;
 
     for k in setup.widths() {
         let layout = setup.layout(k);
         let l = |op: &str| format!("{op} at res.k = {k}");
-        let sign_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_sign_tmp_bytes(r, &a, &cm, &tl, &al);
+        let sign_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_sign_tmp_bytes(r, &a, comp, &tl, &al);
         check_exact(&l("ckks_sign"), module, &layout, sign_q, |r, s| {
             module.ckks_sign(r, &a, comp, tsk, keys, s)
         });
         check_exact(&l("ckks_step"), module, &layout, sign_q, |r, s| {
             module.ckks_step(r, &a, comp, tsk, keys, s)
         });
-        let cmp_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &b, &cm, &tl, &al);
+        let cmp_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &b, comp, &tl, &al);
         check_exact(&l("ckks_fmax"), module, &layout, cmp_q, |r, s| {
             module.ckks_fmax(r, &a, &b, comp, tsk, keys, s)
         });
         check_exact(&l("ckks_fmin"), module, &layout, cmp_q, |r, s| {
             module.ckks_fmin(r, &a, &b, comp, tsk, keys, s)
         });
-        let max_pt_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &bounds[0], &cm, &tl, &al);
+        let max_pt_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &bounds[0], comp, &tl, &al);
         check_exact(&l("ckks_fmax by a plaintext"), module, &layout, max_pt_q, |r, s| {
             module.ckks_fmax(r, &a, &bounds[0], comp, tsk, keys, s)
         });
-        let min_pt_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &bounds[1], &cm, &tl, &al);
+        let min_pt_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_comparison_tmp_bytes(r, &a, &bounds[1], comp, &tl, &al);
         check_exact(&l("ckks_fmin by a plaintext"), module, &layout, min_pt_q, |r, s| {
             module.ckks_fmin(r, &a, &bounds[1], comp, tsk, keys, s)
         });
-        let clamp_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_clamp_tmp_bytes(r, &a, &cm, &tl, &al);
+        let clamp_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_clamp_tmp_bytes(r, &a, comp, &tl, &al);
         check_exact(&l("ckks_clamp"), module, &layout, clamp_q, |r, s| {
             module.ckks_clamp(r, &a, &bounds[0], &bounds[1], comp, tsk, keys, s)
         });
-        let pred_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_predicate_tmp_bytes(r, &a, &b, &cm, &tl, &al);
+        let pred_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_predicate_tmp_bytes(r, &a, &b, comp, &tl, &al);
         check_exact(&l("ckks_fabs"), module, &layout, pred_q, |r, s| {
             module.ckks_fabs(r, &a, comp, tsk, keys, s)
         });
@@ -442,11 +439,11 @@ where
             |r| module.ckks_sum_slots_tmp_bytes(r, &a, &al),
             |r, s| module.ckks_sum_slots(r, &a, keys, s),
         );
-        let fmax_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_fmax_slots_tmp_bytes(r, &a, &cm, &tl, &al);
+        let fmax_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_fmax_slots_tmp_bytes(r, &a, comp, &tl, &al);
         check_exact(&l("ckks_fmax_slots"), module, &layout, fmax_q, |r, s| {
             module.ckks_fmax_slots(r, &a, comp, tsk, keys, s)
         });
-        let fmin_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_fmin_slots_tmp_bytes(r, &a, &cm, &tl, &al);
+        let fmin_q = |r: &CKKSCiphertextOwned<BE>| module.ckks_fmin_slots_tmp_bytes(r, &a, comp, &tl, &al);
         check_exact(&l("ckks_fmin_slots"), module, &layout, fmin_q, |r, s| {
             module.ckks_fmin_slots(r, &a, comp, tsk, keys, s)
         });
@@ -487,7 +484,6 @@ where
     let (tsk, keys, comp) = (&setup.tsk, &setup.keys, &setup.composite);
     let tl = setup.params.tsk_layout();
     let al = setup.params.atk_layout();
-    let cm = setup.coeff_meta;
 
     for k in setup.widths() {
         let layout = setup.layout(k);
@@ -543,7 +539,7 @@ where
             |c| module.ckks_rsqrt_assign_tmp_bytes(c, &b, &tl),
             |c, s| module.ckks_rsqrt_assign(r, c, &b, tsk, s),
         );
-        let dom_q = |c: &CKKSCiphertextOwned<BE>| module.ckks_inverse_domain_tmp_bytes(c, &cm, &tl, &al);
+        let dom_q = |c: &CKKSCiphertextOwned<BE>| module.ckks_inverse_domain_tmp_bytes(c, comp, &tl, &al);
         check_exact_in_place(&l("ckks_inverse_positive_domain_assign"), module, make, dom_q, |c, s| {
             module.ckks_inverse_positive_domain_assign(iters, c, tsk, s)
         });

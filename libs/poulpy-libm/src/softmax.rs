@@ -15,7 +15,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, CKKSLayout, CKKSModuleInfos, SetCKKSInfos,
+    CKKSCtBounds, CKKSLayout, CKKSModuleInfos, SetCKKSInfos,
     api::{CKKSAddOps, CKKSCopyOps, CKKSMulOps},
     layouts::{CKKSPlaintext, CKKSPlaintextVecHostCodec, CKKSScalar, ScratchArenaTakeCKKSCiphertext},
     polynomial::SplitStrategy,
@@ -197,7 +197,7 @@ pub trait CKKSSoftmaxOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos;
 
@@ -248,7 +248,7 @@ where
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos,
     {

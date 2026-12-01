@@ -124,8 +124,7 @@ which register both rings, or one from their ring arm beside a family of the oth
 ring written by hand. Tensoring, strided digit products, encoding transforms,
 encapsulated ModUp and its first factor remain explicit per-type choices, as do the
 standard-only families (`hal_impl_vec_znx_monomial!`, LWE conversion, packing,
-rotate, `mul_xp_minus_one`, and in CKKS conjugation, `i`, complex polynomial
-evaluation, the DFT and its matrices, bootstrapping, PaCo and SHIP with their
+rotate, `mul_xp_minus_one`, and in CKKS conjugation, `i`, the DFT and its matrices, bootstrapping, PaCo and SHIP with their
 coefficient encodings), which take standard-ring operands only, and the families
 crossing the rings: the conjugate-invariant embedding and trace (`hal_impl_vec_znx_ci!`
 beside an empty `HalScalarZnxCIImpl`, and their core and CKKS forms), which take one
