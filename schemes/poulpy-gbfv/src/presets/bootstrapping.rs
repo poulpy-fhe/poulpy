@@ -43,7 +43,10 @@
 use anyhow::{Result, anyhow};
 use poulpy_core::{
     Distribution,
-    layouts::{Dnum, GLWEAutomorphismKeyLayout, GLWELayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, Rank, TorusPrecision},
+    layouts::{
+        Dnum, GGLWELayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, Rank,
+        TorusPrecision,
+    },
     security::{RlweParams, SecretSpec, ValidateSecurity},
 };
 use poulpy_hal::layouts::Module;
@@ -372,10 +375,11 @@ impl GBFVBootstrappingPreset {
     /// polynomial `t_k` bits wide; an insecure set skips the validation.
     fn keys_layout_for(&self, galois: &[i64], t_k: TorusPrecision) -> Result<GBFVBootstrappingKeysLayout> {
         let layout: GLWELayout = self.layout();
-        let switching_key = |dnum: usize, digit: usize, aux: usize| GLWESwitchingKeyLayout {
+        let digits = |k: usize, digit: usize| GGLWELayout::dnum_for_input(TorusPrecision(k as u32), TorusPrecision(digit as u32));
+        let switching_key = |dnum: Dnum, digit: usize, aux: usize| GLWESwitchingKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
-            dnum: Dnum(dnum as u32),
+            dnum,
             k_aux: TorusPrecision(aux as u32),
             k_digit: TorusPrecision(digit as u32),
             k_offset: TorusPrecision(0),
@@ -403,13 +407,13 @@ impl GBFVBootstrappingPreset {
             tensor_key: GLWETensorKeyLayout {
                 n: layout.n,
                 base2k: layout.base2k,
-                dnum: Dnum(tensor_k.div_ceil(self.tensor_digit) as u32),
+                dnum: digits(tensor_k, self.tensor_digit),
                 k_aux: TorusPrecision(self.tensor_aux as u32),
                 rank: layout.rank,
                 k_digit: TorusPrecision(self.tensor_digit as u32),
             },
-            dense_to_sparse: switching_key(self.sparse_k.div_ceil(self.sparse_digit), self.sparse_digit, self.sparse_aux),
-            sparse_to_dense: switching_key(self.dnum, self.key_digit, self.key_aux),
+            dense_to_sparse: switching_key(digits(self.sparse_k, self.sparse_digit), self.sparse_digit, self.sparse_aux),
+            sparse_to_dense: switching_key(Dnum(self.dnum as u32), self.key_digit, self.key_aux),
         };
         if self.secure {
             let secrets: GBFVBootstrappingSecrets = self.secrets();
