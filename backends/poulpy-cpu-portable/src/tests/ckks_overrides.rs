@@ -915,6 +915,16 @@ impl GLWECopy<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
             .take_region(CORE_COPY_WORKSPACE + (layout.0.as_usize() + layout.1) * 64);
         GLWECopy::glwe_copy(self.module, res, a, &mut remaining)
     }
+    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize {
+        <_ as GLWECopy<_, Standard>>::glwe_int_copy_tmp_bytes(self.module, res, a)
+    }
+    fn glwe_int_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, OverrideBackend>)
+    where
+        R: GLWEToBackendMut<OverrideBackend, Standard> + poulpy_core::layouts::IntPolyInfos,
+        A: GLWEToBackendRef<OverrideBackend, Standard> + poulpy_core::layouts::IntPolyInfos,
+    {
+        GLWECopy::glwe_int_copy(self.module, res, a, scratch)
+    }
 }
 
 impl GLWEShift<OverrideBackend, Standard> for CoreQueryOverrides<'_> {

@@ -811,6 +811,18 @@ pub trait GLWECopy<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg>;
+
+    /// Scratch of [`Self::glwe_int_copy`] for the given destination and source layouts.
+    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize;
+
+    /// Writes into `res` the integer polynomial `a` holds, the integer its digits sum to at its
+    /// [`encoded_k`](IntPolyInfos::encoded_k) and radix, at the encoded width and radix of `res`, modulo
+    /// `2^res.encoded_k()`: each column of `a` scaled by `2^(a.encoded_k() - res.encoded_k())`, exactly, and normalized
+    /// into `res`, which is canonical. `res` and `a` share their degree and rank.
+    fn glwe_int_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
+    where
+        R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<BE, Rg> + IntPolyInfos;
 }
 
 /// Copies the first `res.dnum()` rows of a GGLWE into a GGLWE of the same gadget

@@ -726,6 +726,16 @@ pub unsafe trait GLWECopyImpl<Rg: Ring = Standard>: Backend {
     where
         R: GLWEToBackendMut<Self, Rg>,
         A: GLWEToBackendRef<Self, Rg>;
+
+    /// Scratch bound of [`Self::glwe_int_copy`]; may report less than the reference, never less than the body takes.
+    fn glwe_int_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(module: &Module<Self>, res: &R, a: &A) -> usize;
+
+    /// Reproduces [`glwe_int_copy_reference`](crate::reference::operations::GLWECopyReference::glwe_int_copy_reference)
+    /// bit for bit, within [`Self::glwe_int_copy_tmp_bytes`]; free in kernels and scratch use.
+    fn glwe_int_copy<R, A>(module: &Module<Self>, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, Self>)
+    where
+        R: GLWEToBackendMut<Self, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<Self, Rg> + IntPolyInfos;
 }
 
 /// Backend-provided GGLWE copy operations.

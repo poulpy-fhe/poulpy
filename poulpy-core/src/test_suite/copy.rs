@@ -10,12 +10,17 @@ use poulpy_hal::{
 use crate::test_suite::poisoned_scratch;
 use crate::{
     GLWEAdd, GLWECopy, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
-    layouts::{GLWE, GLWEAlloc, GLWEInfos, LWEInfos, SetK},
+    layouts::{GLWE, GLWEAlloc, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, IntPolyInfos, LWEInfos, SetK},
     test_suite::noise::glwe_tensor::assert_canonical,
 };
 
 /// Decode the centered digits independently of the normalization implementation.
 fn numerator<Rg: Ring>(data: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, j: usize, base: usize, k: usize) -> i128 {
+    digit_sum(data, col, j, base, k).rem_euclid(1i128 << k)
+}
+
+/// The integer the digits of coefficient `j` sum to at the width `k`, not reduced.
+fn digit_sum<Rg: Ring>(data: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, j: usize, base: usize, k: usize) -> i128 {
     let mut value = 0i128;
     for limb in 0..k.div_ceil(base) {
         let digit = i128::from(data.at(col, limb)[j]);
@@ -26,7 +31,64 @@ fn numerator<Rg: Ring>(data: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, j: 
             digit >> (position - k)
         };
     }
-    value.rem_euclid(1i128 << k)
+    value
+}
+
+/// An integer plaintext copied across radices and widths: each coefficient, the integer the source's digits sum to at
+/// its encoded width, modulo the destination's encoded width, written canonical over stale digits.
+pub fn test_glwe_int_copy<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
+where
+    BE::OwnedBuf: HostDataMut,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+    Module<BE>: GLWECopy<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let base = params.base2k;
+    let half = 1i64 << (base - 1);
+    // Extremal digits, carries and both signs.
+    let digits = [-half, -half + 1, -9, -8, -7, -1, 0, 1, 7, 8, 9, half - 1];
+    for src_k in [2 * base - 3, 2 * base] {
+        let mut src: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(base.into(), src_k.into());
+        let src_w = src.encoded_k().as_usize();
+        for limb in 0..src_w / base {
+            for (j, coeff) in src.data.at_mut(0, limb).iter_mut().enumerate() {
+                *coeff = digits[(j + limb * 5) % digits.len()];
+            }
+        }
+        let integer = |j: usize| digit_sum(&src.data, 0, j, base, src_w);
+        for dst_base in [base - 1, base, base + 1] {
+            for dst_k in [base - 3, base, src_w, src_w + base] {
+                let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> =
+                    module.glwe_plaintext_alloc(dst_base.into(), dst_k.into());
+                let dst_w = dst.encoded_k().as_usize();
+                // The exact decoding holds 127 bits.
+                if dst_w.max(src_w) > 120 {
+                    continue;
+                }
+                for limb in 0..dst.max_size() {
+                    dst.data.at_mut(0, limb).fill(half - 1);
+                }
+                let tmp_bytes = module.glwe_int_copy_tmp_bytes(&dst, &src);
+                module.glwe_int_copy(&mut dst, &src, &mut poisoned_scratch::<BE>(tmp_bytes).borrow());
+                let bound = 1i64 << (dst_base - 1);
+                for j in 0..params.n {
+                    assert_eq!(
+                        numerator(&dst.data, 0, j, dst_base, dst_w),
+                        integer(j).rem_euclid(1i128 << dst_w),
+                        "src_k={src_k} dst_base={dst_base} dst_k={dst_k} j={j}"
+                    );
+                    for limb in 0..dst.max_size() {
+                        let digit = dst.data.at(0, limb)[j];
+                        assert!(
+                            (-bound..bound).contains(&digit),
+                            "non-canonical digit {digit}: dst_base={dst_base} dst_k={dst_k} limb={limb}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn test_glwe_copy<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
