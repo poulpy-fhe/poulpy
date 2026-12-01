@@ -106,7 +106,7 @@ impl Params {
             rotation_key: key.into(),
             tensor_key: key.into(),
         };
-        params.validate_security(DENSE_SECRET)?;
+        params.validate_security_128(DENSE_SECRET)?;
         Ok(params)
     }
 

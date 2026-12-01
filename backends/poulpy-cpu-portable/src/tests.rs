@@ -130,7 +130,7 @@ fn bootstrapping_presets_take_the_backend_radix() {
             );
             assert_eq!(adapted.plan().c2s_guard_bits(), preset.plan().c2s_guard_bits());
             // Building the adapted preset validated its keys at the new radix.
-            assert_eq!(adapted.validate_security(adapted.dense_secret()), Ok(()));
+            assert_eq!(adapted.validate_security_128(adapted.dense_secret()), Ok(()));
         }
     }
 }

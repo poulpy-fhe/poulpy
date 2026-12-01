@@ -15,7 +15,7 @@
 //! A layout that defines moduli implements [`ValidateSecurity`]: it lists each
 //! [`Modulus`] it holds with the secret its samples are encrypted under, given the
 //! secrets it is used with, and [`validate`] checks every entry of the list against
-//! the table. [`ValidateSecurity::validate_security`] validates at 128 bits against
+//! the table. [`ValidateSecurity::validate_security_128`] validates at 128 bits against
 //! [`RlweParams`] under a secret or its [`SecretSpec`], and
 //! [`ValidateSecurity::validate_security_against`] at any target of any table.
 //!
@@ -33,7 +33,7 @@
 //!     rank: Rank(1),
 //! };
 //! let secret = SecretSpec::new(1 << 15, Distribution::TernaryFixed(1024));
-//! assert!(ct.validate_security(secret).is_ok());
+//! assert!(ct.validate_security_128(secret).is_ok());
 //! ```
 //!
 //! # What is checked
@@ -280,7 +280,7 @@ pub trait ValidateSecurity {
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security(&self, secret: impl Into<SecretSpec>) -> Result<()>
+    fn validate_security_128(&self, secret: impl Into<SecretSpec>) -> Result<()>
     where
         Self: ValidateSecurity<Secrets = SecretSpec>,
     {
@@ -507,10 +507,10 @@ mod tests {
         let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
         let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
         let guard = max_log_q as u32 - 80;
-        assert_eq!(key(guard, 0).validate_security(secret), Ok(()));
+        assert_eq!(key(guard, 0).validate_security_128(secret), Ok(()));
         for wider in [key(guard + 1, 0), key(guard, 1)] {
             assert_eq!(
-                wider.validate_security(secret),
+                wider.validate_security_128(secret),
                 Err(CoreError::SecurityBoundExceeded {
                     target_bits: 128,
                     secret,
@@ -527,7 +527,7 @@ mod tests {
             rank: Rank(1),
         };
         assert_eq!(
-            ct.validate_security(secret),
+            ct.validate_security_128(secret),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret,
@@ -577,7 +577,7 @@ mod tests {
         // The bound at 2^13 is looser than that of the 2^12 key.
         let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(1024));
         assert_eq!(
-            key(25, 0).validate_security(secret),
+            key(25, 0).validate_security_128(secret),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 128,
                 secret,
@@ -590,6 +590,6 @@ mod tests {
             ..key(25, 0)
         };
         let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
-        assert_eq!(larger.validate_security(subring), Ok(()));
+        assert_eq!(larger.validate_security_128(subring), Ok(()));
     }
 }

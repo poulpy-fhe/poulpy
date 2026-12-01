@@ -181,9 +181,9 @@ mod tests {
         let params = crate::params::Params::new().unwrap();
         let boot = &params.bootstrapping;
         assert_eq!((boot.input_k, boot.output_k, boot.raised_k), (125, 203, 624));
-        assert_eq!(params.validate_security(DENSE_SECRET), Ok(()));
+        assert_eq!(params.validate_security_128(DENSE_SECRET), Ok(()));
         // A lighter client secret is bounded below the raised width.
         let light = poulpy_core::security::SecretSpec::new(1 << LOG_N, poulpy_core::Distribution::TernaryFixed(64));
-        assert!(params.validate_security(light).is_err());
+        assert!(params.validate_security_128(light).is_err());
     }
 }

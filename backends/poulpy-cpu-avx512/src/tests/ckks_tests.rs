@@ -111,7 +111,7 @@ mod bootstrapping_presets {
             let adapted = preset_for_backend::<crate::NTT3x42Ifma>(&preset).unwrap();
             assert_eq!(adapted.base2k(), 56);
             // Building the adapted preset validated its keys at the new radix.
-            assert_eq!(adapted.validate_security(adapted.dense_secret()), Ok(()));
+            assert_eq!(adapted.validate_security_128(adapted.dense_secret()), Ok(()));
         }
     }
 

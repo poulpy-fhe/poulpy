@@ -106,7 +106,7 @@ impl Client {
                 .max(GLWETensorKeyEncryptSk::<Host, Standard>::glwe_tensor_key_encrypt_sk_tmp_bytes(module, tsk)),
         );
         // Every modulus under the secret actually drawn.
-        params.validate_security(&self.sk_raw)?;
+        params.validate_security_128(&self.sk_raw)?;
         let bootstrapping = boot.plan.generate_keys(
             module,
             &self.sk_raw,
