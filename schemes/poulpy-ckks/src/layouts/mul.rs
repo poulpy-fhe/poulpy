@@ -1,12 +1,17 @@
 //! Prepared operands for hoisted CKKS `ct×ct` multiplication.
 
 use crate::CKKSInfos;
-use poulpy_core::layouts::{
-    Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
+use poulpy_core::{
+    GLWELeftOperand, GLWELeftOperandRef,
+    layouts::{
+        Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, Rank,
+        TorusPrecision,
+    },
 };
 use poulpy_hal::layouts::{
-    Backend, CnvPVecLBackendRef, CnvPVecLOwned, CnvPVecLToBackendRef, CnvPVecR, CnvPVecRBackendMut, CnvPVecRBackendRef,
-    CnvPVecROwned, CnvPVecRToBackendMut, CnvPVecRToBackendRef, PrepareHint, Ring, ScratchArena, Standard,
+    Backend, CnvPVecL, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecLOwned, CnvPVecLToBackendMut, CnvPVecLToBackendRef,
+    CnvPVecR, CnvPVecRBackendMut, CnvPVecRBackendRef, CnvPVecROwned, CnvPVecRToBackendMut, CnvPVecRToBackendRef, PrepareHint,
+    Ring, ScratchArena, Standard,
 };
 use std::marker::PhantomData;
 
@@ -95,19 +100,66 @@ pub(crate) fn prepared_shape<BE: Backend>(infos: &impl GLWEInfos) -> (usize, usi
     )
 }
 
-/// The convolution storage of a right operand carved from scratch for the widest source it is prepared from, viewed at
-/// the shape of its last preparation.
-pub(crate) struct CnvPVecRSlot<'a, BE: Backend + 'a, Rg: Ring> {
+/// The convolution storage of an operand carved from scratch for the widest source it is prepared from, viewed at the
+/// shape of its last preparation: a right operand's on [`Right`], a left operand's on [`Left`].
+pub(crate) struct CnvPVecSlot<'a, BE: Backend + 'a, Rg: Ring, S> {
     buf: BE::BufMut<'a>,
     n: usize,
     cols: usize,
     size: usize,
-    _ring: PhantomData<Rg>,
+    _side: PhantomData<(Rg, S)>,
 }
 
-impl<'a, BE: Backend + 'a, Rg: Ring> CnvPVecRSlot<'a, BE, Rg> {
+/// The convolution layout a [`CnvPVecSlot`] views its storage as.
+pub(crate) trait CnvSide {
+    /// Bytes of an operand of degree `n`, `cols` columns and `size` limbs under [`PrepareHint::Reuse`].
+    fn bytes_of<BE: Backend>(n: usize, cols: usize, size: usize) -> usize;
+}
+
+/// A [`CnvPVecR`], the right operand of a product.
+pub(crate) struct Right;
+
+/// A [`CnvPVecL`], the left operand of a product.
+pub(crate) struct Left;
+
+impl CnvSide for Right {
+    fn bytes_of<BE: Backend>(n: usize, cols: usize, size: usize) -> usize {
+        BE::cnv_pvec_right_bytes_of(n, cols, size, PrepareHint::Reuse)
+    }
+}
+
+impl CnvSide for Left {
+    fn bytes_of<BE: Backend>(n: usize, cols: usize, size: usize) -> usize {
+        BE::cnv_pvec_left_bytes_of(n, cols, size, PrepareHint::Reuse)
+    }
+}
+
+pub(crate) type CnvPVecRSlot<'a, BE, Rg> = CnvPVecSlot<'a, BE, Rg, Right>;
+pub(crate) type CnvPVecLSlot<'a, BE, Rg> = CnvPVecSlot<'a, BE, Rg, Left>;
+
+impl<'a, BE: Backend + 'a, Rg: Ring, S: CnvSide> CnvPVecSlot<'a, BE, Rg, S> {
+    /// An empty slot over `buf`.
+    fn new(buf: BE::BufMut<'a>) -> Self {
+        Self {
+            buf,
+            n: 0,
+            cols: 0,
+            size: 0,
+            _side: PhantomData,
+        }
+    }
+
     fn bytes(&self) -> usize {
-        BE::cnv_pvec_right_bytes_of(self.n, self.cols, self.size, PrepareHint::Reuse)
+        S::bytes_of::<BE>(self.n, self.cols, self.size)
+    }
+
+    /// Views the slot as an operand of degree `n`, `cols` columns and `size` limbs.
+    pub(crate) fn reshape(&mut self, n: usize, cols: usize, size: usize) {
+        assert!(
+            S::bytes_of::<BE>(n, cols, size) <= BE::len_bytes_mut(&self.buf),
+            "the source is wider than the prepared slot"
+        );
+        (self.n, self.cols, self.size) = (n, cols, size);
     }
 }
 
@@ -137,21 +189,68 @@ impl<'a, BE: Backend + 'a, Rg: Ring> CnvPVecRToBackendMut<BE, Rg> for CnvPVecRSl
     }
 }
 
+impl<'a, BE: Backend + 'a, Rg: Ring> CnvPVecLToBackendRef<BE, Rg> for CnvPVecLSlot<'a, BE, Rg> {
+    fn to_backend_ref(&self) -> CnvPVecLBackendRef<'_, BE, Rg> {
+        let bytes = self.bytes();
+        CnvPVecL::from_data(
+            BE::region_ref_mut(&self.buf, 0, bytes),
+            self.n,
+            self.cols,
+            self.size,
+            PrepareHint::Reuse,
+        )
+    }
+}
+
+impl<'a, BE: Backend + 'a, Rg: Ring> CnvPVecLToBackendMut<BE, Rg> for CnvPVecLSlot<'a, BE, Rg> {
+    fn to_backend_mut(&mut self) -> CnvPVecLBackendMut<'_, BE, Rg> {
+        let bytes = self.bytes();
+        CnvPVecL::from_data(
+            BE::region_mut_ref(&mut self.buf, 0, bytes),
+            self.n,
+            self.cols,
+            self.size,
+            PrepareHint::Reuse,
+        )
+    }
+}
+
+impl<'a, BE: Backend + 'a, Rg: Ring> GLWELeftOperandRef<BE, Rg> for CnvPVecLSlot<'a, BE, Rg> {
+    fn to_left_operand<'b>(&'b self) -> GLWELeftOperand<'b, BE, Rg>
+    where
+        BE: 'b,
+    {
+        GLWELeftOperand::Prepared(CnvPVecLToBackendRef::to_backend_ref(self))
+    }
+}
+
+/// `count` slots of `S`, each holding an operand of degree `n`, `cols` columns and `size` limbs or a narrower one,
+/// each wrapped by `wrap`, beside the remaining arena.
+pub(crate) fn take_cnv_pvec_slots<'a, BE: Backend + 'a, Rg: Ring, S: CnvSide, T>(
+    arena: ScratchArena<'a, BE>,
+    count: usize,
+    (n, cols, size): (usize, usize, usize),
+    mut wrap: impl FnMut(CnvPVecSlot<'a, BE, Rg, S>) -> T,
+) -> (Vec<T>, ScratchArena<'a, BE>) {
+    let bytes = S::bytes_of::<BE>(n, cols, size);
+    let mut slots = Vec::with_capacity(count);
+    let mut arena = arena;
+    for _ in 0..count {
+        let (buf, rest) = arena.take_region(bytes);
+        slots.push(wrap(CnvPVecSlot::new(buf)));
+        arena = rest;
+    }
+    (slots, arena)
+}
+
 /// A right operand prepared into scratch.
 pub(crate) type CKKSRightOperandPreparedSlot<'a, BE, Rg> = CKKSRightOperandPrepared<BE, Rg, CnvPVecRSlot<'a, BE, Rg>>;
 
 impl<'a, BE: Backend + 'a, Rg: Ring> CKKSRightOperandPrepared<BE, Rg, CnvPVecRSlot<'a, BE, Rg>> {
-    /// An empty right operand over `buf`, which holds the widest source it is prepared from under
-    /// [`PrepareHint::Reuse`].
-    pub(crate) fn slot(buf: BE::BufMut<'a>) -> Self {
+    /// An empty right operand over `prep`.
+    fn slot(prep: CnvPVecRSlot<'a, BE, Rg>) -> Self {
         Self {
-            prep: CnvPVecRSlot {
-                buf,
-                n: 0,
-                cols: 0,
-                size: 0,
-                _ring: PhantomData,
-            },
+            prep,
             size: 0,
             layout: GLWELayout {
                 n: 0_usize.into(),
@@ -167,45 +266,21 @@ impl<'a, BE: Backend + 'a, Rg: Ring> CKKSRightOperandPrepared<BE, Rg, CnvPVecRSl
     /// Shapes the operand for a preparation from `a`, as one allocated from its infos.
     pub(crate) fn reshape<A: GLWEInfos>(&mut self, a: &A) {
         let (n, cols, size) = prepared_shape::<BE>(a);
-        assert!(
-            BE::cnv_pvec_right_bytes_of(n, cols, size, PrepareHint::Reuse) <= BE::len_bytes_mut(&self.prep.buf),
-            "the source is wider than the prepared slot"
-        );
-        (self.prep.n, self.prep.cols, self.prep.size) = (n, cols, size);
+        self.prep.reshape(n, cols, size);
         self.size = size;
         self.layout = a.glwe_layout();
     }
 }
 
-/// Carving of prepared right operands out of a [`ScratchArena`].
-pub(crate) trait ScratchArenaTakeCKKSRightOperandPrepared<'a, BE: Backend + 'a>: Sized {
-    /// `count` empty right operands, each holding a source of the layout of `infos` or narrower under
-    /// [`PrepareHint::Reuse`], [`CKKSRightOperandPreparedFactory::ckks_right_operand_prepared_bytes_of_from_infos`](crate::api::CKKSRightOperandPreparedFactory::ckks_right_operand_prepared_bytes_of_from_infos)
-    /// bytes each, beside the remaining arena.
-    fn take_ckks_right_operand_prepared_slice_scratch<A: GLWEInfos, Rg: Ring>(
-        self,
-        count: usize,
-        infos: &A,
-    ) -> (Vec<CKKSRightOperandPreparedSlot<'a, BE, Rg>>, Self);
-}
-
-impl<'a, BE: Backend + 'a> ScratchArenaTakeCKKSRightOperandPrepared<'a, BE> for ScratchArena<'a, BE> {
-    fn take_ckks_right_operand_prepared_slice_scratch<A: GLWEInfos, Rg: Ring>(
-        self,
-        count: usize,
-        infos: &A,
-    ) -> (Vec<CKKSRightOperandPreparedSlot<'a, BE, Rg>>, Self) {
-        let (n, cols, size) = prepared_shape::<BE>(infos);
-        let bytes = BE::cnv_pvec_right_bytes_of(n, cols, size, PrepareHint::Reuse);
-        let mut slots = Vec::with_capacity(count);
-        let mut arena = self;
-        for _ in 0..count {
-            let (buf, rest) = arena.take_region(bytes);
-            slots.push(CKKSRightOperandPrepared::slot(buf));
-            arena = rest;
-        }
-        (slots, arena)
-    }
+/// `count` empty right operands, each holding a source of the layout of `infos` or narrower,
+/// [`CKKSRightOperandPreparedFactory::ckks_right_operand_prepared_bytes_of_from_infos`](crate::api::CKKSRightOperandPreparedFactory::ckks_right_operand_prepared_bytes_of_from_infos)
+/// bytes each, beside the remaining arena.
+pub(crate) fn take_ckks_right_operand_prepared_slots<'a, BE: Backend + 'a, Rg: Ring, A: GLWEInfos>(
+    arena: ScratchArena<'a, BE>,
+    count: usize,
+    infos: &A,
+) -> (Vec<CKKSRightOperandPreparedSlot<'a, BE, Rg>>, ScratchArena<'a, BE>) {
+    take_cnv_pvec_slots(arena, count, prepared_shape::<BE>(infos), CKKSRightOperandPrepared::slot)
 }
 
 // The core products read a prepared operand where it is, through its convolution operand.

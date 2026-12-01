@@ -207,18 +207,24 @@ impl<BE: Backend, Rg: Ring> GLWEFactoredOps<BE, Exact<BE, Rg>, Exact<BE, Rg>, Rg
         &self,
         _: &Module<BE>,
         dst: &mut Exact<BE, Rg>,
-        terms: &[(GLWEBackendRef<'_, BE, Rg>, usize, usize)],
+        operands: &[GLWEBackendRef<'_, BE, Rg>],
+        _: &[usize],
+        coefficients: &[usize],
         table: &[Exact<BE, Rg>],
         _: &mut ScratchArena<'_, BE>,
     ) -> Result<bool> {
         if self.fail {
             bail!("policy sentinel");
         }
-        let (true, Some((seed, ..))) = (self.fused, terms.last()) else {
+        let (true, Some(seed)) = (self.fused, operands.last()) else {
             return Ok(false);
         };
         let (_, budget, delta) = read::<BE, Rg>(seed);
-        let sum = terms.iter().map(|(a, _, c)| read::<BE, Rg>(a).0 * table[*c].read().0).sum();
+        let sum = operands
+            .iter()
+            .zip(coefficients)
+            .map(|(a, &c)| read::<BE, Rg>(a).0 * table[c].read().0)
+            .sum();
         dst.write((sum, budget, delta));
         Ok(true)
     }

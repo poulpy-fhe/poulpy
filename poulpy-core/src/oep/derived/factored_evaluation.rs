@@ -14,8 +14,8 @@ use crate::{
 use anyhow::{Result, anyhow, ensure};
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
-/// The allocation every weighted sum lists its terms in.
-type SpareTerms<'s, BE, Rg> = Vec<(GLWEBackendRef<'s, BE, Rg>, usize, usize)>;
+/// The allocation every weighted sum lists its operands in.
+type SpareOperands<'s, BE, Rg> = Vec<GLWEBackendRef<'s, BE, Rg>>;
 
 /// Runs the steps of `encoded` in order, each into the holder the program assigns it: a temporary, written in place
 /// over the value it takes over or reset from the first input, a prepared slot, or `res` for the last step. The default
@@ -68,7 +68,7 @@ where
         tsk,
     };
     let like = inputs[0];
-    let mut spare = SpareTerms::<BE, Rg>::new();
+    let mut spare = SpareOperands::<BE, Rg>::new();
     for (i, step) in program.steps().iter().enumerate() {
         if let Factor::PrepareRight(v) = step.factor {
             let values: Values<'_, A, V, <Ops as GLWEFactoredPrepare<BE, Rg>>::Prepared> = Values {
@@ -160,7 +160,7 @@ impl<BE: Backend, Ops, P, H> Evaluation<'_, BE, Ops, P, H> {
         in_place: bool,
         step: &FactorStep,
         values: &Values<'_, A, V, Ops::Prepared>,
-        spare: &mut SpareTerms<'_, BE, Rg>,
+        spare: &mut SpareOperands<'_, BE, Rg>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -197,23 +197,26 @@ impl<BE: Backend, Ops, P, H> Evaluation<'_, BE, Ops, P, H> {
                 }
                 ops.mul_prepared_assign(module, dst, values.prepared(*b), tsk, scratch)?;
             }
-            Factor::WeightedSum { table, terms, constant } => {
+            Factor::WeightedSum {
+                table,
+                values: terms,
+                coefficients,
+                constant,
+            } => {
                 let plaintexts = self.encoded.table(*table);
                 let mut operands = recycled(std::mem::take(spare));
-                for &(v, c) in terms {
-                    operands.push((values.get(v), v, c));
-                }
-                let fused = ops.try_weighted_sum(module, dst, &operands, plaintexts, scratch)?;
+                operands.extend(terms.iter().map(|&v| values.get(v)));
+                let fused = ops.try_weighted_sum(module, dst, &operands, terms, coefficients, plaintexts, scratch)?;
                 if !fused {
-                    let (seed, ..) = operands.last().ok_or_else(|| anyhow!("empty weighted sum"))?;
+                    let seed = operands.last().ok_or_else(|| anyhow!("empty weighted sum"))?;
                     ops.zero_like(module, dst, seed)?;
                 }
                 if let Some(c) = constant {
                     ops.add_plaintext(module, dst, &plaintexts[*c], scratch)?;
                 }
                 if !fused {
-                    for (a, _, c) in &operands {
-                        ops.mul_add_plaintext(module, dst, a, &plaintexts[*c], scratch)?;
+                    for (a, &c) in operands.iter().zip(coefficients) {
+                        ops.mul_add_plaintext(module, dst, a, &plaintexts[c], scratch)?;
                     }
                 }
                 *spare = recycled(operands);

@@ -1,6 +1,6 @@
 //! Paired polynomial engines, one-shot derived schedules, and EvalMod.
 use super::{
-    helpers::{Snapshot, assert_untagged, fixture_ciphertext, fixture_operand, snapshot, with_scratch},
+    helpers::{Snapshot, assert_untagged, fixture_ciphertext, fixture_operand, fixture_plaintext, snapshot, with_scratch},
     keys::{key_layout, prepared_tensor_key},
 };
 use crate::Scale;
@@ -325,11 +325,14 @@ where
     results
 }
 
-/// Two distinct inputs share a prepared square on both layouts, also below the module degree, beside a product of two
-/// values, a square and a product in place and a final copy, into an aligned, a narrower off-grid and a wider
-/// destination, from inputs of one scale, from inputs of unequal scales, one sparse, from a complex input, from a
-/// flag-clear input and from a second input a limb wider, which a preparation reads.
-fn factored_products<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Snapshot>
+/// Two programs on both layouts, also below the module degree. In the first, two distinct inputs share a prepared
+/// square, beside a product of two values, a square and a product in place, a subtraction, a final copy and a doubling.
+/// In the second, weighted sums of a square and both inputs, with and without their constant, one constant at half the
+/// degree, a zero step, plaintext additions and products by constants added in place. Each runs into an aligned, a
+/// narrower off-grid and a wider destination, from inputs of one scale, from inputs of unequal scales, one sparse, from
+/// a complex input, from a flag-clear input and from a second input a limb wider, which a preparation reads; the second
+/// takes no inputs of unequal scales on the replicated layout, which adds at one scale.
+fn factored_polynomials<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Snapshot>
 where
     BE: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
     Module<BE>: GLWETensorKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg> + GLWEAdd<BE, Rg>,
@@ -356,6 +359,36 @@ where
     )
     .unwrap();
     let poly = plan.bind::<CKKSPlaintextOwned<BE, Rg>>(vec![]).unwrap();
+    let weighted = FactoredPolynomial::new(
+        2,
+        vec![3, 1],
+        vec![
+            FactorStep::new(Factor::Square(0), []),
+            FactorStep::new(
+                Factor::WeightedSum {
+                    table: 0,
+                    values: vec![2, 1, 0],
+                    coefficients: vec![0, 1, 2],
+                    constant: None,
+                },
+                [FactorUpdate::AddPlaintext((1, 0))],
+            ),
+            FactorStep::new(
+                Factor::Zero(1),
+                [FactorUpdate::MulAddPlaintext(3, (0, 1)), FactorUpdate::Add(2)],
+            ),
+            FactorStep::new(
+                Factor::WeightedSum {
+                    table: 0,
+                    values: vec![4, 3],
+                    coefficients: vec![2, 0],
+                    constant: Some(1),
+                },
+                [],
+            ),
+        ],
+    )
+    .unwrap();
     let mut outputs = Vec::new();
     for n in [module.n(), module.n() / 2] {
         // A shaped product relinearizes its shaping depth above the inputs' `k`, which two more digits cover.
@@ -373,6 +406,28 @@ where
             SlotLayout::Full,
             SlotLayout::Replicated(crate::ReplicatedLayout::new(0, 1, &[1, -1, 0, 1]).unwrap()),
         ] {
+            // The constants at the coefficient scale, the last at half the degree.
+            let coeff_meta = CoeffsMeta::from_delta_budget(10, 10);
+            let constant = |n: usize, seed: u8| {
+                let layout = CKKSLayout {
+                    glwe_layout: GLWELayout {
+                        n: n.into(),
+                        base2k: params.base2k.into(),
+                        k: coeff_meta.k,
+                        rank: 0usize.into(),
+                    },
+                    meta: GLWEPlaintextMeta {
+                        slot_layout: slots,
+                        ..coeff_meta.meta
+                    },
+                };
+                fixture_plaintext::<BE, Rg>(module, &layout, seed)
+            };
+            let tables = [
+                vec![constant(n, 41), constant(n, 43), constant(n / 2, 47)],
+                vec![constant(n, 53)],
+            ];
+            let weighted = weighted.bind(tables.iter().map(Vec::as_slice).collect()).unwrap();
             let input_k = 12 * params.base2k + 1;
             let layout = |k: usize, log_delta: usize, log_sparsity: usize, kind: SlotsKind| CKKSLayout {
                 glwe_layout: GLWELayout {
@@ -398,11 +453,16 @@ where
                 let a = fixture_operand(module, &layout(input_k, 10, a_log_sparsity, SlotsKind::Real), 33, a_lazy);
                 let b = fixture_ciphertext(module, &layout(b_k, b_log_delta, 0, b_kind), 97);
                 let inputs = [&a, &b];
-                for out_k in [input_k, input_k - params.base2k - 3, input_k + 2 * params.base2k] {
-                    let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0, SlotsKind::Real), 129);
-                    let bytes = module.ckks_eval_poly_factored_tmp_bytes(&out, &inputs, &poly, &key);
-                    with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly_factored(&mut out, &inputs, &poly, &tsk, s)).unwrap();
-                    outputs.push(snapshot::<BE, _, Rg>(&out));
+                // A replicated layout adds at one scale: its weighted sums take inputs of one scale.
+                let sums = slots == SlotLayout::Full || b_log_delta == 10;
+                for poly in [Some(&poly), sums.then_some(&weighted)].into_iter().flatten() {
+                    for out_k in [input_k, input_k - params.base2k - 3, input_k + 2 * params.base2k] {
+                        let mut out = fixture_ciphertext(module, &layout(out_k, 10, 0, SlotsKind::Real), 129);
+                        let bytes = module.ckks_eval_poly_factored_tmp_bytes(&out, &inputs, poly, &key);
+                        with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly_factored(&mut out, &inputs, poly, &tsk, s))
+                            .unwrap();
+                        outputs.push(snapshot::<BE, _, Rg>(&out));
+                    }
                 }
             }
         }
@@ -416,23 +476,38 @@ where
     BR: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
     BT: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
     F: CKKSEncodingScalar,
-    Module<BR>: CKKSAllOpsTmpBytes<BR> + GLWETensorKeyPreparedFactory<BR, Rg> + GLWEFill<BR, Rg> + GLWEAdd<BR, Rg>,
-    Module<BT>: CKKSAllOpsTmpBytes<BT> + GLWETensorKeyPreparedFactory<BT, Rg> + GLWEFill<BT, Rg> + GLWEAdd<BT, Rg>,
+    Module<BR>: CKKSAllOpsTmpBytes<BR> + GLWETensorKeyPreparedFactory<BR, Rg> + GLWEFill<BR, Rg>,
+    Module<BT>: CKKSAllOpsTmpBytes<BT> + GLWETensorKeyPreparedFactory<BT, Rg> + GLWEFill<BT, Rg>,
 {
     assert_eq!(module_ref.n(), module_test.n());
     let want = real_polynomials::<BR, F, Rg>(params, module_ref);
     assert_untagged("real polynomial", &want);
-    let factored = factored_products::<BR, Rg>(params, module_ref);
-    assert_untagged("factored polynomial", &factored);
-    assert_eq!(
-        factored,
-        factored_products::<BT, Rg>(params, module_test),
-        "factored polynomial parity differs"
-    );
     assert_eq!(
         want,
         real_polynomials::<BT, F, Rg>(params, module_test),
         "real polynomial parity differs"
+    );
+}
+
+/// Checks the public factored evaluator on programs of products and of weighted sums by constants.
+pub fn test_eval_poly_factored_parity<BR, BT, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module_ref: &Module<BR>,
+    module_test: &Module<BT>,
+) where
+    BR: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
+    BT: Backend<ZnxWord = i64> + CKKSPolynomialEvaluationImpl<Rg>,
+    Module<BR>: GLWETensorKeyPreparedFactory<BR, Rg> + GLWEFill<BR, Rg> + GLWEAdd<BR, Rg>,
+    Module<BT>: GLWETensorKeyPreparedFactory<BT, Rg> + GLWEFill<BT, Rg> + GLWEAdd<BT, Rg>,
+{
+    let _scalar = std::marker::PhantomData::<F>;
+    assert_eq!(module_ref.n(), module_test.n());
+    let want = factored_polynomials::<BR, Rg>(params, module_ref);
+    assert_untagged("factored polynomial", &want);
+    assert_eq!(
+        want,
+        factored_polynomials::<BT, Rg>(params, module_test),
+        "factored polynomial parity differs"
     );
 }
 

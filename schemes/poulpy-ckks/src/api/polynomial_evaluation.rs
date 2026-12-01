@@ -10,8 +10,8 @@ pub use poulpy_core::layouts::{BSGSPolynomialInfos, Basis, Parity, PolynomialInp
 
 pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     /// Scratch bytes for [`Self::ckks_eval_poly_from_power_basis`] into `res`, `x`, the first power, standing for
-    /// every power of the basis, none wider than it: the temporaries and prepared right operands of the compiled
-    /// program, folded or not, and its largest operation.
+    /// every power of the basis, which the evaluation refuses wider than it: the temporaries and prepared operands of
+    /// the compiled program, folded or not, and its largest operation.
     fn ckks_eval_poly_from_power_basis_tmp_bytes<R, A, B, T>(&self, res: &R, x: &A, poly: &B, tsk: &T) -> usize
     where
         R: CKKSCtBounds,
@@ -41,12 +41,15 @@ pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     /// Before anything is written: `InvalidOperand` when `poly` has no baby step, an empty one or a basis other than
     /// that of `power_basis`, or when its constants are of another [slot layout](crate::SlotLayout) than the power
     /// basis, `PlaintextDegreeMismatch` for a constant whose degree does not embed into the power basis',
-    /// `InvalidOperand` for a power `power_basis` lacks or of another degree or slot layout than the first, and `Internal` for an arena below the query of the program it runs, with the first power standing for
-    /// every power, sized with the key `tsk` answers for the widest power's product, unchecked, then the refusals of
+    /// `InvalidOperand` for a power `power_basis` lacks, of another degree or slot layout than the first or wider than
+    /// it, `MultiplicationPrecisionUnderflow` for a product the powers' budgets cannot pay,
+    /// `MissingRelinearizationKey` or `RelinearizationKeyTooNarrow` when the program runs a product and `tsk` holds no
+    /// key at the widest width a product decomposes, and `Internal` for an arena below the query of the program it
+    /// runs, with the first power standing for every power, then the refusals of
     /// [`CKKSFactoredPolynomialEvaluationOps::ckks_eval_poly_factored`](crate::api::CKKSFactoredPolynomialEvaluationOps::ckks_eval_poly_factored)
-    /// before any write, `MultiplicationPrecisionUnderflow` included. Then the errors of the evaluation's products and
-    /// additions (`MissingRelinearizationKey` or `RelinearizationKeyTooNarrow`, `InsufficientHomomorphicCapacity`),
-    /// which can come after `res` is written: `res` is untouched only on the first refusals.
+    /// before any write. Then the errors of the evaluation's products and additions
+    /// (`InsufficientHomomorphicCapacity`), which can come after `res` is written: `res` is untouched only on the first
+    /// refusals.
     ///
     /// # Metadata
     ///
@@ -88,10 +91,9 @@ pub trait CKKSPolynomialEvaluationOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// Before any work: `InvalidOperand` when `bsgs` has no baby step or an empty one, or when its constants are of
     /// another slot layout than `src`, `PlaintextDegreeMismatch` for a constant whose degree does not embed into
-    /// `src`'s, and `Internal` for an arena below [`Self::ckks_eval_poly_tmp_bytes`], sized with the key `tsk` answers
-    /// for the product of `src`, unchecked, or, for a polynomial with a product whose key `tsk` does not answer, below the
-    /// transformed input and the powers.
-    /// Then the errors of the input transform and of
+    /// `src`'s, `MissingRelinearizationKey` or `RelinearizationKeyTooNarrow` for a polynomial with a product when `tsk`
+    /// holds no key at the width of the square of `src`, its widest product, and `Internal` for an arena below
+    /// [`Self::ckks_eval_poly_tmp_bytes`], sized with that key. Then the errors of the input transform and of
     /// the power basis' products, which write only temporaries in `scratch`, then those of
     /// [`Self::ckks_eval_poly_from_power_basis`] and, for the transforms times the input, of the
     /// final product by `src`, which can come after `dst` is written: `dst` is untouched only on the errors before

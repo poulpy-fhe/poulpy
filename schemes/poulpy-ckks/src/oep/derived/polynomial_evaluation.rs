@@ -19,10 +19,10 @@ use crate::{
         ensure_baby_steps, ensure_masked_constants, ensure_power_basis, ensure_scratch, unkeyed_layout, widest_product_key_k,
     },
     layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
-    polynomial::program_has_products,
     power_basis::{
         PowerBasis, PowerStorage, ckks_power_product_tmp_bytes, populate_in, populated_powers, power_layout, square_ct_k,
     },
+    reference::{factored_polynomial::ensure_budget, mul::tensor_key_at},
     shaping::MAX_PASS_BITS,
 };
 
@@ -54,9 +54,9 @@ fn plaintext_layout<C: GLWEInfos>(ct: &C, n: usize, size: usize) -> GLWEPlaintex
 }
 
 /// Scratch upper bound for the shaped baby-step linear combination of a replicated layout, for terms of the layout of
-/// `ct` and masked constants of `pt_size` limbs: the larger of the preparation of a power as a left operand, held for
-/// the polynomial, and the wide sum [`GLWEMulPlain::glwe_mul_plain_sum`] writes up to `MAX_PASS_BITS` under
-/// the scale beside the combination or the shaped rounding into the result.
+/// `ct` and masked constants of `pt_size` limbs: the larger of the preparation of a term as a left operand, into a slot
+/// the evaluation carves, and the wide sum [`GLWEMulPlain::glwe_mul_plain_sum`] writes up to `MAX_PASS_BITS` under the
+/// scale beside the combination or the shaped rounding into the result.
 pub(crate) fn eval_shaped_baby_linear_combination_tmp_bytes<BE, M, C, Rg: Ring>(module: &M, ct: &C, pt_size: usize) -> usize
 where
     BE: Backend,
@@ -226,22 +226,15 @@ where
         src.n().as_usize(),
         (0..bsgs.baby_steps()).map(|i| bsgs.baby_step(i)),
     )?;
-    // The input transform and the power products are the products of a polynomial of degree two or more. Their key
-    // is looked up unchecked: each product keeps its own coverage refusal, and an unanswered lookup leaves the arena to
-    // them.
+    // The input transform and the power products are the products of a polynomial of degree two or more, the first of
+    // them decomposing at the widest width, that of the square of `src`.
     let bytes = if bsgs.degree() >= 2 || bsgs.input_transform() != PolynomialInputTransform::Identity {
-        tsk.lookup_tensor_key(widest_product_key_k(&[src]))
-            .ok()
-            .map(|key| module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &key))
+        let key = tensor_key_at(OP, tsk, widest_product_key_k(&[src]))?;
+        module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &key)
     } else {
-        Some(module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &unkeyed_layout(src)))
+        module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &unkeyed_layout(src))
     };
-    // An unanswered lookup leaves the arena to the products past the carved input and powers.
-    ensure_scratch(
-        OP,
-        scratch,
-        bytes.unwrap_or_else(|| carved_powers_bytes::<BE, _, _, Rg>(src, bsgs)),
-    )?;
+    ensure_scratch(OP, scratch, bytes)?;
     eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, scratch.borrow())
 }
 
@@ -294,20 +287,19 @@ where
             power.n() == x.n() && power.slot_layout() == x.slot_layout(),
             "a power differs from the first in degree or slot layout"
         );
+        // The query sizes every power at the layout of the first.
+        ckks_ensure_operand!(
+            OP,
+            power.k() <= x.k() && power.max_k() <= x.max_k(),
+            "a power is wider than the first"
+        );
     }
     let encoded = compiled.program().bind(tables)?;
-    // The query of the program it runs, `x` standing for every power, its key looked up unchecked: each product keeps
-    // its own coverage refusal, and an unanswered lookup leaves the arena to them.
-    let bytes = if program_has_products(compiled.program()) {
-        tsk.lookup_tensor_key(widest_product_key_k(&inputs))
-            .ok()
-            .map(|key| module.ckks_eval_poly_factored_tmp_bytes(res, &[x], &encoded, &key))
-    } else {
-        Some(module.ckks_eval_poly_factored_tmp_bytes(res, &[x], &encoded, &unkeyed_layout(x)))
+    let bytes = match ensure_budget(OP, res, &inputs, &encoded)? {
+        Some(k) => module.ckks_eval_poly_factored_tmp_bytes(res, &[x], &encoded, &tensor_key_at(OP, tsk, k)?),
+        None => module.ckks_eval_poly_factored_tmp_bytes(res, &[x], &encoded, &unkeyed_layout(x)),
     };
-    if let Some(bytes) = bytes {
-        ensure_scratch(OP, scratch, bytes)?;
-    }
+    ensure_scratch(OP, scratch, bytes)?;
     module.ckks_eval_poly_factored(res, &inputs, &encoded, tsk, scratch)
 }
 

@@ -2,24 +2,20 @@ use std::collections::HashMap;
 
 use crate::{Scale, ckks_log_delta};
 use poulpy_core::{
-    GLWEBytesOf,
     layouts::GLWETensorKeyPrepared,
     layouts::{
-        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWEToBackendMut,
-        GLWEToBackendRef, IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
+        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef,
+        IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ReimFFT, ReimIFFT, ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard},
+    layouts::{HostBytesBackend, Module, Ring, ScratchArena, Standard},
 };
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSResult, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    api::{
-        BSGSPolynomialInfos, CKKSFactoredPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps,
-        CKKSRightOperandPreparedFactory,
-    },
+    api::{BSGSPolynomialInfos, CKKSFactoredPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps},
     error::DIVISOR,
     layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, CKKSPlaintextVecHostCodec},
     polynomial::{
@@ -40,7 +36,7 @@ use super::helpers::{
     gen_tsk, precision_at, quantized_const, quantized_slots, test_vector_1, upload_pt,
 };
 use super::parity::helpers::{snapshot, with_scratch};
-use super::replicated::{PolynomialSetup, decrypt_batch, layout, polynomial_setup};
+use super::replicated::{LOG_DELTA, PolynomialSetup, decrypt_batch, encrypt_batch, layout, polynomial_setup};
 use crate::SlotsKind;
 use crate::api::CKKSAllOpsTmpBytes;
 use crate::layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc};
@@ -2184,36 +2180,46 @@ fn factored_value<F: TestScalar>(x: F) -> F {
     (three_quarters::<F>() * cube * cube + F::one()) * (square - quarter::<F>())
 }
 
-/// Budget a factored program consumes above the output scale, for inputs at `input_log_delta` and plaintexts at
-/// `coeff_log_delta`, each product spending the larger scale of its operands.
-fn program_consumed_bits(program: &FactoredPolynomial, input_log_delta: usize, coeff_log_delta: usize) -> usize {
-    let mut used = vec![0usize; program.input_count()];
+/// The budget a factored program leaves from inputs of one scale `log_delta` and of the budgets `budgets`, with
+/// constants at `coeff_log_delta`: a product spends the larger scale of its operands from their smaller budget, a
+/// product by a constant the constant's scale, and a sum keeps the smaller budget of its terms.
+fn program_log_budget(program: &FactoredPolynomial, budgets: &[usize], log_delta: usize, coeff_log_delta: usize) -> usize {
+    let mut left = budgets.to_vec();
     for step in program.steps() {
-        let mut cost = match &step.factor {
-            Factor::Value(v) | Factor::Zero(v) | Factor::PrepareRight(v) => used[*v],
-            Factor::Square(v) => used[*v] + input_log_delta,
-            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => used[*a].max(used[*b]) + input_log_delta,
-            Factor::WeightedSum { terms, .. } => terms.iter().map(|&(v, _)| used[v]).max().unwrap_or(0) + coeff_log_delta,
+        let mut budget = match &step.factor {
+            Factor::Value(v) | Factor::Zero(v) | Factor::PrepareRight(v) => left[*v],
+            Factor::Square(v) => left[*v] - log_delta,
+            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => left[*a].min(left[*b]) - log_delta,
+            Factor::WeightedSum { values, .. } => values.iter().map(|&v| left[v]).min().unwrap_or(0) - coeff_log_delta,
         };
         for update in &step.updates {
             match *update {
-                FactorUpdate::Add(v) | FactorUpdate::Sub(v) => cost = cost.max(used[v]),
-                FactorUpdate::MulAddPlaintext(v, _) => cost = cost.max(used[v] + coeff_log_delta),
+                FactorUpdate::Add(v) | FactorUpdate::Sub(v) => budget = budget.min(left[v]),
+                FactorUpdate::MulAddPlaintext(v, _) => budget = budget.min(left[v] - coeff_log_delta),
                 FactorUpdate::AddPlaintext(_) | FactorUpdate::MulPow2(_) => {}
             }
         }
-        used.push(cost);
+        left.push(budget);
     }
-    used.into_iter().max().unwrap_or(0)
+    left[left.len() - 1]
 }
 
-/// The program `(0.75 x^6 + 1)(x^2 - 0.25)`: a square, a product of two distinct values, a square of a temporary in
-/// place, a weighted sum with its constant, an update in place, a prepared right operand and a prepared product into the
+/// A factored program, the constants of its tables, its value on the inputs `x` and `y`, and the input whose square is
+/// its widest product.
+struct FactoredCase<F> {
+    plan: FactoredPolynomial,
+    coefficients: Vec<Vec<F>>,
+    value: fn(F, F) -> F,
+    squared: usize,
+}
+
+/// `(0.75 x^6 + 1)(x^2 - 0.25)`: a square, a product of two distinct values, a square of a temporary in place, a
+/// weighted sum with its constant, an update in place, a prepared right operand and a prepared product into the
 /// result.
-fn factored_program() -> anyhow::Result<FactoredPolynomial> {
+fn single_input_case<F: TestScalar>() -> anyhow::Result<FactoredCase<F>> {
     use Factor::{PrepareRight, PreparedProduct, Product, Square, Value, WeightedSum};
     use FactorUpdate::AddPlaintext;
-    FactoredPolynomial::new(
+    let plan = FactoredPolynomial::new(
         1,
         vec![2, 1],
         vec![
@@ -2223,7 +2229,8 @@ fn factored_program() -> anyhow::Result<FactoredPolynomial> {
             FactorStep::new(
                 WeightedSum {
                     table: 0,
-                    terms: vec![(3, 0)],
+                    values: vec![3],
+                    coefficients: vec![0],
                     constant: Some(1),
                 },
                 [],
@@ -2232,20 +2239,64 @@ fn factored_program() -> anyhow::Result<FactoredPolynomial> {
             FactorStep::new(PrepareRight(5), []),
             FactorStep::new(PreparedProduct(4, 6), []),
         ],
-    )
+    )?;
+    Ok(FactoredCase {
+        plan,
+        coefficients: vec![vec![three_quarters::<F>(), F::one()], vec![-quarter::<F>()]],
+        value: |x, _| factored_value(x),
+        squared: 0,
+    })
 }
 
-/// Runs `body` on [`factored_program`] bound to its encoded tables, once per slot layout at the degree of `params`
-/// and once below it, with the query of its evaluation.
+/// `0.25 · 2(x - y^3) - 0.5 y + 0.125 + 0.75 x` on a `y` narrower than `x`, every product reading only `y`: a square of
+/// `y`, a product taking over its left operand, a copy of `x` with a subtraction and a doubling in place, and a weighted
+/// sum of two values of different widths with its constant and a product by a constant added in place.
+fn two_input_case<F: TestScalar>() -> anyhow::Result<FactoredCase<F>> {
+    use Factor::{Product, Square, Value, WeightedSum};
+    use FactorUpdate::{MulAddPlaintext, MulPow2, Sub};
+    let plan = FactoredPolynomial::new(
+        2,
+        vec![4],
+        vec![
+            FactorStep::new(Square(1), []),
+            FactorStep::new(Product(2, 1), []),
+            FactorStep::new(Value(0), [Sub(3), MulPow2(1)]),
+            FactorStep::new(
+                WeightedSum {
+                    table: 0,
+                    values: vec![4, 1],
+                    coefficients: vec![0, 1],
+                    constant: Some(2),
+                },
+                [MulAddPlaintext(0, (0, 3))],
+            ),
+        ],
+    )?;
+    let f = |v: f64| F::from_f64(v).unwrap();
+    Ok(FactoredCase {
+        plan,
+        coefficients: vec![vec![f(0.25), f(-0.5), f(0.125), f(0.75)]],
+        value: |x, y| {
+            let f = |v: f64| F::from_f64(v).unwrap();
+            f(0.5) * (x - y * y * y) - f(0.5) * y + f(0.125) + f(0.75) * x
+        },
+        squared: 1,
+    })
+}
+
+/// Runs `body` on `case` bound to its encoded tables, once per slot layout at the degree of `params` and once below it,
+/// with a second input `y` of values `ys`, as wide as the first less a scale and three bits, and the query of its
+/// evaluation on the inputs the program reads.
 fn for_each_factored_layout<BE, F, Rg: Ring>(
     params: &CKKSTestParams,
     module: &Module<BE>,
     host: &Module<HostBytesBackend>,
+    case: &FactoredCase<F>,
     mut body: impl FnMut(
         &str,
         &CKKSTestParams,
         &mut PolynomialSetup<BE, F, Rg>,
-        &FactoredPolynomial,
+        (&CKKSCiphertextOwned<BE, Rg>, &[F]),
         &EncodedFactoredPolynomial<'_, CKKSPlaintextOwned<BE, Rg>>,
         usize,
     ) -> anyhow::Result<()>,
@@ -2257,8 +2308,8 @@ where
     F: TestScalar,
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
 {
-    let plan = factored_program()?;
-    let coefficients: &[&[F]] = &[&[three_quarters::<F>(), F::one()], &[-quarter::<F>()]];
+    let plan = &case.plan;
+    let coefficients: Vec<&[F]> = case.coefficients.iter().map(Vec::as_slice).collect();
     for n in [params.n, params.n / 2] {
         // The secret of the leg below the module's degree keeps a weight its degree holds.
         let leg = CKKSTestParams {
@@ -2268,24 +2319,33 @@ where
         };
         for slots in [SlotLayout::Full, SlotLayout::Replicated(layout())] {
             let mut setup = polynomial_setup::<BE, F, Rg>(&leg, module, host, slots)?;
+            let ys: Vec<F> = (0..setup.xs.len())
+                .map(|i| F::from_f64(0.8 * (1.1 * i as f64 + 0.3).sin()).unwrap())
+                .collect();
+            let zero = vec![F::zero(); ys.len()];
+            let y_k = setup.x.k().as_usize() - LOG_DELTA - 3;
+            let y = encrypt_batch(&leg, module, &setup.sk, slots, (&ys, &zero), LOG_DELTA, y_k, 2)?;
             let encoded = plan.encode::<BE, F, Rg>(
                 module,
                 leg.base2k.into(),
                 setup.coeff_meta,
-                coefficients,
+                &coefficients,
                 &mut setup.encoding.borrow(),
             )?;
-            let rebound = plan.bind(vec![encoded.table(0), encoded.table(1)])?;
-            let bytes = module.ckks_eval_poly_factored_tmp_bytes(&setup.out, &[&setup.x], &rebound, &setup.tsk);
-            let label = format!("factored polynomial on {slots:?} at degree {n}");
-            body(&label, &leg, &mut setup, &plan, &rebound, bytes)?;
+            let rebound = plan.bind((0..coefficients.len()).map(|t| encoded.table(t)).collect())?;
+            let inputs = [&setup.x, &y];
+            let inputs = &inputs[..plan.input_count()];
+            let bytes = module.ckks_eval_poly_factored_tmp_bytes(&setup.out, inputs, &rebound, &setup.tsk);
+            let label = format!("{}-input factored polynomial on {slots:?} at degree {n}", plan.input_count());
+            body(&label, &leg, &mut setup, (&y, &ys), &rebound, bytes)?;
         }
     }
     Ok(())
 }
 
-/// The public factored-polynomial evaluator on the full and the replicated slot layout, at the module's degree and
-/// below it, on exactly its query: precision, output metadata, budget consumed and inputs unchanged.
+/// The public factored-polynomial evaluator on one input and on two of different widths, on the full and the
+/// replicated slot layout, at the module's degree and below it, on exactly its query: precision, output metadata,
+/// budget consumed and inputs unchanged.
 pub fn test_eval_poly_factored<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -2298,32 +2358,42 @@ where
     F: TestScalar,
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
 {
-    for_each_factored_layout::<BE, F, Rg>(&params, module, host, |label, leg, setup, plan, rebound, bytes| {
-        let before = snapshot::<BE, _, Rg>(&setup.x);
-        let (x_log_delta, x_log_budget) = (setup.x.log_delta(), setup.x.log_budget());
-        let slots = setup.x.slot_layout();
-        with_scratch::<BE, _>(bytes, |s| {
-            module.ckks_eval_poly_factored(&mut setup.out, &[&setup.x], rebound, &setup.tsk, s)
-        })?;
+    for case in [single_input_case::<F>()?, two_input_case::<F>()?] {
+        let count = case.plan.input_count();
+        for_each_factored_layout::<BE, F, Rg>(&params, module, host, &case, |label, leg, setup, (y, ys), rebound, bytes| {
+            let before = (snapshot::<BE, _, Rg>(&setup.x), snapshot::<BE, _, Rg>(y));
+            let log_delta = setup.x.log_delta();
+            let budget = program_log_budget(
+                &case.plan,
+                &[setup.x.log_budget(), y.log_budget()][..count],
+                log_delta,
+                setup.coeff_meta.log_delta(),
+            );
+            let slots = setup.x.slot_layout();
+            let inputs = [&setup.x, y];
+            with_scratch::<BE, _>(bytes, |s| {
+                module.ckks_eval_poly_factored(&mut setup.out, &inputs[..count], rebound, &setup.tsk, s)
+            })?;
 
-        assert_ct_meta(
-            label,
-            &setup.out,
-            x_log_delta,
-            x_log_budget - program_consumed_bits(plan, x_log_delta, setup.coeff_meta.log_delta()),
-        );
-        assert_eq!(setup.out.slot_layout(), slots, "{label}: slot layout");
-        assert_eq!(before, snapshot::<BE, _, Rg>(&setup.x), "{label}: input changed");
-        let (got, _) = decrypt_batch::<BE, F, Rg>(leg, module, &setup.sk, &setup.out, setup.xs.len());
-        let want: Vec<F> = setup.xs.iter().map(|&x| factored_value(x)).collect();
-        assert_precision_for_log_delta(label, &got, &want, setup.out.log_delta(), leg.n);
-        Ok(())
-    })
+            assert_ct_meta(label, &setup.out, log_delta, budget);
+            assert_eq!(setup.out.slot_layout(), slots, "{label}: slot layout");
+            assert_eq!(
+                before,
+                (snapshot::<BE, _, Rg>(&setup.x), snapshot::<BE, _, Rg>(y)),
+                "{label}: input changed"
+            );
+            let (got, _) = decrypt_batch::<BE, F, Rg>(leg, module, &setup.sk, &setup.out, setup.xs.len());
+            let want: Vec<F> = setup.xs.iter().zip(ys).map(|(&x, &y)| (case.value)(x, y)).collect();
+            assert_precision_for_log_delta(label, &got, &want, setup.out.log_delta(), leg.n);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
-/// An arena one byte below the query of the factored evaluator refuses with `Internal` and leaves `res` unchanged, and
-/// without a tensor key so does an arena one byte below the temporaries and prepared right operands, which on exactly
-/// that bound refuses the missing key instead.
+/// An arena one byte below the query of the factored evaluator refuses with `Internal`, and a source without a tensor
+/// key refuses at entry with `MissingRelinearizationKey` at the width of its widest product, that of the square of the
+/// input it squares, both on an empty arena too and with `res` unchanged.
 pub fn test_eval_poly_factored_rejects_scratch_below_query<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -2336,71 +2406,55 @@ where
     F: TestScalar,
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
 {
-    for_each_factored_layout::<BE, F, Rg>(&params, module, host, |label, _, setup, _, rebound, bytes| {
-        let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
-        let unchanged = snapshot::<BE, _, Rg>(&refused);
-        let err = with_scratch::<BE, _>(bytes - 1, |s| {
-            module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &setup.tsk, s)
-        })
-        .unwrap_err();
-        assert_ckks_internal(
-            label,
-            &err,
-            &format!(
-                "ckks_eval_poly_factored needs a scratch arena of {bytes} bytes, got {}",
-                bytes - 1
-            ),
-        );
-        assert_eq!(
-            unchanged,
-            snapshot::<BE, _, Rg>(&refused),
-            "{label}: the arena refusal changed the output"
-        );
+    for case in [single_input_case::<F>()?, two_input_case::<F>()?] {
+        let count = case.plan.input_count();
+        for_each_factored_layout::<BE, F, Rg>(&params, module, host, &case, |label, _, setup, (y, _), rebound, bytes| {
+            let inputs = [&setup.x, y];
+            let inputs = &inputs[..count];
+            let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&refused);
+            let err = with_scratch::<BE, _>(bytes - 1, |s| {
+                module.ckks_eval_poly_factored(&mut refused, inputs, rebound, &setup.tsk, s)
+            })
+            .unwrap_err();
+            assert_ckks_internal(
+                label,
+                &err,
+                &format!(
+                    "ckks_eval_poly_factored needs a scratch arena of {bytes} bytes, got {}",
+                    bytes - 1
+                ),
+            );
 
-        // Without a tensor key at the widest product, the arena is checked against the temporaries and prepared right
-        // operands only, and the first product then refuses the missing key.
-        let program = rebound.program();
-        let allocation = GLWELayout {
-            k: setup.x.max_k(),
-            ..setup.x.glwe_layout()
-        };
-        let carved = program.temporaries() * BE::scratch_aligned(module.glwe_bytes_of_from_infos(&setup.x))
-            + program.prepared_operands()
-                * BE::scratch_aligned(module.ckks_right_operand_prepared_bytes_of_from_infos(&allocation, PrepareHint::Reuse));
-        let no_key: HashMap<i64, BackendGLWEAutomorphismKeyPrepared<BE, Rg>> = HashMap::new();
-        let err = with_scratch::<BE, _>(carved - 1, |s| {
-            module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &no_key, s)
-        })
-        .unwrap_err();
-        assert_ckks_internal(
-            label,
-            &err,
-            &format!(
-                "ckks_eval_poly_factored needs a scratch arena of {carved} bytes, got {}",
-                carved - 1
-            ),
-        );
-        let err = with_scratch::<BE, _>(carved, |s| {
-            module.ckks_eval_poly_factored(&mut refused, &[&setup.x], rebound, &no_key, s)
-        })
-        .unwrap_err();
-        assert!(
-            matches!(
-                err.composition(),
-                Some(CKKSCompositionError::MissingRelinearizationKey {
-                    op: "ckks_square_into",
-                    ..
-                })
-            ),
-            "{label}: {err}"
-        );
-        assert_eq!(
-            unchanged,
-            snapshot::<BE, _, Rg>(&refused),
-            "{label}: a refusal without a tensor key changed the output"
-        );
-        Ok(())
-    })
+            let squared = inputs[case.squared];
+            let (k, log_delta) = (squared.k().as_usize(), squared.log_delta());
+            let lambda = crate::shaping::product_depth(squared.slot_layout(), log_delta).unwrap_or(0);
+            let width = k.max(k - log_delta + lambda);
+            let no_key: HashMap<i64, BackendGLWEAutomorphismKeyPrepared<BE, Rg>> = HashMap::new();
+            let err = with_scratch::<BE, _>(0, |s| {
+                module.ckks_eval_poly_factored(&mut refused, inputs, rebound, &no_key, s)
+            })
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err.composition(),
+                    Some(CKKSCompositionError::MissingRelinearizationKey {
+                        op: "ckks_eval_poly_factored",
+                        k,
+                        ..
+                    }) if *k as usize == width
+                ),
+                "{label}: expected MissingRelinearizationKey at {width}, got {err}"
+            );
+            assert_eq!(
+                unchanged,
+                snapshot::<BE, _, Rg>(&refused),
+                "{label}: a refusal changed the output"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// A missing input of the factored evaluator refuses with `InvalidOperand` and leaves the output unchanged.
@@ -2416,22 +2470,28 @@ where
     F: TestScalar,
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
 {
-    for_each_factored_layout::<BE, F, Rg>(&params, module, host, |label, _, setup, _, rebound, _| {
-        let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
-        let unchanged = snapshot::<BE, _, Rg>(&refused);
-        let missing: &[&CKKSCiphertextOwned<BE, Rg>] = &[];
-        let err = with_scratch::<BE, _>(0, |s| {
-            module.ckks_eval_poly_factored(&mut refused, missing, rebound, &setup.tsk, s)
-        })
-        .unwrap_err();
-        assert_invalid_operand(label, &err, "ckks_eval_poly_factored", "wrong number of program inputs");
-        assert_eq!(
-            unchanged,
-            snapshot::<BE, _, Rg>(&refused),
-            "{label}: refusal changed the output"
-        );
-        Ok(())
-    })
+    for_each_factored_layout::<BE, F, Rg>(
+        &params,
+        module,
+        host,
+        &single_input_case()?,
+        |label, _, setup, _, rebound, _| {
+            let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&refused);
+            let missing: &[&CKKSCiphertextOwned<BE, Rg>] = &[];
+            let err = with_scratch::<BE, _>(0, |s| {
+                module.ckks_eval_poly_factored(&mut refused, missing, rebound, &setup.tsk, s)
+            })
+            .unwrap_err();
+            assert_invalid_operand(label, &err, "ckks_eval_poly_factored", "wrong number of program inputs");
+            assert_eq!(
+                unchanged,
+                snapshot::<BE, _, Rg>(&refused),
+                "{label}: refusal changed the output"
+            );
+            Ok(())
+        },
+    )
 }
 
 /// Operands the factored evaluator cannot take are refused before any write, on an empty arena, with the result
@@ -2460,161 +2520,168 @@ where
         vec![FactorStep::new(
             Factor::WeightedSum {
                 table: 0,
-                terms: vec![(0, 0)],
+                values: vec![0],
+                coefficients: vec![0],
                 constant: None,
             },
             [],
         )],
     )?;
-    for_each_factored_layout::<BE, F, Rg>(&params, module, host, |label, leg, setup, _, rebound, _| {
-        let like = |n: usize, base2k: usize, rank: usize, slot_layout: SlotLayout| {
-            let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&poulpy_core::layouts::GLWELayout {
-                n: n.into(),
-                base2k: base2k.into(),
-                k: setup.x.k(),
-                rank: rank.into(),
-            });
-            ct.set_meta(GLWEPlaintextMeta {
-                slot_layout,
-                ..setup.x.meta()
-            });
-            ct
-        };
-        let (n, base2k, rank, slots) = (leg.n, leg.base2k, leg.rank, setup.x.slot_layout());
-        let other_slots = match slots {
-            SlotLayout::Full => SlotLayout::Replicated(layout()),
-            SlotLayout::Replicated(_) => SlotLayout::Full,
-        };
-        let mut res = dirty_ct(module, &setup.out, setup.out.k().as_usize());
-        let unchanged = snapshot::<BE, _, Rg>(&res);
-        let refuse = |res: &mut CKKSCiphertextOwned<BE, Rg>,
-                      inputs: &[&CKKSCiphertextOwned<BE, Rg>],
-                      poly: &EncodedFactoredPolynomial<'_, CKKSPlaintextOwned<BE, Rg>>,
-                      case: &str,
-                      expected: CKKSCompositionError| {
-            let before = snapshot::<BE, _, Rg>(res);
-            let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_factored(res, inputs, poly, &setup.tsk, s))
-                .expect_err("the operands are refused");
-            assert_ckks_error(&format!("{label}: {case}"), &err, expected);
-            assert_eq!(before, snapshot::<BE, _, Rg>(res), "{label}: {case}: the refusal wrote res");
-        };
-        let invalid = |reason: &str| CKKSCompositionError::InvalidOperand {
-            op: OP,
-            reason: reason.into(),
-        };
+    for_each_factored_layout::<BE, F, Rg>(
+        &params,
+        module,
+        host,
+        &single_input_case()?,
+        |label, leg, setup, _, rebound, _| {
+            let like = |n: usize, base2k: usize, rank: usize, slot_layout: SlotLayout| {
+                let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&poulpy_core::layouts::GLWELayout {
+                    n: n.into(),
+                    base2k: base2k.into(),
+                    k: setup.x.k(),
+                    rank: rank.into(),
+                });
+                ct.set_meta(GLWEPlaintextMeta {
+                    slot_layout,
+                    ..setup.x.meta()
+                });
+                ct
+            };
+            let (n, base2k, rank, slots) = (leg.n, leg.base2k, leg.rank, setup.x.slot_layout());
+            let other_slots = match slots {
+                SlotLayout::Full => SlotLayout::Replicated(layout()),
+                SlotLayout::Replicated(_) => SlotLayout::Full,
+            };
+            let mut res = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&res);
+            let refuse = |res: &mut CKKSCiphertextOwned<BE, Rg>,
+                          inputs: &[&CKKSCiphertextOwned<BE, Rg>],
+                          poly: &EncodedFactoredPolynomial<'_, CKKSPlaintextOwned<BE, Rg>>,
+                          case: &str,
+                          expected: CKKSCompositionError| {
+                let before = snapshot::<BE, _, Rg>(res);
+                let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_factored(res, inputs, poly, &setup.tsk, s))
+                    .expect_err("the operands are refused");
+                assert_ckks_error(&format!("{label}: {case}"), &err, expected);
+                assert_eq!(before, snapshot::<BE, _, Rg>(res), "{label}: {case}: the refusal wrote res");
+            };
+            let invalid = |reason: &str| CKKSCompositionError::InvalidOperand {
+                op: OP,
+                reason: reason.into(),
+            };
 
-        let input = "input degree, rank, radix or slot layout differs";
-        for (case, other) in [
-            ("an input of another degree", like(n / 2, base2k, rank, slots)),
-            ("an input of another rank", like(n, base2k, rank + 1, slots)),
-            ("an input of another radix", like(n, base2k - 1, rank, slots)),
-            ("an input of another slot layout", like(n, base2k, rank, other_slots)),
-        ] {
-            refuse(&mut res, &[&setup.x, &other], &pair, case, invalid(input));
-        }
-        let result = "the result differs from the inputs in degree or rank";
-        refuse(
-            &mut like(n / 2, base2k, rank, slots),
-            &[&setup.x],
-            rebound,
-            "a result of another degree",
-            invalid(result),
-        );
-        refuse(
-            &mut like(n, base2k, rank + 1, slots),
-            &[&setup.x],
-            rebound,
-            "a result of another rank",
-            invalid(result),
-        );
-        refuse(
-            &mut like(2 * module.n(), base2k, rank, slots),
-            &[&setup.x],
-            rebound,
-            "a result above the module degree",
-            invalid("operand degree exceeds the module degree"),
-        );
+            let input = "input degree, rank, radix or slot layout differs";
+            for (case, other) in [
+                ("an input of another degree", like(n / 2, base2k, rank, slots)),
+                ("an input of another rank", like(n, base2k, rank + 1, slots)),
+                ("an input of another radix", like(n, base2k - 1, rank, slots)),
+                ("an input of another slot layout", like(n, base2k, rank, other_slots)),
+            ] {
+                refuse(&mut res, &[&setup.x, &other], &pair, case, invalid(input));
+            }
+            let result = "the result differs from the inputs in degree or rank";
+            refuse(
+                &mut like(n / 2, base2k, rank, slots),
+                &[&setup.x],
+                rebound,
+                "a result of another degree",
+                invalid(result),
+            );
+            refuse(
+                &mut like(n, base2k, rank + 1, slots),
+                &[&setup.x],
+                rebound,
+                "a result of another rank",
+                invalid(result),
+            );
+            refuse(
+                &mut like(2 * module.n(), base2k, rank, slots),
+                &[&setup.x],
+                rebound,
+                "a result above the module degree",
+                invalid("operand degree exceeds the module degree"),
+            );
 
-        let mut constant = |base2k: usize, slot_layout: SlotLayout| -> anyhow::Result<_> {
-            let mut meta = setup.coeff_meta;
-            meta.meta.slot_layout = slot_layout;
-            single.encode::<BE, F, Rg>(module, base2k.into(), meta, &[&[F::one()]], &mut setup.encoding.borrow())
-        };
-        let other_layout = constant(base2k, other_slots)?;
-        refuse(
-            &mut res,
-            &[&setup.x],
-            &other_layout,
-            "constants of another slot layout",
-            invalid("the constants are encoded for another slot layout than the input's"),
-        );
-        let other_radix = constant(base2k - 1, slots)?;
-        refuse(
-            &mut res,
-            &[&setup.x],
-            &other_radix,
-            "a constant of another radix",
-            CKKSCompositionError::PlaintextBase2KMismatch {
-                op: OP,
-                ct_base2k: base2k,
-                pt_base2k: base2k - 1,
-            },
-        );
-        let mut wide = module.ckks_plaintext_alloc(n.into(), base2k.into(), setup.coeff_meta.k);
-        wide.set_meta_checked(GLWEPlaintextMeta {
-            slot_layout: slots,
-            ..setup.coeff_meta.meta
-        })?;
-        let wide = single.bind(vec![std::slice::from_ref(&wide)])?;
-        let narrow = like(n / 2, base2k, rank, slots);
-        refuse(
-            &mut like(n / 2, base2k, rank, slots),
-            &[&narrow],
-            &wide,
-            "a constant of a degree above the inputs'",
-            CKKSCompositionError::PlaintextDegreeMismatch {
-                op: OP,
-                ct_n: n / 2,
-                pt_n: n,
-                rule: DIVISOR,
-            },
-        );
+            let mut constant = |base2k: usize, slot_layout: SlotLayout| -> anyhow::Result<_> {
+                let mut meta = setup.coeff_meta;
+                meta.meta.slot_layout = slot_layout;
+                single.encode::<BE, F, Rg>(module, base2k.into(), meta, &[&[F::one()]], &mut setup.encoding.borrow())
+            };
+            let other_layout = constant(base2k, other_slots)?;
+            refuse(
+                &mut res,
+                &[&setup.x],
+                &other_layout,
+                "constants of another slot layout",
+                invalid("the constants are encoded for another slot layout than the input's"),
+            );
+            let other_radix = constant(base2k - 1, slots)?;
+            refuse(
+                &mut res,
+                &[&setup.x],
+                &other_radix,
+                "a constant of another radix",
+                CKKSCompositionError::PlaintextBase2KMismatch {
+                    op: OP,
+                    ct_base2k: base2k,
+                    pt_base2k: base2k - 1,
+                },
+            );
+            let mut wide = module.ckks_plaintext_alloc(n.into(), base2k.into(), setup.coeff_meta.k);
+            wide.set_meta_checked(GLWEPlaintextMeta {
+                slot_layout: slots,
+                ..setup.coeff_meta.meta
+            })?;
+            let wide = single.bind(vec![std::slice::from_ref(&wide)])?;
+            let narrow = like(n / 2, base2k, rank, slots);
+            refuse(
+                &mut like(n / 2, base2k, rank, slots),
+                &[&narrow],
+                &wide,
+                "a constant of a degree above the inputs'",
+                CKKSCompositionError::PlaintextDegreeMismatch {
+                    op: OP,
+                    ct_n: n / 2,
+                    pt_n: n,
+                    rule: DIVISOR,
+                },
+            );
 
-        let delta = setup.x.log_delta();
-        let short = dirty_ct(module, &setup.x, delta + delta / 2);
-        refuse(
-            &mut res,
-            &[&short],
-            rebound,
-            "a product the input's budget cannot pay",
-            CKKSCompositionError::MultiplicationPrecisionUnderflow {
-                op: OP,
-                lhs_log_budget: delta / 2,
-                rhs_log_budget: delta / 2,
-                lhs_log_delta: delta,
-                rhs_log_delta: delta,
-            },
-        );
-        let same = constant(base2k, slots)?;
-        let pt = same.plaintext((0, 0));
-        let (pt_delta, pt_budget) = (pt.log_delta(), pt.log_budget());
-        let short = dirty_ct(module, &setup.x, delta + pt_delta - 1);
-        refuse(
-            &mut res,
-            &[&short],
-            &same,
-            "a product by a constant the input's budget cannot pay",
-            CKKSCompositionError::MultiplicationPrecisionUnderflow {
-                op: OP,
-                lhs_log_budget: pt_delta - 1,
-                rhs_log_budget: pt_budget,
-                lhs_log_delta: delta,
-                rhs_log_delta: pt_delta,
-            },
-        );
-        assert_eq!(unchanged, snapshot::<BE, _, Rg>(&res), "{label}: a refusal wrote res");
-        Ok(())
-    })
+            let delta = setup.x.log_delta();
+            let short = dirty_ct(module, &setup.x, delta + delta / 2);
+            refuse(
+                &mut res,
+                &[&short],
+                rebound,
+                "a product the input's budget cannot pay",
+                CKKSCompositionError::MultiplicationPrecisionUnderflow {
+                    op: OP,
+                    lhs_log_budget: delta / 2,
+                    rhs_log_budget: delta / 2,
+                    lhs_log_delta: delta,
+                    rhs_log_delta: delta,
+                },
+            );
+            let same = constant(base2k, slots)?;
+            let pt = same.plaintext((0, 0));
+            let (pt_delta, pt_budget) = (pt.log_delta(), pt.log_budget());
+            let short = dirty_ct(module, &setup.x, delta + pt_delta - 1);
+            refuse(
+                &mut res,
+                &[&short],
+                &same,
+                "a product by a constant the input's budget cannot pay",
+                CKKSCompositionError::MultiplicationPrecisionUnderflow {
+                    op: OP,
+                    lhs_log_budget: pt_delta - 1,
+                    rhs_log_budget: pt_budget,
+                    lhs_log_delta: delta,
+                    rhs_log_delta: pt_delta,
+                },
+            );
+            assert_eq!(unchanged, snapshot::<BE, _, Rg>(&res), "{label}: a refusal wrote res");
+            Ok(())
+        },
+    )
 }
 
 /// Values [`CKKSFactoredPolynomialEncode::encode`] cannot encode are refused with `InvalidOperand` before any encoding:
@@ -2632,7 +2699,7 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
 {
     const OP: &str = "CKKSFactoredPolynomialEncode::encode";
-    let plan = factored_program()?;
+    let plan = single_input_case::<F>()?.plan;
     let mut setup = polynomial_setup::<BE, F, Rg>(&params, module, host, SlotLayout::Full)?;
     let meta = setup.coeff_meta;
     let base2k = params.base2k.into();

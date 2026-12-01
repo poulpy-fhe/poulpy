@@ -94,15 +94,18 @@ pub trait GLWEFactoredOps<BE: Backend, D, P, Rg: Ring = Standard>: GLWEFactoredP
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>;
 
-    /// `dst = Σ a·table[c]` in one pass over the `(a, value number, c)` of `terms`, the step's constant then added by
-    /// [`Self::add_plaintext`]. Returning `false` leaves `dst` untouched and selects the composed sequence:
-    /// [`Self::zero_like`] from the last term, [`Self::add_plaintext`] of the step's constant when it has one, then
-    /// [`Self::mul_add_plaintext`] for each term in order.
+    /// `dst = Σ_t operands[t]·table[coefficients[t]]` in one pass, `values[t]` the value number of `operands[t]`, the
+    /// step's constant then added by [`Self::add_plaintext`]. Returning `false` leaves `dst` untouched and selects the
+    /// composed sequence: [`Self::zero_like`] from the last term, [`Self::add_plaintext`] of the step's constant when it
+    /// has one, then [`Self::mul_add_plaintext`] for each term in order.
+    #[allow(clippy::too_many_arguments)]
     fn try_weighted_sum(
         &self,
         module: &Module<BE>,
         dst: &mut D,
-        terms: &[(GLWEBackendRef<'_, BE, Rg>, usize, usize)],
+        operands: &[GLWEBackendRef<'_, BE, Rg>],
+        values: &[usize],
+        coefficients: &[usize],
         table: &[P],
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<bool>;

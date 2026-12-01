@@ -106,6 +106,8 @@ pub use reference::linear_transformation::*;
 pub(crate) use reference::noise::{log2_std_noise_glwe_tensor, log2_std_noise_glwe_tensor_relinearized};
 pub use reference::operations::*;
 pub use scratch::*;
+#[doc(hidden)]
+pub use utils::recycled;
 
 pub(crate) mod decryption {
     pub(crate) use crate::reference::decryption::*;

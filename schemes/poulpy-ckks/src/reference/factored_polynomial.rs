@@ -10,27 +10,33 @@ use crate::{
     error::{checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ensure_base2k_match},
     layouts::{
         CKKSCiphertextViewRef, ScratchArenaTakeCKKSCiphertext,
-        mul::{CKKSRightOperandPreparedSlot, ScratchArenaTakeCKKSRightOperandPrepared},
-        validation::{ensure_masked_constants, ensure_scratch, unkeyed_layout, widest_product_key_k},
+        mul::{
+            CKKSRightOperandPreparedSlot, CnvPVecLSlot, CnvSide, Left, take_ckks_right_operand_prepared_slots,
+            take_cnv_pvec_slots,
+        },
+        validation::{ensure_masked_constants, ensure_scratch, product_key_k, unkeyed_layout},
     },
     mul_ct_log_delta, mul_pt_log_delta,
     oep::derived::polynomial_evaluation::{
         eval_baby_linear_combination_tmp_bytes, eval_shaped_baby_linear_combination_tmp_bytes,
     },
     polynomial::{EncodedFactoredPolynomial, Factor, FactorUpdate, FactoredPolynomial, program_has_products},
+    reference::mul::tensor_key_at,
+    shaping::product_depth,
 };
 use poulpy_core::{
     GLWEBytesOf, GLWEFactoredEvaluation, GLWEFactoredOps, GLWEFactoredPrepare, GLWELeftOperandRef, GLWEMulPlain, GLWENormalize,
     GLWEZero, glwe_left_operand_prepare,
     layouts::{
         GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEPlaintextMeta, GLWEToBackendMut,
-        GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, Rank,
+        GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
     oep::GLWEMulPlainImpl,
+    recycled,
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecAlloc, ModuleN},
-    layouts::{Backend, CnvPVecLOwned, Module, PrepareHint, Ring, ScratchArena, Standard},
+    api::{CnvOps, ModuleN},
+    layouts::{Backend, Module, PrepareHint, Ring, ScratchArena, Standard},
 };
 
 const OP: &str = "ckks_eval_poly_factored";
@@ -172,30 +178,26 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
         H: GetTensorKey<BE, Rg>,
     {
         validate_operands(self, res, a, poly)?;
-        ensure_budget(a, poly)?;
+        let key_k = ensure_budget(OP, res, a, poly)?;
         let first = a[0];
-        let program = poly.program();
-        let Some(carved) = carved_bytes::<BE, _, _, Rg>(self, program, a) else {
+        if carved_bytes::<BE, _, _, Rg>(self, poly.program(), a).is_none() {
             ckks_bail!("{OP}: the temporaries and prepared operands overflow usize");
+        }
+        let bytes = match key_k {
+            Some(k) => self.ckks_eval_poly_factored_tmp_bytes_reference(res, a, poly, &tensor_key_at(OP, tsk, k)?),
+            None => self.ckks_eval_poly_factored_tmp_bytes_reference(res, a, poly, &unkeyed_layout(first)),
         };
-        // The whole query, its key looked up unchecked: each product keeps its own coverage refusal, and an unanswered
-        // lookup leaves the arena past the temporaries and prepared operands to them.
-        let bytes = if program_has_products(program) {
-            tsk.lookup_tensor_key(widest_product_key_k(a))
-                .ok()
-                .map(|key| self.ckks_eval_poly_factored_tmp_bytes_reference(res, a, poly, &key))
-        } else {
-            Some(self.ckks_eval_poly_factored_tmp_bytes_reference(res, a, poly, &unkeyed_layout(first)))
-        };
-        ensure_scratch(OP, scratch, bytes.unwrap_or(carved))?;
+        ensure_scratch(OP, scratch, bytes)?;
+        let program = poly.program();
         let (mut temporaries, arena) = scratch.borrow().take_ckks_ciphertext_slice_scratch::<_, Rg>(
             program.temporaries(),
             &first.glwe_layout(),
             first.meta(),
         );
-        let (mut prepared, mut arena) =
-            arena.take_ckks_right_operand_prepared_slice_scratch::<_, Rg>(program.prepared_operands(), &prepared_layout(a));
-        let ops = CKKSFactoredOps::new(OP);
+        let (mut prepared, arena) =
+            take_ckks_right_operand_prepared_slots::<_, Rg, _>(arena, program.prepared_operands(), &prepared_layout(a));
+        let (left, mut arena) = take_cnv_pvec_slots(arena, left_slots(program, a), left_shape(a), |slot| slot);
+        let ops = CKKSFactoredOps::new(OP, left, program.input_count() + program.steps().len());
         self.glwe_eval_factored(res, a, &mut temporaries, &mut prepared, poly, &ops, tsk, &mut arena)?;
         Ok(())
     }
@@ -213,7 +215,35 @@ fn prepared_layout<A: CKKSCtBounds>(a: &[&A]) -> GLWELayout {
     }
 }
 
-/// The temporaries and prepared right operands `program` carves at the layouts of `a`.
+/// The degree, columns and limbs of every left operand slot: the inputs', at the widest allocation among them.
+fn left_shape<A: CKKSCtBounds>(a: &[&A]) -> (usize, usize, usize) {
+    let first = a[0];
+    (first.n().as_usize(), first.rank().as_usize() + 1, prepared_layout(a).size())
+}
+
+/// The left operand slots of the shaped weighted sums of `program` on `a`, none on the full layout: the most values
+/// read by a weighted sum and not yet released at once.
+fn left_slots<A: CKKSCtBounds>(program: &FactoredPolynomial, a: &[&A]) -> usize {
+    if a[0].slot_layout() == SlotLayout::Full {
+        return 0;
+    }
+    let mut held = vec![false; program.input_count() + program.steps().len()];
+    let (mut live, mut peak) = (0, 0);
+    for (i, step) in program.steps().iter().enumerate() {
+        if let Factor::WeightedSum { values, .. } = &step.factor {
+            for &v in values {
+                live += usize::from(!std::mem::replace(&mut held[v], true));
+            }
+            peak = peak.max(live);
+        }
+        for &v in program.release_after(i) {
+            live -= usize::from(std::mem::take(&mut held[v]));
+        }
+    }
+    peak
+}
+
+/// The temporaries, prepared right operands and left operand slots `program` carves at the layouts of `a`.
 fn carved_bytes<BE, M, A, Rg: Ring>(module: &M, program: &FactoredPolynomial, a: &[&A]) -> Option<usize>
 where
     BE: Backend,
@@ -226,34 +256,80 @@ where
     let prepared = program.prepared_operands().checked_mul(BE::scratch_aligned(
         module.ckks_right_operand_prepared_bytes_of_from_infos(&prepared_layout(a), PrepareHint::Reuse),
     ))?;
-    temporaries.checked_add(prepared)
+    let (n, cols, size) = left_shape(a);
+    let left = left_slots(program, a).checked_mul(BE::scratch_aligned(Left::bytes_of::<BE>(n, cols, size)))?;
+    temporaries.checked_add(prepared)?.checked_add(left)
 }
 
-/// The CKKS arithmetic of a factored evaluation, with the prepared powers and the term lists its fused baby-step
-/// combinations keep for the whole evaluation.
+/// The left operands of the values the shaped weighted sums read, a slot per value live at once, each prepared at the
+/// first weighted sum reading its value and freed at the value's release.
+struct LeftOperands<'a, BE: Backend + 'a, Rg: Ring> {
+    slots: Vec<CnvPVecLSlot<'a, BE, Rg>>,
+    /// The slot holding the left operand of each value, by value number.
+    held: Vec<Option<usize>>,
+    /// The slots no value holds.
+    free: Vec<usize>,
+}
+
+impl<'a, BE: Backend + 'a, Rg: Ring> LeftOperands<'a, BE, Rg> {
+    /// Prepares `t`, the value `v`, as a left operand of degree `n` and `cols` columns, unless a slot holds it.
+    fn prepare<A>(&mut self, module: &Module<BE>, v: usize, t: &A, (n, cols): (usize, usize), scratch: &mut ScratchArena<'_, BE>)
+    where
+        Module<BE>: CnvOps<BE, Rg> + GLWENormalize<BE, Rg>,
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+    {
+        if self.held[v].is_some() {
+            return;
+        }
+        let s = self
+            .free
+            .pop()
+            .expect("a slot per value read by a weighted sum and live at once");
+        self.slots[s].reshape(n, cols, t.size());
+        glwe_left_operand_prepare(module, &mut self.slots[s], t, t.k().as_usize(), scratch);
+        self.held[v] = Some(s);
+    }
+
+    /// The left operand of the value `v`.
+    fn get(&self, v: usize) -> &CnvPVecLSlot<'a, BE, Rg> {
+        &self.slots[self.held[v].expect("prepared above")]
+    }
+
+    fn release(&mut self, v: usize) {
+        if let Some(s) = self.held[v].take() {
+            self.free.push(s);
+        }
+    }
+}
+
+/// The CKKS arithmetic of a factored evaluation, with the left operands and the term lists its fused weighted sums
+/// keep for the whole evaluation.
 pub(crate) struct CKKSFactoredOps<'a, BE: Backend + 'a, Rg: Ring> {
     /// The public method the evaluation serves, which its refusals carry.
     op: &'static str,
-    /// The left operand of each power the shaped baby-step combinations take, by value number, prepared at its first
-    /// use and reused for the whole evaluation, a step value until its release.
-    powers: RefCell<Vec<Option<CnvPVecLOwned<BE, Rg>>>>,
-    /// The views and weighted terms of the weighted sums, and the left operands, plaintexts and offsets of their dot
-    /// products, allocated once for the evaluation and refilled, each list of borrows kept at another lifetime or
-    /// element type between fills.
+    /// The left operands the shaped weighted sums take.
+    operands: RefCell<LeftOperands<'a, BE, Rg>>,
+    /// The views of the weighted sums, and the left operands, plaintexts and offsets of their dot products, allocated
+    /// once for the evaluation and refilled, each list of borrows kept at another lifetime or element type between
+    /// fills.
     views: RefCell<Vec<CKKSCiphertextViewRef<'a, BE, Rg>>>,
-    weighted: RefCell<Vec<(&'a (), usize)>>,
     left: RefCell<Vec<&'a ()>>,
     plain: RefCell<Vec<&'a ()>>,
     offsets: RefCell<Vec<usize>>,
 }
 
 impl<'a, BE: Backend + 'a, Rg: Ring> CKKSFactoredOps<'a, BE, Rg> {
-    pub(crate) fn new(op: &'static str) -> Self {
+    /// The policy of an evaluation of `values` values, its shaped weighted sums preparing into `slots`.
+    pub(crate) fn new(op: &'static str, slots: Vec<CnvPVecLSlot<'a, BE, Rg>>, values: usize) -> Self {
+        let free = (0..slots.len()).rev().collect();
         Self {
             op,
-            powers: RefCell::new(Vec::new()),
+            operands: RefCell::new(LeftOperands {
+                slots,
+                held: vec![None; values],
+                free,
+            }),
             views: RefCell::new(Vec::new()),
-            weighted: RefCell::new(Vec::new()),
             left: RefCell::new(Vec::new()),
             plain: RefCell::new(Vec::new()),
             offsets: RefCell::new(Vec::new()),
@@ -309,9 +385,7 @@ where
     }
 
     fn release(&self, value: usize) {
-        if let Some(power) = self.powers.borrow_mut().get_mut(value) {
-            *power = None;
-        }
+        self.operands.borrow_mut().release(value);
     }
 }
 
@@ -433,16 +507,15 @@ where
         &self,
         module: &Module<BE>,
         dst: &mut D,
-        terms: &[(GLWEBackendRef<'_, BE, Rg>, usize, usize)],
+        operands: &[GLWEBackendRef<'_, BE, Rg>],
+        values: &[usize],
+        coefficients: &[usize],
         table: &[P],
         scratch: &mut ScratchArena<'_, BE>,
     ) -> anyhow::Result<bool> {
         let mut views: Vec<CKKSCiphertextViewRef<'_, BE, Rg>> = recycled(self.views.take());
-        views.extend(terms.iter().map(|(a, ..)| CKKSCiphertextViewRef::of(a)));
-        let mut weighted: Vec<(&CKKSCiphertextViewRef<'_, BE, Rg>, usize)> = recycled(self.weighted.take());
-        weighted.extend(views.iter().zip(terms).map(|(a, &(_, _, c))| (a, c)));
-        let fused = baby_linear_combination(self, module, dst, &weighted, table, |j| terms[j].1, scratch);
-        self.weighted.replace(recycled(weighted));
+        views.extend(operands.iter().map(|a| CKKSCiphertextViewRef::of(a)));
+        let fused = baby_linear_combination(self, module, dst, &views, values, coefficients, table, scratch);
         self.views.replace(recycled(views));
         fused
     }
@@ -538,38 +611,69 @@ where
 }
 
 /// Runs the scale and budget of every value through the rules of its step's operations, before any write:
-/// `MultiplicationPrecisionUnderflow` for a product its operands cannot pay. A sum keeps the smaller scale and budget
-/// of its terms, a weighted sum starting from its last term as its composed sequence does, and the truncation into a
-/// narrower destination, which only lowers budgets, is left to the step.
-fn ensure_budget<A, P>(inputs: &[&A], poly: &EncodedFactoredPolynomial<'_, P>) -> CKKSResult<()>
+/// `MultiplicationPrecisionUnderflow` under `op` for a product its operands cannot pay. A sum keeps the smaller scale
+/// and budget of its terms, a weighted sum starting from its last term as its composed sequence does, and a step lands
+/// at most at the `k` its destination holds: the first input's in a temporary it resets, the taken-over value's in
+/// place, `res.k()` for the last step. Returns the widest width a product's relinearization decomposes, at which
+/// [`tensor_key_at`] looks its key up, `None` for a program without a product.
+pub(crate) fn ensure_budget<R, A, P>(
+    op: &'static str,
+    res: &R,
+    inputs: &[&A],
+    poly: &EncodedFactoredPolynomial<'_, P>,
+) -> CKKSResult<Option<TorusPrecision>>
 where
+    R: CKKSCtBounds,
     A: CKKSCtBounds,
     P: CKKSCtBounds,
 {
     let program = poly.program();
+    let slot_layout = inputs[0].slot_layout();
+    // Each value as its `(log_delta, log_budget)`.
     let mut values: Vec<(usize, usize)> = Vec::with_capacity(inputs.len() + program.steps().len());
     values.extend(inputs.iter().map(|a| (a.log_delta(), a.log_budget())));
+    let k = |(delta, budget): (usize, usize)| delta + budget;
+    let land = |(delta, budget): (usize, usize), held: usize| (delta, budget.min(held.saturating_sub(delta)));
     let sum =
         |(a_delta, a_budget): (usize, usize), (b_delta, b_budget): (usize, usize)| (a_delta.min(b_delta), a_budget.min(b_budget));
-    let product = |(a_delta, a_budget): (usize, usize), (b_delta, b_budget): (usize, usize)| -> CKKSResult<(usize, usize)> {
-        let budget = checked_mul_ct_log_budget(OP, a_budget, b_budget, a_delta, b_delta)?;
-        Ok((mul_ct_log_delta(a_delta, b_delta), budget))
+    let mut key_k: Option<TorusPrecision> = None;
+    let mut product = |a: (usize, usize), b: (usize, usize), held: usize| -> CKKSResult<(usize, usize)> {
+        let budget = checked_mul_ct_log_budget(op, a.1, b.1, a.0, b.0)?;
+        let value = land((mul_ct_log_delta(a.0, b.0), budget), held);
+        let width = product_key_k(k(a).max(k(b)).into(), k(value), product_depth(slot_layout, value.0));
+        key_k = key_k.max(Some(width));
+        Ok(value)
     };
     let pt_product = |(a_delta, a_budget): (usize, usize), pt: &P| -> CKKSResult<(usize, usize)> {
-        let budget = checked_mul_pt_log_budget(OP, a_budget, pt.log_budget(), a_delta, pt.log_delta())?;
+        let budget = checked_mul_pt_log_budget(op, a_budget, pt.log_budget(), a_delta, pt.log_delta())?;
         Ok((mul_pt_log_delta(a_delta), budget))
     };
-    for step in program.steps() {
+    for (i, step) in program.steps().iter().enumerate() {
+        let held = match (program.temporary(i), program.reuse(i)) {
+            (Some(_), Some(v)) => k(values[v]),
+            (Some(_), None) => inputs[0].k().as_usize(),
+            (None, _) => res.k().as_usize(),
+        };
         let mut value = match &step.factor {
-            Factor::Value(v) | Factor::Zero(v) | Factor::PrepareRight(v) => values[*v],
-            Factor::Square(v) => product(values[*v], values[*v])?,
-            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => product(values[*a], values[*b])?,
-            Factor::WeightedSum { table, terms, .. } => {
-                let mut value = values[terms[terms.len() - 1].0];
-                for &(v, c) in terms {
+            Factor::PrepareRight(v) => values[*v],
+            Factor::Value(v) | Factor::Zero(v) => land(values[*v], held),
+            Factor::Square(v) => product(values[*v], values[*v], held)?,
+            Factor::Product(a, b) => product(values[*a], values[*b], held)?,
+            Factor::PreparedProduct(a, b) => {
+                let a = land(values[*a], held);
+                product(a, values[*b], k(a))?
+            }
+            Factor::WeightedSum {
+                table,
+                values: terms,
+                coefficients,
+                ..
+            } => {
+                let mut value = values[terms[terms.len() - 1]];
+                for (&v, &c) in terms.iter().zip(coefficients) {
                     value = sum(value, pt_product(values[v], poly.plaintext((*table, c)))?);
                 }
-                value
+                land(value, held)
             }
         };
         for update in &step.updates {
@@ -581,7 +685,7 @@ where
         }
         values.push(value);
     }
-    Ok(())
+    Ok(key_k)
 }
 
 /// A CKKS error in an `anyhow` chain, an internal one by its own context so that it reads the same once recovered.
@@ -592,18 +696,12 @@ fn lift(e: CKKSError) -> anyhow::Error {
     }
 }
 
-/// `list` emptied, with its allocation, as a list of another element type: the term lists of a baby step borrow its
-/// operands, and keep one allocation across baby steps.
-fn recycled<T, U>(mut list: Vec<T>) -> Vec<U> {
-    list.clear();
-    list.into_iter().map(|_| unreachable!("the list is empty")).collect()
-}
-
 /// The terms of a baby step at the rule of their products by their constants, against the running smallest budget
-/// from that of the last term: `(term, index, budget, scale, offset)`, ending at a product the rule refuses.
+/// from that of the last term: `(term, constant index, budget, scale, offset)`, ending at a product the rule refuses.
 fn baby_terms<'t, A, P>(
     op: &'static str,
-    terms: &'t [(&'t A, usize)],
+    terms: &'t [A],
+    indices: &'t [usize],
     coeffs: &'t [P],
     delta: usize,
 ) -> impl Iterator<Item = (&'t A, usize, usize, usize, usize)> + 't
@@ -611,8 +709,8 @@ where
     A: CKKSCtBounds,
     P: CKKSCtBounds + IntPolyInfos,
 {
-    let budget = terms.last().map_or(0, |(t, _)| t.log_budget());
-    terms.iter().scan(budget, move |budget, &(t, i)| {
+    let budget = terms.last().map_or(0, |t| t.log_budget());
+    terms.iter().zip(indices).scan(budget, move |budget, (t, &i)| {
         let pt = &coeffs[i];
         let (b, d, off) = crate::mul_pt_params_raw(
             op,
@@ -629,16 +727,16 @@ where
     })
 }
 
-/// The budget a combination of `terms` lands at, the smallest of their products', or `None` when a product is
-/// refused, lands at another scale than `delta`, or at an offset below a limb of `2^kb`.
-fn baby_budget<A, P>(op: &'static str, terms: &[(&A, usize)], coeffs: &[P], delta: usize, kb: usize) -> Option<usize>
+/// The budget a combination of `terms` by the constants `indices` names lands at, the smallest of their products', or
+/// `None` when a product is refused, lands at another scale than `delta`, or at an offset below a limb of `2^kb`.
+fn baby_budget<A, P>(op: &'static str, terms: &[A], indices: &[usize], coeffs: &[P], delta: usize, kb: usize) -> Option<usize>
 where
     A: CKKSCtBounds,
     P: CKKSCtBounds + IntPolyInfos,
 {
-    let mut budget = terms.last()?.0.log_budget();
+    let mut budget = terms.last()?.log_budget();
     let mut count = 0;
-    for (_, _, b, d, off) in baby_terms(op, terms, coeffs, delta) {
+    for (_, _, b, d, off) in baby_terms(op, terms, indices, coeffs, delta) {
         if d != delta || off < kb {
             return None;
         }
@@ -648,16 +746,18 @@ where
     (count == terms.len()).then_some(budget)
 }
 
-/// `res = Σ_t x_t·c_t` in one pass, the shaped combination on a replicated layout. `power_index` numbers the power of
-/// each term for its prepared left operand. Returning `false` leaves `res` untouched and selects the seeded sequence,
-/// also when `res` cannot hold the combination's width.
+/// `res = Σ_t terms[t]·coeffs[indices[t]]` in one pass, the shaped combination on a replicated layout, `values[t]` the
+/// value number of `terms[t]` for its prepared left operand. Returning `false` leaves `res` untouched and selects the
+/// seeded sequence, also when `res` cannot hold the combination's width.
+#[allow(clippy::too_many_arguments)]
 fn baby_linear_combination<'a, BE, V, A, P, Rg: Ring>(
     ops: &CKKSFactoredOps<'a, BE, Rg>,
     module: &Module<BE>,
     res: &mut V,
-    terms: &[(&A, usize)],
+    terms: &[A],
+    values: &[usize],
+    indices: &[usize],
     coeffs: &[P],
-    power_index: impl Fn(usize) -> usize,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> anyhow::Result<bool>
 where
@@ -667,12 +767,12 @@ where
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     P: CKKSCtBounds + IntPolyInfos + GLWEToBackendRef<BE, Rg>,
 {
-    let Some(&(seed, _)) = terms.last() else {
+    let Some(seed) = terms.last() else {
         return Ok(false);
     };
     // `π_S = 1` on the full layout, which the label proves: the constants multiply as integers.
-    if let SlotLayout::Replicated(_) = coeffs[terms[0].1].slot_layout() {
-        return shaped_baby_linear_combination(ops, module, res, terms, coeffs, power_index, scratch);
+    if let SlotLayout::Replicated(_) = coeffs[indices[0]].slot_layout() {
+        return shaped_baby_linear_combination(ops, module, res, terms, values, indices, coeffs, scratch);
     }
     let kb: usize = res.base2k().into();
     let delta = seed.log_delta();
@@ -686,26 +786,26 @@ where
             && c_n.is_power_of_two()
             && t_n.is_multiple_of(c_n)
     };
-    if kb == 0 || terms.iter().any(|&(t, i)| !fits(t, &coeffs[i])) {
+    if kb == 0 || terms.iter().zip(indices).any(|(t, &i)| !fits(t, &coeffs[i])) {
         return Ok(false);
     }
-    let Some(budget) = baby_budget(ops.op, terms, coeffs, delta, kb) else {
+    let Some(budget) = baby_budget(ops.op, terms, indices, coeffs, delta, kb) else {
         return Ok(false);
     };
     if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
-    let running = || baby_terms(ops.op, terms, coeffs, delta);
+    let running = || baby_terms(ops.op, terms, indices, coeffs, delta);
     // The sum's query at the term of largest `k` and the coefficients' largest degree and limbs.
-    let widest = terms.iter().map(|&(t, _)| t).max_by_key(|t| t.k()).expect("checked above");
-    let pt_n = terms
+    let widest = terms.iter().max_by_key(|t| t.k()).expect("checked above");
+    let pt_n = indices
         .iter()
-        .map(|&(_, i)| coeffs[i].n().as_usize())
+        .map(|&i| coeffs[i].n().as_usize())
         .max()
         .expect("checked above");
-    let pt_size = terms
+    let pt_size = indices
         .iter()
-        .map(|&(_, i)| coeffs[i].encoded_k().as_usize().div_ceil(kb))
+        .map(|&i| coeffs[i].encoded_k().as_usize().div_ceil(kb))
         .max()
         .expect("checked above");
     let pt = GLWEPlaintextLayout {
@@ -718,7 +818,7 @@ where
 
     let mut sparsity = seed.log_sparsity();
     let mut slots = seed.slots();
-    for &(t, i) in terms {
+    for (t, &i) in terms.iter().zip(indices) {
         sparsity = sparsity.min(t.log_sparsity()).min(t.log_n() - coeffs[i].log_n());
         slots = slots.join(t.slots()).join(coeffs[i].slots());
     }
@@ -732,20 +832,20 @@ where
     Ok(true)
 }
 
-/// `res = Σ_t x_t·c_t·π_S` on a replicated layout: each product with its
-/// masked constant, at the offset of the scalar combination, is added in the
-/// transform domain at the shaping depth of a product under the common scale
-/// ([`GLWEMulPlain::glwe_mul_plain_sum`]), and the sum is rounded once
-/// with shaping. Each power is prepared as a left operand once for the
-/// polynomial, in `ops`. Returns `false` without writing `res` when a term does
-/// not share the radix and scales of the others.
+/// `res = Σ_t terms[t]·coeffs[indices[t]]·π_S` on a replicated layout: each product with its masked constant, at the
+/// offset of the scalar combination, is added in the transform domain at the shaping depth of a product under the
+/// common scale ([`GLWEMulPlain::glwe_mul_plain_sum`]), and the sum is rounded once with shaping. The value
+/// `values[t]` is prepared as a left operand once for the evaluation, in `ops`. Returns `false` without writing `res`
+/// when a term does not share the radix and scales of the others.
+#[allow(clippy::too_many_arguments)]
 fn shaped_baby_linear_combination<'a, BE, V, A, P, Rg: Ring>(
     ops: &CKKSFactoredOps<'a, BE, Rg>,
     module: &Module<BE>,
     res: &mut V,
-    terms: &[(&A, usize)],
+    terms: &[A],
+    values: &[usize],
+    indices: &[usize],
     coeffs: &[P],
-    power_index: impl Fn(usize) -> usize,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> anyhow::Result<bool>
 where
@@ -755,17 +855,17 @@ where
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos,
 {
-    use crate::{layouts::validation::product_layout, shaping::product_depth};
+    use crate::layouts::validation::product_layout;
 
     let op = ops.op;
-    let Some(&(seed, _)) = terms.last() else {
+    let Some(seed) = terms.last() else {
         return Ok(false);
     };
     let kb = res.base2k().as_usize();
     let delta = seed.log_delta();
     let operand = |i: usize| &coeffs[i];
-    let pt_log_delta = operand(terms[0].1).log_delta();
-    for &(t, i) in terms {
+    let pt_log_delta = operand(indices[0]).log_delta();
+    for (t, &i) in terms.iter().zip(indices) {
         let pt = operand(i);
         product_layout(op, &[seed.slot_layout(), t.slot_layout(), pt.slot_layout()]).map_err(lift)?;
         ensure_plaintext_degree_embeds(op, t.n().as_usize(), pt.n().as_usize()).map_err(lift)?;
@@ -778,13 +878,13 @@ where
         return Ok(false);
     };
 
-    let Some(budget) = baby_budget(op, terms, coeffs, delta, kb) else {
+    let Some(budget) = baby_budget(op, terms, indices, coeffs, delta, kb) else {
         return Ok(false);
     };
     if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
-    let running = || baby_terms(op, terms, coeffs, delta);
+    let running = || baby_terms(op, terms, indices, coeffs, delta);
 
     let wide_k = budget + delta + lambda;
     let mut slots = seed.slots();
@@ -804,18 +904,10 @@ where
     );
     crate::layouts::validation::ensure_scratch(op, scratch, bytes).map_err(lift)?;
 
-    let mut powers = ops.powers.borrow_mut();
-    for (j, &(t, _)) in terms.iter().enumerate() {
-        let v = power_index(j);
-        if powers.len() <= v {
-            powers.resize_with(v + 1, || None);
-        }
-        if powers[v].is_none() {
-            let mut prep =
-                module.cnv_pvec_left_alloc(res.n().as_usize(), res.rank().as_usize() + 1, t.size(), PrepareHint::Reuse);
-            glwe_left_operand_prepare(module, &mut prep, t, t.k().as_usize(), scratch);
-            powers[v] = Some(prep);
-        }
+    let mut operands = ops.operands.borrow_mut();
+    let shape = (res.n().as_usize(), res.rank().as_usize() + 1);
+    for (t, &v) in terms.iter().zip(values) {
+        operands.prepare(module, v, t, shape, scratch);
     }
 
     let layout = GLWELayout {
@@ -832,10 +924,9 @@ where
     };
     let (mut wide, mut scratch) = scratch.borrow().take_ckks_ciphertext_scratch(&layout, meta);
     wide.set_log_budget(budget);
-    let prepared = |j: usize| powers[power_index(j)].as_ref().expect("prepared above");
     let terms = running()
-        .enumerate()
-        .map(|(j, (_, i, b, _, off))| (prepared(j), operand(i), off + b - budget));
+        .zip(values)
+        .map(|((_, i, b, _, off), &v)| (operands.get(v), operand(i), off + b - budget));
     ops.dot_product(module, &mut wide, terms, &mut scratch);
     res.set_k((budget + delta).into());
     module.ckks_round(res, &wide, &mut scratch).map_err(lift)?;

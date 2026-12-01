@@ -19,14 +19,15 @@ pub enum Factor {
     PrepareRight(usize),
     /// Multiply the left ciphertext by the prepared right value.
     PreparedProduct(usize, usize),
-    /// Sum terms in order. Each pair selects a value and a plaintext in `table`.
-    /// The last term is the seed. An optional plaintext of `table` is added after a one-pass sum, or before the first
-    /// product of the composed sequence.
+    /// Sum of `values[t] · table[coefficients[t]]` in term order, the last term the seed. An optional plaintext of
+    /// `table` is added after a one-pass sum, or before the first product of the composed sequence.
     WeightedSum {
-        /// Plaintext table the terms and the constant index into.
+        /// Plaintext table the coefficients and the constant index into.
         table: usize,
-        /// Pairs of (value, plaintext index).
-        terms: Vec<(usize, usize)>,
+        /// The value of each term.
+        values: Vec<usize>,
+        /// The plaintext of `table` each term multiplies its value by, one per value.
+        coefficients: Vec<usize>,
         /// Plaintext index added to the sum.
         constant: Option<usize>,
     },
@@ -105,9 +106,9 @@ impl FactoredPolynomial {
     ///
     /// # Errors
     ///
-    /// No input or no step, an empty table, an empty weighted sum, a read of a value no earlier step defines, a
-    /// prepared operand read other than as the right operand of a prepared product, a plaintext outside its table, and
-    /// a preparation that has updates or is the last step.
+    /// No input or no step, an empty table, an empty weighted sum or one whose lists differ in length, a read of a value
+    /// no earlier step defines, a prepared operand read other than as the right operand of a prepared product, a
+    /// plaintext outside its table, and a preparation that has updates or is the last step.
     pub fn new(inputs: usize, table_sizes: Vec<usize>, steps: Vec<FactorStep>) -> Result<Self> {
         ensure!(inputs > 0 && !steps.is_empty(), "a program needs inputs and an output step");
         ensure!(table_sizes.iter().all(|&n| n > 0), "empty plaintext table");
@@ -157,9 +158,15 @@ impl FactoredPolynomial {
                     );
                     None
                 }
-                Factor::WeightedSum { table, terms, constant } => {
-                    ensure!(!terms.is_empty(), "empty weighted sum");
-                    for &(v, c) in terms {
+                Factor::WeightedSum {
+                    table,
+                    values,
+                    coefficients,
+                    constant,
+                } => {
+                    ensure!(!values.is_empty(), "empty weighted sum");
+                    ensure!(values.len() == coefficients.len(), "weighted sum lists differ in length");
+                    for (&v, &c) in values.iter().zip(coefficients) {
                         read(v, false)?;
                         coefficient(*table, c)?;
                     }
@@ -447,10 +454,10 @@ impl FactoredPolynomial {
         };
         let mut blocks = Vec::with_capacity(count);
         for (i, &degree) in degrees[..count].iter().enumerate() {
-            let weights: Vec<_> = terms(degree).map(|d| (input_ids[&d], d)).collect();
+            let coefficients: Vec<_> = terms(degree).collect();
             let constant = (parity != Parity::Odd).then_some(0);
             let mut updates = Vec::new();
-            let factor = if weights.is_empty() {
+            let factor = if coefficients.is_empty() {
                 if let Some(c) = constant {
                     updates.push(FactorUpdate::AddPlaintext((i, c)));
                 }
@@ -458,7 +465,8 @@ impl FactoredPolynomial {
             } else {
                 Factor::WeightedSum {
                     table: i,
-                    terms: weights,
+                    values: coefficients.iter().map(|d| input_ids[d]).collect(),
+                    coefficients,
                     constant,
                 }
             };
@@ -545,12 +553,25 @@ mod tests {
                 vec![FactorStep::new(
                     WeightedSum {
                         table: 0,
-                        terms: vec![],
+                        values: vec![],
+                        coefficients: vec![],
                         constant: None,
                     },
                     [],
                 )],
                 "empty weighted sum",
+            ),
+            (
+                vec![FactorStep::new(
+                    WeightedSum {
+                        table: 0,
+                        values: vec![0],
+                        coefficients: vec![],
+                        constant: None,
+                    },
+                    [],
+                )],
+                "weighted sum lists differ in length",
             ),
         ] {
             assert_eq!(refusal(FactoredPolynomial::new(1, vec![1], steps)), expected);
@@ -679,7 +700,8 @@ mod tests {
                 FactorStep::new(
                     WeightedSum {
                         table: 0,
-                        terms: vec![(7, 0), (2, 1)],
+                        values: vec![7, 2],
+                        coefficients: vec![0, 1],
                         constant: Some(0),
                     },
                     [],

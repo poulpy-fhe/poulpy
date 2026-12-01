@@ -350,6 +350,7 @@ mod ckks {
             encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
             slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
             real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+            factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         },
         ring_free_tests = {
@@ -416,6 +417,7 @@ mod ckks {
             encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
             slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
             real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+            factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         }
     }
@@ -435,6 +437,7 @@ mod ckks {
             encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
             slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
             real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+            factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         }
     }
@@ -472,6 +475,7 @@ mod ckks {
             encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
             slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
             real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+            factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         }
     }
@@ -491,6 +495,7 @@ mod ckks {
             encoding => poulpy_ckks::test_suite::parity::test_encoding_parity,
             slot_encoding => poulpy_ckks::test_suite::parity::test_slot_encoding_parity,
             real_polynomial => poulpy_ckks::test_suite::parity::test_real_polynomial_parity,
+            factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         }
     }

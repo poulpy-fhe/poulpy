@@ -83,8 +83,10 @@ impl<D: HostDataRef, Rg: Ring> LWEPlaintext<D, i64, Rg> {
 }
 
 /// `list` emptied with its allocation kept, as a list of another element type: a per-call list of views is allocated
-/// once and refilled, each fill borrowing what its own use then writes.
-pub(crate) fn recycled<T, U>(mut list: Vec<T>) -> Vec<U> {
+/// once and refilled, each fill borrowing what its own use then writes. Public for the evaluation lists of the scheme
+/// crates; it carries no stability promise.
+#[doc(hidden)]
+pub fn recycled<T, U>(mut list: Vec<T>) -> Vec<U> {
     list.clear();
     list.into_iter().filter_map(|_| None).collect()
 }
