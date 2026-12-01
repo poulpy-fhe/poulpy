@@ -30,7 +30,8 @@ pub trait GLWESecretSampling<BE: Backend, Rg: Ring = Standard> {
     where
         S: GLWESecretToBackendMut<BE, Rg> + GetDistributionMut + GLWEInfos;
 
-    /// Ternary `{-1, 0, 1}` coefficients with exactly `hw` non-zero entries.
+    /// Ternary `{-1, 0, 1}` coefficients with exactly `hw` non-zero entries, at uniform positions and of independent
+    /// uniform signs, the law of [`Distribution::TernaryFixed`].
     fn glwe_secret_fill_ternary_hw<S>(&self, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: GLWESecretToBackendMut<BE, Rg> + GetDistributionMut + GLWEInfos;
@@ -67,7 +68,8 @@ pub trait LWESecretSampling<BE: Backend, Rg: Ring = Standard> {
     where
         S: LWESecretToBackendMut<BE, Rg> + GetDistributionMut;
 
-    /// Ternary `{-1, 0, 1}` coefficients with exactly `hw` non-zero entries.
+    /// Ternary `{-1, 0, 1}` coefficients with exactly `hw` non-zero entries, at uniform positions and of independent
+    /// uniform signs, the law of [`Distribution::TernaryFixed`].
     fn lwe_secret_fill_ternary_hw<S>(&self, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: LWESecretToBackendMut<BE, Rg> + GetDistributionMut;

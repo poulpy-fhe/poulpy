@@ -73,7 +73,7 @@ fn render() -> Result<String, String> {
 /// the library does not sample are left out (see [`parse_distribution`]).
 fn parse_table(table: &Value, target: u64) -> Result<Vec<(u64, String, Option<u64>)>, String> {
     let field = |name: &str| table.get(name).ok_or(format!("missing `{name}`"));
-    if field("format")?.as_u64() != Some(1) {
+    if field("format")?.as_u64() != Some(2) {
         return Err(format!("unsupported format {}", field("format")?));
     }
     if field("target")?.as_u64() != Some(target) {
@@ -135,11 +135,11 @@ fn parse_distribution(distribution: &Value) -> Result<Option<String>, String> {
         Some("binary") => ((int("min")?, int("max")?) == (0, 1)).then(|| "Binary".to_string()),
         Some("sparse_ternary") => {
             let h = int("h")?;
-            (h > 0 && int("ones")? + int("minus_ones")? == h).then(|| format!("SparseTernary({h})"))
+            (h > 0).then(|| format!("SparseTernary({h})"))
         }
         Some("sparse_binary") => {
             let h = int("h")?;
-            (h > 0 && int("ones")? == h && int("minus_ones")? == 0).then(|| format!("SparseBinary({h})"))
+            (h > 0).then(|| format!("SparseBinary({h})"))
         }
         Some(_) => None,
         None => return Err(format!("distribution {distribution} has no `kind`")),

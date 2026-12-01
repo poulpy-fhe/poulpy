@@ -868,7 +868,7 @@ pub(crate) fn fill_probability<RT: GpuRuntime>(res: &Column, threshold: Option<u
 }
 
 /// Sets `weight` coefficients of the zeroed one-limb column `res` to `1`
-/// (ternary: `+-1`), at uniform positions.
+/// (ternary: `-1` or `1` with probability 1/2, independently), at uniform positions.
 pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, weight: usize, ternary: bool, seed: &[u8; 32]) {
     let k = key(seed);
     launch!(
