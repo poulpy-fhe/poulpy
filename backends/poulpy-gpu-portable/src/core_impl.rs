@@ -1177,28 +1177,6 @@ macro_rules! impl_tensoring {
                     module, cnv_offset, res, res_k, a, b, b_size, b_k, tsk, scratch,
                 )
             }
-            #[allow(clippy::too_many_arguments)]
-            fn glwe_mul_prepared_left_relinearize<R, AP, B, H>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                cnv_offset: usize,
-                res: &mut R,
-                res_k: ::poulpy_core::layouts::TorusPrecision,
-                a: &AP,
-                a_size: usize,
-                a_k: ::poulpy_core::layouts::TorusPrecision,
-                b: &B,
-                tsk: &H,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-            ) where
-                R: ::poulpy_core::layouts::GLWEToBackendMut<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
-                AP: ::poulpy_hal::layouts::CnvPVecLToBackendRef<$be, $ring>,
-                B: ::poulpy_core::layouts::GLWEToBackendRef<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
-                H: ::poulpy_core::layouts::GetTensorKey<$be, $ring>,
-            {
-                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWETensoringReference<$be, $ring>>::glwe_mul_prepared_left_relinearize_reference(
-                    module, cnv_offset, res, res_k, a, a_size, a_k, b, tsk, scratch,
-                )
-            }
 
             #[allow(clippy::too_many_arguments)]
             fn glwe_mul_prepared_relinearize_assign<R, AP, H>(

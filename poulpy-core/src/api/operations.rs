@@ -420,9 +420,9 @@ pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
         B: GGLWEInfos;
 
     /// Scratch bytes of [`Self::glwe_mul_relinearize`], [`Self::glwe_square_relinearize`],
-    /// [`Self::glwe_mul_prepared_relinearize`], [`Self::glwe_mul_prepared_left_relinearize`] and their `_assign`
-    /// forms, for a result at the `k` of `res` and any operands of up to `a_size` and `b_size` limbs and `tensor_k`
-    /// bits, those narrower than `res`, which may take the tensor route, included.
+    /// [`Self::glwe_mul_prepared_relinearize`] and their `_assign` forms, for a result at the `k` of `res` and any
+    /// operands of up to `a_size` and `b_size` limbs and `tensor_k` bits, those narrower than `res`, which may take the
+    /// tensor route, included.
     fn glwe_mul_relinearize_tmp_bytes<R, B>(
         &self,
         res: &R,
@@ -531,34 +531,6 @@ pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
         R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
         BP: poulpy_hal::layouts::CnvPVecRToBackendRef<BE, Rg>,
-        H: GetTensorKey<BE, Rg>;
-
-    /// [`Self::glwe_mul_relinearize`] with a left operand prepared by [`crate::glwe_left_operand_prepare`]: `a_size`
-    /// limbs of a ciphertext of width `a_k`, the ciphertext `b` the right operand, read canonical (normalized into
-    /// scratch when its flag is clear), as the unprepared product reads it. `res` is written canonical at `res_k`, bit
-    /// for bit the unprepared product of the ciphertext `a` was prepared from, under
-    /// [`Self::glwe_mul_relinearize_tmp_bytes`].
-    ///
-    /// # Panics
-    ///
-    /// Before any write, where [`Self::glwe_mul_relinearize`] does, and for a prepared operand not of the degree of
-    /// `res`, two columns and `a_size` limbs, or an `a_size` other than `ceil(a_k / base2k)`.
-    #[allow(clippy::too_many_arguments)]
-    fn glwe_mul_prepared_left_relinearize<R, AP, B, H>(
-        &self,
-        cnv_offset: usize,
-        res: &mut R,
-        res_k: TorusPrecision,
-        a: &AP,
-        a_size: usize,
-        a_k: TorusPrecision,
-        b: &B,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-        AP: CnvPVecLToBackendRef<BE, Rg>,
-        B: GLWEToBackendRef<BE, Rg> + GLWEInfos,
         H: GetTensorKey<BE, Rg>;
 
     /// [`Self::glwe_mul_prepared_relinearize`] with `res`, read at its current width, as the left operand.

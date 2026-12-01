@@ -759,26 +759,6 @@ pub trait GLWETensoringReference<BE: Backend, Rg: Ring = Standard> {
         BP: CnvPVecRToBackendRef<BE, Rg>,
         H: GetTensorKey<BE, Rg>;
 
-    /// [`Self::glwe_mul_relinearize_reference`] with a left operand prepared by [`crate::glwe_left_operand_prepare`]:
-    /// `a_size` limbs of a ciphertext of width `a_k`, the ciphertext `b` prepared as the right operand.
-    #[allow(clippy::too_many_arguments)]
-    fn glwe_mul_prepared_left_relinearize_reference<R, AP, B, H>(
-        &self,
-        cnv_offset: usize,
-        res: &mut R,
-        res_k: TorusPrecision,
-        a: &AP,
-        a_size: usize,
-        a_k: TorusPrecision,
-        b: &B,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-        AP: CnvPVecLToBackendRef<BE, Rg>,
-        B: GLWEToBackendRef<BE, Rg> + GLWEInfos,
-        H: GetTensorKey<BE, Rg>;
-
     /// [`Self::glwe_mul_prepared_relinearize_reference`] with `res`, read at its current width, as the left operand.
     #[allow(clippy::too_many_arguments)]
     fn glwe_mul_prepared_relinearize_assign_reference<R, AP, H>(
@@ -1535,50 +1515,6 @@ where
                 size: b_size,
                 k: b_k,
             },
-            MulRest::Operands(&[], &[]),
-            tsk,
-            scratch,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn glwe_mul_prepared_left_relinearize_reference<R, AP, B, H>(
-        &self,
-        cnv_offset: usize,
-        res: &mut R,
-        res_k: TorusPrecision,
-        a: &AP,
-        a_size: usize,
-        a_k: TorusPrecision,
-        b: &B,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-        AP: CnvPVecLToBackendRef<BE, Rg>,
-        B: GLWEToBackendRef<BE, Rg> + GLWEInfos,
-        H: GetTensorKey<BE, Rg>,
-    {
-        let prepared = a.to_backend_ref();
-        assert!(
-            a_size == a_k.as_usize().div_ceil(res.base2k().as_usize()),
-            "prepared size is not ceil(a_k / base2k)"
-        );
-        assert!(
-            (prepared.n(), prepared.cols(), prepared.size()) == (res.n().as_usize(), 2, a_size),
-            "prepared operand does not match res's degree, rank 1 and the given size"
-        );
-        glwe_mul_relinearize_one_pass(
-            self,
-            cnv_offset,
-            res,
-            res_k,
-            MulLeft::<B, AP>::Prepared {
-                prep: a,
-                size: a_size,
-                k: a_k,
-            },
-            MulRight::<B, CnvPVecROwned<BE, Rg>>::Operand(b),
             MulRest::Operands(&[], &[]),
             tsk,
             scratch,
@@ -2418,19 +2354,10 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
     match &left {
         MulLeft::Operand(a) => prepare!(*a),
         MulLeft::Res => prepare!(&*res),
-        // A prepared left operand comes with a ciphertext right operand alone, or with prepared right operands and
-        // pairs.
-        MulLeft::Prepared { .. } => match &right {
-            MulRight::Operand(b) => {
-                let (mut right_tmp, mut prep_scratch) = scratch.borrow().take_glwe_scratch(&right_infos);
-                let b = canonical!(*b, right_tmp, prep_scratch);
-                module.cnv_pvec_right_prepare(&mut b_prep, &b.data, &mut prep_scratch.borrow());
-            }
-            _ => debug_assert!(
-                matches!((&right, &rest), (MulRight::Prepared { .. }, MulRest::Pairs { .. })),
-                "a prepared left operand comes with prepared right operands and pairs"
-            ),
-        },
+        MulLeft::Prepared { .. } => debug_assert!(
+            matches!((&right, &rest), (MulRight::Prepared { .. }, MulRest::Pairs { .. })),
+            "a prepared left operand comes with prepared right operands and pairs"
+        ),
     }
 
     let (cnv_offset_hi, _) = cnv_offset_to_limb_offset(cnv_offset, base2k);
