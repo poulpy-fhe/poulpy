@@ -164,8 +164,7 @@ mod ggsw {
         T: GGLWEInfos,
     {
         assert_eq!(key_infos.rank_in(), key_infos.rank_out());
-        assert_eq!(tsk_infos.rank_in(), tsk_infos.rank_out());
-        assert_eq!(key_infos.rank_in(), tsk_infos.rank_in());
+        assert_eq!(key_infos.rank_in(), tsk_infos.rank_out());
         operand_degree(module.n(), &[res_infos.n(), a_infos.n(), key_infos.n(), tsk_infos.n()]);
 
         module

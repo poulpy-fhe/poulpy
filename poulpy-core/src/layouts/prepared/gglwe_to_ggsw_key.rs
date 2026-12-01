@@ -1,18 +1,31 @@
 use poulpy_hal::layouts::{Backend, Data, Ring, Standard};
 
 use crate::layouts::prepared::{GGLWEPreparedToBackendMut, GGLWEPreparedToBackendRef};
-use crate::layouts::{Base2K, Degree, Dnum, GGLWEInfos, GGLWEPrepared, GLWEInfos, LWEInfos, Rank, TorusPrecision};
+use crate::layouts::{Base2K, Degree, Dnum, GGLWEInfos, GGLWELayout, GGLWEPrepared, GLWEInfos, LWEInfos, Rank, TorusPrecision};
 
-/// DFT-domain (prepared) variant of [`GGLWEToGGSWKey`](crate::layouts::GGLWEToGGSWKey).
+/// [`GLWETensorKey`](crate::layouts::GLWETensorKey) prepared for
+/// [`GGSWExpandRows`](crate::api::GGSWExpandRows): one [`GGLWEPrepared`] per
+/// rank element, whose input column `j` of key `i` encrypts `s[i]*s[j]`.
 ///
-/// Stores a collection of [`GGLWEPrepared`] matrices (one per rank element)
-/// with polynomials in the frequency domain of the backend's DFT/NTT transform,
-/// enabling O(N log N) polynomial multiplication. Used for GGLWE-to-GGSW
-/// key-switching operations.
-///
-/// Requires `rank_in == rank_out`. Tied to a specific backend via `BE: Backend`.
+/// Each key has `rank_in == rank_out`, so expanding a GGSW column is one
+/// vector-matrix product. Tied to a specific backend via `BE: Backend`.
 pub struct GGLWEToGGSWKeyPrepared<D: Data, BE: Backend, Rg: Ring = Standard> {
     pub(crate) keys: Vec<GGLWEPrepared<D, BE, Rg>>,
+}
+
+/// Layout of one key of a [`GGLWEToGGSWKeyPrepared`] built from the tensor key layout `infos`.
+pub(crate) fn gglwe_to_ggsw_key_entry_layout<A: GGLWEInfos>(infos: &A) -> GGLWELayout {
+    GGLWELayout {
+        n: infos.n(),
+        base2k: infos.base2k(),
+        dnum: infos.dnum(),
+        k_aux: infos.k_aux(),
+        rank_in: infos.rank_out(),
+        rank_out: infos.rank_out(),
+        k_digit: infos.k_digit(),
+        k_offset: infos.k_offset(),
+        stride: 1,
+    }
 }
 
 /// Provides LWE-level parameter accessors, delegating to the first key element.

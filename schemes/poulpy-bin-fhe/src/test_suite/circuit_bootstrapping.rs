@@ -24,16 +24,15 @@ use poulpy_core::{
     GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
-        GGLWEToGGSWKeyLayout, GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos,
-        GLWEPlaintextAlloc, GLWESecretAlloc, LWEAlloc, LWELayout, LWEPlaintextAlloc, LWESecretAlloc, ModuleCoreAlloc,
-        SetGaloisElement,
+        GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWEPlaintextAlloc, GLWESecretAlloc,
+        GLWETensorKeyLayout, LWEAlloc, LWELayout, LWEPlaintextAlloc, LWESecretAlloc, ModuleCoreAlloc, SetGaloisElement,
     },
 };
 
 use poulpy_core::api::{GLWESecretSampling, LWESecretSampling};
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
 use poulpy_core::layouts::{
-    GGLWEToGGSWKeyAlloc, GGSW, GLWE, GLWEAutomorphismKeyAlloc, GLWEPlaintext, GLWESecret, LWE, LWEPlaintext, LWESecret,
+    GGSW, GLWE, GLWEAutomorphismKeyAlloc, GLWEPlaintext, GLWESecret, GLWETensorKeyAlloc, LWE, LWEPlaintext, LWESecret,
     prepared::{GGSWPrepared, GLWESecretPrepared},
 };
 
@@ -45,7 +44,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
     module: &M,
 ) where
     M: GLWEAutomorphismKeyAlloc
-        + GGLWEToGGSWKeyAlloc
+        + GLWETensorKeyAlloc
         + ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
@@ -123,7 +122,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
             rank: rank.into(),
             k_digit: a_base2ktk.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_glwe.into(),
             base2k: tsk_base2k.into(),
             dnum: rows_tsk.into(),
@@ -281,7 +280,7 @@ pub fn test_circuit_bootstrapping_to_constant<
     module: &M,
 ) where
     M: GLWEAutomorphismKeyAlloc
-        + GGLWEToGGSWKeyAlloc
+        + GLWETensorKeyAlloc
         + ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
@@ -359,7 +358,7 @@ pub fn test_circuit_bootstrapping_to_constant<
             rank: rank.into(),
             k_digit: a_base2ktk.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_glwe.into(),
             base2k: tsk_base2k.into(),
             dnum: rows_tsk.into(),
@@ -538,7 +537,7 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
             rank: 1_usize.into(),
             k_digit: 11_usize.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_tsk.into(),
             base2k: 12_usize.into(),
             dnum: 2_usize.into(),

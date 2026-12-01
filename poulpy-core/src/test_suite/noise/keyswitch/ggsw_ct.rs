@@ -11,13 +11,12 @@ use crate::layouts::prepared::{GGLWEPreparedToBackendRef, GGLWEToGGSWKeyPrepared
 use crate::test_suite::poisoned_scratch;
 use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
-    GGLWEToGGSWKeyEncryptSk, GGSWCopy, GGSWEncryptSk, GGSWKeyswitch, GGSWNoise, GLWESwitchingKeyEncryptSk,
+    GGSWCopy, GGSWEncryptSk, GGSWKeyswitch, GGSWNoise, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
-        GGLWEInfos, GGLWEToGGSWKey, GGLWEToGGSWKeyAlloc, GGLWEToGGSWKeyLayout, GGLWEToGGSWKeyPrepared, GGSW, GGSWAlloc,
-        GGSWInfos, GGSWLayout, GLWEInfos, GLWESecret, GLWESecretAlloc, GLWESwitchingKey, GLWESwitchingKeyAlloc,
-        GLWESwitchingKeyLayout,
+        GGLWEInfos, GGLWEToGGSWKeyPrepared, GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWEInfos, GLWESecret, GLWESecretAlloc,
+        GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
         prepared::{GLWESecretPrepared, GLWESwitchingKeyPrepared},
     },
     noise::GGLWENoiseModel,
@@ -33,7 +32,7 @@ where
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
     Module<BE>: GGSWEncryptSk<BE, Standard>
         + GLWESwitchingKeyEncryptSk<BE, Standard>
-        + GGLWEToGGSWKeyEncryptSk<BE, Standard>
+        + GLWETensorKeyEncryptSk<BE, Standard>
         + GGSWKeyswitch<BE, Standard>
         + GLWESecretPreparedFactory<BE, Standard>
         + GGLWEToGGSWKeyPreparedFactory<BE, Standard>
@@ -82,7 +81,7 @@ where
             // Decomposes the rows it switches whole, their guard included.
             let dnum_ksk: usize = ggsw_in_infos.k().max(ggsw_out_infos.k()).as_usize().div_ceil(k_digit);
 
-            let tsk_infos = GGLWEToGGSWKeyLayout {
+            let tsk_infos = GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -104,8 +103,7 @@ where
 
             let mut ggsw_in: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_in_infos);
             let mut ggsw_out: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_out_infos);
-            let mut tsk: GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
-                module.gglwe_to_ggsw_key_alloc_from_infos(&tsk_infos);
+            let mut tsk: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Standard> = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
             let mut ksk: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
                 module.glwe_switching_key_alloc_from_infos(&ksk_apply_infos);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
@@ -117,7 +115,7 @@ where
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_in_infos)
                     | (module).glwe_switching_key_encrypt_sk_tmp_bytes(&ksk_apply_infos)
-                    | (module).gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&tsk_infos)
+                    | (module).glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_infos)
                     | module.glwe_switching_key_prepare_tmp_bytes(&ksk_apply_infos)
                     | module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tsk_infos)
                     | module.ggsw_noise_tmp_bytes(&ggsw_out_infos),
@@ -147,7 +145,7 @@ where
                 &mut source_xa,
                 &mut scratch.arena(),
             );
-            module.gglwe_to_ggsw_key_encrypt_sk(
+            module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_out,
                 &mut source_xe,
@@ -230,7 +228,7 @@ where
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
     Module<BE>: GGSWEncryptSk<BE, Standard>
         + GLWESwitchingKeyEncryptSk<BE, Standard>
-        + GGLWEToGGSWKeyEncryptSk<BE, Standard>
+        + GLWETensorKeyEncryptSk<BE, Standard>
         + GGSWKeyswitch<BE, Standard>
         + GLWESecretPreparedFactory<BE, Standard>
         + GGLWEToGGSWKeyPreparedFactory<BE, Standard>
@@ -268,7 +266,7 @@ where
             // Decomposes the rows it switches whole, their guard included.
             let dnum_ksk: usize = ggsw_out_infos.k().as_usize().div_ceil(k_digit);
 
-            let tsk_infos = GGLWEToGGSWKeyLayout {
+            let tsk_infos = GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -289,8 +287,7 @@ where
             };
 
             let mut ggsw_out: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_out_infos);
-            let mut tsk: GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
-                module.gglwe_to_ggsw_key_alloc_from_infos(&tsk_infos);
+            let mut tsk: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Standard> = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
             let mut ksk: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
                 module.glwe_switching_key_alloc_from_infos(&ksk_apply_infos);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
@@ -302,7 +299,7 @@ where
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_out_infos)
                     | (module).glwe_switching_key_encrypt_sk_tmp_bytes(&ksk_apply_infos)
-                    | (module).gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&tsk_infos)
+                    | (module).glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_infos)
                     | module.glwe_switching_key_prepare_tmp_bytes(&ksk_apply_infos)
                     | module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tsk_infos)
                     | module.ggsw_noise_tmp_bytes(&ggsw_out_infos),
@@ -332,7 +329,7 @@ where
                 &mut source_xa,
                 &mut scratch.arena(),
             );
-            module.gglwe_to_ggsw_key_encrypt_sk(
+            module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_out,
                 &mut source_xe,
@@ -416,7 +413,7 @@ where
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
     Module<BE>: GGSWEncryptSk<BE, Standard>
         + GLWESwitchingKeyEncryptSk<BE, Standard>
-        + GGLWEToGGSWKeyEncryptSk<BE, Standard>
+        + GLWETensorKeyEncryptSk<BE, Standard>
         + GGSWKeyswitch<BE, Standard>
         + GLWESecretPreparedFactory<BE, Standard>
         + GLWESwitchingKeyPreparedFactory<BE, Standard>
@@ -449,7 +446,7 @@ where
             rank_in: rank.into(),
             rank_out: rank.into(),
         };
-        let tsk_layout = GGLWEToGGSWKeyLayout {
+        let tsk_layout = GLWETensorKeyLayout {
             n: n.into(),
             base2k: base2k.into(),
             dnum: dnum.into(),
@@ -469,7 +466,7 @@ where
             module
                 .ggsw_encrypt_sk_tmp_bytes(&ggsw_layout)
                 .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&ksk_layout))
-                .max(module.gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&tsk_layout))
+                .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout))
                 .max(module.glwe_switching_key_prepare_tmp_bytes(&ksk_layout))
                 .max(module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tsk_layout))
                 .max(module.ggsw_copy_tmp_bytes(&res_layout, &ggsw_layout))
@@ -497,8 +494,8 @@ where
             &mut source_xa,
             &mut scratch.arena(),
         );
-        let mut tsk: GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Standard> = module.gglwe_to_ggsw_key_alloc_from_infos(&tsk_layout);
-        module.gglwe_to_ggsw_key_encrypt_sk(
+        let mut tsk: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Standard> = module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
+        module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk_out,
             &mut source_xe,

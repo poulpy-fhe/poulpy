@@ -268,12 +268,12 @@ where
                 gglwe_to_ggsw_key_prepared_alloc_from_infos,
                 gglwe_to_ggsw_key_prepared_bytes_of,
                 gglwe_to_ggsw_key_prepared_bytes_of_from_infos,
-                gadget,
+                tensor_infos,
                 [b, dn, crate::layouts::k_digit_of(b, ds), aux, rank],
                 p,
                 p.keys.iter().map(|key| BE::len_bytes(key.data.data())).sum::<usize>()
             );
-            let source = m.gglwe_to_ggsw_key_alloc_from_infos(&gadget);
+            let source = m.glwe_tensor_key_alloc_from_infos(&tensor_infos);
             m.gglwe_to_ggsw_key_prepare(
                 &mut prepared,
                 &source,

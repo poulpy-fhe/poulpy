@@ -4,10 +4,9 @@ use poulpy_hal::layouts::{Module, Ring};
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedToBackendRef,
-        GGLWEToGGSWKeyToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEPublicKeyAtViewMut,
-        GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut,
-        GetGaloisElement, LWEInfos, SetGaloisElement,
+        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut,
+        GLWEInfos, GLWEPublicKeyAtViewMut, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut,
+        GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GetGaloisElement, LWEInfos, SetGaloisElement,
     },
     oep::DecompressionImpl,
 };
@@ -143,27 +142,4 @@ where
     O: GGLWECompressedToBackendRef<BE> + GGLWEInfos + GLWESwitchingKeyDegrees,
 {
     BE::glwe_switching_key_decompress(module, res, other);
-}
-
-pub(crate) fn gglwe_to_ggsw_key_decompress_derived<BE, R, O, Rg: Ring>(module: &Module<BE>, res: &mut R, other: &O)
-where
-    BE: DecompressionImpl<Rg>,
-    R: GGLWEToGGSWKeyToBackendMut<BE, Rg>,
-    O: GGLWEToGGSWKeyCompressedToBackendRef<BE, Rg>,
-{
-    let noise = other.to_backend_ref().noise();
-    {
-        let mut res = res.to_backend_mut();
-        let other = other.to_backend_ref();
-        assert_eq!(res.keys.len(), other.keys.len());
-        for (a, b) in res.keys.iter().zip(other.keys.iter()) {
-            assert_eq!(a.k_digit(), b.k_digit());
-            assert_eq!(a.k_offset(), b.k_offset(), "gglwe_to_ggsw_key_decompress: row offsets differ");
-            assert!(a.dnum() <= b.dnum());
-        }
-        for i in 0..res.keys.len() {
-            BE::gglwe_decompress(module, &mut res.at_view_mut(i), &other.at_view(i));
-        }
-    }
-    res.set_noise(noise);
 }

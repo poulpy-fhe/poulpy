@@ -15,15 +15,14 @@ use crate::{
 };
 use itertools::Itertools;
 use poulpy_core::{
-    Distribution, GGLWEToGGSWKeyEncryptSk, GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack,
-    GLWERotate, GLWETrace, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
+    Distribution, GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate,
+    GLWETensorKeyEncryptSk, GLWETrace, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::GLWEAlloc,
     layouts::{
-        GGLWEInfos, GGLWELayout, GGLWEToGGSWKeyLayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
-        GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretToBackendRef, GLWEToBackendMut, GLWEToBackendRef,
-        GetAutomorphismKey, LWEInfos, LWESecretToBackendRef, LWEToBackendRef, ModuleCoreAlloc,
-        prepared::GGLWEToGGSWKeyPreparedToBackendRef,
+        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEAutomorphismKeyLayout, GLWEInfos,
+        GLWELayout, GLWESecretToBackendRef, GLWETensorKeyLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
+        LWEInfos, LWESecretToBackendRef, LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -73,7 +72,7 @@ where
     A: CircuitBootstrappingKeyInfos,
     BRA: BlindRotationAlgo,
     BE: Backend,
-    M: GGLWEToGGSWKeyEncryptSk<BE>
+    M: GLWETensorKeyEncryptSk<BE>
         + BlindRotationKeyEncryptSk<BRA, BE>
         + GLWEAutomorphismKeyEncryptSk<BE>
         + GLWESecretPreparedFactory<BE>
@@ -87,7 +86,7 @@ where
                 .next_multiple_of(BE::SCRATCH_ALIGN)
                 + module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos.brk_infos()),
         )
-        .max(module.gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&infos.tsk_infos()))
+        .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&infos.tsk_infos()))
 }
 pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     module: &M,
@@ -102,7 +101,7 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     S1: GLWESecretToBackendRef<BE> + GLWEInfos + GetDistribution,
     BRA: BlindRotationAlgo,
     BE: Backend,
-    M: GGLWEToGGSWKeyEncryptSk<BE>
+    M: GLWETensorKeyEncryptSk<BE>
         + BlindRotationKeyEncryptSk<BRA, BE>
         + GLWEAutomorphismKeyEncryptSk<BE>
         + GLWESecretPreparedFactory<BE>
@@ -110,7 +109,7 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
 {
     let brk_infos: &BlindRotationKeyLayout = &res.brk_infos();
     let atk_infos: &GLWEAutomorphismKeyLayout = &res.atk_infos();
-    let tsk_infos: &GGLWEToGGSWKeyLayout = &res.tsk_infos();
+    let tsk_infos: &GLWETensorKeyLayout = &res.tsk_infos();
 
     assert!(
         sk_lwe.n() == brk_infos.n_lwe(),
@@ -145,7 +144,7 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
 
         module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
     }
-    module.gglwe_to_ggsw_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
+    module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
 
     scratch.wipe(circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(
         module, &*res,
@@ -849,7 +848,7 @@ pub trait CircuitBootstrappingKeyEncryptSkReference<BRA: BlindRotationAlgo, BE: 
 
 impl<BRA: BlindRotationAlgo, BE: Backend> CircuitBootstrappingKeyEncryptSkReference<BRA, BE> for Module<BE>
 where
-    Module<BE>: GGLWEToGGSWKeyEncryptSk<BE>
+    Module<BE>: GLWETensorKeyEncryptSk<BE>
         + BlindRotationKeyEncryptSk<BRA, BE>
         + GLWEAutomorphismKeyEncryptSk<BE>
         + GLWESecretPreparedFactory<BE>

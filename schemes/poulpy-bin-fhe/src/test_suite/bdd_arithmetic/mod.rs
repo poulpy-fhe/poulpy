@@ -45,8 +45,8 @@ use poulpy_core::api::{
     GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESecretSampling,
 };
 use poulpy_core::layouts::{
-    Base2K, Degree, Dnum, GGLWEToGGSWKeyLayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecret, GLWESecretAlloc,
-    GLWESecretPrepared, GLWESwitchingKeyLayout, GLWEToLWEKeyLayout, LWESecret, LWESecretAlloc, ModuleCoreAlloc, Rank,
+    Base2K, Degree, Dnum, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecret, GLWESecretAlloc, GLWESecretPrepared,
+    GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWESecret, LWESecretAlloc, ModuleCoreAlloc, Rank,
     TorusPrecision,
 };
 
@@ -217,7 +217,7 @@ pub(crate) static TEST_BDD_KEY_LAYOUT: BDDKeyLayout = BDDKeyLayout {
             k_aux: TorusPrecision(TEST_K_CBT - 3 * TEST_ATK_BASE2K),
             k_digit: TorusPrecision(TEST_ATK_BASE2K),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: Degree(TEST_N_GLWE),
             base2k: Base2K(TEST_TSK_BASE2K),
             rank: Rank(TEST_RANK),

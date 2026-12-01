@@ -6,18 +6,17 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GGLWECompressedEncryptSk, GGLWEToGGSWKeyCompressedEncryptSk, GGLWEToGGSWKeyEncryptSk, GGSWCompressedEncryptSk, GGSWEncryptSk,
-    GLWEAutomorphismKeyCompressedEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWECompressedEncryptSk, GLWEEncryptSk,
-    GLWESwitchingKeyCompressedEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyCompressedEncryptSk, GLWETensorKeyEncryptSk,
-    GLWEToLWEKeyEncryptSk, LWEEncryptSk, LWESwitchingKeyEncryptSk, LWEToGLWEKeyEncryptSk,
+    GGLWECompressedEncryptSk, GGSWCompressedEncryptSk, GGSWEncryptSk, GLWEAutomorphismKeyCompressedEncryptSk,
+    GLWEAutomorphismKeyEncryptSk, GLWECompressedEncryptSk, GLWEEncryptSk, GLWESwitchingKeyCompressedEncryptSk,
+    GLWESwitchingKeyEncryptSk, GLWETensorKeyCompressedEncryptSk, GLWETensorKeyEncryptSk, GLWEToLWEKeyEncryptSk, LWEEncryptSk,
+    LWESwitchingKeyEncryptSk, LWEToGLWEKeyEncryptSk,
     api::GLWESecretPreparedFactory,
     layouts::{
-        Base2K, Degree, Dnum, GGLWECompressedAlloc, GGLWELayout, GGLWEToGGSWKeyAlloc, GGLWEToGGSWKeyCompressedAlloc, GGSWAlloc,
-        GGSWCompressedAlloc, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyCompressedAlloc,
-        GLWECompressedAlloc, GLWELayout, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWESecretLayout,
-        GLWESwitchingKeyAlloc, GLWESwitchingKeyCompressedAlloc, GLWETensorKeyAlloc, GLWETensorKeyCompressedAlloc,
-        GLWEToLWEKeyAlloc, LWEAlloc, LWEPlaintextAlloc, LWESecret, LWESecretAlloc, LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, Rank,
-        TorusPrecision, prepared::GLWESecretPrepared,
+        Base2K, Degree, Dnum, GGLWECompressedAlloc, GGLWELayout, GGSWAlloc, GGSWCompressedAlloc, GGSWLayout, GLWEAlloc,
+        GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyCompressedAlloc, GLWECompressedAlloc, GLWELayout, GLWEPlaintextAlloc,
+        GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKeyAlloc, GLWESwitchingKeyCompressedAlloc,
+        GLWETensorKeyAlloc, GLWETensorKeyCompressedAlloc, GLWEToLWEKeyAlloc, LWEAlloc, LWEPlaintextAlloc, LWESecret,
+        LWESecretAlloc, LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, Rank, TorusPrecision, prepared::GLWESecretPrepared,
     },
     test_suite::{poisoned_scratch, refusal::assert_refusal},
 };
@@ -272,8 +271,8 @@ pub fn test_glwe_automorphism_key_encrypt_sk_rejects_unset_secret<BE: crate::tes
     });
 }
 
-/// Encrypting a tensor key or a GGLWE-to-GGSW key, plain or compressed, under a secret that was never sampled is
-/// refused before any draw or carve.
+/// Encrypting a tensor key, plain or compressed, under a secret that was never sampled is refused before any draw or
+/// carve.
 pub fn test_glwe_tensor_key_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
@@ -281,10 +280,7 @@ pub fn test_glwe_tensor_key_encrypt_sk_rejects_unset_secret<BE: crate::test_suit
     BE::OwnedBuf: poulpy_hal::layouts::HostDataMut,
     for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: GLWETensorKeyEncryptSk<BE, Rg>
-        + GLWETensorKeyCompressedEncryptSk<BE, Rg>
-        + GGLWEToGGSWKeyEncryptSk<BE, Rg>
-        + GGLWEToGGSWKeyCompressedEncryptSk<BE, Rg>,
+    Module<BE>: GLWETensorKeyEncryptSk<BE, Rg> + GLWETensorKeyCompressedEncryptSk<BE, Rg>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     let sk = unset_secret(module, 1);
@@ -296,14 +292,6 @@ pub fn test_glwe_tensor_key_encrypt_sk_rejects_unset_secret<BE: crate::test_suit
     let mut res = module.glwe_tensor_key_compressed_alloc_from_infos(&layout);
     assert_unset_secret_refused(GLWE_NONE, &mut res, |res, xe, _, scratch| {
         module.glwe_tensor_key_compressed_encrypt_sk(res, &sk, [1u8; 32], xe, scratch)
-    });
-    let mut res = module.gglwe_to_ggsw_key_alloc_from_infos(&layout);
-    assert_unset_secret_refused(GLWE_NONE, &mut res, |res, xe, xa, scratch| {
-        module.gglwe_to_ggsw_key_encrypt_sk(res, &sk, xe, xa, scratch)
-    });
-    let mut res = module.gglwe_to_ggsw_key_compressed_alloc_from_infos(&layout);
-    assert_unset_secret_refused(GLWE_NONE, &mut res, |res, xe, _, scratch| {
-        module.gglwe_to_ggsw_key_compressed_encrypt_sk(res, &sk, [1u8; 32], xe, scratch)
     });
 }
 

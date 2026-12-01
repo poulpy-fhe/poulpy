@@ -16,8 +16,8 @@ use poulpy_core::{
         GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory,
     },
     layouts::{
-        Base2K, Degree, Dnum, GGLWEToGGSWKeyLayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecretAlloc,
-        GLWESwitchingKeyLayout, GLWEToLWEKeyLayout, LWESecretAlloc, Rank, TorusPrecision,
+        Base2K, Degree, Dnum, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyLayout,
+        GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWESecretAlloc, Rank, TorusPrecision,
     },
 };
 use poulpy_hal::{
@@ -118,7 +118,7 @@ where
                 k_digit: TorusPrecision(BASE2K),
                 rank: Rank(RANK),
             },
-            tsk_layout: GGLWEToGGSWKeyLayout {
+            tsk_layout: GLWETensorKeyLayout {
                 n: Degree(N_GLWE),
                 base2k: Base2K(BASE2K),
                 dnum: Dnum(3),

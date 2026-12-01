@@ -11,17 +11,17 @@ use crate::layouts::prepared::{GGLWEToGGSWKeyPreparedToBackendRef, GLWEAutomorph
 use crate::test_suite::poisoned_scratch;
 use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
-    GGLWEToGGSWKeyEncryptSk, GGSWAutomorphism, GGSWEncryptSk, GGSWNoise, GLWEAutomorphismKeyEncryptSk,
+    GGSWAutomorphism, GGSWEncryptSk, GGSWNoise, GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
-        GGLWEToGGSWKey, GGLWEToGGSWKeyAlloc, GGLWEToGGSWKeyLayout, GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAutomorphismKey,
-        GLWEAutomorphismKeyAlloc, GLWEInfos, GLWESecret, GLWESecretAlloc,
+        GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
+        GLWEInfos, GLWESecret, GLWESecretAlloc, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
         prepared::{GGLWEToGGSWKeyPrepared, GLWEAutomorphismKeyPrepared, GLWESecretPrepared},
     },
     noise::GGLWENoiseModel,
     test_suite::noise::{
-        download_scalar_znx, upload_gglwe_to_ggsw_key, upload_ggsw, upload_glwe_automorphism_key, upload_glwe_secret,
+        download_scalar_znx, upload_ggsw, upload_glwe_automorphism_key, upload_glwe_secret, upload_glwe_tensor_key,
         upload_scalar_znx,
     },
 };
@@ -38,7 +38,7 @@ where
         + GLWEAutomorphismKeyPreparedFactory<BE, Standard>
         + GGSWAutomorphism<BE, Standard>
         + GGLWEToGGSWKeyPreparedFactory<BE, Standard>
-        + GGLWEToGGSWKeyEncryptSk<BE, Standard>
+        + GLWETensorKeyEncryptSk<BE, Standard>
         + GLWESecretPreparedFactory<BE, Standard>
         + VecZnxAutomorphismAssign<BE, Standard>
         + GGSWNoise<BE, Standard>,
@@ -84,7 +84,7 @@ where
                 .as_usize()
                 .div_ceil(key_base2k * dsize);
 
-            let tsk_layout = GGLWEToGGSWKeyLayout {
+            let tsk_layout = GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -93,7 +93,7 @@ where
                 rank: rank.into(),
             };
 
-            let auto_key_layout = GGLWEToGGSWKeyLayout {
+            let auto_key_layout = GLWEAutomorphismKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -104,8 +104,8 @@ where
 
             let ct_in_template: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_in_layout);
             let ct_out_template: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_out_layout);
-            let tsk_template: GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
-                module.gglwe_to_ggsw_key_alloc_from_infos(&tsk_layout);
+            let tsk_template: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
+                module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
             let auto_key_template: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
                 module.glwe_automorphism_key_alloc_from_infos(&auto_key_layout);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
@@ -117,7 +117,7 @@ where
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_in_layout)
                     | (module).glwe_automorphism_key_encrypt_sk_tmp_bytes(&auto_key_layout)
-                    | (module).gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&tsk_layout)
+                    | (module).glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout)
                     | module.glwe_automorphism_key_prepare_tmp_bytes(&auto_key_layout)
                     | module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tsk_layout)
                     | module.ggsw_noise_tmp_bytes(&ggsw_out_layout),
@@ -134,7 +134,7 @@ where
             module.glwe_secret_prepare(&mut sk_prepared, &sk_backend);
 
             let mut auto_key = upload_glwe_automorphism_key(module, &auto_key_template);
-            let mut tsk = upload_gglwe_to_ggsw_key(module, &tsk_template);
+            let mut tsk = upload_glwe_tensor_key(module, &tsk_template);
 
             module.glwe_automorphism_key_encrypt_sk(
                 &mut auto_key,
@@ -144,7 +144,7 @@ where
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
             );
-            module.gglwe_to_ggsw_key_encrypt_sk(
+            module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_backend,
                 &mut source_xe,
@@ -247,7 +247,7 @@ where
         + GLWEAutomorphismKeyPreparedFactory<BE, Standard>
         + GGSWAutomorphism<BE, Standard>
         + GGLWEToGGSWKeyPreparedFactory<BE, Standard>
-        + GGLWEToGGSWKeyEncryptSk<BE, Standard>
+        + GLWETensorKeyEncryptSk<BE, Standard>
         + GLWESecretPreparedFactory<BE, Standard>
         + VecZnxAutomorphismAssign<BE, Standard>
         + GGSWNoise<BE, Standard>,
@@ -278,7 +278,7 @@ where
             // Decomposes the rows it switches whole, their guard included.
             let dnum_ksk: usize = ggsw_out_layout.k().as_usize().div_ceil(key_base2k * dsize);
 
-            let tsk_layout = GGLWEToGGSWKeyLayout {
+            let tsk_layout = GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -287,7 +287,7 @@ where
                 rank: rank.into(),
             };
 
-            let auto_key_layout = GGLWEToGGSWKeyLayout {
+            let auto_key_layout = GLWEAutomorphismKeyLayout {
                 n: n.into(),
                 base2k: key_base2k.into(),
                 dnum: dnum_ksk.into(),
@@ -297,8 +297,8 @@ where
             };
 
             let ct_template: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_out_layout);
-            let tsk_template: GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
-                module.gglwe_to_ggsw_key_alloc_from_infos(&tsk_layout);
+            let tsk_template: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
+                module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
             let auto_key_template: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Standard> =
                 module.glwe_automorphism_key_alloc_from_infos(&auto_key_layout);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
@@ -310,7 +310,7 @@ where
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_out_layout)
                     | (module).glwe_automorphism_key_encrypt_sk_tmp_bytes(&auto_key_layout)
-                    | (module).gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&tsk_layout)
+                    | (module).glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout)
                     | module.glwe_automorphism_key_prepare_tmp_bytes(&auto_key_layout)
                     | module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tsk_layout)
                     | module.ggsw_noise_tmp_bytes(&ggsw_out_layout),
@@ -327,7 +327,7 @@ where
             module.glwe_secret_prepare(&mut sk_prepared, &sk_backend);
 
             let mut auto_key = upload_glwe_automorphism_key(module, &auto_key_template);
-            let mut tsk = upload_gglwe_to_ggsw_key(module, &tsk_template);
+            let mut tsk = upload_glwe_tensor_key(module, &tsk_template);
 
             module.glwe_automorphism_key_encrypt_sk(
                 &mut auto_key,
@@ -337,7 +337,7 @@ where
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
             );
-            module.gglwe_to_ggsw_key_encrypt_sk(
+            module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_backend,
                 &mut source_xe,

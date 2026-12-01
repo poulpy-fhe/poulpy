@@ -9,8 +9,7 @@ use poulpy_hal::{
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedSeedMut,
-        GGLWEToGGSWKeyCompressedToBackendMut, GGLWEToGGSWKeyToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut,
+        GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWEInfos, GGLWEToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut,
         GGSWCompressedToBackendMut, GGSWInfos, GGSWToBackendMut, GLWECompressedSeedMut, GLWECompressedToBackendMut, GLWEInfos,
         GLWEPublicKeyToBackendMut, GLWESecretToBackendRef, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GLWEToBackendRef,
         LWEInfos, LWEPlaintextToBackendRef, LWESecretToBackendRef, LWEToBackendMut, SetGaloisElement, TorusPrecision,
@@ -423,26 +422,6 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         super::derived::encryption::ggsw_encrypt_pk_derived(module, res, pt, pk, source_xu, source_xe, scratch)
     }
 
-    /// Scratch bound of [`Self::gglwe_to_ggsw_key_encrypt_sk`]; may report less than the reference, never less than
-    /// the body takes.
-    fn gglwe_to_ggsw_key_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
-    where
-        A: GGLWEInfos;
-
-    /// Reproduces
-    /// [`gglwe_to_ggsw_key_encrypt_sk_reference`](crate::reference::encryption::GGLWEToGGSWKeyEncryptSkReference::gglwe_to_ggsw_key_encrypt_sk_reference)
-    /// bit for bit, within [`Self::gglwe_to_ggsw_key_encrypt_sk_tmp_bytes`]; free in kernels and scratch use before the wipe.
-    fn gglwe_to_ggsw_key_encrypt_sk<R, S>(
-        module: &Module<Self>,
-        res: &mut R,
-        sk: &S,
-        source_xe: &mut Source,
-        source_xa: &mut Source,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) where
-        R: GGLWEToGGSWKeyToBackendMut<Self, Rg>,
-        S: GLWESecretToBackendRef<Self, Rg> + GetDistribution + GLWEInfos;
-
     /// Scratch bound of [`Self::glwe_switching_key_encrypt_sk`]; may report less than the reference, never less than
     /// the body takes.
     fn glwe_switching_key_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
@@ -597,27 +576,6 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         R: GGSWCompressedToBackendMut<Self, Rg> + GGSWCompressedSeedMut + GGSWInfos,
         P: ScalarZnxToBackendRef<Self, Rg>,
         S: GLWESecretPreparedToBackendRef<Self, Rg>;
-
-    /// Scratch bound of [`Self::gglwe_to_ggsw_key_compressed_encrypt_sk`]; may report less than the reference, never
-    /// less than the body takes.
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
-    where
-        A: GGLWEInfos;
-
-    /// Reproduces
-    /// [`gglwe_to_ggsw_key_compressed_encrypt_sk_reference`](crate::reference::encryption::GGLWEToGGSWKeyCompressedEncryptSkReference::gglwe_to_ggsw_key_compressed_encrypt_sk_reference)
-    /// bit for bit, within [`Self::gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes`]; free in kernels and scratch
-    /// use.
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk<R, S>(
-        module: &Module<Self>,
-        res: &mut R,
-        sk: &S,
-        seed_xa: [u8; 32],
-        source_xe: &mut Source,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) where
-        R: GGLWEToGGSWKeyCompressedToBackendMut<Self, Rg> + GGLWEToGGSWKeyCompressedSeedMut + GGLWEInfos,
-        S: GLWESecretToBackendRef<Self, Rg> + GetDistribution + GLWEInfos;
 
     /// Scratch bound of [`Self::glwe_automorphism_key_compressed_encrypt_sk`]; may report less than the reference,
     /// never less than the body takes.
@@ -970,25 +928,6 @@ macro_rules! impl_encryption_reference_full {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWEEncryptPkReference<$be, $ring>>::glwe_encrypt_pk_sampled_at_reference::<R, P, K>(module, res, pt, body_noise, pk, k_sample, source_xu, source_xe, scratch)
         }
 
-    fn gglwe_to_ggsw_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
-    where
-        A: $crate::layouts::GGLWEInfos {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GGLWEToGGSWKeyEncryptSkReference<$be, $ring>>::gglwe_to_ggsw_key_encrypt_sk_tmp_bytes_reference::<A>(module, infos)
-        }
-
-    fn gglwe_to_ggsw_key_encrypt_sk<R, S>(
-        module: &::poulpy_hal::layouts::Module<$be>,
-        res: &mut R,
-        sk: &S,
-        source_xe: &mut ::poulpy_hal::source::Source,
-        source_xa: &mut ::poulpy_hal::source::Source,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-    ) where
-        R: $crate::layouts::GGLWEToGGSWKeyToBackendMut<$be, $ring>,
-        S: $crate::layouts::GLWESecretToBackendRef<$be, $ring> + $crate::GetDistribution + $crate::layouts::GLWEInfos {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GGLWEToGGSWKeyEncryptSkReference<$be, $ring>>::gglwe_to_ggsw_key_encrypt_sk_reference::<R, S>(module, res, sk, source_xe, source_xa, scratch)
-        }
-
     fn glwe_automorphism_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
             where
                 A: $crate::layouts::GGLWEInfos,
@@ -1116,27 +1055,6 @@ macro_rules! impl_encryption_reference_full {
         P: ::poulpy_hal::layouts::ScalarZnxToBackendRef<$be, $ring>,
         S: $crate::layouts::GLWESecretPreparedToBackendRef<$be, $ring> {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GGLWECompressedEncryptSkReference<$be, $ring>>::gglwe_compressed_encrypt_sk_reference::<R, P, S>(module, res, pt, sk, seed, source_xe, scratch)
-        }
-
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
-    where
-        A: $crate::layouts::GGLWEInfos {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GGLWEToGGSWKeyCompressedEncryptSkReference<$be, $ring>>::gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes_reference::<A>(module, infos)
-        }
-
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk<R, S>(
-        module: &::poulpy_hal::layouts::Module<$be>,
-        res: &mut R,
-        sk: &S,
-        seed_xa: [u8; 32],
-        source_xe: &mut ::poulpy_hal::source::Source,
-        scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-    ) where
-        R: $crate::layouts::GGLWEToGGSWKeyCompressedToBackendMut<$be, $ring>
-            + $crate::layouts::GGLWEToGGSWKeyCompressedSeedMut
-            + $crate::layouts::GGLWEInfos,
-        S: $crate::layouts::GLWESecretToBackendRef<$be, $ring> + $crate::GetDistribution + $crate::layouts::GLWEInfos {
-            <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GGLWEToGGSWKeyCompressedEncryptSkReference<$be, $ring>>::gglwe_to_ggsw_key_compressed_encrypt_sk_reference::<R, S>(module, res, sk, seed_xa, source_xe, scratch)
         }
 
     fn glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize

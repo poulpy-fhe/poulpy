@@ -3,11 +3,10 @@ use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedToBackendRef,
-        GGLWEToGGSWKeyToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut, GLWECompressedToBackendRef,
-        GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut, GLWESwitchingKeyDegrees,
-        GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef, LWEInfos, LWEToBackendMut,
-        SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
+        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut,
+        GLWECompressedToBackendRef, GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut,
+        GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef,
+        LWEInfos, LWEToBackendMut, SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
     },
 };
 
@@ -98,16 +97,6 @@ pub unsafe trait DecompressionImpl<Rg: Ring = Standard>: Backend {
         O: GGLWECompressedToBackendRef<Self, Rg> + GGLWEInfos,
     {
         super::derived::decompression::glwe_tensor_key_decompress_derived(module, res, other)
-    }
-
-    /// Default body: `gglwe_to_ggsw_key_decompress_derived`, after checking the key count and each key's digit
-    /// width, row offset and row count, [`Self::gglwe_decompress`] on each key, then the source's noise on `res`.
-    fn gglwe_to_ggsw_key_decompress<R, O>(module: &Module<Self>, res: &mut R, other: &O)
-    where
-        R: GGLWEToGGSWKeyToBackendMut<Self, Rg>,
-        O: GGLWEToGGSWKeyCompressedToBackendRef<Self, Rg>,
-    {
-        super::derived::decompression::gglwe_to_ggsw_key_decompress_derived(module, res, other)
     }
 }
 
