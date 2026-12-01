@@ -110,7 +110,7 @@ pub(crate) struct EvalModSpec {
 /// Hamming weight of the dense secret of the presets.
 const DENSE_HAMMING_WEIGHT: usize = 1024;
 /// Hamming weight of the ephemeral sparse secret of the presets.
-const SPARSE_HAMMING_WEIGHT: usize = 32;
+pub(crate) const SPARSE_HAMMING_WEIGHT: usize = 32;
 
 /// Where the modulus bounds that shape the keys of a preset come from.
 #[derive(Clone, Copy, Debug)]
@@ -1456,11 +1456,9 @@ mod tests {
         layouts::{Dnum, GGLWELayout, LWEInfos},
     };
 
-    /// Bound of the weight-`h` ternary secret of degree `2^log_n` in the table the presets read.
-    fn bound(log_n: u32, h: usize) -> usize {
-        RlweParams
-            .max_log_q(128, SecretSpec::new(1 << log_n, Distribution::TernaryFixed(h)))
-            .unwrap()
+    /// Bound of `secret` in the table the presets read.
+    fn bound(secret: SecretSpec) -> usize {
+        RlweParams.max_log_q(128, secret).unwrap()
     }
 
     /// Gadget precision of `key` (see [`poulpy_core::layouts::GGLWELayout::gadget_k`]).
@@ -1490,11 +1488,11 @@ mod tests {
         );
         assert_eq!(
             (preset.dense_secret_hamming_weight(), preset.max_dense_modulus()),
-            (1024, bound(15, 1024))
+            (DENSE_HAMMING_WEIGHT, bound(preset.dense_secret()))
         );
         assert_eq!(
             (preset.sparse_secret_hamming_weight(), preset.max_sparse_modulus()),
-            (32, bound(15, 32))
+            (SPARSE_HAMMING_WEIGHT, bound(preset.sparse_secret()))
         );
 
         let keys = preset.keys_layout();
@@ -1610,7 +1608,7 @@ mod tests {
             err.to_string(),
             format!(
                 "rotation key: a digit of 52 bits on a 1155-bit input needs a modulus of 1248 bits, above {}",
-                bound(15, 1024)
+                bound(wide.spec.dense_secret(1 << 15))
             )
         );
         // The table has no row at degree 2^11, which schedules of ten layers fill.
@@ -1621,19 +1619,13 @@ mod tests {
             .expect_err("a dense secret of degree 2^11 validates");
         let (op, source) = security_refusal(&err);
         assert_eq!(op, "with_log_n");
-        assert!(
-            matches!(
-                source,
-                CoreError::SecurityUnsupported {
-                    target_bits: 128,
-                    secret: SecretSpec {
-                        n: 2048,
-                        dist: Distribution::TernaryFixed(1024),
-                    },
-                    reason: "the table has no bound for this secret at this degree",
-                }
-            ),
-            "{source:?}"
+        assert_eq!(
+            source,
+            &CoreError::SecurityUnsupported {
+                target_bits: 128,
+                secret: wide.spec.dense_secret(1 << 11),
+                reason: "the table has no bound for this secret at this degree",
+            }
         );
 
         let scales = PresetScales {
@@ -1655,7 +1647,7 @@ mod tests {
         assert_eq!(halved.n(), 1 << 15);
         assert_eq!(
             (halved.max_dense_modulus(), halved.max_sparse_modulus()),
-            (bound(15, 1024), bound(15, 32))
+            (bound(halved.dense_secret()), bound(halved.sparse_secret()))
         );
         assert_eq!(
             (halved.input_k(), halved.output_k(), halved.bootstrap_k()),
@@ -1706,7 +1698,7 @@ mod tests {
         // The keys of the raised width, under the dense bound.
         assert_eq!(
             (preset.max_dense_modulus(), preset.max_sparse_modulus()),
-            (bound(16, 1024), bound(16, 32))
+            (bound(preset.dense_secret()), bound(preset.sparse_secret()))
         );
         let keys = preset.keys_layout();
         let wide = preset.widest_rotation_key();
@@ -1776,7 +1768,7 @@ mod tests {
 
         assert_eq!(
             (preset.max_dense_modulus(), preset.max_sparse_modulus()),
-            (bound(16, 1024), bound(16, 32))
+            (bound(preset.dense_secret()), bound(preset.sparse_secret()))
         );
         let key = preset.widest_rotation_key();
         assert_eq!(
@@ -1890,16 +1882,17 @@ mod tests {
     fn a_gap_below_the_sparse_bound_of_its_keys_is_refused() {
         const C2S: &[(usize, usize)] = &[(3, 1), (3, 256), (2, 32), (2, 8), (2, 2)];
         const S2C: &[(usize, usize)] = &[(3, 4), (3, 32), (6, 2048)];
-        // The weight-32 secret of degree 2^13 is bounded below the 48-bit input of the dense-to-sparse key, which no
+        // The sparse secret of degree 2^13 is bounded below the 48-bit input of the dense-to-sparse key, which no
         // digit fits. The shaping refuses it before the validation sees a key.
-        let Err(err) = n16_d35_k733_p20_s2c().unwrap().with_log_gap(3, C2S, S2C) else {
+        let preset = n16_d35_k733_p20_s2c().unwrap();
+        let Err(err) = preset.with_log_gap(3, C2S, S2C) else {
             panic!("the dense-to-sparse key fits the bound of degree 2^13");
         };
         assert_eq!(
             err.to_string(),
             format!(
                 "dense-to-sparse key: a digit of 52 bits on a 48-bit input needs a modulus of 104 bits, above {}",
-                bound(13, 32)
+                bound(preset.spec.sparse_secret(1 << 13))
             )
         );
     }
@@ -1909,24 +1902,19 @@ mod tests {
         const C2S: &[(usize, usize)] = &[(3, 1), (3, 64), (2, 8), (2, 2)];
         const S2C: &[(usize, usize)] = &[(3, 4), (3, 32), (4, 512)];
         // The table has no row at degree 2^11, where a gap of 5 puts the sparse secret.
-        let Err(err) = n16_d35_k733_p20_s2c().unwrap().with_log_gap(5, C2S, S2C) else {
+        let preset = n16_d35_k733_p20_s2c().unwrap();
+        let Err(err) = preset.with_log_gap(5, C2S, S2C) else {
             panic!("a sparse secret of degree 2^11 validates");
         };
         let (op, source) = security_refusal(&err);
         assert_eq!(op, "with_log_gap");
-        assert!(
-            matches!(
-                source,
-                CoreError::SecurityUnsupported {
-                    target_bits: 128,
-                    secret: SecretSpec {
-                        n: 2048,
-                        dist: Distribution::TernaryFixed(32),
-                    },
-                    reason: "the table has no bound for this secret at this degree",
-                }
-            ),
-            "{source:?}"
+        assert_eq!(
+            source,
+            &CoreError::SecurityUnsupported {
+                target_bits: 128,
+                secret: preset.spec.sparse_secret(1 << 11),
+                reason: "the table has no bound for this secret at this degree",
+            }
         );
     }
 
@@ -1946,8 +1934,8 @@ mod tests {
             k_offset: TorusPrecision(0),
             stride: 1,
         };
-        let input = SecretSpec::new(1 << 14, Distribution::TernaryFixed(1024));
-        let bootstrap = SecretSpec::new(preset.n(), Distribution::TernaryFixed(1024));
+        let input = preset.spec.dense_secret(1 << 14);
+        let bootstrap = preset.dense_secret();
         let mut fold = CKKSFoldKeysLayout {
             ring_switch: Some(RingSwitchKeys {
                 inbound: key(1 << 16, 2),
@@ -1963,7 +1951,7 @@ mod tests {
                 secret: input,
                 what: "outbound ring-switch key".into(),
                 log_q: 13 * 52 + 68,
-                max_log_q: bound(14, 1024),
+                max_log_q: bound(input),
             })
         );
         // Under that bound, every key validates.
@@ -1983,7 +1971,10 @@ mod tests {
     fn presets_validate_the_raised_ciphertext_and_every_key() {
         for preset in all().unwrap() {
             let dense = preset.dense_secret();
-            assert_eq!(dense, SecretSpec::new(preset.n(), Distribution::TernaryFixed(1024)));
+            assert_eq!(
+                dense,
+                SecretSpec::new(preset.n(), Distribution::TernaryFixed(DENSE_HAMMING_WEIGHT))
+            );
             assert_eq!(preset.validate_security_128(dense), Ok(()));
             // Every key is listed: the rotation keys and one tensor key, with the encapsulation of every preset.
             let moduli = preset.moduli(&dense);
@@ -2002,10 +1993,11 @@ mod tests {
         // With a gap, the sparse secret lives on the subring.
         const C2S: &[(usize, usize)] = &[(3, 1), (3, 1024), (3, 128), (3, 16), (2, 2)];
         const S2C: &[(usize, usize)] = &[(4, 4), (4, 64), (6, 2048)];
-        let gapped = n16_d35_k733_p20_s2c().unwrap().with_log_gap(1, C2S, S2C).unwrap();
+        let preset = n16_d35_k733_p20_s2c().unwrap();
+        let gapped = preset.with_log_gap(1, C2S, S2C).unwrap();
         assert_eq!(
             gapped.plan().secrets(gapped.dense_secret()).sparse,
-            SecretSpec::new(1 << 15, Distribution::TernaryFixed(32))
+            preset.spec.sparse_secret(1 << 15)
         );
         assert_eq!(gapped.validate_security_128(gapped.dense_secret()), Ok(()));
     }
@@ -2046,7 +2038,7 @@ mod tests {
         let light = SecretSpec::new(preset.n(), Distribution::TernaryFixed(192));
         assert!(matches!(
             preset.validate_security_128(light),
-            Err(CoreError::SecurityBoundExceeded { max_log_q, .. }) if max_log_q == bound(16, 192)
+            Err(CoreError::SecurityBoundExceeded { max_log_q, .. }) if max_log_q == bound(light)
         ));
     }
 

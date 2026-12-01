@@ -31,6 +31,7 @@ use crate::{
         eval_mod::{EvalMod, EvalModPlan, EvalModType},
     },
     polynomial::SplitStrategy,
+    presets::bootstrapping::SPARSE_HAMMING_WEIGHT,
     shaping::ShapingUnit,
     test_suite::{
         CKKSTestParams,
@@ -1214,7 +1215,9 @@ fn fbt_plan_on(
     BootstrappingPlan::new(
         pipeline,
         BootstrappingTechniques {
-            sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 32 }),
+            sparse_secret_encapsulation: Some(SparseSecretEncapsulation {
+                hamming_weight: SPARSE_HAMMING_WEIGHT,
+            }),
             eval_round_plus: eval_round_plus.then(|| EvalRoundPlus {
                 coeffs_to_slots_bypass: DFTPlan::new(
                     DFTType::Encode,

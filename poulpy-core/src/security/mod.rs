@@ -336,6 +336,9 @@ mod tests {
         layouts::{Base2K, Degree, Dnum, Rank, TorusPrecision},
     };
 
+    /// A weight the table holds at every degree.
+    const WEIGHT: usize = 1024;
+
     fn bound(log_n: u32, dist: Distribution) -> Result<usize> {
         RlweParams.max_log_q(128, SecretSpec::new(1 << log_n, dist))
     }
@@ -466,11 +469,11 @@ mod tests {
             assert_eq!(reason(bound(16, dist)), "the table has no secret of this distribution");
         }
         assert_eq!(
-            reason(bound(11, Distribution::TernaryFixed(1024))),
+            reason(bound(11, Distribution::TernaryFixed(WEIGHT))),
             "the table has no bound for this secret at this degree"
         );
         assert_eq!(
-            reason(bound(18, Distribution::TernaryFixed(1024))),
+            reason(bound(18, Distribution::TernaryFixed(WEIGHT))),
             "the table has no bound for this secret at this degree"
         );
         assert_eq!(
@@ -478,7 +481,7 @@ mod tests {
             "the degree is not a power of two"
         );
         assert!(matches!(
-            RlweParams.max_log_q(192, SecretSpec::new(1 << 16, Distribution::TernaryFixed(1024))),
+            RlweParams.max_log_q(192, SecretSpec::new(1 << 16, Distribution::TernaryFixed(WEIGHT))),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 192,
                 reason: "the table has no bounds for this target",
@@ -504,7 +507,7 @@ mod tests {
     #[test]
     fn a_key_is_validated_on_its_whole_modulus() {
         // 4 digits of 20 bits and the guard reach the bound.
-        let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
+        let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
         let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
         let guard = max_log_q as u32 - 80;
         assert_eq!(key(guard, 0).validate_security_128(secret), Ok(()));
@@ -575,7 +578,7 @@ mod tests {
     #[test]
     fn a_secret_of_a_larger_ring_than_its_object_is_unsupported() {
         // The bound at 2^13 is looser than that of the 2^12 key.
-        let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(1024));
+        let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(
             key(25, 0).validate_security_128(secret),
             Err(CoreError::SecurityUnsupported {
@@ -589,7 +592,7 @@ mod tests {
             n: Degree(1 << 13),
             ..key(25, 0)
         };
-        let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
+        let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(larger.validate_security_128(subring), Ok(()));
     }
 }
