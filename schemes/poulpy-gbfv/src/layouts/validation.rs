@@ -330,7 +330,7 @@ where
         .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
     ensure!(
-        pt.n() == res.n() && pt.base2k() == res.base2k() && pt.k() == res.k(),
+        pt.lwe_layout() == res.lwe_layout(),
         "{op}: plaintext scaled for another ciphertext layout than the destination's"
     );
     ensure!(
@@ -359,7 +359,7 @@ where
 {
     let prepared = check_plaintext_operand(op, &ptxt_mod.scaled_layout(), pt, ptxt_mod)?;
     ensure!(
-        res.n() == layout.n && res.base2k() == layout.base2k && res.k() == layout.k,
+        res.lwe_layout() == layout.lwe_layout(),
         "{op}: {name} plaintext allocated for another layout than the plaintext modulus serves"
     );
     Ok(prepared)
@@ -386,7 +386,7 @@ where
     let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
     let y = ptxt_mod.scaled_layout();
     ensure!(
-        pt.n() == y.n && pt.base2k() == y.base2k && pt.k() == y.k,
+        pt.lwe_layout() == y.lwe_layout(),
         "{op}: plaintext scaled for another ciphertext layout than the plaintext modulus serves"
     );
     ensure!(
@@ -395,7 +395,7 @@ where
     );
     let x = ptxt_mod.t_layout();
     ensure!(
-        res.n() == x.n && res.base2k() == x.base2k && res.k() == x.k,
+        res.lwe_layout() == x.lwe_layout(),
         "{op}: prepared plaintext allocated for another layout than the plaintext modulus serves"
     );
     Ok(prepared)
@@ -864,18 +864,18 @@ pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<()> {
     let non_zero = |index: usize| coeffs[index] != dashu_int::IBig::ZERO;
-    let scaled = ptxt_mod.scaled_layout();
-    let multiplier = ptxt_mod.t_layout();
-    let same = |a: &dyn GLWEInfos, b: &dyn GLWEInfos| a.n() == b.n() && a.base2k() == b.base2k() && a.k() == b.k();
+    let scaled = ptxt_mod.scaled_layout().lwe_layout();
+    let multiplier = ptxt_mod.t_layout().lwe_layout();
     let base: usize = res.base();
     let matches: bool = res.degree() == degree
         && res.baby_steps().len() == (degree + 1).div_ceil(base)
         && res.baby_steps().iter().zip((0..=degree).step_by(base)).all(|(block, start)| {
             block.len() == base.min(degree + 1 - start)
                 && block.constant().is_some() == non_zero(start)
-                && block.constant().is_none_or(|c| same(c, &scaled))
-                && (1..block.len())
-                    .all(|i| block.term(i).is_some() == non_zero(start + i) && block.term(i).is_none_or(|c| same(c, &multiplier)))
+                && block.constant().is_none_or(|c| c.lwe_layout() == scaled)
+                && (1..block.len()).all(|i| {
+                    block.term(i).is_some() == non_zero(start + i) && block.term(i).is_none_or(|c| c.lwe_layout() == multiplier)
+                })
         });
     ensure!(
         matches,

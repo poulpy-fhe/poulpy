@@ -289,6 +289,6 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
 
     /// Whether the ciphertext layout of `ct_infos` is the one this modulus is prepared for.
     pub fn serves<A: GLWEInfos>(&self, ct_infos: &A) -> bool {
-        ct_infos.n() == self.layout.n && ct_infos.base2k() == self.layout.base2k && ct_infos.k() == self.layout.k
+        ct_infos.lwe_layout() == self.scaled_layout().lwe_layout()
     }
 }
