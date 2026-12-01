@@ -852,7 +852,7 @@ mod tests {
         CKKSError, CoeffsMeta,
         layouts::{DFTOutputFormat, eval_mod::EvalModType},
         polynomial::SplitStrategy,
-        presets::bootstrapping::{SPARSE_HAMMING_WEIGHT, paper_eval_mod_spec},
+        presets::bootstrapping::paper_eval_mod_spec,
         shaping::ShapingUnit,
     };
     use poulpy_hal::layouts::Module;
@@ -976,9 +976,7 @@ mod tests {
         let unpacked = paper_eval_mod_spec(&layout, 14).plan(13);
         let packed = unpacked.with_packed(true);
         let sparse = BootstrappingTechniques {
-            sparse_secret_encapsulation: Some(SparseSecretEncapsulation {
-                hamming_weight: SPARSE_HAMMING_WEIGHT,
-            }),
+            sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 32 }),
             eval_round_plus: None,
         };
         let with_bypass = |coeffs_to_slots_bypass| BootstrappingTechniques {
@@ -1316,19 +1314,18 @@ mod tests {
 
     #[test]
     fn recipe_records_sparse_secret_weight() {
+        let hamming_weight = 32;
         let plan = plan(
             BootstrappingPipeline::C2SFirst,
             BootstrappingTechniques {
-                sparse_secret_encapsulation: Some(SparseSecretEncapsulation {
-                    hamming_weight: SPARSE_HAMMING_WEIGHT,
-                }),
+                sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight }),
                 eval_round_plus: None,
             },
             16,
         )
         .unwrap();
 
-        assert_eq!(plan.sparse_secret_hamming_weight(), Some(SPARSE_HAMMING_WEIGHT));
+        assert_eq!(plan.sparse_secret_hamming_weight(), Some(hamming_weight));
     }
 
     #[test]

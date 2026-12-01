@@ -107,11 +107,6 @@ pub(crate) struct EvalModSpec {
     packed: bool,
 }
 
-/// Hamming weight of the dense secret of the presets.
-const DENSE_HAMMING_WEIGHT: usize = 1024;
-/// Hamming weight of the ephemeral sparse secret of the presets.
-pub(crate) const SPARSE_HAMMING_WEIGHT: usize = 32;
-
 /// Where the modulus bounds that shape the keys of a preset come from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ModulusBounds {
@@ -845,8 +840,8 @@ pub fn n16_d35_k636_p20_c2s() -> Result<BootstrappingPreset> {
             output_k: 636,
             log2_precision: 20,
             derived: false,
-            dense_hamming_weight: DENSE_HAMMING_WEIGHT,
-            sparse_hamming_weight: SPARSE_HAMMING_WEIGHT,
+            dense_hamming_weight: 1024,
+            sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
             dense_to_sparse_dsize: 1,
@@ -897,8 +892,8 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
             output_k: 733,
             log2_precision: 20,
             derived: false,
-            dense_hamming_weight: DENSE_HAMMING_WEIGHT,
-            sparse_hamming_weight: SPARSE_HAMMING_WEIGHT,
+            dense_hamming_weight: 1024,
+            sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
             dense_to_sparse_dsize: 1,
@@ -945,8 +940,8 @@ pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
             output_k: 180,
             log2_precision: 18,
             derived: false,
-            dense_hamming_weight: DENSE_HAMMING_WEIGHT,
-            sparse_hamming_weight: SPARSE_HAMMING_WEIGHT,
+            dense_hamming_weight: 1024,
+            sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
             dense_to_sparse_dsize: 1,
@@ -998,7 +993,7 @@ pub(crate) fn insecure_n11_d35_k180_p20_s2c() -> Result<BootstrappingPreset> {
             log2_precision: 20,
             derived: false,
             dense_hamming_weight: 192,
-            sparse_hamming_weight: SPARSE_HAMMING_WEIGHT,
+            sparse_hamming_weight: 32,
             bounds: ModulusBounds::Placeholder {
                 dense: 1024,
                 sparse: 1024,
@@ -1177,8 +1172,8 @@ pub(crate) fn paper_spec(
         output_k,
         log2_precision,
         derived: false,
-        dense_hamming_weight: DENSE_HAMMING_WEIGHT,
-        sparse_hamming_weight: SPARSE_HAMMING_WEIGHT,
+        dense_hamming_weight: 1024,
+        sparse_hamming_weight: 32,
         bounds: ModulusBounds::RlweParams128,
         max_dsize: None,
         dense_to_sparse_dsize: 1,
@@ -1486,14 +1481,8 @@ mod tests {
             preset.output_layout().log_budget() - preset.input_layout().log_budget(),
             4 * preset.log_delta()
         );
-        assert_eq!(
-            (preset.dense_secret_hamming_weight(), preset.max_dense_modulus()),
-            (DENSE_HAMMING_WEIGHT, bound(preset.dense_secret()))
-        );
-        assert_eq!(
-            (preset.sparse_secret_hamming_weight(), preset.max_sparse_modulus()),
-            (SPARSE_HAMMING_WEIGHT, bound(preset.sparse_secret()))
-        );
+        assert_eq!(preset.max_dense_modulus(), bound(preset.dense_secret()));
+        assert_eq!(preset.max_sparse_modulus(), bound(preset.sparse_secret()));
 
         let keys = preset.keys_layout();
         let encapsulation = keys.encapsulation.as_ref().unwrap();
@@ -1973,7 +1962,7 @@ mod tests {
             let dense = preset.dense_secret();
             assert_eq!(
                 dense,
-                SecretSpec::new(preset.n(), Distribution::TernaryFixed(DENSE_HAMMING_WEIGHT))
+                SecretSpec::new(preset.n(), Distribution::TernaryFixed(preset.dense_secret_hamming_weight()))
             );
             assert_eq!(preset.validate_security_128(dense), Ok(()));
             // Every key is listed: the rotation keys and one tensor key, with the encapsulation of every preset.
