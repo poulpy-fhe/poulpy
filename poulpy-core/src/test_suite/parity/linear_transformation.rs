@@ -519,6 +519,29 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                         &rhs_t,
                         &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_rhs_prepare_tmp_bytes(&pt)).borrow(),
                     );
+                    // One diagonal at a time fills each slot as the whole transformation does.
+                    let mut by_diagonal_t: LinearTransformation<PreparedDiagonal<BT::OwnedBuf, BT, Rg>> =
+                        LinearTransformation::alloc_prepared(t, &schedule, &pt);
+                    for gs in &rhs_t.giant_steps {
+                        for d in &gs.diagonals {
+                            t.glwe_linear_transformation_rhs_prepare_diagonal(
+                                &mut by_diagonal_t,
+                                gs.galois,
+                                d.baby_galois,
+                                &d.plaintext,
+                                &mut poisoned_scratch::<BT>(t.glwe_linear_transformation_rhs_prepare_tmp_bytes(&pt)).borrow(),
+                            );
+                        }
+                    }
+                    for (have, want) in by_diagonal_t.giant_steps.iter().zip(&resident_t.giant_steps) {
+                        for (have, want) in have.diagonals.iter().zip(&want.diagonals) {
+                            assert!(
+                                BT::to_host_bytes(poulpy_hal::layouts::DataView::data(have.plaintext.cnv()))
+                                    == BT::to_host_bytes(poulpy_hal::layouts::DataView::data(want.plaintext.cnv())),
+                                "per-diagonal preparation rank={rank}"
+                            );
+                        }
+                    }
                     assert_eq!(resident_r.index(), resident_t.index());
                     assert_eq!((resident_r.plaintext_meta(), resident_t.plaintext_meta()), (meta, meta));
                     for (gr, gt) in resident_r.giant_steps.iter().zip(&resident_t.giant_steps) {

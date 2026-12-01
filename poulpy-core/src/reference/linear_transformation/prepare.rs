@@ -158,95 +158,129 @@ pub fn glwe_linear_transformation_rhs_prepare_reference<BE, M, P, Rg: Ring>(
         lt.baby_galois.first().is_none_or(|&galois| galois_is_identity(galois)),
         "baby_galois must start with the identity"
     );
-
-    let first = prepared
-        .first_diagonal_plaintext()
-        .expect("prepared linear transformation has no diagonals");
-    let pt_base2k = first.base2k();
-    let pt_k = first.k();
-    let pt_base2k_usize = pt_base2k.as_usize();
-    let pt_k_usize = pt_k.as_usize();
-    let pt_n = first.n().as_usize();
-    let pt_cols = first.cnv().cols();
-    // The diagonal is an integer poly encoded across its full physical width
-    // (`max_k`), so it is consumed at `max_k`, not the (possibly smaller)
-    // effective `k`, otherwise the low limb's data is truncated.
-
     // Every diagonal and its slot are checked before the first is prepared.
     for gs in &lt.giant_steps {
         for d in &gs.diagonals {
-            let plaintext = &d.plaintext;
-            assert_eq!(
-                plaintext.base2k(),
-                pt_base2k,
-                "linear transformation diagonal base2k does not match prepared cache"
-            );
-            assert_eq!(
-                plaintext.k(),
-                pt_k,
-                "linear transformation diagonal k does not match prepared cache"
-            );
-            // A ciphertext diagonal is read at its width, whatever its allocation.
-            if plaintext.rank().as_usize() == 0 {
-                assert_eq!(
-                    pt_k_usize.div_ceil(pt_base2k_usize),
-                    plaintext.max_size(),
-                    "linear transformation plaintext size does not match its effective precision"
-                );
-            }
-            // Only a plaintext diagonal is embedded at the floor; a ciphertext diagonal is prepared at its degree.
-            let prepared_n = match plaintext.rank().as_usize() {
-                0 => plaintext.n().as_usize().max(BE::MIN_DEGREE),
-                _ => plaintext.n().as_usize(),
-            };
-            assert_eq!(
-                prepared_n, pt_n,
-                "linear transformation diagonal degree does not match prepared cache"
-            );
-            assert_eq!(
-                plaintext.rank().as_usize() + 1,
-                pt_cols,
-                "linear transformation diagonal rank does not match prepared cache"
-            );
-            assert!(
-                prepared
-                    .giant_steps
-                    .iter()
-                    .find(|p| p.galois == gs.galois)
-                    .is_some_and(|p| p.diagonals.iter().any(|p| p.baby_galois == d.baby_galois)),
-                "prepared cache has no diagonal slot for a diagonal of the transformation"
-            );
+            assert_diagonal_slot(prepared, gs.galois, d.baby_galois, &d.plaintext);
         }
     }
-
     for gs in &lt.giant_steps {
-        if gs.diagonals.is_empty() {
-            continue;
-        }
-        let prepared_gs = prepared
-            .giant_steps
-            .iter_mut()
-            .find(|p| p.galois == gs.galois)
-            .expect("checked above");
-
         for d in &gs.diagonals {
-            let plaintext = &d.plaintext;
-            let prepared_slot = prepared_gs
-                .diagonals
-                .iter_mut()
-                .find(|p| p.baby_galois == d.baby_galois)
-                .expect("checked above");
-            // A ciphertext diagonal is read canonical, as the products read it.
-            if plaintext.rank().as_usize() > 0 {
-                crate::glwe_right_operand_prepare(module, prepared_slot.plaintext.cnv_mut(), plaintext, pt_k_usize, scratch);
-                continue;
-            }
-            let plaintext_backend = plaintext.to_backend_ref();
-            module.cnv_pvec_right_prepare(
-                &mut prepared_slot.plaintext.cnv_mut().to_backend_mut(),
-                &plaintext_backend.data,
-                scratch,
-            );
+            prepare_diagonal_slot(module, prepared, gs.galois, d.baby_galois, &d.plaintext, scratch);
         }
     }
+}
+
+/// Reference impl: encodes the diagonal `pt` of the giant step `giant` and the baby step `baby` into its
+/// pre-allocated `CnvPVecR` slot in `prepared`, as [`glwe_linear_transformation_rhs_prepare_reference`] encodes each
+/// diagonal of a transformation.
+pub fn glwe_linear_transformation_rhs_prepare_diagonal_reference<BE, M, P, Rg: Ring>(
+    module: &M,
+    prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
+    giant: i64,
+    baby: i64,
+    pt: &P,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend,
+    M: CnvPVecAlloc<BE> + CnvOps<BE, Rg> + crate::api::GLWENormalize<BE, Rg>,
+    P: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+{
+    assert_diagonal_slot(prepared, giant, baby, pt);
+    prepare_diagonal_slot(module, prepared, giant, baby, pt, scratch);
+}
+
+/// Refuses a diagonal `plaintext` of the giant step `giant` and the baby step `baby` of another `base2k`, `k`,
+/// degree or rank than the cache `prepared`, a plaintext diagonal whose allocation is not its effective width, or one
+/// `prepared` has no slot for.
+fn assert_diagonal_slot<BE, P, Rg: Ring>(
+    prepared: &LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
+    giant: i64,
+    baby: i64,
+    plaintext: &P,
+) where
+    BE: Backend,
+    P: GLWEInfos,
+{
+    let first = prepared
+        .first_diagonal_plaintext()
+        .expect("prepared linear transformation has no diagonals");
+    let (pt_base2k, pt_k) = (first.base2k(), first.k());
+    assert_eq!(
+        plaintext.base2k(),
+        pt_base2k,
+        "linear transformation diagonal base2k does not match prepared cache"
+    );
+    assert_eq!(
+        plaintext.k(),
+        pt_k,
+        "linear transformation diagonal k does not match prepared cache"
+    );
+    // The diagonal is an integer poly encoded across its full physical width (`max_k`), so it is consumed at `max_k`,
+    // not the (possibly smaller) effective `k`, otherwise the low limb's data is truncated. A ciphertext diagonal is
+    // read at its width, whatever its allocation.
+    if plaintext.rank().as_usize() == 0 {
+        assert_eq!(
+            pt_k.as_usize().div_ceil(pt_base2k.as_usize()),
+            plaintext.max_size(),
+            "linear transformation plaintext size does not match its effective precision"
+        );
+    }
+    // Only a plaintext diagonal is embedded at the floor; a ciphertext diagonal is prepared at its degree.
+    let prepared_n = match plaintext.rank().as_usize() {
+        0 => plaintext.n().as_usize().max(BE::MIN_DEGREE),
+        _ => plaintext.n().as_usize(),
+    };
+    assert_eq!(
+        prepared_n,
+        first.n().as_usize(),
+        "linear transformation diagonal degree does not match prepared cache"
+    );
+    assert_eq!(
+        plaintext.rank().as_usize() + 1,
+        first.cnv().cols(),
+        "linear transformation diagonal rank does not match prepared cache"
+    );
+    assert!(
+        prepared
+            .giant_steps
+            .iter()
+            .find(|p| p.galois == giant)
+            .is_some_and(|p| p.diagonals.iter().any(|p| p.baby_galois == baby)),
+        "prepared cache has no diagonal slot for a diagonal of the transformation"
+    );
+}
+
+/// Prepares the diagonal `plaintext`, checked by [`assert_diagonal_slot`], into the slot of the giant step `giant` and
+/// the baby step `baby` of `prepared`.
+fn prepare_diagonal_slot<BE, M, P, Rg: Ring>(
+    module: &M,
+    prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
+    giant: i64,
+    baby: i64,
+    plaintext: &P,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend,
+    M: CnvPVecAlloc<BE> + CnvOps<BE, Rg> + crate::api::GLWENormalize<BE, Rg>,
+    P: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+{
+    let slot = prepared
+        .giant_steps
+        .iter_mut()
+        .find(|p| p.galois == giant)
+        .and_then(|p| p.diagonals.iter_mut().find(|p| p.baby_galois == baby))
+        .expect("checked by assert_diagonal_slot");
+    // A ciphertext diagonal is read canonical, as the products read it.
+    if plaintext.rank().as_usize() > 0 {
+        let pt_k = slot.plaintext.k().as_usize();
+        crate::glwe_right_operand_prepare(module, slot.plaintext.cnv_mut(), plaintext, pt_k, scratch);
+        return;
+    }
+    let plaintext_backend = plaintext.to_backend_ref();
+    module.cnv_pvec_right_prepare(
+        &mut slot.plaintext.cnv_mut().to_backend_mut(),
+        &plaintext_backend.data,
+        scratch,
+    );
 }

@@ -119,6 +119,20 @@ pub unsafe trait GLWELinearTransformationImpl<Rg: Ring = Standard>: Backend {
         P: GLWEToBackendRef<Self, Rg> + GLWEInfos;
 
     /// Reproduces
+    /// [`glwe_linear_transformation_rhs_prepare_diagonal_reference`](crate::reference::linear_transformation::GLWELinearTransformationReference::glwe_linear_transformation_rhs_prepare_diagonal_reference)
+    /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
+    /// [`Self::glwe_linear_transformation_rhs_prepare_tmp_bytes`]; free in kernels and scratch use.
+    fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
+        module: &Module<Self>,
+        prepared: &mut LinearTransformation<PreparedDiagonal<Self::OwnedBuf, Self, Rg>>,
+        giant: i64,
+        baby: i64,
+        pt: &P,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        P: GLWEToBackendRef<Self, Rg> + GLWEInfos;
+
+    /// Reproduces
     /// [`glwe_linear_transformation_baby_steps_prepare_reference`](crate::reference::linear_transformation::GLWELinearTransformationReference::glwe_linear_transformation_baby_steps_prepare_reference)
     /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
     /// [`Self::glwe_linear_transformation_baby_steps_prepare_tmp_bytes`]; free in kernels and scratch use. The cache
@@ -331,6 +345,23 @@ macro_rules! impl_glwe_linear_transformation_reference_full {
             {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::linear_transformation::GLWELinearTransformationReference<$be, $ring>>::glwe_linear_transformation_rhs_prepare_reference(
                     module, prepared, lt, scratch,
+                )
+            }
+
+            fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                prepared: &mut $crate::layouts::LinearTransformation<
+                    $crate::layouts::prepared::PreparedDiagonal<<$be as ::poulpy_hal::layouts::Backend>::OwnedBuf, $be, $ring>,
+                >,
+                giant: i64,
+                baby: i64,
+                pt: &P,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
+            ) where
+                P: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
+            {
+                <::poulpy_hal::layouts::Module<$be> as $crate::reference::linear_transformation::GLWELinearTransformationReference<$be, $ring>>::glwe_linear_transformation_rhs_prepare_diagonal_reference(
+                    module, prepared, giant, baby, pt, scratch,
                 )
             }
 

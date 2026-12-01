@@ -327,6 +327,27 @@ macro_rules! impl_linear_transformation {
                 )
             }
 
+            fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                prepared: &mut ::poulpy_core::layouts::LinearTransformation<
+                    ::poulpy_core::layouts::prepared::PreparedDiagonal<
+                        <$be as ::poulpy_hal::layouts::Backend>::OwnedBuf,
+                        $be,
+                        $ring,
+                    >,
+                >,
+                giant: i64,
+                baby: i64,
+                pt: &P,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
+            ) where
+                P: ::poulpy_core::layouts::GLWEToBackendRef<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
+            {
+                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::linear_transformation::GLWELinearTransformationReference<$be, $ring>>::glwe_linear_transformation_rhs_prepare_diagonal_reference(
+                    module, prepared, giant, baby, pt, scratch,
+                )
+            }
+
             fn glwe_linear_transformation_baby_steps_prepare<A, H, L: ::poulpy_core::layouts::BabyStepOperand<$be, $ring>>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 cache: &mut ::poulpy_core::layouts::prepared::LinearTransformationBabySteps<$be, $ring, L>,

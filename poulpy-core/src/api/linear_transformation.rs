@@ -140,6 +140,23 @@ pub trait GLWELinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
     ) where
         P: GLWEToBackendRef<BE, Rg> + GLWEInfos;
 
+    /// Encodes the diagonal `pt` of the giant step `giant` and the baby step `baby` into its pre-allocated `CnvPVecR`
+    /// slot of `prepared`, as [`Self::glwe_linear_transformation_rhs_prepare`] encodes each diagonal of a
+    /// transformation, under its query: a caller staging one diagonal at a time prepares each in turn.
+    ///
+    /// # Panics
+    ///
+    /// If `prepared` has no slot for the two steps, or `pt` is not of its `base2k`, `k`, degree and rank.
+    fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
+        &self,
+        prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,
+        giant: i64,
+        baby: i64,
+        pt: &P,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        P: GLWEToBackendRef<BE, Rg> + GLWEInfos;
+
     /// Fills a pre-allocated baby-step cache with the rotated, prepared versions
     /// of `a`.
     ///
