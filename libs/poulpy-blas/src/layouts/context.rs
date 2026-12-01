@@ -447,7 +447,10 @@ fn unit(meta: CoeffsMeta) -> CoeffsMeta {
 /// Map `id` of a context of `layout`, scheduled as the plan schedules it and at the context's metadata, but tau on a
 /// replicated input, scheduled at tau's giant step, psi^k on a replicated input, at no scale, and the projections on
 /// row 0 and column 0, one diagonal at offset 0, `Direct`.
-pub(crate) fn context_map<F: DiagonalArithmetic + One + PartialEq>(layout: &BlasContextLayout, id: MapId) -> Scheduled<F> {
+pub(crate) fn context_map<F: DiagonalArithmetic<Context = ()> + One + PartialEq>(
+    layout: &BlasContextLayout,
+    id: MapId,
+) -> Scheduled<F> {
     let (plan, slots, meta) = (layout.plan, layout.slots, layout.coeffs_meta);
     let log_d = plan.log_d();
     let scheduled = |diagonals: Diagonals<F>, shift: bool, meta: CoeffsMeta| {

@@ -93,7 +93,7 @@ pub trait BlasParityBackend<Rg: Ring>: Backend<ZnxWord = i64> + BlasImpl<Rg> {}
 impl<B: Backend<ZnxWord = i64> + BlasImpl<Rg>, Rg: Ring> BlasParityBackend<Rg> for B {}
 
 /// What blas parity needs from a module: fixtures, lazy ones included, prepared keys and maps encoded at scalar `F`.
-pub trait BlasParityModule<B: Backend, F: TestScalar + DiagonalArithmetic, Rg: Ring = Standard>:
+pub trait BlasParityModule<B: Backend, F: TestScalar + DiagonalArithmetic<Context = ()>, Rg: Ring = Standard>:
     CKKSModuleInfos
     + CyclotomicOrder
     + GLWEFill<B, Rg>
@@ -111,7 +111,7 @@ pub trait BlasParityModule<B: Backend, F: TestScalar + DiagonalArithmetic, Rg: R
 {
 }
 
-impl<B: Backend, F: TestScalar + DiagonalArithmetic, M, Rg: Ring> BlasParityModule<B, F, Rg> for M where
+impl<B: Backend, F: TestScalar + DiagonalArithmetic<Context = ()>, M, Rg: Ring> BlasParityModule<B, F, Rg> for M where
     M: CKKSModuleInfos
         + CyclotomicOrder
         + GLWEFill<B, Rg>
@@ -371,7 +371,7 @@ fn context<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_d: us
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let layout = BlasContextLayout {
         plan: BlasPlan::new(log_d).with_pt_algorithm(BlasPtAlgorithm::JklsGalois),
@@ -453,7 +453,7 @@ fn inter<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_d: usiz
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (plan, order, key, w) = (
         BlasPlan::new(log_d),
@@ -523,7 +523,7 @@ fn inter_budget<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let a = operand(params, module, log_d, 2, 2, 61);
     let rotation = BlasPlan::new(log_d).rotate_galois_elements(module.cyclotomic_order::<Rg>(), 3);
@@ -565,7 +565,7 @@ fn intra<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_d: usiz
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let ctx = context::<B, F, Rg>(params, module, log_d, scale(params));
     let (plan, order, key, w) = (ctx.plan(), module.cyclotomic_order::<Rg>(), atk_layout(params), width(params));
@@ -687,7 +687,7 @@ fn intra_budget<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let ctx = context::<B, F, Rg>(params, module, log_d, scale(params));
     let (plan, order, key) = (ctx.plan(), module.cyclotomic_order::<Rg>(), atk_layout(params));
@@ -741,7 +741,7 @@ fn prepared<B, F, S, Rg: Ring>(module: &Module<B>, layout: BlasPtOperandLayout<S
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     S: BlasPtSide,
 {
     let mut op = module.blas_pt_operand_alloc_from_infos(&layout);
@@ -768,7 +768,7 @@ fn public_operand<B, F, Rg: Ring>(
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let plan = BlasPlan::new(log_d).with_pt_algorithm(algorithm);
     let base2k = params.base2k.into();
@@ -798,7 +798,7 @@ fn public_left_operand<B, F, Rg: Ring>(
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let plan = BlasPlan::new(log_d).with_pt_algorithm(algorithm);
     let base2k = params.base2k.into();
@@ -895,7 +895,7 @@ fn matmul<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_d: usi
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (order, base2k, w, delta) = (module.cyclotomic_order::<Rg>(), params.base2k, width(params), scale(params));
     // The maps at the operands' scale, then at scales below and above it.
@@ -1080,7 +1080,7 @@ fn matmul_budget<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let order = module.cyclotomic_order::<Rg>();
     let ctx = context::<B, F, Rg>(params, module, log_d, scale(params));
@@ -1324,7 +1324,7 @@ fn matvec<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<Out
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (slots, w, key) = (module.ckks_max_slots::<Rg>(), width(params), atk_layout(params));
     let mut out = Vec::new();
@@ -1380,7 +1380,7 @@ fn matvec_budget<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> 
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (slots, w, key, p) = (
         module.ckks_max_slots::<Rg>(),
@@ -1444,7 +1444,7 @@ fn repack<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<Out
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (slots, w, key, p) = (
         module.ckks_max_slots::<Rg>(),
@@ -1610,10 +1610,10 @@ fn mask_of<B, F, Rg: Ring>(
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let slots = module.ckks_max_slots::<Rg>();
-    let zero = <F as DiagonalArithmetic>::zero();
+    let zero = <F as DiagonalArithmetic>::zero(&());
     let mut re = vec![zero; slots];
     set.iter().for_each(|&s| re[s] = F::from_f64(1.0).unwrap());
     let meta = diagonal_meta(params, p);
@@ -1638,7 +1638,7 @@ fn diagonal_ciphertext<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (slots, w, p, order) = (
         module.ckks_max_slots::<Rg>(),
@@ -1776,7 +1776,7 @@ pub fn test_blas_inter_parity<BR, BT, F, Rg: Ring>(
     BT: BlasParityBackend<Rg>,
     Module<BR>: BlasParityModule<BR, F, Rg>,
     Module<BT>: BlasParityModule<BT, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     for log_d in swept_log_d(shapes, module_ref.ckks_max_slots::<Rg>()) {
         let label = format!("inter, log_d {log_d}");
@@ -1806,7 +1806,7 @@ pub fn test_blas_intra_parity<BR, BT, F, Rg: Ring>(
     BT: BlasParityBackend<Rg>,
     Module<BR>: BlasParityModule<BR, F, Rg>,
     Module<BT>: BlasParityModule<BT, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     for log_d in swept_log_d(shapes, module_ref.ckks_max_slots::<Rg>()) {
         let label = format!("intra, log_d {log_d}");
@@ -1842,7 +1842,7 @@ pub fn test_blas_matmul_parity<BR, BT, F, Rg: Ring>(
     BT: BlasParityBackend<Rg>,
     Module<BR>: BlasParityModule<BR, F, Rg>,
     Module<BT>: BlasParityModule<BT, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     for log_d in swept_log_d(shapes, module_ref.ckks_max_slots::<Rg>()) {
         let label = format!("matmul, log_d {log_d}");
@@ -1875,7 +1875,7 @@ pub fn test_blas_matvec_parity<BR, BT, F, Rg: Ring>(
     BT: BlasParityBackend<Rg>,
     Module<BR>: BlasParityModule<BR, F, Rg>,
     Module<BT>: BlasParityModule<BT, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     if module_ref.ckks_max_slots::<Rg>() < 16 {
         eprintln!("matvec parity skipped: its vectors span 16 slots");
@@ -1953,7 +1953,7 @@ pub fn test_blas_max_base2k<B, F, Rg: Ring>(params: CKKSTestParams, module: &Mod
 where
     B: BlasParityBackend<Rg> + MaxBase2k,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let (n, log_d, p) = (params.n, 2, scale(params));
     let ctx = context::<B, F, Rg>(params, module, log_d, p);
@@ -2138,7 +2138,7 @@ fn concurrent<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, log_d:
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     let ctx = context::<B, F, Rg>(params, module, log_d, scale(params));
     let keys = fixture_keys(
@@ -2224,7 +2224,7 @@ pub fn test_blas_concurrency<B, F, Rg: Ring>(params: CKKSTestParams, shapes: &Bl
 where
     B: BlasParityBackend<Rg>,
     Module<B>: BlasParityModule<B, F, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
 {
     concurrent::<B, F, Rg>(params, module, swept_log_d(shapes, module.ckks_max_slots::<Rg>())[0]);
 }

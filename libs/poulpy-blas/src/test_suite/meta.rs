@@ -84,7 +84,7 @@ pub fn test_blas_result_meta<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -710,7 +710,7 @@ pub fn test_blas_batch_record<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,

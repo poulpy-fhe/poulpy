@@ -408,7 +408,7 @@ pub(crate) fn public_values<F, S: BlasPtSide>(
 /// on the left.
 pub(crate) fn first_map<F, S>(layout: &BlasPtOperandLayout<S>) -> Option<Scheduled<F>>
 where
-    F: DiagonalArithmetic + One + PartialEq,
+    F: DiagonalArithmetic<Context = ()> + One + PartialEq,
     S: BlasPtSide,
 {
     let (plan, slots) = (layout.plan, layout.slots);
@@ -433,7 +433,7 @@ pub(crate) fn block_map<F, S>(
     strategy: Option<LinearTransformationStrategy>,
 ) -> Scheduled<F>
 where
-    F: DiagonalArithmetic + PartialEq,
+    F: DiagonalArithmetic<Context = ()> + PartialEq,
     S: BlasPtSide,
 {
     let (plan, slots, count) = (layout.plan, layout.slots, layout.count);
@@ -461,7 +461,7 @@ pub(crate) fn rep_map<F, S>(
     strategy: LinearTransformationStrategy,
 ) -> Scheduled<F>
 where
-    F: DiagonalArithmetic + PartialEq,
+    F: DiagonalArithmetic<Context = ()> + PartialEq,
 {
     let map = maps::left_mul_rep(layout.slots, layout.plan.log_d(), block_entry(layout, entry, t));
     real_map(map, strategy, layout.coeffs_meta)

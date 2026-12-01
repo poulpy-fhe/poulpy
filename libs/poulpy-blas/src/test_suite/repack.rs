@@ -162,7 +162,7 @@ pub fn test_blas_grid_to_vector<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -344,7 +344,7 @@ pub fn test_blas_vector_to_grid<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -453,7 +453,7 @@ pub fn test_blas_repack_guards<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,

@@ -1816,7 +1816,7 @@ mod tests {
             .iter()
             .zip(&strategies)
             .fold((z_re, z_im), |(re, im), (factor, &strategy)| {
-                factor.evaluate((&re, &im), strategy)
+                factor.evaluate((&re, &im), strategy, &())
             });
 
         // Each coset times its own polynomial, the slow way.
@@ -1839,7 +1839,7 @@ mod tests {
         let (want_re, want_im) = eval(&product);
 
         let values: Vec<(Vec<f64>, Vec<f64>)> = (0..cosets).map(|b| eval(&kernels[bitrev(b, 3)])).collect();
-        let (got_re, got_im) = block_scaled(&factors[2], &values).evaluate((&head.0, &head.1), strategies[2]);
+        let (got_re, got_im) = block_scaled(&factors[2], &values).evaluate((&head.0, &head.1), strategies[2], &());
         let err = got_re
             .iter()
             .zip(&want_re)

@@ -18,7 +18,7 @@ use crate::{
 impl<BE, F, Rg: Ring> BlasEncodingOps<BE, F, Rg> for Module<BE>
 where
     BE: Backend + BlasEncodingImpl<Rg> + CKKSEncodingImpl<F, Rg>,
-    F: CKKSEncodingScalar + DiagonalArithmetic,
+    F: CKKSEncodingScalar + DiagonalArithmetic<Context = ()>,
 {
     fn blas_pt_operand_encode_tmp_bytes<A: BlasPtOperandInfos>(&self, infos: &A) -> usize {
         BE::blas_pt_operand_encode_tmp_bytes::<F, A>(self, infos)

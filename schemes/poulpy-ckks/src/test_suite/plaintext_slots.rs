@@ -368,7 +368,7 @@ where
         &a_im,
         &mut scratch.borrow(),
     );
-    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &());
     LtFixture {
         encoder,
         sk,

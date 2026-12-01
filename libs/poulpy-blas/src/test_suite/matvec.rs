@@ -203,7 +203,7 @@ pub fn matvec_operands<BE, F, Rg: Ring>(
 where
     BE: Backend + BlasEncodingImpl<Rg>,
     Module<BE>: CKKSEncodingOps<BE, F, Rg> + BlasEncodingOps<BE, F, Rg> + CnvPVecAlloc<BE>,
-    F: DiagonalArithmetic + TestScalar,
+    F: DiagonalArithmetic<Context = ()> + TestScalar,
 {
     matvec_operands_of::<BE, F, Rg>(module, layout, matvec_entry)
 }
@@ -217,7 +217,7 @@ pub(crate) fn matvec_operands_of<BE, F, Rg: Ring>(
 where
     BE: Backend + BlasEncodingImpl<Rg>,
     Module<BE>: CKKSEncodingOps<BE, F, Rg> + BlasEncodingOps<BE, F, Rg> + CnvPVecAlloc<BE>,
-    F: DiagonalArithmetic + TestScalar,
+    F: DiagonalArithmetic<Context = ()> + TestScalar,
 {
     let mut streamed = module.blas_matvec_operand_alloc_from_infos(layout);
     with_scratch::<BE, _>(module.blas_matvec_operand_encode_tmp_bytes(&streamed), |s| {
@@ -266,7 +266,7 @@ where
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -454,7 +454,7 @@ where
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -899,7 +899,7 @@ pub fn test_blas_matvec_diagonal<BE, F, E>(params: CKKSTestParams, module: &Modu
 where
     BE: TestContextBackend + BlasMatVecImpl<Standard> + BlasEncodingImpl<Standard>,
     Module<BE>: TestContextModule<BE> + CKKSLinearTransformationOps<BE, Standard> + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1192,7 +1192,7 @@ pub fn test_blas_matvec_diagonal_guards<BE, F, E>(
 ) where
     BE: TestContextBackend + BlasMatVecImpl<Standard> + BlasEncodingImpl<Standard>,
     Module<BE>: TestContextModule<BE> + CKKSLinearTransformationOps<BE, Standard> + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar + DiagonalArithmetic<Context = ()>,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,

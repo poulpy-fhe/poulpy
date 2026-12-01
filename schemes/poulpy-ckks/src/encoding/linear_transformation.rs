@@ -135,7 +135,7 @@ pub fn ckks_linear_transformation_encode_from_diagonals<BE, F, Rg: Ring>(
 where
     BE: Backend,
     Module<BE>: CKKSLinearTransformationAlloc<BE> + CKKSEncodingOps<BE, F, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
 {
     const OP: &str = "ckks_linear_transformation_encode_from_diagonals";
     coeffs_meta.ensure_width(OP)?;
@@ -217,7 +217,7 @@ pub fn ckks_linear_transformation_encode_into<BE, M, F, Rg: Ring>(
 where
     BE: Backend,
     M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
 {
     const OP: &str = "ckks_linear_transformation_encode_into";
     validate_compile_inputs(OP, module.ckks_max_slots::<Rg>(), diagonals, strategy)?;

@@ -365,7 +365,7 @@ pub fn test_conjugate_invariant_leveled<BE>(
             }
             let input = if diagonal_slots == slots { &ct1 } else { &ct2 };
             let values = if diagonal_slots == slots { &re1[..] } else { &re2[..pt_slots] };
-            let (want, _) = diagonals.evaluate((values, &im[..diagonal_slots]), strategy);
+            let (want, _) = diagonals.evaluate((values, &im[..diagonal_slots]), strategy, &());
             let want = (0..slots).map(|i| want[i % diagonal_slots]).collect::<Vec<_>>();
             let mut result = alloc_ct(&params, module, params.k);
             let streamed_bytes = pt_self_into_tmp_bytes(module, true, input, &lt.index(), &params.atk_layout());

@@ -816,7 +816,7 @@ mod tests {
     /// Applies a chain of complex factor matrices to `(re, im)` in the clear.
     fn eval_chain(factors: &[ComplexDiagonals<f64>], mut re: Vec<f64>, mut im: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
         for f in factors {
-            let (r, i) = f.evaluate((re.as_slice(), im.as_slice()), LinearTransformationStrategy::Direct);
+            let (r, i) = f.evaluate((re.as_slice(), im.as_slice()), LinearTransformationStrategy::Direct, &());
             re = r;
             im = i;
         }

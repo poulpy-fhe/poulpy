@@ -694,7 +694,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + CKKSLinearTransformationOps<BE, Rg>
         + CKKSMulOps<BE, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
     S: BlasPtSide,
 {
     let mut op = module.blas_pt_operand_alloc::<S, Rg>(plan, rows, cols, count, base2k, coeffs_meta);
@@ -950,7 +950,7 @@ pub fn encoded_context<BE, F, Rg: Ring>(
 where
     BE: Backend + BlasEncodingImpl<Rg>,
     Module<BE>: CKKSEncodingOps<BE, F, Rg> + BlasEncodingOps<BE, F, Rg> + CKKSLinearTransformationOps<BE, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
 {
     let mut ctx = module.blas_context_alloc(plan, base2k, coeffs_meta);
     with_scratch::<BE, _>(module.blas_context_encode_tmp_bytes(&ctx), |s| {
@@ -976,7 +976,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + poulpy_ckks::api::CKKSLinearTransformationOps<BE, Rg>
         + poulpy_hal::api::CnvPVecAlloc<BE>,
-    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic,
+    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic<Context = ()>,
 {
     encoded_context::<BE, F, Rg>(module, BlasPlan::new(log_d), params.base2k.into(), params.prec().into())
 }
@@ -1023,7 +1023,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + poulpy_ckks::api::CKKSLinearTransformationOps<BE, Rg>
         + poulpy_hal::api::CnvPVecAlloc<BE>,
-    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic,
+    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic<Context = ()>,
 {
     use poulpy_hal::layouts::CyclotomicOrder;
     let ctx = blas_context::<BE, F, Rg>(params, module, log_d);
@@ -1066,7 +1066,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + poulpy_ckks::api::CKKSLinearTransformationOps<BE, Rg>
         + poulpy_hal::api::CnvPVecAlloc<BE>,
-    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic,
+    F: TestScalar + poulpy_core::layouts::DiagonalArithmetic<Context = ()>,
 {
     use poulpy_hal::layouts::CyclotomicOrder;
     let double = Module::<BE>::new(2 * params.n as u64);

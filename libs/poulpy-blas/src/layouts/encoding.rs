@@ -221,7 +221,7 @@ pub(crate) fn encode_map_into<BE, M, F, Rg: Ring>(
 where
     BE: Backend,
     M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: DiagonalArithmetic<Context = ()> + CKKSEncodingScalar,
 {
     ckks_linear_transformation_encode_into(module, lt, map.meta.meta, &map.map, map.strategy, scratch)
 }

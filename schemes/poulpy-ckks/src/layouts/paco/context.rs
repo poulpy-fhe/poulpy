@@ -262,8 +262,8 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     dft.log_delta(),
                 );
                 let full = plan.half_n();
-                let mut re = vec![<F as DiagonalArithmetic>::zero(); full];
-                let mut im = vec![<F as DiagonalArithmetic>::zero(); full];
+                let mut re = vec![<F as DiagonalArithmetic>::zero(&()); full];
+                let mut im = vec![<F as DiagonalArithmetic>::zero(&()); full];
                 for (index, (re_slot, im_slot)) in re.iter_mut().zip(im.iter_mut()).enumerate() {
                     let value = tile[index % packing_slots];
                     *re_slot = value.re;

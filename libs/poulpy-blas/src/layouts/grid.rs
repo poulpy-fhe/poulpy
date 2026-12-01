@@ -78,7 +78,7 @@ mod tests {
     }
 
     fn apply(map: &Diagonals<f64>, x: &[f64]) -> Vec<f64> {
-        map.evaluate(x, LinearTransformationStrategy::Direct)
+        map.evaluate(x, LinearTransformationStrategy::Direct, &())
     }
 
     fn add(a: &[f64], b: &[f64]) -> Vec<f64> {
