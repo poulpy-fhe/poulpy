@@ -399,8 +399,10 @@ impl DFTPlan {
     /// factor's to its diagonals. The last `Encode` factor is quantized with the layout's shaping.
     ///
     /// The compilation refuses with `InvalidPlan` a replicated plan on another number of points, with the sparse
-    /// repack, a first factor on the raise, a bit reversal or the keys of power-of-two rotations, and the placement and
-    /// last-factor settings on the full layout.
+    /// repack, a first factor on the raise off a factored `Encode`, a bit reversal or the keys of power-of-two rotations,
+    /// and the placement and last-factor settings on the full layout. The first factor of a factored `Encode` is the DFT
+    /// on period `k`, whose diagonals commute with the trace onto that period, so the raise applies it before the trace
+    /// ([`Self::with_first_factor_on_raise`]).
     pub fn with_slot_layout(mut self, slot_layout: SlotLayout) -> Self {
         self.coeffs_meta.meta.slot_layout = slot_layout;
         self
@@ -443,15 +445,12 @@ impl DFTPlan {
                 "a transform on 2^{log_slots} points takes a replicated layout of as many values, or Encode of twice as many, got 2^{log_k}"
             ));
         }
-        if self.format == DFTOutputFormat::RepackImagAsReal
-            || self.first_factor_on_raise
-            || self.bit_reversed
-            || self.power_of_two_keys
-        {
-            return invalid(
-                "a replicated layout takes no repack, no first factor on the raise, no bit reversal and a key per rotation"
-                    .into(),
-            );
+        if self.format == DFTOutputFormat::RepackImagAsReal || self.bit_reversed || self.power_of_two_keys {
+            return invalid("a replicated layout takes no repack, no bit reversal and a key per rotation".into());
+        }
+        // The first factor of a factored Encode is the DFT on period `k`, which commutes with the trace onto it.
+        if self.first_factor_on_raise && (self.kind != DFTType::Encode || self.placement_factors == 0) {
+            return invalid("a replicated layout takes a first factor on the raise in a factored Encode only".into());
         }
         if self.placement_factors > log_slots {
             return invalid(format!("the placement takes at most log2(k) = {log_slots} factors"));
@@ -494,12 +493,12 @@ impl DFTPlan {
         Some(period + 1..log_n.max(period + 1))
     }
 
-    /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: on the
-    /// full layout the factors of the schedule but one left to the raise, on a replicated layout the trace, then the
-    /// factors [`Self::with_slot_layout`] orders. Each factor consumes the plan's scale, the last
+    /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: the
+    /// factors of the schedule, on a replicated layout after the trace and in the order [`Self::with_slot_layout`]
+    /// gives, on either layout without the first when it runs on the raise. Each factor consumes the plan's scale, the last
     /// [`Self::with_last_factor_log_delta`]'s.
     fn steps(&self, log_n: usize) -> Vec<DFTStep> {
-        let factors = match self.slot_layout() {
+        let factors: Vec<LinearTransformationLayout> = match self.slot_layout() {
             SlotLayout::Full => {
                 let slots = self.factor_slots(log_n);
                 let rotations = self.full_rotations(log_n).into_iter().zip(&self.schedule.steps);
@@ -512,7 +511,11 @@ impl DFTPlan {
                     })
                     .collect()
             }
-            SlotLayout::Replicated(layout) => self.replicated_factors(layout),
+            SlotLayout::Replicated(layout) => self
+                .replicated_factors(layout)
+                .into_iter()
+                .skip(usize::from(self.first_factor_on_raise))
+                .collect(),
         };
         let (scale, last) = (self.coeffs_meta.log_delta(), factors.len().saturating_sub(1));
         let factors = factors.into_iter().enumerate().map(|(i, layout)| DFTStep::Factor {
@@ -523,20 +526,23 @@ impl DFTPlan {
         trace.into_iter().chain(factors).collect()
     }
 
-    /// The schedule strategy and scale of each factor the generator gives, in evaluation order: every factor of the
-    /// schedule on the full layout, the one left to the raise included, and those of [`Self::steps`] on a replicated
-    /// layout.
-    pub(crate) fn factor_encodings(&self, log_n: usize) -> Vec<(LinearTransformationStrategy, usize)> {
+    /// The schedule strategy and scale of each factor the generator gives, in evaluation order, the one left to the
+    /// raise included: every factor of the schedule on the full layout, and on a replicated layout those
+    /// [`Self::with_slot_layout`] orders, the last at [`Self::with_last_factor_log_delta`]'s scale.
+    pub(crate) fn factor_encodings(&self) -> Vec<(LinearTransformationStrategy, usize)> {
         let scale = self.coeffs_meta.log_delta();
-        let SlotLayout::Replicated(_) = self.slot_layout() else {
+        let SlotLayout::Replicated(layout) = self.slot_layout() else {
             let steps = self.schedule.steps.iter();
             return steps.map(|step| (self.factor_strategy(step.giant_step), scale)).collect();
         };
-        let factors = self.steps(log_n).into_iter().filter_map(|step| match step {
-            DFTStep::Factor { layout, log_delta } => Some((layout.strategy, log_delta)),
-            DFTStep::Trace { .. } => None,
-        });
-        factors.collect()
+        let factors = self.replicated_factors(layout);
+        let last = factors.len().saturating_sub(1);
+        let log_delta = |i| self.last_factor_log_delta.filter(|_| i == last).unwrap_or(scale);
+        factors
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| (f.strategy, log_delta(i)))
+            .collect()
     }
 
     /// The schedule of each factor of the plan on `layout`, in evaluation order.
@@ -548,7 +554,10 @@ impl DFTPlan {
                 .replay_diagonals(0, Some(tile as i64))
                 .into_iter()
                 .zip(&self.schedule.steps);
-            maps.map(move |(map, step)| {
+            // A first factor on the raise keeps one diagonal per giant step.
+            let raised = self.first_factor_on_raise;
+            maps.enumerate().map(move |(i, (map, step))| {
+                let fitted = fitted && !(raised && i == 0);
                 factor_schedule(map.into_keys().map(galois_of_rotation), tile, fitted, Some(step.giant_step))
             })
         };
@@ -609,6 +618,18 @@ impl DFTPlan {
             .map(|index| index.rem_euclid(slots))
             .collect();
         rotations.into_iter().map(galois_of_rotation).collect()
+    }
+
+    /// The metadata the first factor's diagonals are encoded at, whose width sizes a raise that applies it
+    /// ([`Self::with_first_factor_on_raise`]): the plan's on the full layout, and on a replicated layout that of its
+    /// generated diagonals, whose budget holds their largest weight, as the compilation encodes them.
+    pub(crate) fn first_factor_coeffs_meta(&self) -> CoeffsMeta {
+        if self.slot_layout() == SlotLayout::Full {
+            return self.coeffs_meta;
+        }
+        let diagonals = crate::layouts::dft_matrices::ckks_dft_matrices_gen::<f64>(self, 0);
+        let (_, log_delta) = self.factor_encodings()[0];
+        crate::layouts::replicated::factor_coeffs_meta(&diagonals[0], log_delta, None)
     }
 
     /// Applies the transform bit-reversed (and expects bit-reversed inputs).
@@ -1452,9 +1473,11 @@ fn check_factor_operands<BE: Backend, P: GLWEInfos + IntPolyInfos + crate::api::
         factors.len() == plan.num_evaluated_factors(),
         "DFT factor count does not match its plan"
     );
+    // The factors a matrix holds, the one left to the raise apart.
     let scales: Vec<usize> = plan
-        .factor_encodings(module.log_n())
+        .factor_encodings()
         .into_iter()
+        .skip(usize::from(plan.first_factor_on_raise()))
         .map(|(_, log_delta)| log_delta)
         .collect();
     let mut base2k = None;

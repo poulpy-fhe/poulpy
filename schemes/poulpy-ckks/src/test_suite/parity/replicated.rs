@@ -9,16 +9,18 @@ use super::{
 use crate::{
     CKKSInfos, CKKSLayout, CKKSModuleInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{
-        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSEncodingHostOps, CKKSEncodingScalar, CKKSMulOps,
-        CKKSPolynomialEvaluationOps, CKKSReplicatedOps, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
+        CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCIRingMapOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingHostOps,
+        CKKSEncodingScalar, CKKSInnerSumOps, CKKSLeftOperandPreparedFactory, CKKSLinearTransformationOps, CKKSMulOps,
+        CKKSPolynomialEvaluationOps, CKKSReplicatedOps, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSRoundOps, CKKSSubOps,
     },
     layouts::{
-        CKKSCiphertextOwned, CKKSPlaintextAlloc, ReplicatedConversionPrepared, eval_mod::encode_bsgs_with,
-        masked::encode_masked_constants, replicated::ReplicatedConversionModule,
+        CKKSCiphertextOwned, CKKSLeftOperandPrepared, CKKSPlaintextAlloc, CKKSPlaintextOwned, ReplicatedConversionPrepared,
+        eval_mod::encode_bsgs_with, masked::encode_masked_constants, replicated::ReplicatedConversionModule,
     },
     oep::{
-        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSMulImpl, CKKSPlaintextVecImpl,
-        CKKSPolynomialEvaluationImpl, CKKSPow2Impl, CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
+        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSInnerSumImpl,
+        CKKSLinearTransformationImpl, CKKSMulImpl, CKKSPlaintextVecImpl, CKKSPolynomialEvaluationImpl, CKKSPow2Impl,
+        CKKSRotateImpl, CKKSRoundImpl, CKKSSubImpl,
     },
     polynomial::{Basis, Polynomial, SplitStrategy},
     reference::encoding::CKKSSlotEmbedding,
@@ -26,14 +28,14 @@ use crate::{
     test_suite::{CKKSTestParams, replicated::round_trip_conversion},
 };
 use poulpy_core::{
-    GLWEAdd, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory,
+    GLWEAdd, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, LinearTransformation,
     api::GLWECIKeyPreparedFactory,
-    layouts::{GGLWELayout, GLWEAutomorphismKeyPrepared, GLWELayout, GLWESwitchingKeyAlloc, LWEInfos},
+    layouts::{GGLWELayout, GLWEAutomorphismKeyPrepared, GLWELayout, GLWESwitchingKeyAlloc, GLWETensorKeyPrepared, LWEInfos},
     test_suite::keys::fill_by_digit,
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, ScratchOwned, Standard},
+    layouts::{Backend, ConjugateInvariant, CyclotomicOrder, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard},
     source::Source,
 };
 use std::collections::HashMap;
@@ -49,6 +51,8 @@ pub trait ReplicatedRingImpl<Rg: Ring>:
     + CKKSRotateImpl<Rg>
     + CKKSMulImpl<Rg>
     + CKKSDotProductImpl<Rg>
+    + CKKSInnerSumImpl<Rg>
+    + CKKSLinearTransformationImpl<Rg>
     + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -63,6 +67,8 @@ impl<B, Rg: Ring> ReplicatedRingImpl<Rg> for B where
         + CKKSRotateImpl<Rg>
         + CKKSMulImpl<Rg>
         + CKKSDotProductImpl<Rg>
+        + CKKSInnerSumImpl<Rg>
+        + CKKSLinearTransformationImpl<Rg>
         + CKKSPolynomialEvaluationImpl<Rg>
 {
 }
@@ -357,25 +363,238 @@ where
     results
 }
 
-/// The shaped products, automorphisms, masked constants and polynomial
+/// The replicated operands of [`run_replicated_sums`]: a source layout and a narrower destination layout, the tensor
+/// key layout of the products and the automorphism key layout of the sums and the map, both at the source's width plus
+/// the largest shaping pass, a map of the batch with shaped diagonals, and fixture keys of those layouts.
+pub struct ReplicatedSums<B: Backend, Rg: Ring> {
+    pub layouts: (CKKSLayout, CKKSLayout),
+    pub tsk_layout: GGLWELayout,
+    pub atk_layout: GGLWELayout,
+    pub lt: LinearTransformation<CKKSPlaintextOwned<B, Rg>>,
+    tsk: GLWETensorKeyPrepared<B::OwnedBuf, B, Rg>,
+    keys: HashMap<i64, GLWEAutomorphismKeyPrepared<B::OwnedBuf, B, Rg>>,
+}
+
+/// The [`ReplicatedSums`] of the suite on `module`.
+pub fn replicated_sums<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> ReplicatedSums<B, Rg>
+where
+    B: Backend<ZnxWord = i64> + ReplicatedRingImpl<Rg> + CKKSEncodingImpl<F, Rg>,
+    F: CKKSEncodingScalar,
+    Module<B>: GLWETensorKeyPreparedFactory<B, Rg> + GLWEAutomorphismKeyPreparedFactory<B, Rg> + GLWEFill<B, Rg>,
+{
+    let b = params.base2k;
+    let la = replicated_at(params, 8 * b + 5);
+    let lr = replicated_at(params, 5 * b + 3);
+    // The shaped products, sums and maps look their keys up their shaping depth above the operands.
+    let (tsk_layout, atk_layout) = rank_keys(params, la.k().as_usize() + crate::shaping::MAX_PASS_BITS);
+    let SlotLayout::Replicated(layout) = la.meta.slot_layout else {
+        unreachable!("a replicated ciphertext layout")
+    };
+    let (n, log_batch) = (la.n(), layout.log_r());
+    let diagonals = crate::test_suite::replicated::batch_map::<F>(layout.log_k() as u8, log_batch, 0);
+    let coeffs_meta =
+        crate::layouts::replicated::factor_coeffs_meta(&diagonals, crate::test_suite::replicated::LOG_DELTA_DIAG, Some(layout));
+    let strategy = poulpy_core::layouts::LinearTransformationStrategy::Bsgs {
+        giant_step: 2 << log_batch,
+    };
+    let lt = with_scratch::<B, _>(
+        crate::encoding::linear_transformation::ckks_linear_transformation_encode_tmp_bytes::<B, _, F, Rg>(
+            module,
+            diagonals.period(),
+        ),
+        |s| {
+            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<B, F, Rg>(
+                module,
+                b.into(),
+                coeffs_meta,
+                &diagonals,
+                strategy,
+                false,
+                s,
+            )
+        },
+    )
+    .unwrap();
+    let keys = module
+        .ckks_inner_sum_galois_elements(n, log_batch, 1)
+        .into_iter()
+        .chain(module.ckks_replicate_galois_elements(n, log_batch, 1))
+        .chain(lt.galois_elements(module.cyclotomic_order::<Rg>()))
+        .zip(120u8..)
+        .map(|(p, seed)| (p, prepared_automorphism_key::<B, Rg>(module, &atk_layout, p, seed)))
+        .collect();
+    ReplicatedSums {
+        layouts: (la, lr),
+        tsk_layout,
+        atk_layout,
+        tsk: prepared_tensor_key::<B, Rg>(module, &tsk_layout, 113),
+        keys,
+        lt,
+    }
+}
+
+/// The dot products of one and two pairs, prepared or not, bit for bit, the inner sums, means and replicates of two
+/// batches of `R` slots, and the map of `sums`, from a canonical and a flag-clear source, into the narrower destination
+/// and, the sums and the map, in place, each within its queried arena, each source left unchanged.
+pub fn run_replicated_sums<B, Rg: Ring>(module: &Module<B>, sums: &ReplicatedSums<B, Rg>) -> Vec<(&'static str, Snapshot)>
+where
+    B: Backend<ZnxWord = i64> + ReplicatedRingImpl<Rg>,
+    Module<B>: GLWEFill<B, Rg> + GLWEAdd<B, Rg>,
+{
+    let (la, lr) = &sums.layouts;
+    let (tsk, keys, tsk_layout, atk_layout) = (&sums.tsk, &sums.keys, &sums.tsk_layout, &sums.atk_layout);
+    let SlotLayout::Replicated(layout) = la.meta.slot_layout else {
+        unreachable!("a replicated ciphertext layout")
+    };
+    let log_batch = layout.log_r();
+    let mut results = Vec::new();
+    for lazy in [false, true] {
+        let a = fixture_operand::<B, Rg>(module, la, 71, lazy);
+        let rhs = fixture_operand::<B, Rg>(module, la, 73, lazy);
+        let before = snapshot::<B, _, Rg>(&a);
+
+        // Pairs of one layout per side, summed at the shaping depth and rounded once, prepared or not, bit for bit, one
+        // pair being the product.
+        let left = with_scratch::<B, _>(module.ckks_left_operand_prepare_tmp_bytes(&a), |s| {
+            module.ckks_left_operand_prepare_alloc(&a, PrepareHint::Reuse, s)
+        })
+        .unwrap();
+        let right = with_scratch::<B, _>(module.ckks_right_operand_prepare_tmp_bytes(&rhs), |s| {
+            module.ckks_right_operand_prepare_alloc(&rhs, PrepareHint::OneShot, s)
+        })
+        .unwrap();
+        for pairs in [1, 2] {
+            let mut want = fixture_ciphertext::<B, Rg>(module, lr, 99);
+            with_scratch::<B, _>(
+                CKKSDotProductOps::<B, Rg>::ckks_dot_product_tmp_bytes(module, pairs, &want, &a, &rhs, tsk_layout),
+                |s| module.ckks_dot_product(&mut want, &vec![&a; pairs], &vec![&rhs; pairs], tsk, s),
+            )
+            .unwrap();
+            let mut have = fixture_ciphertext::<B, Rg>(module, lr, 99);
+            with_scratch::<B, _>(
+                CKKSDotProductOps::<B, Rg>::ckks_dot_product_prepared_tmp_bytes(module, pairs, &have, &left, &right, tsk_layout),
+                |s| module.ckks_dot_product_prepared(&mut have, &vec![&left; pairs], &vec![&right; pairs], tsk, s),
+            )
+            .unwrap();
+            let want = snapshot::<B, _, Rg>(&want);
+            assert_eq!(snapshot::<B, _, Rg>(&have), want, "prepared dot product of {pairs} pairs");
+            results.push(("dot_product", want));
+        }
+
+        // Inner sums, means and replicates of two batches of `R` slots.
+        for (label, mean, replicate) in [
+            ("inner_sum", false, false),
+            ("inner_sum mean", true, false),
+            ("replicate", false, true),
+        ] {
+            let mut out = fixture_ciphertext::<B, Rg>(module, lr, 99);
+            let bytes = CKKSInnerSumOps::<B, Rg>::ckks_inner_sum_tmp_bytes(module, &out, &a, atk_layout);
+            with_scratch::<B, _>(bytes, |s| {
+                if replicate {
+                    module.ckks_replicate(log_batch, 1, &mut out, &a, keys, s)
+                } else {
+                    module.ckks_inner_sum(log_batch, 1, mean, &mut out, &a, keys, s)
+                }
+            })
+            .unwrap();
+            results.push((label, snapshot::<B, _, Rg>(&out)));
+            let mut out = fixture_operand::<B, Rg>(module, la, 71, lazy);
+            let bytes = CKKSInnerSumOps::<B, Rg>::ckks_inner_sum_tmp_bytes(module, &out, &out, atk_layout);
+            with_scratch::<B, _>(bytes, |s| {
+                if replicate {
+                    module.ckks_replicate_assign(log_batch, 1, &mut out, keys, s)
+                } else {
+                    module.ckks_inner_sum_assign(log_batch, 1, mean, &mut out, keys, s)
+                }
+            })
+            .unwrap();
+            results.push((label, snapshot::<B, _, Rg>(&out)));
+        }
+
+        // The map of the batch with shaped diagonals.
+        let diagonal = crate::api::ckks_plaintext_diagonal_layout(la);
+        let bytes = CKKSLinearTransformationOps::<B, Rg>::ckks_linear_transformation_eval_self_tmp_bytes(
+            module,
+            true,
+            la,
+            &diagonal,
+            &sums.lt.index(),
+            atk_layout,
+            atk_layout,
+        );
+        let mut out = fixture_ciphertext::<B, Rg>(module, lr, 99);
+        with_scratch::<B, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_into(&mut out, &a, &sums.lt, keys, s)
+        })
+        .unwrap();
+        results.push(("linear_transformation_eval_self_into", snapshot::<B, _, Rg>(&out)));
+        let mut out = fixture_operand::<B, Rg>(module, la, 71, lazy);
+        with_scratch::<B, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_assign(&mut out, &sums.lt, keys, s)
+        })
+        .unwrap();
+        results.push(("linear_transformation_eval_self_assign", snapshot::<B, _, Rg>(&out)));
+        assert_eq!(before, snapshot::<B, _, Rg>(&a), "a sum or map changed its source");
+    }
+    results
+}
+
+/// The refusals of [`run_replicated_sums`] on an empty arena: a dot product of no pair, prepared or not, and an inner
+/// sum and a map into a destination of another rank, each destination untouched.
+pub fn run_refused_replicated_sums<B, Rg: Ring>(module: &Module<B>, sums: &ReplicatedSums<B, Rg>) -> [crate::CKKSError; 4]
+where
+    B: Backend<ZnxWord = i64> + ReplicatedRingImpl<Rg>,
+    Module<B>: GLWEFill<B, Rg>,
+{
+    let (la, lr) = &sums.layouts;
+    let SlotLayout::Replicated(layout) = la.meta.slot_layout else {
+        unreachable!("a replicated ciphertext layout")
+    };
+    let a = fixture_ciphertext::<B, Rg>(module, la, 71);
+    let mut other = *lr;
+    other.glwe_layout.rank = (lr.glwe_layout.rank.as_usize() + 1).into();
+    [0, 1, 2, 3].map(|refused| {
+        let mut res = fixture_ciphertext::<B, Rg>(module, if refused < 2 { lr } else { &other }, 99);
+        let before = snapshot::<B, _, Rg>(&res);
+        let error = with_scratch::<B, _>(0, |s| match refused {
+            0 => {
+                let none: &[&CKKSCiphertextOwned<B, Rg>] = &[];
+                module.ckks_dot_product(&mut res, none, none, &sums.tsk, s)
+            }
+            1 => module.ckks_dot_product_prepared(&mut res, &[] as &[&CKKSLeftOperandPrepared<B, Rg>], &[], &sums.tsk, s),
+            2 => module.ckks_inner_sum(layout.log_r(), 1, false, &mut res, &a, &sums.keys, s),
+            _ => module.ckks_linear_transformation_eval_self_into(&mut res, &a, &sums.lt, &sums.keys, s),
+        })
+        .expect_err("a sum or map off its operands was accepted");
+        assert_eq!(
+            snapshot::<B, _, Rg>(&res),
+            before,
+            "a refused sum or map wrote its destination"
+        );
+        error
+    })
+}
+
+/// The shaped products, dot products, automorphisms, inner sums, linear transformations, masked constants and polynomial
 /// evaluation of the ring `Rg`.
 fn shaped_ops<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>) -> Vec<(&'static str, Snapshot)>
 where
     B: Backend<ZnxWord = i64> + ReplicatedRingImpl<Rg> + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
-    Module<B>:
-        CKKSAllOpsTmpBytes<B> + GLWETensorKeyPreparedFactory<B, Rg> + GLWEAutomorphismKeyPreparedFactory<B, Rg> + GLWEFill<B, Rg>,
+    Module<B>: CKKSAllOpsTmpBytes<B>
+        + GLWETensorKeyPreparedFactory<B, Rg>
+        + GLWEAutomorphismKeyPreparedFactory<B, Rg>
+        + GLWEFill<B, Rg>
+        + GLWEAdd<B, Rg>,
 {
     let b = params.base2k;
-    let la = replicated_at(params, 8 * b + 5);
-    let lr = replicated_at(params, 5 * b + 3);
+    let sums = replicated_sums::<B, F, Rg>(params, module);
+    let (la, lr) = sums.layouts;
     let a = fixture_ciphertext::<B, Rg>(module, &la, 71);
     let rhs = fixture_ciphertext::<B, Rg>(module, &la, 73);
     let before = snapshot::<B, _, Rg>(&a);
-    // The shaped products look the tensor key up their shaping depth above the operands.
-    let (tsk_layout, _) = rank_keys(params, la.k().as_usize() + crate::shaping::MAX_PASS_BITS);
+    let (tsk_layout, tsk) = (sums.tsk_layout, &sums.tsk);
     let (_, atk_layout) = rank_keys(params, la.k().as_usize());
-    let tsk = prepared_tensor_key::<B, Rg>(module, &tsk_layout, 113);
     let shift = 8;
     let rot = prepared_automorphism_key::<B, Rg>(module, &atk_layout, module.ckks_galois_element::<Rg>(shift), 62);
     let mut results = Vec::new();
@@ -383,15 +602,16 @@ where
     let mut out = fixture_ciphertext::<B, Rg>(module, &lr, 99);
     with_scratch::<B, _>(
         CKKSMulOps::<B, Rg>::ckks_mul_tmp_bytes(module, &out, &a, &rhs, &tsk_layout),
-        |s| module.ckks_mul_into(&mut out, &a, &rhs, &tsk, s),
+        |s| module.ckks_mul_into(&mut out, &a, &rhs, tsk, s),
     )
     .unwrap();
     results.push(("mul_into", snapshot::<B, _, Rg>(&out)));
+    results.extend(run_replicated_sums(module, &sums));
 
     let mut out = fixture_ciphertext::<B, Rg>(module, &lr, 99);
     with_scratch::<B, _>(
         CKKSMulOps::<B, Rg>::ckks_square_tmp_bytes(module, &out, &a, &tsk_layout),
-        |s| module.ckks_square_into(&mut out, &a, &tsk, s),
+        |s| module.ckks_square_into(&mut out, &a, tsk, s),
     )
     .unwrap();
     results.push(("square_into", snapshot::<B, _, Rg>(&out)));
@@ -493,8 +713,8 @@ where
         })
         .unwrap();
         let mut out = fixture_ciphertext::<B, Rg>(module, &la, 99);
-        let bytes = module.ckks_eval_poly_tmp_bytes(&out, &a, &bsgs, &tsk);
-        with_scratch::<B, _>(bytes, |s| module.ckks_eval_poly(&mut out, &a, &bsgs, &tsk, s)).unwrap();
+        let bytes = module.ckks_eval_poly_tmp_bytes(&out, &a, &bsgs, tsk);
+        with_scratch::<B, _>(bytes, |s| module.ckks_eval_poly(&mut out, &a, &bsgs, tsk, s)).unwrap();
         results.push(("eval_poly", snapshot::<B, _, Rg>(&out)));
     }
 
@@ -677,8 +897,9 @@ where
 /// on both backends, on the ring `Rg` and at the suite's rank, each within its
 /// queried arena: rounding of replicated and full layouts, of a source with its
 /// canonical flag clear, to another radix and past the largest shaping pass;
-/// the shaped encoding; products, rotations, the masked one and polynomial
-/// evaluation; the conversions; and, on the standard ring, the conjugations, on
+/// the shaped encoding; products, dot products, rotations, inner sums, linear transformations, the masked one and polynomial
+/// evaluation, the dot products, inner sums and maps also from a flag-clear source; the conversions; and, on the standard
+/// ring, the conjugations, on
 /// the conjugate-invariant ring, the ring maps of a replicated source.
 pub fn test_replicated_parity<BR, BT, F, Rg>(params: CKKSTestParams, reference: &Module<BR>, tested: &Module<BT>)
 where

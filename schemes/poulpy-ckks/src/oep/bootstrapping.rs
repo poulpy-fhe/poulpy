@@ -51,7 +51,7 @@ pub unsafe trait CKKSBootstrappingImpl: Backend + CKKSDFTImpl + CKKSCopyImpl + C
 
     /// Default body: `ckks_functional_bootstrap_tmp_bytes_derived`, the carved ciphertexts of
     /// [`Self::ckks_functional_bootstrap`] and the largest query of its selected steps; may report less, never less
-    /// than the body takes. It does not grow with the number of LUTs.
+    /// than the body takes.
     fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
         module: &Module<Self>,
         ct_out: &C1,

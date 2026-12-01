@@ -303,7 +303,7 @@ where
         );
     }
     // The masked constants of the replicated presets' EvalMod on that layout, unpacked and packed as the presets fit it.
-    let plan = paper_eval_mod(&layout).with_slot_layout(SlotLayout::Replicated(layout));
+    let plan = paper_eval_mod(&layout, module.n().ilog2() as usize).with_slot_layout(SlotLayout::Replicated(layout));
     for (case, packed) in [("replicated", false), ("replicated-packed", true)] {
         let compiled = with_scratch::<BE, _>(compile_bytes, |s| {
             ckks_eval_mod_compile::<BE, F, Rg>(Base2K(20), plan.with_packed(packed), module, s)

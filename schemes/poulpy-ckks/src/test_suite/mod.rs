@@ -143,7 +143,7 @@ impl CKKSTestParams {
             self.n.ilog2() as usize,
             k_boot,
             plan.raised_window(log_modulus_in),
-            first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().coeffs_meta()),
+            first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta()),
         );
         let small = term_bits.div_ceil(self.base2k);
         GLWESwitchingKeyLayout {
@@ -342,6 +342,14 @@ macro_rules! ckks_backend_rank2_test_suite {
             run_ring_test_result!(
                 replicated_product_key_width,
                 $crate::test_suite::replicated::test_replicated_product_key_width
+            );
+            run_ring_test_result!(
+                replicated_inner_sums_are_shaped,
+                $crate::test_suite::replicated::test_replicated_inner_sums_are_shaped
+            );
+            run_ring_test_result!(
+                replicated_linear_transformations_are_shaped,
+                $crate::test_suite::replicated::test_replicated_linear_transformations_are_shaped
             );
             run_ring_test_result!(
                 replicated_units_shape_products,
@@ -772,6 +780,14 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::replicated::test_replicated_product_key_width
             );
             run_ring_test_result!(
+                replicated_inner_sums_are_shaped,
+                $crate::test_suite::replicated::test_replicated_inner_sums_are_shaped
+            );
+            run_ring_test_result!(
+                replicated_linear_transformations_are_shaped,
+                $crate::test_suite::replicated::test_replicated_linear_transformations_are_shaped
+            );
+            run_ring_test_result!(
                 replicated_units_shape_products,
                 $crate::test_suite::replicated::test_replicated_units_shape_products
             );
@@ -834,6 +850,10 @@ macro_rules! ckks_backend_test_suite {
             run_test_result!(
                 ckks_bootstrap_replicated,
                 $crate::test_suite::replicated::test_ckks_bootstrap_replicated
+            );
+            run_test_result!(
+                ckks_functional_bootstrap_replicated,
+                $crate::test_suite::replicated::test_ckks_functional_bootstrap_replicated
             );
             run_test_result!(
                 ckks_dft_matrices_gen_replicated_matches_the_encoder,

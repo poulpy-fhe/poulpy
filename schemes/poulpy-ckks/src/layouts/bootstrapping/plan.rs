@@ -91,7 +91,9 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// - `techniques` ([`BootstrappingTechniques`]): [`SparseSecretEncapsulation`] around the raise and [`EvalRoundPlus`]
 ///   around EvalMod. A first CoeffsToSlots factor on the raise excludes EvalRound+.
 /// - `functional_message_modulus` ([`Self::with_functional_bootstrap`], S2C-first): turns the bootstrap into a LUT
-///   evaluation on integer messages, on the standard ring, without EvalRound+.
+///   evaluation on integer messages, on the standard ring, without EvalRound+. SlotsToCoeffs is scaled by `q/(2p)` on
+///   the full layout and by `q/p` on a replicated layout, which [`Self::with_slot_layout`] sets first and whose EvalMod
+///   is unpacked.
 /// - `log_gap` ([`Self::with_log_gap`], S2C-first): plaintexts in a subring, whose transforms fill fewer slots and whose
 ///   raise projects on the subring, on the standard ring, with the first CoeffsToSlots factor on the raise and a sparse
 ///   secret.
@@ -136,14 +138,17 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// # LUTs
 ///
 /// [`ckks_eval_lut`](crate::api::CKKSBootstrappingOps::ckks_eval_lut) runs no bypass, refuses a plan with one, and
-/// removes the guard bits itself, before the exponential. Real slots of an S2C-first plan take the real part of `a` and
-/// skip the imaginary half, and any other input is split, each half evaluated and the halves recombined. General LUTs
-/// of a batch share the power basis of each half.
+/// removes the guard bits itself, before the exponential: the CoeffsToSlots guard bits, and on a replicated layout the
+/// SlotsToCoeffs guard bits too, each part of its input first rounded with shaping `working_bits` under its scale. Real
+/// slots of an S2C-first plan take the real part of `a` and skip the imaginary half, and any other input is split, each
+/// half evaluated and the halves recombined. General LUTs of a batch share the power basis of each half.
 ///
 /// Each LUT spends `bits`, EvalMod's when it needs it and its own series', of the budget of `a`. A run gives an output
-/// `k_out = a.k() - c2s_guard_bits - bits`, `log_delta_out = log_delta + log_msg_ratio` from the `log_delta` of the
-/// message, and the slot kind and sparsity of the message. A plain [`EvalMod`] reads the slots of `a` and leaves the
-/// outputs what the evaluation gives them. The split route leaves the canonical flag clear.
+/// `k_out = a.k() - c2s_guard_bits - s2c_guard_bits - bits`, `log_delta_out = log_delta + log_msg_ratio` from the
+/// `log_delta` of the message, and the slot kind and sparsity of the message. On a replicated layout, the LUT's
+/// constants sit at most at `log_delta_out` and at most `k_out - log_delta_out` bits of budget. A plain [`EvalMod`]
+/// reads the slots of `a` and leaves the outputs what the evaluation gives them. The split route leaves the canonical
+/// flag clear.
 ///
 /// [`BootstrappingRun`]: crate::layouts::BootstrappingRun
 /// [`EvalMod`]: crate::layouts::EvalMod
@@ -153,6 +158,8 @@ pub struct BootstrappingPlan {
     c2s_guard_bits: usize,
     log_gap: usize,
     pub(super) functional_message_modulus: Option<usize>,
+    /// Whether the LUT a functional plan was configured with runs EvalMod, which sets its tensor key.
+    functional_eval_mod: bool,
     eval_mod_ring: EvalModRing,
 
     techniques: BootstrappingTechniques,
@@ -176,7 +183,11 @@ impl BootstrappingPlan {
     pub(crate) fn stage_widths(&self) -> StageWidths<'_> {
         StageWidths {
             pipeline: self.pipeline,
-            functional: self.functional_message_modulus.is_some(),
+            // A plan takes its message modulus from a LUT, whose length has a ratio.
+            functional_log_msg_ratio: self
+                .functional_message_modulus
+                .map(|p| crate::layouts::functional_bootstrapping::table_log_msg_ratio(p).unwrap_or(0)),
+            functional_eval_mod: self.functional_eval_mod,
             c2s_guard_bits: self.c2s_guard_bits,
             working_bits: self.working_bits,
             s2c_guard_bits: self.s2c_guard_bits,
@@ -210,10 +221,13 @@ impl BootstrappingPlan {
     /// The `max_input_k` the tensor key's layout reaches at least, for a bootstrap working at `bootstrap_k` bits on an
     /// input at scale `2^input_log_delta`: the widest lookup of [`key_widths`](Self::key_widths), EvalMod's widest
     /// product, wider on a replicated layout by the bits its shaping depth exceeds EvalMod's scale `f_mod_log_delta`,
-    /// which [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks at entry.
+    /// or on a functional plan configured with a LUT that runs no EvalMod, that LUT's widest product.
+    /// [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap) checks it at entry, and
+    /// [`ckks_functional_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_functional_bootstrap) the width of each LUT
+    /// of its batch.
     /// A tensor key generated outside the presets' policy takes it for its layout.
     pub fn tensor_key_max_input_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        self.stage_widths().eval_mod_product_k(bootstrap_k, input_log_delta)
+        self.stage_widths().tensor_key_k(bootstrap_k, input_log_delta)
     }
 
     /// Validated constructor for a complete bootstrapping recipe.
@@ -309,6 +323,7 @@ impl BootstrappingPlan {
             c2s_guard_bits: 0,
             log_gap: 0,
             functional_message_modulus: None,
+            functional_eval_mod: true,
             eval_mod_ring: EvalModRing::Standard,
             techniques,
             coeffs_to_slots,
@@ -326,22 +341,27 @@ impl BootstrappingPlan {
     /// full layout takes the degree its transforms and gap fill.
     ///
     /// A [replicated layout](SlotLayout::Replicated) of `k` values of period `R <= k`, the small-batch bootstrapping of
-    /// [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), takes an S2C-first plan with a real EvalMod on the standard
-    /// ring, without LUT, gap or EvalRound+, a degree whose slots hold `kR` values, twice as many packed, and transforms
+    /// [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), takes an S2C-first plan with a real EvalMod, or the complex
+    /// exponential of a functional plan, on the standard ring, without gap or EvalRound+, a degree whose slots hold `kR` values, twice as many packed, and transforms
     /// on its `k` values with the settings [`DFTPlan::with_slot_layout`] lists, each starting with the normalized trace
     /// onto the period its first factor reads. SlotsToCoeffs runs at scaling 1, which this sets, on a copy of the input, not doubled,
     /// lifted by [`Self::with_s2c_guard_bits`] and [`Self::with_working_bits`], the raise reads the working bits and lifts
-    /// the message by the rest of `c2s_guard_bits`, and EvalMod runs as [its section](Self#evalmod) says.
+    /// the message by the rest of `c2s_guard_bits`, and EvalMod runs as [its section](Self#evalmod) says. A functional
+    /// plan takes its layout first, then [`Self::with_functional_bootstrap`], which scales SlotsToCoeffs for it.
     ///
     /// # Errors
     ///
-    /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) for a setting or a degree a replicated layout refuses,
+    /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) for a functional plan, a setting or a degree a
+    /// replicated layout refuses,
     /// a transform or an EvalMod plan invalid on it, and on the full layout working or S2C guard bits, another degree
     /// than its transforms fill, a packed EvalMod or a transform setting of a replicated layout. The full layout is also
     /// refused on a plan already on a replicated layout, whose SlotsToCoeffs scaling this set to 1.
     pub fn with_slot_layout(mut self, slot_layout: SlotLayout, log_n: usize) -> Result<Self> {
         if slot_layout == SlotLayout::Full && self.slots_to_coeffs.slot_layout() != SlotLayout::Full {
             return Err(invalid_plan("a plan on a replicated layout cannot return to the full layout"));
+        }
+        if self.functional_message_modulus.is_some() {
+            return Err(invalid_plan("a functional plan takes its slot layout before its LUT"));
         }
         let batches = match slot_layout {
             SlotLayout::Replicated(layout) if self.eval_mod.packed => {
@@ -403,9 +423,11 @@ impl BootstrappingPlan {
         };
         let refused = [
             (self.pipeline != BootstrappingPipeline::S2CFirst, "C2S-first pipeline"),
-            (self.eval_mod.eval_mod_type == EvalModType::ExpCmplx, "complex exponential"),
             (self.eval_mod_ring != EvalModRing::Standard, "EvalMod off the standard ring"),
-            (self.functional_message_modulus.is_some(), "LUT"),
+            (
+                self.eval_mod.packed && self.functional_message_modulus.is_some(),
+                "LUT on a packed EvalMod",
+            ),
             (self.log_gap > 0, "gap"),
             (self.techniques.eval_round_plus.is_some(), "EvalRound+ bypass"),
         ];
@@ -449,12 +471,16 @@ impl BootstrappingPlan {
     }
 
     /// Configures S2C-first functional bootstrapping of integer messages modulo the LUT length.
-    /// The initial transform includes the normalization to the LUT's unit-circle phase.
+    /// The initial transform includes the normalization to the LUT's unit-circle phase: SlotsToCoeffs scaled by
+    /// `q/(2p)` for a message ratio `q` and `p` LUT entries, on a doubled input, or by `q/p` on a replicated layout,
+    /// whose input it does not double, set by [`Self::with_slot_layout`] first. The plan's tensor key covers the widest
+    /// product of `lut`: the EvalMod it runs, or its own when it runs none (a binary LUT), so that a batch holding a LUT
+    /// that runs EvalMod takes a plan configured with one.
     ///
     /// # Errors
     ///
     /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) on a plan with [`EvalRoundPlus`], whose bypass the
-    /// LUT step does not run, with a gap, or on a replicated layout.
+    /// LUT step does not run, with a gap, or on a replicated layout with a packed EvalMod.
     pub fn with_functional_bootstrap<P>(mut self, lut: &EncodedLut<P>) -> Result<Self> {
         ensure!(
             self.pipeline == BootstrappingPipeline::S2CFirst,
@@ -471,8 +497,16 @@ impl BootstrappingPlan {
             return Err(invalid_plan("functional bootstrapping takes a plan without a gap"));
         }
         let q = (1usize << lut.log_msg_ratio()) as f64;
-        self.slots_to_coeffs = self.slots_to_coeffs.with_scaling(q / (2.0 * lut.message_modulus() as f64))?;
+        let doubled = if self.slots_to_coeffs.slot_layout() == SlotLayout::Full {
+            2.0
+        } else {
+            1.0
+        };
+        self.slots_to_coeffs = self
+            .slots_to_coeffs
+            .with_scaling(q / (doubled * lut.message_modulus() as f64))?;
         self.functional_message_modulus = Some(lut.message_modulus());
+        self.functional_eval_mod = lut.requires_eval_mod();
         self.check_layout()?;
         Ok(self)
     }
@@ -737,7 +771,8 @@ impl BootstrappingPlan {
     /// Raised width required by an S2C-first functional bootstrap.
     ///
     /// `log_delta` is the input ciphertext scale; the LUT message ratio is
-    /// folded in to obtain the post-S2C scale used by the LUT evaluation.
+    /// folded in to obtain the post-S2C scale used by the LUT evaluation. A replicated layout adds the S2C guard bits,
+    /// which the LUT step removes from the scale.
     pub fn functional_bootstrap_k<P>(&self, output_k: usize, log_delta: usize, lut: &EncodedLut<P>) -> Result<usize>
     where
         P: CKKSInfos,
@@ -756,7 +791,12 @@ impl BootstrappingPlan {
             "functional bootstrap plan and LUT must have the same message modulus"
         );
         let lut_log_delta = log_delta + lut.log_msg_ratio();
-        Ok(output_k + self.c2s_guard_bits + self.coeffs_to_slots.consumed_bits() + eval_mod + lut.consumed_bits(lut_log_delta))
+        Ok(output_k
+            + self.c2s_guard_bits
+            + self.s2c_guard_bits
+            + self.coeffs_to_slots.consumed_bits()
+            + eval_mod
+            + lut.consumed_bits(lut_log_delta))
     }
 
     /// Total `log_budget` bits the pipeline consumes: the two DFT stages plus
@@ -933,7 +973,7 @@ mod tests {
         use BootstrappingPipeline::{C2SFirst, S2CFirst};
         let layout = ShapingUnit::U16_40.layout(3).unwrap();
         let replicated = SlotLayout::Replicated(layout);
-        let unpacked = paper_eval_mod_spec(&layout).plan(13);
+        let unpacked = paper_eval_mod_spec(&layout, 14).plan(13);
         let packed = unpacked.with_packed(true);
         let sparse = BootstrappingTechniques {
             sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 32 }),
@@ -1007,14 +1047,19 @@ mod tests {
                 format!("{refused} C2S-first pipeline"),
             ),
             (
-                s2c_first(exp).with_slot_layout(replicated, 8),
-                format!("{refused} complex exponential"),
+                s2c_first(exp)
+                    .with_functional_bootstrap(&lut)
+                    .and_then(|plan| plan.with_slot_layout(replicated, 8)),
+                "a functional plan takes its slot layout before its LUT".into(),
             ),
             (
                 plan.clone().with_eval_mod_ring(ci),
                 format!("{refused} EvalMod off the standard ring"),
             ),
-            (plan.clone().with_functional_bootstrap(&lut), format!("{refused} LUT")),
+            (
+                plan.clone().with_functional_bootstrap(&lut),
+                format!("{refused} LUT on a packed EvalMod"),
+            ),
             (gapped.with_slot_layout(replicated, 8), format!("{refused} gap")),
             (
                 new(S2CFirst, &with_bypass(dft(DFTType::Encode)), encode(), packed, decode()).with_slot_layout(replicated, 8),
@@ -1113,6 +1158,73 @@ mod tests {
                 .with_functional_bootstrap(&lut5)
                 .is_err()
         );
+    }
+
+    /// On a functional plan, on the full and a replicated layout, the tensor key covers EvalMod's widest product for a
+    /// general LUT, of 4 and of 8 entries, at the budget the raise leaves above the input scale, the LUT's message ratio
+    /// and both guard bits, and for a binary LUT that LUT's own product at the phase. `tensor_key_max_input_k` gives the
+    /// same width.
+    #[test]
+    fn functional_tensor_key_covers_the_widest_lut_product() {
+        let module = Module::<poulpy_hal::layouts::HostBytesBackend>::new(16);
+        let meta = CoeffsMeta::from_delta_budget(22, 4);
+        let general =
+            |p: usize| EncodedLut::general(&module, &vec![1.0f64; p], 12usize.into(), meta, SplitStrategy::MinDepth).unwrap();
+        let binary = || EncodedLut::binary(&module, 1.0f64, 0.0, 8, 4, 1, 12usize.into(), meta, SplitStrategy::MinDepth).unwrap();
+        let exp = EvalModPlan::complex_exponential(31, 16, 3, SplitStrategy::MinDepth, CoeffsMeta::from_delta_budget(50, 2), 50);
+        let on_k = |kind, log_delta| {
+            let meta = CoeffsMeta::from_delta_budget(log_delta, 0);
+            DFTPlan::new(kind, vec![(3, 1)], DFTOutputFormat::SplitRealAndImag, meta).unwrap()
+        };
+        let new = || {
+            let techniques = BootstrappingTechniques::default();
+            BootstrappingPlan::new(
+                BootstrappingPipeline::S2CFirst,
+                techniques,
+                on_k(DFTType::Encode, 34),
+                exp,
+                on_k(DFTType::Decode, 26),
+            )
+            .unwrap()
+        };
+        let replicated = new()
+            .with_slot_layout(SlotLayout::Replicated(ShapingUnit::U16_40.layout(3).unwrap()), 8)
+            .and_then(|plan| plan.with_c2s_guard_bits(14))
+            .and_then(|plan| plan.with_working_bits(8))
+            .and_then(|plan| plan.with_s2c_guard_bits(10))
+            .unwrap();
+        let (bootstrap_k, input_k, input_log_delta) = (1200, 200, 20);
+        for (plan, log_n) in [(new(), 4), (replicated, 8)] {
+            for lut in [general(4), general(8), binary()] {
+                let plan = plan.clone().with_functional_bootstrap(&lut).unwrap();
+                let ratio = lut.log_msg_ratio();
+                let raised_log_delta = input_log_delta + ratio + plan.c2s_guard_bits() + plan.s2c_guard_bits();
+                let log_budget = bootstrap_k - plan.coeffs_to_slots().consumed_bits() - raised_log_delta;
+                let want = if lut.requires_eval_mod() {
+                    plan.eval_mod().product_key_k(log_budget)
+                } else {
+                    let eval_mod = plan.eval_mod();
+                    crate::layouts::validation::lut_product_k(
+                        eval_mod,
+                        false,
+                        eval_mod.slot_layout(),
+                        log_budget,
+                        input_log_delta + ratio,
+                    )
+                };
+                let label = format!(
+                    "{} entries, {:?}",
+                    lut.message_modulus(),
+                    plan.slots_to_coeffs().slot_layout()
+                );
+                assert_eq!(
+                    plan.key_widths(log_n, bootstrap_k, input_k, input_log_delta).tensor_key,
+                    want,
+                    "{label}"
+                );
+                assert_eq!(plan.tensor_key_max_input_k(bootstrap_k, input_log_delta), want, "{label}");
+            }
+        }
     }
 
     #[test]

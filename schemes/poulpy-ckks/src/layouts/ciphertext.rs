@@ -259,6 +259,15 @@ impl<'a, BE: Backend + 'a, Rg: Ring> CKKSCiphertextViewRef<'a, BE, Rg> {
             inner: GLWEViewRef::from_inner(glwe_backend_ref_from_ref::<BE, Rg>(ct)),
         }
     }
+
+    /// `ct` read at the metadata `meta`, its data borrowed.
+    pub(crate) fn relabelled<C: GLWEToBackendRef<BE, Rg>>(ct: &'a C, meta: GLWEPlaintextMeta) -> Self {
+        let mut inner = ct.to_backend_ref();
+        inner.set_plaintext_meta(Some(meta));
+        Self {
+            inner: GLWEViewRef::from_inner(inner),
+        }
+    }
 }
 
 impl<'a, BE: Backend + 'a, Rg: Ring> Deref for CKKSCiphertextViewRef<'a, BE, Rg> {

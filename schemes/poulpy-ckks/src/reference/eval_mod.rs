@@ -33,7 +33,7 @@ use crate::{
     layouts::{
         CKKSCiphertextOwned, CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext,
         eval_mod::{EvalMod, EvalModType},
-        validation::{ensure_masked_constants, ensure_scratch, product_key_k},
+        validation::{ensure_masked_constants, ensure_scratch},
     },
     oep::derived::polynomial_evaluation::{eval_poly_in, eval_poly_on_power},
     polynomial::BSGSPolynomial,
@@ -190,17 +190,10 @@ where
 /// The name of [`ckks_eval_mod`](crate::api::CKKSEvalModOps::ckks_eval_mod) in its refusals.
 const OP: &str = "ckks_eval_mod";
 
-/// Width EvalMod's widest product decomposes, at which its key is looked up and pre-checked: the widest ciphertext
-/// it relinearizes ([`EvalModPlan::relinearization_k`](crate::layouts::eval_mod::EvalModPlan::relinearization_k)),
-/// or on a replicated input its shaped tensor, `λ` bits under the result ([`product_key_k`]).
+/// Width at which EvalMod's widest product decomposes, at which its key is looked up and pre-checked
+/// ([`EvalModPlan::product_key_k`](crate::layouts::eval_mod::EvalModPlan::product_key_k)).
 pub(crate) fn eval_mod_key_k<C: CKKSCtBounds, F, P>(ct: &C, params: &EvalMod<F, P>) -> TorusPrecision {
-    let widest = params.plan.relinearization_k(ct.log_budget());
-    let log_delta = params.plan.f_mod_log_delta;
-    product_key_k(
-        widest.into(),
-        widest - log_delta,
-        crate::shaping::product_depth(ct.slot_layout(), log_delta),
-    )
+    params.plan.product_key_k(ct.log_budget()).into()
 }
 
 /// Whether EvalMod rounds a replicated input to the plan scale into a carved copy before anything else.
@@ -283,8 +276,10 @@ where
     let (work_layout, work_meta) = params.plan.work_layout(ct);
     let replicated = matches!(ct.slot_layout(), SlotLayout::Replicated(_));
     // The last squaring of a replicated layout rounds straight to the input
-    // scale when no inverse follows it.
-    let fused = replicated && params.f_mod_inv_bsgs.is_none() && 2 * params.plan.f_mod_log_delta >= log_delta;
+    // scale when no inverse follows it and its square, one bit coarser when it
+    // counts its doubling, sits at that scale or above.
+    let square_log_delta = 2 * params.plan.f_mod_log_delta - usize::from(params.plan.counts_doubling());
+    let fused = replicated && params.f_mod_inv_bsgs.is_none() && square_log_delta >= log_delta;
     let mut returned = false;
     if shaped_input_round(&*ct, params) {
         // A replicated layout drops bits to the plan scale with a shaped rounding.
@@ -305,23 +300,29 @@ where
     }
 
     if params.plan.squares_to_extend() {
-        // A fused last squaring is left to `last_square`, which rounds it with shaping.
+        // A fused last squaring is left to `square_step`, which rounds it with shaping.
         let steps = params.plan.f_mod_log_interval_reduction;
         let fused_last = fused && steps > 0;
         for _ in 0..steps - usize::from(fused_last) {
             module.ckks_square_assign(res, tsk, scratch)?;
         }
         if fused_last {
-            last_square::<_, _, P, _, _>(module, res, log_delta, None, tsk, scratch)?;
+            square_step::<_, _, P, _, _>(module, res, log_delta, None, tsk, scratch)?;
             returned = true;
         }
     } else {
         if let Some(consts) = params.range_extension_consts.as_ref() {
             let steps = params.plan.f_mod_log_interval_reduction;
             for (i, constant) in consts.iter().enumerate().take(steps) {
-                if fused && i + 1 == steps {
-                    last_square(module, res, log_delta, Some(constant), tsk, scratch)?;
-                    returned = true;
+                if replicated {
+                    // The last step of a fused EvalMod lands at the input scale.
+                    let out = if fused && i + 1 == steps {
+                        returned = true;
+                        log_delta
+                    } else {
+                        res.log_delta()
+                    };
+                    square_step(module, res, out, Some(constant), tsk, scratch)?;
                     continue;
                 }
                 scratch.scope(|scratch_local| -> Result<()> {
@@ -361,13 +362,13 @@ where
     Ok(())
 }
 
-/// The last range-extension step `res ← 2·res² − c·π_S` (`res ← res²` when
-/// `step` is `None`) of a replicated layout, written at scale
-/// `2^log_delta_out`. The square is kept `log_delta` bits under its scale,
-/// where the doubling and the masked constant add exactly, so the division by
-/// the square's scale and the return to `log_delta_out` are one shaped
-/// rounding.
-fn last_square<BE, R, P, H, Rg: Ring>(
+/// A range-extension step `res ← 2·res² − c·π_S` (`res ← res²` when `step` is
+/// `None`) of a replicated layout, written at scale `2^log_delta_out`. The
+/// square is kept `log_delta` bits under its scale, where the doubling is the
+/// square read one bit coarser, which keeps that bit of the rescale, and the
+/// masked constant adds exactly, so the division by the square's scale and the
+/// return to `log_delta_out` are one shaped rounding.
+fn square_step<BE, R, P, H, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     log_delta_out: usize,
@@ -393,7 +394,7 @@ where
         let (mut wide, mut nested) = scratch_local.take_ckks_ciphertext_scratch(&wide_layout, res.meta());
         square_wide_into(OP, module, &mut wide, &*res, tsk, lambda, &mut nested)?;
         if let Some(constant) = step {
-            module.ckks_mul_pow2_assign(1, &mut wide, &mut nested)?;
+            wide.set_meta(crate::ckks_doubled_meta(wide.meta()));
             module.ckks_sub_assign(&mut wide, constant, &mut nested)?;
         }
         res.set_k((wide.log_budget() + log_delta_out).into());
@@ -428,12 +429,20 @@ where
     ensure_baby_steps::<BE, _, Rg>(OP, bsgs)?;
     // The identity transform takes `input` itself as the first power, with no copy.
     if bsgs.input_transform() == PolynomialInputTransform::Identity {
-        return eval_poly_on_power(module, res, input, bsgs, tsk, scratch).map(|_| ());
+        return eval_poly_on_power(module, res, input, bsgs, tsk, params.plan.counts_doubling(), scratch).map(|_| ());
     }
     if let Some(offset) = params.f_mod_input_offset.as_ref() {
         module.ckks_add_assign(&mut input, offset, &mut scratch)?;
     }
-    eval_poly_in::<_, CKKSCiphertextViewMut<'a, BE, Rg>, _, _, _, _, Rg>(module, res, &input, bsgs, tsk, scratch)
+    eval_poly_in::<_, CKKSCiphertextViewMut<'a, BE, Rg>, _, _, _, _, Rg>(
+        module,
+        res,
+        &input,
+        bsgs,
+        tsk,
+        params.plan.counts_doubling(),
+        scratch,
+    )
 }
 
 /// The refusal of `ExpCmplx` on a ring of real slots.

@@ -700,11 +700,13 @@ macro_rules! conjugate_invariant_ckks_test_suite {
             run_shared!(replicated, test_replicated_rotations_are_admissible);
             run_shared!(replicated, test_replicated_masked_constants);
             run_shared!(replicated, test_replicated_product_key_width);
+            run_shared!(replicated, test_replicated_inner_sums_are_shaped);
             run_shared!(replicated, test_replicated_polynomials_are_shaped);
             run_shared!(replicated, test_replicated_polynomial_fallback_is_shaped);
             run_shared!(replicated, test_replicated_eval_mod_is_shaped);
             run_shared!(replicated, test_ckks_to_and_from_replicated);
             run_shared!(replicated, test_ckks_to_and_from_replicated_apply_matrices);
+            run_shared!(replicated, test_replicated_linear_transformations_are_shaped);
             run_shared!(polynomial_evaluation, test_eval_poly_factored);
             run_shared!(
                 polynomial_evaluation,

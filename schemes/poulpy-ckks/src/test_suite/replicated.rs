@@ -10,11 +10,13 @@
 //! | [`test_replicated_encryption_refuses_before_drawing`] | a short arena, and on the conjugate-invariant ring a `U` without an invariant shift, refuse before any draw |
 //! | [`test_replicated_round_then_add`] | the finer of two scales, rounded with shaping to the other, adds |
 //! | [`test_replicated_encoding_rejects_batch_size`] | a batch of the wrong size |
-//! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product, multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
-//! | [`test_replicated_product_key_width`] | a shaped product looks its key up at its tensor's width on either path, and refuses another before any write |
+//! | [`test_replicated_products_are_shaped`] | chains of every product, prepared product, dot product (prepared or not, bit for bit), multiply-accumulate and affine map keep the data slots far above CKKS, each call on exactly its query |
+//! | [`test_replicated_product_key_width`] | a shaped product and the dot products, prepared or not, look their key up at the tensor's width on either path, and refuse another before any write |
+//! | [`test_replicated_linear_transformations_are_shaped`] | a map of the batch with diagonals quantized with the layout's shaping keeps the data slots far above CKKS, into a destination as wide and one narrower, in place, out of place, prepared and below the module's degree bit for bit, every key at the source's or the result's width plus the shaping depth, and refuses an empty arena, one byte under the working copy, a rotation off the period, a source without the diagonals' budget, a destination under its scale, ciphertext diagonals, a destination of another rank and, on the conjugate-invariant ring, a unit without an invariant shift |
+//! | [`test_replicated_inner_sums_are_shaped`] | inner sums, means and replicates by multiples of the period keep the data slots far above CKKS, in place, out of place and below the module's degree bit for bit, an empty window as `ckks_copy`, into a narrower destination, every key at the switched width plus the shaping depth, and refuse a short arena, a destination of another rank and, on the conjugate-invariant ring, a unit without an invariant shift |
 //! | [`test_replicated_layouts_do_not_mix`] | products and sums of different layouts, constant sums and `ckks_add_many`, and a product into a reused replicated destination |
-//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared operands, affine maps, linear transformations, inner sums), and layouts or scales without a shaped encoding |
-//! | [`test_replicated_eval_mod_is_shaped`] | EvalMod with masked constants keeps the message far above CKKS: an input above the plan scale rounded at entry with a fused last squaring, and one below it evaluated in place with an inverse and a shaped return; a packed plan refused off a replicated layout of two values, with an inverse, on real slots and past the module's slots |
+//! | [`test_replicated_plain_rounding_is_rejected`] | operations that round plainly (dot products of prepared plaintexts, affine maps, linear transformations), an inner sum by a slot count that is not a multiple of the period, and layouts or scales without a shaped encoding |
+//! | [`test_replicated_eval_mod_is_shaped`] | EvalMod with masked constants keeps the message far above CKKS: an input above the plan scale rounded at entry with a fused last squaring, one at twice the plan scale relabelled unfused, the even cosine, Integer slots bit for bit with complex ones, and one below it evaluated in place with an inverse and a shaped return; a packed plan refused off a replicated layout of two values, with an inverse, on real slots and past the module's slots |
 //! | [`test_replicated_complex_eval_mod_is_shaped`] | the complex EvalMod with a fused last squaring keeps the message far above CKKS |
 //! | [`test_replicated_polynomials_are_shaped`] | monomial and Chebyshev polynomials keep the data slots far above CKKS, on either ring, and constants of another layout are refused at entry |
 //! | [`test_replicated_polynomial_fallback_is_shaped`] | a baby step whose masked constants differ in scale takes the products term by term, which keep the shaping |
@@ -25,11 +27,15 @@
 //! | [`test_replicated_masked_constants`] | a masked constant fills the data slots only and adds to a ciphertext, fills every slot of a full-layout plaintext, and a plaintext of half a period is refused |
 //! | [`test_ckks_to_and_from_replicated`] | CKKS to the replicated layout and back keeps the input's precision, with dense and factored maps, and one value maps onto the layout with no key |
 //! | [`test_ckks_bootstrap_replicated`] | the bootstrapping of a replicated layout per unit, period and maps, and every refusal of it and of its steps |
+//! | [`test_ckks_functional_bootstrap_replicated`] | general LUTs, alone on complex messages and two sharing a power basis on real and on complex ones, and a binary LUT, on exactly the query, every key at the plan's width, at the output's width, scale, layout, slots and sparsity, and refuses an input off the plan's layout, LUT constants above the output scale and a general LUT on the binary LUT's plan |
 //! | [`test_ckks_dft_matrices_gen_replicated_matches_the_encoder`] | the dense maps of a replicated layout against the encoder's slots |
 //! | [`test_ckks_bootstrap_replicated_ci`] | the bootstrapping of a conjugate-invariant replicated layout through the standard ring |
 //! | [`test_ckks_to_and_from_replicated_apply_matrices`] | a complex matrix onto the data slots, and gathered then traced back to period `k` |
 
 use std::collections::HashMap;
+
+use poulpy_core::layouts::{Diagonals, LinearTransformationStrategy, galois_of_rotation};
+use poulpy_hal::layouts::CyclotomicOrder;
 
 use anyhow::Result;
 use poulpy_core::{
@@ -52,7 +58,7 @@ use poulpy_hal::{
 use super::helpers::{
     LoggedBootstrappingKeys, PT_PREC, QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar,
     alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal, assert_entry_then_widest, ckks_pt_cst, ckks_spec, dirty_ct,
-    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, upload_pt,
+    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, upload_pt, want_rotate,
 };
 use super::parity::helpers::{fixture_ciphertext, fixture_plaintext, snapshot, with_scratch};
 use super::presets::{assert_refused, compile_context, paper_eval_mod};
@@ -227,6 +233,33 @@ macro_rules! refused {
         assert!(err.composition().is_some_and($matches), "{}: unexpected refusal {err}", $label);
         assert_eq!(($(snapshot::<BE, _, $rg>(&$operand),)+), before, "{} changed an operand", $label);
     }};
+}
+
+/// The destinations a shaped rounding refuses from `ct` before any work: one of a rank above `ct`'s, and on the
+/// conjugate-invariant ring a copy of `ct` relabelled on `U = 3 + 2Y^2`, which no power of `Y` shifts onto an invariant
+/// unit, with the source it then pairs with.
+fn unroundable<BE, Rg: Ring>(
+    module: &Module<BE>,
+    ct: &CKKSCiphertextOwned<BE, Rg>,
+) -> (CKKSCiphertextOwned<BE, Rg>, Option<CKKSCiphertextOwned<BE, Rg>>)
+where
+    BE: TestContextBackend,
+    Module<BE>: TestContextSharedModule<BE, Rg>,
+{
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            rank: (ct.rank().as_u32() + 1).into(),
+            ..ct.glwe_layout()
+        },
+        meta: ct.meta(),
+    };
+    let other_rank = fixture_ciphertext(module, &layout, 7);
+    let no_shift = crate::shaping::conjugate_invariant::<Rg>().then(|| {
+        let mut src = ct.clone();
+        src.set_slot_layout(SlotLayout::Replicated(ReplicatedLayout::new(1, 1, &[3, 0, 2, 0]).unwrap()));
+        src
+    });
+    (other_rank, no_shift)
 }
 
 /// Decrypts `ct` and decodes its first `len` values.
@@ -508,6 +541,8 @@ enum Product {
     Dot,
     /// `acc·b + acc·b` with a plaintext `b`, two pairs summed and rounded once.
     DotPt,
+    /// `acc·b + acc·b` of prepared operands, two pairs summed and rounded once, bit for bit the unprepared sum.
+    DotPrepared,
     /// `c ± acc·b` into a fresh accumulator `c`.
     MulAdd,
     MulSub,
@@ -521,7 +556,7 @@ enum Product {
 }
 
 impl Product {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Mul,
         Self::MulAssign,
         Self::MulPrepared,
@@ -533,6 +568,7 @@ impl Product {
         Self::ConstAssign,
         Self::Dot,
         Self::DotPt,
+        Self::DotPrepared,
         Self::MulAdd,
         Self::MulSub,
         Self::MulAddPt,
@@ -756,6 +792,64 @@ where
                 acc = out;
                 let operand_times_constant = complex_mul((&operand.0, &operand.1), (&constant.0, &constant.1));
                 add(times_operand, &operand_times_constant, one)
+            }
+            Product::DotPrepared => {
+                // Two distinct pairs, each side on one layout: the chain and the fresh operand at its width, by the
+                // fresh operand and addend.
+                let mut narrowed = alloc_ct(params, module, acc.k().as_usize());
+                with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&narrowed, &fresh), |s| {
+                    module.ckks_copy(&mut narrowed, &fresh, s)
+                })?;
+                let (lefts, rights) = ([&acc, &narrowed], [&fresh, &accumulator]);
+                let mut unprepared = dirty_ct(module, &acc, k);
+                with_scratch::<BE, _>(module.ckks_dot_product_tmp_bytes(2, &unprepared, &acc, &fresh, &tsk), |s| {
+                    module.ckks_dot_product(&mut unprepared, &lefts, &rights, &tsk, s)
+                })?;
+                // Each prepare hint on either side, bit for bit with the unprepared dot product.
+                const HINTS: [PrepareHint; 2] = [PrepareHint::OneShot, PrepareHint::Reuse];
+                for (left_hint, right_hint) in HINTS.into_iter().flat_map(|l| HINTS.map(|r| (l, r))) {
+                    let left = lefts
+                        .iter()
+                        .map(|ct| {
+                            with_scratch::<BE, _>(module.ckks_left_operand_prepare_tmp_bytes(*ct), |s| {
+                                module.ckks_left_operand_prepare_alloc(*ct, left_hint, s)
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let right = rights
+                        .iter()
+                        .map(|ct| {
+                            with_scratch::<BE, _>(module.ckks_right_operand_prepare_tmp_bytes(*ct), |s| {
+                                module.ckks_right_operand_prepare_alloc(*ct, right_hint, s)
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let (left, right): (Vec<_>, Vec<_>) = (left.iter().collect(), right.iter().collect());
+                    out = dirty_ct(module, &acc, k);
+                    let bytes = module.ckks_dot_product_prepared_tmp_bytes(2, &out, left[0], right[0], &tsk);
+                    if slot_layout != SlotLayout::Full {
+                        let before = snapshot::<BE, _, Rg>(&out);
+                        let short = with_scratch::<BE, _>(bytes - 1, |s| {
+                            module.ckks_dot_product_prepared(&mut out, &left, &right, &tsk, s)
+                        })
+                        .unwrap_err();
+                        assert_ckks_internal(
+                            "prepared dot product one byte short",
+                            &short,
+                            "ckks_dot_product_prepared needs a scratch arena",
+                        );
+                        assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a short arena wrote dst");
+                    }
+                    with_scratch::<BE, _>(bytes, |s| module.ckks_dot_product_prepared(&mut out, &left, &right, &tsk, s))?;
+                    assert_eq!(
+                        snapshot::<BE, _, Rg>(&unprepared),
+                        snapshot::<BE, _, Rg>(&out),
+                        "prepared dot product ({left_hint:?}, {right_hint:?}) against the unprepared one"
+                    );
+                }
+                acc = out;
+                let operand_times_addend = complex_mul((&operand.0, &operand.1), (&addend.0, &addend.1));
+                add(times_operand, &operand_times_addend, one)
             }
             Product::MulAdd | Product::MulSub => {
                 let bytes = module.ckks_mul_add_tmp_bytes(&accumulator, &acc, &fresh, &tsk);
@@ -1057,7 +1151,7 @@ where
         [shaped]
     );
 
-    // The inner sum's traces key-switch with plain rounding.
+    // A rotation by one slot moves the guards onto the data.
     refused!(
         Rg,
         "ckks_inner_sum",
@@ -1496,6 +1590,38 @@ where
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
     let bits = precision((&got.0, &got.1), (&want.0, &want.1));
     assert!(bits >= 35.0, "product with a key at {}: {bits:.2} bits", tensor_k.as_u32());
+    // The dot products of two pairs, prepared or not, at the same width.
+    let left = with_scratch::<BE, _>(module.ckks_left_operand_prepare_tmp_bytes(&a), |s| {
+        module.ckks_left_operand_prepare_alloc(&a, PrepareHint::OneShot, s)
+    })?;
+    let right = with_scratch::<BE, _>(module.ckks_right_operand_prepare_tmp_bytes(&b), |s| {
+        module.ckks_right_operand_prepare_alloc(&b, PrepareHint::OneShot, s)
+    })?;
+    let twice: (Vec<F>, Vec<F>) = (
+        want.0.iter().map(|&x| x + x).collect(),
+        want.1.iter().map(|&x| x + x).collect(),
+    );
+    for prepared in [false, true] {
+        let mut out = alloc_ct(&params, module, k);
+        if prepared {
+            with_scratch::<BE, _>(
+                module.ckks_dot_product_prepared_tmp_bytes(2, &out, &left, &right, &tsk),
+                |s| module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &key, s),
+            )?;
+        } else {
+            with_scratch::<BE, _>(module.ckks_dot_product_tmp_bytes(2, &out, &a, &b, &tsk), |s| {
+                module.ckks_dot_product(&mut out, &[&a, &a], &[&b, &b], &key, s)
+            })?;
+        }
+        let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &out, len);
+        let bits = precision((&got.0, &got.1), (&twice.0, &twice.1));
+        // At least 50.00 bits measured on both rings, both scalars and rank 2, prepared or not: 15.00 bits of margin.
+        assert!(
+            bits >= 35.0,
+            "dot product (prepared: {prepared}) with a key at {}: {bits:.2} bits",
+            tensor_k.as_u32()
+        );
+    }
 
     // A key at another width is refused at the tensor's, before any write.
     let mut out = alloc_ct(&params, module, k);
@@ -1511,6 +1637,25 @@ where
         tensor_k.as_u32()
     );
     assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a refused product wrote its destination");
+    for op in ["ckks_dot_product", "ckks_dot_product_prepared"] {
+        let err = with_scratch::<BE, _>(0, |s| {
+            if op == "ckks_dot_product" {
+                module.ckks_dot_product(&mut out, &[&a, &a], &[&b, &b], &wrong, s)
+            } else {
+                module.ckks_dot_product_prepared(&mut out, &[&left, &left], &[&right, &right], &wrong, s)
+            }
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                err.composition(),
+                Some(crate::CKKSCompositionError::MissingRelinearizationKey { op: got, k, .. }) if *got == op && *k == tensor_k.as_u32()
+            ),
+            "expected MissingRelinearizationKey at {} from {op}, got {err}",
+            tensor_k.as_u32()
+        );
+        assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a refused {op} wrote its destination");
+    }
     Ok(())
 }
 
@@ -1625,6 +1770,505 @@ where
     let want_im: Vec<F> = (0..len).map(|i| values.1[(i + 2) % len]).collect();
     let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
     Ok(precision((&got.0, &got.1), (&want_re, &want_im)))
+}
+
+/// The smallest precision of the inner sums, means and replicates of a batch over windows of one, two and a whole
+/// batch of values, rotating by `R` slots per value on a replicated layout and by one on the full layout, and an empty
+/// window, bit for bit with `ckks_copy`. On the replicated layout each sum is also checked in place, bit for bit, into a
+/// destination 11 bits narrower, at the metadata of its input, every key looked up at the width it switches plus the
+/// shaping depth, on a short arena, and on a module of twice the operand's degree, bit for bit.
+fn inner_sum_chain<BE, F, Rg: Ring>(
+    params: &CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+    slot_layout: SlotLayout,
+) -> Result<f64>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+{
+    let len = 1usize << LOG_K;
+    let (log_step, lambda) = match slot_layout {
+        SlotLayout::Replicated(layout) => (
+            layout.log_r(),
+            crate::shaping::ShapingProfile::<Rg>::try_new(&layout)?.shaping_depth(LOG_DELTA),
+        ),
+        SlotLayout::Full => (0, 0),
+    };
+    let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
+    let mut scratch = alloc_scratch(params, module);
+    let values = unit_batch::<Rg, F>(len, 0);
+    let k = 3 * LOG_DELTA;
+    let ct = encrypt_batch(params, module, &sk, slot_layout, (&values.0, &values.1), LOG_DELTA, k, 1)?;
+    let n = ct.n();
+    let wide = Module::<BE>::new(2 * n.as_usize() as u64);
+    let windows = [(0, LOG_K as usize), (1, 1), (LOG_K as usize, 1), (1, 0)];
+    let mut atks = HashMap::new();
+    for &(log_batch, log_count) in &windows {
+        let log_batch = log_batch + log_step;
+        let elements = module
+            .ckks_inner_sum_galois_elements(n, log_batch, log_count)
+            .into_iter()
+            .chain(module.ckks_replicate_galois_elements(n, log_batch, log_count));
+        for p in elements {
+            atks.entry(p)
+                .or_insert_with(|| gen_atk(params, module, p, &sk_raw, &mut scratch.borrow()));
+        }
+    }
+    let key = atks.values().next().expect("a window with a level");
+    let logged = QueryLog::new(&atks);
+    let mut worst = f64::INFINITY;
+    for (log_batch, log_count) in windows {
+        for (kind, sign) in [("sum", 1i64), ("mean", 1), ("replicate", -1)] {
+            let mean = kind == "mean";
+            let run = |module: &Module<BE>,
+                       res: &mut CKKSCiphertextOwned<BE, Rg>,
+                       a: Option<&CKKSCiphertextOwned<BE, Rg>>,
+                       s: &mut ScratchArena<'_, BE>| {
+                let lb = log_batch + log_step;
+                match (kind, a) {
+                    ("replicate", Some(a)) => module.ckks_replicate(lb, log_count, res, a, &logged, s),
+                    ("replicate", None) => module.ckks_replicate_assign(lb, log_count, res, &logged, s),
+                    (_, Some(a)) => module.ckks_inner_sum(lb, log_count, mean, res, a, &logged, s),
+                    (_, None) => module.ckks_inner_sum_assign(lb, log_count, mean, res, &logged, s),
+                }
+            };
+            let mut want = (vec![F::zero(); len], vec![F::zero(); len]);
+            for j in 0..1i64 << log_count {
+                let (re, im) = want_rotate(&values.0, &values.1, sign * (j << log_batch), len);
+                for t in 0..len {
+                    want.0[t] = want.0[t] + re[t];
+                    want.1[t] = want.1[t] + im[t];
+                }
+            }
+            if mean {
+                let scale = F::from_f64(1.0 / (1u64 << log_count) as f64).unwrap();
+                want.0.iter_mut().chain(want.1.iter_mut()).for_each(|x| *x = *x * scale);
+            }
+            let shift = if mean { log_count } else { 0 };
+            for width in [k, k - 11] {
+                let mut out = alloc_ct(params, module, width);
+                let bytes = module.ckks_inner_sum_tmp_bytes(&out, &ct, key);
+                // The empty window copies, on any arena.
+                if slot_layout != SlotLayout::Full && width == k && log_count > 0 {
+                    let before = snapshot::<BE, _, Rg>(&out);
+                    let short = with_scratch::<BE, _>(bytes - 1, |s| run(module, &mut out, Some(&ct), s)).unwrap_err();
+                    assert_ckks_internal(kind, &short, "scratch below CKKSInnerSumOps::ckks_inner_sum_tmp_bytes");
+                    assert_eq!(snapshot::<BE, _, Rg>(&out), before, "a short arena wrote res");
+                    let invalid =
+                        |e: &crate::CKKSCompositionError| matches!(e, crate::CKKSCompositionError::InvalidOperand { .. });
+                    let (mut other_rank, no_shift) = unroundable(module, &ct);
+                    refused!(
+                        Rg,
+                        "a destination of another rank",
+                        with_scratch::<BE, _>(0, |s| run(module, &mut other_rank, Some(&ct), s)),
+                        [other_rank],
+                        invalid
+                    );
+                    if let Some(no_shift) = &no_shift {
+                        refused!(
+                            Rg,
+                            "a unit without an invariant shift",
+                            with_scratch::<BE, _>(0, |s| run(module, &mut out, Some(no_shift), s)),
+                            [out],
+                            invalid
+                        );
+                    }
+                    logged.take();
+                }
+                with_scratch::<BE, _>(bytes, |s| run(module, &mut out, Some(&ct), s))?;
+                let offset = k - width.min(k);
+                assert_eq!(
+                    (out.k().as_usize(), out.log_delta(), out.log_budget(), out.slot_layout()),
+                    (width, ct.log_delta() + shift, ct.log_budget() - offset - shift, slot_layout),
+                    "{kind} of 2^{log_count} batches of 2^{log_batch} into {width} bits"
+                );
+                assert_eq!(
+                    (out.slots(), out.log_sparsity()),
+                    (ct.slots(), ct.log_sparsity()),
+                    "{kind} of 2^{log_count} batches of 2^{log_batch} into {width} bits"
+                );
+                if slot_layout != SlotLayout::Full {
+                    let switched = TorusPrecision((width + lambda) as u32);
+                    let seen = logged.take();
+                    assert!(
+                        (log_count == 0 || !seen.is_empty()) && seen.iter().all(|&(_, k)| k == switched),
+                        "{kind}: lookups {seen:?}, all at {}",
+                        switched.as_u32()
+                    );
+                    let mut assigned = alloc_ct(params, module, width);
+                    with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&assigned, &ct), |s| {
+                        module.ckks_copy(&mut assigned, &ct, s)
+                    })?;
+                    let bytes = module.ckks_inner_sum_tmp_bytes(&assigned, &assigned, key);
+                    with_scratch::<BE, _>(bytes, |s| run(module, &mut assigned, None, s))?;
+                    let mut below = dirty_ct(module, &ct, width);
+                    with_scratch::<BE, _>(wide.ckks_inner_sum_tmp_bytes(&below, &ct, key), |s| {
+                        run(&wide, &mut below, Some(&ct), s)
+                    })?;
+                    logged.take();
+                    assert_eq!(
+                        snapshot::<BE, _, Rg>(&assigned),
+                        snapshot::<BE, _, Rg>(&out),
+                        "{kind} in place against out of place"
+                    );
+                    assert_eq!(
+                        snapshot::<BE, _, Rg>(&below),
+                        snapshot::<BE, _, Rg>(&out),
+                        "{kind} below the module's degree"
+                    );
+                }
+                if log_count == 0 {
+                    let mut copied = dirty_ct(module, &ct, width);
+                    with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&copied, &ct), |s| {
+                        module.ckks_copy(&mut copied, &ct, s)
+                    })?;
+                    // A sum keeps no noise estimate.
+                    let mut copy = snapshot::<BE, _, Rg>(&copied);
+                    copy.noise = None;
+                    assert_eq!(copy, snapshot::<BE, _, Rg>(&out), "{kind} of one batch against ckks_copy");
+                }
+                let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
+                worst = worst.min(precision((&got.0, &got.1), (&want.0, &want.1)));
+            }
+        }
+    }
+    Ok(worst)
+}
+
+/// Bits of scale of the diagonals of [`transform_chain`].
+pub(crate) const LOG_DELTA_DIAG: usize = 24;
+
+/// The map `y_i = sum_d m(d, i)·x_(i + d mod 2^log_k)` on the batch as diagonals of the slots of a layout of period
+/// `2^log_r`, every diagonal zero off the data slots, offset by `d·2^log_r` slots plus `skew`.
+pub(crate) fn batch_map<F: TestScalar>(log_k: u8, log_r: usize, skew: usize) -> crate::layouts::ComplexDiagonals<F> {
+    let (len, r) = (1usize << log_k, 1usize << log_r);
+    let (mut re, mut im) = (Diagonals::<F>::new(len * r), Diagonals::<F>::new(len * r));
+    for d in 0..len {
+        let values: Vec<F> = (0..len * r)
+            .map(|s| if s % r == 0 { batch_weight::<F>(d, s / r) } else { F::zero() })
+            .collect();
+        re.set(galois_of_rotation((d * r + skew) as i64), values);
+        im.set(galois_of_rotation((d * r + skew) as i64), vec![F::zero(); len * r]);
+    }
+    crate::layouts::ComplexDiagonals::new(re, im)
+}
+
+fn batch_weight<F: TestScalar>(d: usize, i: usize) -> F {
+    F::from_f64(0.25 * (d as f64 + 1.0) / (1.0 + i as f64)).unwrap()
+}
+
+/// The smallest precision of `M·x` for the map of [`batch_map`], a BSGS schedule of two baby and two giant steps,
+/// on a replicated layout with diagonals quantized with its shaping, into a destination as wide as the source and one
+/// narrower than the result. On the replicated layout each map is also checked in place, prepared on the resident query
+/// and on a module of twice the operand's degree, bit for bit, at the metadata of the full layout's rule, every key
+/// looked up at the source's width plus the shaping depth and, for a giant step, at the result's, and refused on an
+/// empty arena, one byte under the working copy, for a map rotating by a slot count off the period, a source without
+/// the diagonals' budget, a destination under the source's scale and ciphertext diagonals, the checks placed before the
+/// scratch check on a zero-byte arena.
+fn transform_chain<BE, F, Rg: Ring>(
+    params: &CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+    slot_layout: SlotLayout,
+) -> Result<f64>
+where
+    BE: TestContextBackend + crate::oep::CKKSLinearTransformationImpl<Rg>,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+{
+    let len = 1usize << LOG_K;
+    let (log_r, lambda, shaping) = match slot_layout {
+        SlotLayout::Replicated(layout) => (
+            layout.log_r(),
+            crate::shaping::ShapingProfile::<Rg>::try_new(&layout)?.shaping_depth(LOG_DELTA),
+            Some(layout),
+        ),
+        SlotLayout::Full => (0, 0, None),
+    };
+    let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
+    let mut scratch = alloc_scratch(params, module);
+    let values = unit_batch::<Rg, F>(len, 0);
+    let k = 3 * LOG_DELTA;
+    let ct = encrypt_batch(params, module, &sk, slot_layout, (&values.0, &values.1), LOG_DELTA, k, 1)?;
+    let encode = |skew: usize, scratch: &mut ScratchArena<'_, BE>| {
+        let diagonals = batch_map::<F>(LOG_K, log_r, skew);
+        let coeffs_meta = crate::layouts::replicated::factor_coeffs_meta(&diagonals, LOG_DELTA_DIAG, shaping);
+        let strategy = LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r };
+        crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+            module,
+            params.base2k.into(),
+            coeffs_meta,
+            &diagonals,
+            strategy,
+            false,
+            scratch,
+        )
+    };
+    let lt = encode(0, &mut scratch.borrow())?;
+    let plan = lt.index();
+    let order = module.cyclotomic_order::<Rg>();
+    let atks: HashMap<_, _> = lt
+        .galois_elements(order)
+        .into_iter()
+        .map(|p| (p, gen_atk(params, module, p, &sk_raw, &mut scratch.borrow())))
+        .collect();
+    let key = atks.values().next().expect("a map with a rotation");
+    let logged = QueryLog::new(&atks);
+    let bytes = crate::test_suite::helpers::pt_self_into_tmp_bytes::<BE, _, _, Rg>(module, true, &ct, &plan, key);
+    let natural = k - LOG_DELTA_DIAG;
+    let mut want = (vec![F::zero(); len], vec![F::zero(); len]);
+    for i in 0..len {
+        for d in 0..len {
+            let w = batch_weight::<F>(d, i);
+            want.0[i] = want.0[i] + w * values.0[(i + d) % len];
+            want.1[i] = want.1[i] + w * values.1[(i + d) % len];
+        }
+    }
+    let mut worst = f64::INFINITY;
+    for width in [k, natural - 5] {
+        let mut out = alloc_ct(params, module, width);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_into(&mut out, &ct, &lt, &logged, s)
+        })?;
+        assert_eq!(
+            (out.k().as_usize(), out.log_delta(), out.slot_layout()),
+            (natural.min(width), ct.log_delta(), slot_layout),
+            "a map into {width} bits"
+        );
+        assert_eq!(
+            (out.slots(), out.log_sparsity()),
+            (ct.slots(), ct.log_sparsity()),
+            "a map into {width} bits"
+        );
+        if slot_layout != SlotLayout::Full {
+            let (source, result) = (k + lambda, k + lambda - LOG_DELTA_DIAG);
+            let seen = logged.take();
+            assert!(
+                seen.iter().any(|&(_, w)| w.as_usize() == source)
+                    && seen.iter().all(|&(_, w)| w.as_usize() == source || w.as_usize() == result),
+                "lookups {seen:?}, at {source} or {result}"
+            );
+        }
+        let got = decrypt_batch::<BE, F, Rg>(params, module, &sk, &out, len);
+        worst = worst.min(precision((&got.0, &got.1), (&want.0, &want.1)));
+        if slot_layout == SlotLayout::Full || width != k {
+            continue;
+        }
+        let mut assigned = alloc_ct(params, module, k);
+        with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&assigned, &ct), |s| {
+            module.ckks_copy(&mut assigned, &ct, s)
+        })?;
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_linear_transformation_eval_self_assign(&mut assigned, &lt, &atks, s)
+        })?;
+        assert_eq!(
+            snapshot::<BE, _, Rg>(&assigned),
+            snapshot::<BE, _, Rg>(&out),
+            "a map in place against out of place"
+        );
+        // The prepared map on the resident query, and the map on a module of twice the operand's degree, with the
+        // diagonals and the Galois elements at the operand's order.
+        let first = lt.first_diagonal_plaintext().expect("a map with a diagonal");
+        let mut prepared = crate::api::LinearTransformationPrepared::<BE, Rg>::alloc_prepared_from_index(module, &plan, first);
+        with_scratch::<BE, _>(module.ckks_linear_transformation_rhs_prepare_tmp_bytes(first), |s| {
+            module.ckks_linear_transformation_rhs_prepare(&mut prepared, &lt, s)
+        })?;
+        let mut resident = dirty_ct(module, &ct, k);
+        let resident_bytes = crate::test_suite::helpers::pt_self_into_tmp_bytes::<BE, _, _, Rg>(module, false, &ct, &plan, key);
+        with_scratch::<BE, _>(resident_bytes, |s| {
+            module.ckks_linear_transformation_eval_self_into(&mut resident, &ct, &prepared, &atks, s)
+        })?;
+        assert_eq!(
+            snapshot::<BE, _, Rg>(&resident),
+            snapshot::<BE, _, Rg>(&out),
+            "the prepared map against the streamed one"
+        );
+        let wide = Module::<BE>::new(2 * ct.n().as_usize() as u64);
+        let mut below = dirty_ct(module, &ct, k);
+        let wide_bytes = crate::test_suite::helpers::pt_self_into_tmp_bytes::<BE, _, _, Rg>(&wide, true, &ct, &plan, key);
+        with_scratch::<BE, _>(wide_bytes, |s| {
+            wide.ckks_linear_transformation_eval_self_into(&mut below, &ct, &lt, &atks, s)
+        })?;
+        assert_eq!(
+            snapshot::<BE, _, Rg>(&below),
+            snapshot::<BE, _, Rg>(&out),
+            "a map below the module's degree"
+        );
+        let mut refused = dirty_ct(module, &ct, k);
+        refused!(
+            Rg,
+            "empty arena",
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [refused],
+            message = "ckks_linear_transformation_eval_self_into: scratch below its working copy"
+        );
+        let skewed = encode(1, &mut scratch.borrow())?;
+        refused!(
+            Rg,
+            "ckks_linear_transformation_eval_self_into",
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &skewed,
+                &atks,
+                s
+            )),
+            [refused]
+        );
+        // One byte under the working copy, a source without the diagonals' budget, a destination under the source's
+        // scale and ciphertext diagonals, each before any write.
+        const SELF_INTO: &str = "ckks_linear_transformation_eval_self_into";
+        let wide = crate::layouts::replicated::layout_at(&ct, k + lambda);
+        let copy_bytes = BE::scratch_aligned(poulpy_core::GLWEBytesOf::glwe_bytes_of_from_infos(module, &wide));
+        refused!(
+            Rg,
+            "one byte under the working copy",
+            with_scratch::<BE, _>(copy_bytes - 1, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [refused],
+            message = "ckks_linear_transformation_eval_self_into: scratch below its working copy"
+        );
+        let capacity = |e: &crate::CKKSCompositionError| matches!(e, crate::CKKSCompositionError::InsufficientHomomorphicCapacity { op, .. } if *op == SELF_INTO);
+        let mut spent = ct.clone();
+        spent.set_log_budget(LOG_DELTA_DIAG - 1);
+        refused!(
+            Rg,
+            "a source without the diagonals' budget",
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &spent,
+                &lt,
+                &atks,
+                s
+            )),
+            [refused],
+            capacity
+        );
+        let mut narrow = dirty_ct(module, &ct, LOG_DELTA - 1);
+        refused!(
+            Rg,
+            "a destination under the source's scale",
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut narrow,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [narrow],
+            capacity
+        );
+        let encrypted = batch_map::<F>(LOG_K, log_r, 0).build_transform(
+            LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r },
+            |re, im| {
+                encrypt_batch(params, module, &sk, SlotLayout::Full, (re, im), LOG_DELTA_DIAG, k, 2)
+                    .expect("an encrypted diagonal")
+            },
+        );
+        refused!(
+            Rg,
+            SELF_INTO,
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut refused,
+                &ct,
+                &encrypted,
+                &atks,
+                s
+            )),
+            [refused]
+        );
+        let (mut other_rank, no_shift) = unroundable(module, &ct);
+        refused!(
+            Rg,
+            SELF_INTO,
+            with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                &mut other_rank,
+                &ct,
+                &lt,
+                &atks,
+                s
+            )),
+            [other_rank]
+        );
+        if let Some(no_shift) = &no_shift {
+            refused!(
+                Rg,
+                SELF_INTO,
+                with_scratch::<BE, _>(0, |s| module.ckks_linear_transformation_eval_self_into(
+                    &mut refused,
+                    no_shift,
+                    &lt,
+                    &atks,
+                    s
+                )),
+                [refused]
+            );
+        }
+    }
+    Ok(worst)
+}
+
+/// Linear transformations of a replicated layout keep the data slots far above CKKS, on either ring.
+pub fn test_replicated_linear_transformations_are_shaped<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend + crate::oep::CKKSLinearTransformationImpl<Rg>,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    let full = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
+    let shaped = transform_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    // A least gap of 33.99 bits measured on both rings, both scalars and rank 2: 8.99 bits of margin.
+    assert!(
+        shaped >= full + 25.0,
+        "maps at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    Ok(())
+}
+
+/// Inner sums, means and replicates of a replicated layout keep the data slots far above CKKS, on either ring.
+pub fn test_replicated_inner_sums_are_shaped<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    let full = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Full)?;
+    let shaped = inner_sum_chain::<BE, F, Rg>(&params, module, host_module, SlotLayout::Replicated(layout()))?;
+    // A least gap of 35.08 bits measured on both rings, both scalars and rank 2: 10.08 bits of margin.
+    assert!(
+        shaped >= full + 25.0,
+        "inner sums at 2^{LOG_DELTA}: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    Ok(())
 }
 
 /// The rotations of [`test_replicated_automorphisms_are_shaped`], on any ring.
@@ -1900,8 +2544,8 @@ where
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &res, 1);
     let fresh_bits = precision((&fresh.0, &fresh.1), (&values.0, &values.1));
     let bits = precision((&got.0, &got.1), (&values.0, &values.1));
-    // The map of one value is its diagonal alone: at most 0.44 bits under the fresh encryption measured on the portable
-    // backends, both rings, both scalars and rank 2: 0.56 bits of margin.
+    // The map of one value is its diagonal alone: at most 0.44 bits under the fresh encryption measured on both rings,
+    // both scalars and rank 2: 0.56 bits of margin.
     assert!(
         bits >= fresh_bits - 1.0,
         "one value onto the layout: {bits:.2} bits from {fresh_bits:.2}"
@@ -2131,7 +2775,7 @@ where
         assert_eq!(stamped(&narrow), want);
         let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &narrow, len);
         let narrow_bits = precision((&got.0, &got.1), (&values.0, &values.1));
-        // A gap of 0.00 bits measured on the portable and oracle backends, both rings, both scalars: 0.5 bits of margin.
+        // A gap of 0.00 bits measured on both rings, both scalars: 0.5 bits of margin.
         assert!(
             (narrow_bits - bits).abs() < 0.5,
             "{}, narrow: {narrow_bits:.2} bits against {bits:.2}",
@@ -2355,7 +2999,7 @@ where
     assert_eq!(onto.slot_layout(), SlotLayout::Replicated(layout));
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &onto, len);
     let onto_bits = precision((&got.0, &got.1), (&want.0, &want.1));
-    // 33.96 bits measured at least on the portable, oracle and rayon backends, both rings: 3.96 bits of margin.
+    // 33.96 bits measured at least on both rings: 3.96 bits of margin.
     assert!(onto_bits >= 30.0, "period-k map onto the data slots: {onto_bits:.2} bits");
 
     let slot_layout = SlotLayout::Replicated(layout);
@@ -2368,8 +3012,8 @@ where
     assert_eq!(gathered.slot_layout(), SlotLayout::Full);
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &gathered, len);
     let gather_bits = precision((&got.0, &got.1), (&want.0, &want.1));
-    // Plainly quantized diagonals weighted `R·M(c, j)` over `k` terms: 28.53 bits measured at least on the portable,
-    // oracle and rayon backends, both rings: 2.53 bits of margin.
+    // Plainly quantized diagonals weighted `R*M(c, j)` over `k` terms: 28.53 bits measured at least on both rings: 2.53
+    // bits of margin.
     assert!(gather_bits >= 26.0, "gather and trace: {gather_bits:.2} bits");
     Ok(())
 }
@@ -2417,6 +3061,26 @@ impl EvalModCase {
                 ..eval_mod_plan()
             },
             log_delta_in: 24,
+        }
+    }
+
+    /// The even cosine on `T_2` of its input, whose fold counts its doubling on a replicated layout.
+    fn even() -> Self {
+        Self {
+            plan: EvalModPlan {
+                eval_mod_type: EvalModType::CosHKEven,
+                ..eval_mod_plan()
+            },
+            log_delta_in: 36,
+        }
+    }
+
+    /// The input at twice the plan scale, one bit above the counted last double angle, which then lands at the plan
+    /// scale and is relabelled at the input's, unfused.
+    fn square_scale() -> Self {
+        Self {
+            plan: eval_mod_plan(),
+            log_delta_in: 2 * eval_mod_plan().f_mod_log_delta,
         }
     }
 
@@ -2532,9 +3196,35 @@ where
         module,
         &mut compile.borrow(),
     )?;
+    let in_log_budget = ct.log_budget();
+    // Integer slots take the same counted products, a doubling keeping integers.
+    let mut integer = matches!(mode, EvalModMode::Replicated).then(|| {
+        let mut integer = ct.clone();
+        integer.set_slots(SlotsKind::Integer);
+        integer
+    });
     with_scratch::<BE, _>(module.ckks_eval_mod_tmp_bytes(&res, &ct, &eval_mod, &tsk_layout), |s| {
         module.ckks_eval_mod(&mut res, &mut ct, &eval_mod, &tsk, s)
     })?;
+    if let Some(integer) = &mut integer {
+        let mut out = alloc_ct(&test_params, module, k);
+        with_scratch::<BE, _>(module.ckks_eval_mod_tmp_bytes(&out, &*integer, &eval_mod, &tsk_layout), |s| {
+            module.ckks_eval_mod(&mut out, integer, &eval_mod, &tsk, s)
+        })?;
+        out.set_slots(res.slots());
+        assert_eq!(
+            snapshot::<BE, _, Rg>(&out),
+            snapshot::<BE, _, Rg>(&res),
+            "EvalMod {:?} of Integer slots",
+            plan.eval_mod_type
+        );
+    }
+    assert_eq!(
+        in_log_budget - res.log_budget(),
+        eval_mod.consumed_bits(),
+        "EvalMod {:?} consumed bits",
+        plan.eval_mod_type
+    );
     let scale = eval_mod.range_extension_scale();
     let (f_mod_poly, f_mod_inv_poly) = (eval_mod.f_mod_poly, eval_mod.f_mod_inv_poly);
     assert_eq!(res.slot_layout(), slot_layout);
@@ -2543,11 +3233,13 @@ where
     let steps = plan.f_mod_log_interval_reduction;
     let two = F::one() + F::one();
     let to_message = F::from_f64(ratio).unwrap();
+    // The even cosine evaluates its base polynomial on its input plus `-1/(4K)`.
+    let offset = plan.input_offset::<F>().unwrap_or(F::zero());
     let want: Vec<(F, F)> = match &f_mod_poly {
         EvalModPoly::Real(poly) => re
             .iter()
             .map(|&t| {
-                let mut p = poly.evaluate(t);
+                let mut p = poly.evaluate(t + offset);
                 for i in 0..steps {
                     p = two * p * p - F::from_f64(scale.powi(1 << (i + 1))).unwrap();
                 }
@@ -2616,10 +3308,23 @@ where
         "EvalMod at 2^28: {shaped:.2} bits against {full:.2} for a full layout"
     );
     let (full, shaped) = eval_mod_gain::<BE, F, Rg>(&params, module, host_module, EvalModCase::inverse())?;
-    // Measured on the portable and oracle backends, both rings: 35.4 to 37.1 bits against 3.6 to 4.5.
+    // Measured on both rings: 35.4 to 37.1 bits against 3.6 to 4.5.
     assert!(
         shaped >= 30.0 && shaped >= full + 25.0,
         "EvalMod with an inverse from 2^24: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    let (full, shaped) = eval_mod_gain::<BE, F, Rg>(&params, module, host_module, EvalModCase::square_scale())?;
+    // Measured on both rings: 34.13 to 34.89 bits against 3.85 to 5.55, a gap of at least 29.00.
+    assert!(
+        shaped >= 30.0 && shaped >= full + 25.0,
+        "EvalMod from 2^56: {shaped:.2} bits against {full:.2} for a full layout"
+    );
+    let (full, shaped) = eval_mod_gain::<BE, F, Rg>(&params, module, host_module, EvalModCase::even())?;
+    // The even cosine on `T_2`, whose budget use `eval_mod_precision` asserts. Measured on both rings: 34.1 to 35.5 bits
+    // against 4.7 to 6.3, a gap of at least 28.6.
+    assert!(
+        shaped >= 30.0 && shaped >= full + 25.0,
+        "even EvalMod: {shaped:.2} bits against {full:.2} for a full layout"
     );
     // A packed plan off a replicated layout of two values or more, or other than a cosine without inverse.
     let mut compile = ScratchOwned::<BE>::alloc(module.ckks_encoding_host_tmp_bytes(params.n));
@@ -2692,7 +3397,7 @@ where
     E: ReimNew<F>,
 {
     let (full, shaped) = eval_mod_gain::<BE, F, Standard>(&params, module, host_module, EvalModCase::complex())?;
-    // Measured on the portable backends: 35.4 to 37.3 bits against 5.6 to 6.2.
+    // Measured: 35.4 to 37.3 bits against 5.6 to 6.2.
     assert!(
         shaped >= 30.0 && shaped >= full + 25.0,
         "complex EvalMod at 2^28: {shaped:.2} bits against {full:.2} for a full layout"
@@ -2701,11 +3406,13 @@ where
 }
 
 /// One bootstrapping of `k = 2^log_k` values per row with the parameters of the paper, from the leveled scale, with
-/// full-width and row-offset return keys: dense maps of `U16_40` at the module's degree, with every refusal of the
-/// bootstrapping and of its steps, at half of it, unpacked, and unpacked on real messages, which take one EvalMod on the
-/// real part; the periods `R = 4` and `R = 2`, whose precision the units' suppression bounds, `U4_15` also on `k = 2`
-/// values, a subring of degree 4, below the smallest degree of every backend; and `SlotsToCoeffs` and `CoeffsToSlots`
-/// factored into two DFT factors each, the placements in groups of two bits.
+/// full-width and row-offset return keys. The rows are dense maps of `U16_40` at the module's degree, with every refusal
+/// of the bootstrapping and of its steps, at half of it, unpacked, and unpacked on real messages, which take one EvalMod
+/// on the real part. Then come the periods `R = 4` and `R = 2`, whose precision the units' suppression bounds, `U4_15`
+/// also on `k = 2` values, a subring of degree 4, below the smallest degree of every backend. Last come `SlotsToCoeffs`
+/// and `CoeffsToSlots` factored into two DFT factors each, the placements in groups of two bits, and the same factored
+/// maps with the first factor of `SlotsToCoeffs` on the raise, at a scale whose diagonals' headroom adds a limb to its
+/// keys' terms.
 pub fn test_ckks_bootstrap_replicated<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -2721,12 +3428,13 @@ where
         hw: params.hw.min(params.n / 4),
         ..params
     };
-    let (dense, factored) = (false, true);
+    let (dense, factored, raised) = ((false, false), (true, false), (true, true));
     let (packed, unpacked, real_messages) = ((true, false), (false, false), (false, true));
-    // Least precision on the portable and oracle backends over both key sets, against each row's floor: `U16_40` 23.26
-    // bits (4.26 bits of margin), 23.27 at half the degree (4.27), 23.26 unpacked (4.26), 23.33 unpacked on real
-    // messages (4.33) and 23.33 factored (4.33), and `U8_40` 23.11 (4.11), the 40-bit units bounded alike by the
-    // bootstrapping; `U4_15`, whose 15.26 bits of suppression bound it, 18.21 on 8 values (3.71) and 19.39 on 2 (4.89).
+    // Least precision measured over both scalars and both key sets, against each row's floor: `U16_40` 23.26 bits (4.26
+    // bits of margin), 23.27 at half the degree (4.27), 23.26 unpacked (4.26), 23.33 unpacked on real messages (4.33),
+    // 22.85 factored (3.85) and 23.27 with its first factor on the raise (4.27, one key set), and `U8_40` 23.10 (4.10),
+    // the 40-bit units bounded alike by the bootstrapping. `U4_15`, whose 15.26 bits of suppression bound it, measures
+    // 19.08 on 8 values (4.58) and 20.87 on 2 (6.37).
     for (params, host_module, unit, log_k, transforms, (pack, real), refusals) in [
         (params, host_module, ShapingUnit::U16_40, 3, dense, packed, true),
         (half, host_module, ShapingUnit::U16_40, 3, dense, packed, false),
@@ -2736,13 +3444,20 @@ where
         (params, host_module, ShapingUnit::U4_15, 3, dense, packed, false),
         (params, host_module, ShapingUnit::U4_15, 1, dense, packed, false),
         (params, host_module, ShapingUnit::U16_40, 3, factored, packed, false),
+        (params, host_module, ShapingUnit::U16_40, 3, raised, packed, false),
     ] {
         let (min_bits, min_agreement) = match unit.target_bits {
             15 => (14.5, 16.0),
             _ => (19.0, 28.0),
         };
         let layout = unit.layout(log_k)?;
-        let plan = replicated_plan(layout, params.n.ilog2() as usize, transforms, pack, Some(16))?;
+        let log_n = params.n.ilog2() as usize;
+        let (factored, first_factor_on_raise) = transforms;
+        let packed = pack && 4 << (layout.log_k() + layout.log_r()) <= params.n;
+        let eval_mod = paper_eval_mod(&layout, log_n).with_packed(packed);
+        // The first factor on the raise at a scale whose diagonals' headroom adds a limb to its keys' terms.
+        let raised = first_factor_on_raise.then(|| limb_crossing_log_delta(params.base2k));
+        let plan = replicated_plan_with(layout, log_n, factored, raised, eval_mod, Some(16))?;
         let ctx = compile_context::<BE, F>(module, Base2K(params.base2k as u32), &plan);
         let (k, r) = (1usize << log_k, 1usize << layout.log_r());
         assert_eq!(ctx.eval_mod_plan().packed, pack && 4 * k * r <= params.n);
@@ -2761,12 +3476,23 @@ where
         if real {
             input.set_slots(SlotsKind::Real);
         }
+        // Offset-free return keys beside the offset ones, but on the raise of the first factor, whose keys replace the
+        // return key.
         let mut full_layouts = key_layouts.clone();
-        let full = full_layouts.encapsulation.as_mut().unwrap().sparse_to_dense.as_mut().unwrap();
-        full.k_offset = 0usize.into();
-        full.dnum = GGLWELayout::dnum_for_input(plan.bootstrap_k(k_out, 0).into(), full.k_digit);
+        if let Some(full) = full_layouts
+            .encapsulation
+            .as_mut()
+            .and_then(|keys| keys.sparse_to_dense.as_mut())
+        {
+            full.k_offset = 0usize.into();
+            full.dnum = GGLWELayout::dnum_for_input(plan.bootstrap_k(k_out, 0).into(), full.k_digit);
+        }
+        let key_sets = match first_factor_on_raise {
+            false => vec![(false, &full_layouts), (true, &key_layouts)],
+            true => vec![(true, &key_layouts)],
+        };
         let mut decoded = Vec::new();
-        for (offset_keys, layouts) in [(false, &full_layouts), (true, &key_layouts)] {
+        for (offset_keys, layouts) in key_sets {
             let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
             let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
             let keys = ctx
@@ -2788,11 +3514,229 @@ where
                 replicated_bootstrap_refusals(&params, module, &ctx, &sk_raw, &keys, layouts, &input, k_out)?;
             }
         }
-        let bits = precision((&decoded[0].0, &decoded[0].1), (&decoded[1].0, &decoded[1].1));
-        // Least agreement on the same backends: `U16_40` 31.23 bits, 32.38 at half the degree, 31.64 unpacked, 32.25
-        // unpacked on real messages and 30.42 factored, `U8_40` 31.97, and `U4_15` 17.79 on 8 values and 19.35 on 2,
-        // floored at 28 and 16 bits.
+        let [offset_free, offset] = &decoded[..] else {
+            continue;
+        };
+        let bits = precision((&offset_free.0, &offset_free.1), (&offset.0, &offset.1));
+        // Least agreement measured: `U16_40` 30.43 bits, 32.30 at half the degree, 31.18 unpacked, 31.97 unpacked on
+        // real messages and 30.49 factored, `U8_40` 32.19, and `U4_15` 19.10 on 8 values and 20.24 on 2, floored at 28
+        // and 16 bits.
         assert!(bits >= min_agreement, "{unit:?}: the key sets differ by {bits:.2} bits");
+    }
+    Ok(())
+}
+
+/// Functional bootstrapping of 8 values of `U16_40`, with the maps of `replicated_plan` and the complex exponential at
+/// `2^50`: a general LUT of 4 entries on complex messages, through the split halves and the working bits, two sharing
+/// one power basis on real and on complex messages, and a binary LUT. Each runs on exactly its query and refuses one
+/// byte less and an input off the plan's layout before any write, looks every key up at the width the plan gives it,
+/// and lands at the input scale plus the message ratio, at the output width the plan was sized for, with the input's
+/// layout, slots and the sparsity of the period `kR`. A LUT with its constants above the output scale, and a general
+/// LUT on the binary LUT's plan, are refused before any write.
+pub fn test_ckks_functional_bootstrap_replicated<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend,
+    Module<BE>: ReplicatedBootstrapModule<BE, F>,
+    F: TestScalar + DftScalar,
+{
+    use crate::layouts::EncodedLut;
+    const LOG_K: u8 = 3;
+    let layout = ShapingUnit::U16_40.layout(LOG_K)?;
+    let slot_layout = SlotLayout::Replicated(layout);
+    let log_n = params.n.ilog2() as usize;
+    const INPUT_LOG_DELTA: usize = 40;
+    let k = 1usize << LOG_K;
+    // The output keeps the input's slots, on the sparsity of the period `kR`.
+    let sparsity = (params.n / ((2 * k) << layout.log_r())).ilog2() as usize;
+    // Constants at the output scale, the input's and the message ratio, on a budget their values fit, which a replicated
+    // LUT takes at most.
+    let coeffs_meta = |log_p: usize| {
+        let mut coeffs_meta = CoeffsMeta::from_delta_budget(INPUT_LOG_DELTA + log_p, 4);
+        coeffs_meta.meta.slot_layout = slot_layout;
+        coeffs_meta
+    };
+    let exponential = EvalModPlan::complex_exponential(
+        31,
+        16,
+        3,
+        SplitStrategy::MinDepth,
+        CoeffsMeta::from_delta_budget(50, params.base2k),
+        50,
+    );
+    let value = |x: usize| F::from_usize(x).unwrap();
+    let general = |table: &[usize]| {
+        let table: Vec<F> = table.iter().map(|&x| value(x)).collect();
+        EncodedLut::general(
+            host_module,
+            &table,
+            params.base2k.into(),
+            coeffs_meta(table.len().next_power_of_two().ilog2() as usize),
+            SplitStrategy::MinDepth,
+        )
+    };
+    let binary = EncodedLut::binary(
+        host_module,
+        value(3),
+        value(1),
+        31,
+        16,
+        3,
+        params.base2k.into(),
+        coeffs_meta(1),
+        SplitStrategy::MinDepth,
+    )?;
+    let (sk_raw, sk) = gen_sk_with_raw::<_, Standard>(&params, module, host_module, [0u8; 32]);
+    for (tables, host_luts, real) in [
+        (vec![vec![3, 1, 0, 2]], vec![general(&[3, 1, 0, 2])?], false),
+        (
+            vec![vec![3, 1, 0, 2], vec![0, 1, 2, 3]],
+            vec![general(&[3, 1, 0, 2])?, general(&[0, 1, 2, 3])?],
+            true,
+        ),
+        (
+            vec![vec![3, 1, 0, 2], vec![0, 1, 2, 3]],
+            vec![general(&[3, 1, 0, 2])?, general(&[0, 1, 2, 3])?],
+            false,
+        ),
+        (vec![vec![3, 1]], vec![binary], true),
+    ] {
+        let p = tables[0].len();
+        let plan =
+            replicated_plan_with(layout, log_n, false, None, exponential, Some(16))?.with_functional_bootstrap(&host_luts[0])?;
+        let ratio = host_luts[0].log_msg_ratio();
+        let k_in = plan.input_k(INPUT_LOG_DELTA + plan.s2c_guard_bits() + plan.working_bits() + ratio);
+        let output_k = 2 * INPUT_LOG_DELTA + ratio;
+        let functional_k = plan.functional_bootstrap_k(output_k, INPUT_LOG_DELTA, &host_luts[0])?;
+        let ctx = compile_context::<BE, F>(module, Base2K(params.base2k as u32), &plan);
+        let policy = BootstrappingKeyPolicy {
+            log_n,
+            base2k: params.base2k,
+            rank: 1,
+            dense_log_modulus: 1 << 12,
+            sparse_log_modulus: 1 << 12,
+            max_dsize: None,
+            dense_to_sparse_dsize: 1,
+        };
+        let layouts = policy.keys_layout(&plan, functional_k, k_in, INPUT_LOG_DELTA)?;
+        let widths = plan.key_widths(log_n, functional_k, k_in, INPUT_LOG_DELTA);
+        let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
+        let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
+        let keys = ctx
+            .generate_keys(module, &sk_raw, &layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
+            .prepare(module, &mut keygen.borrow())?;
+        let messages: (Vec<usize>, Vec<usize>) = ((0..k).map(|i| i % p).collect(), (0..k).map(|i| (i + 1) % p).collect());
+        let values = (
+            messages.0.iter().map(|&m| value(m)).collect::<Vec<F>>(),
+            messages
+                .1
+                .iter()
+                .map(|&m| if real { F::zero() } else { value(m) })
+                .collect::<Vec<F>>(),
+        );
+        // Encrypted wider than the plaintext precision, then dropped to the input width, which the messages fit.
+        let wide = encrypt_batch(
+            &params,
+            module,
+            &sk,
+            slot_layout,
+            (&values.0, &values.1),
+            INPUT_LOG_DELTA,
+            2 * INPUT_LOG_DELTA,
+            1,
+        )?;
+        let mut input = alloc_ct::<_, Standard>(&params, module, k_in);
+        with_scratch::<BE, _>(CKKSCopyOps::<BE, Standard>::ckks_copy_tmp_bytes(module, &input, &wide), |s| {
+            module.ckks_copy(&mut input, &wide, s)
+        })?;
+        if real {
+            input.set_slots(SlotsKind::Real);
+        }
+        let luts: Vec<_> = host_luts.iter().map(|lut| lut.transfer_to(module)).collect();
+        let label = format!("{} LUTs of {p} entries, real {real}", luts.len());
+        let mut outs: Vec<_> = luts.iter().map(|_| dirty_ct(module, &input, functional_k)).collect();
+        let bytes = module.ckks_functional_bootstrap_tmp_bytes(&outs[0], &input, &ctx, &luts, &layouts);
+        let before: Vec<_> = outs.iter().map(snapshot::<BE, _, Standard>).collect();
+        let short = with_scratch::<BE, _>(bytes - 1, |s| {
+            module.ckks_functional_bootstrap(&mut outs, &input, &ctx, &luts, &keys, s)
+        })
+        .unwrap_err();
+        assert_ckks_internal(&label, &short, "ckks_functional_bootstrap needs a scratch arena");
+        // An input off the plan's layout, refused before the scratch check.
+        let mut full = input.clone();
+        full.set_slot_layout(SlotLayout::Full);
+        let off_layout = with_scratch::<BE, _>(0, |s| {
+            module.ckks_functional_bootstrap(&mut outs, &full, &ctx, &luts, &keys, s)
+        })
+        .unwrap_err();
+        assert!(
+            off_layout
+                .composition()
+                .is_some_and(operand("ckks_functional_bootstrap", "the replicated layout of SlotsToCoeffs")),
+            "{label}: {off_layout}"
+        );
+        assert_eq!(
+            outs.iter().map(snapshot::<BE, _, Standard>).collect::<Vec<_>>(),
+            before,
+            "{label}: a refused call wrote res"
+        );
+        let logged = LoggedBootstrappingKeys::new::<BE>(&keys);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_functional_bootstrap(&mut outs, &input, &ctx, &luts, &logged, s)
+        })?;
+        logged.assert_lookups_at(&widths, &label);
+        if luts.len() == 1 {
+            // A LUT with its constants a bit above the output scale, and a general LUT on a plan configured with a
+            // binary one, whose EvalMod the output width does not hold, each refused before any write.
+            let (other, reason) = if host_luts[0].requires_eval_mod() {
+                let table: Vec<F> = tables[0].iter().map(|&x| value(x)).collect();
+                let mut coarse = CoeffsMeta::from_delta_budget(INPUT_LOG_DELTA + p.ilog2() as usize + 1, 4);
+                coarse.meta.slot_layout = slot_layout;
+                let lut = EncodedLut::general(host_module, &table, params.base2k.into(), coarse, SplitStrategy::MinDepth)?;
+                (lut, "a replicated LUT takes constants at most at its output scale")
+            } else {
+                (general(&tables[0])?, "post-ModUp cost")
+            };
+            let others = vec![other.transfer_to(module)];
+            let mut fresh = vec![dirty_ct(module, &input, functional_k)];
+            let before = snapshot::<BE, _, Standard>(&fresh[0]);
+            let refused = with_scratch::<BE, _>(0, |s| {
+                module.ckks_functional_bootstrap(&mut fresh, &input, &ctx, &others, &keys, s)
+            })
+            .unwrap_err();
+            assert_invalid(&refused, "ckks_functional_bootstrap");
+            assert!(refused.to_string().contains(reason), "{label}: {refused}");
+            assert_eq!(
+                snapshot::<BE, _, Standard>(&fresh[0]),
+                before,
+                "{label}: a refused LUT wrote res"
+            );
+        }
+        for (out, table) in outs.iter().zip(&tables) {
+            assert_eq!(
+                (out.k().as_usize(), out.log_delta(), out.slot_layout()),
+                (output_k, INPUT_LOG_DELTA + ratio, slot_layout),
+                "{label}"
+            );
+            assert_eq!((out.slots(), out.log_sparsity()), (input.slots(), sparsity), "{label}");
+            let want = (
+                messages.0.iter().map(|&m| value(table[m])).collect::<Vec<F>>(),
+                messages
+                    .1
+                    .iter()
+                    .map(|&m| if real { F::zero() } else { value(table[m]) })
+                    .collect::<Vec<F>>(),
+            );
+            let got = decrypt_batch::<BE, F, Standard>(&params, module, &sk, out, k);
+            let bits = precision((&got.0, &got.1), (&want.0, &want.1));
+            // Least precision measured: 29.05 bits for the general LUTs (2.05 bits of margin), 27.46 for the binary one
+            // (2.46).
+            let floor = if p == 2 { 25.0 } else { 27.0 };
+            assert!(bits >= floor, "{label}: {bits:.2} bits");
+        }
     }
     Ok(())
 }
@@ -2817,7 +3761,7 @@ where
     let mut k = 2;
     while k <= max_slots {
         let log_k = k.trailing_zeros() as usize;
-        let eval_mod = paper_eval_mod(&ShapingUnit::U4_15.layout(log_k as u8)?);
+        let eval_mod = paper_eval_mod(&ShapingUnit::U4_15.layout(log_k as u8)?, module.n().ilog2() as usize);
         let meta = CoeffsMeta::from_delta_budget(26, 0);
         let dft = |kind| DFTPlan::new(kind, vec![(log_k, 1)], DFTOutputFormat::SplitRealAndImag, meta);
         let decode = one_factor_matrix::<F>(&dft(DFTType::Decode)?);
@@ -2932,6 +3876,27 @@ pub(crate) fn replicated_plan(
     packed: bool,
     hamming_weight: Option<usize>,
 ) -> Result<BootstrappingPlan> {
+    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
+    let eval_mod = paper_eval_mod(&layout, log_n).with_packed(packed);
+    replicated_plan_with(layout, log_n, factored, None, eval_mod, hamming_weight)
+}
+
+/// The scale of inner CoeffsToSlots diagonals whose three bits of headroom cross a limb boundary at radix `base2k`,
+/// at least `2^44`: the first-factor keys of a raise must count the limb the headroom adds.
+pub(crate) fn limb_crossing_log_delta(base2k: usize) -> usize {
+    46usize.div_ceil(base2k) * base2k - 2
+}
+
+/// [`replicated_plan`] with the EvalMod `eval_mod`, and with `first_factor_on_raise` the first factored CoeffsToSlots
+/// factor on the raise, the inner factors at its scale.
+pub(crate) fn replicated_plan_with(
+    layout: ReplicatedLayout,
+    log_n: usize,
+    factored: bool,
+    first_factor_on_raise: Option<usize>,
+    eval_mod: EvalModPlan,
+    hamming_weight: Option<usize>,
+) -> Result<BootstrappingPlan> {
     let factors = 1 + usize::from(factored);
     let dft = |kind, log_delta| -> Result<DFTPlan> {
         let schedule: Vec<_> = split_depth(layout.log_k(), factors)
@@ -2945,16 +3910,17 @@ pub(crate) fn replicated_plan(
             false => plan,
         })
     };
-    let coeffs_to_slots = match factored {
-        true => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
-        false => dft(DFTType::Encode, 34)?,
+    let coeffs_to_slots = match (factored, first_factor_on_raise) {
+        (true, None) => dft(DFTType::Encode, 44)?.with_last_factor_log_delta(34),
+        (true, Some(log_delta)) => dft(DFTType::Encode, log_delta)?
+            .with_last_factor_log_delta(34)
+            .with_first_factor_on_raise(),
+        (false, _) => dft(DFTType::Encode, 34)?,
     };
-    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= 1usize << log_n;
     let techniques = BootstrappingTechniques {
         sparse_secret_encapsulation: hamming_weight.map(|hamming_weight| SparseSecretEncapsulation { hamming_weight }),
         eval_round_plus: None,
     };
-    let eval_mod = paper_eval_mod(&layout).with_packed(packed);
     BootstrappingPlan::new(
         BootstrappingPipeline::S2CFirst,
         techniques,
@@ -3473,7 +4439,7 @@ where
     assert_eq!((out.log_delta(), out.k().as_usize()), (LOG_DELTA, k_out));
     let got = decrypt_batch::<BE, f64, ConjugateInvariant>(&params, module, &ci_sk, &out, len);
     let bits = precision((&got.0, &got.1), (&values.0, &values.1));
-    // 23.33 bits measured at least on the portable, oracle and rayon backends: 4.33 bits of margin.
+    // At least 23.33 bits measured: 4.33 bits of margin.
     assert!(bits >= 19.0, "conjugate-invariant replicated bootstrapping: {bits:.2} bits");
     Ok(())
 }

@@ -2,8 +2,7 @@ use crate::CKKSResult as Result;
 use crate::api::{CKKSFactoredPolynomialEvaluationOps, CKKSPolynomialEvaluationOps};
 use poulpy_core::glwe_left_operand_prepare_tmp_bytes;
 use poulpy_core::layouts::{
-    BSGSMeta, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
-    SetBSGSMeta,
+    BSGSMeta, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, SetBSGSMeta,
 };
 use poulpy_core::layouts::{GLWELayout, LWEInfos};
 use poulpy_core::{GLWEBytesOf, GLWEMulPlain, GLWENormalize};
@@ -15,12 +14,13 @@ use crate::{
     CKKSCtBounds, CKKSLayout, SetCKKSInfos,
     api::{BSGSPolynomialInfos, CKKSCopyOps, CKKSMulOps, CKKSPow2Ops, CKKSRoundOps, CKKSSubOps, PolynomialInputTransform},
     ckks_ensure_operand,
+    layouts::CKKSCiphertextViewMut,
     layouts::validation::{
         ensure_baby_steps, ensure_masked_constants, ensure_power_basis, ensure_scratch, unkeyed_layout, widest_product_key_k,
     },
-    layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
     power_basis::{
-        PowerBasis, PowerStorage, ckks_power_product_tmp_bytes, populate_in, populated_powers, power_layout, square_ct_k,
+        PowerBasis, PowerStorage, chebyshev_product_k, ckks_chebyshev_product_into, ckks_power_product_tmp_bytes, populate_in,
+        populated_powers, power_layout, square_ct_k,
     },
     reference::{factored_polynomial::ensure_budget, mul::tensor_key_at},
     shaping::MAX_PASS_BITS,
@@ -79,12 +79,14 @@ where
 }
 
 /// The folded input (`x`, `x²`, or `T₂(x)`) of `src` for one-shot evaluation, in the storage of `A`, with what is left
-/// of `scratch`. The prepared-basis kernels are selected through the backend contract.
+/// of `scratch`. The prepared-basis kernels are selected through the backend contract. With `count_doubling`, `T₂`
+/// counts its doubling in the rescale of its square ([`ckks_chebyshev_product_into`]).
 pub(crate) fn polynomial_input_in<'a, BE, A, S, H, Rg: Ring>(
     module: &Module<BE>,
     src: &S,
     transform: PolynomialInputTransform,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<(A, ScratchArena<'a, BE>)>
 where
@@ -108,27 +110,25 @@ where
             Ok((squared, scratch))
         }
         PolynomialInputTransform::ChebyshevT2 | PolynomialInputTransform::ChebyshevT2TimesInput => {
-            let layout = power_layout(src, square_ct_k(src)?);
+            let layout = power_layout(src, chebyshev_product_k::<BE, _, S, Rg>(src, None, count_doubling)?);
             let (mut doubled, mut scratch) = A::carve(module, &layout, scratch);
-            scratch.scope(|scratch| -> Result<()> {
-                let (mut squared, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, GLWEPlaintextMeta::default());
-                module.ckks_square_into(&mut squared, src, tsk, &mut scratch)?;
-                module.ckks_double_into(&mut doubled, &squared, &mut scratch)?;
-                module.ckks_sub_one_assign(&mut doubled, &mut scratch)
-            })?;
+            ckks_chebyshev_product_into(module, &mut doubled, src, None::<&S>, count_doubling, tsk, &mut scratch)?;
+            module.ckks_sub_one_assign(&mut doubled, &mut scratch)?;
             Ok((doubled, scratch))
         }
     }
 }
 
 /// `bsgs` on the power basis of `x1`, its first power, into `dst`: the powers in the storage of `A`, then the
-/// evaluation from them. Returns what is left of `scratch`.
+/// evaluation from them, the power products counting their doubling with `count_doubling`. Returns what is left of
+/// `scratch`.
 pub(crate) fn eval_poly_on_power<'a, BE, A, R, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut R,
     x1: A,
     bsgs: &B,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -152,6 +152,7 @@ where
         bsgs.parity(),
         module,
         tsk,
+        count_doubling,
         scratch,
     )?;
     module.ckks_eval_poly_from_power_basis(dst, &power_basis, bsgs, tsk, &mut scratch)?;
@@ -160,13 +161,16 @@ where
 
 /// The polynomial `bsgs` of `src` into `dst`, its powers in the storage of `A`: the input transform of `bsgs`, its
 /// power basis, the evaluation from it, and the product by `src` of a transform times the input. The caller checks
-/// the baby steps and their constants.
+/// the baby steps and their constants. With `count_doubling`, the Chebyshev products count their doubling in their
+/// rescale.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn eval_poly_in<'a, BE, A, R, S, B, H, Rg: Ring>(
     module: &Module<BE>,
     dst: &mut R,
     src: &S,
     bsgs: &B,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<()>
 where
@@ -185,8 +189,8 @@ where
     H: GetTensorKey<BE, Rg>,
 {
     let transform = bsgs.input_transform();
-    let (x1, scratch) = polynomial_input_in::<_, A, _, _, Rg>(module, src, transform, tsk, scratch)?;
-    let mut scratch = eval_poly_on_power(module, dst, x1, bsgs, tsk, scratch)?;
+    let (x1, scratch) = polynomial_input_in::<_, A, _, _, Rg>(module, src, transform, tsk, count_doubling, scratch)?;
+    let mut scratch = eval_poly_on_power(module, dst, x1, bsgs, tsk, count_doubling, scratch)?;
     if matches!(
         transform,
         PolynomialInputTransform::SquareTimesInput | PolynomialInputTransform::ChebyshevT2TimesInput
@@ -235,7 +239,7 @@ where
         module.ckks_eval_poly_tmp_bytes(dst, src, bsgs, &unkeyed_layout(src))
     };
     ensure_scratch(OP, scratch, bytes)?;
-    eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, scratch.borrow())
+    eval_poly_in::<_, CKKSCiphertextViewMut<'_, BE, Rg>, _, _, _, _, Rg>(module, dst, src, bsgs, tsk, false, scratch.borrow())
 }
 
 /// Public for counting probes of the hook, which has no reference to forward to; it carries no stability promise.
@@ -375,13 +379,10 @@ where
         PolynomialInputTransform::Square | PolynomialInputTransform::SquareTimesInput => {
             module.ckks_square_tmp_bytes(&x, src, tsk)
         }
-        PolynomialInputTransform::ChebyshevT2 | PolynomialInputTransform::ChebyshevT2TimesInput => {
-            BE::scratch_aligned(BE::vec_znx_bytes_of(x.n().into(), (x.rank() + 1).into(), size))
-                + module
-                    .ckks_square_tmp_bytes(&x, src, tsk)
-                    .max(module.ckks_double_tmp_bytes(size))
-                    .max(module.ckks_sub_one_tmp_bytes(size))
-        }
+        PolynomialInputTransform::ChebyshevT2 | PolynomialInputTransform::ChebyshevT2TimesInput => module
+            .ckks_square_tmp_bytes(&x, src, tsk)
+            .max(module.ckks_mul_pow2_tmp_bytes(size))
+            .max(module.ckks_sub_one_tmp_bytes(size)),
     };
     let times_input = match poly.input_transform() {
         PolynomialInputTransform::SquareTimesInput | PolynomialInputTransform::ChebyshevT2TimesInput => {

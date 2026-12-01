@@ -253,6 +253,15 @@ pub(crate) fn ckks_log_delta(meta: &GLWEPlaintextMeta) -> usize {
     log_delta
 }
 
+/// `meta` one bit coarser: the same torus value read twice as large, with one more bit of budget at the same `k`. A
+/// product that counts its doubling in its rescale reads its operands, or its unreduced square, at it.
+pub(crate) fn ckks_doubled_meta(meta: GLWEPlaintextMeta) -> GLWEPlaintextMeta {
+    GLWEPlaintextMeta {
+        scale: Scale::Log(ckks_log_delta(&meta) - 1),
+        ..meta
+    }
+}
+
 /// CKKS reading of the plaintext metadata, implemented by the CKKS containers
 /// only: a core GLWE is not a CKKS operand.
 ///
