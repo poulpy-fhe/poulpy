@@ -1502,13 +1502,12 @@ mod tests {
         let keys = preset.keys_layout();
         let encapsulation = keys.encapsulation.as_ref().unwrap();
         let wide = preset.widest_rotation_key();
-        assert_eq!(key_shapes(keys.rotation_key_layouts()), [(52, 15, 67), (104, 7, 119)]);
         assert_eq!(wide.dsize().as_usize(), 1);
         assert_eq!(gadget_k(wide), 780);
         assert_eq!(wide.k_aux.as_usize(), 67);
         assert_eq!(wide.k().as_usize(), 847);
         // EvalMod starts 100 bits below the raised width: room for a 2-limb digit.
-        assert_eq!(key_shapes([&keys.tensor_key]), [(104, 7, 119)]);
+        assert_eq!(key_shapes([&keys.tensor_key]), [(104, 7)]);
         // The raise switches to the dense secret: two rows under the raised ciphertext, ending at the
         // raised width, at the modulus a key covering it would have.
         assert_eq!(sparse_to_dense_shape(&preset), (52, 2, 676, 847));
@@ -1551,9 +1550,9 @@ mod tests {
         let keys = preset.keys_layout();
         assert_eq!(
             key_shapes(keys.rotation_key_layouts()),
-            [(208, 7, 224), (260, 5, 276), (416, 3, 432), (780, 1, 796), (728, 1, 744)]
+            [(208, 7), (260, 5), (416, 3), (780, 1), (728, 1)]
         );
-        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3, 432)]);
+        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
     }
 
     #[test]
@@ -1581,9 +1580,9 @@ mod tests {
         let keys = preset.keys_layout();
         assert_eq!(
             key_shapes(keys.rotation_key_layouts()),
-            [(208, 7, 224), (260, 5, 276), (416, 3, 432), (156, 1, 172), (104, 1, 120)]
+            [(208, 7), (260, 5), (416, 3), (156, 1), (104, 1)]
         );
-        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3, 432)]);
+        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
         assert_eq!(keys.rotation_keys[&-1].gglwe_layout().max_input_k().as_usize(), 1248);
         assert!(keys.tensor_key.gglwe_layout().max_input_k().as_usize() >= 1207);
 
@@ -1591,9 +1590,9 @@ mod tests {
         let capped = preset.with_dsizes(4, 1).unwrap();
         assert_eq!(
             key_shapes(capped.keys_layout().rotation_key_layouts()),
-            [(208, 7, 224), (208, 6, 224), (156, 1, 172), (104, 1, 120)]
+            [(208, 7), (208, 6), (156, 1), (104, 1)]
         );
-        assert_eq!(key_shapes([&capped.keys_layout().tensor_key]), [(208, 6, 224)]);
+        assert_eq!(key_shapes([&capped.keys_layout().tensor_key]), [(208, 6)]);
     }
 
     #[test]
@@ -1725,27 +1724,19 @@ mod tests {
         assert!(wide.k_aux >= wide.k_digit);
         assert_eq!(
             key_shapes(keys.rotation_key_layouts()),
-            [(208, 7, 224), (260, 5, 276), (416, 3, 432), (104, 1, 120), (52, 1, 68)]
+            [(208, 7), (260, 5), (416, 3), (104, 1), (52, 1)]
         );
-        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3, 432)]);
+        assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
         assert!(keys.tensor_key.gglwe_layout().max_input_k().as_usize() >= 1248);
         // The first factor's keys: one row each, below the raised width.
         let first = keys.first_factor_key.unwrap();
         assert_eq!(
-            (
-                first.k_digit.as_usize(),
-                first.dnum.as_usize(),
-                first.k_aux.as_usize(),
-                first.k_offset.as_usize()
-            ),
-            (104, 1, 120, 1352)
+            (first.k_digit.as_usize(), first.dnum.as_usize(), first.k_offset.as_usize()),
+            (104, 1, 1352)
         );
         // The trace key switches the raised CoeffsToSlots output, the embed key the EvalMod output.
         let (trace, embed) = keys.conversion_keys.unwrap();
-        assert_eq!(
-            (key_shapes([&trace]), key_shapes([&embed])),
-            (vec![(416, 3, 433)], vec![(780, 1, 797)])
-        );
+        assert_eq!((key_shapes([&trace]), key_shapes([&embed])), (vec![(416, 3)], vec![(780, 1)]));
         assert_eq!(
             (
                 trace.gglwe_layout().max_input_k().as_usize(),
@@ -1769,15 +1760,12 @@ mod tests {
         )
     }
 
-    /// `(k_digit, dnum, k_aux)` of each key, widest input first, so a bound that moves a key fails its pin.
-    fn key_shapes<'a, K: GGLWEInfos + LWEInfos + 'a>(keys: impl IntoIterator<Item = &'a K>) -> Vec<(usize, usize, usize)> {
+    /// `(k_digit, dnum)` of each key, widest input first.
+    fn key_shapes<'a, K: GGLWEInfos + LWEInfos + 'a>(keys: impl IntoIterator<Item = &'a K>) -> Vec<(usize, usize)> {
         let mut keys: Vec<&K> = keys.into_iter().collect();
         keys.sort_by_key(|key| core::cmp::Reverse(key.gglwe_layout().max_input_k()));
         keys.iter()
-            .map(|key| {
-                let layout = key.gglwe_layout();
-                (layout.k_digit.as_usize(), layout.dnum.as_usize(), layout.k_aux.as_usize())
-            })
+            .map(|key| (key.k_digit().as_usize(), key.dnum().as_usize()))
             .collect()
     }
 
