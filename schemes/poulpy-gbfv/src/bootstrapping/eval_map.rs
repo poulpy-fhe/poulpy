@@ -20,7 +20,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
-use poulpy_core::layouts::{galois_at, galois_inverse};
+use poulpy_core::layouts::{galois_at, galois_of_rotation};
 use poulpy_hal::layouts::{Module, Ring, ScratchArena, Standard};
 
 use crate::{
@@ -131,8 +131,8 @@ pub(crate) fn defining_moduli(
             current[index * (dim / base.n())] = c.clone();
         }
         for index in 1..=last - log_nb_slots {
-            let rotation: i64 = (0..nb_perm - 1 - index).fold(5i64, |g, _| g * g % order);
-            let conjugate: Vec<IBig> = ring_automorphism(&current, galois_at(galois_inverse(rotation), order));
+            let galois: i64 = galois_at(galois_of_rotation(-(1i64 << (nb_perm - 1 - index))), order);
+            let conjugate: Vec<IBig> = ring_automorphism(&current, galois);
             current = negacyclic_mul(&current, &conjugate);
             products.push(current.clone());
         }
