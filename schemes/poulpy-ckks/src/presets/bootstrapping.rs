@@ -53,7 +53,7 @@
 //!
 //! The secret the keys are generated under is the caller's, and key generation
 //! checks nothing. A caller drawing another secret validates the preset under it,
-//! `preset.validate_security_128(&SecretSpec::of(&sk), &RlweParams)`: a ternary
+//! `preset.validate_security(&sk)`: a ternary
 //! secret of weight 192 at `N = 2^16` is bounded below the keys of the logN16
 //! presets and does not validate.
 //!
@@ -1420,9 +1420,7 @@ fn finish(op: &'static str, spec: PresetSpec, n: usize, plan: BootstrappingPlan)
         sparse_log_modulus,
     };
     match spec.bounds {
-        ModulusBounds::RlweParams128 => preset
-            .validate_security_128(&preset.dense_secret(), &RlweParams)
-            .map_err(refused)?,
+        ModulusBounds::RlweParams128 => preset.validate_security(preset.dense_secret()).map_err(refused)?,
         #[cfg(feature = "test-utils")]
         ModulusBounds::Placeholder { .. } => {}
     }
@@ -1959,7 +1957,7 @@ mod tests {
         };
         let secrets = FoldSecrets { input, bootstrap };
         assert_eq!(
-            fold.validate_security_128(&secrets, &RlweParams),
+            fold.validate_security_against(128, &secrets, &RlweParams),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret: input,
@@ -1970,7 +1968,7 @@ mod tests {
         );
         // Under that bound, every key validates.
         fold.ring_switch.as_mut().unwrap().outbound = key(1 << 16, 6);
-        assert_eq!(fold.validate_security_128(&secrets, &RlweParams), Ok(()));
+        assert_eq!(fold.validate_security_against(128, &secrets, &RlweParams), Ok(()));
     }
 
     /// The `op` and source of the [`CKKSCompositionError::SecurityLevelNotMet`] `err` holds.
@@ -1986,7 +1984,7 @@ mod tests {
         for preset in all().unwrap() {
             let dense = preset.dense_secret();
             assert_eq!(dense, SecretSpec::new(preset.n(), Distribution::TernaryFixed(1024)));
-            assert_eq!(preset.validate_security_128(&dense, &RlweParams), Ok(()));
+            assert_eq!(preset.validate_security(dense), Ok(()));
             // Every key is listed: the rotation keys and one tensor key, with the encapsulation of every preset.
             let moduli = preset.moduli(&dense);
             assert_eq!(moduli[0].log_q, preset.bootstrap_k());
@@ -2009,7 +2007,7 @@ mod tests {
             gapped.plan().secrets(gapped.dense_secret()).sparse,
             SecretSpec::new(1 << 15, Distribution::TernaryFixed(32))
         );
-        assert_eq!(gapped.validate_security_128(&gapped.dense_secret(), &RlweParams), Ok(()));
+        assert_eq!(gapped.validate_security(gapped.dense_secret()), Ok(()));
     }
 
     #[test]
@@ -2024,7 +2022,7 @@ mod tests {
             key.k_aux = TorusPrecision(wide.k_aux.0 + over as u32);
         }
         assert_eq!(
-            keys.validate_security_128(&secrets, &RlweParams),
+            keys.validate_security_against(128, &secrets, &RlweParams),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret: secrets.dense,
@@ -2036,7 +2034,7 @@ mod tests {
         // A dense secret the table has no cell for, such as a structured one, validates nothing.
         let block = SecretSpec::new(preset.n(), Distribution::BinaryBlock(8));
         assert_eq!(
-            preset.validate_security_128(&block, &RlweParams),
+            preset.validate_security(block),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 128,
                 secret: block,
@@ -2047,7 +2045,7 @@ mod tests {
         let preset = n16_d35_k636_p20_c2s().unwrap();
         let light = SecretSpec::new(preset.n(), Distribution::TernaryFixed(192));
         assert!(matches!(
-            preset.validate_security_128(&light, &RlweParams),
+            preset.validate_security(light),
             Err(CoreError::SecurityBoundExceeded { max_log_q, .. }) if max_log_q == bound(16, 192)
         ));
     }

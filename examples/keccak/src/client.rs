@@ -13,7 +13,7 @@ use poulpy_core::{
     layouts::{
         BackendGLWESecret, BackendGLWESecretPrepared, GLWEAutomorphismKeyAlloc, GLWESecretAlloc, GLWETensorKeyAlloc, LWEInfos,
     },
-    security::{RlweParams, SecretSpec, ValidateSecurity},
+    security::ValidateSecurity,
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -106,7 +106,7 @@ impl Client {
                 .max(GLWETensorKeyEncryptSk::<Host, Standard>::glwe_tensor_key_encrypt_sk_tmp_bytes(module, tsk)),
         );
         // Every modulus under the secret actually drawn.
-        params.validate_security_128(&SecretSpec::of(&self.sk_raw), &RlweParams)?;
+        params.validate_security(&self.sk_raw)?;
         let bootstrapping = boot.plan.generate_keys(
             module,
             &self.sk_raw,

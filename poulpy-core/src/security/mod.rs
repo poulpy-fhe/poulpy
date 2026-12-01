@@ -15,14 +15,15 @@
 //! A layout that defines moduli implements [`ValidateSecurity`]: it lists each
 //! [`Modulus`] it holds with the secret its samples are encrypted under, given the
 //! secrets it is used with, and [`validate`] checks every entry of the list against
-//! the table. [`ValidateSecurity::validate_security_128`] validates at 128 bits,
-//! [`ValidateSecurity::validate_security_custom`] at any target the table has.
+//! the table. [`ValidateSecurity::validate_security`] validates at 128 bits against
+//! [`RlweParams`] under a secret or its [`SecretSpec`], and
+//! [`ValidateSecurity::validate_security_against`] at any target of any table.
 //!
 //! ```
 //! use poulpy_core::{
 //!     Distribution,
 //!     layouts::{Base2K, Degree, GLWELayout, Rank, TorusPrecision},
-//!     security::{RlweParams, SecretSpec, ValidateSecurity},
+//!     security::{SecretSpec, ValidateSecurity},
 //! };
 //!
 //! let ct = GLWELayout {
@@ -32,7 +33,7 @@
 //!     rank: Rank(1),
 //! };
 //! let secret = SecretSpec::new(1 << 15, Distribution::TernaryFixed(1024));
-//! assert!(ct.validate_security_128(&secret, &RlweParams).is_ok());
+//! assert!(ct.validate_security(secret).is_ok());
 //! ```
 //!
 //! # What is checked
@@ -49,11 +50,11 @@
 //! The bound is the one of the ring the secret lives in, which is not always the
 //! ring of the object: a secret of a subring, embedded in a larger ring, is
 //! bounded at the subring's degree. [`SecretSpec::new`] takes that degree, and
-//! [`SecretSpec::of`] reads it from a secret.
+//! [`SecretSpec::from`] reads it from a secret.
 //! A secret of a larger ring than its object is [unsupported](CoreError::SecurityUnsupported).
 //!
 //! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), which a test pins to the error of the table.
-//! [`SecretSpec::of`] takes the distribution recorded on a secret as given.
+//! [`SecretSpec::from`] takes the distribution recorded on a secret as given.
 //! The seeds of the random sources are the caller's.
 //!
 //! # The rlwe-params table
@@ -197,10 +198,12 @@ impl SecretSpec {
     pub const fn new(n: usize, dist: Distribution) -> Self {
         Self { n, dist }
     }
+}
 
-    /// The degree and distribution recorded on `sk`. An embedded secret records
-    /// the degree of the larger ring: build its spec with [`Self::new`].
-    pub fn of<S: LWEInfos + GetDistribution + ?Sized>(sk: &S) -> Self {
+/// The degree and distribution recorded on `sk`. An embedded secret records the
+/// degree of the larger ring: build its spec with [`SecretSpec::new`].
+impl<S: LWEInfos + GetDistribution + ?Sized> From<&S> for SecretSpec {
+    fn from(sk: &S) -> Self {
         Self::new(sk.n().as_usize(), *sk.dist())
     }
 }
@@ -271,21 +274,25 @@ pub trait ValidateSecurity {
     /// encrypted with.
     fn moduli(&self, secrets: &Self::Secrets) -> Vec<Modulus>;
 
-    /// [`Self::validate_security_custom`] at 128 bits.
+    /// Validates the layout at 128 bits against [`RlweParams`] under `secret`, the
+    /// secret its keys are generated with or its [`SecretSpec`].
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_128<T: SecurityTable + ?Sized>(&self, secrets: &Self::Secrets, table: &T) -> Result<()> {
-        self.validate_security_custom(128, secrets, table)
+    fn validate_security(&self, secret: impl Into<SecretSpec>) -> Result<()>
+    where
+        Self: ValidateSecurity<Secrets = SecretSpec>,
+    {
+        self.validate_security_against(128, &secret.into(), &RlweParams)
     }
 
-    /// [`validate`] on [`Self::moduli`] for `target_bits` bits of security.
+    /// [`validate`] on [`Self::moduli`] for `target_bits` bits of security against `table`.
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_custom<T: SecurityTable + ?Sized>(
+    fn validate_security_against<T: SecurityTable + ?Sized>(
         &self,
         target_bits: usize,
         secrets: &Self::Secrets,
@@ -500,10 +507,10 @@ mod tests {
         let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
         let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
         let guard = max_log_q as u32 - 80;
-        assert_eq!(key(guard, 0).validate_security_128(&secret, &RlweParams), Ok(()));
+        assert_eq!(key(guard, 0).validate_security(secret), Ok(()));
         for wider in [key(guard + 1, 0), key(guard, 1)] {
             assert_eq!(
-                wider.validate_security_128(&secret, &RlweParams),
+                wider.validate_security(secret),
                 Err(CoreError::SecurityBoundExceeded {
                     target_bits: 128,
                     secret,
@@ -520,7 +527,7 @@ mod tests {
             rank: Rank(1),
         };
         assert_eq!(
-            ct.validate_security_128(&secret, &RlweParams),
+            ct.validate_security(secret),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret,
@@ -543,7 +550,7 @@ mod tests {
     #[test]
     fn validate_takes_any_table_and_target_and_stops_at_the_first_failure() {
         let secret = SecretSpec::new(1 << 12, Distribution::NONE);
-        assert_eq!(key(25, 0).validate_security_custom(125, &secret, &Linear), Ok(()));
+        assert_eq!(key(25, 0).validate_security_against(125, &secret, &Linear), Ok(()));
         let moduli = [
             Modulus::of("first", secret, &key(25, 0)),
             Modulus::of("second", secret, &key(26, 0)),
@@ -570,7 +577,7 @@ mod tests {
         // The bound at 2^13 is looser than that of the 2^12 key.
         let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(1024));
         assert_eq!(
-            key(25, 0).validate_security_128(&secret, &RlweParams),
+            key(25, 0).validate_security(secret),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 128,
                 secret,
@@ -583,6 +590,6 @@ mod tests {
             ..key(25, 0)
         };
         let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
-        assert_eq!(larger.validate_security_128(&subring, &RlweParams), Ok(()));
+        assert_eq!(larger.validate_security(subring), Ok(()));
     }
 }
