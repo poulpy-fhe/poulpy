@@ -69,6 +69,10 @@ impl<RT: GpuRuntime> Backend for NTT4x30Gpu<RT> {
         buf.write_prefix(src);
     }
 
+    fn wipe_view(buf: &mut Self::BufMut<'_>) {
+        buf.write_prefix(&[]);
+    }
+
     fn len_bytes(buf: &Self::OwnedBuf) -> usize {
         buf.len()
     }

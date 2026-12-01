@@ -121,6 +121,13 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
                             );
                         }
                     }
+
+                    if ksk.dnum().as_usize() > 0 {
+                        crate::test_suite::assert_wipes_scratch::<BE>(module.gglwe_noise_tmp_bytes(&gglwe_infos), |scratch| {
+                            ksk.key
+                                .noise_stats(module, 0, 0, &sk_in.data.to_ref(), &sk_out_prepared, scratch);
+                        });
+                    }
                 }
             }
         }

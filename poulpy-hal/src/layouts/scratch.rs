@@ -1,6 +1,22 @@
-use std::{marker::PhantomData, ptr::NonNull};
+use std::{
+    marker::PhantomData,
+    ptr::NonNull,
+    sync::atomic::{Ordering, compiler_fence},
+};
 
 use crate::layouts::Backend;
+
+/// Zeroes host bytes with volatile stores, which dead-store elimination keeps.
+///
+/// The fence keeps later memory accesses after the erasure. Other copies of
+/// the bytes, such as a transfer's staging buffer, are not erased.
+pub fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes {
+        // SAFETY: `byte` is an exclusive reference to a live byte.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
 
 /// Owned scratch buffer for temporary workspace during polynomial operations.
 ///
@@ -102,14 +118,18 @@ impl<'a, B: Backend> ScratchArena<'a, B> {
         self.end = rem.end;
         res
     }
-    /// Zeroes the first `len` bytes this arena can carve out, at most
-    /// [`available`](Self::available): an operation that handled a secret
-    /// calls it with its own scratch size before returning, so that no
-    /// secret-derived temporary outlives it.
+    /// Erases, through [`Backend::wipe_view`], the first `len` bytes this
+    /// arena can carve out, at most [`available`](Self::available): an
+    /// operation that handled a secret calls it with its own scratch size
+    /// before returning, so that no secret-derived temporary outlives it.
     pub fn wipe(&mut self, len: usize) {
         let len: usize = len.min(self.available());
+        // An exhausted arena may start past its end once aligned.
+        if len == 0 {
+            return;
+        }
         let (mut region, _) = self.borrow().take_region(len);
-        B::copy_host_to_view(&mut region, &[]);
+        B::wipe_view(&mut region);
     }
 
     /// Returns the number of aligned bytes that can still be carved out.

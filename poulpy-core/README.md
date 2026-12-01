@@ -143,9 +143,10 @@ Byte counts of unprepared layouts (`GLWEBytesOf`) take no ring.
   public compressed-encryption operation.
 * **Decryption** → Available for `LWE`, `GLWE`, LWE matrices and GLWE tensors.
   `GGLWE` and `GGSW` objects contain GLWE entries that can be decrypted individually.
-* **Scratch** → Encryption, key generation and decryption zero the scratch
-  they were given before returning (`ScratchArena::wipe` over their own
-  `_tmp_bytes`), so no secret-derived temporary outlives the call.
+* **Scratch** → Encryption, key generation, decryption and noise measurement
+  erase the scratch they were given before returning (`ScratchArena::wipe`
+  over their own `_tmp_bytes`, with stores the compiler cannot remove), so no
+  secret-derived temporary outlives the call.
 
 ```rust
 let mut atk = module.glwe_automorphism_key_alloc_from_infos(&key_layout);

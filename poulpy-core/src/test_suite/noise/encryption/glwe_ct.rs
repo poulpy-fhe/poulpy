@@ -194,6 +194,10 @@ where
             "noise_have: {noise_have} > noise_want: {noise_want}"
         );
 
+        crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_noise_tmp_bytes(&glwe_infos), |scratch| {
+            glwe_noise_checked(module, &ct, &pt_want, &sk_prepared, scratch);
+        });
+
         // The products of the masks and the secret would reveal it from the scratch.
         crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos), |scratch| {
             module.glwe_encrypt_sk(&mut ct, &pt_want, &sk_prepared, &mut source_xe, &mut source_xa, scratch)

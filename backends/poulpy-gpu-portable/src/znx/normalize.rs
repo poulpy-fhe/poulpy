@@ -12,11 +12,12 @@
 //! significant one, each centered by the carry of the previous.
 
 use cubecl::prelude::*;
+use poulpy_hal::layouts::wipe_bytes;
 
 use super::{Column, products::const_product};
 use crate::{
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
-    runtime::{GpuRuntime, Label, launch, read_at, wipe_host, write_at},
+    runtime::{GpuRuntime, Label, launch, read_at, write_at},
 };
 
 /// `(lo, hi) >> a_base2k` for the 128-bit two's complement value `(lo, hi)`,
@@ -528,9 +529,10 @@ fn normalize_big_on_host<RT: GpuRuntime>(
     for j in 0..res.size {
         write_at::<RT>(&res.binding, limb(res, j), &target.data()[j * n * 8..(j + 1) * n * 8]);
     }
-    // A decryption reaches this stage with `c1 * s` in the source.
-    wipe_host(source.data_mut());
-    wipe_host(target.data_mut());
+    // A decryption reaches this stage with `c1 * s` in the source; the staging
+    // copy CubeCL owns for each transfer is out of reach.
+    wipe_bytes(source.data_mut());
+    wipe_bytes(target.data_mut());
 }
 
 /// Normalizes every limb of `res` from the `size` limbs

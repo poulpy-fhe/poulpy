@@ -57,6 +57,10 @@ impl<const ID: u8> Backend for HostVecBackend<ID> {
         buf[..src_len].copy_from_slice(src);
         buf[src_len..].fill(0);
     }
+
+    fn wipe_view(buf: &mut Self::BufMut<'_>) {
+        poulpy_hal::layouts::wipe_bytes(buf);
+    }
     fn len_bytes(buf: &Self::OwnedBuf) -> usize {
         buf.len()
     }
