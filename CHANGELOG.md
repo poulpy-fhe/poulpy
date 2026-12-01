@@ -104,6 +104,7 @@
 - `GetTensorKey` for `&GLWETensorKeyPreparedBackendRef`: a tensor key a source answered is the source of the products it serves, so a caller that resolved it once passes the view on. It replaces the crate-private `Resolved` wrapper of the one-pass products and ciphertext-diagonal transformations.
 - **Behaviour:** `glwe_mul_plain_sum` takes a zero offset, which it refused, as `glwe_mul_plain` does: the plaintext of such a term is shifted right by one whole limb, and the term equals the `glwe_mul_plain` product bit for bit. `cnv_offset_to_plaintext_shift` returns `(base2k, 0)` for a zero offset, where it panicked, and panics only for a zero `base2k`. `test_glwe_mul_plain_sum` and `test_glwe_mul_plain_sum_parity` sweep the zero offset.
 - `LinearTransformationPrepared::bytes_of_prepared_from_index(module, index, pt_infos)` returns the bytes `alloc_prepared_from_index` allocates, with a checked count; `ckks_dft_matrix_prepared_bytes_of_from_infos` sums it over the factors in place of its own copy of the sizing.
+- `LinearTransformationLayout::build_transform(encode)` builds the transformation on the schedule of `index()`, `encode(giant, baby, diagonal)` returning each diagonal from its giant and baby steps and the Galois element of the layout's diagonal they cover, its rotation modulo `slots`; it returns the first error of `encode`. `ComplexDiagonals::build_transform` of poulpy-ckks runs on it, with the same output.
 
 ### `poulpy-ckks`
 

@@ -27,9 +27,8 @@
 use std::collections::BTreeSet;
 
 use poulpy_core::layouts::{
-    DiagonalRing, Diagonals, Evaluate, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
-    LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, galois_compose, galois_inverse, galois_of_rotation,
-    galois_rotation,
+    DiagonalRing, Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy,
+    PlainScalar, galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
 };
 
 /// A complex slot-matrix linear map for CKKS.
@@ -235,48 +234,26 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
         strategy: LinearTransformationStrategy,
         mut encode: impl FnMut(&[T], &[T]) -> P,
     ) -> LinearTransformation<P> {
-        let slots = self.slots();
-        let index = LinearTransformationLayout {
-            galois: self.galois(),
-            slots,
-            strategy,
-        }
-        .index();
-
         // Every diagonal is encoded on the map's period; an absent part is the
         // constant zero, whose period is one.
         let period = self.period();
         let mut pre_re = vec![T::zero(); period];
         let mut pre_im = vec![T::zero(); period];
         let zero_block = [T::zero()];
-
-        let mut giant_steps = Vec::with_capacity(index.giant_galois.len());
-        for (g, &giant) in index.giant_galois.iter().enumerate() {
+        let layout = LinearTransformationLayout {
+            galois: self.galois(),
+            slots: self.slots(),
+            strategy,
+        };
+        let Ok(lt) = layout.build_transform(|giant, _, d| {
             let inverse = galois_inverse(giant);
-            let mut diagonals = Vec::with_capacity(index.index[g].len());
-            for &baby in &index.index[g] {
-                let d = galois_compose(giant, baby);
-                let dre = self.re.get(d).map_or(&zero_block[..], |v| v.as_slice());
-                let dim = self.im.get(d).map_or(&zero_block[..], |v| v.as_slice());
-                Diagonals::rotate_slots_into(dre, inverse, &mut pre_re);
-                Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
-                let plaintext = encode(&pre_re, &pre_im);
-                diagonals.push(LinearTransformationDiagonal {
-                    baby_galois: baby,
-                    plaintext,
-                });
-            }
-            giant_steps.push(LinearTransformationGiantStep {
-                galois: giant,
-                diagonals,
-            });
-        }
-
-        LinearTransformation {
-            baby_galois: index.baby_galois,
-            giant_steps,
-            rotations: index.rotations,
-        }
+            let dre = self.re.get(d).map_or(&zero_block[..], |v| v.as_slice());
+            let dim = self.im.get(d).map_or(&zero_block[..], |v| v.as_slice());
+            Diagonals::rotate_slots_into(dre, inverse, &mut pre_re);
+            Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
+            Ok::<_, std::convert::Infallible>(encode(&pre_re, &pre_im))
+        });
+        lt
     }
 }
 

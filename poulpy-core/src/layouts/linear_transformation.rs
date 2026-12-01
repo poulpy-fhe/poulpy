@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use poulpy_hal::layouts::MAX_RING_DEGREE;
 
-use crate::layouts::{galois_at, galois_from_parts, galois_is_identity, galois_of_rotation, galois_parts};
+use crate::layouts::{galois_at, galois_compose, galois_from_parts, galois_is_identity, galois_of_rotation, galois_parts};
 
 // ===================================================================
 // Unprepared transform
@@ -398,6 +398,37 @@ impl LinearTransformationLayout {
     /// Returns the BSGS index schedule implied by this layout.
     pub fn index(&self) -> LinearTransformationPlan {
         linear_transform_index(self.galois.iter().copied(), self.slots, self.strategy)
+    }
+
+    /// The transformation on the schedule of [`Self::index`]: for each giant step `giant` and each of its baby steps
+    /// `baby`, the diagonal `encode(giant, baby, diagonal)` returns, `diagonal` the Galois element of the layout's
+    /// diagonal they cover, `giant` composed with `baby`, its rotation taken modulo `slots`. `encode` pre-rotates that
+    /// diagonal by the inverse of `giant`, as the evaluation reads it. Returns the first error of `encode`.
+    pub fn build_transform<P, E>(
+        &self,
+        mut encode: impl FnMut(i64, i64, i64) -> Result<P, E>,
+    ) -> Result<LinearTransformation<P>, E> {
+        let index = self.index();
+        let mut giant_steps = Vec::with_capacity(index.giant_galois.len());
+        for (&giant, babies) in index.giant_galois.iter().zip(&index.index) {
+            let mut diagonals = Vec::with_capacity(babies.len());
+            for &baby in babies {
+                let (conjugate, rotation) = diagonal_parts(galois_compose(giant, baby), self.slots);
+                diagonals.push(LinearTransformationDiagonal {
+                    baby_galois: baby,
+                    plaintext: encode(giant, baby, galois_from_parts(conjugate, rotation))?,
+                });
+            }
+            giant_steps.push(LinearTransformationGiantStep {
+                galois: giant,
+                diagonals,
+            });
+        }
+        Ok(LinearTransformation {
+            baby_galois: index.baby_galois,
+            giant_steps,
+            rotations: index.rotations,
+        })
     }
 
     /// Returns the BSGS schedule for an explicit `giant_step`, ignoring `strategy`.
@@ -857,6 +888,44 @@ mod hypercube_tests {
         assert!(
             plan.giant_galois.contains(&GALOIS_GENERATOR_CONJUGATION) || plan.baby_galois.contains(&GALOIS_GENERATOR_CONJUGATION)
         );
+    }
+
+    /// The built transformation has the schedule of the layout, each diagonal the one its steps cover, and stops at the
+    /// first error of the encoder.
+    #[test]
+    fn build_transform_encodes_the_covered_diagonals() {
+        let slots = 8;
+        let galois: Vec<i64> = [(false, 0), (false, 3), (true, 0), (true, 5)]
+            .into_iter()
+            .map(|(c, r)| galois_from_parts(c, r))
+            .collect();
+        for strategy in [LinearTransformationStrategy::Hypercube, LinearTransformationStrategy::Direct] {
+            let layout = LinearTransformationLayout {
+                galois: galois.clone(),
+                slots,
+                strategy,
+            };
+            let Ok(lt) = layout.build_transform(|giant, baby, d| Ok::<_, std::convert::Infallible>((giant, baby, d)));
+            assert_eq!(lt.index(), layout.index());
+            for gs in &lt.giant_steps {
+                for d in &gs.diagonals {
+                    let (giant, baby, diagonal) = d.plaintext;
+                    assert_eq!((giant, baby), (gs.galois, d.baby_galois));
+                    let (conjugate, rotation) = diagonal_parts(galois_compose(giant, baby), slots);
+                    assert_eq!(diagonal, galois_from_parts(conjugate, rotation));
+                    assert!(
+                        galois.contains(&diagonal),
+                        "{strategy:?}: {diagonal} is not a diagonal of the layout"
+                    );
+                }
+            }
+            let mut calls = 0;
+            let built = layout.build_transform(|_, _, _| {
+                calls += 1;
+                Err::<(), _>(calls)
+            });
+            assert!(matches!(built, Err(1)));
+        }
     }
 
     #[test]
