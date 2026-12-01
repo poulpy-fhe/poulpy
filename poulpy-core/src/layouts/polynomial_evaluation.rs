@@ -226,18 +226,19 @@ fn estimate_power_basis_muls(degree: usize, log_split: usize, parity: Parity, ba
     needed.len()
 }
 
-fn decompose_bsgs_coeffs<F>(
+/// Splits `coeffs` into its baby steps in evaluation order, `factorize` dividing a Chebyshev series by `T_n`: a
+/// monomial one is sliced, of any coefficient type.
+#[allow(clippy::too_many_arguments)]
+fn decompose_bsgs_coeffs<T>(
     basis: Basis,
-    coeffs: &[F],
+    coeffs: &[T],
     log_split: usize,
     max_degree: usize,
     lead: bool,
     split_leading: bool,
-    visit: &mut impl FnMut(&[F]) -> Result<()>,
-) -> Result<()>
-where
-    F: Float,
-{
+    factorize: &impl Fn(&[T], usize) -> (Vec<T>, Vec<T>),
+    visit: &mut impl FnMut(&[T]) -> Result<()>,
+) -> Result<()> {
     let degree = coeffs.len().saturating_sub(1);
     let base = 1usize << log_split;
     if degree < base {
@@ -245,7 +246,7 @@ where
             let log_degree = bit_len(degree);
             let smaller = min_depth_split(log_degree);
             if smaller < log_split {
-                return decompose_bsgs_coeffs(basis, coeffs, smaller, max_degree, lead, split_leading, visit);
+                return decompose_bsgs_coeffs(basis, coeffs, smaller, max_degree, lead, split_leading, factorize, visit);
             }
         }
         return visit(coeffs);
@@ -265,6 +266,7 @@ where
                 max_degree,
                 false,
                 split_leading,
+                factorize,
                 visit,
             )?;
             decompose_bsgs_coeffs(
@@ -274,15 +276,73 @@ where
                 max_degree,
                 lead,
                 split_leading,
+                factorize,
                 visit,
             )
         }
         Basis::Chebyshev => {
-            let (q, r) = factorize_coeffs_chebyshev(coeffs, next_power);
-            decompose_bsgs_coeffs(basis, &r, log_split, max_degree, false, split_leading, visit)?;
-            decompose_bsgs_coeffs(basis, &q, log_split, max_degree, lead, split_leading, visit)
+            let (q, r) = factorize(coeffs, next_power);
+            decompose_bsgs_coeffs(basis, &r, log_split, max_degree, false, split_leading, factorize, visit)?;
+            decompose_bsgs_coeffs(basis, &q, log_split, max_degree, lead, split_leading, factorize, visit)
         }
     }
+}
+
+/// The [`BSGSPolynomial`] of the coefficients `coeffs` in `basis`, of `parity`, over the interval `[a, b]`: their baby
+/// steps under `split_strategy`, each coefficient slice encoded by `encode`.
+fn decompose_bsgs<T, C>(
+    basis: Basis,
+    coeffs: &[T],
+    parity: Parity,
+    split_strategy: SplitStrategy,
+    factorize: &impl Fn(&[T], usize) -> (Vec<T>, Vec<T>),
+    mut encode: impl FnMut(&[T]) -> Result<Vec<C>>,
+    (a, b): (f64, f64),
+) -> Result<BSGSPolynomial<C>> {
+    let degree = coeffs.len().saturating_sub(1);
+    ensure!(degree >= 1, "polynomial must have degree ≥ 1");
+    let log_split = split_for_strategy(split_strategy, degree, parity, basis);
+    let split_leading = matches!(split_strategy, SplitStrategy::MinDepth);
+    let mut baby_steps = Vec::new();
+    decompose_bsgs_coeffs(
+        basis,
+        coeffs,
+        log_split,
+        degree,
+        true,
+        split_leading,
+        factorize,
+        &mut |baby_coeffs| {
+            let encoded = encode(baby_coeffs)?;
+            ensure!(
+                encoded.len() == baby_coeffs.len(),
+                "the encoder returned another count than its baby step's coefficients"
+            );
+            baby_steps.push(encoded);
+            Ok(())
+        },
+    )?;
+    let sizes: Vec<usize> = baby_steps.iter().map(Vec::len).collect();
+    let programs = BSGSPrograms {
+        unfolded: FactoredPolynomial::bsgs(degree, parity, &sizes, false)?,
+        folded: if sizes.len() >= 2 && sizes.last() == Some(&1) {
+            Some(FactoredPolynomial::bsgs(degree, parity, &sizes, true)?)
+        } else {
+            None
+        },
+    };
+    Ok(BSGSPolynomial {
+        basis,
+        degree,
+        base: 1usize << log_split,
+        baby_steps,
+        programs,
+        parity,
+        split_strategy,
+        input_transform: PolynomialInputTransform::Identity,
+        a,
+        b,
+    })
 }
 
 fn should_split_leading_baby_step(degree: usize, log_split: usize, max_degree: usize, lead: bool) -> bool {
@@ -797,56 +857,20 @@ where
     pub fn decompose_bsgs_with<C>(
         &self,
         split_strategy: SplitStrategy,
-        mut encode: impl FnMut(&[F]) -> Result<Vec<C>>,
+        encode: impl FnMut(&[F]) -> Result<Vec<C>>,
     ) -> Result<BSGSPolynomial<C>> {
-        ensure!(self.degree() >= 1, "polynomial must have degree ≥ 1");
-
-        let degree = self.degree();
-        let log_split = split_for_strategy(split_strategy, degree, self.parity, self.basis);
-        let base = 1usize << log_split;
-        let split_leading = matches!(split_strategy, SplitStrategy::MinDepth);
-
-        let mut baby_steps = Vec::new();
-        decompose_bsgs_coeffs(
+        decompose_bsgs(
             self.basis,
             &self.coeffs,
-            log_split,
-            degree,
-            true,
-            split_leading,
-            &mut |baby_coeffs| {
-                let encoded = encode(baby_coeffs)?;
-                ensure!(
-                    encoded.len() == baby_coeffs.len(),
-                    "the encoder returned another count than its baby step's coefficients"
-                );
-                baby_steps.push(encoded);
-                Ok(())
-            },
-        )?;
-
-        let sizes: Vec<usize> = baby_steps.iter().map(Vec::len).collect();
-        let programs = BSGSPrograms {
-            unfolded: FactoredPolynomial::bsgs(degree, self.parity, &sizes, false)?,
-            folded: if sizes.len() >= 2 && sizes.last() == Some(&1) {
-                Some(FactoredPolynomial::bsgs(degree, self.parity, &sizes, true)?)
-            } else {
-                None
-            },
-        };
-
-        Ok(BSGSPolynomial {
-            basis: self.basis,
-            degree,
-            base,
-            baby_steps,
-            programs,
-            parity: self.parity,
+            self.parity,
             split_strategy,
-            input_transform: PolynomialInputTransform::Identity,
-            a: self.a.to_f64().expect("interval lower bound must convert to f64"),
-            b: self.b.to_f64().expect("interval upper bound must convert to f64"),
-        })
+            &factorize_coeffs_chebyshev::<F>,
+            encode,
+            (
+                self.a.to_f64().expect("interval lower bound must convert to f64"),
+                self.b.to_f64().expect("interval upper bound must convert to f64"),
+            ),
+        )
     }
 
     /// Folds this even/odd polynomial through `x²` (monomial) or `T₂`
@@ -1034,6 +1058,32 @@ where
 }
 
 impl<C> BSGSPolynomial<C> {
+    /// The decomposition [`Polynomial::decompose_bsgs_with`] gives the monomial polynomial `sum_i coeffs[i] x^i` of
+    /// `parity`, for coefficients of any type, such as integers a scheme reduces: its baby steps under
+    /// `split_strategy`, each coefficient slice encoded by `encode` into one value per coefficient. Its interval is
+    /// `[-1, 1]`, which a monomial evaluation does not read.
+    ///
+    /// # Errors
+    ///
+    /// For fewer than two coefficients, the errors of `encode`, and when `encode` returns another count than the
+    /// coefficients of its slice.
+    pub fn decompose_monomial_with<T>(
+        coeffs: &[T],
+        parity: Parity,
+        split_strategy: SplitStrategy,
+        encode: impl FnMut(&[T]) -> Result<Vec<C>>,
+    ) -> Result<Self> {
+        decompose_bsgs(
+            Basis::Monomial,
+            coeffs,
+            parity,
+            split_strategy,
+            &|_: &[T], _| unreachable!("a monomial decomposition divides no Chebyshev series"),
+            encode,
+            (-1.0, 1.0),
+        )
+    }
+
     /// Returns the polynomial basis used by this decomposition.
     pub fn basis(&self) -> Basis {
         self.basis
@@ -1402,6 +1452,32 @@ mod tests {
         Ok(())
     }
 
+    /// Integer coefficients decompose as the same coefficients of a float monomial polynomial do.
+    #[test]
+    fn decompose_monomial_with_matches_the_float_decomposition() {
+        for strategy in [SplitStrategy::MinDepth, SplitStrategy::MinMult] {
+            for parity in [Parity::Even, Parity::Odd, Parity::Full] {
+                for degree in 1..80usize {
+                    let ints: Vec<i64> = (0..=degree as i64).map(|i| 3 * i - 7).collect();
+                    let floats = Polynomial::new_with_parity(Basis::Monomial, ints.iter().map(|&c| c as f64).collect(), parity);
+                    let have = BSGSPolynomial::decompose_monomial_with(&ints, parity, strategy, |s| Ok(s.to_vec())).unwrap();
+                    let want = floats.decompose_bsgs_with(strategy, |s| Ok(s.to_vec())).unwrap();
+                    assert_eq!((have.degree(), have.base()), (want.degree(), want.base()));
+                    let have: Vec<Vec<f64>> = have
+                        .baby_steps()
+                        .iter()
+                        .map(|b| b.iter().map(|&c| c as f64).collect())
+                        .collect();
+                    assert_eq!(&have, want.baby_steps(), "degree={degree} {parity:?} {strategy:?}");
+                }
+            }
+        }
+        assert!(
+            BSGSPolynomial::<i64>::decompose_monomial_with(&[1i64], Parity::Full, SplitStrategy::MinDepth, |s| Ok(s.to_vec()))
+                .is_err()
+        );
+    }
+
     /// The entries generated for the BSGS targets under `split_degree` are the products core's estimate counts.
     #[test]
     fn bsgs_power_count_matches_the_estimate() {
@@ -1484,10 +1560,19 @@ mod tests {
     fn collect_baby_step_degrees(basis: Basis, degree: usize, log_split: usize, split_leading: bool) -> Vec<usize> {
         let coeffs = vec![0.0f64; degree + 1];
         let mut degrees = Vec::new();
-        decompose_bsgs_coeffs(basis, &coeffs, log_split, degree, true, split_leading, &mut |s| {
-            degrees.push(s.len() - 1);
-            Ok(())
-        })
+        decompose_bsgs_coeffs(
+            basis,
+            &coeffs,
+            log_split,
+            degree,
+            true,
+            split_leading,
+            &factorize_coeffs_chebyshev::<f64>,
+            &mut |s| {
+                degrees.push(s.len() - 1);
+                Ok(())
+            },
+        )
         .unwrap();
         degrees
     }
