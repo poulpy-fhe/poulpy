@@ -28,8 +28,8 @@ use std::collections::BTreeSet;
 
 use poulpy_core::layouts::{
     DiagonalRing, Diagonals, Evaluate, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
-    LinearTransformationLayout, LinearTransformationStrategy, PlainRing, PlainScalar, galois_compose, galois_inverse,
-    galois_of_rotation, galois_rotation,
+    LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, galois_compose, galois_inverse, galois_of_rotation,
+    galois_rotation,
 };
 
 /// A complex slot-matrix linear map for CKKS.
@@ -150,9 +150,7 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
         for i in self.im.galois() {
             let mut v = self.im.get(i).cloned().expect("indexed diagonal present");
             for x in v.iter_mut() {
-                let mut neg = DiagonalRing::<T>::zero(&PlainRing);
-                PlainRing.sub_assign(&mut neg, x);
-                *x = neg;
+                *x = T::zero() - *x;
             }
             self.im.set(i, v);
         }
@@ -166,7 +164,7 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
                     .get(i)
                     .expect("indexed diagonal present")
                     .iter()
-                    .map(|x| PlainRing.mul(x, s))
+                    .map(|&x| x * *s)
                     .collect();
                 part.set(i, scaled);
             }
@@ -195,10 +193,7 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
         let t = ta.max(tb);
         let mut out = ComplexDiagonals::new(Diagonals::new(t as usize), Diagonals::new(t as usize));
         let read = |d: &Diagonals<T>, idx: i64, j: i64| -> T {
-            d.get(idx).map_or_else(
-                || DiagonalRing::<T>::zero(&PlainRing),
-                |v| v[j.rem_euclid(v.len() as i64) as usize],
-            )
+            d.get(idx).map_or_else(T::zero, |v| v[j.rem_euclid(v.len() as i64) as usize])
         };
         for ia in self.galois() {
             let period_a = self.diagonal_period(ia).expect("indexed diagonal present");
@@ -215,12 +210,8 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
                     let br = read(&rhs.re, ib, j + shift_a);
                     let bi = read(&rhs.im, ib, j + shift_a);
                     // (ar + i·ai)(br + i·bi)
-                    let mut re_term = PlainRing.mul(&ar, &br);
-                    PlainRing.sub_assign(&mut re_term, &PlainRing.mul(&ai, &bi));
-                    PlainRing.add_assign(&mut re[j as usize], &re_term);
-                    let mut im_term = PlainRing.mul(&ar, &bi);
-                    PlainRing.add_assign(&mut im_term, &PlainRing.mul(&ai, &br));
-                    PlainRing.add_assign(&mut im[j as usize], &im_term);
+                    re[j as usize] = re[j as usize] + (ar * br - ai * bi);
+                    im[j as usize] = im[j as usize] + (ar * bi + ai * br);
                 }
                 out.re.set(idx, re);
                 out.im.set(idx, im);
@@ -255,9 +246,9 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
         // Every diagonal is encoded on the map's period; an absent part is the
         // constant zero, whose period is one.
         let period = self.period();
-        let mut pre_re = vec![DiagonalRing::<T>::zero(&PlainRing); period];
-        let mut pre_im = vec![DiagonalRing::<T>::zero(&PlainRing); period];
-        let zero_block = [DiagonalRing::<T>::zero(&PlainRing)];
+        let mut pre_re = vec![T::zero(); period];
+        let mut pre_im = vec![T::zero(); period];
+        let zero_block = [T::zero()];
 
         let mut giant_steps = Vec::with_capacity(index.giant_galois.len());
         for (g, &giant) in index.giant_galois.iter().enumerate() {
@@ -292,6 +283,7 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use poulpy_core::layouts::PlainRing;
 
     fn diagonals_of(m: &[Vec<f64>]) -> Diagonals<f64> {
         let s = m.len();

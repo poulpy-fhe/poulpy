@@ -1950,6 +1950,7 @@ mod zq {
     #[test]
     fn test_zq_arithmetic_parity_portable_oracle() {
         test_zq_arithmetic_parity::<UBig, ZqModulusOracle, [u64; 1], ZqModulus<[u64; 1]>>();
+        test_zq_arithmetic_parity::<UBig, ZqModulusOracle, [u64; 2], ZqModulus<[u64; 2]>>();
         test_zq_arithmetic_parity::<UBig, ZqModulusOracle, [u64; 3], ZqModulus<[u64; 3]>>();
     }
 }

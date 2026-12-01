@@ -14,7 +14,7 @@
 
 - **Backend parameter only when used.** An API trait takes a backend type parameter only when its signature names a backend type, never on `_tmp_bytes` or `<Layout>BytesOf` traits, which take no ring either.
 - **Declared where the checker sees.** An API trait is a plain `pub trait Name` at column 0 of a file under `poulpy-hal/src/api`, not macro-generated, `pub(crate)`, `pub unsafe` or cfg-gated, with methods `fn` or `unsafe fn`.
-- **Operands are backend views.** API and OEP methods take layout operands as `&XBackendRef<'_, B, Rg>` or `&mut XBackendMut<'_, B, Rg>` (`R: XToBackendMut<B, Rg>` for a whole destination), and only `ReimFFT`, `ReimIFFT`, `ZqNTT` and `ZqINTT` take host slices.
+- **Operands are backend views.** API and OEP methods take layout operands as `&XBackendRef<'_, B, Rg>` or `&mut XBackendMut<'_, B, Rg>` (`R: XToBackendMut<B, Rg>` for a whole destination), and only `ReimFFT`, `ReimIFFT`, `ZqNTT` and `ZqINTT` take host slices, and only the arithmetic of a precomputed `Z/q` modulus host residues and integers.
 - **Radix and precision are arguments.** Ops that read digits take `base2k` as a parameter; HAL layouts carry no radix or precision.
 - **Degree first on allocation calls.** Functions with no polynomial operand to read a degree from (`<layout>_alloc`, `<layout>_bytes_of`, `Backend::<layout>_bytes_of`, `take_<layout>_scratch`, plan constructors, `Module::max_base2k`) take `n` first, then `rows, cols_in, cols_out, size` (matrices) or `cols, size` (vectors), then the `PrepareHint` of a prepared layout.
 - **Clobbered sources.** A clobbered source says so in its sentence and definition.
@@ -66,7 +66,7 @@
 
 - **Family trait shape.** A family is re-exported by `oep`, and its `# Safety` cites the backend safety contract and the aspects it touches, or reads "Same contract as [`HalVecZnxImpl`]".
 - **The composition graph.** A new family or edge updates the graph and topological order of the `poulpy-hal/src/oep/mod.rs` docs, and a new family-wide `_tmp_bytes` joins their exception paragraph.
-- **File layout per family.** `api/<family>.rs` imports only `layouts` and `source`.
+- **File layout per family.** `api/<family>.rs` imports only `layouts` and `source`, the `Z/q` family also `dashu_int` for the integers of its arithmetic.
 - **Default bodies are one call.** A default body is exactly `crate::oep::<op>_derived::<Self, Rg>(module, <its arguments in order>)` (`::<Self, R, Rg>` with a layout generic, `::<Self>` in a family without a ring), a `_tmp_bytes` default `crate::oep::<op>_tmp_bytes_derived::<Self, Rg>(module, ..)`.
 - **Derived functions.** A derived op is `#[doc(hidden)] pub fn <op>_derived<BE, Rg: Ring>(module: &Module<BE>, <the OEP method's arguments>) where BE: <its OEP family at Rg>` (its layout generic `R` before the ring, no ring for a family without one), with a `<op>_tmp_bytes_derived` twin when it takes scratch (one per family-wide query), and no caller above poulpy-hal but a gated override's fallback.
 - **What a derived body uses.** A derived body uses only `BE::<oep method>` calls (never a sibling `<op>_derived`), backend views with `to_backend_ref`/`to_backend_mut`, the hal view helpers (`*_backend_ref_from_mut`, `vec_znx_reborrow_backend_mut`, `mat_znx_at_backend_*`, `scalar_znx_as_vec_znx_backend_ref_from_ref`, `window_limbs`), shared checkers (`check_galois`), `take_*_scratch`, `Backend::*_bytes_of`, `Backend::scratch_aligned` and a sampler's `source.new_seed()`, and never narrows a DFT or prepared view.

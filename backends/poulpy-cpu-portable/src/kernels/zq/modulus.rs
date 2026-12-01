@@ -1,5 +1,5 @@
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
-use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqModulusNew, ZqMul, ZqNeg, ZqSub, ZqToIBig};
+use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqModulusNew, ZqMul, ZqSub, ZqToIBig};
 
 use super::{
     kernels::{add_mod, mont_mul, sub_mod},
@@ -41,12 +41,6 @@ impl<const L: usize> ZqAdd<[u64; L]> for ZqModulus<[u64; L]> {
 impl<const L: usize> ZqSub<[u64; L]> for ZqModulus<[u64; L]> {
     fn zq_sub(&self, a: &[u64; L], b: &[u64; L]) -> [u64; L] {
         sub_mod(a, b, &self.q)
-    }
-}
-
-impl<const L: usize> ZqNeg<[u64; L]> for ZqModulus<[u64; L]> {
-    fn zq_neg(&self, a: &[u64; L]) -> [u64; L] {
-        sub_mod(&[0; L], a, &self.q)
     }
 }
 

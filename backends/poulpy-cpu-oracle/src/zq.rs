@@ -5,7 +5,7 @@
 //! the inverse directly. Both are quadratic in the degree.
 
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
-use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqINTT, ZqModulusNew, ZqMul, ZqN, ZqNTT, ZqNeg, ZqNew, ZqSub, ZqToIBig};
+use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqINTT, ZqModulusNew, ZqMul, ZqN, ZqNTT, ZqNew, ZqSub, ZqToIBig};
 
 use crate::family::bitrev;
 
@@ -108,12 +108,6 @@ impl ZqAdd<UBig> for ZqModulusOracle {
 impl ZqSub<UBig> for ZqModulusOracle {
     fn zq_sub(&self, a: &UBig, b: &UBig) -> UBig {
         (a + &self.q - b) % &self.q
-    }
-}
-
-impl ZqNeg<UBig> for ZqModulusOracle {
-    fn zq_neg(&self, a: &UBig) -> UBig {
-        (&self.q - a) % &self.q
     }
 }
 

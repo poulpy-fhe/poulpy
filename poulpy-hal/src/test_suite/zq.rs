@@ -12,7 +12,7 @@ use crate::{
     bit_reverse,
 };
 
-/// A residue word of a transform table, which the suites convert their cases to and from.
+/// A residue word of a transform table or a modulus, which the suites convert their cases to and from.
 pub trait ZqWord: Clone + PartialEq + Debug {
     /// Whether the word holds every residue modulo `q`.
     fn holds(q: &UBig) -> bool;
@@ -246,8 +246,9 @@ pub fn test_zq_new_rejects<W: ZqWord, T: ZqNew<W>>() {
     assert!(rejects(32, q, psi), "root of order 32 at degree 32");
 }
 
-/// The moduli of the arithmetic suites: the transform moduli of [`test_zq_ntt`], from 17 to 192 bits, and odd moduli
-/// that are not prime powers, one bit below and at a word boundary.
+/// The moduli of the arithmetic suites: the transform moduli of [`test_zq_ntt`], from 17 to 192 bits, the smallest
+/// modulus 3, the composite `255 * 257`, the composite `2^63 - 1` one bit below a word, and the primes `2^64 - 59` and
+/// `2^127 + 45`, which fill one and two words.
 fn arithmetic_moduli() -> Vec<UBig> {
     let mut moduli: Vec<UBig> = cases().into_iter().map(|(_, q, _)| q).collect();
     moduli.extend([
@@ -285,7 +286,7 @@ fn centered(a: &UBig, q: &UBig) -> IBig {
     }
 }
 
-/// Checks the modular addition, subtraction, negation and multiplication of residues `W` against their definitions on
+/// Checks the modular addition, subtraction and multiplication of residues `W` against their definitions on
 /// every pair of edge and deterministic residues, and the conversions from integers below `-q`, around zero and above
 /// `q`, and to the centered integer, on the moduli `W` holds.
 pub fn test_zq_arithmetic<W: ZqWord, M: ZqModulusNew<W>>() {
@@ -296,7 +297,6 @@ pub fn test_zq_arithmetic<W: ZqWord, M: ZqModulusNew<W>>() {
         let values: Vec<UBig> = arithmetic_residues(&q);
         for a in &values {
             let wa: W = W::from_ubig(a);
-            assert_eq!(modulus.zq_neg(&wa).to_ubig(), (&q - a) % &q, "q={q}, a={a}: neg");
             assert_eq!(modulus.zq_to_ibig(&wa), centered(a, &q), "q={q}, a={a}: to_ibig");
             for b in &values {
                 let wb: W = W::from_ubig(b);
@@ -349,11 +349,6 @@ pub fn test_zq_arithmetic_parity<WR: ZqWord, MR: ZqModulusNew<WR>, WT: ZqWord, M
         let values: Vec<UBig> = arithmetic_residues(&q);
         for a in &values {
             let (ra, ta): (WR, WT) = (WR::from_ubig(a), WT::from_ubig(a));
-            assert_eq!(
-                tested.zq_neg(&ta).to_ubig(),
-                reference.zq_neg(&ra).to_ubig(),
-                "q={q}, a={a}: neg"
-            );
             assert_eq!(tested.zq_to_ibig(&ta), reference.zq_to_ibig(&ra), "q={q}, a={a}: to_ibig");
             let value: IBig = IBig::from(a.clone()) - IBig::from(q.clone()) * IBig::from(5u8);
             assert_eq!(

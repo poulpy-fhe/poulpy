@@ -37,9 +37,13 @@
 //! that many slots, at a degree smaller by the factor `slots / v.len()`. Every
 //! reader indexes modulo the stored length.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    ops::{Mul, Sub},
+};
 
 use dashu_int::IBig;
+use num_traits::Zero;
 use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqMul, ZqSub};
 
 use super::{
@@ -67,9 +71,9 @@ pub struct PlainRing;
 
 /// A number [`PlainRing`] does the arithmetic of: `Copy`, with `Zero`, `-` and `*`, blanket-implemented, the bound of
 /// generic code over the real diagonal maps of a scheme.
-pub trait PlainScalar: Copy + num_traits::Zero + core::ops::Sub<Output = Self> + core::ops::Mul<Output = Self> {}
+pub trait PlainScalar: Copy + Zero + Sub<Output = Self> + Mul<Output = Self> {}
 
-impl<T: Copy + num_traits::Zero + core::ops::Sub<Output = T> + core::ops::Mul<Output = T>> PlainScalar for T {}
+impl<T: Copy + Zero + Sub<Output = T> + Mul<Output = T>> PlainScalar for T {}
 
 impl<T: PlainScalar> DiagonalRing<T> for PlainRing {
     fn zero(&self) -> T {
@@ -87,6 +91,8 @@ impl<T: PlainScalar> DiagonalRing<T> for PlainRing {
 }
 
 /// The arithmetic of residues `W` in `[0, q)` by their modulus, a precomputed `M` of `Z/q` a backend instantiates.
+///
+/// Every residue given to the ring, terms and inputs included, lies in `[0, q)`: a caller obligation, unchecked.
 #[derive(Clone, Debug)]
 pub struct ZqRing<M>(pub M);
 
@@ -118,7 +124,7 @@ where
 /// let out = d.evaluate(input, strategy, &PlainRing);
 /// ```
 ///
-/// `In` / `Out` differ by flavor: real diagonals take `&[T]` → `Vec<T>`; the
+/// `In` / `Out` differ by flavor: [`Diagonals<T>`] takes `&[T]` → `Vec<T>`; the
 /// CKKS complex wrapper takes `(&[T], &[T])` → `(Vec<T>, Vec<T>)` so the same
 /// trait covers both.
 pub trait Evaluate<In, Out, R> {
@@ -225,8 +231,8 @@ impl<T: Clone> Diagonals<T> {
     /// The diagonals of the map whose output slot `i + q period` sums `w x[(j + q period) mod slots]` over the
     /// `terms` `(i, j, w)`, for every `q < slots / period`: a map that repeats under a common shift of its input and
     /// output by `period`, given by the terms of its first `period` outputs. Term `(i, j, w)` adds `w` at position `i`
-    /// of the diagonal of the rotation `(j - i) mod slots`, so terms on one entry add up. Every diagonal a term reaches
-    /// is stored over `period` slots, whatever its values.
+    /// of the diagonal of the rotation `(j - i) mod slots`, so terms on one entry add up, by the arithmetic of `ring`.
+    /// Every diagonal a term reaches is stored over `period` slots, whatever its values.
     ///
     /// # Panics
     ///
@@ -334,13 +340,14 @@ impl<'a, T: Clone, R: DiagonalRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonal
         }
         .index();
 
-        let mut out = vec![ring.zero(); slots];
-        let mut buff = vec![ring.zero(); slots];
-        let mut rot_in = vec![ring.zero(); slots];
-        let mut rot_diag = vec![ring.zero(); slots];
+        let zero: T = ring.zero();
+        let mut out = vec![zero.clone(); slots];
+        let mut buff = vec![zero.clone(); slots];
+        let mut rot_in = vec![zero.clone(); slots];
+        let mut rot_diag = vec![zero.clone(); slots];
 
         for (g, &giant) in index.giant_galois.iter().enumerate() {
-            buff.iter_mut().for_each(|x| *x = ring.zero());
+            buff.fill(zero.clone());
             for &baby in &index.index[g] {
                 let diag = self
                     .get(galois_compose(giant, baby))
@@ -491,6 +498,8 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
             LinearTransformationStrategy::Bsgs { giant_step: 4 },
+            LinearTransformationStrategy::BsgsPowersOfTwo { giant_step: 2 },
+            LinearTransformationStrategy::Hypercube,
         ] {
             let want: Vec<u64> = integers
                 .evaluate(&input, strategy, &PlainRing)
