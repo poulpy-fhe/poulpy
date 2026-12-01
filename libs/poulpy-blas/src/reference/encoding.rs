@@ -3,7 +3,6 @@ use poulpy_ckks::{
     api::{CKKSEncodingOps, CKKSEncodingScalar, CKKSLinearTransformationOps, CKKSMulOps, CKKSRightOperandPreparedFactory},
     encoding::ckks_linear_transformation_encode_tmp_bytes,
 };
-use poulpy_core::layouts::RealDiagonalArithmetic;
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use crate::layouts::{
@@ -42,7 +41,7 @@ pub trait BlasEncodingReference<BE: Backend, Rg: Ring = Standard> {
     ) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar,
+        F: CKKSEncodingScalar,
         S: BlasPtSide;
 
     /// poulpy-ckks's query for the encoding of one diagonal of a map of the operand's larger period.
@@ -61,7 +60,7 @@ pub trait BlasEncodingReference<BE: Backend, Rg: Ring = Standard> {
     ) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar;
+        F: CKKSEncodingScalar;
 
     /// poulpy-ckks's query for the encoding of one diagonal of a map of period `d^2`.
     fn blas_context_encode_tmp_bytes_reference<F, A>(&self, infos: &A) -> usize
@@ -74,7 +73,7 @@ pub trait BlasEncodingReference<BE: Backend, Rg: Ring = Standard> {
     fn blas_context_encode_reference<F>(&self, res: &mut BlasContext<BE, Rg>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar;
+        F: CKKSEncodingScalar;
 
     /// The largest of poulpy-ckks's preparation queries over the maps, and over one term's plaintext under `JklsStored`
     /// and `JklsGalois`.
@@ -162,7 +161,7 @@ impl<BE: Backend, Rg: Ring> BlasEncodingReference<BE, Rg> for Module<BE> {
     ) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar,
+        F: CKKSEncodingScalar,
         S: BlasPtSide,
     {
         let layout = res.blas_pt_operand_layout();
@@ -219,7 +218,7 @@ impl<BE: Backend, Rg: Ring> BlasEncodingReference<BE, Rg> for Module<BE> {
     ) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar,
+        F: CKKSEncodingScalar,
     {
         let layout = res.blas_matvec_operand_layout();
         matvec_operand::assert_module_slots::<Rg>(self, &layout);
@@ -250,7 +249,7 @@ impl<BE: Backend, Rg: Ring> BlasEncodingReference<BE, Rg> for Module<BE> {
     fn blas_context_encode_reference<F>(&self, res: &mut BlasContext<BE, Rg>, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         Self: CKKSEncodingOps<BE, F, Rg>,
-        F: RealDiagonalArithmetic + CKKSEncodingScalar,
+        F: CKKSEncodingScalar,
     {
         let layout = res.blas_context_layout();
         assert_fits_module::<Rg>(self, &layout);

@@ -9,8 +9,8 @@ use poulpy_ckks::{
 use poulpy_core::{
     GLWEDiagonalProd,
     layouts::{
-        Base2K, DiagonalArithmetic, Diagonals, GetDegree, LinearTransformationLayout, LinearTransformationStrategy,
-        RealDiagonalArithmetic, galois_of_rotation, optimal_bsgs_giant_step,
+        Base2K, Diagonals, GetDegree, LinearTransformationLayout, LinearTransformationStrategy, PlainRing, PlainScalar,
+        galois_of_rotation, optimal_bsgs_giant_step,
     },
 };
 use poulpy_hal::{
@@ -300,7 +300,7 @@ fn terms(layout: &BlasMatVecOperandLayout) -> impl Iterator<Item = (usize, usize
 
 /// The map of block `(o, i)`, entry `(row, col)` of the matrix reading `entry(row, col)` for `row < output.len`, `col <
 /// input.len`, on the layout's schedule, which every block shares.
-pub(crate) fn block_map<F: RealDiagonalArithmetic>(
+pub(crate) fn block_map<F: PlainScalar>(
     layout: &BlasMatVecOperandLayout,
     entry: &impl Fn(usize, usize) -> F,
     o: usize,
@@ -310,7 +310,7 @@ pub(crate) fn block_map<F: RealDiagonalArithmetic>(
 }
 
 /// The host diagonals of [`block_map`].
-fn block_diagonals<F: RealDiagonalArithmetic>(
+fn block_diagonals<F: PlainScalar>(
     layout: &BlasMatVecOperandLayout,
     entry: &impl Fn(usize, usize) -> F,
     o: usize,
@@ -322,11 +322,11 @@ fn block_diagonals<F: RealDiagonalArithmetic>(
         let w = if row < output.len && col < input.len {
             entry(row, col)
         } else {
-            <F as DiagonalArithmetic>::zero(&())
+            F::zero()
         };
         (s, j, w)
     });
-    Diagonals::from_slot_map(layout.slots, layout.map_period(), terms, &())
+    Diagonals::from_slot_map(layout.slots, layout.map_period(), terms, &PlainRing)
 }
 
 /// The Galois elements of the diagonals every map of an operand of `layout` has, whatever its values, by increasing
@@ -514,7 +514,7 @@ mod tests {
                         "{layout:?}: block ({o}, {i})"
                     );
                     let x = slots_of(input, layout.input_period, layout.slots, i, &v);
-                    let t = block_diagonals(&layout, &entry, o, i).evaluate(&x, LinearTransformationStrategy::Direct, &());
+                    let t = block_diagonals(&layout, &entry, o, i).evaluate(&x, LinearTransformationStrategy::Direct, &PlainRing);
                     y.iter_mut().zip(t).for_each(|(y, t)| *y += t);
                 }
                 let want: Vec<f64> = (0..output.len)

@@ -1,5 +1,4 @@
 use poulpy_ckks::{CKKSResult, api::CKKSEncodingScalar, oep::CKKSEncodingImpl};
-use poulpy_core::layouts::RealDiagonalArithmetic;
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use crate::layouts::{
@@ -26,7 +25,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     fn blas_pt_operand_encode_tmp_bytes<F, A>(module: &Module<Self>, infos: &A) -> usize
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic,
+        F: CKKSEncodingScalar,
         A: BlasPtOperandInfos;
 
     /// Reproduces
@@ -49,7 +48,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     ) -> CKKSResult<()>
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic,
+        F: CKKSEncodingScalar,
         S: BlasPtSide;
 
     /// Scratch bound of [`Self::blas_matvec_operand_encode`]; may report less than
@@ -58,7 +57,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     fn blas_matvec_operand_encode_tmp_bytes<F, A>(module: &Module<Self>, infos: &A) -> usize
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic,
+        F: CKKSEncodingScalar,
         A: BlasMatVecOperandInfos;
 
     /// Reproduces
@@ -81,7 +80,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     ) -> CKKSResult<()>
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic;
+        F: CKKSEncodingScalar;
 
     /// Scratch bound of [`Self::blas_context_encode`]; may report less than
     /// [`BlasEncodingReference::blas_context_encode_tmp_bytes_reference`](crate::reference::BlasEncodingReference::blas_context_encode_tmp_bytes_reference),
@@ -89,7 +88,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     fn blas_context_encode_tmp_bytes<F, A>(module: &Module<Self>, infos: &A) -> usize
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic,
+        F: CKKSEncodingScalar,
         A: BlasContextInfos;
 
     /// Reproduces
@@ -110,7 +109,7 @@ pub unsafe trait BlasEncodingImpl<Rg: Ring = Standard>: Backend {
     ) -> CKKSResult<()>
     where
         Self: CKKSEncodingImpl<F, Rg>,
-        F: CKKSEncodingScalar + RealDiagonalArithmetic;
+        F: CKKSEncodingScalar;
 
     /// Scratch bound of [`Self::blas_pt_operand_prepare`]; may report less than
     /// [`BlasEncodingReference::blas_pt_operand_prepare_tmp_bytes_reference`](crate::reference::BlasEncodingReference::blas_pt_operand_prepare_tmp_bytes_reference),
@@ -214,7 +213,7 @@ macro_rules! impl_blas_encoding_reference_full {
             fn blas_pt_operand_encode_tmp_bytes<F, A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
                 A: $crate::layouts::BlasPtOperandInfos,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_pt_operand_encode_tmp_bytes_reference::<F, A>(
@@ -230,7 +229,7 @@ macro_rules! impl_blas_encoding_reference_full {
             ) -> ::poulpy_ckks::CKKSResult<()>
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
                 S: $crate::layouts::BlasPtSide,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_pt_operand_encode_reference(
@@ -241,7 +240,7 @@ macro_rules! impl_blas_encoding_reference_full {
             fn blas_matvec_operand_encode_tmp_bytes<F, A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
                 A: $crate::layouts::BlasMatVecOperandInfos,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_matvec_operand_encode_tmp_bytes_reference::<F, A>(
@@ -257,7 +256,7 @@ macro_rules! impl_blas_encoding_reference_full {
             ) -> ::poulpy_ckks::CKKSResult<()>
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_matvec_operand_encode_reference(
                     module, res, entry, scratch,
@@ -267,7 +266,7 @@ macro_rules! impl_blas_encoding_reference_full {
             fn blas_context_encode_tmp_bytes<F, A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
                 A: $crate::layouts::BlasContextInfos,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_context_encode_tmp_bytes_reference::<F, A>(
@@ -282,7 +281,7 @@ macro_rules! impl_blas_encoding_reference_full {
             ) -> ::poulpy_ckks::CKKSResult<()>
             where
                 Self: ::poulpy_ckks::oep::CKKSEncodingImpl<F, $ring>,
-                F: ::poulpy_ckks::api::CKKSEncodingScalar + ::poulpy_core::layouts::RealDiagonalArithmetic,
+                F: ::poulpy_ckks::api::CKKSEncodingScalar,
             {
                 $crate::reference::BlasEncodingReference::<Self, $ring>::blas_context_encode_reference::<F>(module, res, scratch)
             }

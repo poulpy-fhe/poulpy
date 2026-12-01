@@ -26,7 +26,7 @@ use poulpy_core::{
     api::GLWETensorKeyPreparedFactory,
     layouts::{
         BackendGLWESecret, GLWETensorKeyLayout, GLWEToBackendMut, GetAutomorphismKey, GetTensorKey, LWEInfos, Rank,
-        RealDiagonalArithmetic, TorusPrecision,
+        TorusPrecision,
         prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWESecretPrepared},
     },
 };
@@ -92,7 +92,7 @@ pub fn test_blas_matmul<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -497,7 +497,7 @@ pub fn test_blas_matmul_pt_right<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -715,7 +715,7 @@ pub fn test_blas_matmul_pt_right_guards<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1012,7 +1012,7 @@ pub fn test_blas_matmul_pt_left<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1255,7 +1255,7 @@ pub fn test_blas_matmul_pt_left_replicated<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1409,7 +1409,7 @@ pub fn test_blas_matmul_pt_left_guards<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1697,7 +1697,7 @@ fn masked_fixture<BE, F, E>(
 where
     BE: TestContextBackend + BlasEncodingImpl,
     Module<BE>: TestContextSharedModule<BE> + CKKSEncodingOps<BE, F> + BlasEncodingOps<BE, F> + CKKSLinearTransformationOps<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
 {
     let (sk_raw, sk) = gen_sk_with_raw(params, module, host_module, [0u8; 32]);
@@ -1790,7 +1790,7 @@ pub fn test_blas_matmul_pt_masked<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1920,7 +1920,7 @@ pub fn test_blas_matmul_pt_masked_guards<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -2062,7 +2062,7 @@ pub fn test_blas_matmul_guards<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -2600,7 +2600,7 @@ where
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -2709,7 +2709,7 @@ pub fn test_blas_replicated_shifts<BE, F, E>(
         + CKKSLinearTransformationOps<BE, Standard>
         + CKKSRotateOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -2806,7 +2806,7 @@ pub fn test_blas_matmul_operands<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -3021,7 +3021,7 @@ pub fn test_blas_matmul_flag_clear<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + RealDiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,

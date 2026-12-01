@@ -1,6 +1,7 @@
 //! Plaintexts of `m < N/2` slots: every consumer reads one as its `m` slots repeated over the ciphertext's.
 
 use super::parity::helpers::{snapshot, with_scratch};
+use poulpy_core::layouts::PlainRing;
 use std::collections::HashMap;
 
 use poulpy_hal::source::Source;
@@ -368,7 +369,7 @@ where
         &a_im,
         &mut scratch.borrow(),
     );
-    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &());
+    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     LtFixture {
         encoder,
         sk,

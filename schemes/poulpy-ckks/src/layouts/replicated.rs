@@ -580,6 +580,7 @@ pub(crate) fn split_depth(log_m: usize, factors: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    use poulpy_core::layouts::PlainRing;
     use poulpy_core::layouts::{Evaluate, LinearTransformationStrategy};
 
     use super::*;
@@ -589,7 +590,7 @@ mod tests {
         let mut re = x.to_vec();
         let mut im = vec![0.0; x.len()];
         for factor in factors {
-            (re, im) = factor.evaluate((&re, &im), LinearTransformationStrategy::Direct, &());
+            (re, im) = factor.evaluate((&re, &im), LinearTransformationStrategy::Direct, &PlainRing);
         }
         assert!(im.iter().all(|&v| v == 0.0));
         re

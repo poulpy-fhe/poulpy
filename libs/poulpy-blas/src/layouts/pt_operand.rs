@@ -8,7 +8,7 @@ use poulpy_ckks::{
     api::{CKKSModuleInfos, CKKSRightOperandPreparedFactory, LinearTransformation, LinearTransformationPrepared},
     layouts::{CKKSLinearTransformationAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared},
 };
-use poulpy_core::layouts::{Base2K, GetDegree, LinearTransformationStrategy, RealDiagonalArithmetic};
+use poulpy_core::layouts::{Base2K, GetDegree, LinearTransformationStrategy, PlainScalar};
 use poulpy_hal::layouts::{Backend, Module, PrepareHint, Ring, Standard};
 
 use super::{
@@ -408,7 +408,7 @@ pub(crate) fn public_values<F, S: BlasPtSide>(
 /// on the left.
 pub(crate) fn first_map<F, S>(layout: &BlasPtOperandLayout<S>) -> Option<Scheduled<F>>
 where
-    F: RealDiagonalArithmetic + One + PartialEq,
+    F: PlainScalar + One + PartialEq,
     S: BlasPtSide,
 {
     let (plan, slots) = (layout.plan, layout.slots);
@@ -433,7 +433,7 @@ pub(crate) fn block_map<F, S>(
     strategy: Option<LinearTransformationStrategy>,
 ) -> Scheduled<F>
 where
-    F: RealDiagonalArithmetic + PartialEq,
+    F: PlainScalar + PartialEq,
     S: BlasPtSide,
 {
     let (plan, slots, count) = (layout.plan, layout.slots, layout.count);
@@ -461,7 +461,7 @@ pub(crate) fn rep_map<F, S>(
     strategy: LinearTransformationStrategy,
 ) -> Scheduled<F>
 where
-    F: RealDiagonalArithmetic + PartialEq,
+    F: PlainScalar + PartialEq,
 {
     let map = maps::left_mul_rep(layout.slots, layout.plan.log_d(), block_entry(layout, entry, t));
     real_map(map, strategy, layout.coeffs_meta)

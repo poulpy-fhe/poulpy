@@ -23,7 +23,7 @@ use crate::layouts::CKKSPlaintext;
 use std::marker::PhantomData;
 
 use anyhow::{Context, Result, ensure};
-use poulpy_core::layouts::{Base2K, DiagonalArithmetic, LWEInfos, TorusPrecision};
+use poulpy_core::layouts::{Base2K, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
 
 use super::plan::{PaCoDFTPlan, PaCoPlan};
@@ -262,8 +262,8 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     dft.log_delta(),
                 );
                 let full = plan.half_n();
-                let mut re = vec![<F as DiagonalArithmetic>::zero(&()); full];
-                let mut im = vec![<F as DiagonalArithmetic>::zero(&()); full];
+                let mut re = vec![F::zero(); full];
+                let mut im = vec![F::zero(); full];
                 for (index, (re_slot, im_slot)) in re.iter_mut().zip(im.iter_mut()).enumerate() {
                     let value = tile[index % packing_slots];
                     *re_slot = value.re;
