@@ -11,13 +11,13 @@
 //! are kept, each under the Galois element `5^i` of the rotation by `i` slots
 //! ([`galois_of_rotation`]), in a map `5^i -> diag_i`. This module provides:
 //!
-//! - [`Diagonals<T>`] — the diagonal map over a scalar `T`
+//! - [`Diagonals<T>`]: the diagonal map over a scalar `T`
 //!   (`f64`, `i64`, a residue of `Z/q`, ...).
 //! - [`Evaluate`] — a trait abstracting "a diagonal map that can be evaluated
 //!   on a plaintext-domain input". Implemented here for [`Diagonals<T>`];
 //!   schemes whose slot domain is complex (CKKS) implement it for their own
 //!   complex wrapper (e.g. `poulpy_ckks::layouts::ComplexDiagonals`).
-//! - [`DiagonalArithmetic`] — the per-scalar arithmetic used by `evaluate`, given a context: none for a number, the
+//! - [`DiagonalArithmetic`]: the per-scalar arithmetic used by `evaluate`, given a context: none for a number, the
 //!   modulus of a residue ([`ZqResidue`]).
 //!
 //! [`Diagonals<T>`] is strictly **one-dimensional** — it represents the matrix
