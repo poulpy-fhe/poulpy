@@ -39,7 +39,8 @@ use poulpy_core::{
     Distribution, GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GetDistribution,
     GetDistributionMut, ScratchArenaTakeGLWESecret,
     api::{
-        GLWEAutomorphismKeyPreparedFactory, GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
+        GLWEAutomorphismKeyPreparedFactory, GLWESecretBytesOf, GLWESecretSampling, GLWESwitchingKeyPreparedFactory,
+        GLWETensorKeyPreparedFactory,
     },
     layouts::{
         BackendGLWESecret, GGLWEInfos, GGLWEPreparedToBackendRef, GGLWEToBackendRef, GLWEAutomorphismKey,
@@ -450,11 +451,8 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     where
         Module<BE>: GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + GLWESwitchingKeyEncryptSk<BE>,
     {
-        let (n, rank) = (
-            layout.dense_to_sparse.n.as_usize(),
-            layout.dense_to_sparse.rank_out.as_usize(),
-        );
-        let sparse_secret: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(n, rank));
+        let sparse_secret: usize =
+            BE::scratch_aligned(module.glwe_secret_bytes_of(layout.dense_to_sparse.n, layout.dense_to_sparse.rank_out));
         let encapsulation: usize = module
             .glwe_switching_key_encrypt_sk_tmp_bytes(&layout.dense_to_sparse)
             .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout.sparse_to_dense))
