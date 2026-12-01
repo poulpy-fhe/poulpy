@@ -172,7 +172,12 @@ fn dft_plan(kind: DFTType, layers: &[usize], meta: CoeffsMeta) -> Result<DFTPlan
 
 #[cfg(test)]
 mod tests {
-    use poulpy_core::security::{RlweParams, ValidateSecurity};
+    use std::cmp::Reverse;
+
+    use poulpy_core::{
+        layouts::{GGLWEInfos, GGLWELayout},
+        security::{RlweParams, ValidateSecurity},
+    };
 
     use super::*;
 
@@ -182,6 +187,31 @@ mod tests {
         let boot = &params.bootstrapping;
         assert_eq!((boot.input_k, boot.output_k, boot.raised_k), (125, 203, 624));
         assert_eq!(params.validate_security_128(&DENSE_SECRET, &RlweParams), Ok(()));
+        // The keys the bounds shape, `(k_digit, dnum, k_aux)`: a bound that moves one fails here.
+        let shape = |key: GGLWELayout| (key.k_digit.as_usize(), key.dnum.as_usize(), key.k_aux.as_usize());
+        let keys = &boot.keys;
+        let mut rotations: Vec<_> = keys.rotation_key_layouts().map(|key| key.gglwe_layout()).collect();
+        rotations.sort_by_key(|key| Reverse(key.max_input_k()));
+        assert_eq!(
+            rotations.into_iter().map(shape).collect::<Vec<_>>(),
+            [(208, 3, 223), (260, 2, 275)]
+        );
+        let encapsulation = keys.encapsulation.as_ref().unwrap();
+        let sparse_to_dense = encapsulation.sparse_to_dense.as_ref().unwrap().gglwe_layout();
+        assert_eq!(
+            [
+                keys.tensor_key.gglwe_layout(),
+                encapsulation.dense_to_sparse.gglwe_layout(),
+                sparse_to_dense
+            ]
+            .map(shape),
+            [(260, 2, 275), (52, 1, 67), (52, 1, 67)]
+        );
+        assert_eq!(sparse_to_dense.k_offset.as_usize(), 572);
+        assert_eq!(
+            [params.rotation_key.gglwe_layout(), params.tensor_key.gglwe_layout()].map(shape),
+            [(208, 1, 223); 2]
+        );
         // A lighter client secret is bounded below the raised width.
         let light = poulpy_core::security::SecretSpec::new(1 << LOG_N, poulpy_core::Distribution::TernaryFixed(64));
         assert!(params.validate_security_128(&light, &RlweParams).is_err());
