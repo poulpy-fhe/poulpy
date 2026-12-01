@@ -271,15 +271,18 @@ impl BsgsRotations {
     }
 
     /// The non-identity Galois elements whose keys the evaluation of the giant steps `giants`
-    /// switches with.
+    /// switches with: the non-identity steps for [`Self::PerRotation`], the levels of the tree
+    /// holding a pair for [`Self::PowersOfTwo`].
     pub fn giant_key_galois(&self, giants: impl IntoIterator<Item = i64>) -> Vec<i64> {
-        match self.giant_tree(giants) {
-            None => Vec::new(),
-            Some((_, levels)) => levels
-                .into_iter()
-                .filter(|level| !level.pairs.is_empty())
-                .map(|level| level.galois)
-                .collect(),
+        match self {
+            Self::PerRotation => giants.into_iter().filter(|&p| !galois_is_identity(p)).collect(),
+            Self::PowersOfTwo { .. } => self.giant_tree(giants).map_or_else(Vec::new, |(_, levels)| {
+                levels
+                    .into_iter()
+                    .filter(|level| !level.pairs.is_empty())
+                    .map(|level| level.galois)
+                    .collect()
+            }),
         }
     }
 
@@ -303,14 +306,10 @@ impl BsgsRotations {
         giants: impl IntoIterator<Item = i64>,
         cyclotomic_order: i64,
     ) -> Vec<i64> {
-        let giants: Vec<i64> = match self {
-            Self::PerRotation => giants.into_iter().filter(|&p| !galois_is_identity(p)).collect(),
-            Self::PowersOfTwo { .. } => self.giant_key_galois(giants),
-        };
         let mut elements: Vec<i64> = self
             .baby_key_galois(babies)
             .into_iter()
-            .chain(giants)
+            .chain(self.giant_key_galois(giants))
             .map(|p| galois_at(p, cyclotomic_order))
             .collect();
         elements.sort_unstable();

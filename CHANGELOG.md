@@ -100,6 +100,7 @@
 - Add the program types `Factor`, `FactorUpdate`, `FactorStep`, `FactoredPolynomial` (with `FactoredPolynomial::temporary`, the temporary its construction assigns to each step's value, and `FactoredPolynomial::prepared_operands`, the prepared slots an evaluation takes), `BSGSProgram` (with `program` and `powers`) and `EncodedFactoredPolynomial`, whose constants are opaque pre-encoded plaintexts.
 - **Breaking:** `BSGSPolynomial` compiles its programs at decomposition and returns them from `BSGSPolynomial::program`, and `BSGSPolynomialInfos` gains the required `program(folded)`.
   Migration: an implementation of `BSGSPolynomialInfos` wrapping a `BSGSPolynomial` forwards `program(folded)` to it.
+- **Breaking, behaviour:** `BsgsRotations::giant_key_galois` returns the non-identity giant steps for `PerRotation`, as its doc states, where it returned none. `BsgsRotations::galois_elements`, the key check of CKKS's linear transformations and blas's rotation uses call it in place of their own `PerRotation` arm; blas no longer reports a use for an identity giant step, which every look-up skipped.
 
 ### `poulpy-ckks`
 

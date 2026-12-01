@@ -13,8 +13,8 @@ use poulpy_ckks::{
     layouts::CKKSRightOperandPrepared,
 };
 use poulpy_core::layouts::{
-    Base2K, BsgsRotations, GGLWEInfos, GGLWELayout, GLWEInfos, GetAutomorphismKey, GetDegree, GetTensorKey, LWEInfos, Rank,
-    TorusPrecision, galois_parts,
+    Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GetAutomorphismKey, GetDegree, GetTensorKey, LWEInfos, Rank, TorusPrecision,
+    galois_parts,
     prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
 };
 use poulpy_hal::layouts::{Backend, Module, PrepareHint, Ring, ScratchArena};
@@ -377,10 +377,7 @@ fn bsgs_uses<P>(
         .iter()
         .filter(|gs| !gs.diagonals.is_empty())
         .map(|gs| gs.galois);
-    let giants: Vec<i64> = match lt.rotations {
-        BsgsRotations::PerRotation => giants.collect(),
-        rotations => rotations.giant_key_galois(giants),
-    };
+    let giants: Vec<i64> = lt.rotations.giant_key_galois(giants);
     let babies = lt.rotations.baby_key_galois(lt.baby_galois().iter().copied());
     let babies = babies.into_iter().map(|galois| (galois, baby_k));
     babies
