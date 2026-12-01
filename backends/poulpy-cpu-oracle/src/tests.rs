@@ -697,9 +697,11 @@ mod bin_fhe_tests {
 
 mod zq {
     use dashu_int::UBig;
-    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length};
+    use poulpy_hal::test_suite::zq::{
+        test_zq_arithmetic, test_zq_modulus_new_rejects, test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length,
+    };
 
-    use crate::ZqOracle;
+    use crate::{ZqModulusOracle, ZqOracle};
 
     #[test]
     fn test_zq_ntt_oracle() {
@@ -714,5 +716,15 @@ mod zq {
     #[test]
     fn test_zq_new_rejects_oracle() {
         test_zq_new_rejects::<UBig, ZqOracle>();
+    }
+
+    #[test]
+    fn test_zq_arithmetic_oracle() {
+        test_zq_arithmetic::<UBig, ZqModulusOracle>();
+    }
+
+    #[test]
+    fn test_zq_modulus_new_rejects_oracle() {
+        test_zq_modulus_new_rejects::<UBig, ZqModulusOracle>();
     }
 }

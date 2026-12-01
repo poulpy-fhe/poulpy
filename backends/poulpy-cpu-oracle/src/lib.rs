@@ -54,7 +54,7 @@ pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};
 pub use ring::OracleRing;
-pub use zq::ZqOracle;
+pub use zq::{ZqModulusOracle, ZqOracle};
 
 #[cfg(feature = "enable-ckks")]
 pub use ckks_fft::EncodingFft;

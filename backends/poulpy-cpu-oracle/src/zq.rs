@@ -1,11 +1,11 @@
-//! Direct negacyclic NTT over `Z/q` for a modulus of any size.
+//! Direct negacyclic NTT and modular arithmetic over `Z/q` for a modulus of any size.
 //!
 //! No butterflies: the forward transform evaluates the input at each root
 //! `psi^(2 bitrev(r) + 1)` by Horner's rule, and the inverse sums the definition of
 //! the inverse directly. Both are quadratic in the degree.
 
-use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
-use poulpy_hal::api::{ZqINTT, ZqN, ZqNTT, ZqNew};
+use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
+use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqINTT, ZqModulusNew, ZqMul, ZqN, ZqNTT, ZqNeg, ZqNew, ZqSub, ZqToIBig};
 
 use crate::family::bitrev;
 
@@ -80,6 +80,62 @@ impl ZqINTT<UBig> for ZqOracle {
                 *power = (&*power * y) % &self.q;
             }
             *out = (sum * &self.inv_n) % &self.q;
+        }
+    }
+}
+
+/// A modulus `q` for the arithmetic of its residues, reducing the exact integer result of each operation.
+pub struct ZqModulusOracle {
+    q: UBig,
+}
+
+impl ZqModulusNew<UBig> for ZqModulusOracle {
+    fn new(q: &UBig) -> Self {
+        assert!(
+            *q > UBig::ONE && q.bit(0),
+            "zq modulus: modulus must be odd and greater than one"
+        );
+        Self { q: q.clone() }
+    }
+}
+
+impl ZqAdd<UBig> for ZqModulusOracle {
+    fn zq_add(&self, a: &UBig, b: &UBig) -> UBig {
+        (a + b) % &self.q
+    }
+}
+
+impl ZqSub<UBig> for ZqModulusOracle {
+    fn zq_sub(&self, a: &UBig, b: &UBig) -> UBig {
+        (a + &self.q - b) % &self.q
+    }
+}
+
+impl ZqNeg<UBig> for ZqModulusOracle {
+    fn zq_neg(&self, a: &UBig) -> UBig {
+        (&self.q - a) % &self.q
+    }
+}
+
+impl ZqMul<UBig> for ZqModulusOracle {
+    fn zq_mul(&self, a: &UBig, b: &UBig) -> UBig {
+        (a * b) % &self.q
+    }
+}
+
+impl ZqFromIBig<UBig> for ZqModulusOracle {
+    fn zq_from_ibig(&self, value: &IBig) -> UBig {
+        let q: IBig = IBig::from(self.q.clone());
+        UBig::try_from(((value % &q) + &q) % &q).expect("a residue is non-negative")
+    }
+}
+
+impl ZqToIBig<UBig> for ZqModulusOracle {
+    fn zq_to_ibig(&self, a: &UBig) -> IBig {
+        if *a > (&self.q >> 1) {
+            IBig::from(a.clone()) - IBig::from(self.q.clone())
+        } else {
+            IBig::from(a.clone())
         }
     }
 }

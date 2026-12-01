@@ -1,3 +1,5 @@
+use dashu_int::IBig;
+
 /// The degree of a precomputed negacyclic transform table over `Z/q`.
 ///
 /// ```text
@@ -58,4 +60,115 @@ pub trait ZqINTT<W>: ZqN {
 pub trait ZqNew<W>: ZqNTT<W> + ZqINTT<W> + Sized {
     /// Returns a table of degree `n` modulo `q` for the root `psi`.
     fn new(n: usize, q: &W, psi: &W) -> Self;
+}
+
+/// Modular addition on residues of a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqAdd::zq_add(a, b)
+/// class      basis
+/// mutation   none
+/// definition a + b mod q
+/// domain     a, b: residues in [0, q)
+/// ensures    returns the residue of a + b in [0, q)
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqAdd<W> {
+    /// Returns `a + b mod q`.
+    fn zq_add(&self, a: &W, b: &W) -> W;
+}
+
+/// Modular subtraction on residues of a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqSub::zq_sub(a, b)
+/// class      basis
+/// mutation   none
+/// definition a - b mod q
+/// domain     a, b: residues in [0, q)
+/// ensures    returns the residue of a - b in [0, q)
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqSub<W> {
+    /// Returns `a - b mod q`.
+    fn zq_sub(&self, a: &W, b: &W) -> W;
+}
+
+/// Modular negation on residues of a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqNeg::zq_neg(a)
+/// class      basis
+/// mutation   none
+/// definition -a mod q
+/// domain     a: a residue in [0, q)
+/// ensures    returns the residue of -a in [0, q)
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqNeg<W> {
+    /// Returns `-a mod q`.
+    fn zq_neg(&self, a: &W) -> W;
+}
+
+/// Modular multiplication on residues of a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqMul::zq_mul(a, b)
+/// class      basis
+/// mutation   none
+/// definition a b mod q
+/// domain     a, b: residues in [0, q)
+/// ensures    returns the residue of a b in [0, q)
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqMul<W> {
+    /// Returns `a b mod q`.
+    fn zq_mul(&self, a: &W, b: &W) -> W;
+}
+
+/// The residue of a signed integer modulo a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqFromIBig::zq_from_ibig(value)
+/// class      basis
+/// mutation   none
+/// definition value mod q
+/// domain     value: any integer
+/// ensures    returns the residue of value in [0, q)
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqFromIBig<W> {
+    /// Returns `value mod q`.
+    fn zq_from_ibig(&self, value: &IBig) -> W;
+}
+
+/// The centered integer of a residue of a precomputed modulus `q`.
+///
+/// ```text
+/// op         ZqToIBig::zq_to_ibig(a)
+/// class      basis
+/// mutation   none
+/// definition the integer congruent to a modulo q in (-q/2, q/2]
+/// domain     a: a residue in [0, q)
+/// ensures    returns that integer; zq_from_ibig of it returns a
+/// test       test_zq_arithmetic, test_zq_arithmetic_parity
+/// ```
+pub trait ZqToIBig<W> {
+    /// Returns the representative of `a` in `(-q/2, q/2]`.
+    fn zq_to_ibig(&self, a: &W) -> IBig;
+}
+
+/// Constructs a precomputed modulus over `Z/q` for the modular arithmetic of its residues.
+///
+/// ```text
+/// op         ZqModulusNew::new(q)
+/// class      support
+/// mutation   none
+/// domain     q: odd and greater than one
+/// ensures    returns the modulus q; panics outside the domain
+/// test       test_zq_modulus_new_rejects
+/// ```
+pub trait ZqModulusNew<W>: ZqAdd<W> + ZqSub<W> + ZqNeg<W> + ZqMul<W> + ZqFromIBig<W> + ZqToIBig<W> + Sized {
+    /// Returns the modulus `q`.
+    fn new(q: &W) -> Self;
 }
