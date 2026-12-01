@@ -1426,8 +1426,8 @@ pub fn test_linear_transformation_ct<BE, F, E>(
     ] {
         let label = format!("linear_transformation_ct {strategy:?}, key base2k {}", tsk_layout.base2k());
         let src = secret.encrypt(&a_re, &a_im, src_k, 1, &mut scratch.borrow());
-        let lt = b.build_transform(strategy, |re, im| {
-            secret.encrypt(re, im, diagonal_k, 1, &mut scratch.borrow())
+        let Ok(lt) = b.build_transform(strategy, |re, im| {
+            Ok::<_, std::convert::Infallible>(secret.encrypt(re, im, diagonal_k, 1, &mut scratch.borrow()))
         });
         let atks: HashMap<_, _> = lt
             .galois_elements(order)
@@ -1603,9 +1603,10 @@ pub fn test_linear_transformation_sum_ct<BE, F, E>(
         .iter()
         .zip([1, 0])
         .map(|(b, log_sparsity)| {
-            b.build_transform(strategy, |re, im| {
-                secret.encrypt(re, im, params.k, log_sparsity, &mut scratch.borrow())
-            })
+            let Ok(lt) = b.build_transform(strategy, |re, im| {
+                Ok::<_, std::convert::Infallible>(secret.encrypt(re, im, params.k, log_sparsity, &mut scratch.borrow()))
+            });
+            lt
         })
         .collect();
     let atks: HashMap<_, _> = lts[0]
@@ -1700,9 +1701,9 @@ pub fn test_linear_transformation_ct_rejects_foreign_layouts<BE, F, E>(
 {
     const OP: &str = "ckks_linear_transformation_eval_into";
     let p = &params;
-    let lt = complex_diagonals::<F>(&[0, 1, 2, 3, 4, 5], p.n / 2, 0)
+    let Ok(lt) = complex_diagonals::<F>(&[0, 1, 2, 3, 4, 5], p.n / 2, 0)
         .build_transform(LinearTransformationStrategy::Bsgs { giant_step: 2 }, |_, _| {
-            alloc_ct(p, module, p.k)
+            Ok::<_, std::convert::Infallible>(alloc_ct(p, module, p.k))
         });
     let plan = lt.index();
     let prepared = LinearTransformationPrepared::<BE, Standard>::alloc_prepared_from_index(

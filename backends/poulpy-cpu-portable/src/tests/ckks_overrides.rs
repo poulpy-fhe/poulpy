@@ -915,15 +915,15 @@ impl GLWECopy<OverrideBackend, Standard> for CoreQueryOverrides<'_> {
             .take_region(CORE_COPY_WORKSPACE + (layout.0.as_usize() + layout.1) * 64);
         GLWECopy::glwe_copy(self.module, res, a, &mut remaining)
     }
-    fn glwe_int_extract_tmp_bytes(&self, res_size: usize) -> usize {
-        <_ as GLWECopy<_, Standard>>::glwe_int_extract_tmp_bytes(self.module, res_size)
+    fn glwe_extract_int_tmp_bytes(&self) -> usize {
+        <_ as GLWECopy<_, Standard>>::glwe_extract_int_tmp_bytes(self.module)
     }
-    fn glwe_int_extract<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, OverrideBackend>)
+    fn glwe_extract_int<R, A>(&self, res: &mut R, a: &A, a_k: TorusPrecision, scratch: &mut ScratchArena<'_, OverrideBackend>)
     where
-        R: GLWEToBackendMut<OverrideBackend, Standard> + poulpy_core::layouts::IntPolyInfos,
+        R: GLWEToBackendMut<OverrideBackend, Standard> + IntPolyInfos,
         A: GLWEToBackendRef<OverrideBackend, Standard>,
     {
-        GLWECopy::glwe_int_extract(self.module, res, a, k, scratch)
+        GLWECopy::glwe_extract_int(self.module, res, a, a_k, scratch)
     }
 }
 
@@ -1246,33 +1246,23 @@ fn division_by_i_uses_negative_monomials_and_selected_core_workspaces() {
 }
 
 #[test]
-fn decrypt_query_uses_plaintext_allocation_width() {
+fn decrypt_query_is_the_full_plaintext_beside_its_steps() {
     use poulpy_ckks::api::CKKSDecryptOps;
     use poulpy_ckks::reference::CKKSPlaintextVecReference;
     use poulpy_core::{GLWEDecrypt, GLWEPlaintextBytesOf};
 
     let module = Module::<OverrideBackend>::new(64);
     let ct = module.ckks_ciphertext_alloc::<Standard>(16usize.into(), 64usize.into());
-    let narrow =
+    let pt =
         module.ckks_plaintext_alloc_from_slots::<Standard>(module.ckks_max_slots::<Standard>(), 16usize.into(), 64usize.into());
-    let mut wide =
-        module.ckks_plaintext_alloc_from_slots::<Standard>(module.ckks_max_slots::<Standard>(), 16usize.into(), 1024usize.into());
-    SetK::set_k(&mut wide, 32usize.into());
-    let expected = |pt_size: usize| {
+    assert_eq!(
+        <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &pt, &ct),
         module.glwe_plaintext_bytes_of_from_infos(&ct)
             + <Module<OverrideBackend> as GLWEDecrypt<OverrideBackend, Standard>>::glwe_decrypt_tmp_bytes(&module, &ct)
                 .max(<Module<OverrideBackend> as CKKSPlaintextVecReference<
                 OverrideBackend,
                 Standard,
-            >>::ckks_extract_pt_tmp_bytes_reference(&module, pt_size))
-    };
-    assert_eq!(
-        <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &wide, &ct),
-        expected(wide.max_size())
-    );
-    assert_eq!(
-        <Module<OverrideBackend> as CKKSDecryptOps<OverrideBackend, Standard>>::ckks_decrypt_tmp_bytes(&module, &narrow, &ct),
-        expected(narrow.max_size())
+            >>::ckks_extract_pt_tmp_bytes_reference(&module, pt.max_size()))
     );
 }
 

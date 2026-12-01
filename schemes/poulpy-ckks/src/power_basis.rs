@@ -492,26 +492,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn populated_powers_counts_the_replayed_schedule() {
-        for degree in 1..2048 {
-            for log_split in 1..9 {
-                for parity in [Parity::Even, Parity::Odd, Parity::Full] {
-                    for basis in [Basis::Monomial, Basis::Chebyshev] {
-                        let mut powers = BTreeSet::new();
-                        for n in bsgs_power_targets(degree, log_split, parity) {
-                            add(&mut powers, n, basis);
-                        }
-                        assert_eq!(
-                            populated_powers(degree, log_split, parity, basis),
-                            powers.len(),
-                            "degree {degree}, log_split {log_split}, {parity:?}, {basis:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
     /// One basis filled for two schedules counts each power once.
     #[test]
     fn populated_powers_union_counts_shared_powers_once() {

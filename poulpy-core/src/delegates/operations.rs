@@ -11,7 +11,7 @@ use crate::{
     },
     layouts::{
         Degree, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
-        GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+        GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, TorusPrecision,
     },
     oep::{
         GGLWECopyImpl, GGSWCopyImpl, GGSWRotateImpl, GLWEAddImpl, GLWECopyImpl, GLWEMulPlainImpl, GLWEMulPreparedPlainSumImpl,
@@ -128,15 +128,15 @@ impl_operations_delegate!(
     {
         BE::glwe_copy(self, res, a, scratch)
     },
-    fn glwe_int_extract_tmp_bytes(&self, res_size: usize) -> usize {
-        BE::glwe_int_extract_tmp_bytes(self, res_size)
+    fn glwe_extract_int_tmp_bytes(&self) -> usize {
+        BE::glwe_extract_int_tmp_bytes(self)
     },
-    fn glwe_int_extract<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
+    fn glwe_extract_int<R, A>(&self, res: &mut R, a: &A, a_k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
         A: GLWEToBackendRef<BE, Rg>,
     {
-        BE::glwe_int_extract(self, res, a, k, scratch)
+        BE::glwe_extract_int(self, res, a, a_k, scratch)
     }
 );
 
@@ -484,10 +484,10 @@ impl_operations_delegate!(
         &self,
         cnv_offset: usize,
         res: &mut R,
-        res_k: crate::layouts::TorusPrecision,
+        res_k: TorusPrecision,
         a: &AP,
         a_size: usize,
-        a_k: crate::layouts::TorusPrecision,
+        a_k: TorusPrecision,
         b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,

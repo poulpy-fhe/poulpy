@@ -204,26 +204,7 @@ fn pt_ct_muls_for_baby_step(degree: usize, parity: Parity) -> usize {
 }
 
 fn estimate_power_basis_muls(degree: usize, log_split: usize, parity: Parity, basis: Basis) -> usize {
-    if degree < 2 {
-        return 0;
-    }
-    let mut needed = std::collections::HashSet::<usize>::new();
-    let mut stack: Vec<usize> = bsgs_power_targets(degree, log_split, parity).collect();
-    while let Some(n) = stack.pop() {
-        if n <= 1 || !needed.insert(n) {
-            continue;
-        }
-        let (a, b) = split_degree(n);
-        stack.push(a);
-        stack.push(b);
-        if matches!(basis, Basis::Chebyshev) {
-            let c = a.abs_diff(b);
-            if c >= 2 {
-                stack.push(c);
-            }
-        }
-    }
-    needed.len()
+    bsgs_power_count(degree, log_split, parity, split_degree, basis)
 }
 
 /// Splits `coeffs` into its baby steps in evaluation order, `factorize` dividing a Chebyshev series by `T_n`: a
@@ -1478,17 +1459,32 @@ mod tests {
         );
     }
 
-    /// The entries generated for the BSGS targets under `split_degree` are the products core's estimate counts.
+    /// The entries generated for the BSGS targets under `split_degree` are those a replay of the splits reaches.
     #[test]
-    fn bsgs_power_count_matches_the_estimate() {
-        for basis in [Basis::Monomial, Basis::Chebyshev] {
-            for parity in [Parity::Even, Parity::Odd, Parity::Full] {
-                for log_split in 1..6 {
-                    for degree in 2..200 {
+    fn bsgs_power_count_counts_the_replayed_schedule() {
+        fn add(powers: &mut std::collections::BTreeSet<usize>, n: usize, basis: Basis) {
+            if n < 2 || !powers.insert(n) {
+                return;
+            }
+            let (a, b) = split_degree(n);
+            add(powers, a, basis);
+            add(powers, b, basis);
+            if basis == Basis::Chebyshev {
+                add(powers, a.abs_diff(b), basis);
+            }
+        }
+        for degree in 1..2048 {
+            for log_split in 1..9 {
+                for parity in [Parity::Even, Parity::Odd, Parity::Full] {
+                    for basis in [Basis::Monomial, Basis::Chebyshev] {
+                        let mut powers = std::collections::BTreeSet::new();
+                        for n in bsgs_power_targets(degree, log_split, parity) {
+                            add(&mut powers, n, basis);
+                        }
                         assert_eq!(
                             bsgs_power_count(degree, log_split, parity, split_degree, basis),
-                            estimate_power_basis_muls(degree, log_split, parity, basis),
-                            "degree={degree} log_split={log_split} {parity:?} {basis:?}"
+                            powers.len(),
+                            "degree {degree}, log_split {log_split}, {parity:?}, {basis:?}"
                         );
                     }
                 }

@@ -25,7 +25,7 @@ use crate::{
     glwe_right_operand_prepare_tmp_bytes,
     layouts::{
         Base2K, Degree, GGSWAlloc, GGSWAtViewMut, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintextAlloc, GLWEPlaintextLayout,
-        GLWETensorAlloc, GLWEToBackendMut, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+        GLWETensorAlloc, GLWEToBackendMut, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
     },
     test_suite::{
         parity::{ParityBackend, ParityShapes, poisoned_scratch, ref_glwe, unnormalized_twin, wide_twin},
@@ -757,6 +757,77 @@ pub fn test_glwe_copy_zero_parity<BR, BT, Rg: Ring>(
         |m, res, a, _, _| m.glwe_copy(res, a, &mut poisoned_scratch::<BR>(m.glwe_copy_tmp_bytes(res, a)).borrow()),
         |m, res, a, _, _| m.glwe_copy(res, a, &mut poisoned_scratch::<BT>(m.glwe_copy_tmp_bytes(res, a)).borrow()),
     );
+}
+
+/// Integer extraction from a plaintext and from a ciphertext's body, narrowed below their allocation, across
+/// destination radices and widths and precisions below, at and past the source's, into destinations holding other
+/// content.
+pub fn test_glwe_extract_int_parity<BR, BT, Rg: Ring>(
+    params: &TestParams,
+    shapes: &ParityShapes,
+    module_ref: &Module<BR>,
+    module_test: &Module<BT>,
+) where
+    BR: ParityBackend<Rg>,
+    BT: ParityBackend<Rg>,
+    BR::OwnedBuf: HostDataMut,
+    Module<BR>: GLWECopy<BR, Rg> + GLWEFill<BR, Rg>,
+    Module<BT>: GLWECopy<BT, Rg> + GLWEFill<BT, Rg>,
+    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
+    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
+{
+    assert!(params.n <= module_ref.n() && params.n <= module_test.n());
+    let (n, base2k) = (params.n, params.base2k);
+    let mut source = Source::new([71; 32]);
+    for rank in std::iter::once(0).chain(shapes.ranks.iter().copied()) {
+        for src_k in [base2k - 1, 2 * base2k + 1] {
+            // Allocated one limb wider than its `k`: the extraction reads its live limbs only.
+            let infos = GLWELayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                k: (src_k + base2k).into(),
+                rank: rank.into(),
+            };
+            let mut a_ref = ref_glwe(module_ref, &infos, &mut source);
+            let mut a_test = module_test.glwe_alloc_from_infos(&infos);
+            a_ref.transfer_into(&mut a_test);
+            a_ref.set_k(src_k.into());
+            a_test.set_k(src_k.into());
+            for res_base2k in [base2k - 1, base2k] {
+                for res_k in [base2k + 1, 2 * base2k] {
+                    let res_infos = GLWEPlaintextLayout {
+                        n: n.into(),
+                        base2k: res_base2k.into(),
+                        k: res_k.into(),
+                    };
+                    for a_k in [src_k - 1, src_k, src_k + base2k] {
+                        let mut out_ref = module_ref.glwe_plaintext_alloc_from_infos(&res_infos);
+                        module_ref.glwe_fill_from_source(&mut out_ref, &mut source);
+                        let mut out_test = module_test.glwe_plaintext_alloc_from_infos(&res_infos);
+                        out_ref.transfer_into(&mut out_test);
+                        module_ref.glwe_extract_int(
+                            &mut out_ref,
+                            &a_ref,
+                            a_k.into(),
+                            &mut poisoned_scratch::<BR>(module_ref.glwe_extract_int_tmp_bytes()).borrow(),
+                        );
+                        module_test.glwe_extract_int(
+                            &mut out_test,
+                            &a_test,
+                            a_k.into(),
+                            &mut poisoned_scratch::<BT>(module_test.glwe_extract_int_tmp_bytes()).borrow(),
+                        );
+                        let mut have = module_ref.glwe_plaintext_alloc_from_infos(&res_infos);
+                        out_test.transfer_into(&mut have);
+                        assert_eq!(
+                            out_ref.data, have.data,
+                            "glwe_extract_int: rank={rank} src_k={src_k} res_base2k={res_base2k} res_k={res_k} a_k={a_k}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Shift variants, including precision boundaries and shifts past the operand.

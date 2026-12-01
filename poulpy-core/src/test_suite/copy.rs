@@ -10,8 +10,10 @@ use poulpy_hal::{
 use crate::test_suite::poisoned_scratch;
 use crate::{
     GLWEAdd, GLWECopy, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
-    layouts::{GLWE, GLWEAlloc, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, IntPolyInfos, LWEInfos, SetK},
-    test_suite::noise::glwe_tensor::assert_canonical,
+    layouts::{
+        GLWE, GLWEAlloc, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, IntPolyInfos, LWEInfos, Rank, SetK,
+    },
+    test_suite::{decryption::panic_message, noise::glwe_tensor::assert_canonical},
 };
 
 /// Decode the centered digits independently of the normalization implementation.
@@ -34,10 +36,12 @@ fn digit_sum<Rg: Ring>(data: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, j: 
     value
 }
 
-/// The integer part of a plaintext scaled by `2^k`, at another radix and width: each coefficient, the integer the
-/// source's digits sum to at the width `k`, rounded where `k` is below the source's width, modulo the destination's
-/// encoded width, written canonical over stale digits; `k` the source's width copies its integer.
-pub fn test_glwe_int_extract<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
+/// The integer `round(a 2^a_k)` of a plaintext and of a rank-1 ciphertext's body, at another radix and width: each
+/// coefficient, the integer the source's live digits sum to, its dead limb ignored, rounded ties to even where `a_k`
+/// is below the live width, modulo the destination's encoded width, written canonical over stale digits; the body of
+/// the ciphertext gives the plaintext's bits. A source of another degree and an arena one byte short of the query are
+/// refused before any write.
+pub fn test_glwe_extract_int<BE: crate::test_suite::noise::TestBackend>(params: &TestParams, module: &Module<BE>)
 where
     BE::OwnedBuf: HostDataMut,
     for<'a> BE::BufRef<'a>: HostDataRef,
@@ -49,21 +53,28 @@ where
     let half = 1i64 << (base - 1);
     // Extremal digits, carries and both signs.
     let digits = [-half, -half + 1, -9, -8, -7, -1, 0, 1, 7, 8, 9, half - 1];
-    for src_k in [2 * base - 3, 2 * base] {
-        let mut src: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(base.into(), src_k.into());
-        let src_w = src.encoded_k().as_usize();
-        for limb in 0..src_w / base {
+    let tmp_bytes = module.glwe_extract_int_tmp_bytes();
+    // Three limbs, narrowed to one or two live ones: the dead limb holds digits the extraction must not read.
+    for src_k in [base - 2, 2 * base - 3] {
+        let mut src: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(base.into(), (3 * base).into());
+        let mut src_ct: GLWE<BE::OwnedBuf, BE::ZnxWord> = module.glwe_alloc(base.into(), (3 * base).into(), Rank(1));
+        for limb in 0..3 {
             for (j, coeff) in src.data.at_mut(0, limb).iter_mut().enumerate() {
                 *coeff = digits[(j + limb * 5) % digits.len()];
             }
+            src_ct.data.at_mut(0, limb).copy_from_slice(src.data.at(0, limb));
+            src_ct.data.at_mut(1, limb).fill(half - 1);
         }
-        // `round(a 2^k)` of the integer `m` the digits sum to at the width `src_w`, ties to even.
-        let integer = |j: usize, k: usize| {
+        src.set_k(src_k.into());
+        src_ct.set_k(src_k.into());
+        let src_w = src_k.div_ceil(base) * base;
+        // `round(a 2^a_k)` of the integer `m` the live digits sum to at the width `src_w`, ties to even.
+        let integer = |j: usize, a_k: usize| {
             let m = digit_sum(&src.data, 0, j, base, src_w);
-            if k >= src_w {
-                return m << (k - src_w);
+            if a_k >= src_w {
+                return m << (a_k - src_w);
             }
-            let shift = src_w - k;
+            let shift = src_w - a_k;
             let (floor, rem, half) = (m >> shift, m & ((1i128 << shift) - 1), 1i128 << (shift - 1));
             if rem > half || (rem == half && floor & 1 == 1) {
                 floor + 1
@@ -72,38 +83,77 @@ where
             }
         };
         for dst_base in [base - 1, base, base + 1] {
-            for dst_k in [base - 3, base, src_w, src_w + base] {
-                for k in [src_w - 3, src_w, src_w + base] {
-                    let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> =
-                        module.glwe_plaintext_alloc(dst_base.into(), dst_k.into());
+            for dst_k in [base - 3, 2 * base, 3 * base + 1] {
+                for a_k in [src_w - 3, src_w, src_w + base] {
+                    let stale = || {
+                        let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> =
+                            module.glwe_plaintext_alloc(dst_base.into(), dst_k.into());
+                        for limb in 0..dst.max_size() {
+                            dst.data.at_mut(0, limb).fill(half - 1);
+                        }
+                        dst
+                    };
+                    let (mut dst, mut from_ct) = (stale(), stale());
                     let dst_w = dst.encoded_k().as_usize();
                     // The exact decoding holds 127 bits.
-                    if dst_w.max(src_w).max(k) > 120 {
+                    if dst_w.max(src_w).max(a_k) > 120 {
                         continue;
                     }
-                    for limb in 0..dst.max_size() {
-                        dst.data.at_mut(0, limb).fill(half - 1);
-                    }
-                    let tmp_bytes = module.glwe_int_extract_tmp_bytes(dst.max_size());
-                    module.glwe_int_extract(&mut dst, &src, k, &mut poisoned_scratch::<BE>(tmp_bytes).borrow());
+                    module.glwe_extract_int(&mut dst, &src, a_k.into(), &mut poisoned_scratch::<BE>(tmp_bytes).borrow());
+                    module.glwe_extract_int(
+                        &mut from_ct,
+                        &src_ct,
+                        a_k.into(),
+                        &mut poisoned_scratch::<BE>(tmp_bytes).borrow(),
+                    );
+                    assert_eq!(
+                        from_ct.data, dst.data,
+                        "ciphertext body: src_k={src_k} dst_base={dst_base} dst_k={dst_k} a_k={a_k}"
+                    );
                     let bound = 1i64 << (dst_base - 1);
                     for j in 0..params.n {
                         assert_eq!(
                             numerator(&dst.data, 0, j, dst_base, dst_w),
-                            integer(j, k).rem_euclid(1i128 << dst_w),
-                            "src_k={src_k} dst_base={dst_base} dst_k={dst_k} k={k} j={j}"
+                            integer(j, a_k).rem_euclid(1i128 << dst_w),
+                            "src_k={src_k} dst_base={dst_base} dst_k={dst_k} a_k={a_k} j={j}"
                         );
                         for limb in 0..dst.max_size() {
                             let digit = dst.data.at(0, limb)[j];
                             assert!(
                                 (-bound..bound).contains(&digit),
-                                "non-canonical digit {digit}: dst_base={dst_base} dst_k={dst_k} k={k} limb={limb}"
+                                "non-canonical digit {digit}: dst_base={dst_base} dst_k={dst_k} a_k={a_k} limb={limb}"
                             );
                         }
                     }
                 }
             }
         }
+    }
+
+    let src: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(base.into(), base.into());
+    let other_degree: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
+        n: (module.n() / 2).into(),
+        base2k: base.into(),
+        k: base.into(),
+    });
+    let mut dst: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(base.into(), base.into());
+    dst.data.at_mut(0, 0).fill(half - 1);
+    let before = dst.data.to_owned_deep();
+    let mut refusals = vec![(&other_degree, tmp_bytes, "operand degrees differ")];
+    if tmp_bytes > 0 {
+        refusals.push((&src, tmp_bytes - 1, "glwe_extract_int: scratch below its query"));
+    }
+    for (a, bytes, message) in refusals {
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            module.glwe_extract_int(&mut dst, a, base.into(), &mut poisoned_scratch::<BE>(bytes).borrow())
+        }))
+        .expect_err(message);
+        assert_eq!(panic_message(&*refused), message);
+        assert_eq!(
+            dst.data.to_owned_deep(),
+            before,
+            "a refused extraction wrote its destination: {message}"
+        );
     }
 }
 

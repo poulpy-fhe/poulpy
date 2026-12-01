@@ -9,7 +9,7 @@ use poulpy_hal::layouts::{
 use crate::GLWELeftOperandRef;
 use crate::layouts::{
     Degree, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
-    GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+    GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, TorusPrecision,
 };
 
 /// Backend-provided GLWE-by-plaintext multiplication operations.
@@ -299,8 +299,8 @@ pub unsafe trait GLWETensoringImpl<Rg: Ring = Standard>: Backend {
 
     /// Scratch bound of [`Self::glwe_mul_relinearize`], [`Self::glwe_mul_relinearize_assign`],
     /// [`Self::glwe_square_relinearize`], [`Self::glwe_square_relinearize_assign`],
-    /// [`Self::glwe_mul_prepared_relinearize`] and [`Self::glwe_mul_prepared_relinearize_assign`]; may report less
-    /// than the reference, never less than the body takes.
+    /// [`Self::glwe_mul_prepared_relinearize`], [`Self::glwe_mul_prepared_relinearize_assign`] and
+    /// [`Self::glwe_mul_prepared_left_relinearize`]; may report less than the reference, never less than the body takes.
     fn glwe_mul_relinearize_tmp_bytes<R, B>(
         module: &Module<Self>,
         res: &R,
@@ -413,10 +413,10 @@ pub unsafe trait GLWETensoringImpl<Rg: Ring = Standard>: Backend {
         module: &Module<Self>,
         cnv_offset: usize,
         res: &mut R,
-        res_k: crate::layouts::TorusPrecision,
+        res_k: TorusPrecision,
         a: &AP,
         a_size: usize,
-        a_k: crate::layouts::TorusPrecision,
+        a_k: TorusPrecision,
         b: &B,
         tsk: &H,
         scratch: &mut ScratchArena<'_, Self>,
@@ -749,14 +749,19 @@ pub unsafe trait GLWECopyImpl<Rg: Ring = Standard>: Backend {
         R: GLWEToBackendMut<Self, Rg>,
         A: GLWEToBackendRef<Self, Rg>;
 
-    /// Scratch bound of [`Self::glwe_int_extract`]; may report less than the reference, never less than the body takes.
-    fn glwe_int_extract_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize;
+    /// Scratch bound of [`Self::glwe_extract_int`]; may report less than the reference, never less than the body takes.
+    fn glwe_extract_int_tmp_bytes(module: &Module<Self>) -> usize;
 
     /// Reproduces
-    /// [`glwe_int_extract_reference`](crate::reference::operations::GLWECopyReference::glwe_int_extract_reference) bit
-    /// for bit, within [`Self::glwe_int_extract_tmp_bytes`]; free in kernels and scratch use.
-    fn glwe_int_extract<R, A>(module: &Module<Self>, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, Self>)
-    where
+    /// [`glwe_extract_int_reference`](crate::reference::operations::GLWECopyReference::glwe_extract_int_reference) bit
+    /// for bit, within [`Self::glwe_extract_int_tmp_bytes`]; free in kernels and scratch use.
+    fn glwe_extract_int<R, A>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &A,
+        a_k: TorusPrecision,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
         R: GLWEToBackendMut<Self, Rg> + IntPolyInfos,
         A: GLWEToBackendRef<Self, Rg>;
 }

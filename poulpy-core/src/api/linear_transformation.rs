@@ -119,7 +119,8 @@ pub trait GLWELinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    /// Scratch bytes required by [`Self::glwe_linear_transformation_rhs_prepare`], `pt_infos` the narrowest diagonal.
+    /// Scratch bytes required by [`Self::glwe_linear_transformation_rhs_prepare`] and
+    /// [`Self::glwe_linear_transformation_rhs_prepare_diagonal`], `pt_infos` the narrowest diagonal.
     fn glwe_linear_transformation_rhs_prepare_tmp_bytes<P>(&self, pt_infos: &P) -> usize
     where
         P: GLWEInfos;
@@ -142,11 +143,13 @@ pub trait GLWELinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
 
     /// Encodes the diagonal `pt` of the giant step `giant` and the baby step `baby` into its pre-allocated `CnvPVecR`
     /// slot of `prepared`, as [`Self::glwe_linear_transformation_rhs_prepare`] encodes each diagonal of a
-    /// transformation, under its query: a caller staging one diagonal at a time prepares each in turn.
+    /// transformation, under [`Self::glwe_linear_transformation_rhs_prepare_tmp_bytes`]: a caller staging one
+    /// diagonal at a time prepares each in turn.
     ///
     /// # Panics
     ///
-    /// If `prepared` has no slot for the two steps, or `pt` is not of its `base2k`, `k`, degree and rank.
+    /// Before any write to `prepared`, if it has no slot for the two steps, or `pt` is not of its `base2k`, `k`, degree
+    /// and rank.
     fn glwe_linear_transformation_rhs_prepare_diagonal<P>(
         &self,
         prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,

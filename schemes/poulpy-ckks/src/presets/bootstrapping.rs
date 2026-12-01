@@ -65,8 +65,7 @@ use anyhow::{Context, Result, ensure};
 use poulpy_core::{
     Distribution,
     layouts::{
-        Base2K, BsgsRotations, Degree, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWELayout, LinearTransformationLayout, Rank,
-        TorusPrecision,
+        Base2K, Degree, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWELayout, LinearTransformationLayout, Rank, TorusPrecision,
     },
     security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
 };
@@ -713,7 +712,8 @@ impl BootstrappingPreset {
         for dft in transforms {
             let meta = dft.coeffs_meta();
             let diagonal_limbs = (meta.log_delta() + meta.log_budget()).div_ceil(base2k);
-            for (galois, giant_step) in dft.diagonal_galois(log_n).into_iter().zip(dft.schedule().giant_steps()) {
+            let factors = dft.diagonal_galois(log_n).into_iter().zip(dft.schedule().giant_steps());
+            for (factor, (galois, giant_step)) in factors.enumerate() {
                 // With the plan's own schedule: the tree of power-of-two keys switches more.
                 let index = LinearTransformationLayout {
                     galois,
@@ -722,17 +722,19 @@ impl BootstrappingPreset {
                 }
                 .index();
                 let diagonals: usize = index.index.iter().map(Vec::len).sum();
-                let giants = index.index.iter().filter(|babies| !babies.is_empty()).count();
-                let switches = match index.rotations {
-                    BsgsRotations::PerRotation => giants,
-                    BsgsRotations::PowersOfTwo { .. } => index.rotations.giant_key_switches(
+                // A factor on the raise switches every term from the raise secret, the identity's included; after
+                // the raise, the identity giant step stays under the dense secret and switches nothing.
+                let switches = if factor == 0 && dft.first_factor_on_raise() {
+                    diagonals
+                } else {
+                    index.rotations.giant_key_switches(
                         index
                             .giant_galois
                             .iter()
                             .zip(&index.index)
                             .filter(|(_, babies)| !babies.is_empty())
                             .map(|(&galois, _)| galois),
-                    ),
+                    )
                 };
                 products = products.max(diagonals * diagonal_limbs + switches * operand);
                 passes += 1;

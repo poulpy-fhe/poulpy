@@ -363,8 +363,9 @@ pub(crate) fn lt_uses<P: LtDiagonalMeta>(
 }
 
 /// The rotation keys poulpy-ckks looks up to evaluate `lt`, by its rotation schedule: the keys of its baby steps at
-/// `baby_k`, then those of its non-empty giant steps at `giant_k`, one per rotation for
-/// [`BsgsRotations::PerRotation`], the doubling passes' and the giant tree's for [`BsgsRotations::PowersOfTwo`].
+/// `baby_k`, then those of its non-empty giant steps at `giant_k`, one per non-identity rotation for
+/// [`BsgsRotations::PerRotation`](poulpy_core::layouts::BsgsRotations::PerRotation), the doubling passes' and the
+/// giant tree's for [`BsgsRotations::PowersOfTwo`](poulpy_core::layouts::BsgsRotations::PowersOfTwo).
 fn bsgs_uses<P>(
     lt: &LinearTransformation<P>,
     baby_k: TorusPrecision,

@@ -402,8 +402,12 @@ impl LinearTransformationLayout {
 
     /// The transformation on the schedule of [`Self::index`]: for each giant step `giant` and each of its baby steps
     /// `baby`, the diagonal `encode(giant, baby, diagonal)` returns, `diagonal` the Galois element of the layout's
-    /// diagonal they cover, `giant` composed with `baby`, its rotation taken modulo `slots`. `encode` pre-rotates that
-    /// diagonal by the inverse of `giant`, as the evaluation reads it. Returns the first error of `encode`.
+    /// diagonal they cover, `giant` composed with `baby`, its rotation taken modulo `slots`. The caller's `encode`
+    /// pre-rotates that diagonal by the inverse of `giant`, as the evaluation reads it.
+    ///
+    /// # Errors
+    ///
+    /// The first error of `encode`, which ends the build.
     pub fn build_transform<P, E>(
         &self,
         mut encode: impl FnMut(i64, i64, i64) -> Result<P, E>,

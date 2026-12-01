@@ -83,11 +83,11 @@ where
 }
 
 pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
-    fn ckks_extract_pt_tmp_bytes_reference(&self, res_size: usize) -> usize
+    fn ckks_extract_pt_tmp_bytes_reference(&self, _res_size: usize) -> usize
     where
         Self: GLWECopy<BE, Rg>,
     {
-        self.glwe_int_extract_tmp_bytes(res_size)
+        self.glwe_extract_int_tmp_bytes()
     }
 
     fn ckks_extract_pt_reference<D, S>(&self, dst: &mut D, src: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
@@ -127,7 +127,7 @@ pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
         let src_log_budget = src.k().as_usize().saturating_sub(ckks_log_delta(&src_meta));
         let available = src_log_budget + dst.log_delta();
         // Validity is checked against the meaningful (effective) precision; the
-        // physical `max_k` integer-poly width is truncated by the shift below.
+        // physical `max_k` integer-poly width is truncated by the extraction below.
         let dst_effective_k = dst.log_delta() + dst.log_budget();
         if available < dst_effective_k {
             return Err(crate::CKKSCompositionError::PlaintextAlignmentImpossible {
@@ -139,7 +139,7 @@ pub trait CKKSPlaintextVecReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
             .into());
         }
         // The integer part of the source at the destination's scale: `round(src 2^available)`.
-        self.glwe_int_extract(dst, src, available, scratch);
+        self.glwe_extract_int(dst, src, available.into(), scratch);
         Ok(())
     }
 }

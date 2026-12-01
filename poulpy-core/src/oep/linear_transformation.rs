@@ -100,8 +100,9 @@ pub unsafe trait GLWELinearTransformationImpl<Rg: Ring = Standard>: Backend {
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    /// Scratch bound of [`Self::glwe_linear_transformation_rhs_prepare`]; may report less than the reference, never
-    /// less than the body takes.
+    /// Scratch bound of [`Self::glwe_linear_transformation_rhs_prepare`] and
+    /// [`Self::glwe_linear_transformation_rhs_prepare_diagonal`]; may report less than the reference, never less than
+    /// either body takes.
     fn glwe_linear_transformation_rhs_prepare_tmp_bytes<P>(module: &Module<Self>, pt_infos: &P) -> usize
     where
         P: GLWEInfos;

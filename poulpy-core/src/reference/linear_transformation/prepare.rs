@@ -12,7 +12,7 @@
 
 use poulpy_hal::layouts::CnvPVecRToBackendMut;
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecAlloc, CnvPVecBytesOf},
+    api::{CnvOps, CnvPVecAlloc},
     layouts::{Backend, PrepareHint, Ring, ScratchArena},
 };
 
@@ -76,31 +76,6 @@ impl<BE: Backend, Rg: Ring> LinearTransformation<PreparedDiagonal<BE::OwnedBuf, 
             rotations: index.rotations,
             giant_steps,
         }
-    }
-
-    /// The bytes [`Self::alloc_prepared_from_index`] allocates for `index` and diagonals of the layout of `pt_infos`.
-    ///
-    /// # Panics
-    ///
-    /// When the count overflows `usize`.
-    pub fn bytes_of_prepared_from_index<M, P>(module: &M, index: &LinearTransformationPlan, pt_infos: &P) -> usize
-    where
-        M: CnvPVecBytesOf + ?Sized,
-        P: GLWEInfos,
-    {
-        let diagonal: usize = module.cnv_pvec_right_bytes_of(
-            pt_infos.n().as_usize().max(BE::MIN_DEGREE),
-            pt_infos.rank().as_usize() + 1,
-            pt_infos.size(),
-            PrepareHint::Reuse,
-        );
-        index
-            .index
-            .iter()
-            .map(Vec::len)
-            .sum::<usize>()
-            .checked_mul(diagonal)
-            .expect("bytes_of_prepared_from_index: the byte count overflows usize")
     }
 
     /// Sets the scheme's claim on every diagonal; called by the scheme layer during the populate step.
@@ -171,9 +146,11 @@ pub fn glwe_linear_transformation_rhs_prepare_reference<BE, M, P, Rg: Ring>(
     }
 }
 
-/// Reference impl: encodes the diagonal `pt` of the giant step `giant` and the baby step `baby` into its
-/// pre-allocated `CnvPVecR` slot in `prepared`, as [`glwe_linear_transformation_rhs_prepare_reference`] encodes each
-/// diagonal of a transformation.
+/// Reference body of
+/// [`GLWELinearTransformationImpl::glwe_linear_transformation_rhs_prepare_diagonal`](crate::oep::GLWELinearTransformationImpl::glwe_linear_transformation_rhs_prepare_diagonal),
+/// forwarded to by `impl_glwe_linear_transformation_reference_full!`: encodes the diagonal `pt` of the giant step
+/// `giant` and the baby step `baby` into its pre-allocated `CnvPVecR` slot in `prepared`, as
+/// [`glwe_linear_transformation_rhs_prepare_reference`] encodes each diagonal of a transformation.
 pub fn glwe_linear_transformation_rhs_prepare_diagonal_reference<BE, M, P, Rg: Ring>(
     module: &M,
     prepared: &mut LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>>,

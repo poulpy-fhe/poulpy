@@ -229,11 +229,15 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
     /// degree that holds one period, the same value under the ring embedding
     /// as the dense encoding, one degree for the whole transformation. The
     /// pre-rotation keeps every period.
-    pub fn build_transform<P>(
+    ///
+    /// # Errors
+    ///
+    /// The first error of `encode`, which ends the build.
+    pub fn build_transform<P, E>(
         &self,
         strategy: LinearTransformationStrategy,
-        mut encode: impl FnMut(&[T], &[T]) -> P,
-    ) -> LinearTransformation<P> {
+        mut encode: impl FnMut(&[T], &[T]) -> Result<P, E>,
+    ) -> Result<LinearTransformation<P>, E> {
         // Every diagonal is encoded on the map's period; an absent part is the
         // constant zero, whose period is one.
         let period = self.period();
@@ -245,15 +249,14 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
             slots: self.slots(),
             strategy,
         };
-        let Ok(lt) = layout.build_transform(|giant, _, d| {
+        layout.build_transform(|giant, _, d| {
             let inverse = galois_inverse(giant);
             let dre = self.re.get(d).map_or(&zero_block[..], |v| v.as_slice());
             let dim = self.im.get(d).map_or(&zero_block[..], |v| v.as_slice());
             Diagonals::rotate_slots_into(dre, inverse, &mut pre_re);
             Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
-            Ok::<_, std::convert::Infallible>(encode(&pre_re, &pre_im))
-        });
-        lt
+            encode(&pre_re, &pre_im)
+        })
     }
 }
 
