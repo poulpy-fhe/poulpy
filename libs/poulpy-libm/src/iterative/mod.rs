@@ -6,14 +6,12 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, SetCKKSInfos,
+    CKKSCtBounds, SetCKKSInfos,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCopyOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
@@ -124,7 +122,7 @@ pub trait CKKSInverseDomainOps<BE: Backend, Rg: Ring = Standard> {
     where
         C: CKKSCtBounds,
         N: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Compresses `ct` to `[-1, 1]` and writes its factor to `norm`.
@@ -154,10 +152,10 @@ pub trait CKKSInverseDomainOps<BE: Backend, Rg: Ring = Standard> {
 
     /// Scratch bytes for [`Self::ckks_inverse_positive_domain_assign`], [`Self::ckks_inverse_negative_domain_assign`] and
     /// [`Self::ckks_inverse_full_domain_assign`].
-    fn ckks_inverse_domain_tmp_bytes<C, P, T, K>(&self, ct: &C, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_inverse_domain_tmp_bytes<C, F, P, T, K>(&self, ct: &C, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         C: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -363,7 +361,7 @@ where
     where
         C: CKKSCtBounds,
         N: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         // The compressed copy, the factor and five terms, each with the layout of `ct`.
@@ -433,10 +431,10 @@ where
         })
     }
 
-    fn ckks_inverse_domain_tmp_bytes<C, P, T, K>(&self, ct: &C, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_inverse_domain_tmp_bytes<C, F, P, T, K>(&self, ct: &C, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         C: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
@@ -444,7 +442,7 @@ where
         2 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(ct))
             + self
                 .ckks_goldschmidt_division_assign_tmp_bytes(ct, tsk)
-                .max(ckks_sign_tmp_bytes::<Rg, _>(self, ct, ct, coeff_prec, tsk, keys))
+                .max(ckks_sign_tmp_bytes::<Rg, _, _, _>(self, ct, ct, composite, tsk, keys))
                 .max(self.ckks_mul_tmp_bytes(ct, ct, ct, tsk))
                 .max(self.ckks_copy_tmp_bytes(ct, ct))
     }

@@ -15,16 +15,16 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 use crate::{
     CKKSCtBounds, SetCKKSInfos, SlotsKind,
     api::{
-        Basis, CKKSAddOps, CKKSComplexPolynomialEvaluationOps, CKKSConjugateOps, CKKSCopyOps, CKKSEvalModOps, CKKSMulOps,
-        CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
+        Basis, CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEvalModOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps,
+        CKKSPow2Ops, CKKSSubOps,
     },
     layouts::{
-        CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextOwned, EncodedLut, ScratchArenaTakeCKKSCiphertext,
-        eval_mod::EvalMod, functional_bootstrapping::DoubleAngleChain,
+        CKKSCiphertextViewMut, CKKSPlaintextOwned, EncodedLut, ScratchArenaTakeCKKSCiphertext, eval_mod::EvalMod,
+        functional_bootstrapping::DoubleAngleChain,
     },
     numerics::CKKSFloat,
-    polynomial::{BSGSPolynomial, ComplexBSGSPolynomial, ComplexPolynomial, Polynomial},
-    power_basis::{CKKSPowerBasisGen, PowerBasis},
+    polynomial::{BSGSPolynomial, ComplexPolynomial, Polynomial},
+    power_basis::{PowerBasis, populate_in},
 };
 
 /// Builds the LUT power series `Σ (α_k/2)·E^k`; `T + conj(T)` recovers the
@@ -82,15 +82,14 @@ pub(crate) fn ckks_eval_lut<BE, F, K, C, R, H>(
     res: &mut R,
     ct: &C,
     eval_exp: &EvalMod<F, CKKSPlaintextOwned<BE>>,
-    lut: &ComplexBSGSPolynomial<CKKSPlaintextOwned<BE>>,
+    lut: &BSGSPolynomial<CKKSPlaintextOwned<BE>>,
     conj_key: &K,
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
     BE: Backend,
-    Module<BE>:
-        CKKSEvalModOps<BE> + CKKSComplexPolynomialEvaluationOps<BE> + CKKSConjugateOps<BE> + CKKSAddOps<BE> + GLWECopy<BE>,
+    Module<BE>: CKKSEvalModOps<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSConjugateOps<BE> + CKKSAddOps<BE> + GLWECopy<BE>,
     K: GetAutomorphismKey<BE>,
     C: GLWEToBackendRef<BE> + CKKSCtBounds,
     R: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
@@ -117,7 +116,7 @@ where
             input.set_meta(ct.meta());
             module.ckks_eval_mod(&mut e_x, &mut input, eval_exp, tsk, &mut scratch)
         })?;
-        module.ckks_eval_poly_complex_const_coeffs(res, &e_x, lut, tsk, &mut scratch)
+        module.ckks_eval_poly(res, &e_x, lut, tsk, &mut scratch)
     })?;
     scratch.scope(|scratch| {
         let (mut conj, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, res.meta());
@@ -130,23 +129,43 @@ where
     Ok(())
 }
 
+/// Whether a batch of `luts` shares one power basis, [`ckks_lut_power_basis`]: two general LUTs or more.
+pub(crate) fn lut_batch_shares_basis<P>(luts: &[EncodedLut<P>]) -> bool {
+    luts.len() > 1 && luts.iter().all(|lut| lut.general_series().is_some())
+}
+
+/// The ciphertexts [`ckks_lut_power_basis`] carves for `luts`: the exponential and every power the union of their
+/// schedules adds to it.
+pub(crate) fn lut_power_basis_count<P>(luts: &[EncodedLut<P>]) -> usize {
+    let Some(head) = luts.iter().find_map(EncodedLut::general_series) else {
+        return 0;
+    };
+    let schedules = luts
+        .iter()
+        .filter_map(EncodedLut::general_series)
+        .map(|s| (s.degree(), s.log_split(), s.parity()));
+    1 + crate::power_basis::populated_powers_union(schedules, head.basis())
+}
+
 /// Builds the shared `E(x) = exp(2πi·x)` power basis for a batch of general
-/// LUTs: one EvalMod, then the union of every LUT's baby-step schedule.
+/// LUTs: one EvalMod, then the union of every LUT's baby-step schedule, the
+/// exponential and every power carved from `scratch`, of which it returns what
+/// is left.
 ///
 /// LUTs with the same length share a message modulus, but their coefficient
 /// parity (and, for some split strategies, their BSGS split) can still differ,
 /// so the populated schedule must not depend on which LUT happens to be first.
-pub(crate) fn ckks_lut_power_basis<BE, F, C, H>(
+pub(crate) fn ckks_lut_power_basis<'a, BE, F, C, H>(
     module: &Module<BE>,
     ct: &mut C,
     layout: &GLWELayout,
     eval_exp: &EvalMod<F, CKKSPlaintextOwned<BE>>,
     luts: &[EncodedLut<CKKSPlaintextOwned<BE>>],
     tsk: &H,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<PowerBasis<CKKSCiphertextOwned<BE>>>
+    scratch: ScratchArena<'a, BE>,
+) -> Result<(PowerBasis<CKKSCiphertextViewMut<'a, BE>>, ScratchArena<'a, BE>)>
 where
-    BE: Backend,
+    BE: Backend + 'a,
     Module<BE>: CKKSEvalModOps<BE>
         + CKKSPolynomialEvaluationOps<BE>
         + CKKSAddOps<BE>
@@ -154,7 +173,6 @@ where
         + CKKSMulOps<BE>
         + CKKSPow2Ops<BE>
         + CKKSSubOps<BE>
-        + CKKSCiphertextAlloc<BE>
         + GLWENormalize<BE>,
     C: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds,
     H: GetTensorKey<BE>,
@@ -166,40 +184,54 @@ where
                 .ok_or_else(|| anyhow!("ckks_lut_power_basis: shared evaluation supports general LUTs only"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let head = &series
+    let head = series
         .first()
-        .ok_or_else(|| anyhow!("ckks_lut_power_basis: at least one LUT is required"))?
-        .re;
+        .ok_or_else(|| anyhow!("ckks_lut_power_basis: at least one LUT is required"))?;
 
-    let mut x1 = module.ckks_ciphertext_alloc_from_glwe_infos(&GLWELayout {
-        rank: Rank(1),
-        ..*layout
-    });
-    module.ckks_eval_mod(&mut x1, ct, eval_exp, tsk, scratch)?;
-    let mut power_basis = PowerBasis::new(head.basis(), x1);
     for lut in &series {
         ensure!(
-            lut.re.basis() == head.basis(),
+            lut.basis() == head.basis(),
             "ckks_lut_power_basis: all LUTs must use the same polynomial basis"
         );
-        power_basis.populate(lut.re.degree(), lut.re.log_split(), lut.re.parity(), module, tsk, scratch)?;
     }
-    Ok(power_basis)
+    let (mut x1, mut scratch) = scratch.take_ckks_ciphertext_scratch(
+        &GLWELayout {
+            rank: Rank(1),
+            ..*layout
+        },
+        Default::default(),
+    );
+    module.ckks_eval_mod(&mut x1, ct, eval_exp, tsk, &mut scratch)?;
+    let mut power_basis = PowerBasis::new(head.basis(), x1);
+    for lut in &series {
+        scratch = populate_in(
+            &mut power_basis,
+            lut.degree(),
+            lut.log_split(),
+            lut.parity(),
+            module,
+            tsk,
+            false,
+            scratch,
+        )?;
+    }
+    Ok((power_basis, scratch))
 }
 
 /// Evaluates one general LUT against a [`ckks_lut_power_basis`] result.
-pub(crate) fn ckks_eval_lut_from_basis<BE, K, R, H>(
+pub(crate) fn ckks_eval_lut_from_basis<BE, A, K, R, H>(
     module: &Module<BE>,
     res: &mut R,
     lut: &EncodedLut<CKKSPlaintextOwned<BE>>,
-    power_basis: &PowerBasis<CKKSCiphertextOwned<BE>>,
+    power_basis: &PowerBasis<A>,
     conj_key: &K,
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
     BE: Backend,
-    Module<BE>: CKKSComplexPolynomialEvaluationOps<BE> + CKKSConjugateOps<BE> + CKKSAddOps<BE>,
+    Module<BE>: CKKSPolynomialEvaluationOps<BE> + CKKSConjugateOps<BE> + CKKSAddOps<BE>,
+    A: GLWEToBackendRef<BE> + CKKSCtBounds + poulpy_core::layouts::BSGSMeta,
     K: GetAutomorphismKey<BE>,
     R: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
     H: GetTensorKey<BE>,
@@ -207,13 +239,7 @@ where
     let series = lut
         .general_series()
         .ok_or_else(|| anyhow!("ckks_eval_lut_from_basis: shared evaluation supports general LUTs only"))?;
-    module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(
-        res,
-        power_basis,
-        series,
-        tsk,
-        scratch,
-    )?;
+    module.ckks_eval_poly_from_power_basis::<_, _, A, _, _>(res, power_basis, series, tsk, scratch)?;
     let layout = GLWELayout {
         n: res.n(),
         base2k: res.base2k(),
@@ -312,7 +338,7 @@ where
     R: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos + SetBSGSMeta,
     H: GetTensorKey<BE>,
 {
-    module.ckks_eval_poly_real_const_coeffs(res, ct, cos_bsgs, tsk, scratch)?;
+    module.ckks_eval_poly(res, ct, cos_bsgs, tsk, scratch)?;
     let Some(chain) = chain else {
         return Ok(());
     };

@@ -195,7 +195,7 @@ setup-f128-evalmod-CosHK-plaintexts 33edb41c098eb69c
 setup-f128-evalmod-CosHK-polynomial ce7a76daddc721fc
 setup-f128-evalmod-CosHKEven-plaintexts 674d46415af85b69
 setup-f128-evalmod-CosHKEven-polynomial e119c26f18014bed
-setup-f128-evalmod-ExpCmplx-plaintexts b6ed6959410af8f1
+setup-f128-evalmod-ExpCmplx-plaintexts 01c010cec7bd89f5
 setup-f128-evalmod-ExpCmplx-polynomial 9bcf51f0bc64a79d
 setup-f128-evalmod-SinCheby-plaintexts 1d0cfbf1ab962c12
 setup-f128-evalmod-SinCheby-polynomial 080e498ca182cf87
@@ -216,7 +216,7 @@ setup-f32-evalmod-CosHK-plaintexts f92c877e692c0454
 setup-f32-evalmod-CosHK-polynomial 8be3717a9ab9ca71
 setup-f32-evalmod-CosHKEven-plaintexts cc90f073ce02b82e
 setup-f32-evalmod-CosHKEven-polynomial cd92b168e6184e36
-setup-f32-evalmod-ExpCmplx-plaintexts 206a35ac4e2488fd
+setup-f32-evalmod-ExpCmplx-plaintexts c47094169cbfba11
 setup-f32-evalmod-ExpCmplx-polynomial b1223ca36089199b
 setup-f32-evalmod-SinCheby-plaintexts f83ec0f5e5f7b737
 setup-f32-evalmod-SinCheby-polynomial 14a253f7708e5c51
@@ -237,7 +237,7 @@ setup-f64-evalmod-CosHK-plaintexts c74f19ae4f28f48a
 setup-f64-evalmod-CosHK-polynomial 041b1e3a9f6b9d47
 setup-f64-evalmod-CosHKEven-plaintexts 0a31800a738fbb95
 setup-f64-evalmod-CosHKEven-polynomial 5e617e37ed299071
-setup-f64-evalmod-ExpCmplx-plaintexts b93c3f5d217c7f15
+setup-f64-evalmod-ExpCmplx-plaintexts 0ad8cd38cdd5b201
 setup-f64-evalmod-ExpCmplx-polynomial 3e612a55595de911
 setup-f64-evalmod-SinCheby-plaintexts 2e8797b4e153f537
 setup-f64-evalmod-SinCheby-polynomial 4ca82bc83689b7e6

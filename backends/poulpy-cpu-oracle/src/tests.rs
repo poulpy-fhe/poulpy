@@ -515,13 +515,14 @@ poulpy_core::core_parity_test_suite! {
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
         glwe_external_product => poulpy_core::test_suite::parity::test_glwe_external_product_parity,
         glwe_copy_zero => poulpy_core::test_suite::parity::test_glwe_copy_zero_parity,
+        glwe_extract_int => poulpy_core::test_suite::parity::test_glwe_extract_int_parity,
         glwe_multiplication => poulpy_core::test_suite::parity::test_glwe_multiplication_parity,
         glwe_mul_plain_plaintext_degree => poulpy_core::test_suite::parity::test_glwe_mul_plain_plaintext_degree_parity,
         glwe_mul_plain_sum => poulpy_core::test_suite::parity::test_glwe_mul_plain_sum_parity,
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
-        polynomial_evaluation => poulpy_core::test_suite::parity::test_polynomial_evaluation_parity,
+        glwe_eval_factored => poulpy_core::test_suite::parity::test_glwe_eval_factored_parity,
         glwe_trace => poulpy_core::test_suite::parity::test_glwe_trace_parity,
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
@@ -643,13 +644,14 @@ poulpy_core::core_parity_test_suite! {
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
         glwe_external_product => poulpy_core::test_suite::parity::test_glwe_external_product_parity,
         glwe_copy_zero => poulpy_core::test_suite::parity::test_glwe_copy_zero_parity,
+        glwe_extract_int => poulpy_core::test_suite::parity::test_glwe_extract_int_parity,
         glwe_multiplication => poulpy_core::test_suite::parity::test_glwe_multiplication_parity,
         glwe_mul_plain_plaintext_degree => poulpy_core::test_suite::parity::test_glwe_mul_plain_plaintext_degree_parity,
         glwe_mul_plain_sum => poulpy_core::test_suite::parity::test_glwe_mul_plain_sum_parity,
         gadget_external_product => poulpy_core::test_suite::parity::test_gadget_external_product_parity,
         gadget_conversion => poulpy_core::test_suite::parity::test_gadget_conversion_parity,
         gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
-        polynomial_evaluation => poulpy_core::test_suite::parity::test_polynomial_evaluation_parity,
+        glwe_eval_factored => poulpy_core::test_suite::parity::test_glwe_eval_factored_parity,
         glwe_trace => poulpy_core::test_suite::parity::test_glwe_trace_parity,
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
@@ -697,9 +699,11 @@ mod bin_fhe_tests {
 
 mod zq {
     use dashu_int::UBig;
-    use poulpy_hal::test_suite::zq::{test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length};
+    use poulpy_hal::test_suite::zq::{
+        test_zq_arithmetic, test_zq_modulus_new_rejects, test_zq_new_rejects, test_zq_ntt, test_zq_ntt_rejects_wrong_length,
+    };
 
-    use crate::ZqOracle;
+    use crate::{ZqModulusOracle, ZqOracle};
 
     #[test]
     fn test_zq_ntt_oracle() {
@@ -714,6 +718,16 @@ mod zq {
     #[test]
     fn test_zq_new_rejects_oracle() {
         test_zq_new_rejects::<UBig, ZqOracle>();
+    }
+
+    #[test]
+    fn test_zq_arithmetic_oracle() {
+        test_zq_arithmetic::<UBig, ZqModulusOracle>();
+    }
+
+    #[test]
+    fn test_zq_modulus_new_rejects_oracle() {
+        test_zq_modulus_new_rejects::<UBig, ZqModulusOracle>();
     }
 }
 

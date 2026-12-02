@@ -1,41 +1,48 @@
+use std::collections::HashMap;
+
 use crate::{Scale, ckks_log_delta};
 use poulpy_core::{
     layouts::GLWETensorKeyPrepared,
     layouts::{
-        GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
+        BSGSProgram, BackendGLWEAutomorphismKeyPrepared, GGLWEInfos, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef,
+        IntPolyInfos, LWEInfos, prepared::GLWETensorKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ReimFFT, ReimIFFT, ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, Ring, Standard},
+    layouts::{HostBytesBackend, Module, Ring, ScratchArena, Standard},
 };
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSResult, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    api::{BSGSPolynomialInfos, CKKSComplexPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps},
+    api::{BSGSPolynomialInfos, CKKSFactoredPolynomialEvaluationOps, CKKSMulOps, CKKSPolynomialEvaluationOps},
     error::DIVISOR,
     layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, CKKSPlaintextVecHostCodec},
     polynomial::{
-        BSGSPolynomial, Basis, CKKSPolynomialEncode, ComplexBSGSPolynomial, ComplexPolynomial, DEFAULT_SPLIT_STRATEGY, Parity,
-        Polynomial, PolynomialInputTransform, SplitStrategy,
+        BSGSPolynomial, Basis, CKKSFactoredPolynomialEncode, CKKSPolynomialEncode, ComplexPolynomial, DEFAULT_SPLIT_STRATEGY,
+        EncodedFactoredPolynomial, Factor, FactorStep, FactorUpdate, FactoredPolynomial, Parity, Polynomial,
+        PolynomialInputTransform, SplitStrategy,
     },
     power_basis::{CKKSPowerBasisGen, CKKSPowerBasisInsert, PowerBasis},
+    prelude::CKKSEncodingOps,
     test_suite::CKKSTestParams,
     test_suite::reference_encoder::ReferenceEncoder,
 };
 
 use super::helpers::{
     PT_PREC, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, alloc_ct, alloc_scratch,
-    assert_ckks_error, assert_decrypt_precision, ckks_encrypt, ckks_encrypt_with_prec, ckks_pt_cst_full, ckks_spec, dirty_ct,
-    gen_sk_with_raw, gen_tsk, precision_at, quantized_const, quantized_slots, test_vector_1, upload_pt,
+    assert_ckks_error, assert_ckks_internal, assert_ct_meta, assert_decrypt_precision, assert_invalid_operand,
+    assert_precision_for_log_delta, ckks_encrypt, ckks_encrypt_with_prec, ckks_pt_cst_full, ckks_spec, dirty_ct, gen_sk_with_raw,
+    gen_tsk, precision_at, quantized_const, quantized_slots, test_vector_1, upload_pt,
 };
 use super::parity::helpers::{snapshot, with_scratch};
+use super::replicated::{LOG_DELTA, PolynomialSetup, decrypt_batch, encrypt_batch, layout, polynomial_setup};
 use crate::SlotsKind;
 use crate::api::CKKSAllOpsTmpBytes;
-use crate::layouts::CKKSCiphertextAlloc;
+use crate::layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc};
 
-/// The documented query of polynomial evaluation and of the power basis it builds: the shared all-operations bound.
-fn poly_scratch_bytes<BE, Rg: Ring>(params: &CKKSTestParams, module: &Module<BE>) -> usize
+/// The documented query of a power basis: the shared all-operations bound, at the test layout.
+fn basis_scratch_bytes<BE, Rg: Ring>(params: &CKKSTestParams, module: &Module<BE>) -> usize
 where
     BE: TestContextBackend,
     Module<BE>: TestContextSharedModule<BE, Rg>,
@@ -43,6 +50,32 @@ where
     let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Rg>(&params.glwe_layout());
     ct.set_meta(params.prec().meta);
     module.ckks_all_ops_tmp_bytes(&ct, &PT_PREC, &params.tsk_layout())
+}
+
+/// Asserts that `eval` of a polynomial into `res` refuses an arena one byte below `bytes`, its query, with the
+/// `Internal` arena refusal of `op`, before writing `res`.
+fn assert_refuses_below_query<BE>(
+    label: &str,
+    op: &str,
+    bytes: usize,
+    res: &mut CKKSCiphertextOwned<BE, Standard>,
+    eval: impl FnOnce(&mut CKKSCiphertextOwned<BE, Standard>, &mut ScratchArena<'_, BE>) -> CKKSResult<()>,
+) where
+    BE: TestContextBackend,
+    CKKSCiphertextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard>,
+{
+    let before = snapshot::<BE, _, Standard>(res);
+    let err = with_scratch::<BE, _>(bytes - 1, |s| eval(res, s)).expect_err("an arena below the query");
+    assert_ckks_internal(
+        label,
+        &err,
+        &format!("{op} needs a scratch arena of {bytes} bytes, got {}", bytes - 1),
+    );
+    assert_eq!(
+        snapshot::<BE, _, Standard>(res),
+        before,
+        "{label}: the arena refusal wrote res"
+    );
 }
 
 /// Asserts the eval consumed exactly `bsgs.consumed_bits(input_ld, coeff_ld)`
@@ -194,19 +227,6 @@ where
     poly.map_baby_steps_ref(|pt| upload_pt(module, pt))
 }
 
-fn upload_complex_bsgs<BE, Rg: Ring>(
-    module: &Module<BE>,
-    poly: &ComplexBSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend, Rg>>,
-) -> ComplexBSGSPolynomial<CKKSPlaintextOwned<BE, Rg>>
-where
-    BE: TestContextBackend,
-    for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
-    for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextSharedModule<BE, Rg>,
-{
-    poly.map_baby_steps_ref(|pt| upload_pt(module, pt))
-}
-
 pub fn test_power_basis_populate_degree7<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -251,7 +271,7 @@ pub fn test_power_basis_populate_degree7<BE, F, E>(
         &mut scratch.borrow(),
     );
     let mut power_basis = PowerBasis::new(Basis::Monomial, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         power_basis.populate(7, 2, Parity::Full, module, &tsk, s)
     })
     .expect("populate power basis for degree 7");
@@ -320,7 +340,7 @@ pub fn test_power_basis_populate_chebyshev_degree7<BE, F, E>(
         &mut scratch.borrow(),
     );
     let mut power_basis = PowerBasis::new(Basis::Chebyshev, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         power_basis.populate(7, 2, Parity::Full, module, &tsk, s)
     })
     .expect("populate Chebyshev power basis for degree 7");
@@ -414,11 +434,8 @@ pub fn test_encode_bsgs_preserves_chebyshev_eval<BE, F, E>(
     }
 }
 
-pub fn test_eval_poly_const_coeffs_cubic<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_cubic<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -492,8 +509,24 @@ pub fn test_eval_poly_const_coeffs_cubic<BE, F, E>(
     scale_add(&mut want_re, &x3_re, c3);
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, power_basis.get_stored(1).unwrap(), &poly, &tsk);
+    assert_refuses_below_query(
+        "cubic",
+        "ckks_eval_poly_from_power_basis",
+        bytes,
+        &mut dirty_ct(module, &res, params.k),
+        |res, s| {
+            module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
+                res,
+                &power_basis,
+                &poly,
+                &tsk,
+                s,
+            )
+        },
+    );
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
             &mut res,
             &power_basis,
             &poly,
@@ -506,7 +539,7 @@ pub fn test_eval_poly_const_coeffs_cubic<BE, F, E>(
     assert_consumed_bits::<BE, _, Standard>("cubic", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_cubic",
+        "eval_poly_cubic",
         &params,
         module,
         &encoder,
@@ -563,7 +596,7 @@ pub fn test_eval_poly_rejects_power_basis_mismatch<BE, F, E>(
     let power_basis = PowerBasis::new(Basis::Chebyshev, x_ct);
     let before = snapshot::<BE, _, Standard>(&res);
     let err = with_scratch::<BE, _>(0, |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
             &mut res,
             &power_basis,
             &bsgs,
@@ -576,8 +609,42 @@ pub fn test_eval_poly_rejects_power_basis_mismatch<BE, F, E>(
         "eval_poly_rejects_power_basis_mismatch",
         &err,
         CKKSCompositionError::InvalidOperand {
-            op: "ckks_eval_poly_real_const_coeffs_from_power_basis",
+            op: "ckks_eval_poly_from_power_basis",
             reason: "polynomial basis Monomial does not match power basis Chebyshev".into(),
+        },
+    );
+    assert_eq!(snapshot::<BE, _, Standard>(&res), before, "a refused evaluation wrote res");
+
+    // A power the basis lacks, then a power of another degree than the first, refused before any write.
+    let mut power_basis = power_basis;
+    let x_ct = power_basis.take_power(1).expect("the basis holds X");
+    let mut monomial = PowerBasis::new(Basis::Monomial, x_ct);
+    let refuse = |basis: &PowerBasis<CKKSCiphertextOwned<BE, Standard>>, res: &mut CKKSCiphertextOwned<BE, Standard>| {
+        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_from_power_basis(res, basis, &bsgs, &tsk, s))
+            .expect_err("the basis cannot serve the polynomial")
+    };
+    let err = refuse(&monomial, &mut res);
+    assert_ckks_error(
+        "eval_poly_rejects_power_basis_mismatch: missing power",
+        &err,
+        CKKSCompositionError::InvalidOperand {
+            op: "ckks_eval_poly_from_power_basis",
+            reason: "the power basis lacks a power the polynomial reads".into(),
+        },
+    );
+    assert_eq!(snapshot::<BE, _, Standard>(&res), before, "a refused evaluation wrote res");
+    let half = CKKSTestParams {
+        n: params.n / 2,
+        ..params
+    };
+    monomial.set_power(2, alloc_ct::<BE, Standard>(&half, module, params.k));
+    let err = refuse(&monomial, &mut res);
+    assert_ckks_error(
+        "eval_poly_rejects_power_basis_mismatch: power of another degree",
+        &err,
+        CKKSCompositionError::InvalidOperand {
+            op: "ckks_eval_poly_from_power_basis",
+            reason: "a power differs from the first in degree or slot layout".into(),
         },
     );
     assert_eq!(snapshot::<BE, _, Standard>(&res), before, "a refused evaluation wrote res");
@@ -624,13 +691,15 @@ where
     fn split_strategy(&self) -> SplitStrategy {
         BSGSPolynomialInfos::<BE, Rg>::split_strategy(self.poly)
     }
+
+    fn program(&self, folded: bool) -> Option<&BSGSProgram> {
+        self.poly.program(folded)
+    }
 }
 
 /// Polynomials the evaluation cannot run are refused on an empty arena, `res` untouched: `InvalidOperand` of the
-/// invoked method for a real polynomial without baby step or with a baby step without constant, complex parts differing
-/// in baby-step count, degree, parity or basis, a complex basis other than the power basis', and, for the one-shot form,
-/// complex parts of different input transforms; `PlaintextDegreeMismatch` for constants above the input's degree, the
-/// input untouched too.
+/// invoked method for a polynomial without baby step or with a baby step without constant; `PlaintextDegreeMismatch`
+/// for constants above the input's degree, the input untouched too.
 pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -639,28 +708,24 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
-    const REAL: &str = "ckks_eval_poly_real_const_coeffs";
-    const REAL_FROM_BASIS: &str = "ckks_eval_poly_real_const_coeffs_from_power_basis";
-    const COMPLEX: &str = "ckks_eval_poly_complex_const_coeffs";
-    const COMPLEX_FROM_BASIS: &str = "ckks_eval_poly_complex_const_coeffs_from_power_basis";
+    const REAL: &str = "ckks_eval_poly";
+    const REAL_FROM_BASIS: &str = "ckks_eval_poly_from_power_basis";
     let (sk_raw, _) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let x = alloc_ct(&params, module, params.k);
     let mut res = dirty_ct(module, &x, params.k);
-    let encode = |basis: Basis, coeffs: &[f64], parity: Option<Parity>| {
-        let poly = match parity {
-            Some(parity) => Polynomial::new_with_parity(basis, coeffs.to_vec(), parity),
-            None => Polynomial::new(basis, coeffs.to_vec()),
-        };
-        poly.encode_bsgs(host_module, params.base2k.into(), PT_PREC.into()).unwrap()
+    let encode = |basis: Basis, coeffs: &[f64]| {
+        Polynomial::new(basis, coeffs.to_vec())
+            .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
+            .unwrap()
     };
     let upload = |poly: &BSGSPolynomial<CKKSPlaintextOwned<HostBytesBackend>>| upload_bsgs(module, poly);
     let mut refused =
@@ -682,10 +747,9 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
             );
         };
 
-    // Degree 3: two baby steps of two coefficients; degree 2: two baby steps of two and one; degree 7: three.
+    // Degree 3: two baby steps of two coefficients.
     let cubic = [0.125, -0.25, 0.0625, 0.03125];
-    let quadratic = [0.125, -0.25, 0.0625];
-    let mono3 = upload(&encode(Basis::Monomial, &cubic, None));
+    let mono3 = upload(&encode(Basis::Monomial, &cubic));
     let monomial_basis = PowerBasis::new(Basis::Monomial, alloc_ct(&params, module, params.k));
     let no_baby_steps = Malformed {
         poly: &mono3,
@@ -693,13 +757,11 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
     };
     refused("no baby step", REAL_FROM_BASIS, "the polynomial has no baby step", &|res| {
         with_scratch::<BE, _>(0, |s| {
-            module.ckks_eval_poly_real_const_coeffs_from_power_basis(res, &monomial_basis, &no_baby_steps, &tsk, s)
+            module.ckks_eval_poly_from_power_basis(res, &monomial_basis, &no_baby_steps, &tsk, s)
         })
     });
     refused("no baby step, one-shot", REAL, "the polynomial has no baby step", &|res| {
-        with_scratch::<BE, _>(0, |s| {
-            module.ckks_eval_poly_real_const_coeffs(res, &x, &no_baby_steps, &tsk, s)
-        })
+        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly(res, &x, &no_baby_steps, &tsk, s))
     });
     let empty = Malformed {
         poly: &mono3,
@@ -708,11 +770,11 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
     const EMPTY: &str = "a baby step holds no constant";
     refused("empty baby step", REAL_FROM_BASIS, EMPTY, &|res| {
         with_scratch::<BE, _>(0, |s| {
-            module.ckks_eval_poly_real_const_coeffs_from_power_basis(res, &monomial_basis, &empty, &tsk, s)
+            module.ckks_eval_poly_from_power_basis(res, &monomial_basis, &empty, &tsk, s)
         })
     });
     refused("empty baby step, one-shot", REAL, EMPTY, &|res| {
-        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_real_const_coeffs(res, &x, &empty, &tsk, s))
+        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly(res, &x, &empty, &tsk, s))
     });
 
     // Constants of the module's degree for an input of half of it.
@@ -748,9 +810,9 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
         let before = (snapshot::<BE, _, Standard>(&sub_res), snapshot::<BE, _, Standard>(sub_x));
         let err = with_scratch::<BE, _>(0, |s| {
             if op == REAL {
-                module.ckks_eval_poly_real_const_coeffs(&mut sub_res, sub_x, &wide, &tsk, s)
+                module.ckks_eval_poly(&mut sub_res, sub_x, &wide, &tsk, s)
             } else {
-                module.ckks_eval_poly_real_const_coeffs_from_power_basis(&mut sub_res, &sub_basis, &wide, &tsk, s)
+                module.ckks_eval_poly_from_power_basis(&mut sub_res, &sub_basis, &wide, &tsk, s)
             }
         })
         .expect_err(op);
@@ -770,88 +832,10 @@ pub fn test_eval_poly_rejects_malformed_polynomials<BE, F, E>(
             "{op}: a refused evaluation wrote res or the input"
         );
     }
-
-    let mono2_host = encode(Basis::Monomial, &quadratic, None);
-    let part = |coeffs: &[f64], basis: Basis, parity: Option<Parity>| upload(&encode(basis, coeffs, parity));
-    let odd = [0.0, -0.25, 0.0, 0.03125];
-    let cases = [
-        (
-            "baby-step count",
-            part(&[0.125, -0.25, 0.0625, 0.03125, 0.1, 0.1, 0.1, 0.1], Basis::Monomial, None),
-            "real/imag baby-step schedules differ",
-        ),
-        ("degree", upload(&mono2_host), "real/imag degrees differ"),
-        ("basis", part(&cubic, Basis::Chebyshev, None), "real/imag bases differ"),
-    ];
-    for (label, im, reason) in cases {
-        let poly = ComplexBSGSPolynomial {
-            re: upload(&encode(Basis::Monomial, &cubic, None)),
-            im,
-        };
-        refused(label, COMPLEX_FROM_BASIS, reason, &|res| {
-            with_scratch::<BE, _>(0, |s| {
-                module.ckks_eval_poly_complex_const_coeffs_from_power_basis(res, &monomial_basis, &poly, &tsk, s)
-            })
-        });
-        refused(&format!("{label}, one-shot"), COMPLEX, reason, &|res| {
-            with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_complex_const_coeffs(res, &x, &poly, &tsk, s))
-        });
-    }
-    let parities = ComplexBSGSPolynomial {
-        re: part(&odd, Basis::Monomial, Some(Parity::Odd)),
-        im: part(&odd, Basis::Monomial, Some(Parity::Full)),
-    };
-    const PARITIES: &str = "real/imag parities differ";
-    refused("parity", COMPLEX_FROM_BASIS, PARITIES, &|res| {
-        with_scratch::<BE, _>(0, |s| {
-            module.ckks_eval_poly_complex_const_coeffs_from_power_basis(res, &monomial_basis, &parities, &tsk, s)
-        })
-    });
-    refused("parity, one-shot", COMPLEX, PARITIES, &|res| {
-        with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_complex_const_coeffs(res, &x, &parities, &tsk, s))
-    });
-
-    let complex = ComplexBSGSPolynomial {
-        re: part(&cubic, Basis::Monomial, None),
-        im: part(&cubic, Basis::Monomial, None),
-    };
-    let chebyshev_basis = PowerBasis::new(Basis::Chebyshev, alloc_ct(&params, module, params.k));
-    refused(
-        "power basis",
-        COMPLEX_FROM_BASIS,
-        "polynomial basis Monomial does not match power basis Chebyshev",
-        &|res| {
-            with_scratch::<BE, _>(0, |s| {
-                module.ckks_eval_poly_complex_const_coeffs_from_power_basis(res, &chebyshev_basis, &complex, &tsk, s)
-            })
-        },
-    );
-
-    // The even quartic folds into a quadratic in x², the schedule of the plain quadratic.
-    let folded = Polynomial::new_with_parity(Basis::Monomial, vec![0.125, 0.0, 0.0625, 0.0, 0.03125], Parity::Even)
-        .encode_bsgs_folded_with(host_module, params.base2k.into(), PT_PREC.into(), SplitStrategy::MinDepth)
-        .unwrap();
-    let transforms = ComplexBSGSPolynomial {
-        re: upload(&folded),
-        im: upload(&mono2_host),
-    };
-    refused(
-        "input transform",
-        COMPLEX,
-        "real and imaginary input transforms differ",
-        &|res| {
-            with_scratch::<BE, _>(0, |s| {
-                module.ckks_eval_poly_complex_const_coeffs(res, &x, &transforms, &tsk, s)
-            })
-        },
-    );
 }
 
-pub fn test_eval_poly_const_coeffs_exp7<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_exp7<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -912,23 +896,22 @@ pub fn test_eval_poly_const_coeffs_exp7<BE, F, E>(
     );
     let (x_ld, x_lb) = (x_ct.log_delta(), x_ct.log_budget());
     let mut pb = PowerBasis::new(Basis::Monomial, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         pb.populate(7, bsgs_host.log_split(), Parity::Full, module, &tsk, s)
     })
     .expect("populate power basis for degree 7");
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
-            &mut res, &pb, &bsgs, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
     })
-    .expect("ckks_eval_poly_real_const_coeffs_from_power_basis should succeed");
+    .expect("ckks_eval_poly_from_power_basis should succeed");
 
     assert_consumed_bits::<BE, _, Standard>("exp7", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_exp7",
+        "eval_poly_exp7",
         &params,
         module,
         &encoder,
@@ -940,11 +923,8 @@ pub fn test_eval_poly_const_coeffs_exp7<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_even_monomial<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_even_monomial<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -1001,23 +981,22 @@ pub fn test_eval_poly_const_coeffs_even_monomial<BE, F, E>(
     );
     let (x_ld, x_lb) = (x_ct.log_delta(), x_ct.log_budget());
     let mut pb = PowerBasis::new(Basis::Monomial, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         pb.populate(4, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate power basis for degree 4");
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
-            &mut res, &pb, &bsgs, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
     })
-    .expect("ckks_eval_poly_real_const_coeffs_from_power_basis should succeed");
+    .expect("ckks_eval_poly_from_power_basis should succeed");
 
     assert_consumed_bits::<BE, _, Standard>("even_monomial", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_even_monomial",
+        "eval_poly_even_monomial",
         &params,
         module,
         &encoder,
@@ -1029,11 +1008,8 @@ pub fn test_eval_poly_const_coeffs_even_monomial<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_odd_monomial<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_odd_monomial<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -1090,23 +1066,22 @@ pub fn test_eval_poly_const_coeffs_odd_monomial<BE, F, E>(
     );
     let (x_ld, x_lb) = (x_ct.log_delta(), x_ct.log_budget());
     let mut pb = PowerBasis::new(Basis::Monomial, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         pb.populate(5, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate power basis for degree 5");
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
-            &mut res, &pb, &bsgs, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
     })
-    .expect("ckks_eval_poly_real_const_coeffs_from_power_basis should succeed");
+    .expect("ckks_eval_poly_from_power_basis should succeed");
 
     assert_consumed_bits::<BE, _, Standard>("odd_monomial", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_odd_monomial",
+        "eval_poly_odd_monomial",
         &params,
         module,
         &encoder,
@@ -1118,7 +1093,7 @@ pub fn test_eval_poly_const_coeffs_odd_monomial<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_chebyshev_degree31<BE, F, E>(
+pub fn test_eval_poly_chebyshev_degree31<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
@@ -1168,23 +1143,22 @@ pub fn test_eval_poly_const_coeffs_chebyshev_degree31<BE, F, E>(
     );
     let (x_ld, x_lb) = (x_ct.log_delta(), x_ct.log_budget());
     let mut pb = PowerBasis::new(Basis::Chebyshev, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         pb.populate(31, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate Chebyshev power basis for degree 31");
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
-            &mut res, &pb, &bsgs, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
     })
-    .expect("ckks_eval_poly_real_const_coeffs_from_power_basis should succeed");
+    .expect("ckks_eval_poly_from_power_basis should succeed");
 
     assert_consumed_bits::<BE, _, Standard>("chebyshev31", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_chebyshev_degree31",
+        "eval_poly_chebyshev_degree31",
         &params,
         module,
         &encoder,
@@ -1196,7 +1170,7 @@ pub fn test_eval_poly_const_coeffs_chebyshev_degree31<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_chebyshev_degree31_min_mult<BE, F, E>(
+pub fn test_eval_poly_chebyshev_degree31_min_mult<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
@@ -1246,23 +1220,22 @@ pub fn test_eval_poly_const_coeffs_chebyshev_degree31_min_mult<BE, F, E>(
     );
     let (x_ld, x_lb) = (x_ct.log_delta(), x_ct.log_budget());
     let mut pb = PowerBasis::new(Basis::Chebyshev, x_ct);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
         pb.populate(31, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate Chebyshev power basis for degree 31 with MinMult split");
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
-            &mut res, &pb, &bsgs, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
     })
-    .expect("ckks_eval_poly_real_const_coeffs_from_power_basis should succeed with MinMult split");
+    .expect("ckks_eval_poly_from_power_basis should succeed with MinMult split");
 
     assert_consumed_bits::<BE, _, Standard>("chebyshev31_min_mult", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_chebyshev_degree31_min_mult",
+        "eval_poly_chebyshev_degree31_min_mult",
         &params,
         module,
         &encoder,
@@ -1274,11 +1247,8 @@ pub fn test_eval_poly_const_coeffs_chebyshev_degree31_min_mult<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_parity_folds<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_parity_folds<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -1290,16 +1260,13 @@ pub fn test_eval_poly_const_coeffs_parity_folds<BE, F, E>(
     F: TestScalar,
     E: ReimNew<F>,
 {
-    eval_poly_const_coeffs_parity_folds::<BE, F, E>(params, module, host_module);
+    eval_poly_parity_folds::<BE, F, E>(params, module, host_module);
     // Inputs of half the module's degree take working ciphertexts of their own degree.
-    eval_poly_const_coeffs_parity_folds::<BE, F, E>(params, &Module::<BE>::new(2 * params.n as u64), host_module);
+    eval_poly_parity_folds::<BE, F, E>(params, &Module::<BE>::new(2 * params.n as u64), host_module);
 }
 
-fn eval_poly_const_coeffs_parity_folds<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+fn eval_poly_parity_folds<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
@@ -1398,10 +1365,16 @@ fn eval_poly_const_coeffs_parity_folds<BE, F, E>(
         let want_im = vec![F::zero(); m];
         let bsgs = upload_bsgs(module, &bsgs_host);
         let mut res = alloc_ct(&params, module, params.k);
-        with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-            module.ckks_eval_poly_real_const_coeffs(&mut res, &input_ct, &bsgs, &tsk, s)
-        })
-        .expect("parity-folded evaluation should succeed");
+        let bytes = module.ckks_eval_poly_tmp_bytes(&res, &input_ct, &bsgs, &tsk);
+        assert_refuses_below_query(
+            label,
+            "ckks_eval_poly",
+            bytes,
+            &mut dirty_ct(module, &res, params.k),
+            |res, s| module.ckks_eval_poly(res, &input_ct, &bsgs, &tsk, s),
+        );
+        with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly(&mut res, &input_ct, &bsgs, &tsk, s))
+            .expect("parity-folded evaluation should succeed");
 
         assert_consumed_bits::<BE, _, Standard>(
             label,
@@ -1425,15 +1398,12 @@ fn eval_poly_const_coeffs_parity_folds<BE, F, E>(
     }
 }
 
-pub fn test_eval_poly_const_coeffs_complex_cubic<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_complex_cubic<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -1472,7 +1442,7 @@ pub fn test_eval_poly_const_coeffs_complex_cubic<BE, F, E>(
     let bsgs_host = poly_ref
         .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
         .expect("encode_bsgs should succeed for complex cubic monomial polynomial");
-    let poly = upload_complex_bsgs(module, &bsgs_host);
+    let poly = upload_bsgs(module, &bsgs_host);
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
@@ -1517,21 +1487,16 @@ pub fn test_eval_poly_const_coeffs_complex_cubic<BE, F, E>(
     }
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(
-            &mut res,
-            &power_basis,
-            &poly,
-            &tsk,
-            s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, power_basis.get_stored(1).unwrap(), &poly, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(&mut res, &power_basis, &poly, &tsk, s)
     })
-    .expect("ckks_eval_poly_complex_const_coeffs_from_power_basis should succeed");
+    .expect("ckks_eval_poly_from_power_basis should succeed");
 
-    assert_consumed_bits::<BE, _, Standard>("complex_cubic", &bsgs_host.re, x_ld, x_lb, PT_PREC.log_delta(), &res);
+    assert_consumed_bits::<BE, _, Standard>("complex_cubic", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_complex_cubic",
+        "eval_poly_complex_cubic",
         &params,
         module,
         &encoder,
@@ -1543,7 +1508,7 @@ pub fn test_eval_poly_const_coeffs_complex_cubic<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_complex_chebyshev<BE, F, E>(
+pub fn test_eval_poly_complex_chebyshev<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
@@ -1551,7 +1516,7 @@ pub fn test_eval_poly_const_coeffs_complex_chebyshev<BE, F, E>(
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -1590,7 +1555,7 @@ pub fn test_eval_poly_const_coeffs_complex_chebyshev<BE, F, E>(
     let bsgs_host = poly_ref
         .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
         .expect("encode_bsgs should succeed for complex degree-7 Chebyshev polynomial");
-    let poly = upload_complex_bsgs(module, &bsgs_host);
+    let poly = upload_bsgs(module, &bsgs_host);
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
@@ -1609,8 +1574,8 @@ pub fn test_eval_poly_const_coeffs_complex_chebyshev<BE, F, E>(
     );
     let (x_ld, x_lb) = (x.log_delta(), x.log_budget());
     let mut pb = PowerBasis::new(Basis::Chebyshev, x);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        pb.populate(7, bsgs_host.re.log_split(), bsgs_host.re.parity(), module, &tsk, s)
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
+        pb.populate(7, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate complex Chebyshev power basis for degree 7");
 
@@ -1645,17 +1610,16 @@ pub fn test_eval_poly_const_coeffs_complex_chebyshev<BE, F, E>(
     }
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(
-            &mut res, &pb, &poly, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &poly, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(&mut res, &pb, &poly, &tsk, s)
     })
-    .expect("ckks_eval_poly_complex_const_coeffs_from_power_basis (Chebyshev) should succeed");
+    .expect("ckks_eval_poly_from_power_basis (Chebyshev) should succeed");
 
-    assert_consumed_bits::<BE, _, Standard>("complex_chebyshev", &bsgs_host.re, x_ld, x_lb, PT_PREC.log_delta(), &res);
+    assert_consumed_bits::<BE, _, Standard>("complex_chebyshev", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_complex_chebyshev",
+        "eval_poly_complex_chebyshev",
         &params,
         module,
         &encoder,
@@ -1679,15 +1643,12 @@ fn complex_horner<F: TestScalar>(zr: F, zi: F, cre: &[F], cim: &[F]) -> (F, F) {
     (acc_re, acc_im)
 }
 
-pub fn test_eval_poly_const_coeffs_complex_even<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_complex_even<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -1726,9 +1687,12 @@ pub fn test_eval_poly_const_coeffs_complex_even<BE, F, E>(
     let bsgs_host = poly_ref
         .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
         .expect("encode_bsgs should succeed for even complex monomial polynomial");
-    assert_eq!(bsgs_host.re.parity(), Parity::Even, "BSGS real part should carry Even parity");
-    assert_eq!(bsgs_host.im.parity(), Parity::Even, "BSGS imag part should carry Even parity");
-    let poly = upload_complex_bsgs(module, &bsgs_host);
+    assert_eq!(
+        bsgs_host.parity(),
+        Parity::Even,
+        "complex BSGS polynomial should carry Even parity"
+    );
+    let poly = upload_bsgs(module, &bsgs_host);
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
@@ -1747,8 +1711,8 @@ pub fn test_eval_poly_const_coeffs_complex_even<BE, F, E>(
     );
     let (x_ld, x_lb) = (x.log_delta(), x.log_budget());
     let mut pb = PowerBasis::new(Basis::Monomial, x);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        pb.populate(4, bsgs_host.re.log_split(), bsgs_host.re.parity(), module, &tsk, s)
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
+        pb.populate(4, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate complex even power basis for degree 4");
 
@@ -1761,17 +1725,16 @@ pub fn test_eval_poly_const_coeffs_complex_even<BE, F, E>(
     }
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(
-            &mut res, &pb, &poly, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &poly, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(&mut res, &pb, &poly, &tsk, s)
     })
-    .expect("ckks_eval_poly_complex_const_coeffs_from_power_basis (even) should succeed");
+    .expect("ckks_eval_poly_from_power_basis (even) should succeed");
 
-    assert_consumed_bits::<BE, _, Standard>("complex_even", &bsgs_host.re, x_ld, x_lb, PT_PREC.log_delta(), &res);
+    assert_consumed_bits::<BE, _, Standard>("complex_even", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_complex_even",
+        "eval_poly_complex_even",
         &params,
         module,
         &encoder,
@@ -1783,15 +1746,12 @@ pub fn test_eval_poly_const_coeffs_complex_even<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_complex_odd<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_complex_odd<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -1830,9 +1790,12 @@ pub fn test_eval_poly_const_coeffs_complex_odd<BE, F, E>(
     let bsgs_host = poly_ref
         .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
         .expect("encode_bsgs should succeed for odd complex monomial polynomial");
-    assert_eq!(bsgs_host.re.parity(), Parity::Odd, "BSGS real part should carry Odd parity");
-    assert_eq!(bsgs_host.im.parity(), Parity::Odd, "BSGS imag part should carry Odd parity");
-    let poly = upload_complex_bsgs(module, &bsgs_host);
+    assert_eq!(
+        bsgs_host.parity(),
+        Parity::Odd,
+        "complex BSGS polynomial should carry Odd parity"
+    );
+    let poly = upload_bsgs(module, &bsgs_host);
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
@@ -1851,8 +1814,8 @@ pub fn test_eval_poly_const_coeffs_complex_odd<BE, F, E>(
     );
     let (x_ld, x_lb) = (x.log_delta(), x.log_budget());
     let mut pb = PowerBasis::new(Basis::Monomial, x);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        pb.populate(5, bsgs_host.re.log_split(), bsgs_host.re.parity(), module, &tsk, s)
+    with_scratch::<BE, _>(basis_scratch_bytes(&params, module), |s| {
+        pb.populate(5, bsgs_host.log_split(), bsgs_host.parity(), module, &tsk, s)
     })
     .expect("populate complex odd power basis for degree 5");
 
@@ -1865,17 +1828,16 @@ pub fn test_eval_poly_const_coeffs_complex_odd<BE, F, E>(
     }
 
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_complex_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(
-            &mut res, &pb, &poly, &tsk, s,
-        )
+    let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &poly, &tsk);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE>, _, _>(&mut res, &pb, &poly, &tsk, s)
     })
-    .expect("ckks_eval_poly_complex_const_coeffs_from_power_basis (odd) should succeed");
+    .expect("ckks_eval_poly_from_power_basis (odd) should succeed");
 
-    assert_consumed_bits::<BE, _, Standard>("complex_odd", &bsgs_host.re, x_ld, x_lb, PT_PREC.log_delta(), &res);
+    assert_consumed_bits::<BE, _, Standard>("complex_odd", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_complex_odd",
+        "eval_poly_complex_odd",
         &params,
         module,
         &encoder,
@@ -1887,35 +1849,29 @@ pub fn test_eval_poly_const_coeffs_complex_odd<BE, F, E>(
     );
 }
 
-pub fn test_eval_poly_const_coeffs_complex_fold<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+pub fn test_eval_poly_complex_fold<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
     F: TestScalar,
     E: ReimNew<F>,
 {
-    eval_poly_const_coeffs_complex_fold::<BE, F, E>(params, module, host_module);
+    eval_poly_complex_fold::<BE, F, E>(params, module, host_module);
     // Inputs of half the module's degree take working ciphertexts of their own degree.
-    eval_poly_const_coeffs_complex_fold::<BE, F, E>(params, &Module::<BE>::new(2 * params.n as u64), host_module);
+    eval_poly_complex_fold::<BE, F, E>(params, &Module::<BE>::new(2 * params.n as u64), host_module);
 }
 
-fn eval_poly_const_coeffs_complex_fold<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
+fn eval_poly_complex_fold<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
+where
     BE: TestContextBackend,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> <BE as poulpy_hal::layouts::Backend>::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
-    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE> + CKKSComplexPolynomialEvaluationOps<BE>,
+    Module<BE>: TestContextModule<BE> + CKKSPolynomialEvaluationOps<BE>,
     CKKSCiphertextOwned<BE>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
@@ -1958,15 +1914,15 @@ fn eval_poly_const_coeffs_complex_fold<BE, F, E>(
     let bsgs_host = poly_ref
         .encode_bsgs(host_module, params.base2k.into(), PT_PREC.into())
         .expect("encode_bsgs should succeed for degree-8 complex monomial polynomial");
-    assert_eq!(bsgs_host.re.degree(), 8, "fold test requires degree 8");
-    let n_baby = bsgs_host.re.baby_steps().len();
+    assert_eq!(bsgs_host.degree(), 8, "fold test requires degree 8");
+    let n_baby = bsgs_host.baby_steps().len();
     assert!(n_baby >= 2, "fold requires at least two baby steps");
     assert_eq!(
-        bsgs_host.re.baby_step(n_baby - 1).len(),
+        bsgs_host.baby_step(n_baby - 1).len(),
         1,
         "fold requires a lone trailing constant baby step"
     );
-    let poly = upload_complex_bsgs(module, &bsgs_host);
+    let poly = upload_bsgs(module, &bsgs_host);
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
@@ -1994,15 +1950,14 @@ fn eval_poly_const_coeffs_complex_fold<BE, F, E>(
 
     let (x_ld, x_lb) = (x.log_delta(), x.log_budget());
     let mut res = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(poly_scratch_bytes(&params, module), |s| {
-        module.ckks_eval_poly_complex_const_coeffs(&mut res, &x, &poly, &tsk, s)
-    })
-    .expect("ckks_eval_poly_complex_const_coeffs (fold) should succeed");
+    let bytes = module.ckks_eval_poly_tmp_bytes(&res, &x, &poly, &tsk);
+    with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly(&mut res, &x, &poly, &tsk, s))
+        .expect("ckks_eval_poly (fold) should succeed");
 
-    assert_consumed_bits::<BE, _, Standard>("complex_fold", &bsgs_host.re, x_ld, x_lb, PT_PREC.log_delta(), &res);
+    assert_consumed_bits::<BE, _, Standard>("complex_fold", &bsgs_host, x_ld, x_lb, PT_PREC.log_delta(), &res);
 
     assert_decrypt_precision(
-        "eval_poly_const_coeffs_complex_fold",
+        "eval_poly_complex_fold",
         &params,
         module,
         &encoder,
@@ -2096,14 +2051,15 @@ pub fn test_eval_poly_consumed_bits_sweep<BE, F, E>(
             let bsgs = upload_bsgs(&module, &bsgs_host);
 
             let mut pb = PowerBasis::new(Basis::Monomial, src.clone());
-            with_scratch::<BE, _>(poly_scratch_bytes(&params, &module), |s| {
+            with_scratch::<BE, _>(basis_scratch_bytes(&params, &module), |s| {
                 pb.populate(degree, bsgs_host.log_split(), bsgs_host.parity(), &module, &tsk, s)
             })
             .expect("populate power basis");
 
             let mut res = alloc_ct(&params, &module, k);
-            with_scratch::<BE, _>(poly_scratch_bytes(&params, &module), |s| {
-                module.ckks_eval_poly_real_const_coeffs_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
+            let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+            with_scratch::<BE, _>(bytes, |s| {
+                module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(
                     &mut res, &pb, &bsgs, &tsk, s,
                 )
             })
@@ -2208,4 +2164,582 @@ pub fn test_polynomial_approximation_eval_rejects_insufficient_capacity<BE, F, E
         );
         assert_eq!(snapshot::<BE, _, Standard>(&res), before, "a refused approximation wrote res");
     }
+}
+
+fn quarter<F: TestScalar>() -> F {
+    F::from_f64(0.25).unwrap()
+}
+
+fn three_quarters<F: TestScalar>() -> F {
+    quarter::<F>() * F::from_f64(3.0).unwrap()
+}
+
+fn factored_value<F: TestScalar>(x: F) -> F {
+    let square = x * x;
+    let cube = square * x;
+    (three_quarters::<F>() * cube * cube + F::one()) * (square - quarter::<F>())
+}
+
+/// The budget a factored program leaves from inputs of one scale `log_delta` and of the budgets `budgets`, with
+/// constants at `coeff_log_delta`: a product spends the larger scale of its operands from their smaller budget, a
+/// product by a constant the constant's scale, and a sum keeps the smaller budget of its terms.
+fn program_log_budget(program: &FactoredPolynomial, budgets: &[usize], log_delta: usize, coeff_log_delta: usize) -> usize {
+    let mut left = budgets.to_vec();
+    for step in program.steps() {
+        let mut budget = match &step.factor {
+            Factor::Value(v) | Factor::Zero(v) | Factor::PrepareRight(v) => left[*v],
+            Factor::Square(v) => left[*v] - log_delta,
+            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => left[*a].min(left[*b]) - log_delta,
+            Factor::WeightedSum { values, .. } => values.iter().map(|&v| left[v]).min().unwrap_or(0) - coeff_log_delta,
+        };
+        for update in &step.updates {
+            match *update {
+                FactorUpdate::Add(v) | FactorUpdate::Sub(v) => budget = budget.min(left[v]),
+                FactorUpdate::MulAddPlaintext(v, _) => budget = budget.min(left[v] - coeff_log_delta),
+                FactorUpdate::AddPlaintext(_) | FactorUpdate::MulPow2(_) => {}
+            }
+        }
+        left.push(budget);
+    }
+    left[left.len() - 1]
+}
+
+/// A factored program, the constants of its tables, its value on the inputs `x` and `y`, and the input whose square is
+/// its widest product.
+struct FactoredCase<F> {
+    plan: FactoredPolynomial,
+    coefficients: Vec<Vec<F>>,
+    value: fn(F, F) -> F,
+    squared: usize,
+}
+
+/// `(0.75 x^6 + 1)(x^2 - 0.25)`: a square, a product of two distinct values, a square of a temporary in place, a
+/// weighted sum with its constant, an update in place, a prepared right operand and a prepared product into the
+/// result.
+fn single_input_case<F: TestScalar>() -> anyhow::Result<FactoredCase<F>> {
+    use Factor::{PrepareRight, PreparedProduct, Product, Square, Value, WeightedSum};
+    use FactorUpdate::AddPlaintext;
+    let plan = FactoredPolynomial::new(
+        1,
+        vec![2, 1],
+        vec![
+            FactorStep::new(Square(0), []),
+            FactorStep::new(Product(0, 1), []),
+            FactorStep::new(Square(2), []),
+            FactorStep::new(
+                WeightedSum {
+                    table: 0,
+                    values: vec![3],
+                    coefficients: vec![0],
+                    constant: Some(1),
+                },
+                [],
+            ),
+            FactorStep::new(Value(1), [AddPlaintext((1, 0))]),
+            FactorStep::new(PrepareRight(5), []),
+            FactorStep::new(PreparedProduct(4, 6), []),
+        ],
+    )?;
+    Ok(FactoredCase {
+        plan,
+        coefficients: vec![vec![three_quarters::<F>(), F::one()], vec![-quarter::<F>()]],
+        value: |x, _| factored_value(x),
+        squared: 0,
+    })
+}
+
+/// `0.25 · 2(x - y^3) - 0.5 y + 0.125 + 0.75 x` on a `y` narrower than `x`, every product reading only `y`: a square of
+/// `y`, a product taking over its left operand, a copy of `x` with a subtraction and a doubling in place, and a weighted
+/// sum of two values of different widths with its constant and a product by a constant added in place.
+fn two_input_case<F: TestScalar>() -> anyhow::Result<FactoredCase<F>> {
+    use Factor::{Product, Square, Value, WeightedSum};
+    use FactorUpdate::{MulAddPlaintext, MulPow2, Sub};
+    let plan = FactoredPolynomial::new(
+        2,
+        vec![4],
+        vec![
+            FactorStep::new(Square(1), []),
+            FactorStep::new(Product(2, 1), []),
+            FactorStep::new(Value(0), [Sub(3), MulPow2(1)]),
+            FactorStep::new(
+                WeightedSum {
+                    table: 0,
+                    values: vec![4, 1],
+                    coefficients: vec![0, 1],
+                    constant: Some(2),
+                },
+                [MulAddPlaintext(0, (0, 3))],
+            ),
+        ],
+    )?;
+    let f = |v: f64| F::from_f64(v).unwrap();
+    Ok(FactoredCase {
+        plan,
+        coefficients: vec![vec![f(0.25), f(-0.5), f(0.125), f(0.75)]],
+        value: |x, y| {
+            let f = |v: f64| F::from_f64(v).unwrap();
+            f(0.5) * (x - y * y * y) - f(0.5) * y + f(0.125) + f(0.75) * x
+        },
+        squared: 1,
+    })
+}
+
+/// Runs `body` on `case` bound to its encoded tables, once per slot layout at the degree of `params` and once below it,
+/// with a second input `y` of values `ys`, as wide as the first less a scale and three bits, and the query of its
+/// evaluation on the inputs the program reads.
+fn for_each_factored_layout<BE, F, Rg: Ring>(
+    params: &CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+    case: &FactoredCase<F>,
+    mut body: impl FnMut(
+        &str,
+        &CKKSTestParams,
+        &mut PolynomialSetup<BE, F, Rg>,
+        (&CKKSCiphertextOwned<BE, Rg>, &[F]),
+        &EncodedFactoredPolynomial<'_, CKKSPlaintextOwned<BE, Rg>>,
+        usize,
+    ) -> anyhow::Result<()>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    let plan = &case.plan;
+    let coefficients: Vec<&[F]> = case.coefficients.iter().map(Vec::as_slice).collect();
+    for n in [params.n, params.n / 2] {
+        // The secret of the leg below the module's degree keeps a weight its degree holds.
+        let leg = CKKSTestParams {
+            n,
+            hw: params.hw.min(n / 2),
+            ..*params
+        };
+        for slots in [SlotLayout::Full, SlotLayout::Replicated(layout())] {
+            let mut setup = polynomial_setup::<BE, F, Rg>(&leg, module, host, slots)?;
+            let ys: Vec<F> = (0..setup.xs.len())
+                .map(|i| F::from_f64(0.8 * (1.1 * i as f64 + 0.3).sin()).unwrap())
+                .collect();
+            let zero = vec![F::zero(); ys.len()];
+            let y_k = setup.x.k().as_usize() - LOG_DELTA - 3;
+            let y = encrypt_batch(&leg, module, &setup.sk, slots, (&ys, &zero), LOG_DELTA, y_k, 2)?;
+            let encoded = plan.encode::<BE, F, Rg>(
+                module,
+                leg.base2k.into(),
+                setup.coeff_meta,
+                &coefficients,
+                &mut setup.encoding.borrow(),
+            )?;
+            let rebound = plan.bind((0..coefficients.len()).map(|t| encoded.table(t)).collect())?;
+            let inputs = [&setup.x, &y];
+            let inputs = &inputs[..plan.input_count()];
+            let bytes = module.ckks_eval_poly_factored_tmp_bytes(&setup.out, inputs, &rebound, &setup.tsk);
+            let label = format!("{}-input factored polynomial on {slots:?} at degree {n}", plan.input_count());
+            body(&label, &leg, &mut setup, (&y, &ys), &rebound, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// The public factored-polynomial evaluator on one input and on two of different widths, on the full and the
+/// replicated slot layout, at the module's degree and below it, on exactly its query: precision, output metadata,
+/// budget consumed and inputs unchanged.
+pub fn test_eval_poly_factored<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    for case in [single_input_case::<F>()?, two_input_case::<F>()?] {
+        let count = case.plan.input_count();
+        for_each_factored_layout::<BE, F, Rg>(&params, module, host, &case, |label, leg, setup, (y, ys), rebound, bytes| {
+            let before = (snapshot::<BE, _, Rg>(&setup.x), snapshot::<BE, _, Rg>(y));
+            let log_delta = setup.x.log_delta();
+            let budget = program_log_budget(
+                &case.plan,
+                &[setup.x.log_budget(), y.log_budget()][..count],
+                log_delta,
+                setup.coeff_meta.log_delta(),
+            );
+            let slots = setup.x.slot_layout();
+            let inputs = [&setup.x, y];
+            with_scratch::<BE, _>(bytes, |s| {
+                module.ckks_eval_poly_factored(&mut setup.out, &inputs[..count], rebound, &setup.tsk, s)
+            })?;
+
+            assert_ct_meta(label, &setup.out, log_delta, budget);
+            assert_eq!(setup.out.slot_layout(), slots, "{label}: slot layout");
+            assert_eq!(
+                before,
+                (snapshot::<BE, _, Rg>(&setup.x), snapshot::<BE, _, Rg>(y)),
+                "{label}: input changed"
+            );
+            let (got, _) = decrypt_batch::<BE, F, Rg>(leg, module, &setup.sk, &setup.out, setup.xs.len());
+            let want: Vec<F> = setup.xs.iter().zip(ys).map(|(&x, &y)| (case.value)(x, y)).collect();
+            assert_precision_for_log_delta(label, &got, &want, setup.out.log_delta(), leg.n);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// An arena one byte below the query of the factored evaluator refuses with `Internal`, and a source without a tensor
+/// key refuses at entry with `MissingRelinearizationKey` at the width of its widest product, that of the square of the
+/// input it squares, both on an empty arena too and with `res` unchanged.
+pub fn test_eval_poly_factored_rejects_scratch_below_query<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    for case in [single_input_case::<F>()?, two_input_case::<F>()?] {
+        let count = case.plan.input_count();
+        for_each_factored_layout::<BE, F, Rg>(&params, module, host, &case, |label, _, setup, (y, _), rebound, bytes| {
+            let inputs = [&setup.x, y];
+            let inputs = &inputs[..count];
+            let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&refused);
+            let err = with_scratch::<BE, _>(bytes - 1, |s| {
+                module.ckks_eval_poly_factored(&mut refused, inputs, rebound, &setup.tsk, s)
+            })
+            .unwrap_err();
+            assert_ckks_internal(
+                label,
+                &err,
+                &format!(
+                    "ckks_eval_poly_factored needs a scratch arena of {bytes} bytes, got {}",
+                    bytes - 1
+                ),
+            );
+
+            let squared = inputs[case.squared];
+            let (k, log_delta) = (squared.k().as_usize(), squared.log_delta());
+            let lambda = crate::shaping::product_depth(squared.slot_layout(), log_delta).unwrap_or(0);
+            let width = k.max(k - log_delta + lambda);
+            let no_key: HashMap<i64, BackendGLWEAutomorphismKeyPrepared<BE, Rg>> = HashMap::new();
+            let err = with_scratch::<BE, _>(0, |s| {
+                module.ckks_eval_poly_factored(&mut refused, inputs, rebound, &no_key, s)
+            })
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err.composition(),
+                    Some(CKKSCompositionError::MissingRelinearizationKey {
+                        op: "ckks_eval_poly_factored",
+                        k,
+                        ..
+                    }) if *k as usize == width
+                ),
+                "{label}: expected MissingRelinearizationKey at {width}, got {err}"
+            );
+            assert_eq!(
+                unchanged,
+                snapshot::<BE, _, Rg>(&refused),
+                "{label}: a refusal changed the output"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// A missing input of the factored evaluator refuses with `InvalidOperand` and leaves the output unchanged.
+pub fn test_eval_poly_factored_rejects_input_count<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    for_each_factored_layout::<BE, F, Rg>(
+        &params,
+        module,
+        host,
+        &single_input_case()?,
+        |label, _, setup, _, rebound, _| {
+            let mut refused = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&refused);
+            let missing: &[&CKKSCiphertextOwned<BE, Rg>] = &[];
+            let err = with_scratch::<BE, _>(0, |s| {
+                module.ckks_eval_poly_factored(&mut refused, missing, rebound, &setup.tsk, s)
+            })
+            .unwrap_err();
+            assert_invalid_operand(label, &err, "ckks_eval_poly_factored", "wrong number of program inputs");
+            assert_eq!(
+                unchanged,
+                snapshot::<BE, _, Rg>(&refused),
+                "{label}: refusal changed the output"
+            );
+            Ok(())
+        },
+    )
+}
+
+/// Operands the factored evaluator cannot take are refused before any write, on an empty arena, with the result
+/// unchanged: inputs of another degree, rank, radix or slot layout than the first, a result of another degree or
+/// rank, or of a degree the module does not serve, constants of another slot layout, radix or a degree that does not
+/// embed, and a product of two ciphertexts or of a ciphertext by a constant the inputs' budgets cannot pay.
+pub fn test_eval_poly_factored_rejects_operands<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    const OP: &str = "ckks_eval_poly_factored";
+    // Two inputs added, and one input summed with one constant.
+    let pair = FactoredPolynomial::new(2, vec![], vec![FactorStep::new(Factor::Value(0), [FactorUpdate::Add(1)])])?;
+    let pair = pair.bind::<CKKSPlaintextOwned<BE, Rg>>(vec![])?;
+    let single = FactoredPolynomial::new(
+        1,
+        vec![1],
+        vec![FactorStep::new(
+            Factor::WeightedSum {
+                table: 0,
+                values: vec![0],
+                coefficients: vec![0],
+                constant: None,
+            },
+            [],
+        )],
+    )?;
+    for_each_factored_layout::<BE, F, Rg>(
+        &params,
+        module,
+        host,
+        &single_input_case()?,
+        |label, leg, setup, _, rebound, _| {
+            let like = |n: usize, base2k: usize, rank: usize, slot_layout: SlotLayout| {
+                let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&poulpy_core::layouts::GLWELayout {
+                    n: n.into(),
+                    base2k: base2k.into(),
+                    k: setup.x.k(),
+                    rank: rank.into(),
+                });
+                ct.set_meta(GLWEPlaintextMeta {
+                    slot_layout,
+                    ..setup.x.meta()
+                });
+                ct
+            };
+            let (n, base2k, rank, slots) = (leg.n, leg.base2k, leg.rank, setup.x.slot_layout());
+            let other_slots = match slots {
+                SlotLayout::Full => SlotLayout::Replicated(layout()),
+                SlotLayout::Replicated(_) => SlotLayout::Full,
+            };
+            let mut res = dirty_ct(module, &setup.out, setup.out.k().as_usize());
+            let unchanged = snapshot::<BE, _, Rg>(&res);
+            let refuse = |res: &mut CKKSCiphertextOwned<BE, Rg>,
+                          inputs: &[&CKKSCiphertextOwned<BE, Rg>],
+                          poly: &EncodedFactoredPolynomial<'_, CKKSPlaintextOwned<BE, Rg>>,
+                          case: &str,
+                          expected: CKKSCompositionError| {
+                let before = snapshot::<BE, _, Rg>(res);
+                let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_poly_factored(res, inputs, poly, &setup.tsk, s))
+                    .expect_err("the operands are refused");
+                assert_ckks_error(&format!("{label}: {case}"), &err, expected);
+                assert_eq!(before, snapshot::<BE, _, Rg>(res), "{label}: {case}: the refusal wrote res");
+            };
+            let invalid = |reason: &str| CKKSCompositionError::InvalidOperand {
+                op: OP,
+                reason: reason.into(),
+            };
+
+            let input = "input degree, rank, radix or slot layout differs";
+            for (case, other) in [
+                ("an input of another degree", like(n / 2, base2k, rank, slots)),
+                ("an input of another rank", like(n, base2k, rank + 1, slots)),
+                ("an input of another radix", like(n, base2k - 1, rank, slots)),
+                ("an input of another slot layout", like(n, base2k, rank, other_slots)),
+            ] {
+                refuse(&mut res, &[&setup.x, &other], &pair, case, invalid(input));
+            }
+            let result = "the result differs from the inputs in degree or rank";
+            refuse(
+                &mut like(n / 2, base2k, rank, slots),
+                &[&setup.x],
+                rebound,
+                "a result of another degree",
+                invalid(result),
+            );
+            refuse(
+                &mut like(n, base2k, rank + 1, slots),
+                &[&setup.x],
+                rebound,
+                "a result of another rank",
+                invalid(result),
+            );
+            refuse(
+                &mut like(2 * module.n(), base2k, rank, slots),
+                &[&setup.x],
+                rebound,
+                "a result above the module degree",
+                invalid("operand degree exceeds the module degree"),
+            );
+
+            let mut constant = |base2k: usize, slot_layout: SlotLayout| -> anyhow::Result<_> {
+                let mut meta = setup.coeff_meta;
+                meta.meta.slot_layout = slot_layout;
+                single.encode::<BE, F, Rg>(module, base2k.into(), meta, &[&[F::one()]], &mut setup.encoding.borrow())
+            };
+            let other_layout = constant(base2k, other_slots)?;
+            refuse(
+                &mut res,
+                &[&setup.x],
+                &other_layout,
+                "constants of another slot layout",
+                invalid("the constants are encoded for another slot layout than the input's"),
+            );
+            let other_radix = constant(base2k - 1, slots)?;
+            refuse(
+                &mut res,
+                &[&setup.x],
+                &other_radix,
+                "a constant of another radix",
+                CKKSCompositionError::PlaintextBase2KMismatch {
+                    op: OP,
+                    ct_base2k: base2k,
+                    pt_base2k: base2k - 1,
+                },
+            );
+            let mut wide = module.ckks_plaintext_alloc(n.into(), base2k.into(), setup.coeff_meta.k);
+            wide.set_meta_checked(GLWEPlaintextMeta {
+                slot_layout: slots,
+                ..setup.coeff_meta.meta
+            })?;
+            let wide = single.bind(vec![std::slice::from_ref(&wide)])?;
+            let narrow = like(n / 2, base2k, rank, slots);
+            refuse(
+                &mut like(n / 2, base2k, rank, slots),
+                &[&narrow],
+                &wide,
+                "a constant of a degree above the inputs'",
+                CKKSCompositionError::PlaintextDegreeMismatch {
+                    op: OP,
+                    ct_n: n / 2,
+                    pt_n: n,
+                    rule: DIVISOR,
+                },
+            );
+
+            let delta = setup.x.log_delta();
+            let short = dirty_ct(module, &setup.x, delta + delta / 2);
+            refuse(
+                &mut res,
+                &[&short],
+                rebound,
+                "a product the input's budget cannot pay",
+                CKKSCompositionError::MultiplicationPrecisionUnderflow {
+                    op: OP,
+                    lhs_log_budget: delta / 2,
+                    rhs_log_budget: delta / 2,
+                    lhs_log_delta: delta,
+                    rhs_log_delta: delta,
+                },
+            );
+            let same = constant(base2k, slots)?;
+            let pt = same.plaintext((0, 0));
+            let (pt_delta, pt_budget) = (pt.log_delta(), pt.log_budget());
+            let short = dirty_ct(module, &setup.x, delta + pt_delta - 1);
+            refuse(
+                &mut res,
+                &[&short],
+                &same,
+                "a product by a constant the input's budget cannot pay",
+                CKKSCompositionError::MultiplicationPrecisionUnderflow {
+                    op: OP,
+                    lhs_log_budget: pt_delta - 1,
+                    rhs_log_budget: pt_budget,
+                    lhs_log_delta: delta,
+                    rhs_log_delta: pt_delta,
+                },
+            );
+            assert_eq!(unchanged, snapshot::<BE, _, Rg>(&res), "{label}: a refusal wrote res");
+            Ok(())
+        },
+    )
+}
+
+/// Values [`CKKSFactoredPolynomialEncode::encode`] cannot encode are refused with `InvalidOperand` before any encoding:
+/// a zero radix or width, tables of other lengths than the program's, and a nonfinite value.
+pub fn test_factored_polynomial_encode_rejects_unencodable_constants<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    F: TestScalar,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg> + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
+{
+    const OP: &str = "CKKSFactoredPolynomialEncode::encode";
+    let plan = single_input_case::<F>()?.plan;
+    let mut setup = polynomial_setup::<BE, F, Rg>(&params, module, host, SlotLayout::Full)?;
+    let meta = setup.coeff_meta;
+    let base2k = params.base2k.into();
+    let (one, nan) = (F::one(), F::from_f64(f64::NAN).unwrap());
+    let mut encode = |base2k, meta, values: &[&[F]]| {
+        let error = plan
+            .encode::<BE, F, Rg>(module, base2k, meta, values, &mut setup.encoding.borrow())
+            .err()
+            .expect("the values are refused");
+        error.downcast::<crate::CKKSError>().expect("a CKKS error")
+    };
+    let mut narrow = meta;
+    narrow.k = 0usize.into();
+    let invalid = |reason: &str| CKKSCompositionError::InvalidOperand {
+        op: OP,
+        reason: reason.into(),
+    };
+    for (case, error, expected) in [
+        (
+            "a zero width",
+            encode(base2k, narrow, &[&[one, one], &[one]]),
+            invalid("the operands' torus width, k, is 0"),
+        ),
+        (
+            "a zero radix",
+            encode(0usize.into(), meta, &[&[one, one], &[one]]),
+            invalid("the radix, base2k, is 0"),
+        ),
+        (
+            "tables of other lengths",
+            encode(base2k, meta, &[&[one], &[one]]),
+            invalid("coefficient table lengths differ"),
+        ),
+        (
+            "a nonfinite value",
+            encode(base2k, meta, &[&[one, nan], &[one]]),
+            invalid("nonfinite coefficient"),
+        ),
+    ] {
+        assert_ckks_error(case, &error, expected);
+    }
+    Ok(())
 }

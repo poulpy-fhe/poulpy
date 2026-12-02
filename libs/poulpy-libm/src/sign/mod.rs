@@ -3,14 +3,12 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, SetCKKSInfos,
+    CKKSCompositionError, CKKSCtBounds, CKKSError, SetCKKSInfos,
     api::{CKKSAddOps, CKKSAllOpsTmpBytes, CKKSConjugateOps, CKKSCopyOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops},
     layouts::ScratchArenaTakeCKKSCiphertext,
 };
@@ -153,7 +151,7 @@ where
         // On the standard ring each factor evaluates at half scale: `nxt += conj(nxt)` cleans the imaginary part and
         // restores full scale, keeping `log_delta` constant. The conjugate-invariant ring evaluates at full scale.
         for poly in &composite.polys_bsgs {
-            module.ckks_eval_poly_real_const_coeffs(&mut nxt, &cur, poly, tsk, &mut scratch_local)?;
+            module.ckks_eval_poly(&mut nxt, &cur, poly, tsk, &mut scratch_local)?;
             if Rg::CONJUGATE_CLEANING {
                 let (mut conj, mut scratch_clean) = scratch_local.borrow().take_ckks_ciphertext_like_scratch::<_, Rg>(input);
                 Rg::ckks_sign_clean(module, &mut nxt, &mut conj, keys, &mut scratch_clean)?;
@@ -173,34 +171,47 @@ where
 }
 
 /// Query of [`ckks_sign_into`]: two temporaries with the layout of `input`, and a third for the cleaning when
-/// [`SignRing::CONJUGATE_CLEANING`] is set.
-pub(crate) fn ckks_sign_tmp_bytes<Rg, BE>(
+/// [`SignRing::CONJUGATE_CLEANING`] is set, beside the query of each factor on them.
+pub(crate) fn ckks_sign_tmp_bytes<Rg, BE, F, P>(
     module: &Module<BE>,
     res: &impl CKKSCtBounds,
     input: &impl CKKSCtBounds,
-    coeff_prec: &impl CKKSInfos,
+    composite: &SignComposite<F, P>,
     tsk: &impl GGLWEInfos,
     keys: &impl GGLWEInfos,
 ) -> usize
 where
     Rg: SignRing,
     BE: Backend,
-    Module<BE>: CKKSAllOpsTmpBytes<BE> + CKKSCopyOps<BE, Rg> + GLWEBytesOf<BE>,
+    Module<BE>: CKKSAllOpsTmpBytes<BE> + CKKSCopyOps<BE, Rg> + CKKSPolynomialEvaluationOps<BE, Rg> + GLWEBytesOf<BE>,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
 {
+    let factors = composite.polys_bsgs.iter().map(|poly| {
+        module
+            .ckks_all_ops_with_atk_tmp_bytes(input, &poly.baby_step(0)[0], tsk, keys)
+            .max(module.ckks_eval_poly_tmp_bytes(input, input, poly, tsk))
+    });
     (2 + usize::from(Rg::CONJUGATE_CLEANING)) * BE::scratch_aligned(module.glwe_bytes_of_from_infos(input))
-        + module
-            .ckks_all_ops_with_atk_tmp_bytes(input, coeff_prec, tsk, keys)
+        + factors
+            .fold(0, usize::max)
             .max(<Module<BE> as CKKSCopyOps<BE, Rg>>::ckks_copy_tmp_bytes(module, res, input))
 }
 
 /// Homomorphic `sign` and `step` on the ring `Rg`.
 pub trait CKKSSignOps<BE: Backend, Rg: Ring = Standard> {
-    /// Scratch bytes for [`Self::ckks_sign`] and [`Self::ckks_step`].
-    fn ckks_sign_tmp_bytes<R, I, P, T, A>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &A) -> usize
+    /// Scratch bytes for [`Self::ckks_sign`] and [`Self::ckks_step`] of `composite`.
+    fn ckks_sign_tmp_bytes<R, I, F, P, T, A>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &A,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos;
 
@@ -270,15 +281,22 @@ where
         + CKKSAllOpsTmpBytes<BE>
         + GLWEBytesOf<BE>,
 {
-    fn ckks_sign_tmp_bytes<R, I, P, T, A>(&self, res: &R, input: &I, coeff_prec: &P, tsk: &T, keys: &A) -> usize
+    fn ckks_sign_tmp_bytes<R, I, F, P, T, A>(
+        &self,
+        res: &R,
+        input: &I,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &A,
+    ) -> usize
     where
         R: CKKSCtBounds,
         I: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         A: GGLWEInfos,
     {
-        ckks_sign_tmp_bytes::<Rg, BE>(self, res, input, coeff_prec, tsk, keys)
+        ckks_sign_tmp_bytes::<Rg, BE, F, P>(self, res, input, composite, tsk, keys)
     }
 
     fn ckks_sign<R, I, F, P, H, K>(

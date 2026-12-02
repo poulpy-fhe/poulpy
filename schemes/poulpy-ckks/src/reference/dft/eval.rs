@@ -94,7 +94,7 @@ where
     let last = factors_cd.len().saturating_sub(1);
     let lts = factors_cd
         .iter()
-        .zip(plan.factor_encodings(module.log_n()))
+        .zip(plan.factor_encodings())
         .enumerate()
         .map(|(i, (cd, (strategy, log_delta)))| {
             let coeffs_meta = match plan.slot_layout() {
@@ -713,7 +713,8 @@ mod validation_tests {
         let on = |layout, plan: DFTPlan| plan.with_slot_layout(SlotLayout::Replicated(layout));
         let (eight, four) = (ShapingUnit::U16_40.layout(3).unwrap(), ShapingUnit::U16_40.layout(2).unwrap());
         let decode = || on(eight, dft(DFTType::Decode, split, &[3])).with_placement_factors(1);
-        let full = "a replicated layout takes no repack, no first factor on the raise, no bit reversal and a key per rotation";
+        let full = "a replicated layout takes no repack, no bit reversal and a key per rotation";
+        let raise = "a replicated layout takes a first factor on the raise in a factored Encode only";
         let replicated = "placement factors and a last-factor scale take a replicated layout";
         let points = "a transform on 2^2 points takes a replicated layout of as many values, or Encode of twice as many, got 2^3";
         let merged = "a placement merged into the transform takes a schedule of one factor";
@@ -729,7 +730,12 @@ mod validation_tests {
             (plain().with_last_factor_log_delta(30), 12, replicated),
             (on(eight, dft(DFTType::Decode, split, &[2])), 12, points),
             (on(eight, dft(DFTType::Decode, repack, &[3])), 12, full),
-            (decode().with_first_factor_on_raise(), 12, full),
+            (decode().with_first_factor_on_raise(), 12, raise),
+            (
+                on(eight, dft(DFTType::Encode, split, &[3])).with_first_factor_on_raise(),
+                12,
+                raise,
+            ),
             (decode().with_bit_reversed(true), 12, full),
             (decode().with_power_of_two_keys(true), 12, full),
             (decode().with_placement_factors(4), 12, factors),

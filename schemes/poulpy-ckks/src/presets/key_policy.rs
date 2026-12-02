@@ -97,7 +97,7 @@ impl BootstrappingKeyPolicy {
             .iter()
             .map(|(&p, &k)| Ok((p, shape("rotation", k)?.into())))
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let tensor_key = shape("tensor", plan.tensor_key_max_input_k(bootstrap_k, log_delta))?;
+        let tensor_key = shape("tensor", widths.tensor_key)?;
         // The conversion keys are of degree 2N, under secrets of degree-N subrings
         // (`s(X²)`, the embedded CI secret), so the bounds of degree N apply.
         let wide = Self {
@@ -185,7 +185,7 @@ impl BootstrappingKeyPolicy {
     ) -> Result<GLWESwitchingKeyLayout> {
         let (work, _) = first_factor_work(self.base2k, bootstrap_k);
         let raised = plan.raised_window(log_modulus);
-        let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().coeffs_meta());
+        let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta());
         let bits = first_factor_small_bits(self.base2k, self.log_n, bootstrap_k, raised, growth);
         let small = bits.div_ceil(self.base2k);
         ensure!(
@@ -268,5 +268,43 @@ impl BootstrappingKeyPolicy {
             k_offset: TorusPrecision(0),
             stride: 1,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BootstrappingKeyPolicy;
+
+    fn policy(dense_to_sparse_dsize: usize) -> BootstrappingKeyPolicy {
+        BootstrappingKeyPolicy {
+            log_n: 16,
+            base2k: 52,
+            rank: 1,
+            dense_log_modulus: 1600,
+            sparse_log_modulus: 95,
+            max_dsize: None,
+            dense_to_sparse_dsize,
+        }
+    }
+
+    /// The digit of fewest rows, and at that row count the narrowest, of any width up to the input's limbs.
+    #[test]
+    fn unaligned_k_digit_takes_fewest_rows_then_narrowest() {
+        let policy = policy(1);
+        assert_eq!(policy.unaligned_k_digit(60, |k_digit| k_digit >= 40), Some(60));
+        assert_eq!(policy.unaligned_k_digit(60, |k_digit| k_digit % 25 == 0), Some(75));
+        assert_eq!(policy.unaligned_k_digit(60, |k_digit| k_digit <= 20), Some(20));
+        assert_eq!(policy.unaligned_k_digit(60, |k_digit| k_digit > 104), None);
+    }
+
+    /// One whole limb where it fits the bound, else the digit of fewest rows of any width, and a wider digit as set.
+    #[test]
+    fn dense_to_sparse_k_digit_falls_back_under_a_narrow_bound() {
+        let one_limb = policy(1);
+        // A 40-bit input under 95 bits: a 52-bit digit leaves a 43-bit guard, a 40-bit digit fits in one row.
+        assert!(!one_limb.key_fits(40, 52, 95));
+        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 95), 40);
+        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 400), 52);
+        assert_eq!(policy(2).dense_to_sparse_k_digit(40, 95), 104);
     }
 }

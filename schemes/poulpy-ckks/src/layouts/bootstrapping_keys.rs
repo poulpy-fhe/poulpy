@@ -56,7 +56,7 @@ use poulpy_core::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedToBackendRef,
         },
     },
-    security::{Modulus, SecretSpec, ValidateSecurity},
+    security::{Modulus, SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::{
     api::{VecZnxAutomorphism, VecZnxSwitchRing},
@@ -386,9 +386,9 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
 pub struct BootstrappingSecrets {
     /// The application secret, which the secret of EvalMod on the conjugate-invariant
     /// ring shares, drawn at its degree and weight.
-    pub dense: SecretSpec,
+    pub dense: SecretDescription,
     /// The ephemeral sparse secret of the encapsulation, on the subring of the plan's gap.
-    pub sparse: SecretSpec,
+    pub sparse: SecretDescription,
 }
 
 /// Every key, under the secret its samples are encrypted with. A switching key's samples are
@@ -1302,9 +1302,9 @@ pub struct CKKSFoldKeysLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FoldSecrets {
     /// The secret of the inputs.
-    pub input: SecretSpec,
+    pub input: SecretDescription,
     /// The secret of the bootstrapping.
-    pub bootstrap: SecretSpec,
+    pub bootstrap: SecretDescription,
 }
 
 /// The inbound ring-switch key under the bootstrapping secret, the outbound one and the

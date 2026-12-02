@@ -1,5 +1,6 @@
 use crate::{Scale, ckks_log_delta};
 use poulpy_core::layouts::GLWEPlaintextInfos;
+use poulpy_core::layouts::PlainRing;
 use poulpy_hal::layouts::{Backend, ZnxView};
 use std::collections::HashMap;
 
@@ -14,7 +15,7 @@ use crate::{
     },
     layouts::{
         CKKSCiphertextAlloc, CKKSFoldKeysLayout, CKKSPlaintextAlloc, RingSwitchKeys,
-        eval_mod::{EvalModPlan, EvalModType, ckks_eval_mod_compile},
+        eval_mod::{EvalMod, EvalModPlan, EvalModType, ckks_eval_mod_compile},
     },
     polynomial::SplitStrategy,
     shaping::product_depth,
@@ -38,8 +39,9 @@ use super::{
     fold::{decrypt_coeffs, folded_message, message},
     helpers::{
         TestContextBackend, TestContextModule, TestContextSharedModule, alloc_ct, alloc_scratch, assert_ckks_error,
-        assert_ckks_internal, assert_precision, ckks_decrypt_with_prec, ckks_encrypt_coeffs, ckks_encrypt_pt, gen_atk,
-        gen_ci_keys, gen_sk_with_raw, gen_tsk, next_test_seed, precision_at, precision_stats, pt_self_into_tmp_bytes,
+        assert_ckks_internal, assert_invalid_operand, assert_precision, ckks_decrypt_with_prec, ckks_encrypt_coeffs,
+        ckks_encrypt_pt, gen_atk, gen_ci_keys, gen_sk_with_raw, gen_tsk, next_test_seed, precision_at, precision_stats,
+        pt_self_into_tmp_bytes,
     },
     parity::helpers::{fixture_ciphertext, snapshot, with_scratch},
 };
@@ -294,13 +296,8 @@ pub fn test_conjugate_invariant_leveled<BE>(
             .unwrap();
         let encoded = host_poly.map_baby_steps_ref(|pt| super::helpers::upload_pt(module, pt));
         let mut result = alloc_ct(&params, module, params.k);
-        // Polynomial evaluation is sized by the shared all-operations bound.
-        let bytes =
-            crate::api::CKKSAllOpsTmpBytes::ckks_all_ops_tmp_bytes(module, &ct1, &super::helpers::PT_PREC, &params.tsk_layout());
-        with_scratch::<BE, _>(bytes, |s| {
-            module.ckks_eval_poly_real_const_coeffs(&mut result, &ct1, &encoded, &tsk, s)
-        })
-        .unwrap();
+        let bytes = module.ckks_eval_poly_tmp_bytes(&result, &ct1, &encoded, &params.tsk_layout());
+        with_scratch::<BE, _>(bytes, |s| module.ckks_eval_poly(&mut result, &ct1, &encoded, &tsk, s)).unwrap();
         let want = re1
             .iter()
             .map(|&x| match basis {
@@ -369,7 +366,7 @@ pub fn test_conjugate_invariant_leveled<BE>(
             }
             let input = if diagonal_slots == slots { &ct1 } else { &ct2 };
             let values = if diagonal_slots == slots { &re1[..] } else { &re2[..pt_slots] };
-            let (want, _) = diagonals.evaluate((values, &im[..diagonal_slots]), strategy);
+            let (want, _) = diagonals.evaluate((values, &im[..diagonal_slots]), strategy, &PlainRing);
             let want = (0..slots).map(|i| want[i % diagonal_slots]).collect::<Vec<_>>();
             let mut result = alloc_ct(&params, module, params.k);
             let streamed_bytes = pt_self_into_tmp_bytes(module, true, input, &lt.index(), &params.atk_layout());
@@ -678,37 +675,50 @@ macro_rules! conjugate_invariant_ckks_test_suite {
                 let host = Module::<HostBytesBackend>::new(params.n as u64);
                 $crate::test_suite::conjugate_invariant::test_conjugate_invariant_inner_sum(params, &module, &host);
             }
-            // Replicated-layout tests shared with the standard suites.
-            macro_rules! run_replicated {
-                ($test:ident) => {
+            // Replicated-layout and factored polynomial tests shared with the standard suites.
+            macro_rules! run_shared {
+                ($suite:ident, $test:ident) => {
                     #[test]
                     fn $test() -> anyhow::Result<()> {
                         let params = $params;
                         let module = Module::<$backend>::new(params.n as u64);
                         let host = Module::<HostBytesBackend>::new(params.n as u64);
-                        $crate::test_suite::replicated::$test::<$backend, f64, ConjugateInvariant>(params, &module, &host)
+                        $crate::test_suite::$suite::$test::<$backend, f64, ConjugateInvariant>(params, &module, &host)
                     }
                 };
             }
-            run_replicated!(test_replicated_encoding_is_shaped);
-            run_replicated!(test_replicated_unit_shaping_encodes_plainly);
-            run_replicated!(test_replicated_encryption_is_shaped);
-            run_replicated!(test_replicated_encoding_rejects_batch_size);
-            run_replicated!(test_replicated_products_are_shaped);
-            run_replicated!(test_replicated_units_shape_products);
-            run_replicated!(test_replicated_encryption_refuses_before_drawing);
-            run_replicated!(test_replicated_round_then_add);
-            run_replicated!(test_replicated_layouts_do_not_mix);
-            run_replicated!(test_replicated_plain_rounding_is_rejected);
-            run_replicated!(test_replicated_rotations_are_shaped);
-            run_replicated!(test_replicated_rotations_are_admissible);
-            run_replicated!(test_replicated_masked_constants);
-            run_replicated!(test_replicated_product_key_width);
-            run_replicated!(test_replicated_polynomials_are_shaped);
-            run_replicated!(test_replicated_polynomial_fallback_is_shaped);
-            run_replicated!(test_replicated_eval_mod_is_shaped);
-            run_replicated!(test_ckks_to_and_from_replicated);
-            run_replicated!(test_ckks_to_and_from_replicated_apply_matrices);
+            run_shared!(replicated, test_replicated_encoding_is_shaped);
+            run_shared!(replicated, test_replicated_unit_shaping_encodes_plainly);
+            run_shared!(replicated, test_replicated_encryption_is_shaped);
+            run_shared!(replicated, test_replicated_encoding_rejects_batch_size);
+            run_shared!(replicated, test_replicated_products_are_shaped);
+            run_shared!(replicated, test_replicated_units_shape_products);
+            run_shared!(replicated, test_replicated_encryption_refuses_before_drawing);
+            run_shared!(replicated, test_replicated_round_then_add);
+            run_shared!(replicated, test_replicated_layouts_do_not_mix);
+            run_shared!(replicated, test_replicated_plain_rounding_is_rejected);
+            run_shared!(replicated, test_replicated_rotations_are_shaped);
+            run_shared!(replicated, test_replicated_rotations_are_admissible);
+            run_shared!(replicated, test_replicated_masked_constants);
+            run_shared!(replicated, test_replicated_product_key_width);
+            run_shared!(replicated, test_replicated_inner_sums_are_shaped);
+            run_shared!(replicated, test_replicated_polynomials_are_shaped);
+            run_shared!(replicated, test_replicated_polynomial_fallback_is_shaped);
+            run_shared!(replicated, test_replicated_eval_mod_is_shaped);
+            run_shared!(replicated, test_ckks_to_and_from_replicated);
+            run_shared!(replicated, test_ckks_to_and_from_replicated_apply_matrices);
+            run_shared!(replicated, test_replicated_linear_transformations_are_shaped);
+            run_shared!(polynomial_evaluation, test_eval_poly_factored);
+            run_shared!(
+                polynomial_evaluation,
+                test_eval_poly_factored_rejects_scratch_below_query
+            );
+            run_shared!(polynomial_evaluation, test_eval_poly_factored_rejects_input_count);
+            run_shared!(polynomial_evaluation, test_eval_poly_factored_rejects_operands);
+            run_shared!(
+                polynomial_evaluation,
+                test_factored_polynomial_encode_rejects_unencodable_constants
+            );
             #[test]
             fn ckks_ci_round_error_is_shaped() {
                 let params = $params;
@@ -729,7 +739,8 @@ macro_rules! conjugate_invariant_ckks_test_suite {
 
 /// EvalMod on the conjugate-invariant ring: one ciphertext reduces `n` real slots,
 /// against the ideal `sin(2π·x)/(2π)`, and the complex-exponential variant, which
-/// needs complex slots, is rejected. `module` may exceed the operands' degree `params.n`,
+/// needs complex slots, is rejected by the compiler and, built by hand, by the
+/// evaluation. `module` may exceed the operands' degree `params.n`,
 /// as on the module of degree `2n` of the bootstrap.
 pub fn test_conjugate_invariant_eval_mod<BE>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
@@ -836,16 +847,29 @@ where
         stats.avg_log2_prec
     );
 
+    // The complex exponential has constants with imaginary parts, which this ring's encoder refuses.
     let complex = EvalModPlan {
         eval_mod_type: EvalModType::ExpCmplx,
         f_mod_degree: 64,
         f_mod_log_interval_reduction: 2,
         ..lit
     };
-    let complex = with_scratch::<BE, _>(compile_bytes, |s| {
+    let err = with_scratch::<BE, _>(compile_bytes, |s| {
         ckks_eval_mod_compile::<BE, f64, ConjugateInvariant>(params.base2k.into(), complex, module, s)
     })
-    .unwrap();
+    .err()
+    .expect("an ExpCmplx compile on the CI ring");
+    assert_invalid_operand(
+        "ExpCmplx compile on the CI ring",
+        &crate::CKKSError::from(err),
+        "ckks_eval_mod_compile",
+        "the conjugate-invariant ring holds no imaginary part",
+    );
+    // A hand-built EvalMod of that plan is refused by the evaluation.
+    let complex = EvalMod {
+        plan: complex,
+        ..eval_mod
+    };
     let mut input = ct.clone();
     let (before, input_before) = (res.to_host_owned::<BE>(), input.to_host_owned::<BE>());
     let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &mut input, &complex, &tsk, s)).unwrap_err();

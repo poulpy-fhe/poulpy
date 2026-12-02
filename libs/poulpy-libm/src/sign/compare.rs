@@ -3,14 +3,12 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{
-        BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
-    },
+    layouts::{BSGSMeta, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard};
 
 use poulpy_ckks::{
-    CKKSCtBounds, CKKSInfos, SetCKKSInfos,
+    CKKSCtBounds, SetCKKSInfos,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSCopyOps, CKKSMulOps, CKKSNegOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSSubOps,
     },
@@ -26,21 +24,29 @@ use super::{SignComposite, SignRing, SignRingOps, ckks_sign_into, ckks_sign_tmp_
 /// element `-1`. The conjugate-invariant ring looks up no key.
 pub trait CKKSComparisonOps<BE: Backend, Rg: Ring = Standard> {
     /// Scratch bytes for [`Self::ckks_fmax`] and [`Self::ckks_fmin`].
-    fn ckks_comparison_tmp_bytes<R, A, B, P, T, K>(&self, res: &R, op0: &A, op1: &B, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_comparison_tmp_bytes<R, A, B, F, P, T, K>(
+        &self,
+        res: &R,
+        op0: &A,
+        op1: &B,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         B: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
     /// Scratch bytes for [`Self::ckks_clamp`].
-    fn ckks_clamp_tmp_bytes<R, X, P, T, K>(&self, res: &R, x: &X, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_clamp_tmp_bytes<R, X, F, P, T, K>(&self, res: &R, x: &X, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         R: CKKSCtBounds,
         X: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos;
 
@@ -152,32 +158,40 @@ where
         + CKKSPolynomialEvaluationOps<BE, Rg>
         + GLWEBytesOf<BE>,
 {
-    fn ckks_comparison_tmp_bytes<R, A, B, P, T, K>(&self, res: &R, op0: &A, op1: &B, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_comparison_tmp_bytes<R, A, B, F, P, T, K>(
+        &self,
+        res: &R,
+        op0: &A,
+        op1: &B,
+        composite: &SignComposite<F, P>,
+        tsk: &T,
+        keys: &K,
+    ) -> usize
     where
         R: CKKSCtBounds,
         A: CKKSCtBounds,
         B: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
         // `op1` enters only the difference and the final sum, sized from their destinations.
         let _ = op1;
         BE::scratch_aligned(self.glwe_bytes_of_from_infos(op0))
-            + correction_tmp_bytes(self, op0, coeff_prec, tsk, keys).max(self.ckks_add_tmp_bytes(res.size()))
+            + correction_tmp_bytes(self, op0, composite, tsk, keys).max(self.ckks_add_tmp_bytes(res.size()))
     }
 
-    fn ckks_clamp_tmp_bytes<R, X, P, T, K>(&self, res: &R, x: &X, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+    fn ckks_clamp_tmp_bytes<R, X, F, P, T, K>(&self, res: &R, x: &X, composite: &SignComposite<F, P>, tsk: &T, keys: &K) -> usize
     where
         R: CKKSCtBounds,
         X: CKKSCtBounds,
-        P: CKKSInfos + LWEInfos,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
         K: GGLWEInfos,
     {
         // `ckks_clamp` keeps the lower clamp and the upper correction.
         2 * BE::scratch_aligned(self.glwe_bytes_of_from_infos(x))
-            + correction_tmp_bytes(self, x, coeff_prec, tsk, keys)
+            + correction_tmp_bytes(self, x, composite, tsk, keys)
                 .max(self.ckks_add_tmp_bytes(x.size()))
                 .max(self.ckks_add_tmp_bytes(res.size()))
                 .max(self.ckks_sub_tmp_bytes(res.size()))
@@ -276,7 +290,13 @@ where
 }
 
 /// Query of [`correction_into`] for a minuend with the layout of `x`.
-fn correction_tmp_bytes<BE, Rg, X, P, T, K>(module: &Module<BE>, x: &X, coeff_prec: &P, tsk: &T, keys: &K) -> usize
+fn correction_tmp_bytes<BE, Rg, X, F, P, T, K>(
+    module: &Module<BE>,
+    x: &X,
+    composite: &SignComposite<F, P>,
+    tsk: &T,
+    keys: &K,
+) -> usize
 where
     BE: Backend,
     Rg: SignRing,
@@ -285,10 +305,11 @@ where
         + CKKSCopyOps<BE, Rg>
         + CKKSMulOps<BE, Rg>
         + CKKSPow2Ops<BE, Rg>
-        + CKKSSubOps<BE, Rg>,
+        + CKKSSubOps<BE, Rg>
+        + CKKSPolynomialEvaluationOps<BE, Rg>,
     Module<BE>: GLWEBytesOf<BE>,
     X: CKKSCtBounds,
-    P: CKKSInfos + LWEInfos,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
     T: GGLWEInfos,
     K: GGLWEInfos,
 {
@@ -296,7 +317,7 @@ where
     3 * BE::scratch_aligned(module.glwe_bytes_of_from_infos(x))
         + module
             .ckks_sub_tmp_bytes(x.size())
-            .max(ckks_sign_tmp_bytes::<Rg, _>(module, x, x, coeff_prec, tsk, keys))
+            .max(ckks_sign_tmp_bytes::<Rg, _, _, _>(module, x, x, composite, tsk, keys))
             .max(module.ckks_add_one_tmp_bytes(x.size()))
             .max(module.ckks_mul_tmp_bytes(x, x, x, tsk))
             .max(module.ckks_div_pow2_tmp_bytes(x.size()))

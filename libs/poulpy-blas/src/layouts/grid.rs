@@ -65,7 +65,7 @@ pub fn join_blocks<F: Copy>(
 mod tests {
     use super::*;
     use crate::layouts::maps;
-    use poulpy_core::layouts::{Diagonals, Evaluate, LinearTransformationStrategy};
+    use poulpy_core::layouts::{Diagonals, Evaluate, LinearTransformationStrategy, PlainRing};
 
     const LOG_D: usize = 2;
     const D: usize = 1 << LOG_D;
@@ -78,7 +78,7 @@ mod tests {
     }
 
     fn apply(map: &Diagonals<f64>, x: &[f64]) -> Vec<f64> {
-        map.evaluate(x, LinearTransformationStrategy::Direct)
+        map.evaluate(x, LinearTransformationStrategy::Direct, &PlainRing)
     }
 
     fn add(a: &[f64], b: &[f64]) -> Vec<f64> {

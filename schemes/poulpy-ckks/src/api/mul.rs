@@ -4,12 +4,12 @@ use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendRef, GetTensorKey};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, Ring, ScratchArena, Standard},
+    layouts::{Backend, CnvPVecRToBackendMut, CnvPVecRToBackendRef, PrepareHint, Ring, ScratchArena, Standard},
 };
 
 use crate::{
     CKKSCtBounds, CKKSInfos, SetCKKSInfos,
-    layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared},
+    layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared, mul::prepared_shape},
 };
 
 /// Ciphertext–ciphertext and ciphertext–plaintext multiplication.
@@ -183,15 +183,16 @@ pub trait CKKSMulOps<BE: Backend, Rg: Ring = Standard> {
     /// Equivalent to [`Self::ckks_mul_assign`] with `a` pre-prepared by
     /// [`CKKSRightOperandPreparedFactory::ckks_right_operand_prepare_alloc`]; same metadata rule and scratch bound
     /// ([`Self::ckks_mul_tmp_bytes`]).
-    fn ckks_mul_prepared_assign<Dst, H>(
+    fn ckks_mul_prepared_assign<Dst, P, H>(
         &self,
         dst: &mut Dst,
-        prepared: &CKKSRightOperandPrepared<BE, Rg>,
+        prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Dst: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        P: CnvPVecRToBackendRef<BE, Rg>,
         H: GetTensorKey<BE, Rg>;
 
     /// Computes `dst = a * a` (squaring) using tensor-product keyswitching.
@@ -253,9 +254,9 @@ where
     where
         A: GLWEInfos,
     {
-        let (n, size) = (infos.n().as_usize().max(BE::MIN_DEGREE), infos.size());
+        let (n, cols, size) = prepared_shape::<BE>(infos);
         CKKSLeftOperandPrepared {
-            prep: self.cnv_pvec_left_alloc(n, infos.rank().as_usize() + 1, size, hint),
+            prep: self.cnv_pvec_left_alloc(n, cols, size, hint),
             size,
             layout: infos.glwe_layout(),
             meta: None,
@@ -267,12 +268,8 @@ where
     where
         A: GLWEInfos,
     {
-        self.cnv_pvec_left_bytes_of(
-            infos.n().as_usize().max(BE::MIN_DEGREE),
-            infos.rank().as_usize() + 1,
-            infos.size(),
-            hint,
-        )
+        let (n, cols, size) = prepared_shape::<BE>(infos);
+        self.cnv_pvec_left_bytes_of(n, cols, size, hint)
     }
 
     /// Scratch bytes of [`Self::ckks_left_operand_prepare`] and [`Self::ckks_left_operand_prepare_alloc`] for an
@@ -323,12 +320,13 @@ where
     where
         A: GLWEInfos,
     {
-        let (n, size) = (infos.n().as_usize().max(BE::MIN_DEGREE), infos.size());
+        let (n, cols, size) = prepared_shape::<BE>(infos);
         CKKSRightOperandPrepared {
-            prep: self.cnv_pvec_right_alloc(n, infos.rank().as_usize() + 1, size, hint),
+            prep: self.cnv_pvec_right_alloc(n, cols, size, hint),
             size,
             layout: infos.glwe_layout(),
             meta: None,
+            _backend: std::marker::PhantomData,
         }
     }
 
@@ -338,12 +336,8 @@ where
     where
         A: GLWEInfos,
     {
-        self.cnv_pvec_right_bytes_of(
-            infos.n().as_usize().max(BE::MIN_DEGREE),
-            infos.rank().as_usize() + 1,
-            infos.size(),
-            hint,
-        )
+        let (n, cols, size) = prepared_shape::<BE>(infos);
+        self.cnv_pvec_right_bytes_of(n, cols, size, hint)
     }
 
     /// As [`CKKSLeftOperandPreparedFactory::ckks_left_operand_prepare_tmp_bytes`], for
@@ -360,13 +354,14 @@ where
     ///
     /// As [`CKKSLeftOperandPreparedFactory::ckks_left_operand_prepare`], except for a plaintext below the backend's
     /// minimum degree, which preparation embeds at it.
-    fn ckks_right_operand_prepare<A>(
+    fn ckks_right_operand_prepare<P, A>(
         &self,
-        res: &mut CKKSRightOperandPrepared<BE, Rg>,
+        res: &mut CKKSRightOperandPrepared<BE, Rg, P>,
         a: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        P: CnvPVecRToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds;
 
     /// Prepares `a` as a reusable right operand for [`CKKSMulOps::ckks_mul_prepared_assign`]

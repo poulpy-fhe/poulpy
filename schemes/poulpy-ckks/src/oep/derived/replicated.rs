@@ -1,18 +1,17 @@
 use crate::CKKSResult as Result;
 use poulpy_core::GLWEBytesOf;
 use poulpy_core::layouts::{
-    Dnum, GGLWEInfos, GGLWELayout, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos,
-    TorusPrecision,
+    Dnum, GGLWEInfos, GGLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, TorusPrecision,
 };
 use poulpy_hal::layouts::{Module, Ring, ScratchArena};
 
-use crate::shaping::{ckks_wide_copy, ckks_wide_copy_tmp_bytes, wide_k};
+use crate::shaping::{ckks_round_landing, ckks_wide_copy, ckks_wide_copy_tmp_bytes, ensure_landing, wide_k};
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSLayout, SetCKKSInfos, SetGLWEPlaintextInfos, SlotLayout,
+    CKKSCompositionError, CKKSCtBounds, SetCKKSInfos, SetGLWEPlaintextInfos, SlotLayout,
     api::{CKKSCopyOps, CKKSInnerSumOps, CKKSLinearTransformationOps, CKKSRoundOps, ckks_plaintext_diagonal_layout},
-    checked_log_budget_sub, ckks_ensure_operand, ckks_offset_unary,
+    checked_log_budget_sub, ckks_ensure_operand,
     layouts::{
-        CKKSCiphertextViewMut, ReplicatedConversionPrepared, ScratchArenaTakeCKKSCiphertext,
+        CKKSCiphertextViewMut, ReplicatedConversionPrepared,
         replicated::ReplicatedChain,
         validation::{automorphism_key_layout, ensure_full_layout, ensure_replicated_operands, ensure_scratch},
     },
@@ -72,20 +71,6 @@ fn keyless_layout(a: &impl CKKSCtBounds) -> GGLWELayout {
         k_offset: TorusPrecision(0),
         stride: 1,
     }
-}
-
-/// `InsufficientHomomorphicCapacity` for `op` unless a result of `log_budget` bits at scale `2^log_delta` lands at
-/// `res.k()`, a narrower `res` taking it through a modulus drop.
-fn ensure_landing<R: CKKSCtBounds>(op: &'static str, res: &R, log_budget: usize, log_delta: usize) -> Result<()> {
-    let landed = CKKSLayout {
-        glwe_layout: GLWELayout {
-            k: (log_budget + log_delta).into(),
-            ..res.glwe_layout()
-        },
-        meta: res.meta(),
-    };
-    checked_log_budget_sub(op, log_budget, ckks_offset_unary(res, &landed))?;
-    Ok(())
 }
 
 /// Both conversions once their operands and budget hold: every key of `chain` checked at the `k` it switches and the
@@ -152,16 +137,7 @@ where
     ensure_landing(OP, res, log_budget, ctx.log_delta)?;
     let (mut x, mut scratch) = wide_stage(OP, module, &*res, a, ctx, &ctx.to, keys, scratch)?;
     x.set_slot_layout(SlotLayout::Replicated(ctx.layout));
-    let k = log_budget + ctx.log_delta;
-    if k <= res.k().as_usize() {
-        res.set_k(k.into());
-        return module.ckks_round(res, &x, &mut scratch);
-    }
-    // A narrower destination takes the rounded result through a modulus drop.
-    let (mut rounded, mut scratch) = scratch.take_ckks_ciphertext_like_scratch::<_, Rg>(&x);
-    rounded.set_log_delta(ctx.log_delta);
-    module.ckks_round(&mut rounded, &x, &mut scratch)?;
-    module.ckks_copy(res, &rounded, &mut scratch)
+    ckks_round_landing(OP, module, res, &x, ctx.log_delta, &mut scratch)
 }
 
 pub(crate) fn ckks_from_replicated_derived<BE, Rg: Ring, R, A, H>(

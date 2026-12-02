@@ -1,7 +1,7 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey};
-use poulpy_hal::layouts::{Backend, Module, PrepareHint, Ring, ScratchArena};
+use poulpy_hal::layouts::{Backend, CnvPVecRToBackendMut, CnvPVecRToBackendRef, Module, PrepareHint, Ring, ScratchArena};
 
 use crate::api::{CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSRightOperandPreparedFactory};
 
@@ -59,15 +59,16 @@ impl<BE: Backend + CKKSMulImpl<Rg>, Rg: Ring> CKKSMulOps<BE, Rg> for Module<BE> 
         BE::ckks_mul_assign(self, dst, a, tsk, scratch)
     }
 
-    fn ckks_mul_prepared_assign<Dst, H>(
+    fn ckks_mul_prepared_assign<Dst, P, H>(
         &self,
         dst: &mut Dst,
-        prepared: &CKKSRightOperandPrepared<BE, Rg>,
+        prepared: &CKKSRightOperandPrepared<BE, Rg, P>,
         tsk: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         Dst: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+        P: CnvPVecRToBackendRef<BE, Rg>,
         H: GetTensorKey<BE, Rg>,
     {
         BE::ckks_mul_prepared_assign(self, dst, prepared, tsk, scratch)
@@ -149,13 +150,14 @@ impl<BE: Backend + CKKSMulImpl<Rg>, Rg: Ring> CKKSRightOperandPreparedFactory<BE
         BE::ckks_right_operand_prepare_tmp_bytes(self, a)
     }
 
-    fn ckks_right_operand_prepare<A>(
+    fn ckks_right_operand_prepare<P, A>(
         &self,
-        res: &mut CKKSRightOperandPrepared<BE, Rg>,
+        res: &mut CKKSRightOperandPrepared<BE, Rg, P>,
         a: &A,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
+        P: CnvPVecRToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     {
         BE::ckks_right_operand_prepare(self, res, a, scratch)

@@ -1,5 +1,5 @@
-//! Validation shared across modules: generic key and operand layouts, and the refusals of the bootstrap steps and of the
-//! bodies composing them.
+//! Validation shared across modules: generic key and operand layouts, the widths at which products look their keys up,
+//! and the refusals of the bootstrap steps and of the bodies composing them.
 //!
 //! The generic helpers check the structural invariants (degree, rank, radix, decomposition shape, storage capacity, backend-view consistency) that any gadget key or runtime ciphertext operand must satisfy before entering the arithmetic primitives, whichever pipeline consumes them, and the uniformity of a linear transformation's diagonals.
 //! The bootstrap refusals sit here because `oep::derived` and `reference` both read them, and `oep` names no `reference`; a check only one `reference` module reads, as PaCo's plan-against-material checks, stays there.
@@ -10,8 +10,9 @@ use anyhow::{Context, Result, ensure};
 use poulpy_core::{
     LinearTransformationPrepared,
     layouts::{
-        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos,
-        LWEInfos, LinearTransformation, TorusPrecision, galois_is_identity, prepared::GGLWEPreparedToBackendRef,
+        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWELayout, GLWETensorKeyLayout, GLWEToBackendRef, GetAutomorphismKey,
+        GetTensorKey, IntPolyInfos, LWEInfos, LinearTransformation, TorusPrecision, galois_is_identity,
+        prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -22,7 +23,7 @@ use poulpy_hal::{
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSLayout, CKKSResult, GLWEPlaintextInfos, GLWEPlaintextMeta,
     Scale, SlotLayout, SlotsKind,
-    api::{CKKSBootstrappingOps, LtDiagonalMeta},
+    api::{BSGSPolynomialInfos, Basis, CKKSBootstrappingOps, LtDiagonalMeta},
     checked_log_budget_sub, ckks_bail, ckks_ensure, ckks_ensure_operand, ckks_log_delta,
     error::ensure_plaintext_operand,
     layouts::{
@@ -33,6 +34,7 @@ use crate::{
         slots::{OneCoeffs, one_coeffs},
     },
     presets::first_factor::{first_factor_small_bits, first_factor_work},
+    shaping::product_depth,
 };
 
 /// `InvalidOperand` for `op` unless `prepared` was allocated for `lt`'s layout: the same schedule, every diagonal of
@@ -626,8 +628,8 @@ where
     Ok(())
 }
 
-/// What `ckks_functional_bootstrap_derived` refuses before its first step, as [`check_bootstrap_entry`], an input or a
-/// SlotsToCoeffs plan off the full layout first, with the batch of LUTs, the message ratio, a plan with the EvalRound+ bypass, and the tensor key at the widths the LUTs
+/// What `ckks_functional_bootstrap_derived` refuses before its first step, as [`check_bootstrap_entry`], an input off
+/// the layout of the SlotsToCoeffs plan first, with the batch of LUTs, the message ratio, a plan with the EvalRound+ bypass, and the tensor key at the widths the LUTs
 /// relinearize at.
 pub(crate) fn check_functional_entry<BE, F, K>(
     module: &Module<BE>,
@@ -644,8 +646,7 @@ where
     K: BootstrappingKeys<BE>,
 {
     const OP: &str = "ckks_functional_bootstrap";
-    ensure_full_layout(OP, crate::GLWEPlaintextInfos::slot_layout(a))?;
-    // SlotsToCoeffs, which runs first, reads its plan's layout: a replicated plan refuses the full-layout input.
+    // SlotsToCoeffs, which runs first, reads its plan's layout.
     ensure_chain_input(OP, ctx.slots_to_coeffs().plan(), crate::GLWEPlaintextInfos::slot_layout(a))?;
     ckks_ensure_operand!(
         OP,
@@ -672,11 +673,13 @@ where
     for (ct_out, lut) in res.iter().zip(luts) {
         functional_output_contract(OP, a.meta(), ctx, lut, ct_out.k().as_usize())?;
     }
-    // The LUT step runs on what CoeffsToSlots leaves of the raise, at the scale of the raised modulus, guard bits gone.
+    // The LUT step runs on what CoeffsToSlots leaves of the raise, at the budget above the scale the raise labels, at the
+    // phase: that scale, both guard bits gone.
     let stages = ctx.stage_widths();
-    let (log_delta, _) = stages.raise(a.k().as_usize());
+    let (_, raised) = stages.raise(a.k().as_usize());
     let k = res[0].k().as_usize().saturating_sub(ctx.coeffs_to_slots().consumed_bits());
-    let log_budget = k.saturating_sub(log_delta + ctx.c2s_guard_bits());
+    let log_budget = k.saturating_sub(raised);
+    let log_delta = raised.saturating_sub(ctx.c2s_guard_bits() + ctx.plan.s2c_guard_bits());
     let tensor_k = luts
         .iter()
         .map(|lut| lut_relinearization_k(ctx.eval_mod_plan(), lut, log_budget, log_delta))
@@ -695,18 +698,37 @@ where
 }
 
 /// Widest ciphertext the LUT step relinearizes for `lut`, on an input of `log_budget` bits of budget at scale
-/// `log_delta`, the guard bits gone: EvalMod's widest product when the LUT needs it, its own series' otherwise.
-pub(crate) fn lut_relinearization_k<P>(
+/// `log_delta`, the guard bits gone: EvalMod's widest product when the LUT needs it, its own series' otherwise, each
+/// wider on a replicated layout by the shaping depth its products are computed under their scale.
+pub(crate) fn lut_relinearization_k<P: crate::GLWEPlaintextInfos>(
     eval_mod: &EvalModPlan,
     lut: &EncodedLut<P>,
     log_budget: usize,
     log_delta: usize,
 ) -> usize {
-    if lut.requires_eval_mod() {
-        eval_mod.relinearization_k(log_budget)
-    } else {
-        log_budget + log_delta
+    lut_product_k(
+        eval_mod,
+        lut.requires_eval_mod(),
+        lut.coeffs().slot_layout(),
+        log_budget,
+        log_delta,
+    )
+}
+
+/// [`lut_relinearization_k`] of a LUT that runs EvalMod when `eval_mod_runs`, its constants on `slot_layout`: the width
+/// the plan's key widths give the tensor key of a functional plan.
+pub(crate) fn lut_product_k(
+    eval_mod: &EvalModPlan,
+    eval_mod_runs: bool,
+    slot_layout: SlotLayout,
+    log_budget: usize,
+    log_delta: usize,
+) -> usize {
+    if eval_mod_runs {
+        return eval_mod.product_key_k(log_budget);
     }
+    let depth = crate::shaping::product_depth(slot_layout, log_delta).unwrap_or(0);
+    log_budget + log_delta.max(depth)
 }
 
 /// The refusal of a bootstrap at `bootstrap_k` bits of an input of `input_k` bits that its stages do not fit.
@@ -1122,7 +1144,9 @@ where
     ensure_one_degree(op, module_n, a, head)
 }
 
-/// What the output of `lut` carries from a raise at `bootstrap_k` bits of `message`: its metadata and width.
+/// What the output of `lut` carries from a raise at `bootstrap_k` bits of `message`: its metadata and width. On a
+/// replicated layout, which adds a plaintext no finer and no wider than the ciphertext, the LUT's constants take at most
+/// the output's scale and budget.
 pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
     op: &'static str,
     message: GLWEPlaintextMeta,
@@ -1138,10 +1162,12 @@ pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
     } else {
         0
     };
+    // A replicated layout's S2C guard bits are charged to the raised width and removed from the scale by the LUT step.
     let consumed = ctx
         .coeffs_to_slots()
         .consumed_bits()
         .checked_add(ctx.c2s_guard_bits())
+        .and_then(|bits| bits.checked_add(ctx.plan.s2c_guard_bits()))
         .and_then(|bits| bits.checked_add(eval_mod))
         .and_then(|bits| bits.checked_add(lut.consumed_bits(log_delta)))
         .ok_or_else(|| crate::CKKSError::Internal(anyhow::anyhow!("functional bootstrap budget overflow")))?;
@@ -1155,6 +1181,13 @@ pub(crate) fn functional_output_contract<BE: Backend, F, Rg: Ring>(
         op,
         output_k >= log_delta,
         "functional bootstrap leaves output k={output_k} below log_delta={log_delta}"
+    );
+    let (coeffs_log_delta, coeffs_log_budget) = (lut.coeffs().log_delta(), lut.coeffs().log_budget());
+    ckks_ensure_operand!(
+        op,
+        message.slot_layout == SlotLayout::Full || (coeffs_log_delta <= log_delta && coeffs_log_budget <= output_k - log_delta),
+        "a replicated LUT takes constants at most at its output scale 2^{log_delta} and budget {}, got 2^{coeffs_log_delta} and {coeffs_log_budget}",
+        output_k - log_delta
     );
     Ok((
         GLWEPlaintextMeta {
@@ -1320,4 +1353,58 @@ pub(crate) fn checked_one<BE: Backend, Dst: CKKSCtBounds, Rg: Ring>(
     check_add_pt(op, module, dst, &layout)?;
     ensure_plaintext_operand(op, dst.base2k().as_usize(), dst.n().as_usize(), dst.log_budget(), &layout)?;
     Ok(one)
+}
+
+/// `InvalidOperand` for `op` unless `poly` has a baby step.
+pub(crate) fn ensure_baby_steps<BE: Backend, B: BSGSPolynomialInfos<BE, Rg>, Rg: Ring>(
+    op: &'static str,
+    poly: &B,
+) -> CKKSResult<()> {
+    ckks_ensure_operand!(op, poly.baby_steps() > 0, "the polynomial has no baby step");
+    Ok(())
+}
+
+pub(crate) fn ensure_power_basis(op: &'static str, poly: Basis, power_basis: Basis) -> CKKSResult<()> {
+    ckks_ensure_operand!(
+        op,
+        poly == power_basis,
+        "polynomial basis {poly:?} does not match power basis {power_basis:?}"
+    );
+    Ok(())
+}
+
+/// Width the relinearization of a product decomposes, at which its key is looked up and pre-checked on either path:
+/// the operands' `tensor_k`, or the result's `res_k` where wider, which a shaped product computes `lambda` bits under its
+/// scale.
+pub(crate) fn product_key_k(tensor_k: TorusPrecision, res_k: usize, lambda: Option<usize>) -> TorusPrecision {
+    tensor_intermediate_k(tensor_k, res_k + lambda.unwrap_or(0))
+}
+
+/// Width of the tensor intermediate of a product of operands up to `tensor_k` into a result of `res_k` bits.
+pub(crate) fn tensor_intermediate_k(tensor_k: TorusPrecision, res_k: usize) -> TorusPrecision {
+    tensor_k.max(res_k.into())
+}
+
+/// The width at which the widest product of an evaluation on `inputs` relinearizes, which no product of the inputs
+/// or of their descendants exceeds: the widest input and its product, shaped on a replicated layout.
+pub(crate) fn widest_product_key_k<A: CKKSCtBounds>(inputs: &[&A]) -> TorusPrecision {
+    let widest = inputs.iter().max_by_key(|a| a.k()).expect("an evaluation reads an input");
+    let (k, log_delta) = (widest.k().as_usize(), widest.log_delta());
+    product_key_k(
+        widest.k(),
+        k.saturating_sub(log_delta),
+        product_depth(widest.slot_layout(), log_delta),
+    )
+}
+
+/// A key layout for sizing an evaluation that takes no product, whose query reads none.
+pub(crate) fn unkeyed_layout<C: GLWEInfos>(ct: &C) -> GLWETensorKeyLayout {
+    GLWETensorKeyLayout {
+        n: ct.n(),
+        base2k: ct.base2k(),
+        dnum: 1usize.into(),
+        k_aux: 0usize.into(),
+        rank: ct.rank(),
+        k_digit: ct.base2k().as_usize().into(),
+    }
 }

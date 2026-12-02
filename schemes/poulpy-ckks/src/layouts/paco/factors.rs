@@ -34,7 +34,7 @@
 //! **application order** (first element is applied to the ciphertext first);
 //! the chain product is grouping-invariant.
 
-use poulpy_core::layouts::{DiagonalArithmetic, galois_of_rotation, galois_rotation};
+use poulpy_core::layouts::{galois_of_rotation, galois_rotation};
 
 use crate::layouts::{
     ComplexDiagonals,
@@ -133,9 +133,7 @@ pub(crate) enum PaCoPsiTail<F> {
 /// the unit list `[L_1, …, L_{log 2C}, ψ]`. `dft.scaling()` is distributed
 /// uniformly, one share per factor: the pair counts once (`A` and `B` both
 /// get the last share), and the mask carries its share in its values.
-pub(crate) fn paco_psi_c2s_factors<F: DftScalar + DiagonalArithmetic>(
-    p: &PaCoPlan,
-) -> (Vec<ComplexDiagonals<F>>, PaCoPsiTail<F>) {
+pub(crate) fn paco_psi_c2s_factors<F: DftScalar>(p: &PaCoPlan) -> (Vec<ComplexDiagonals<F>>, PaCoPsiTail<F>) {
     let dft = p.c2s();
     let log_block = p.log_c() + 1;
     debug_assert!(dft.check("c2s", log_block + 1).is_ok());
@@ -230,7 +228,7 @@ pub(crate) fn paco_psi_c2s_factors<F: DftScalar + DiagonalArithmetic>(
 /// as a standalone first factor when it stands alone (first entry `1`). Both
 /// `dft.scaling()` and η's structural `1/π` are distributed uniformly, one
 /// share per factor. At `C = 2` the unit list is `[pack]` alone.
-pub(crate) fn paco_stc_factors<F: DftScalar + DiagonalArithmetic>(p: &PaCoPlan) -> Vec<ComplexDiagonals<F>> {
+pub(crate) fn paco_stc_factors<F: DftScalar>(p: &PaCoPlan) -> Vec<ComplexDiagonals<F>> {
     let dft = p.stc();
     debug_assert!(dft.check("stc", p.log_c()).is_ok());
     let depth = dft.factorization_depth();

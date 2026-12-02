@@ -5,10 +5,10 @@ use poulpy_core::layouts::{Base2K, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDeg
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use crate::{
-    CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SlotLayout, SlotsKind,
+    CKKSCompositionError, CKKSError, CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar},
     encoding::linear_transformation::period_degree,
-    shaping::masked_constant,
+    shaping::{conjugate_invariant, masked_constant},
 };
 
 use super::{CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSScalar, plaintext::quantize_into_plaintext};
@@ -82,6 +82,102 @@ pub(crate) fn encode_host_constants<F: CKKSScalar, Rg: Ring>(
     encode_constants(module, base2k, coeff_meta, values, |pt, value| {
         let n = pt.n().as_usize();
         let coeff = masked_constant::<F, Rg>(op, pt.slot_layout(), n, value, F::zero())?;
+        quantize_into_plaintext(op, pt, &(0..n).map(coeff).collect::<Vec<_>>())
+    })
+}
+
+/// The degree of a complex constant of `slot_layout`: that of a real one, raised on the full layout of the standard ring
+/// to 2, the smallest holding `i`, for a nonzero imaginary part only.
+fn complex_constant_degree<M: CKKSModuleInfos + GetDegree, Rg: Ring>(module: &M, slot_layout: SlotLayout, real: bool) -> usize {
+    let degree = constant_degree::<_, Rg>(module, slot_layout);
+    if real || conjugate_invariant::<Rg>() {
+        degree
+    } else {
+        degree.max(2)
+    }
+}
+
+/// Each `re[j] + i·im[j]` on its own plaintext of `module`, in the slot layout of `coeff_meta`, at the degree of
+/// [`complex_constant_degree`], that of a real constant for a zero `im[j]`, labelled `Complex` for a nonzero `im[j]`,
+/// written by `encode`. `InvalidOperand` under
+/// `op` for a nonzero imaginary part on the conjugate-invariant ring, before any encoding.
+fn encode_complex_constants<B, F, Rg: Ring>(
+    op: &'static str,
+    module: &Module<B>,
+    base2k: Base2K,
+    coeff_meta: CoeffsMeta,
+    re: &[F],
+    im: &[F],
+    mut encode: impl FnMut(&mut CKKSPlaintextOwned<B, Rg>, F, F) -> Result<()>,
+) -> Result<Vec<CKKSPlaintextOwned<B, Rg>>>
+where
+    B: Backend,
+    Module<B>: CKKSPlaintextAlloc<B> + GetDegree + CKKSModuleInfos,
+    F: CKKSScalar,
+{
+    if conjugate_invariant::<Rg>() && im.iter().any(|&v| v != F::zero()) {
+        return Err(refused(op, "the conjugate-invariant ring holds no imaginary part"));
+    }
+    re.iter()
+        .zip(im)
+        .map(|(&re, &im)| {
+            let degree = complex_constant_degree::<_, Rg>(module, coeff_meta.meta.slot_layout, im == F::zero());
+            let mut pt = module.ckks_plaintext_alloc(degree.into(), base2k, coeff_meta.k);
+            pt.set_meta_checked(GLWEPlaintextMeta {
+                slots: if im == F::zero() {
+                    SlotsKind::Real
+                } else {
+                    SlotsKind::Complex
+                },
+                ..coeff_meta.meta
+            })?;
+            encode(&mut pt, re, im)?;
+            Ok(pt)
+        })
+        .collect()
+}
+
+/// `InvalidOperand` for `op`.
+fn refused(op: &'static str, reason: &str) -> anyhow::Error {
+    CKKSError::from(CKKSCompositionError::InvalidOperand {
+        op,
+        reason: reason.into(),
+    })
+    .into()
+}
+
+/// [`encode_complex_constants`] on the destination backend, through its masked constant encoder.
+pub(crate) fn encode_masked_complex_constants<BE, F, Rg: Ring>(
+    op: &'static str,
+    module: &Module<BE>,
+    base2k: Base2K,
+    coeff_meta: CoeffsMeta,
+    re: &[F],
+    im: &[F],
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<Vec<CKKSPlaintextOwned<BE, Rg>>>
+where
+    BE: Backend,
+    Module<BE>: CKKSPlaintextAlloc<BE> + CKKSEncodingOps<BE, F, Rg> + GetDegree + CKKSModuleInfos,
+    F: CKKSEncodingScalar,
+{
+    encode_complex_constants(op, module, base2k, coeff_meta, re, im, |pt, re, im| {
+        Ok(module.ckks_encode_masked_constant_host_into(pt, re, im, scratch)?)
+    })
+}
+
+/// [`encode_complex_constants`] on the host module, through the host codec.
+pub(crate) fn encode_host_complex_constants<F: CKKSScalar, Rg: Ring>(
+    op: &'static str,
+    module: &Module<HostBytesBackend>,
+    base2k: Base2K,
+    coeff_meta: CoeffsMeta,
+    re: &[F],
+    im: &[F],
+) -> Result<Vec<CKKSPlaintextOwned<HostBytesBackend, Rg>>> {
+    encode_complex_constants(op, module, base2k, coeff_meta, re, im, |pt, re, im| {
+        let n = pt.n().as_usize();
+        let coeff = masked_constant::<F, Rg>(op, pt.slot_layout(), n, re, im)?;
         quantize_into_plaintext(op, pt, &(0..n).map(coeff).collect::<Vec<_>>())
     })
 }

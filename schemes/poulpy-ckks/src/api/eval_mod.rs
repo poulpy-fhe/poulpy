@@ -23,7 +23,7 @@ pub trait CKKSEvalModOps<BE: Backend, Rg: Ring = Standard> {
     where
         R: CKKSCtBounds,
         C: CKKSCtBounds,
-        P: CKKSCtBounds,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos;
 
     /// Evaluates the configured `x mod 1` approximation of `ct` into `res`.
@@ -42,9 +42,9 @@ pub trait CKKSEvalModOps<BE: Backend, Rg: Ring = Standard> {
     /// Before any write, so that a refusal leaves `ct` and `res` unchanged:
     ///
     /// - [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand): a rank other than 1, an empty list of
-    ///   constants, constants of another slot layout than `ct`, or, on the real path, other than one range-extension
-    ///   constant per `f_mod_log_interval_reduction` step, `PlaintextDegreeMismatch`: a constant whose degree does not
-    ///   embed into `ct`'s, and
+    ///   constants, constants of another slot layout than `ct`, or, on a plan other than `ExpCmplx`, other than one
+    ///   range-extension constant per `f_mod_log_interval_reduction` step, `PlaintextDegreeMismatch`: a constant whose
+    ///   degree does not embed into `ct`'s, and
     ///   [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan): an `ExpCmplx` EvalMod on a ring of real slots.
     /// - [`InsufficientHomomorphicCapacity`](crate::CKKSCompositionError::InsufficientHomomorphicCapacity): `ct` holds
     ///   fewer than `params.consumed_bits()` bits of budget.

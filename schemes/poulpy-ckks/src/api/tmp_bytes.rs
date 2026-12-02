@@ -9,7 +9,7 @@ use poulpy_core::{
     GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWELinearTransformationOps, GLWEMulPlain, GLWENormalize, GLWEShift,
     GLWETensorKeyEncryptSk, GLWETensoring,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
-    layouts::{GGLWEInfos, GLWELayout, LWEInfos, LinearTransformationPlan, Rank},
+    layouts::{GGLWEInfos, GLWELayout, LinearTransformationPlan, Rank},
     oep::GLWEMulPlainImpl,
 };
 use poulpy_hal::{
@@ -27,7 +27,8 @@ use poulpy_hal::{
 /// pipeline and, as `pt_prec`, one of the largest degree and `k` among the
 /// plaintexts it multiplies by, its degree read at most the ciphertext's, which a
 /// plaintext operand embeds into: a smaller degree under-reports the plaintext
-/// products. These are shared bounds for polynomial evaluation.
+/// products. Polynomial evaluation is sized by its own queries,
+/// [`crate::api::CKKSPolynomialEvaluationOps`] and [`crate::api::CKKSFactoredPolynomialEvaluationOps`].
 /// DFT preparation and evaluation require their selected matrix-specific queries,
 /// [`crate::api::CKKSDFTMatrixPreparedFactory::ckks_dft_matrix_prepare_tmp_bytes`] and
 /// [`crate::api::CKKSDFTOps::ckks_dft_tmp_bytes`], including format wrappers.
@@ -36,7 +37,7 @@ use poulpy_hal::{
 pub trait CKKSAllOpsTmpBytes<BE: Backend> {
     /// Returns a scratch size large enough for the common CKKS workflow using
     /// ciphertext ops, plaintext ops, encryption/decryption, multiplication,
-    /// and tensor-key setup, including one-shot polynomial input copies. The
+    /// and tensor-key setup, including the products of a power basis. The
     /// shift and multiplication terms bound the standard-only multiplication by `i`.
     fn ckks_all_ops_tmp_bytes<C, T, P>(&self, ct_infos: &C, pt_prec: &P, tsk_infos: &T) -> usize
     where
@@ -148,11 +149,6 @@ where
         },
         meta: pt_prec.meta(),
     };
-    // The prepared giant-step operand is heap-owned, so the per-pair product and sum bound the giant steps.
-    let polynomial_giant_steps_tmp_bytes = module
-        .ckks_mul_tmp_bytes(ct_infos, ct_infos, ct_infos, tsk_infos)
-        .max(module.ckks_add_tmp_bytes(ct_infos.max_size()));
-
     module
         .ckks_encrypt_sk_tmp_bytes(ct_infos)
         .max(module.ckks_decrypt_tmp_bytes(pt_prec, ct_infos))
@@ -169,26 +165,7 @@ where
         .max(module.ckks_mul_add_tmp_bytes(ct_infos, ct_infos, ct_infos, tsk_infos))
         .max(module.ckks_mul_sub_tmp_bytes(ct_infos, ct_infos, ct_infos, tsk_infos))
         .max(module.ckks_square_tmp_bytes(ct_infos, ct_infos, tsk_infos))
-        .max(polynomial_giant_steps_tmp_bytes)
         .max(crate::power_basis::ckks_power_product_tmp_bytes(module, ct_infos, tsk_infos))
-        .max(
-            // At the coefficients' degree, whose query covers constants of degree 1 in the same sum.
-            crate::oep::derived::polynomial_evaluation::eval_baby_linear_combination_tmp_bytes::<BE, _, Rg>(
-                module,
-                ct_infos,
-                pt.n().as_usize(),
-                pt.k().as_usize().div_ceil(ct_infos.base2k().as_usize()).max(1),
-            ),
-        )
-        .max(if matches!(ct_infos.slot_layout(), crate::SlotLayout::Replicated(_)) {
-            crate::oep::derived::polynomial_evaluation::eval_shaped_baby_linear_combination_tmp_bytes::<BE, _, Rg>(
-                module,
-                ct_infos,
-                pt_prec.k().as_usize().div_ceil(ct_infos.base2k().as_usize()).max(1),
-            )
-        } else {
-            0
-        })
         .max(module.ckks_mul_pt_tmp_bytes(ct_infos, ct_infos, &pt))
         .max(module.ckks_mul_add_pt_tmp_bytes(ct_infos, ct_infos, &pt))
         .max(module.glwe_tensor_key_prepare_tmp_bytes(tsk_infos))

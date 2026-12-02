@@ -1,7 +1,10 @@
 //! The replicated conversions, whose derived bodies reach the linear-transformation and inner-sum hooks, counted on
 //! the standard ring, each behind a marked extra its query reports.
 use super::{COPY_CALLS, OverrideBackend, ROUND_CALLS, ROUND_EXTRA, ROUND_EXTRA_DEFAULT, SHAPING_CALLS, carry};
-use poulpy_ckks::api::{CKKSReplicatedOps, LtDiagonalMeta};
+use poulpy_ckks::api::{
+    CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps, CKKSReplicatedOps, LtDiagonalMeta,
+    ckks_plaintext_diagonal_layout,
+};
 use poulpy_ckks::layouts::ReplicatedConversionPrepared;
 use poulpy_ckks::oep::{CKKSInnerSumImpl, CKKSLinearTransformationImpl};
 use poulpy_ckks::reference::CKKSLinearTransformationReference;
@@ -9,7 +12,10 @@ use poulpy_ckks::reference::inner_sum::CKKSInnerSumReference;
 use poulpy_ckks::shaping::ShapingUnit;
 use poulpy_ckks::test_suite::helpers::assert_invalid_operand;
 use poulpy_ckks::test_suite::parity::helpers::with_scratch;
-use poulpy_ckks::test_suite::parity::{keys::key_layout, layout, run_refused_replicated_conversions, run_replicated_conversions};
+use poulpy_ckks::test_suite::parity::{
+    keys::key_layout, layout, replicated_sums, run_refused_replicated_conversions, run_refused_replicated_sums,
+    run_replicated_conversions, run_replicated_sums,
+};
 use poulpy_ckks::{CKKSCtBounds, CKKSLayout, CKKSResult, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind};
 use poulpy_core::layouts::{
     BabyStepOperand, Degree, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
@@ -328,6 +334,83 @@ fn replicated_conversions_enter_their_hooks() {
         got,
         run_replicated_conversions::<FFT64Oracle, f64, Standard>(params, &oracle),
         "the probe's conversions differ from the oracle's"
+    );
+    LT_EXTRA.set(0);
+    INNER_SUM_EXTRA.set(0);
+}
+
+/// The dot products, inner sums and maps of the replicated parity, from canonical and flag-clear sources, each on exactly
+/// its query, enter the round hook, the copy hook and the linear-transformation and inner-sum hooks where their bodies
+/// reach them, refused ones none, and give the oracle's outputs. Every query takes the round hook's extra, the map's the
+/// linear-transformation hook's and the sum's the inner-sum hook's.
+#[test]
+fn replicated_sums_and_maps_enter_their_hooks() {
+    let params = poulpy_ckks::test_suite::CKKSTestParams {
+        n: 64,
+        hw: 48,
+        base2k: 12,
+        ..poulpy_ckks::test_suite::BASE19_PARAMS_F64
+    };
+    let module = Module::<OverrideBackend>::new(64);
+    let sums = replicated_sums::<OverrideBackend, f64, Standard>(params, &module);
+    let ((a, res), tsk, atk) = (&sums.layouts, &sums.tsk_layout, &sums.atk_layout);
+    let round = |bytes| ROUND_EXTRA.set(bytes);
+    for pairs in [1, 2] {
+        carry::assert_query_takes_extra("ckks_dot_product_tmp_bytes", round, || {
+            CKKSDotProductOps::<OverrideBackend, Standard>::ckks_dot_product_tmp_bytes(&module, pairs, res, a, a, tsk)
+        });
+        carry::assert_query_takes_extra("ckks_dot_product_prepared_tmp_bytes", round, || {
+            CKKSDotProductOps::<OverrideBackend, Standard>::ckks_dot_product_prepared_tmp_bytes(&module, pairs, res, a, a, tsk)
+        });
+    }
+    let (diagonal, plan) = (ckks_plaintext_diagonal_layout(a), sums.lt.index());
+    for extra in [&ROUND_EXTRA, &LT_EXTRA] {
+        carry::assert_query_takes_extra(
+            "ckks_linear_transformation_eval_self_tmp_bytes",
+            |bytes| extra.set(bytes),
+            || {
+                CKKSLinearTransformationOps::<OverrideBackend, Standard>::ckks_linear_transformation_eval_self_tmp_bytes(
+                    &module, true, a, &diagonal, &plan, atk, atk,
+                )
+            },
+        );
+    }
+    for extra in [&ROUND_EXTRA, &INNER_SUM_EXTRA] {
+        carry::assert_query_takes_extra(
+            "ckks_inner_sum_tmp_bytes",
+            |bytes| extra.set(bytes),
+            || CKKSInnerSumOps::<OverrideBackend, Standard>::ckks_inner_sum_tmp_bytes(&module, res, a, atk),
+        );
+    }
+    ROUND_EXTRA.set(ROUND_EXTRA_DEFAULT);
+    LT_EXTRA.set(LT_EXTRA_RUN);
+    INNER_SUM_EXTRA.set(INNER_SUM_EXTRA_RUN);
+
+    let counters = [&ROUND_CALLS, &SHAPING_CALLS, &COPY_CALLS, &LT_CALLS, &INNER_SUM_CALLS];
+    let counts = || counters.map(|calls| calls.get());
+    counters.iter().for_each(|calls| calls.set(0));
+    let got = run_replicated_sums(&module, &sums);
+    // Per source, twelve calls, each rounding once into its result with a shaping correction per column: four dot
+    // products, six sums, each behind a wide copy, and two maps, each copying wide, evaluating once on the full layout
+    // through the linear-transformation hook and copying that result back, the one into the narrower destination
+    // landing through a further copy. The inner sums and means in place enter the inner-sum hook.
+    assert_eq!(counts(), [24, 48, 24, 4, 4]);
+    counters.iter().for_each(|calls| calls.set(0));
+    let refused = run_refused_replicated_sums(&module, &sums);
+    assert_eq!(counts(), [0; 5], "a refused sum or map entered a hook");
+    for (error, (op, reason)) in refused.iter().zip([
+        ("ckks_dot_product", "at least one pair"),
+        ("ckks_dot_product_prepared", "at least one pair"),
+        ("ckks_inner_sum", "ranks differ"),
+        ("ckks_linear_transformation_eval_self_into", "ranks differ"),
+    ]) {
+        assert_invalid_operand(op, error, op, reason);
+    }
+    let oracle = Module::<FFT64Oracle>::new(64);
+    assert_eq!(
+        got,
+        run_replicated_sums(&oracle, &replicated_sums::<FFT64Oracle, f64, Standard>(params, &oracle)),
+        "the probe's sums and maps differ from the oracle's"
     );
     LT_EXTRA.set(0);
     INNER_SUM_EXTRA.set(0);

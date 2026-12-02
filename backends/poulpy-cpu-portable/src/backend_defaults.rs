@@ -24,7 +24,7 @@ macro_rules! impl_cpu_core_defaults {
         ::poulpy_core::impl_ggsw_external_product_derived_full!($be, $ring);
         ::poulpy_core::impl_glwe_linear_transformation_reference_full!($be, $ring);
         ::poulpy_core::impl_operations_reference_full!($be, $ring);
-        ::poulpy_core::impl_glwe_polynomial_evaluation_derived_full!($be, $ring);
+        ::poulpy_core::impl_glwe_factored_evaluation_derived_full!($be, $ring);
         ::poulpy_core::impl_preparation_reference_full!($be, $ring);
         ::poulpy_core::impl_secret_reference_full!($be, $ring);
         ::poulpy_core::impl_glwe_trace_derived_full!($be, $ring);

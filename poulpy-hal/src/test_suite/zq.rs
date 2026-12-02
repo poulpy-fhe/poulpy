@@ -1,15 +1,18 @@
-//! Direct evaluation oracles for negacyclic transform tables over `Z/q`.
+//! Direct evaluation oracles for negacyclic transform tables and modular arithmetic over `Z/q`.
 
 use std::{
     fmt::Debug,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
+use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
 
-use crate::{api::ZqNew, bit_reverse};
+use crate::{
+    api::{ZqModulusNew, ZqNew},
+    bit_reverse,
+};
 
-/// A residue word of a transform table, which the suites convert their cases to and from.
+/// A residue word of a transform table or a modulus, which the suites convert their cases to and from.
 pub trait ZqWord: Clone + PartialEq + Debug {
     /// Whether the word holds every residue modulo `q`.
     fn holds(q: &UBig) -> bool;
@@ -241,4 +244,148 @@ pub fn test_zq_new_rejects<W: ZqWord, T: ZqNew<W>>() {
     assert!(rejects(16, UBig::ONE, UBig::ZERO), "modulus one");
     assert!(rejects(16, q.clone(), (&psi * &psi) % &q), "root of order 16");
     assert!(rejects(32, q, psi), "root of order 32 at degree 32");
+}
+
+/// The moduli of the arithmetic suites: the transform moduli of [`test_zq_ntt`], from 17 to 192 bits, the smallest
+/// modulus 3, the composite `255 * 257`, the composite `2^63 - 1` one bit below a word, and the primes `2^64 - 59` and
+/// `2^127 + 45`, which fill one and two words.
+fn arithmetic_moduli() -> Vec<UBig> {
+    let mut moduli: Vec<UBig> = cases().into_iter().map(|(_, q, _)| q).collect();
+    moduli.extend([
+        UBig::from(3u8),
+        UBig::from(255u8) * UBig::from(257u16),
+        (UBig::ONE << 63) - UBig::ONE,
+        (UBig::ONE << 64) - UBig::from(59u8),
+        (UBig::ONE << 127) + UBig::from(45u8),
+    ]);
+    moduli.sort();
+    moduli.dedup();
+    moduli
+}
+
+/// Edge residues and deterministic ones modulo `q`: zero, one, `(q - 1) / 2`, `(q + 1) / 2`, `q - 1`.
+fn arithmetic_residues(q: &UBig) -> Vec<UBig> {
+    let half: UBig = q >> 1;
+    let mut values: Vec<UBig> = vec![UBig::ZERO, UBig::ONE, half.clone(), half + UBig::ONE, q - UBig::ONE];
+    values.extend(residues(8, 5, q));
+    values
+}
+
+/// The residue of `value` in `[0, q)`.
+fn residue_of(value: &IBig, q: &UBig) -> UBig {
+    let q: IBig = IBig::from(q.clone());
+    UBig::try_from(((value % &q) + &q) % &q).expect("a residue is non-negative")
+}
+
+/// The representative of the residue `a` in `(-q/2, q/2]`.
+fn centered(a: &UBig, q: &UBig) -> IBig {
+    if a > &(q >> 1) {
+        IBig::from(a.clone()) - IBig::from(q.clone())
+    } else {
+        IBig::from(a.clone())
+    }
+}
+
+/// Checks the modular addition, subtraction and multiplication of residues `W` against their definitions on
+/// every pair of edge and deterministic residues, and the conversions from integers below `-q`, around zero and above
+/// `q`, and to the centered integer, on the moduli `W` holds.
+pub fn test_zq_arithmetic<W: ZqWord, M: ZqModulusNew<W>>() {
+    let moduli: Vec<UBig> = arithmetic_moduli().into_iter().filter(|q| W::holds(q)).collect();
+    assert!(!moduli.is_empty(), "the word holds no modulus of the suite");
+    for q in moduli {
+        let modulus = M::new(&W::from_ubig(&q));
+        let values: Vec<UBig> = arithmetic_residues(&q);
+        for a in &values {
+            let wa: W = W::from_ubig(a);
+            assert_eq!(modulus.zq_to_ibig(&wa), centered(a, &q), "q={q}, a={a}: to_ibig");
+            for b in &values {
+                let wb: W = W::from_ubig(b);
+                assert_eq!(modulus.zq_add(&wa, &wb).to_ubig(), (a + b) % &q, "q={q}, a={a}, b={b}: add");
+                assert_eq!(
+                    modulus.zq_sub(&wa, &wb).to_ubig(),
+                    (a + &q - b) % &q,
+                    "q={q}, a={a}, b={b}: sub"
+                );
+                assert_eq!(modulus.zq_mul(&wa, &wb).to_ubig(), (a * b) % &q, "q={q}, a={a}, b={b}: mul");
+            }
+        }
+        let q_int: IBig = IBig::from(q.clone());
+        for value in [
+            -(&q_int * IBig::from(3u8)) - IBig::ONE,
+            -&q_int,
+            IBig::NEG_ONE,
+            IBig::ZERO,
+            IBig::ONE,
+            &q_int - IBig::ONE,
+            q_int.clone(),
+            &q_int * &q_int + IBig::from(7u8),
+        ] {
+            let residue: UBig = residue_of(&value, &q);
+            assert_eq!(
+                modulus.zq_from_ibig(&value).to_ubig(),
+                residue,
+                "q={q}, value={value}: from_ibig"
+            );
+            let wr: W = W::from_ubig(&residue);
+            assert_eq!(
+                modulus.zq_from_ibig(&modulus.zq_to_ibig(&wr)).to_ubig(),
+                residue,
+                "q={q}, value={value}: round trip"
+            );
+        }
+    }
+}
+
+/// Checks that the tested modulus `MT`, on residues `WT`, returns the residues and integers of the reference `MR`, on
+/// residues `WR`, for every operation, on the moduli both words hold.
+pub fn test_zq_arithmetic_parity<WR: ZqWord, MR: ZqModulusNew<WR>, WT: ZqWord, MT: ZqModulusNew<WT>>() {
+    let moduli: Vec<UBig> = arithmetic_moduli()
+        .into_iter()
+        .filter(|q| WR::holds(q) && WT::holds(q))
+        .collect();
+    assert!(!moduli.is_empty(), "the words hold no modulus of the suite");
+    for q in moduli {
+        let (reference, tested) = (MR::new(&WR::from_ubig(&q)), MT::new(&WT::from_ubig(&q)));
+        let values: Vec<UBig> = arithmetic_residues(&q);
+        for a in &values {
+            let (ra, ta): (WR, WT) = (WR::from_ubig(a), WT::from_ubig(a));
+            assert_eq!(tested.zq_to_ibig(&ta), reference.zq_to_ibig(&ra), "q={q}, a={a}: to_ibig");
+            let value: IBig = IBig::from(a.clone()) - IBig::from(q.clone()) * IBig::from(5u8);
+            assert_eq!(
+                tested.zq_from_ibig(&value).to_ubig(),
+                reference.zq_from_ibig(&value).to_ubig(),
+                "q={q}, a={a}: from_ibig"
+            );
+            for b in &values {
+                let (rb, tb): (WR, WT) = (WR::from_ubig(b), WT::from_ubig(b));
+                assert_eq!(
+                    tested.zq_add(&ta, &tb).to_ubig(),
+                    reference.zq_add(&ra, &rb).to_ubig(),
+                    "q={q}: add"
+                );
+                assert_eq!(
+                    tested.zq_sub(&ta, &tb).to_ubig(),
+                    reference.zq_sub(&ra, &rb).to_ubig(),
+                    "q={q}: sub"
+                );
+                assert_eq!(
+                    tested.zq_mul(&ta, &tb).to_ubig(),
+                    reference.zq_mul(&ra, &rb).to_ubig(),
+                    "q={q}: mul"
+                );
+            }
+        }
+    }
+}
+
+/// Checks that construction panics outside the domain of [`ZqModulusNew::new`]: an even modulus, zero and one.
+pub fn test_zq_modulus_new_rejects<W: ZqWord, M: ZqModulusNew<W>>() {
+    let rejects = |q: UBig| {
+        let q: W = W::from_ubig(&q);
+        catch_unwind(AssertUnwindSafe(move || M::new(&q))).is_err()
+    };
+    assert!(!rejects(UBig::from(65537u32)), "valid modulus");
+    assert!(rejects(UBig::from(65538u32)), "even modulus");
+    assert!(rejects(UBig::ONE), "modulus one");
+    assert!(rejects(UBig::ZERO), "modulus zero");
 }

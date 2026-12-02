@@ -27,9 +27,8 @@
 use std::collections::BTreeSet;
 
 use poulpy_core::layouts::{
-    DiagonalArithmetic, Diagonals, Evaluate, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
-    LinearTransformationLayout, LinearTransformationStrategy, galois_compose, galois_inverse, galois_of_rotation,
-    galois_rotation,
+    Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, ScalarRing,
+    galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
 };
 
 /// A complex slot-matrix linear map for CKKS.
@@ -110,7 +109,7 @@ impl<T> ComplexDiagonals<T> {
     }
 }
 
-impl<T: DiagonalArithmetic> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>)> for ComplexDiagonals<T> {
+impl<T: Clone, R: ScalarRing<T>> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>), R> for ComplexDiagonals<T> {
     /// Evaluates the complex `M·(u_re + i·u_im)` in the clear, returning
     /// `(re_out, im_out)`, by decomposing into four real matrix-vector products
     /// on the underlying [`Diagonals`]:
@@ -123,26 +122,26 @@ impl<T: DiagonalArithmetic> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>)> for Complex
     /// Each of the four terms is one `Diagonals::evaluate(.., strategy)` call,
     /// keeping the complex math at the scheme layer and the raw 1D matrix-vector
     /// product in the generic core.
-    fn evaluate(&self, (re_in, im_in): (&[T], &[T]), strategy: LinearTransformationStrategy) -> (Vec<T>, Vec<T>) {
+    fn evaluate(&self, (re_in, im_in): (&[T], &[T]), strategy: LinearTransformationStrategy, ring: &R) -> (Vec<T>, Vec<T>) {
         let slots = self.slots();
         assert_eq!(re_in.len(), slots, "re input length must equal slots");
         assert_eq!(im_in.len(), slots, "im input length must equal slots");
 
-        let mut out_re = self.re.evaluate(re_in, strategy); // Mre · u_re
-        let mim_uim = self.im.evaluate(im_in, strategy); //    Mim · u_im
+        let mut out_re = self.re.evaluate(re_in, strategy, ring); // Mre · u_re
+        let mim_uim = self.im.evaluate(im_in, strategy, ring); //    Mim · u_im
         for (acc, term) in out_re.iter_mut().zip(&mim_uim) {
-            acc.sub_assign(term);
+            ring.sub_assign(acc, term);
         }
-        let mut out_im = self.re.evaluate(im_in, strategy); // Mre · u_im
-        let mim_ure = self.im.evaluate(re_in, strategy); //    Mim · u_re
+        let mut out_im = self.re.evaluate(im_in, strategy, ring); // Mre · u_im
+        let mim_ure = self.im.evaluate(re_in, strategy, ring); //    Mim · u_re
         for (acc, term) in out_im.iter_mut().zip(&mim_ure) {
-            acc.add_assign(term);
+            ring.add_assign(acc, term);
         }
         (out_re, out_im)
     }
 }
 
-impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
+impl<T: PlainScalar> ComplexDiagonals<T> {
     /// Entry-wise complex conjugation of the underlying matrix (negates the
     /// imaginary diagonals in place). Satisfies
     /// `conj(M·v) = conj(M)·conj(v)`.
@@ -150,9 +149,7 @@ impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
         for i in self.im.galois() {
             let mut v = self.im.get(i).cloned().expect("indexed diagonal present");
             for x in v.iter_mut() {
-                let mut neg = T::zero();
-                neg.sub_assign(x);
-                *x = neg;
+                *x = T::zero() - *x;
             }
             self.im.set(i, v);
         }
@@ -166,7 +163,7 @@ impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
                     .get(i)
                     .expect("indexed diagonal present")
                     .iter()
-                    .map(|x| x.mul(s))
+                    .map(|&x| x * *s)
                     .collect();
                 part.set(i, scaled);
             }
@@ -195,8 +192,7 @@ impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
         let t = ta.max(tb);
         let mut out = ComplexDiagonals::new(Diagonals::new(t as usize), Diagonals::new(t as usize));
         let read = |d: &Diagonals<T>, idx: i64, j: i64| -> T {
-            d.get(idx)
-                .map_or_else(T::zero, |v| v[j.rem_euclid(v.len() as i64) as usize].clone())
+            d.get(idx).map_or_else(T::zero, |v| v[j.rem_euclid(v.len() as i64) as usize])
         };
         for ia in self.galois() {
             let period_a = self.diagonal_period(ia).expect("indexed diagonal present");
@@ -213,12 +209,8 @@ impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
                     let br = read(&rhs.re, ib, j + shift_a);
                     let bi = read(&rhs.im, ib, j + shift_a);
                     // (ar + i·ai)(br + i·bi)
-                    let mut re_term = ar.mul(&br);
-                    re_term.sub_assign(&ai.mul(&bi));
-                    re[j as usize].add_assign(&re_term);
-                    let mut im_term = ar.mul(&bi);
-                    im_term.add_assign(&ai.mul(&br));
-                    im[j as usize].add_assign(&im_term);
+                    re[j as usize] = re[j as usize] + (ar * br - ai * bi);
+                    im[j as usize] = im[j as usize] + (ar * bi + ai * br);
                 }
                 out.re.set(idx, re);
                 out.im.set(idx, im);
@@ -237,59 +229,41 @@ impl<T: DiagonalArithmetic> ComplexDiagonals<T> {
     /// degree that holds one period, the same value under the ring embedding
     /// as the dense encoding, one degree for the whole transformation. The
     /// pre-rotation keeps every period.
-    pub fn build_transform<P>(
+    ///
+    /// # Errors
+    ///
+    /// The first error of `encode`, which ends the build.
+    pub fn build_transform<P, E>(
         &self,
         strategy: LinearTransformationStrategy,
-        mut encode: impl FnMut(&[T], &[T]) -> P,
-    ) -> LinearTransformation<P> {
-        let slots = self.slots();
-        let index = LinearTransformationLayout {
-            galois: self.galois(),
-            slots,
-            strategy,
-        }
-        .index();
-
+        mut encode: impl FnMut(&[T], &[T]) -> Result<P, E>,
+    ) -> Result<LinearTransformation<P>, E> {
         // Every diagonal is encoded on the map's period; an absent part is the
         // constant zero, whose period is one.
         let period = self.period();
         let mut pre_re = vec![T::zero(); period];
         let mut pre_im = vec![T::zero(); period];
         let zero_block = [T::zero()];
-
-        let mut giant_steps = Vec::with_capacity(index.giant_galois.len());
-        for (g, &giant) in index.giant_galois.iter().enumerate() {
+        let layout = LinearTransformationLayout {
+            galois: self.galois(),
+            slots: self.slots(),
+            strategy,
+        };
+        layout.build_transform(|giant, _, d| {
             let inverse = galois_inverse(giant);
-            let mut diagonals = Vec::with_capacity(index.index[g].len());
-            for &baby in &index.index[g] {
-                let d = galois_compose(giant, baby);
-                let dre = self.re.get(d).map_or(&zero_block[..], |v| v.as_slice());
-                let dim = self.im.get(d).map_or(&zero_block[..], |v| v.as_slice());
-                Diagonals::rotate_slots_into(dre, inverse, &mut pre_re);
-                Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
-                let plaintext = encode(&pre_re, &pre_im);
-                diagonals.push(LinearTransformationDiagonal {
-                    baby_galois: baby,
-                    plaintext,
-                });
-            }
-            giant_steps.push(LinearTransformationGiantStep {
-                galois: giant,
-                diagonals,
-            });
-        }
-
-        LinearTransformation {
-            baby_galois: index.baby_galois,
-            giant_steps,
-            rotations: index.rotations,
-        }
+            let dre = self.re.get(d).map_or(&zero_block[..], |v| v.as_slice());
+            let dim = self.im.get(d).map_or(&zero_block[..], |v| v.as_slice());
+            Diagonals::rotate_slots_into(dre, inverse, &mut pre_re);
+            Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
+            encode(&pre_re, &pre_im)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use poulpy_core::layouts::PlainRing;
 
     fn diagonals_of(m: &[Vec<f64>]) -> Diagonals<f64> {
         let s = m.len();
@@ -335,7 +309,7 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
         ] {
-            let (got_re, got_im) = cd.evaluate((vre.as_slice(), vim.as_slice()), strategy);
+            let (got_re, got_im) = cd.evaluate((vre.as_slice(), vim.as_slice()), strategy, &PlainRing);
             for j in 0..s {
                 assert!((got_re[j] - want_re[j]).abs() < 1e-9, "{strategy:?} re");
                 assert!((got_im[j] - want_im[j]).abs() < 1e-9, "{strategy:?} im");
@@ -375,9 +349,9 @@ mod tests {
         let vim = vec![0.5, 2.0, -1.0, 1.0];
 
         let strategy = LinearTransformationStrategy::Direct;
-        let (wre, wim) = b.evaluate((vre.as_slice(), vim.as_slice()), strategy);
-        let (want_re, want_im) = a.evaluate((wre.as_slice(), wim.as_slice()), strategy);
-        let (got_re, got_im) = a.compose(&b).evaluate((vre.as_slice(), vim.as_slice()), strategy);
+        let (wre, wim) = b.evaluate((vre.as_slice(), vim.as_slice()), strategy, &PlainRing);
+        let (want_re, want_im) = a.evaluate((wre.as_slice(), wim.as_slice()), strategy, &PlainRing);
+        let (got_re, got_im) = a.compose(&b).evaluate((vre.as_slice(), vim.as_slice()), strategy, &PlainRing);
         for j in 0..4 {
             assert!((got_re[j] - want_re[j]).abs() < 1e-9, "re slot {j}");
             assert!((got_im[j] - want_im[j]).abs() < 1e-9, "im slot {j}");
@@ -458,7 +432,7 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
         ] {
-            let (got_re, got_im) = cdt.evaluate((vre.as_slice(), vim.as_slice()), strategy);
+            let (got_re, got_im) = cdt.evaluate((vre.as_slice(), vim.as_slice()), strategy, &PlainRing);
             for j in 0..s {
                 assert!((got_re[j] - want_re[j]).abs() < 1e-9, "{strategy:?} re");
                 assert!((got_im[j] - want_im[j]).abs() < 1e-9, "{strategy:?} im");

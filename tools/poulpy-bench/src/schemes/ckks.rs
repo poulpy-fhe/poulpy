@@ -21,9 +21,9 @@ use poulpy_core::{
     api::{GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{
         Base2K, Degree, Dnum, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWETensorKeyAlloc,
-        GLWETensorKeyLayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, LinearTransformation, LinearTransformationDiagonal,
-        LinearTransformationGiantStep, LinearTransformationPlan, ModuleCoreAlloc, Rank, SetGaloisElement, TorusPrecision,
-        galois_is_identity, galois_of_rotation, galois_rotation, k_digit_of,
+        GLWETensorKeyLayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, LinearTransformation, LinearTransformationPlan,
+        ModuleCoreAlloc, Rank, SetGaloisElement, TorusPrecision, galois_is_identity, galois_of_rotation, galois_rotation,
+        k_digit_of,
         prepared::{GLWEAutomorphismKeyPrepared, GLWETensorKeyPrepared},
     },
     test_suite::keys::fill_by_digit,
@@ -530,33 +530,15 @@ where
         ct
     };
     let src = ciphertext(&mut source);
-    let plan = LinearTransformationLayout {
+    let layout = LinearTransformationLayout {
         galois: (0..CT_LT_DIAGONALS).map(galois_of_rotation).collect(),
         slots: module.ckks_max_slots::<Standard>(),
         strategy: LinearTransformationStrategy::Bsgs {
             giant_step: CT_LT_GIANT_STEP,
         },
-    }
-    .index();
-    let lt = LinearTransformation {
-        baby_galois: plan.baby_galois.clone(),
-        giant_steps: plan
-            .giant_galois
-            .iter()
-            .zip(&plan.index)
-            .map(|(&galois, babies)| LinearTransformationGiantStep {
-                galois,
-                diagonals: babies
-                    .iter()
-                    .map(|&baby_galois| LinearTransformationDiagonal {
-                        baby_galois,
-                        plaintext: ciphertext(&mut source),
-                    })
-                    .collect(),
-            })
-            .collect(),
-        rotations: plan.rotations,
     };
+    let plan = layout.index();
+    let Ok(lt) = layout.build_transform(|_, _, _| Ok::<_, std::convert::Infallible>(ciphertext(&mut source)));
 
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
         module

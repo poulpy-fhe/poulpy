@@ -12,8 +12,9 @@ use std::{
 
 use anyhow::Result;
 use poulpy_core::layouts::{
-    BSGSMeta, Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef,
-    GLWEViewMut, GLWEViewRef, LWEInfos, Rank, SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    BSGSMeta, Base2K, Degree, GLWE, GLWEBackendRef, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, GLWEToBackendMut,
+    GLWEToBackendRef, GLWEViewMut, GLWEViewRef, LWEInfos, Rank, SetBSGSMeta, SetGLWEPlaintextInfos, SetK, TorusPrecision,
+    glwe_backend_ref_from_ref,
 };
 use poulpy_core::{ComponentNoise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, ScratchArena, Standard, WriterTo, ZnxWord};
@@ -250,6 +251,23 @@ pub type CKKSRingCiphertext<BE, R> = CKKSCiphertextOwned<BE, R>;
 /// Read-only view of a scratch-backed CKKS ciphertext, from [`CKKSCiphertextViewMut::to_backend_view_ref`].
 pub struct CKKSCiphertextViewRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
     inner: GLWEViewRef<'a, BE, Rg>,
+}
+
+impl<'a, BE: Backend + 'a, Rg: Ring> CKKSCiphertextViewRef<'a, BE, Rg> {
+    pub(crate) fn of(ct: &'a GLWEBackendRef<'_, BE, Rg>) -> Self {
+        Self {
+            inner: GLWEViewRef::from_inner(glwe_backend_ref_from_ref::<BE, Rg>(ct)),
+        }
+    }
+
+    /// `ct` read at the metadata `meta`, its data borrowed.
+    pub(crate) fn relabelled<C: GLWEToBackendRef<BE, Rg>>(ct: &'a C, meta: GLWEPlaintextMeta) -> Self {
+        let mut inner = ct.to_backend_ref();
+        inner.set_plaintext_meta(Some(meta));
+        Self {
+            inner: GLWEViewRef::from_inner(inner),
+        }
+    }
 }
 
 impl<'a, BE: Backend + 'a, Rg: Ring> Deref for CKKSCiphertextViewRef<'a, BE, Rg> {

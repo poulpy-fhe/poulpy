@@ -10,7 +10,7 @@ use poulpy_ckks::{
     CKKSCompositionError, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
     api::{
         CKKSAddManyOps, CKKSAddOps, CKKSAffineOps, CKKSAllOpsTmpBytes, CKKSApproximationOps, CKKSCopyOps, CKKSMulAddOps,
-        CKKSMulOps, CKKSMulSubOps, CKKSSubOps,
+        CKKSMulOps, CKKSMulSubOps, CKKSPolynomialEvaluationOps, CKKSSubOps,
     },
     layouts::{CKKSPlaintextAlloc, CKKSPlaintextOwned, PolynomialApproximation},
     test_suite::{
@@ -627,7 +627,13 @@ fn approximations_enter_the_selected_map_and_polynomial_evaluation() {
     let coeffs = &approx.poly.baby_step(0)[0];
     let eval = module_test
         .ckks_all_ops_tmp_bytes(&res, coeffs, &tsk)
-        .max(module_test.ckks_all_ops_tmp_bytes(&src, coeffs, &tsk));
+        .max(module_test.ckks_all_ops_tmp_bytes(&src, coeffs, &tsk))
+        .max(<Module<OverrideBackend> as CKKSPolynomialEvaluationOps<
+            OverrideBackend,
+            Standard,
+        >>::ckks_eval_poly_tmp_bytes(
+            &module_test, &res, &src, &approx.poly, &tsk
+        ));
     let bytes = CKKSApproximationOps::<OverrideBackend, Standard>::ckks_polynomial_approximation_eval_tmp_bytes(
         &module_test,
         &res,
@@ -647,7 +653,28 @@ fn approximations_enter_the_selected_map_and_polynomial_evaluation() {
                 )
             )
     );
-    super::REAL_CALLS.set(0);
+    for (extra, default) in [
+        (&super::POLY_EXTRA, super::POLY_EXTRA_DEFAULT),
+        (&super::FACTORED_EXTRA, super::FACTORED_EXTRA_DEFAULT),
+    ] {
+        super::carry::assert_query_takes_extra(
+            "ckks_polynomial_approximation_eval_tmp_bytes",
+            |bytes| extra.set(bytes),
+            || {
+                CKKSApproximationOps::<OverrideBackend, Standard>::ckks_polynomial_approximation_eval_tmp_bytes(
+                    &module_test,
+                    &res,
+                    &src,
+                    &approx,
+                    &tsk,
+                )
+            },
+        );
+        extra.set(default);
+    }
+    let hooks = || (super::POLY_CALLS.get(), super::FACTORED_CALLS.get());
+    super::POLY_CALLS.set(0);
+    super::FACTORED_CALLS.set(0);
     let calls = count(&ADD_PT_CALLS, || {
         with_scratch::<OverrideBackend, _>(bytes, |s| {
             module_test.ckks_polynomial_approximation_eval(&mut res, &src, &approx, &super::NoTensorKey, s)
@@ -655,13 +682,14 @@ fn approximations_enter_the_selected_map_and_polynomial_evaluation() {
         .unwrap();
     });
     assert_eq!(calls, 1);
-    assert_eq!(super::REAL_CALLS.get(), 1);
+    assert_eq!(hooks(), (1, 1));
     assert_eq!(snapshot::<OverrideBackend, _, Standard>(&res), evaluate(&module_ref));
 
     // An input whose budget cannot pay the approximation is refused before any evaluation.
     let short = fixture_ciphertext::<_, Standard>(&module_test, &layout(params(), 1, 20, 16, 0, SlotsKind::Complex), 42);
     let unchanged = snapshot::<OverrideBackend, _, Standard>(&res);
-    super::REAL_CALLS.set(0);
+    super::POLY_CALLS.set(0);
+    super::FACTORED_CALLS.set(0);
     let calls = count(&ADD_PT_CALLS, || {
         let err = with_scratch::<OverrideBackend, _>(bytes, |s| {
             module_test.ckks_polynomial_approximation_eval(&mut res, &short, &approx, &super::NoTensorKey, s)
@@ -677,6 +705,6 @@ fn approximations_enter_the_selected_map_and_polynomial_evaluation() {
         );
     });
     assert_eq!(calls, 0);
-    assert_eq!(super::REAL_CALLS.get(), 0);
+    assert_eq!(hooks(), (0, 0));
     assert_eq!(snapshot::<OverrideBackend, _, Standard>(&res), unchanged);
 }

@@ -40,7 +40,6 @@ where
     E: ReimNew<F>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let (composite, host_ref, consumed) = gen_composite::<F, BE>(&base, module, host_module);
     let params = params_for(&base, consumed);
 
@@ -68,7 +67,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );
@@ -109,7 +108,6 @@ where
     E: ReimNew<F>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let (composite, host_ref, consumed) = gen_composite::<F, BE>(&base, module, host_module);
     let params = params_for(&base, consumed + 2 * log_delta + 1);
     let slots = params.n / 2;
@@ -149,7 +147,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );
@@ -222,7 +220,6 @@ where
     E: ReimNew<F>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let (composite, host_ref, consumed) = gen_composite::<F, BE>(&base, module, host_module);
     let params = params_for(&base, consumed);
 
@@ -253,7 +250,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );
@@ -368,7 +365,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );

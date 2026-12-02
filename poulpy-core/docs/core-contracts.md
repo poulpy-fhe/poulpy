@@ -23,9 +23,11 @@ A directly called reference helper checks its own budget; nested operations use 
 selected backend queries. An override can therefore reserve private workspace
 and pass the remaining arena to a helper.
 Trace, packing, gadget row operations and encryption wrappers reuse core
-operations this way. Polynomial evaluation composes caller-supplied `GLWEBSGSOps`:
-the caller owns scheme arithmetic and precision, while the derived schedule
-chooses the order of those calls.
+operations this way. Polynomial evaluation runs a `FactoredPolynomial` through
+caller-supplied `GLWEFactoredOps`: the caller owns scheme arithmetic and precision
+and supplies the temporaries and prepared slots, the program the liveness of values
+and the temporary or slot of each, and the derived schedule the order of the
+operations.
 
 `impl_core_reference_full!` selects the available reference algorithms and
 derived defaults, except sampling and the families without a ring parameter

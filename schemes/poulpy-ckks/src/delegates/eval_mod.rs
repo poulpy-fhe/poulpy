@@ -11,7 +11,7 @@ impl<BE: Backend + CKKSEvalModImpl<Rg>, Rg: Ring> CKKSEvalModOps<BE, Rg> for Mod
     where
         R: CKKSCtBounds,
         C: CKKSCtBounds,
-        P: CKKSCtBounds,
+        P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
         T: GGLWEInfos,
     {
         BE::ckks_eval_mod_tmp_bytes(self, res, ct, params, tsk)

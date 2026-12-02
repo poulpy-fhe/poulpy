@@ -89,7 +89,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );

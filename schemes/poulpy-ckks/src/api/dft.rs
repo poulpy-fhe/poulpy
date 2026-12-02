@@ -10,13 +10,13 @@ use poulpy_core::layouts::{GGLWEInfos, IntPolyInfos};
 use poulpy_core::{
     GLWEDiagonalProd,
     layouts::{
-        Base2K, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LinearTransformation,
-        LinearTransformationPrepared,
+        Base2K, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
+        LinearTransformation, LinearTransformationPrepared,
     },
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, PrepareHint, ScratchArena},
+    layouts::{Backend, ScratchArena},
 };
 
 use crate::{
@@ -217,11 +217,17 @@ where
             let first = factor
                 .first_diagonal_plaintext()
                 .expect("ckks_dft_matrix_prepared_bytes_of_from_infos: every factor has a diagonal");
-            let diagonals: usize = factor.index().index.iter().map(Vec::len).sum();
-            let n = first.n().as_usize().max(BE::MIN_DEGREE);
-            diagonals
-                .checked_mul(self.cnv_pvec_right_bytes_of(n, 1, first.size(), PrepareHint::Reuse))
-                .and_then(|factor_bytes| bytes.checked_add(factor_bytes))
+            let layout = GLWEPlaintextLayout {
+                n: first.n(),
+                base2k: first.base2k(),
+                k: first.k(),
+            };
+            bytes
+                .checked_add(LinearTransformationPrepared::<BE>::bytes_of_prepared_from_index(
+                    self,
+                    &factor.index(),
+                    &layout,
+                ))
                 .expect("ckks_dft_matrix_prepared_bytes_of_from_infos: the byte count overflows usize")
         })
     }

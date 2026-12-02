@@ -6,7 +6,8 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, bsgs_power_count, bsgs_power_targets, power_basis_gen_count,
+    split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -14,7 +15,9 @@ use crate::{
     CKKSCtBounds, CKKSInfos, SetCKKSInfos,
     api::{CKKSMulOps, CKKSPow2Ops, CKKSSubOps},
     checked_mul_ct_log_budget,
-    layouts::{CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
+    layouts::{
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextViewMut, CKKSCiphertextViewRef, ScratchArenaTakeCKKSCiphertext,
+    },
 };
 
 pub use crate::api::{Basis, Parity};
@@ -197,10 +200,75 @@ where
     .gen_power(basis, n, scratch)
 }
 
-/// The CKKS products of a Chebyshev basis, split by [`split_degree`]: `2 T_a T_b - T_|a - b|`, normalized once.
+/// `ct` read through a borrowed view, with `count_doubling` one bit coarser, its value doubled: the operand of a
+/// product whose doubling is counted in its rescale.
+fn operand_view<'c, BE, C, Rg: Ring>(ct: &'c C, count_doubling: bool) -> CKKSCiphertextViewRef<'c, BE, Rg>
+where
+    BE: Backend,
+    C: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+{
+    let meta = if count_doubling {
+        crate::ckks_doubled_meta(ct.meta())
+    } else {
+        ct.meta()
+    };
+    CKKSCiphertextViewRef::relabelled(ct, meta)
+}
+
+/// `2·a·b` (`2·a²` when `b` is `None`) into `dst` at the operands' scale, the operands read through borrowed views.
+/// With `count_doubling`, the doubling is counted in the rescale: the product of operands read one bit coarser lands one
+/// bit coarser, which keeps one bit of budget, and its scale is relabelled back, so it takes one rounding at the scale
+/// of its result and keeps its slot kind. Otherwise the product is doubled in place.
+pub(crate) fn ckks_chebyshev_product_into<BE, D, A, B, H, Rg: Ring>(
+    module: &Module<BE>,
+    dst: &mut D,
+    a: &A,
+    b: Option<&B>,
+    count_doubling: bool,
+    tsk: &H,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<()>
+where
+    BE: Backend,
+    Module<BE>: CKKSMulOps<BE, Rg> + CKKSPow2Ops<BE, Rg>,
+    D: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
+    A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    H: GetTensorKey<BE, Rg>,
+{
+    let a_view = operand_view::<BE, _, Rg>(a, count_doubling);
+    match b {
+        None => module.ckks_square_into(dst, &a_view, tsk, scratch)?,
+        Some(b) => module.ckks_mul_into(dst, &a_view, &operand_view::<BE, _, Rg>(b, count_doubling), tsk, scratch)?,
+    }
+    if count_doubling {
+        dst.set_scale(Scale::Log(dst.log_delta() + 1));
+    } else {
+        module.ckks_mul_pow2_assign(1, dst, scratch)?;
+    }
+    Ok(())
+}
+
+/// `k` of [`ckks_chebyshev_product_into`] of `a` by `b` (`a` squared when `b` is `None`).
+pub(crate) fn chebyshev_product_k<BE, A, B, Rg: Ring>(a: &A, b: Option<&B>, count_doubling: bool) -> Result<usize>
+where
+    BE: Backend,
+    A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+    B: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
+{
+    let a_view = operand_view::<BE, _, Rg>(a, count_doubling);
+    match b {
+        None => mul_ct_k("ckks_square_into", &a_view, &a_view),
+        Some(b) => mul_ct_k("ckks_mul_into", &a_view, &operand_view::<BE, _, Rg>(b, count_doubling)),
+    }
+}
+
+/// The CKKS products of a Chebyshev basis, split by [`split_degree`]: `2 T_a T_b - T_|a - b|`, normalized once. With
+/// `count_doubling`, the doubling is counted in the product's rescale ([`ckks_chebyshev_product_into`]).
 struct ChebyshevProducts<'m, BE: Backend, H, Rg> {
     module: &'m Module<BE>,
     tsk: &'m H,
+    count_doubling: bool,
     ring: PhantomData<Rg>,
 }
 
@@ -225,19 +293,14 @@ where
         let (module, tsk) = (self.module, self.tsk);
         let a_val = basis.get_stored(a).expect("the generator stores a first");
         let b_val = basis.get_stored(b).expect("the generator stores b first");
-        let k = mul_ct_k(if a == b { "ckks_square_into" } else { "ckks_mul_into" }, a_val, b_val)?;
+        let other = (a != b).then_some(b_val);
+        let k = chebyshev_product_k::<BE, _, _, Rg>(a_val, other, self.count_doubling)?;
         let layout = power_layout(a_val, k);
         let (mut result, mut scratch) = A::carve(module, &layout, scratch);
 
         // `2·T_a·T_b − T_c`, normalized once at the end.
-        scratch.scope(|scratch| -> Result<()> {
-            let (mut product, mut scratch) = scratch.take_ckks_ciphertext_scratch(&layout, GLWEPlaintextMeta::default());
-            if a == b {
-                module.ckks_square_into(&mut product, a_val, tsk, &mut scratch)?;
-            } else {
-                module.ckks_mul_into(&mut product, a_val, b_val, tsk, &mut scratch)?;
-            }
-            module.ckks_double_into(&mut result, &product, &mut scratch)?;
+        scratch.scope(|mut scratch| -> Result<()> {
+            ckks_chebyshev_product_into(module, &mut result, a_val, other, self.count_doubling, tsk, &mut scratch)?;
 
             if a == b {
                 module.ckks_sub_one_assign(&mut result, &mut scratch)?;
@@ -257,6 +320,7 @@ fn gen_chebyshev<'a, BE, A, H, Rg: Ring>(
     n: usize,
     module: &Module<BE>,
     tsk: &H,
+    count_doubling: bool,
     scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -272,41 +336,39 @@ where
     ChebyshevProducts {
         module,
         tsk,
+        count_doubling,
         ring: PhantomData::<Rg>,
     }
     .gen_power(basis, n, scratch)
 }
 
-/// The powers a basis computes directly for a polynomial of `degree`: its largest power of two, then its baby steps.
-fn populate_targets(degree: usize, log_split: usize, parity: Parity) -> impl Iterator<Item = usize> {
-    let log_degree = (usize::BITS - degree.leading_zeros()) as usize;
-    let largest_pow2 = 1usize << (log_degree - 1);
-    let baby_limit = (1usize << log_split).min(degree + 1);
-    let (first, step) = match parity {
-        Parity::Even => (4, 2),
-        Parity::Odd => (3, 2),
-        Parity::Full => (3, 1),
-    };
-    (largest_pow2 >= 2)
-        .then_some(largest_pow2)
-        .into_iter()
-        .chain((first..baby_limit).step_by(step))
+/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`: core's [`bsgs_power_count`] under
+/// [`split_degree`], the split `populate_in` runs. A query reads this, and a step runs its query at entry.
+pub(crate) fn populated_powers(degree: usize, log_split: usize, parity: Parity, basis: Basis) -> usize {
+    bsgs_power_count(degree, log_split, parity, split_degree, basis)
 }
 
-/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`, replaying [`split_degree`] on the stack through
-/// core's [`power_basis_gen_count`]: a query reads this, and a step runs its query at entry. Past the entries it tracks, a
-/// `log_split` of 12 and a degree around `2^24`, it bounds the count by the whole schedule.
-pub(crate) fn populated_powers(degree: usize, log_split: usize, parity: Parity, basis: Basis) -> usize {
-    let baby_limit = (1usize << log_split).min(degree + 1);
-    if baby_limit > POWER_BASIS_TRACKED_ENTRIES {
-        return baby_limit + usize::BITS as usize;
+/// [`populated_powers`] of one basis that [`populate_in`] fills for every `(degree, log_split, parity)` of `schedules`
+/// in turn, a power they share counted once.
+pub(crate) fn populated_powers_union(schedules: impl IntoIterator<Item = (usize, usize, Parity)> + Clone, basis: Basis) -> usize {
+    let baby_limit = |(degree, log_split, _): (usize, usize, Parity)| (1usize << log_split).min(degree + 1);
+    if schedules
+        .clone()
+        .into_iter()
+        .map(baby_limit)
+        .any(|limit| limit > POWER_BASIS_TRACKED_ENTRIES)
+    {
+        return schedules.into_iter().map(|s| baby_limit(s) + usize::BITS as usize).sum();
     }
-    power_basis_gen_count(populate_targets(degree, log_split, parity), split_degree, basis)
-        .expect("the baby steps lie within the tracked entries")
+    let targets = schedules
+        .into_iter()
+        .flat_map(|(degree, log_split, parity)| bsgs_power_targets(degree, log_split, parity));
+    power_basis_gen_count(targets, split_degree, basis).expect("the baby steps lie within the tracked entries")
 }
 
 /// Computes every power of a polynomial of `degree` into `basis`, in the storage of its entries, and returns what is left
-/// of `scratch`.
+/// of `scratch`. With `count_doubling`, a Chebyshev basis counts the doubling of each product in its rescale.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn populate_in<'a, BE, A, H, Rg: Ring>(
     basis: &mut PowerBasis<A>,
     degree: usize,
@@ -314,6 +376,7 @@ pub(crate) fn populate_in<'a, BE, A, H, Rg: Ring>(
     parity: Parity,
     module: &Module<BE>,
     tsk: &H,
+    count_doubling: bool,
     mut scratch: ScratchArena<'a, BE>,
 ) -> Result<ScratchArena<'a, BE>>
 where
@@ -332,10 +395,10 @@ where
         basis.set_power(1, x);
     }
 
-    for n in populate_targets(degree, log_split, parity) {
+    for n in bsgs_power_targets(degree, log_split, parity) {
         scratch = match basis.basis() {
             Basis::Monomial => gen_monomial(basis, n, module, tsk, scratch)?,
-            Basis::Chebyshev => gen_chebyshev(basis, n, module, tsk, scratch)?,
+            Basis::Chebyshev => gen_chebyshev(basis, n, module, tsk, count_doubling, scratch)?,
         };
     }
     Ok(scratch)
@@ -358,7 +421,7 @@ impl<BE: Backend, Rg: Ring> CKKSPowerBasisGen<BE, Rg> for PowerBasis<CKKSCiphert
         CKKSCiphertextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetTensorKey<BE, Rg>,
     {
-        gen_chebyshev(self, n, module, tsk, scratch.borrow()).map(|_| ())
+        gen_chebyshev(self, n, module, tsk, false, scratch.borrow()).map(|_| ())
     }
 
     fn populate<H>(
@@ -375,12 +438,12 @@ impl<BE: Backend, Rg: Ring> CKKSPowerBasisGen<BE, Rg> for PowerBasis<CKKSCiphert
         CKKSCiphertextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         H: GetTensorKey<BE, Rg>,
     {
-        populate_in(self, degree, log_split, parity, module, tsk, scratch.borrow()).map(|_| ())
+        populate_in(self, degree, log_split, parity, module, tsk, false, scratch.borrow()).map(|_| ())
     }
 }
 
-/// Scratch of one product a basis takes for ciphertexts of the layout of `ct`: the product carved beside its
-/// multiplication, then the doubling and the subtraction of the Chebyshev recurrence.
+/// Scratch of one product a basis takes for ciphertexts of the layout of `ct`: its multiplication into the power, then
+/// the doubling and the subtraction of the Chebyshev recurrence.
 pub(crate) fn ckks_power_product_tmp_bytes<BE, C, T, Rg: Ring>(module: &Module<BE>, ct: &C, tsk: &T) -> usize
 where
     BE: Backend,
@@ -388,14 +451,13 @@ where
     C: CKKSCtBounds,
     T: GGLWEInfos,
 {
-    BE::scratch_aligned(BE::vec_znx_bytes_of(ct.n().into(), (ct.rank() + 1).into(), ct.max_size()))
-        + module
-            .ckks_mul_tmp_bytes(ct, ct, ct, tsk)
-            .max(module.ckks_square_tmp_bytes(ct, ct, tsk))
-            .max(module.ckks_double_tmp_bytes(ct.max_size()))
-            .max(module.ckks_sub_one_tmp_bytes(ct.max_size()))
-            .max(module.ckks_sub_tmp_bytes(ct.max_size()))
-            .max(module.glwe_normalize_tmp_bytes())
+    module
+        .ckks_mul_tmp_bytes(ct, ct, ct, tsk)
+        .max(module.ckks_square_tmp_bytes(ct, ct, tsk))
+        .max(module.ckks_mul_pow2_tmp_bytes(ct.max_size()))
+        .max(module.ckks_sub_one_tmp_bytes(ct.max_size()))
+        .max(module.ckks_sub_tmp_bytes(ct.max_size()))
+        .max(module.glwe_normalize_tmp_bytes())
 }
 
 /// `k` of a ciphertext square, shared with the input-transform path.
@@ -430,23 +492,25 @@ mod tests {
         }
     }
 
+    /// One basis filled for two schedules counts each power once.
     #[test]
-    fn populated_powers_counts_the_replayed_schedule() {
-        for degree in 1..2048 {
-            for log_split in 1..9 {
-                for parity in [Parity::Even, Parity::Odd, Parity::Full] {
-                    for basis in [Basis::Monomial, Basis::Chebyshev] {
-                        let mut powers = BTreeSet::new();
-                        for n in populate_targets(degree, log_split, parity) {
-                            add(&mut powers, n, basis);
-                        }
-                        assert_eq!(
-                            populated_powers(degree, log_split, parity, basis),
-                            powers.len(),
-                            "degree {degree}, log_split {log_split}, {parity:?}, {basis:?}"
-                        );
+    fn populated_powers_union_counts_shared_powers_once() {
+        for (a, b) in [
+            ((31, 3, Parity::Odd), (31, 3, Parity::Full)),
+            ((63, 4, Parity::Full), (40, 2, Parity::Even)),
+        ] {
+            for basis in [Basis::Monomial, Basis::Chebyshev] {
+                let mut powers = BTreeSet::new();
+                for (degree, log_split, parity) in [a, b] {
+                    for n in bsgs_power_targets(degree, log_split, parity) {
+                        add(&mut powers, n, basis);
                     }
                 }
+                assert_eq!(
+                    populated_powers_union([a, b], basis),
+                    powers.len(),
+                    "{a:?} and {b:?}, {basis:?}"
+                );
             }
         }
     }

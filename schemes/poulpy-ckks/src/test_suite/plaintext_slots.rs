@@ -1,6 +1,7 @@
 //! Plaintexts of `m < N/2` slots: every consumer reads one as its `m` slots repeated over the ciphertext's.
 
 use super::parity::helpers::{snapshot, with_scratch};
+use poulpy_core::layouts::PlainRing;
 use std::collections::HashMap;
 
 use poulpy_hal::source::Source;
@@ -281,12 +282,13 @@ where
     F: TestScalar,
 {
     let prec = params.prec();
-    b.build_transform(strategy, |pre_re, pre_im| {
+    let Ok(lt) = b.build_transform(strategy, |pre_re, pre_im| {
         let mut pt = module.ckks_plaintext_alloc_from_slots(pre_re.len(), params.base2k.into(), prec.k());
         pt.set_meta_checked(prec.meta()).unwrap();
         module.ckks_encode_slots_host_into(&mut pt, pre_re, pre_im, scratch).unwrap();
-        pt
-    })
+        Ok::<_, std::convert::Infallible>(pt)
+    });
+    lt
 }
 
 /// `dec(lt(enc(a), B)) ≈ B·a` for a map of `m < N/2` slots, whose diagonals are plaintexts of `m` slots, on the prepared
@@ -368,7 +370,7 @@ where
         &a_im,
         &mut scratch.borrow(),
     );
-    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     LtFixture {
         encoder,
         sk,

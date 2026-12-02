@@ -213,7 +213,7 @@ where
 
     let mut sizing = module.ckks_ciphertext_alloc::<CI>(params.base2k.into(), params.k.into());
     sizing.set_meta(params.prec().meta);
-    let sign_bytes = module.ckks_sign_tmp_bytes(&sizing, &sizing, &coeff_meta, &params.tsk_layout(), &params.atk_layout());
+    let sign_bytes = module.ckks_sign_tmp_bytes(&sizing, &sizing, &composite, &params.tsk_layout(), &params.atk_layout());
     let mut scratch = ScratchOwned::<BE>::alloc(sign_bytes);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let no_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, CI>> = HashMap::new();
@@ -326,7 +326,6 @@ where
     Module<BE>: TestContextSharedModule<BE, CI> + CKKSEncodingHostOps<BE, f64, CI> + CKKSComparisonOps<BE, CI>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let host_composite = ci_composite(&base, host_module);
     let consumed = host_composite.consumed_bits(log_delta);
     let params = ci_params(&base, 2 * consumed + 2 * log_delta + 2);
@@ -351,7 +350,7 @@ where
         &sizing,
         &sizing,
         &sizing,
-        &coeff_meta,
+        &composite,
         &params.tsk_layout(),
         &params.atk_layout(),
     );
@@ -386,7 +385,6 @@ where
     Module<BE>: TestContextSharedModule<BE, CI> + CKKSEncodingHostOps<BE, f64, CI> + CKKSReductionOps<BE, CI>,
 {
     let log_delta = base.prec().log_delta();
-    let coeff_meta = ckks_spec(base.n, base.base2k, log_delta, base.base2k);
     let host_composite = ci_composite(&base, host_module);
     let sign_consumed = host_composite.consumed_bits(log_delta);
     let stages = base.n.ilog2() as usize;
@@ -399,8 +397,8 @@ where
     let (tsk_layout, atk_layout) = (params.tsk_layout(), params.atk_layout());
     let size = module
         .ckks_sum_slots_tmp_bytes(&sizing, &sizing, &atk_layout)
-        .max(module.ckks_fmax_slots_tmp_bytes(&sizing, &sizing, &coeff_meta, &tsk_layout, &atk_layout))
-        .max(module.ckks_fmin_slots_tmp_bytes(&sizing, &sizing, &coeff_meta, &tsk_layout, &atk_layout));
+        .max(module.ckks_fmax_slots_tmp_bytes(&sizing, &sizing, &composite, &tsk_layout, &atk_layout))
+        .max(module.ckks_fmin_slots_tmp_bytes(&sizing, &sizing, &composite, &tsk_layout, &atk_layout));
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let keys = ci_rotation_keys(&params, module, &sk_raw, &mut scratch);

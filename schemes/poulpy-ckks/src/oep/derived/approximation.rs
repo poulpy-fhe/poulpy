@@ -9,7 +9,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Module, Ring, ScratchArena};
 
 use crate::{
-    CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos, SlotsKind,
+    CKKSCtBounds, CKKSResult as Result, SetCKKSInfos, SlotsKind,
     api::{CKKSAddOps, CKKSAffineOps, CKKSAllOpsTmpBytes, CKKSCopyOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops},
     checked_log_budget_sub, ckks_ensure,
     layouts::{PolynomialApproximation, ScratchArenaTakeCKKSCiphertext},
@@ -29,12 +29,13 @@ where
     R: CKKSCtBounds,
     I: CKKSCtBounds,
     T: GGLWEInfos,
-    P: CKKSInfos + LWEInfos,
+    P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
 {
     let coeffs = &approximation.poly.baby_step(0)[0];
     let eval = module
         .ckks_all_ops_tmp_bytes(res, coeffs, tsk)
-        .max(module.ckks_all_ops_tmp_bytes(input, coeffs, tsk));
+        .max(module.ckks_all_ops_tmp_bytes(input, coeffs, tsk))
+        .max(module.ckks_eval_poly_tmp_bytes(res, input, &approximation.poly, tsk));
     match &approximation.affine {
         Some([_, scale]) => {
             let ct = BE::scratch_aligned(module.glwe_bytes_of_from_infos(input));
@@ -110,9 +111,9 @@ where
             } else {
                 module.ckks_affine_pt_into(&mut normalized, input, scale, offset, &mut scratch_local)?;
             }
-            module.ckks_eval_poly_real_const_coeffs(res, &normalized, &approximation.poly, tsk, &mut scratch_local)
+            module.ckks_eval_poly(res, &normalized, &approximation.poly, tsk, &mut scratch_local)
         })
     } else {
-        module.ckks_eval_poly_real_const_coeffs(res, input, &approximation.poly, tsk, scratch)
+        module.ckks_eval_poly(res, input, &approximation.poly, tsk, scratch)
     }
 }

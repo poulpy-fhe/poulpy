@@ -8,6 +8,7 @@
 //! which the homomorphic engine must match up to CKKS precision.
 
 use crate::api::CKKSEncodingOps;
+use poulpy_core::layouts::PlainRing;
 use poulpy_core::test_suite::keys::TransformKeys;
 use std::collections::{HashMap, HashSet};
 
@@ -193,7 +194,7 @@ where
         module.ckks_linear_transformation_eval_self_into(&mut ct_left, &ct, &prepared_left, &atks, s)
     })
     .unwrap();
-    let (want_left_re, want_left_im) = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let (want_left_re, want_left_im) = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     assert_decrypt_precision(
         "linear_transformation_B_times_a",
         &params,
@@ -234,7 +235,7 @@ where
     .unwrap();
     let mut b_t = b.clone();
     b_t.transpose();
-    let (want_right_re, want_right_im) = b_t.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let (want_right_re, want_right_im) = b_t.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     assert_decrypt_precision(
         "linear_transformation_a_times_B",
         &params,
@@ -365,7 +366,7 @@ pub fn test_linear_transformation_sum<BE, F, E>(
     );
     let (want_re, want_im) = terms
         .iter()
-        .map(|&(s, l)| bs[l].evaluate((inputs[s].0.as_slice(), inputs[s].1.as_slice()), strategy))
+        .map(|&(s, l)| bs[l].evaluate((inputs[s].0.as_slice(), inputs[s].1.as_slice()), strategy, &PlainRing))
         .reduce(|(re, im), (re_t, im_t)| want_add(&re, &im, &re_t, &im_t))
         .unwrap();
     assert_decrypt_precision(
@@ -1425,8 +1426,8 @@ pub fn test_linear_transformation_ct<BE, F, E>(
     ] {
         let label = format!("linear_transformation_ct {strategy:?}, key base2k {}", tsk_layout.base2k());
         let src = secret.encrypt(&a_re, &a_im, src_k, 1, &mut scratch.borrow());
-        let lt = b.build_transform(strategy, |re, im| {
-            secret.encrypt(re, im, diagonal_k, 1, &mut scratch.borrow())
+        let Ok(lt) = b.build_transform(strategy, |re, im| {
+            Ok::<_, std::convert::Infallible>(secret.encrypt(re, im, diagonal_k, 1, &mut scratch.borrow()))
         });
         let atks: HashMap<_, _> = lt
             .galois_elements(order)
@@ -1450,7 +1451,7 @@ pub fn test_linear_transformation_ct<BE, F, E>(
             module.ckks_linear_transformation_eval_into(&mut dst, &src, &babies, &prepared, &keys, s)
         })
         .unwrap();
-        let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+        let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
         secret.assert_transform(&label, &dst, src_k, &[&src], &[first], &want, &mut scratch.borrow());
         let have = snapshot::<BE, _, Standard>(&dst);
 
@@ -1602,9 +1603,10 @@ pub fn test_linear_transformation_sum_ct<BE, F, E>(
         .iter()
         .zip([1, 0])
         .map(|(b, log_sparsity)| {
-            b.build_transform(strategy, |re, im| {
-                secret.encrypt(re, im, params.k, log_sparsity, &mut scratch.borrow())
-            })
+            let Ok(lt) = b.build_transform(strategy, |re, im| {
+                Ok::<_, std::convert::Infallible>(secret.encrypt(re, im, params.k, log_sparsity, &mut scratch.borrow()))
+            });
+            lt
         })
         .collect();
     let atks: HashMap<_, _> = lts[0]
@@ -1669,7 +1671,7 @@ pub fn test_linear_transformation_sum_ct<BE, F, E>(
     let want = inputs
         .iter()
         .zip(&bs)
-        .map(|((re, im), b)| b.evaluate((re.as_slice(), im.as_slice()), strategy))
+        .map(|((re, im), b)| b.evaluate((re.as_slice(), im.as_slice()), strategy, &PlainRing))
         .reduce(|(re, im), (re_t, im_t)| want_add(&re, &im, &re_t, &im_t))
         .unwrap();
     secret.assert_transform(
@@ -1699,9 +1701,9 @@ pub fn test_linear_transformation_ct_rejects_foreign_layouts<BE, F, E>(
 {
     const OP: &str = "ckks_linear_transformation_eval_into";
     let p = &params;
-    let lt = complex_diagonals::<F>(&[0, 1, 2, 3, 4, 5], p.n / 2, 0)
+    let Ok(lt) = complex_diagonals::<F>(&[0, 1, 2, 3, 4, 5], p.n / 2, 0)
         .build_transform(LinearTransformationStrategy::Bsgs { giant_step: 2 }, |_, _| {
-            alloc_ct(p, module, p.k)
+            Ok::<_, std::convert::Infallible>(alloc_ct(p, module, p.k))
         });
     let plan = lt.index();
     let prepared = LinearTransformationPrepared::<BE, Standard>::alloc_prepared_from_index(

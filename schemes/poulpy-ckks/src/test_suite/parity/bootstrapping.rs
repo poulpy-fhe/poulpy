@@ -26,7 +26,7 @@ use crate::{
     oep::{CKKSBootstrappingImpl, CKKSEncapsulatedModUpImpl},
     polynomial::SplitStrategy,
     shaping::ShapingUnit,
-    test_suite::{CKKSTestParams, presets::compile_context, replicated::replicated_plan},
+    test_suite::{CKKSTestParams, presets::compile_context, replicated::replicated_plan_with},
 };
 use poulpy_core::{
     GLWEAdd, GLWEDiagonalProd, GLWEFill, GLWELinearTransformationBabyStepsBytesOf,
@@ -738,22 +738,27 @@ where
     (results, steps)
 }
 
-/// The routes of a replicated bootstrapping parity sweeps, `(factored, packed, slots)`: dense maps with a packed EvalMod,
-/// unpacked, unpacked on real messages, and factored maps.
-pub const REPLICATED_BOOTSTRAP_ROUTES: [(bool, bool, SlotsKind); 4] = [
-    (false, true, SlotsKind::Complex),
-    (false, false, SlotsKind::Complex),
-    (false, false, SlotsKind::Real),
-    (true, true, SlotsKind::Complex),
+/// The routes of a replicated bootstrapping parity sweeps, `(factored, first_factor_on_raise, packed, slots,
+/// functional)`: dense maps with a packed EvalMod, unpacked, unpacked on real messages, factored maps, with their first
+/// CoeffsToSlots factor on the raise or not, and a functional bootstrapping of two general LUTs on dense maps.
+pub const REPLICATED_BOOTSTRAP_ROUTES: [(bool, bool, bool, SlotsKind, bool); 6] = [
+    (false, false, true, SlotsKind::Complex, false),
+    (false, false, false, SlotsKind::Complex, false),
+    (false, false, false, SlotsKind::Real, false),
+    (true, false, true, SlotsKind::Complex, false),
+    (true, true, true, SlotsKind::Complex, false),
+    (false, false, false, SlotsKind::Complex, true),
 ];
 
 /// A replicated bootstrapping of `k = 4` values of `U8_40` on a route of [`REPLICATED_BOOTSTRAP_ROUTES`]: its context,
-/// its fixture keys covering its widths and their layout, and the input and output layouts of its bootstraps, an input
-/// at `2^20` of the `k` SlotsToCoeffs takes and one a limb wider at a scale a limb finer, of the same budget.
+/// its fixture keys covering its widths and their layout, the input and output layouts of its bootstraps, an input at
+/// `2^20` of the `k` SlotsToCoeffs takes and one a limb wider at a scale a limb finer, of the same budget, and on a
+/// functional route its two general LUTs of 4 entries.
 pub struct ReplicatedBootstrapCase<BE: Backend, F> {
     pub ctx: BootstrappingContextPrepared<BE, F>,
     pub keys_layout: BootstrappingKeysLayout,
     pub layouts: [(CKKSLayout, CKKSLayout); 2],
+    pub luts: Option<[EncodedLut<CKKSPlaintextOwned<BE>>; 2]>,
     keys: FixtureKeys<BE>,
 }
 
@@ -761,10 +766,10 @@ pub struct ReplicatedBootstrapCase<BE: Backend, F> {
 pub fn replicated_bootstrap_case<BE, F>(
     params: CKKSTestParams,
     module: &Module<BE>,
-    (factored, packed, slots): (bool, bool, SlotsKind),
+    (factored, first_factor_on_raise, packed, slots, functional): (bool, bool, bool, SlotsKind, bool),
 ) -> ReplicatedBootstrapCase<BE, F>
 where
-    BE: Backend<ZnxWord = i64>,
+    BE: Backend<ZnxWord = i64> + HostStaged,
     F: CKKSEncodingScalar,
     Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
         + CKKSDFTOps<BE>
@@ -780,17 +785,55 @@ where
 {
     let (n, b) = (params.n, params.base2k);
     let layout = ShapingUnit::U8_40.layout(2).unwrap();
-    let plan = replicated_plan(layout, n.ilog2() as usize, factored, packed, Some(16)).unwrap();
-    let ctx = compile_context::<BE, F>(module, b.into(), &plan);
+    let log_n = n.ilog2() as usize;
+    let packed = packed && 4 << (layout.log_k() + layout.log_r()) <= n;
     let log_delta = 20;
-    let raise_input_k = crate::test_suite::replicated::replicated_raise_input_k(&plan, log_delta);
+    // A functional route takes the unit-circle exponential, and LUTs with their constants at the output scale.
+    let luts = functional.then(|| {
+        let host = Module::<HostBytesBackend>::new(n as u64);
+        let mut coeffs_meta = CoeffsMeta::from_delta_budget(log_delta + 2, 4);
+        coeffs_meta.meta.slot_layout = SlotLayout::Replicated(layout);
+        [[3.0, 1.0, 0.0, 2.0], [0.0, 1.0, 2.0, 3.0]].map(|table| {
+            let table = table.map(|x| F::from_f64(x).unwrap());
+            EncodedLut::general(&host, &table, b.into(), coeffs_meta, SplitStrategy::MinDepth).unwrap()
+        })
+    });
+    let eval_mod = match functional {
+        true => EvalModPlan::complex_exponential(31, 16, 3, SplitStrategy::MinDepth, CoeffsMeta::from_delta_budget(50, b), 50),
+        false => crate::test_suite::presets::paper_eval_mod(&layout, log_n).with_packed(packed),
+    };
+    let raised = first_factor_on_raise.then(|| crate::test_suite::replicated::limb_crossing_log_delta(b));
+    let mut plan = replicated_plan_with(layout, log_n, factored, raised, eval_mod, Some(16)).unwrap();
+    if let Some(luts) = &luts {
+        plan = plan.with_functional_bootstrap(&luts[0]).unwrap();
+    }
+    let ctx = compile_context::<BE, F>(module, b.into(), &plan);
+    let ratio = luts.as_ref().map_or(0, |luts| luts[0].log_msg_ratio());
+    let raise_input_k = crate::test_suite::replicated::replicated_raise_input_k(&plan, log_delta) + ratio;
     let k_in = plan.input_k(raise_input_k);
-    let raised = plan.bootstrap_k(k_in + plan.s2c_guard_bits() + log_delta, 0);
+    // A functional raise leaves its outputs twice the scale of the finer input.
+    let raised = match &luts {
+        Some(luts) => plan
+            .functional_bootstrap_k(2 * (log_delta + b) + ratio, log_delta + b, &luts[0])
+            .unwrap(),
+        None => plan.bootstrap_k(k_in + plan.s2c_guard_bits() + log_delta, 0),
+    };
     let widths = plan.key_widths(n.ilog2() as usize, raised, k_in + b, log_delta);
     let widest = (*widths.rotation_keys.values().max().unwrap()).max(widths.tensor_key);
     let atk = key_layout(n, b, widest, 1, 1, 1);
     let d2s = key_layout(n, b, raise_input_k + b, 1, 1, 1);
     let s2d = key_layout(n, b, raised, 1, 1, 1);
+    // The first factor's keys replace the return key on the raise, covering the wider input.
+    let first = first_factor_on_raise.then(|| {
+        CKKSTestParams {
+            n,
+            k: raised,
+            rank: 1,
+            ..params
+        }
+        .first_factor_key_layout(&plan, raised, raise_input_k + b)
+        .gglwe_layout()
+    });
     let elements = widths.rotation_keys.keys().copied().collect::<Vec<_>>();
     let keys = FixtureKeys {
         rotation_keys: elements
@@ -798,10 +841,19 @@ where
             .map(|&p| (p, prepared_automorphism_key(module, &atk, p, (p as u8).wrapping_add(71))))
             .collect(),
         tensor_key: prepared_tensor_key(module, &atk, 73),
-        encapsulation_keys: Some((prepared_gglwe(module, &d2s, 79), Some(prepared_gglwe(module, &s2d, 83)))),
-        first_factor_keys: HashMap::new(),
+        encapsulation_keys: Some((
+            prepared_gglwe(module, &d2s, 79),
+            first.is_none().then(|| prepared_gglwe(module, &s2d, 83)),
+        )),
+        first_factor_keys: first.as_ref().map_or_else(HashMap::new, |key| {
+            plan.coeffs_to_slots()
+                .first_factor_galois(log_n)
+                .into_iter()
+                .map(|galois| (galois, prepared_gglwe(module, key, (galois as u8).wrapping_add(113))))
+                .collect()
+        }),
     };
-    let keys_layout = keys_layout(elements.into_iter(), &atk, &d2s, &s2d, None, true);
+    let keys_layout = keys_layout(elements.into_iter(), &atk, &d2s, &s2d, first.as_ref(), true);
     let replicated = |k: usize, log_delta: usize| {
         let mut layout_at = ct_layout(n, b, k, log_delta, slots);
         layout_at.meta.slot_layout = SlotLayout::Replicated(layout);
@@ -815,12 +867,48 @@ where
             (replicated(k_in, log_delta), output),
             (replicated(k_in + b, log_delta + b), output),
         ],
+        luts: luts.map(|luts| luts.map(|lut| lut.transfer_to(module))),
         keys,
     }
 }
 
+/// The fixtures of the output layout `output` that a bootstrapping of `case` writes, one per LUT of a functional case.
+fn replicated_outputs<BE, F>(
+    module: &Module<BE>,
+    case: &ReplicatedBootstrapCase<BE, F>,
+    output: &CKKSLayout,
+) -> Vec<CKKSCiphertextOwned<BE>>
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GLWEFill<BE>,
+{
+    let count = case.luts.as_ref().map_or(1, |luts| luts.len());
+    (0..count as u8).map(|i| fixture_ciphertext(module, output, 97 + i)).collect()
+}
+
+/// `ckks_bootstrap` of `case`, or `ckks_functional_bootstrap` with the LUTs of a functional case, of `a` into `res`.
+fn replicated_bootstrap<BE, F>(
+    module: &Module<BE>,
+    case: &ReplicatedBootstrapCase<BE, F>,
+    res: &mut [CKKSCiphertextOwned<BE>],
+    a: &CKKSCiphertextOwned<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> crate::CKKSResult<()>
+where
+    BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl,
+    F: Sync,
+    FixtureKeys<BE>: BootstrappingKeys<BE> + Sync,
+    <FixtureKeys<BE> as BootstrappingKeys<BE>>::TensorKey: Sync,
+{
+    match &case.luts {
+        Some(luts) => module.ckks_functional_bootstrap(res, a, &case.ctx, luts, &case.keys, scratch),
+        None => module.ckks_bootstrap(&mut res[0], a, &case.ctx, &case.keys, scratch),
+    }
+}
+
 /// `ckks_bootstrap` of a fixture input of each input layout of `case`, canonical and flag-clear, into a fixture of its
-/// output layout, through the module on exactly its query.
+/// output layout, or `ckks_functional_bootstrap` into one per LUT of a functional case, through the module on exactly
+/// its query.
 pub fn run_replicated_bootstrap<BE, F>(module: &Module<BE>, case: &ReplicatedBootstrapCase<BE, F>) -> Vec<Outcome>
 where
     BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl,
@@ -834,11 +922,12 @@ where
         .flat_map(|layouts| [(layouts, false), (layouts, true)])
         .map(|((input, output), lazy)| {
             let a = fixture_operand(module, input, 89, lazy);
-            let (mut res, before) = (fixture_ciphertext(module, output, 97), snapshot::<BE, _, Standard>(&a));
-            let bytes = module.ckks_bootstrap_tmp_bytes(&res, &a, &case.ctx, &case.keys_layout);
-            let result = with_scratch::<BE, _>(bytes, |scratch| {
-                module.ckks_bootstrap(&mut res, &a, &case.ctx, &case.keys, scratch)
-            });
+            let (mut res, before) = (replicated_outputs(module, case, output), snapshot::<BE, _, Standard>(&a));
+            let bytes = match &case.luts {
+                Some(luts) => module.ckks_functional_bootstrap_tmp_bytes(&res[0], &a, &case.ctx, luts, &case.keys_layout),
+                None => module.ckks_bootstrap_tmp_bytes(&res[0], &a, &case.ctx, &case.keys_layout),
+            };
+            let result = with_scratch::<BE, _>(bytes, |scratch| replicated_bootstrap(module, case, &mut res, &a, scratch));
             assert!(
                 result.is_ok(),
                 "replicated at 2^{}, flag-clear {lazy}: {result:?}",
@@ -849,13 +938,17 @@ where
                 before,
                 "the replicated bootstrap changed its input"
             );
-            (result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&res)])
+            (
+                result.map_err(|e| e.to_string()),
+                res.iter().map(snapshot::<BE, _, Standard>).collect(),
+            )
         })
         .collect()
 }
 
-/// The refusals of `ckks_bootstrap` on the replicated case, of an input relabelled to the full layout and of an input a
-/// bit short of what SlotsToCoeffs consumes, each on an empty arena, the output untouched.
+/// The refusals of `ckks_bootstrap`, or `ckks_functional_bootstrap` on a functional case, on the replicated case, of an
+/// input relabelled to the full layout and of an input a bit short of what SlotsToCoeffs consumes, each on an empty
+/// arena, the outputs untouched.
 pub fn run_refused_replicated_bootstraps<BE, F>(
     module: &Module<BE>,
     case: &ReplicatedBootstrapCase<BE, F>,
@@ -872,14 +965,12 @@ where
     full.set_slot_layout(SlotLayout::Full);
     spent.set_log_budget(case.ctx.slots_to_coeffs().consumed_bits() - 1);
     [full, spent].map(|a| {
-        let mut res = fixture_ciphertext(module, output, 97);
-        let before = snapshot::<BE, _, Standard>(&res);
-        let error = with_scratch::<BE, _>(0, |scratch| {
-            module.ckks_bootstrap(&mut res, &a, &case.ctx, &case.keys, scratch)
-        })
-        .expect_err("a replicated bootstrap off its plan was accepted");
+        let mut res = replicated_outputs(module, case, output);
+        let before: Vec<_> = res.iter().map(snapshot::<BE, _, Standard>).collect();
+        let error = with_scratch::<BE, _>(0, |scratch| replicated_bootstrap(module, case, &mut res, &a, scratch))
+            .expect_err("a replicated bootstrap off its plan was accepted");
         assert_eq!(
-            snapshot::<BE, _, Standard>(&res),
+            res.iter().map(snapshot::<BE, _, Standard>).collect::<Vec<_>>(),
             before,
             "a refused bootstrap wrote its output"
         );
@@ -1113,8 +1204,9 @@ where
 /// Compare selected bootstrapping implementations on the same fixture inputs
 /// and key coefficients: C2S-first, S2C-first, real slots, EvalRound+,
 /// encapsulation, functional bootstrapping, the raise alone, the steps composed by
-/// hand, the masked CoeffsToSlots, the raise of a gap and the merged SlotsToCoeffs
-/// factor, each within its own exact guarded scratch budget.
+/// hand, the replicated routes, a functional one among them, the masked CoeffsToSlots,
+/// the raise of a gap and the merged SlotsToCoeffs factor, each within its own exact
+/// guarded scratch budget.
 pub fn test_bootstrapping_parity<BR, BT, F>(params: CKKSTestParams, module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,

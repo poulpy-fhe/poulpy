@@ -1615,7 +1615,7 @@ mod ifma_rayon_defaults {
     ::poulpy_core::impl_gglwe_external_product_derived_full!(NTT3x42IfmaRayon, Standard);
     ::poulpy_core::impl_ggsw_external_product_derived_full!(NTT3x42IfmaRayon, Standard);
     ::poulpy_core::impl_operations_reference_full!(NTT3x42IfmaRayon, Standard);
-    ::poulpy_core::impl_glwe_polynomial_evaluation_derived_full!(NTT3x42IfmaRayon, Standard);
+    ::poulpy_core::impl_glwe_factored_evaluation_derived_full!(NTT3x42IfmaRayon, Standard);
     ::poulpy_core::impl_preparation_reference_full!(NTT3x42IfmaRayon, Standard);
     ::poulpy_core::impl_secret_reference_full!(NTT3x42IfmaRayon, Standard);
     ::poulpy_core::impl_glwe_trace_derived_full!(NTT3x42IfmaRayon, Standard);

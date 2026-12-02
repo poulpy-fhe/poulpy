@@ -9,10 +9,10 @@ use crate::{
     CKKSCtBounds, CKKSInfos, CKKSResult as Result, SetCKKSInfos,
     api::{CKKSAddOps, CKKSMulOps, CKKSSubOps},
     ckks_ensure, ckks_mul_pt_checks, ensure_plaintext_operand, get_mul_ct_params,
-    layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext},
+    layouts::{CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext, validation::product_key_k},
     mul_ct_log_delta, mul_pt_log_delta,
     oep::{CKKSAffineImpl, CKKSMulAddImpl, CKKSMulSubImpl},
-    reference::mul::{product_key_k, tensor_key_at},
+    reference::mul::tensor_key_at,
 };
 
 /// Refuses a plaintext `dst`, checks the arena against the caller's query `bytes`, then carves a `dst`-shaped temporary

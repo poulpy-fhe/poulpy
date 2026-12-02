@@ -6,7 +6,7 @@ use poulpy_hal::layouts::galois_element;
 
 use crate::{
     SlotLayout,
-    layouts::{DFTPlan, EvalModPlan},
+    layouts::{DFTPlan, EvalModPlan, validation::lut_product_k},
 };
 
 use super::{BootstrappingPipeline, CIConversion, EvalModRing};
@@ -20,14 +20,15 @@ use super::{BootstrappingPipeline, CIConversion, EvalModRing};
 /// A rotation key's width is that of the widest ciphertext it switches: a baby
 /// rotation switches the input of its factor, and a giant rotation the factor's
 /// product, one factor scale narrower. The tensor key's width is that of the
-/// widest product EvalMod relinearizes.
+/// widest product EvalMod relinearizes, or on a functional plan configured with a LUT that runs no EvalMod, that
+/// LUT's widest product.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootstrappingKeyWidths {
     /// Every rotation key of the plan, by Galois element, the conjugation `-1`
     /// included with EvalMod on the standard ring.
     pub rotation_keys: BTreeMap<i64, usize>,
-    /// The EvalMod relinearization (tensor) key, at its widest lookup:
-    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k), EvalMod's widest product.
+    /// The relinearization (tensor) key, at its widest lookup:
+    /// [`tensor_key_max_input_k`](crate::layouts::BootstrappingPlan::tensor_key_max_input_k).
     pub tensor_key: usize,
     /// The trace and embedding keys, with EvalMod on the conjugate-invariant ring.
     pub conversion_keys: Option<(usize, usize)>,
@@ -71,7 +72,10 @@ impl StageStarts {
 /// width it runs at and its input.
 pub(crate) struct StageWidths<'a> {
     pub(super) pipeline: BootstrappingPipeline,
-    pub(super) functional: bool,
+    /// The message ratio of a functional plan's LUTs, `None` off a functional plan.
+    pub(super) functional_log_msg_ratio: Option<usize>,
+    /// Whether a functional plan's LUT runs EvalMod.
+    pub(super) functional_eval_mod: bool,
     pub(super) c2s_guard_bits: usize,
     pub(super) working_bits: usize,
     pub(super) s2c_guard_bits: usize,
@@ -94,7 +98,7 @@ impl StageWidths<'_> {
     ) -> Option<BootstrappingKeyWidths> {
         Some(BootstrappingKeyWidths {
             rotation_keys: self.rotation_key_inputs(log_n, bootstrap_k, input_k)?,
-            tensor_key: self.eval_mod_product_k(bootstrap_k, input_log_delta),
+            tensor_key: self.tensor_key_k(bootstrap_k, input_log_delta),
             conversion_keys: self.conversions(bootstrap_k),
         })
     }
@@ -103,7 +107,11 @@ impl StageWidths<'_> {
     /// [`Self::stage_starts`].
     fn rotation_key_inputs(&self, log_n: usize, bootstrap_k: usize, input_k: usize) -> Option<BTreeMap<i64, usize>> {
         // A functional bootstrap checks the bits of its LUTs, which may not run EvalMod.
-        let after_c2s_bits = if self.functional { 0 } else { self.eval_mod_bits() };
+        let after_c2s_bits = if self.functional_log_msg_ratio.is_some() {
+            0
+        } else {
+            self.eval_mod_bits()
+        };
         let starts = self.stage_starts(bootstrap_k, input_k, after_c2s_bits)?;
         Some(
             self.rotation_key_offsets(log_n)
@@ -239,33 +247,44 @@ impl StageWidths<'_> {
         }
     }
 
-    /// Widest ciphertext EvalMod relinearizes, in bits, for an input of scale `2^input_log_delta`: the `k` its
-    /// products look the tensor key up at. EvalMod reads the low-precision CoeffsToSlots alone, with or without the
-    /// EvalRound+ bypass.
-    ///
-    /// EvalMod relabels its input at its own scale and keeps its budget, so its widest product is at that budget plus
-    /// `f_mod_log_delta`. The budget is what CoeffsToSlots and the product by `u` leave of the raised width above the
-    /// scale the raise labels: EvalMod's own scale (C2S-first), or the input scale, the message ratio and both guard
-    /// bits (S2C-first).
-    pub(crate) fn eval_mod_relinearization_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        let f_mod_log_delta = self.eval_mod.f_mod_log_delta;
+    /// Budget of EvalMod's input, for an input of scale `2^input_log_delta`. EvalMod reads the low-precision
+    /// CoeffsToSlots alone, with or without the EvalRound+ bypass, relabels its input at its own scale and keeps its
+    /// budget: what CoeffsToSlots and the product by `u` leave of the raised width above the scale the raise labels,
+    /// EvalMod's own scale (C2S-first), or the input scale, the message ratio and both guard bits (S2C-first), the ratio
+    /// of the LUTs on a functional plan, whose LUT step reads its EvalMod at that budget.
+    pub(crate) fn eval_mod_log_budget(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
         let raised_log_delta = match self.pipeline {
-            BootstrappingPipeline::C2SFirst => f_mod_log_delta,
-            BootstrappingPipeline::S2CFirst => {
-                input_log_delta + self.s2c_guard_bits + self.eval_mod.log_msg_ratio + self.c2s_guard_bits
-            }
+            BootstrappingPipeline::C2SFirst => self.eval_mod.f_mod_log_delta,
+            BootstrappingPipeline::S2CFirst => self.raised_log_delta(input_log_delta),
         };
         // On a non-functional plan, `stage_starts` refuses a `bootstrap_k` too narrow for EvalMod before any key lookup.
-        self.eval_mod
-            .relinearization_k(self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta))
+        self.eval_mod_k(bootstrap_k).saturating_sub(raised_log_delta)
     }
 
-    /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up:
-    /// [`Self::eval_mod_relinearization_k`], wider on a replicated layout, whose products are computed their shaping
-    /// depth under the scale. The bootstrap entry check refuses a tensor key that does not decompose it.
+    /// The scale an S2C-first raise labels for an input of scale `2^input_log_delta`: the input scale, the message ratio
+    /// (the LUTs' on a functional plan) and both guard bits.
+    fn raised_log_delta(&self, input_log_delta: usize) -> usize {
+        let log_msg_ratio = self.functional_log_msg_ratio.unwrap_or(self.eval_mod.log_msg_ratio);
+        input_log_delta + self.s2c_guard_bits + log_msg_ratio + self.c2s_guard_bits
+    }
+
+    /// Width at which the plan's widest product looks its tensor key up: EvalMod's ([`Self::eval_mod_product_k`]), or on
+    /// a functional plan whose LUT runs no EvalMod, the LUT's own at the phase, both guard bits gone
+    /// (`lut_product_k`).
+    pub(crate) fn tensor_key_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
+        if self.functional_log_msg_ratio.is_none() || self.functional_eval_mod {
+            return self.eval_mod_product_k(bootstrap_k, input_log_delta);
+        }
+        let log_budget = self.eval_mod_log_budget(bootstrap_k, input_log_delta);
+        let phase_log_delta = self.raised_log_delta(input_log_delta) - self.c2s_guard_bits - self.s2c_guard_bits;
+        lut_product_k(self.eval_mod, false, self.eval_mod.slot_layout(), log_budget, phase_log_delta)
+    }
+
+    /// Width, in bits, at which EvalMod's widest product decomposes and looks its tensor key up, on the budget
+    /// [`Self::eval_mod_log_budget`] (`EvalModPlan::product_key_k`). The bootstrap entry check refuses a tensor key that
+    /// does not decompose it.
     pub(crate) fn eval_mod_product_k(&self, bootstrap_k: usize, input_log_delta: usize) -> usize {
-        let log_delta = self.eval_mod.f_mod_log_delta;
-        let depth = crate::shaping::product_depth(self.eval_mod.slot_layout(), log_delta).unwrap_or(0);
-        self.eval_mod_relinearization_k(bootstrap_k, input_log_delta) + depth.saturating_sub(log_delta)
+        self.eval_mod
+            .product_key_k(self.eval_mod_log_budget(bootstrap_k, input_log_delta))
     }
 }

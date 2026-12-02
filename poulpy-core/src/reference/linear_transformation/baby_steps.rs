@@ -43,6 +43,7 @@ use crate::{
         prepared::{GGLWEPreparedBackendRef, GLWEAutomorphismKeyPreparedBackendRef},
     },
     reference::keyswitching::GGLWEProductReference,
+    utils::recycled,
 };
 
 use super::{BsgsRotations, LinearTransformationBabySteps, LinearTransformationLayout, LinearTransformationPlan};
@@ -684,14 +685,6 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
         assert_eq!(prepared.size(), a_size, "prepared baby cache has wrong size");
         module.cnv_pvec_left_prepare(&mut prepared.to_backend_mut(), &source.data, task_scratch);
     });
-}
-
-/// `list` emptied, with its allocation, as a list of another element type: the lists of a
-/// doubling pass hold views that borrow what the pass then writes, and keep one allocation
-/// across passes.
-fn recycled<T, U>(mut list: Vec<T>) -> Vec<U> {
-    list.clear();
-    list.into_iter().map(|_| unreachable!("the list is empty")).collect()
 }
 
 /// Bytes of the rotations a doubling holds as ciphertexts of the layout of `a`.

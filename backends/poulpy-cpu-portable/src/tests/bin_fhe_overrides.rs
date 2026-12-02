@@ -23,7 +23,7 @@ poulpy_core::impl_glwe_rotate_reference_full!(OverrideBackend);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(OverrideBackend);
 poulpy_core::impl_glwe_shift_reference_full!(OverrideBackend, Standard);
 poulpy_core::impl_glwe_normalize_reference_full!(OverrideBackend, Standard);
-poulpy_core::impl_glwe_polynomial_evaluation_derived_full!(OverrideBackend, Standard);
+poulpy_core::impl_glwe_factored_evaluation_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_gglwe_external_product_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_gglwe_keyswitch_derived_full!(OverrideBackend, Standard);
 poulpy_core::impl_ggsw_external_product_derived_full!(OverrideBackend, Standard);
@@ -64,6 +64,23 @@ unsafe impl poulpy_core::oep::GLWECopyImpl<Standard> for OverrideBackend {
         Self::copy_host_to_view(&mut marker, &vec![0x39; bytes]);
         module.glwe_copy_reference(res, a, &mut rest);
         assert!(marker.iter().all(|&x| x == 0x39));
+    }
+    fn glwe_extract_int_tmp_bytes(module: &Module<Self>) -> usize {
+        use poulpy_core::reference::operations::GLWECopyReference;
+        GLWECopyReference::<Self, Standard>::glwe_extract_int_tmp_bytes_reference(module)
+    }
+    fn glwe_extract_int<R, A>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &A,
+        a_k: TorusPrecision,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self, Standard> + IntPolyInfos,
+        A: GLWEToBackendRef<Self, Standard>,
+    {
+        use poulpy_core::reference::operations::GLWECopyReference;
+        module.glwe_extract_int_reference(res, a, a_k, scratch)
     }
 }
 const KEYSWITCH_PER_LIMB: usize = 4096;

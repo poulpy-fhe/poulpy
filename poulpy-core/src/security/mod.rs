@@ -8,21 +8,22 @@
 //!
 //! # Validating
 //!
-//! A [`SecurityTable`] gives, for a target in bits and a [`SecretSpec`], the
+//! A [`SecurityTable`] gives, for a target in bits and a [`SecretDescription`], the
 //! largest `log2(q)` of any object under that secret. [`RlweParams`] is the
 //! vendored rlwe-params table, and any other table implements the trait.
 //!
 //! A layout that defines moduli implements [`ValidateSecurity`]: it lists each
 //! [`Modulus`] it holds with the secret its samples are encrypted under, given the
 //! secrets it is used with, and [`validate`] checks every entry of the list against
-//! the table. [`ValidateSecurity::validate_security_128`] validates at 128 bits,
-//! [`ValidateSecurity::validate_security_custom`] at any target the table has.
+//! the table. [`ValidateSecurity::validate_security_128`] validates at 128 bits against
+//! [`RlweParams`] under a secret or its [`SecretDescription`], and
+//! [`ValidateSecurity::validate_security_against`] at any target of any table.
 //!
 //! ```
 //! use poulpy_core::{
 //!     Distribution,
 //!     layouts::{Base2K, Degree, GLWELayout, Rank, TorusPrecision},
-//!     security::{RlweParams, SecretSpec, ValidateSecurity},
+//!     security::{SecretDescription, ValidateSecurity},
 //! };
 //!
 //! let ct = GLWELayout {
@@ -31,8 +32,8 @@
 //!     k: TorusPrecision(832),
 //!     rank: Rank(1),
 //! };
-//! let secret = SecretSpec::new(1 << 15, Distribution::TernaryFixed(1024));
-//! assert!(ct.validate_security_128(&secret, &RlweParams).is_ok());
+//! let secret = SecretDescription::new(1 << 15, Distribution::TernaryFixed(1024));
+//! assert!(ct.validate_security_128(secret).is_ok());
 //! ```
 //!
 //! # What is checked
@@ -48,12 +49,12 @@
 //!
 //! The bound is the one of the ring the secret lives in, which is not always the
 //! ring of the object: a secret of a subring, embedded in a larger ring, is
-//! bounded at the subring's degree. [`SecretSpec::new`] takes that degree, and
-//! [`SecretSpec::of`] reads it from a secret.
+//! bounded at the subring's degree. [`SecretDescription::new`] takes that degree, and
+//! [`SecretDescription::from`] reads it from a secret.
 //! A secret of a larger ring than its object is [unsupported](CoreError::SecurityUnsupported).
 //!
 //! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), which a test pins to the error of the table.
-//! [`SecretSpec::of`] takes the distribution recorded on a secret as given.
+//! [`SecretDescription::from`] takes the distribution recorded on a secret as given.
 //! The seeds of the random sources are the caller's.
 //!
 //! # The rlwe-params table
@@ -85,8 +86,7 @@
 //! An untabulated weight, any other distribution, a degree the table does not cover, and a cell the estimators failed on are [unsupported](CoreError::SecurityUnsupported).
 //! Bounds are not interpolated or extrapolated to other weights or probabilities.
 //! A binary secret of weight `h` is as weak as one of weight `N - h`: with `1` the all-ones polynomial, `a * s = a * 1 - a * (1 - s)` and `a * 1` is public, so a fixed-weight binary secret takes the smaller of the two.
-//! The table's sparse ternary secrets have exactly `h / 2` coefficients equal to 1, while [`TernaryFixed`](Distribution::TernaryFixed) draws each sign independently.
-//! Fixing the signs only lowers the entropy of the secret, so the bound holds.
+//! The table's sparse ternary secrets draw each sign independently, as [`TernaryFixed`](Distribution::TernaryFixed) does.
 
 use crate::{
     CoreError, Distribution, GetDistribution, Result,
@@ -133,7 +133,7 @@ pub trait SecurityTable {
     ///
     /// [`CoreError::SecurityUnsupported`] when the table has no bound for the
     /// target or the secret.
-    fn max_log_q(&self, target_bits: usize, secret: SecretSpec) -> Result<usize>;
+    fn max_log_q(&self, target_bits: usize, secret: SecretDescription) -> Result<usize>;
 }
 
 /// The vendored rlwe-params table, see [the module](self#the-rlwe-params-table).
@@ -146,7 +146,7 @@ impl RlweParams {
 }
 
 impl SecurityTable for RlweParams {
-    fn max_log_q(&self, target_bits: usize, secret: SecretSpec) -> Result<usize> {
+    fn max_log_q(&self, target_bits: usize, secret: SecretDescription) -> Result<usize> {
         let unsupported = |reason| CoreError::SecurityUnsupported {
             target_bits,
             secret,
@@ -185,7 +185,7 @@ impl SecurityTable for RlweParams {
 /// A secret as the tables see it: the degree of the ring it lives in and its
 /// distribution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SecretSpec {
+pub struct SecretDescription {
     /// Degree of the ring of the secret, which for a secret embedded from a
     /// subring is the subring's.
     pub n: usize,
@@ -193,15 +193,17 @@ pub struct SecretSpec {
     pub dist: Distribution,
 }
 
-impl SecretSpec {
+impl SecretDescription {
     /// A secret of `dist` in a ring of degree `n`.
     pub const fn new(n: usize, dist: Distribution) -> Self {
         Self { n, dist }
     }
+}
 
-    /// The degree and distribution recorded on `sk`. An embedded secret records
-    /// the degree of the larger ring: build its spec with [`Self::new`].
-    pub fn of<S: LWEInfos + GetDistribution + ?Sized>(sk: &S) -> Self {
+/// The degree and distribution recorded on `sk`. An embedded secret records the
+/// degree of the larger ring: build its description with [`SecretDescription::new`].
+impl<S: LWEInfos + GetDistribution + ?Sized> From<&S> for SecretDescription {
+    fn from(sk: &S) -> Self {
         Self::new(sk.n().as_usize(), *sk.dist())
     }
 }
@@ -212,7 +214,7 @@ pub struct Modulus {
     /// The object, named in errors.
     pub what: &'static str,
     /// The secret its samples are encrypted under.
-    pub secret: SecretSpec,
+    pub secret: SecretDescription,
     /// Degree of its ring, at least that of its secret.
     pub n: usize,
     /// Its modulus in bits.
@@ -222,7 +224,7 @@ pub struct Modulus {
 impl Modulus {
     /// The modulus of `obj` under `secret`: its [`LWEInfos::k`], auxiliary guard
     /// and row offset included, at its degree [`LWEInfos::n`].
-    pub fn of<I: LWEInfos + ?Sized>(what: &'static str, secret: SecretSpec, obj: &I) -> Self {
+    pub fn of<I: LWEInfos + ?Sized>(what: &'static str, secret: SecretDescription, obj: &I) -> Self {
         Self {
             what,
             secret,
@@ -266,27 +268,29 @@ pub fn validate<T: SecurityTable + ?Sized>(target_bits: usize, table: &T, moduli
 /// A layout whose moduli a [`SecurityTable`] validates.
 pub trait ValidateSecurity {
     /// The secrets the layout is used with.
-    type Secrets: ?Sized;
+    type Secrets;
 
     /// Every modulus of the layout, under the secret of `secrets` its samples are
     /// encrypted with.
     fn moduli(&self, secrets: &Self::Secrets) -> Vec<Modulus>;
 
-    /// [`Self::validate_security_custom`] at 128 bits.
+    /// Validates the layout at 128 bits against [`RlweParams`] under `secrets`, or
+    /// under the secret its keys are generated with for a layout of one
+    /// [`SecretDescription`].
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_128<T: SecurityTable + ?Sized>(&self, secrets: &Self::Secrets, table: &T) -> Result<()> {
-        self.validate_security_custom(128, secrets, table)
+    fn validate_security_128(&self, secrets: impl Into<Self::Secrets>) -> Result<()> {
+        self.validate_security_against(128, &secrets.into(), &RlweParams)
     }
 
-    /// [`validate`] on [`Self::moduli`] for `target_bits` bits of security.
+    /// [`validate`] on [`Self::moduli`] for `target_bits` bits of security against `table`.
     ///
     /// # Errors
     ///
     /// As [`validate`].
-    fn validate_security_custom<T: SecurityTable + ?Sized>(
+    fn validate_security_against<T: SecurityTable + ?Sized>(
         &self,
         target_bits: usize,
         secrets: &Self::Secrets,
@@ -300,9 +304,9 @@ macro_rules! impl_validate_security {
     ($($layout:ty => $what:literal),* $(,)?) => {
         $(
             impl ValidateSecurity for $layout {
-                type Secrets = SecretSpec;
+                type Secrets = SecretDescription;
 
-                fn moduli(&self, secret: &SecretSpec) -> Vec<Modulus> {
+                fn moduli(&self, secret: &SecretDescription) -> Vec<Modulus> {
                     vec![Modulus::of($what, *secret, self)]
                 }
             }
@@ -330,8 +334,11 @@ mod tests {
         layouts::{Base2K, Degree, Dnum, Rank, TorusPrecision},
     };
 
+    /// A weight the table holds at every degree.
+    const WEIGHT: usize = 1024;
+
     fn bound(log_n: u32, dist: Distribution) -> Result<usize> {
-        RlweParams.max_log_q(128, SecretSpec::new(1 << log_n, dist))
+        RlweParams.max_log_q(128, SecretDescription::new(1 << log_n, dist))
     }
 
     /// The reason of a [`CoreError::SecurityUnsupported`], panicking on anything else.
@@ -369,15 +376,27 @@ mod tests {
     }
 
     #[test]
-    fn bounds_of_the_bootstrapping_secrets() {
-        assert_eq!(bound(16, Distribution::TernaryFixed(1024)), Ok(1707));
-        assert_eq!(bound(16, Distribution::TernaryFixed(32)), Ok(342));
-        assert_eq!(bound(15, Distribution::TernaryFixed(1024)), Ok(851));
-        assert_eq!(bound(15, Distribution::TernaryFixed(32)), Ok(162));
+    fn every_cell_is_read_by_its_distribution() {
+        for cell in CELLS_128 {
+            let dist = match cell.secret {
+                TableSecret::Ternary => Distribution::TernaryProb(2.0 / 3.0),
+                TableSecret::Binary => Distribution::BinaryProb(0.5),
+                TableSecret::SparseTernary(h) => Distribution::TernaryFixed(h),
+                TableSecret::SparseBinary(h) => Distribution::BinaryFixed(h),
+            };
+            match cell.max_log_q {
+                Some(max_log_q) => assert_eq!(bound(cell.log_n, dist), Ok(max_log_q), "{cell:?}"),
+                None => assert_eq!(
+                    reason(bound(cell.log_n, dist)),
+                    "the table has no bound for this secret at this degree",
+                    "{cell:?}"
+                ),
+            }
+        }
     }
 
     #[test]
-    fn untabulated_weights_and_missing_results_are_unsupported() {
+    fn untabulated_weights_are_unsupported() {
         for log_n in 12..=17 {
             for h in [0, 31, 33, 63, 1000, 2049, 1 << log_n] {
                 for dist in [Distribution::TernaryFixed(h), Distribution::BinaryFixed(h)] {
@@ -388,12 +407,6 @@ mod tests {
                 }
             }
         }
-        // This tabulated cell has no estimator result.
-        assert_eq!(
-            reason(bound(12, Distribution::BinaryFixed(32))),
-            "the table has no bound for this secret at this degree"
-        );
-        assert_eq!(bound(12, Distribution::BinaryFixed(64)), Ok(53));
         assert_eq!(
             reason(bound(16, Distribution::TernaryFixed(40_000))),
             "the table has no bound for this secret at this degree"
@@ -407,17 +420,14 @@ mod tests {
 
     #[test]
     fn a_dense_binary_secret_takes_the_bound_of_its_complement() {
-        // `N - 64` ones are 64 zeros: the weight-64 bound, not the weight-2048 one.
-        assert_eq!(bound(12, Distribution::BinaryFixed(4096 - 64)), Ok(53));
-        assert_eq!(
-            bound(16, Distribution::BinaryFixed(65536 - 32)),
-            bound(16, Distribution::BinaryFixed(32))
-        );
-        // The complement of weight 32 at degree 2^12 has no bound, and the all-ones secret none at all.
-        assert_eq!(
-            reason(bound(12, Distribution::BinaryFixed(4096 - 32))),
-            "the table has no bound for this secret at this degree"
-        );
+        // `N - h` ones are `h` zeros: the weight-`h` bound, not the weight-`N - h` one.
+        for cell in CELLS_128 {
+            if let TableSecret::SparseBinary(h) = cell.secret {
+                let complement = Distribution::BinaryFixed((1 << cell.log_n) - h);
+                assert_eq!(bound(cell.log_n, complement).ok(), cell.max_log_q, "{cell:?}");
+            }
+        }
+        // The all-ones secret has no bound.
         assert_eq!(
             reason(bound(12, Distribution::BinaryFixed(4096))),
             "the table has no bound for this secret at this degree"
@@ -427,12 +437,6 @@ mod tests {
             reason(bound(12, Distribution::TernaryFixed(4096 - 64))),
             "the table has no bound for this secret at this degree"
         );
-    }
-
-    #[test]
-    fn uniform_secrets_take_their_own_cells() {
-        assert_eq!(bound(12, Distribution::TernaryProb(2.0 / 3.0)), Ok(106));
-        assert_eq!(bound(12, Distribution::BinaryProb(0.5)), Ok(105));
     }
 
     #[test]
@@ -470,19 +474,19 @@ mod tests {
             assert_eq!(reason(bound(16, dist)), "the table has no secret of this distribution");
         }
         assert_eq!(
-            reason(bound(11, Distribution::TernaryFixed(1024))),
+            reason(bound(11, Distribution::TernaryFixed(WEIGHT))),
             "the table has no bound for this secret at this degree"
         );
         assert_eq!(
-            reason(bound(18, Distribution::TernaryFixed(1024))),
+            reason(bound(18, Distribution::TernaryFixed(WEIGHT))),
             "the table has no bound for this secret at this degree"
         );
         assert_eq!(
-            reason(RlweParams.max_log_q(128, SecretSpec::new(630, Distribution::BinaryProb(0.5)))),
+            reason(RlweParams.max_log_q(128, SecretDescription::new(630, Distribution::BinaryProb(0.5)))),
             "the degree is not a power of two"
         );
         assert!(matches!(
-            RlweParams.max_log_q(192, SecretSpec::new(1 << 16, Distribution::TernaryFixed(1024))),
+            RlweParams.max_log_q(192, SecretDescription::new(1 << 16, Distribution::TernaryFixed(WEIGHT))),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 192,
                 reason: "the table has no bounds for this target",
@@ -507,35 +511,37 @@ mod tests {
 
     #[test]
     fn a_key_is_validated_on_its_whole_modulus() {
-        // Bound of 105 bits: 4 digits of 20 bits and a guard of 25 reach it.
-        let secret = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
-        assert_eq!(key(25, 0).validate_security_128(&secret, &RlweParams), Ok(()));
-        for wider in [key(26, 0), key(25, 1)] {
+        // 4 digits of 20 bits and the guard reach the bound.
+        let secret = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
+        let max_log_q = RlweParams.max_log_q(128, secret).unwrap();
+        let guard = max_log_q as u32 - 80;
+        assert_eq!(key(guard, 0).validate_security_128(secret), Ok(()));
+        for wider in [key(guard + 1, 0), key(guard, 1)] {
             assert_eq!(
-                wider.validate_security_128(&secret, &RlweParams),
+                wider.validate_security_128(secret),
                 Err(CoreError::SecurityBoundExceeded {
                     target_bits: 128,
                     secret,
                     what: "GGLWE".into(),
-                    log_q: 106,
-                    max_log_q: 105,
+                    log_q: max_log_q + 1,
+                    max_log_q,
                 })
             );
         }
         let ct = GLWELayout {
             n: Degree(1 << 12),
             base2k: Base2K(20),
-            k: TorusPrecision(106),
+            k: TorusPrecision(max_log_q as u32 + 1),
             rank: Rank(1),
         };
         assert_eq!(
-            ct.validate_security_128(&secret, &RlweParams),
+            ct.validate_security_128(secret),
             Err(CoreError::SecurityBoundExceeded {
                 target_bits: 128,
                 secret,
                 what: "GLWE ciphertext".into(),
-                log_q: 106,
-                max_log_q: 105,
+                log_q: max_log_q + 1,
+                max_log_q,
             })
         );
     }
@@ -544,15 +550,15 @@ mod tests {
     struct Linear;
 
     impl SecurityTable for Linear {
-        fn max_log_q(&self, target_bits: usize, _: SecretSpec) -> Result<usize> {
+        fn max_log_q(&self, target_bits: usize, _: SecretDescription) -> Result<usize> {
             Ok(target_bits - 20)
         }
     }
 
     #[test]
     fn validate_takes_any_table_and_target_and_stops_at_the_first_failure() {
-        let secret = SecretSpec::new(1 << 12, Distribution::NONE);
-        assert_eq!(key(25, 0).validate_security_custom(125, &secret, &Linear), Ok(()));
+        let secret = SecretDescription::new(1 << 12, Distribution::NONE);
+        assert_eq!(key(25, 0).validate_security_against(125, &secret, &Linear), Ok(()));
         let moduli = [
             Modulus::of("first", secret, &key(25, 0)),
             Modulus::of("second", secret, &key(26, 0)),
@@ -577,9 +583,9 @@ mod tests {
     #[test]
     fn a_secret_of_a_larger_ring_than_its_object_is_unsupported() {
         // The bound at 2^13 is looser than that of the 2^12 key.
-        let secret = SecretSpec::new(1 << 13, Distribution::TernaryFixed(1024));
+        let secret = SecretDescription::new(1 << 13, Distribution::TernaryFixed(WEIGHT));
         assert_eq!(
-            key(25, 0).validate_security_128(&secret, &RlweParams),
+            key(25, 0).validate_security_128(secret),
             Err(CoreError::SecurityUnsupported {
                 target_bits: 128,
                 secret,
@@ -587,11 +593,12 @@ mod tests {
             })
         );
         // A secret of a subring is bounded at its own degree.
+        let subring = SecretDescription::new(1 << 12, Distribution::TernaryFixed(WEIGHT));
+        let guard = RlweParams.max_log_q(128, subring).unwrap() as u32 - 80;
         let larger = GGLWELayout {
             n: Degree(1 << 13),
-            ..key(25, 0)
+            ..key(guard, 0)
         };
-        let subring = SecretSpec::new(1 << 12, Distribution::TernaryFixed(1024));
-        assert_eq!(larger.validate_security_128(&subring, &RlweParams), Ok(()));
+        assert_eq!(larger.validate_security_128(subring), Ok(()));
     }
 }
