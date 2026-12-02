@@ -34,7 +34,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
+    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
     api::{
         CKKSCopyOps, CKKSLinearTransformationOps, LinearTransformation, LinearTransformationBabySteps,
         LinearTransformationPrepared,
@@ -96,22 +96,38 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
     F: TestScalar,
 {
-    let lt = crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+    encode_lt_at(module, params, params.prec().into(), b, n1, transpose, scratch)
+}
+
+/// [`encode_lt`] at `coeffs_meta`.
+fn encode_lt_at<BE, F, Rg: Ring>(
+    module: &Module<BE>,
+    params: &CKKSTestParams,
+    coeffs_meta: CoeffsMeta,
+    b: &ComplexDiagonals<F>,
+    n1: usize,
+    transpose: bool,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> LinearTransformation<CKKSPlaintextOwned<BE, Rg>>
+where
+    BE: TestContextBackend,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    crate::encoding::ckks_linear_transformation_encode_from_diagonals(
         module,
         params.base2k.into(),
-        params.prec().into(),
+        coeffs_meta,
         b,
         LinearTransformationStrategy::Bsgs { giant_step: n1 },
         transpose,
         scratch,
     )
-    .unwrap();
-    assert_fewest_limbs::<BE, Rg>(&lt);
-    lt
+    .unwrap()
 }
 
 /// The diagonals of `lt` share the fewest limbs that hold their coefficients: one, or a top limb some coefficient fills.
-pub(crate) fn assert_fewest_limbs<BE: TestContextBackend, Rg: Ring>(lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>) {
+fn assert_fewest_limbs<BE: TestContextBackend, Rg: Ring>(lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>) {
     let diagonals = || lt.giant_steps.iter().flat_map(|gs| &gs.diagonals).map(|d| &d.plaintext);
     let limbs = diagonals().next().expect("a transform has a diagonal").max_size();
     assert!(diagonals().all(|pt| pt.max_size() == limbs), "the diagonals differ in limbs");
@@ -233,14 +249,50 @@ where
             b_small.im.set(galois, values);
         }
     }
-    let lt_small = encode_lt(module, &params, &b_small, n1, false, &mut scratch.borrow());
-    assert_eq!(lt_small.first_diagonal_plaintext().unwrap().max_size(), 1);
-    let prepared_small = prepare_lt(module, &lt_small);
-    let mut ct_small = alloc_ct(&params, module, params.k);
-    with_scratch::<BE, _>(self_into_bytes(&lt_small.index(), false), |s| {
-        module.ckks_linear_transformation_eval_self_into(&mut ct_small, &ct, &prepared_small, &atks, s)
-    })
-    .unwrap();
+    let fewest = CoeffsMeta::from(params.prec()).with_fewest_limbs();
+    let lt_small = encode_lt_at(module, &params, fewest, &b_small, n1, false, &mut scratch.borrow());
+    assert_fewest_limbs::<BE, Standard>(&lt_small);
+    let small = lt_small.first_diagonal_plaintext().unwrap();
+    assert_eq!(small.max_size(), 1);
+    assert_eq!(
+        crate::encoding::ckks_linear_transformation_fewest_k(
+            module,
+            params.base2k.into(),
+            log_delta,
+            &b_small,
+            strategy,
+            &mut scratch.borrow()
+        )
+        .unwrap(),
+        small.max_k()
+    );
+    let eval = |lt: &LinearTransformation<CKKSPlaintextOwned<BE, Standard>>| {
+        let prepared = prepare_lt(module, lt);
+        let mut res = alloc_ct(&params, module, params.k);
+        with_scratch::<BE, _>(self_into_bytes(&lt.index(), false), |s| {
+            module.ckks_linear_transformation_eval_self_into(&mut res, &ct, &prepared, &atks, s)
+        })
+        .unwrap();
+        res
+    };
+    let ct_small = eval(&lt_small);
+    // The same diagonals at the limbs of their `k` give the same ciphertext.
+    let lt_wide = encode_lt(module, &params, &b_small, n1, false, &mut scratch.borrow());
+    assert_eq!(
+        lt_wide.first_diagonal_plaintext().unwrap().max_size(),
+        params.prec().k().as_usize().div_ceil(params.base2k)
+    );
+    assert_eq!(
+        snapshot::<BE, _, Standard>(&ct_small),
+        snapshot::<BE, _, Standard>(&eval(&lt_wide))
+    );
+    // So does the matrix itself, at the fewest limbs that hold it.
+    let lt_fewest = encode_lt_at(module, &params, fewest, &b, n1, false, &mut scratch.borrow());
+    assert_fewest_limbs::<BE, Standard>(&lt_fewest);
+    assert_eq!(
+        snapshot::<BE, _, Standard>(&eval(&lt_fewest)),
+        snapshot::<BE, _, Standard>(&ct_left)
+    );
     let (want_small_re, want_small_im) = b_small.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     assert_decrypt_precision(
         "linear_transformation_small_B_times_a",

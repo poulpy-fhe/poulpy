@@ -456,6 +456,15 @@ pub(crate) fn fits_limbs(value: i128, base2k: usize, limbs: usize) -> bool {
     carry == 0
 }
 
+/// The fewest balanced digits of base `2^base2k`, at least one, that hold `value` and its opposite; `i128::BITS` when
+/// none does, the digits of base 2 holding no positive value.
+pub(crate) fn fewest_limbs(value: i128, base2k: usize) -> usize {
+    // The digits that hold a magnitude hold its opposite.
+    let magnitude = value.saturating_abs();
+    let most = i128::BITS as usize;
+    (1..most).find(|&limbs| fits_limbs(magnitude, base2k, limbs)).unwrap_or(most)
+}
+
 /// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`
 /// hold each of `values`.
 pub(crate) fn ensure_coefficients_fit(
@@ -609,7 +618,7 @@ pub(crate) fn checked_mul_pt_log_budget(
 
 #[cfg(test)]
 mod tests {
-    use super::fits_limbs;
+    use super::{fewest_limbs, fits_limbs};
 
     /// One limb holds `[-2^(K-1), 2^(K-1))`, and `l` limbs the sums of `l` such digits, whose range leans below zero.
     #[test]
@@ -636,6 +645,20 @@ mod tests {
                 fits,
                 "{value} in {limbs} limbs of {base2k} bits"
             );
+        }
+        for (value, base2k, limbs) in [
+            (0, 4, 1),
+            (7, 4, 1),
+            (-8, 4, 2),
+            (119, 4, 2),
+            (-136, 4, 3),
+            ((1 << 51) - 1, 52, 1),
+            (1 << 51, 52, 2),
+            (i128::MAX, 63, 3),
+            (i128::MIN, 63, 3),
+            (1, 1, 128),
+        ] {
+            assert_eq!(fewest_limbs(value, base2k), limbs, "{value} at {base2k} bits");
         }
     }
 }

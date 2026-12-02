@@ -250,6 +250,7 @@ The constructors validate once — `DFTPlan::new` checks the factorization sched
 
 ```rust
 // Coefficient meta: CoeffsMeta::from_delta_budget(log_delta, log_budget).
+// `.with_fewest_limbs()` allocates the matrices at the limbs their coefficients fill, not at those of `k`.
 let meta = CoeffsMeta::from_delta_budget;
 
 let coeffs_to_slots = DFTPlan::new(

@@ -1661,7 +1661,10 @@ where
     );
     // A sign bit, the integer bits of the largest entry, and one bit for what its rounding carries.
     let budget = 2 + integer;
-    let coeffs_meta = crate::CoeffsMeta::from_delta_budget(log_delta, budget);
+    let coeffs_meta = crate::CoeffsMeta {
+        fewest_limbs: plan.coeffs_meta.fewest_limbs,
+        ..crate::CoeffsMeta::from_delta_budget(log_delta, budget)
+    };
     let factor = crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, poulpy_hal::layouts::Standard>(
         module,
         base2k,

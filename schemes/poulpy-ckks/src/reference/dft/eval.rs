@@ -103,7 +103,10 @@ where
                 // The last `Encode` factor is quantized with the shaping of the layout it writes.
                 SlotLayout::Replicated(layout) => {
                     let shaped = plan.kind == DFTType::Encode && i == last;
-                    factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
+                    crate::CoeffsMeta {
+                        fewest_limbs: plan.coeffs_meta.fewest_limbs,
+                        ..factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
+                    }
                 }
             };
             // The raise divides a product by its diagonal's scale through a convolution offset, of the bits its diagonals

@@ -249,7 +249,8 @@ pub fn test_plaintext_slots_add_sub_mul<BE, F, E>(
 
 /// A plaintext of values below `2^-shrink` allocated at one limb and a `k` below its scale adds, subtracts and
 /// multiplies as the same values allocated at the scale's `k`, digit for digit, and refuses values past its limb,
-/// through the backend's encoder and the host codec, before any write.
+/// through the backend's encoder and the host codec, before any write. The measured `k` of slots and of coefficients
+/// is that of the fewest limbs that hold them.
 pub fn test_plaintext_below_scale<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
     BE: TestContextBackend,
@@ -291,6 +292,28 @@ where
     let below = upload_pt(module, &host(k, &small_re, &small_im).unwrap());
     let at_scale = upload_pt(module, &host(prec.k().as_usize(), &small_re, &small_im).unwrap());
     assert!(below.k().as_usize() < log_delta && below.max_size() == 1 && at_scale.max_size() > below.max_size());
+    let bytes = <Module<BE> as CKKSEncodingHostOps<BE, F, Standard>>::ckks_encoding_host_tmp_bytes(module, m);
+    let fewest_k = |re: &[F], im: &[F]| {
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_slots_host_fewest_k(params.base2k.into(), log_delta, re, im, s)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        fewest_k(&small_re, &small_im),
+        below.max_k(),
+        "the measured k is not the limb of the plaintext"
+    );
+    // One limb holds the integers below `2^(base2k - 1)`.
+    let top = 1u64 << (params.base2k - 1);
+    let coeffs_k = |integer: u64| {
+        let coefficient = F::from_f64(integer as f64 * 2f64.powi(-(log_delta as i32))).unwrap();
+        module
+            .ckks_coeffs_host_fewest_k(params.base2k.into(), log_delta, &[coefficient, -coefficient])
+            .unwrap()
+            .as_usize()
+    };
+    assert_eq!((coeffs_k(top - 1), coeffs_k(top)), (params.base2k, 2 * params.base2k));
 
     let results = |pt: &CKKSPlaintextOwned<BE>| {
         let mut sum = alloc_ct(&params, module, params.k);
@@ -345,6 +368,10 @@ where
         re2.iter().map(|&v| v * past).collect(),
         im2.iter().map(|&v| v * past).collect(),
     );
+    assert!(
+        fewest_k(&re2, &im2).as_usize() > params.base2k,
+        "slots past the limb measure one limb"
+    );
     let err = host(k, &re2, &im2).map(drop).unwrap_err();
     assert_ckks_error(
         "encode_host_floats past the limb",
@@ -357,7 +384,6 @@ where
     let mut resident = module.ckks_plaintext_alloc_from_slots::<Standard>(m, params.base2k.into(), k.into());
     resident.set_meta(prec.meta());
     let before = snapshot::<BE, _, Standard>(&resident);
-    let bytes = <Module<BE> as CKKSEncodingHostOps<BE, F, Standard>>::ckks_encoding_host_tmp_bytes(module, m);
     let err = with_scratch::<BE, _>(bytes, |s| module.ckks_encode_slots_host_into(&mut resident, &re2, &im2, s)).unwrap_err();
     assert_ckks_error(
         "ckks_encode_slots_host_into past the limb",

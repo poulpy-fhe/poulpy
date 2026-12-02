@@ -1315,7 +1315,7 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
         DFTType::Decode,
         schedule(spec.s2c_schedule),
         DFTOutputFormat::SplitRealAndImag,
-        CoeffsMeta::from_delta_budget(spec.s2c_log_delta, spec.s2c_log_budget),
+        CoeffsMeta::from_delta_budget(spec.s2c_log_delta, spec.s2c_log_budget).with_fewest_limbs(),
     )?
     .with_scaling(match spec.pipeline {
         BootstrappingPipeline::C2SFirst => (spec.log_msg_ratio as f64).ckks_exp2(),
@@ -1327,7 +1327,7 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
         DFTType::Encode,
         schedule(spec.c2s_schedule),
         DFTOutputFormat::SplitRealAndImag,
-        CoeffsMeta::from_delta_budget(spec.c2s_log_delta, spec.c2s_log_budget),
+        CoeffsMeta::from_delta_budget(spec.c2s_log_delta, spec.c2s_log_budget).with_fewest_limbs(),
     )?
     .with_power_of_two_keys(spec.power_of_two_keys)
     .with_placement_factors(spec.placement_factors);
@@ -1360,7 +1360,7 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
                         DFTType::Encode,
                         spec.c2s_schedule.to_vec(),
                         DFTOutputFormat::SplitRealAndImag,
-                        CoeffsMeta::from_delta_budget(log_delta, spec.c2s_log_budget),
+                        CoeffsMeta::from_delta_budget(log_delta, spec.c2s_log_budget).with_fewest_limbs(),
                     )?
                     .with_scaling(1.0)?
                     .with_power_of_two_keys(spec.power_of_two_keys),

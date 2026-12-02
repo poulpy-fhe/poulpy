@@ -132,6 +132,7 @@ where
                     log_sparsity: 0,
                     slot_layout: SlotLayout::Full,
                 },
+                fewest_limbs: false,
             };
             crate::encoding::ckks_linear_transformation_encode_from_diagonals(
                 &module,

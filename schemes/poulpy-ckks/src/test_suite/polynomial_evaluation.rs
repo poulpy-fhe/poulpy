@@ -921,6 +921,36 @@ where
         &want_im,
         &mut scratch.borrow(),
     );
+
+    // Constants at the fewest limbs that hold them give the ciphertext of the same constants at the limbs of their `k`.
+    let wide = crate::CoeffsMeta {
+        k: (2 * params.base2k + 2).into(),
+        ..PT_PREC.into()
+    };
+    let eval = |coeff_meta: crate::CoeffsMeta| {
+        let host = poly_ref
+            .encode_bsgs::<Standard>(host_module, params.base2k.into(), coeff_meta)
+            .unwrap();
+        let mut limbs = Vec::new();
+        let bsgs = host.map_baby_steps_ref(|pt| {
+            limbs.push(pt.max_size());
+            upload_pt(module, pt)
+        });
+        let mut res = alloc_ct(&params, module, params.k);
+        let bytes = module.ckks_eval_poly_from_power_basis_tmp_bytes(&res, pb.get_stored(1).unwrap(), &bsgs, &tsk);
+        with_scratch::<BE, _>(bytes, |s| {
+            module.ckks_eval_poly_from_power_basis::<_, _, CKKSCiphertextOwned<BE, Standard>, _, _>(&mut res, &pb, &bsgs, &tsk, s)
+        })
+        .unwrap();
+        (limbs, res)
+    };
+    let (limbs_at_k, res_at_k) = eval(wide);
+    let (limbs_fewest, res_fewest) = eval(wide.with_fewest_limbs());
+    assert!(limbs_at_k.iter().all(|&limbs| limbs == 3) && limbs_fewest.iter().all(|&limbs| limbs == 1));
+    assert_eq!(
+        snapshot::<BE, _, Standard>(&res_fewest),
+        snapshot::<BE, _, Standard>(&res_at_k)
+    );
 }
 
 pub fn test_eval_poly_even_monomial<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
@@ -2122,6 +2152,7 @@ pub fn test_polynomial_approximation_eval_rejects_insufficient_capacity<BE, F, E
             scale: Scale::Log(b / 2),
             ..Default::default()
         },
+        fewest_limbs: false,
     };
     let poly = Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])
         .encode_bsgs_with::<Standard>(host_module, b.into(), coeff_meta, SplitStrategy::MinDepth)
