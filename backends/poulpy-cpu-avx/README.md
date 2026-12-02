@@ -44,7 +44,7 @@ cargo run --example <name> --features enable-avx
 
 ```bash
 RUSTFLAGS="-C target-feature=+avx2,+fma" \
-cargo bench --features enable-avx
+cargo bench -p poulpy-cpu-avx --bench standard --features enable-avx,enable-ckks,enable-bin-fhe
 ```
 
 ### Running Tests

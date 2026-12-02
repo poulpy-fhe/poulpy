@@ -203,8 +203,11 @@ At the raw buffer level, every backend implements:
 These are the fundamental upload/download hooks used to move layout storage across the host/backend boundary. For example:
 
 ```rust
-let gpu_buf = CudaBackend::from_host_bytes(host_bytes);
-let roundtrip = CudaBackend::to_host_bytes(&gpu_buf);
+use poulpy_gpu_portable::NTT4x30Cuda;
+use poulpy_hal::layouts::Backend;
+
+let gpu_buf = NTT4x30Cuda::from_host_bytes(host_bytes);
+let roundtrip = NTT4x30Cuda::to_host_bytes(&gpu_buf);
 ```
 
 For cross-backend buffer transfer, `poulpy-hal` provides the buffer traits `CopyToHost` / `CopyFromHost` and the free function built on them:

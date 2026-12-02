@@ -42,7 +42,7 @@ Instead of representing a large coefficient in RNS, each coefficient is decompos
 This is the bivariate ring $\mathbb{Z}[X, Y]$ with $Y = 2^{K}$, in which cyclotomic arithmetic in the $X$ dimension is decoupled from large-integer arithmetic in the $Y$ or limb dimension.
 There is no scale-to-prime link to break in the first place.
 Rescaling and scale management are bit shifts, the digit decomposition needed for key-switching is implicit in the representation, and there are no NTT primes to pick at all.
-Plaintexts stay native integer polynomials of a single limb, with no RNS expansion.
+Plaintexts stay native integer polynomials at their own width, with no RNS expansion.
 
 ## Side-by-side
 
@@ -54,7 +54,7 @@ Plaintexts stay native integer polynomials of a single limb, with no RNS expansi
 | Key-switching DFTs | Grows with RNS factor count | Linear in limbs, decomposition implicit |
 | NTT primes | Word-size primes still needed | None required |
 | Machine-word use | Word-size primes, awkward sprouts | Sub-word limbs, flat vectorizable layout |
-| Plaintext layouts | Full moduli chain | One limb |
+| Plaintext layouts | Full moduli chain | Own width |
 | Parameterization | Universal via added sprout | Circuit-independent, native |
 | Scheme unification | None, RNS-specific | Common plaintext space for all FHE schemes |
 | Implementation | Closed-source | Open-source |

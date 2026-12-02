@@ -22,8 +22,8 @@ All outputs are caller-allocated:
 - `ckks_ship_bootstrap_complex_into`: `Re(mu)` in the first `N/2` coefficients and `Im(mu)` in the last `N/2` (the slots-to-coeffs layout); requires keys generated with `complex`, which doubles the mask material (the mux keys are shared between the halves).
 - `ckks_ship_bootstrap_tmp_bytes` reports the caller-arena bound, validating the ciphertext and key layouts along the way.
 
-The only SHIP-specific backend hook is the coefficient encoding: the input-dependent conversion of the bottom ciphertext's public residues into `pt0` and the rotated `pi` plaintexts.
-A backend opts in by implementing `poulpy_ckks::oep::CKKSShipCoeffEncodingImpl`.
+The SHIP-specific backend hooks are the masking accumulation and mux rotation of `poulpy_ckks::oep::CKKSShipImpl` (`ckks_ship_masking_accumulate` and `ckks_ship_mux_rotate`, each with its scratch bound) and the coefficient encoding, the input-dependent conversion of the bottom ciphertext's public residues into `pt0` and the rotated `pi` plaintexts.
+A backend opts in to the latter by implementing `poulpy_ckks::oep::CKKSShipCoeffEncodingImpl`.
 The canonical embedding is exported as
 `poulpy_ckks::reference::encoding::ckks_ship_coeff_encodings_host` (also available
 through `poulpy_ckks::encoding`). Its host-access requirements belong to this
@@ -38,7 +38,7 @@ The rest of SHIP composes existing CKKS multiplication, keyswitching, convolutio
 ```rust,ignore
 use poulpy_ckks::{
     api::CKKSShipOps,
-    layouts::{ShipKeySet, ShipKeysLayout, ShipPlan, ShipSecretSpec},
+    layouts::{CKKSCiphertextAlloc, ShipKeySet, ShipKeysLayout, ShipPlan, ShipSecretSpec},
 };
 
 let plan = ShipPlan::new(log_n, log_gamma, log_delta_work, log_budget_out,
