@@ -1,11 +1,14 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use poulpy_hal::layouts::{Backend, CnvPVecL, DataView, Ring};
+use poulpy_hal::{
+    layouts::{Backend, CnvPVecL, DataView, Ring, ScratchArena},
+    source::Source,
+};
 
 use crate::{
     ComponentNoise,
     layouts::{Base2K, GLWE, GLWEPlaintextMeta, GLWETensor, TorusPrecision},
-    test_suite::decryption::panic_message,
+    test_suite::{decryption::panic_message, refuse_before_scratch},
 };
 
 /// Runs `call` on `state` and asserts it panics with exactly `message` and leaves `snapshot(state)` as it was.
@@ -19,6 +22,30 @@ pub(crate) fn assert_refusal<S, V: PartialEq>(
     let err = catch_unwind(AssertUnwindSafe(|| call(state))).expect_err("the call was accepted");
     assert_eq!(panic_message(&*err), message);
     assert!(snapshot(state) == before, "a refused call wrote into its destination");
+}
+
+/// Runs `call` on `state`, two fresh sources and exactly `bytes` of scratch poisoned with `0xA5`, and asserts it panics
+/// with a message containing `message`, leaving `snapshot(state)`, both sources and every scratch byte as they were.
+pub(crate) fn assert_refused_untouched<BE: Backend, S, V: PartialEq>(
+    message: &str,
+    bytes: usize,
+    state: &mut S,
+    snapshot: impl Fn(&S) -> V,
+    call: impl FnOnce(&mut S, &mut Source, &mut Source, &mut ScratchArena<'_, BE>),
+) {
+    let before = snapshot(state);
+    let (mut source_a, mut source_b) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
+    let err = refuse_before_scratch::<BE, ()>(bytes, |scratch| call(state, &mut source_a, &mut source_b, scratch))
+        .expect_err("the call was accepted");
+    assert!(
+        panic_message(&*err).contains(message),
+        "the call refused with another message"
+    );
+    assert!(snapshot(state) == before, "a refused call wrote into its destination");
+    assert!(
+        (source_a.next_u128(), source_b.next_u128()) == (Source::new([7u8; 32]).next_u128(), Source::new([8u8; 32]).next_u128()),
+        "a refused call drew from its sources"
+    );
 }
 
 /// Data and metadata of a GLWE: everything a refused call must leave alone.

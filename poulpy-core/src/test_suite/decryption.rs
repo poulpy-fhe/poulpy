@@ -1,25 +1,23 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use poulpy_hal::{
     api::ModuleNew,
     layouts::{Backend, Module, Ring},
 };
 
-use super::poisoned_scratch;
+use super::assert_refuses_before_scratch;
 use crate::{
     GLWEDecrypt,
     api::GLWESecretPreparedFactory,
-    layouts::{GLWEAlloc, GLWEPlaintextAlloc},
+    layouts::{Base2K, Degree, GLWEAlloc, GLWELayout, GLWEPlaintextAlloc, Rank, TorusPrecision},
 };
 
-/// Decryption rejects mismatched operand degrees and degrees above the module in all builds.
+/// Decryption rejects mismatched operand degrees and degrees above the module in all builds, before any write into
+/// its full query of scratch.
 pub fn test_glwe_decrypt_degree_mismatch<BE: Backend, Rg: Ring>()
 where
     Module<BE>: ModuleNew<BE> + GLWEDecrypt<BE, Rg> + GLWESecretPreparedFactory<BE, Rg>,
 {
     let n = 2 * BE::MIN_DEGREE.max(16);
     let module = Module::<BE>::new(n as u64);
-    let mut scratch = poisoned_scratch::<BE>(0);
     for other_n in [n / 2, n * 2] {
         let other = Module::<BE>::new(other_n as u64);
         for (ct_module, pt_module, sk_module, message) in [
@@ -35,11 +33,16 @@ where
             let ct = ct_module.glwe_alloc(8usize.into(), 8usize.into(), 1usize.into());
             let mut pt = pt_module.glwe_plaintext_alloc(8usize.into(), 8usize.into());
             let sk = sk_module.glwe_secret_prepared_alloc(1usize.into());
-            let err = catch_unwind(AssertUnwindSafe(|| {
-                module.glwe_decrypt(&ct, &mut pt, &sk, &mut scratch.arena());
-            }))
-            .expect_err("decryption accepted mismatched degrees");
-            assert!(panic_message(&*err).contains(message));
+            // A ciphertext above the module degree has no query: its module-degree twin sizes the arena.
+            let bytes: usize = module.glwe_decrypt_tmp_bytes(&GLWELayout {
+                n: Degree(ct_module.n().min(n) as u32),
+                base2k: Base2K(8),
+                k: TorusPrecision(8),
+                rank: Rank(1),
+            });
+            assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
+                module.glwe_decrypt(&ct, &mut pt, &sk, scratch);
+            });
         }
     }
 }

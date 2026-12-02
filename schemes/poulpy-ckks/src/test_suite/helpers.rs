@@ -1622,6 +1622,15 @@ pub fn assert_ckks_error(label: &str, err: &crate::CKKSError, want: CKKSComposit
     assert_eq!(err.composition(), Some(&want), "{label}: unexpected error: {err}");
 }
 
+/// The error `op` returns on exactly `bytes` of scratch poisoned with `0xA5`, which it asserts the refusal left
+/// untouched.
+pub fn refused_before_scratch<BE: Backend, T, E>(bytes: usize, op: impl FnOnce(&mut ScratchArena<'_, BE>) -> Result<T, E>) -> E {
+    let Ok(Err(err)) = poulpy_core::test_suite::refuse_before_scratch::<BE, _>(bytes, op) else {
+        panic!("the call was not refused by an error");
+    };
+    err
+}
+
 /// Asserts that `err` is [`CKKSCompositionError::InvalidOperand`] of `op` whose reason contains `reason`, for reasons
 /// carrying values the test does not recompute.
 pub fn assert_invalid_operand(label: &str, err: &crate::CKKSError, op: &str, reason: &str) {

@@ -363,52 +363,15 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         assert_eq!(tensor.noise(), compact.noise());
         result.push(gglwe_snapshot::<B, _, Rg>("glwe_tensor_key_compressed_encrypt_sk", &tensor));
         result.push(source_snapshot("tensor_compressed_sources", &mut e, &mut a));
-        let mut rows = module.gglwe_to_ggsw_key_alloc_from_infos(&key);
-        for row in &mut rows.keys {
-            poison_gglwe::<B, _, Rg>(row);
-        }
-        module.gglwe_to_ggsw_key_encrypt_sk(
-            &mut rows,
-            &sk,
-            &mut e,
-            &mut a,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&key)).arena(),
-        );
-        for row in &rows.keys {
-            result.push(gglwe_snapshot::<B, _, Rg>("gglwe_to_ggsw_key_encrypt_sk", row));
-        }
-        result.push(source_snapshot("row_key_sources", &mut e, &mut a));
-        let mut compact = module.gglwe_to_ggsw_key_compressed_alloc_from_infos(&key);
-        for row in &mut compact.keys {
-            poison_compressed::<B, _, Rg>(row);
-        }
-        module.gglwe_to_ggsw_key_compressed_encrypt_sk(
-            &mut compact,
-            &sk,
-            seed,
-            &mut e,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes(&key)).arena(),
-        );
-        for row in &compact.keys {
-            result.push(seeds_snapshot("row_key_compressed_seeds", &row.seed));
-        }
-        GGLWEToGGSWKeyToBackendMut::<B, Rg>::set_noise(&mut rows, None);
-        module.gglwe_to_ggsw_key_decompress(&mut rows, &compact);
-        assert!(compact.noise().is_some());
-        assert_eq!(rows.noise(), compact.noise());
-        let mut prepared_rows = module.gglwe_to_ggsw_key_prepared_alloc_from_infos(&rows);
+        let mut prepared_rows = module.gglwe_to_ggsw_key_prepared_alloc_from_infos(&tensor);
         module.gglwe_to_ggsw_key_prepare(
             &mut prepared_rows,
-            &rows,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_prepare_tmp_bytes(&rows)).arena(),
+            &tensor,
+            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tensor)).arena(),
         );
-        for (prepared, plain) in prepared_rows.keys.iter().zip(&rows.keys) {
-            assert_eq!(prepared.noise(), plain.noise());
+        for prepared in &prepared_rows.keys {
+            assert_eq!(prepared.noise(), tensor.noise());
         }
-        for row in &rows.keys {
-            result.push(gglwe_snapshot::<B, _, Rg>("gglwe_to_ggsw_key_compressed_encrypt_sk", row));
-        }
-        result.push(source_snapshot("row_key_compressed_sources", &mut e, &mut a));
         result
     }
     let b = params.base2k.min(12);

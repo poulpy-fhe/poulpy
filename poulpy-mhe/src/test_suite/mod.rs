@@ -244,6 +244,15 @@ macro_rules! mhe_backend_test_suite {
             }
 
             #[test]
+            fn mhe_glwe_public_keyswitch_share_gen_rejects_pk_distribution() {
+                $crate::test_suite::keyswitch::test_mhe_glwe_public_keyswitch_share_gen_rejects_pk_distribution(&Module::<
+                    $backend,
+                >::new(
+                    64
+                ));
+            }
+
+            #[test]
             fn mhe_glwe_public_key_share_gen_rejects_shape() {
                 $crate::test_suite::public_key::test_mhe_glwe_public_key_share_gen_rejects_shape(&Module::<$backend>::new(64));
             }
@@ -254,8 +263,18 @@ macro_rules! mhe_backend_test_suite {
             }
 
             #[test]
+            fn mhe_glwe_tensor_key_share_gen_rejects_shape() {
+                $crate::test_suite::tensor_key::test_mhe_glwe_tensor_key_share_gen_rejects_shape(&Module::<$backend>::new(64));
+            }
+
+            #[test]
             fn mhe_ggsw_share_gen_rejects_shape() {
                 $crate::test_suite::ggsw::test_mhe_ggsw_share_gen_rejects_shape(&Module::<$backend>::new(64));
+            }
+
+            #[test]
+            fn mhe_ggsw_share_gen_rejects_unset_secret() {
+                $crate::test_suite::ggsw::test_mhe_ggsw_share_gen_rejects_unset_secret(&Module::<$backend>::new(64));
             }
 
             #[test]
@@ -342,10 +361,22 @@ macro_rules! mhe_backend_test_suite {
             }
 
             #[test]
+            fn mhe_glwe_enc_to_share_share_gen_rejects_secret_layout() {
+                $crate::test_suite::sharing::test_mhe_glwe_enc_to_share_share_gen_rejects_secret_layout(
+                    &Module::<$backend>::new(64),
+                );
+            }
+
+            #[test]
             fn mhe_glwe_share_to_enc_share_gen_rejects_nonzero_rank() {
                 $crate::test_suite::sharing::test_mhe_glwe_share_to_enc_share_gen_rejects_nonzero_rank(&Module::<$backend>::new(
                     64,
                 ));
+            }
+
+            #[test]
+            fn mhe_glwe_share_to_enc_share_gen_rejects_secret() {
+                $crate::test_suite::sharing::test_mhe_glwe_share_to_enc_share_gen_rejects_secret(&Module::<$backend>::new(64));
             }
 
             #[test]

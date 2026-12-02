@@ -19,15 +19,15 @@ use crate::{
 };
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{
-    GGLWEToGGSWKeyEncryptSk, GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWESwitchingKeyEncryptSk,
+    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     GLWEToLWEKeyEncryptSk, TransferInto,
     api::{
         GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory,
         GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESecretSampling,
     },
     layouts::{
-        GGLWEToGGSWKeyLayout, GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout,
-        GLWESecretAlloc, GLWESwitchingKeyLayout, GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
+        GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
+        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
     },
 };
 use poulpy_hal::{
@@ -81,7 +81,7 @@ fn key_layout(n: usize, bridge: bool) -> BDDKeyLayout {
                 rank: rank.into(),
             },
             // Covers the output GGSW, which the row expansion switches.
-            tsk_layout: GGLWEToGGSWKeyLayout {
+            tsk_layout: GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: 12usize.into(),
                 dnum: 5usize.into(),
@@ -419,7 +419,7 @@ where
     Module<BE>: BDDKeyEncryptSk<CGGI, BE>
         + CircuitBootstrappingKeyEncryptSk<CGGI, BE>
         + BlindRotationKeyEncryptSk<CGGI, BE>
-        + GGLWEToGGSWKeyEncryptSk<BE>
+        + GLWETensorKeyEncryptSk<BE>
         + GLWEAutomorphismKeyEncryptSk<BE>
         + GLWEToLWEKeyEncryptSk<BE>
         + GLWESwitchingKeyEncryptSk<BE>

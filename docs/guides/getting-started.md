@@ -84,7 +84,7 @@ It defines the ciphertext, plaintext, and key types under `layouts/`, and their 
 
 The ciphertext family is `LWE` (a scalar ciphertext), `GLWE` (its polynomial-ring generalization with `rank` mask polynomials), and the gadget-carrying `GGLWE` and `GGSW` used as the left operands of external products.
 Plaintexts are `LWEPlaintext` and `GLWEPlaintext`, and secret keys are `LWESecret` and `GLWESecret`.
-On top of these sits a family of evaluation keys, each a thin wrapper over a `GGLWE`: `GLWESwitchingKey` for key-switching, `GLWEAutomorphismKey` for Galois automorphisms, `GLWETensorKey` for relinearization after a tensor product, `GGLWEToGGSWKey` for promoting a GGLWE to a GGSW, and the bridges `GLWEToLWEKey` and `LWEToGLWEKey`.
+On top of these sits a family of evaluation keys, each a thin wrapper over a `GGLWE`: `GLWESwitchingKey` for key-switching, `GLWEAutomorphismKey` for Galois automorphisms, `GLWETensorKey` for relinearization after a tensor product and, prepared as a `GGLWEToGGSWKeyPrepared`, for promoting a GGLWE to a GGSW, and the bridges `GLWEToLWEKey` and `LWEToGLWEKey`.
 
 Two cross-cutting variants exist for most of these types.
 A *prepared* variant such as `GLWEPrepared` or `GGSWPrepared` stores the data in the backend's transform domain so repeated products are cheap, and is produced from the unprepared form by a `prepare` step.
@@ -115,7 +115,7 @@ This is the gate bootstrapping primitive the rest of the crate is built on.
 The available algorithm is `CGGI`, the Chillotti-Gama-Georgieva-Izabachene blind rotation from TFHE, which dispatches at runtime between a classic path, a block-binary path that batches several coefficients per product, and an extended path that spans the table across several polynomials for more precision.
 
 `circuit_bootstrapping` turns a GLWE ciphertext encrypting a small plaintext into a GGSW ciphertext, which can then act as a CMux selector, letting Boolean circuits run on ciphertexts without per-gate noise growth.
-It composes three steps and so bundles three sub-keys: a blind rotation key (`brk`), a set of automorphism keys for the trace and packing step (`atk`), and a GGLWE-to-GGSW tensor-switching key (`tsk`).
+It composes three steps and so bundles three sub-keys: a blind rotation key (`brk`), a set of automorphism keys for the trace and packing step (`atk`), and a tensor key (`tsk`), prepared as the GGLWE-to-GGSW key.
 
 `bdd_arithmetic` provides word-level arithmetic on encrypted unsigned integers.
 A plaintext integer is packed bit by bit into a single GLWE (`FheUint`), each bit is then circuit-bootstrapped into a GGSW (`FheUintPrepared`) so it can drive a CMux, and a statically compiled Binary Decision Diagram circuit for the chosen operation is evaluated bit by bit with those CMux gates.

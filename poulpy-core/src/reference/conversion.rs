@@ -22,10 +22,12 @@ use crate::{
     ScratchArenaTakeGLWE,
     gadget::{gglwe_gadget_dft_apply, gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, gglwe_product_output_size},
     layouts::{
-        GGLWEInfos, GGSWAtViewMut, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef,
-        GLWEViewMut, GLWEViewRef, LWEInfos, LWEMatrixInfos, LWEMatrixToBackendMut, LWEToBackendMut, LWEToBackendRef, Rank,
-        glwe_backend_ref_from_mut,
-        prepared::{GGLWEPreparedBackendRef, GGLWEPreparedToBackendRef, GGLWEToGGSWKeyPreparedBackendRef},
+        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWELayout, GLWEToBackendMut,
+        GLWEToBackendRef, GLWEViewMut, GLWEViewRef, LWEInfos, LWEMatrixInfos, LWEMatrixToBackendMut, LWEToBackendMut,
+        LWEToBackendRef, Rank, glwe_backend_ref_from_mut,
+        prepared::{
+            GGLWEPreparedBackendRef, GGLWEPreparedToBackendRef, GGLWEToGGSWKeyPreparedBackendRef, gglwe_to_ggsw_key_entry_layout,
+        },
     },
     reference::keyswitching::GGLWEProductReference,
 };
@@ -375,6 +377,8 @@ where
     A: GGLWEInfos,
 {
     let n: usize = operand_degree(module.n(), &[res_infos.n(), tsk_infos.n()]);
+    // `tsk_infos` may be the tensor key layout or the prepared key: each product reads one key of the prepared form.
+    let tsk_infos: &GGLWELayout = &gglwe_to_ggsw_key_entry_layout(tsk_infos);
 
     let tsk_base2k: usize = tsk_infos.base2k().into();
 

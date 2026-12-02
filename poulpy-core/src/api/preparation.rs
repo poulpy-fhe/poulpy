@@ -8,12 +8,12 @@ use crate::{
     dist::Distribution,
     layouts::{
         Base2K, Degree, Dnum, GGLWEInfos, GGLWELayout, GGLWEPrepared, GGLWEPreparedToBackendMut, GGLWEToBackendRef,
-        GGLWEToGGSWKeyPrepared, GGLWEToGGSWKeyPreparedToBackendMut, GGLWEToGGSWKeyToBackendRef, GGSWInfos, GGSWLayout,
-        GGSWPrepared, GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout,
-        GLWEPrepared, GLWEPreparedToBackendMut, GLWEPublicKeyPrepared, GLWEPublicKeyPreparedToBackendMut,
-        GLWEPublicKeyToBackendRef, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWESwitchingKeyPrepared,
-        GLWETensorKeyPrepared, GLWEToBackendRef, GLWEToLWEKeyPrepared, GetDegree, GetGaloisElement, LWESwitchingKeyPrepared,
-        LWEToGLWEKeyPrepared, Rank, SetGaloisElement, TorusPrecision, operand_degree,
+        GGLWEToGGSWKeyPrepared, GGLWEToGGSWKeyPreparedToBackendMut, GGSWInfos, GGSWLayout, GGSWPrepared,
+        GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWEPrepared,
+        GLWEPreparedToBackendMut, GLWEPublicKeyPrepared, GLWEPublicKeyPreparedToBackendMut, GLWEPublicKeyToBackendRef,
+        GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWESwitchingKeyPrepared, GLWETensorKeyPrepared, GLWEToBackendRef,
+        GLWEToLWEKeyPrepared, GetDegree, GetGaloisElement, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared, Rank, SetGaloisElement,
+        TorusPrecision, operand_degree, prepared::gglwe_to_ggsw_key_entry_layout,
     },
 };
 
@@ -727,23 +727,16 @@ pub trait GGLWEToGGSWKeyPreparedFactory<BE: Backend, Rg: Ring = Standard>
 where
     Self: GGLWEPreparedFactory<BE, Rg>,
 {
-    /// Allocates a new [`GGLWEToGGSWKeyPrepared`] matching the parameters of `infos`.
-    ///
-    /// # Panics
-    ///
-    /// If `rank_in != rank_out`.
+    /// Allocates a new [`GGLWEToGGSWKeyPrepared`] for the tensor key layout
+    /// `infos`; only its degree, rank (`rank_out`), gadget and precision are read.
     fn gglwe_to_ggsw_key_prepared_alloc_from_infos<A>(&self, infos: &A) -> GGLWEToGGSWKeyPrepared<BE::OwnedBuf, BE, Rg>
     where
         A: GGLWEInfos,
     {
-        assert_eq!(
-            infos.rank_in(),
-            infos.rank_out(),
-            "rank_in != rank_out is not supported for GGLWEToGGSWKeyPrepared"
-        );
+        let key: GGLWELayout = gglwe_to_ggsw_key_entry_layout(infos);
         GGLWEToGGSWKeyPrepared {
-            keys: (0..infos.rank().as_usize())
-                .map(|_| self.gglwe_prepared_alloc_from_infos(infos))
+            keys: (0..key.rank_out.as_usize())
+                .map(|_| self.gglwe_prepared_alloc_from_infos(&key))
                 .collect(),
         }
     }
@@ -766,17 +759,13 @@ where
         }
     }
 
-    /// Returns the byte size required to store a [`GGLWEToGGSWKeyPrepared`] matching `infos`.
+    /// Returns the byte size required to store a [`GGLWEToGGSWKeyPrepared`] for the tensor key layout `infos`.
     fn gglwe_to_ggsw_key_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
     where
         A: GGLWEInfos,
     {
-        assert_eq!(
-            infos.rank_in(),
-            infos.rank_out(),
-            "rank_in != rank_out is not supported for GGLWEToGGSWKeyPrepared"
-        );
-        infos.rank().as_usize() * self.gglwe_prepared_bytes_of_from_infos(infos)
+        let key: GGLWELayout = gglwe_to_ggsw_key_entry_layout(infos);
+        key.rank_out.as_usize() * self.gglwe_prepared_bytes_of_from_infos(&key)
     }
 
     /// Returns the byte size required to store a [`GGLWEToGGSWKeyPrepared`] with explicit parameters.
@@ -796,11 +785,12 @@ where
     where
         A: GGLWEInfos;
 
-    /// Transforms an unprepared [`GGLWEToGGSWKey`](crate::layouts::GGLWEToGGSWKey) into the DFT domain, writing into `res`.
-    ///
-    /// Iterates over each key element and prepares it individually.
-    fn gglwe_to_ggsw_key_prepare<R, O>(&self, res: &mut R, other: &O, scratch: &mut ScratchArena<'_, BE>)
+    /// Prepares the [`GLWETensorKey`](crate::layouts::GLWETensorKey) `tsk` into `res`:
+    /// input column `j` of key `i` is the tensor key entry of `s[min(i, j)]*s[max(i, j)]`.
+    /// Only the layout is checked: `tsk.rank_in()` is the number of products of `rank_out`
+    /// secrets, which at rank 1 any rank-1 GGLWE matches, so another key is not refused there.
+    fn gglwe_to_ggsw_key_prepare<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyToBackendRef<BE, Rg>;
+        O: GGLWEToBackendRef<BE, Rg>;
 }

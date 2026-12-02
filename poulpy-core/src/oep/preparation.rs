@@ -6,10 +6,10 @@ use poulpy_hal::{
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGLWEToGGSWKeyToBackendRef,
-        GGSWInfos, GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut,
-        GLWEPublicKeyPreparedToBackendMut, GLWEPublicKeyToBackendRef, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut,
-        GLWEToBackendRef, GetGaloisElement, SetGaloisElement,
+        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGSWInfos,
+        GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut, GLWEPublicKeyPreparedToBackendMut,
+        GLWEPublicKeyToBackendRef, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWEToBackendRef, GetGaloisElement,
+        SetGaloisElement,
     },
 };
 
@@ -160,10 +160,10 @@ pub unsafe trait PreparationImpl<Rg: Ring = Standard>: Backend + HalVmpImpl<Rg> 
     /// Reproduces
     /// [`gglwe_to_ggsw_key_prepare_reference`](crate::reference::preparation::PreparationReference::gglwe_to_ggsw_key_prepare_reference)
     /// bit for bit within [`Self::gglwe_to_ggsw_key_prepare_tmp_bytes`].
-    fn gglwe_to_ggsw_key_prepare<R, O>(module: &Module<Self>, res: &mut R, other: &O, scratch: &mut ScratchArena<'_, Self>)
+    fn gglwe_to_ggsw_key_prepare<R, O>(module: &Module<Self>, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, Self>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<Self, Rg>,
-        O: GGLWEToGGSWKeyToBackendRef<Self, Rg>;
+        O: GGLWEToBackendRef<Self, Rg>;
 }
 
 /// Backend-provided preparation of the LWE switching key and of the keys between LWE and GLWE, on the
@@ -328,13 +328,13 @@ macro_rules! impl_preparation_reference_full {
             fn gglwe_to_ggsw_key_prepare<R, O>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &mut R,
-                other: &O,
+                tsk: &O,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where
                 R: $crate::layouts::GGLWEToGGSWKeyPreparedToBackendMut<$be, $ring>,
-                O: $crate::layouts::GGLWEToGGSWKeyToBackendRef<$be, $ring>,
+                O: $crate::layouts::GGLWEToBackendRef<$be, $ring>,
             {
-                <::poulpy_hal::layouts::Module<$be> as $crate::reference::preparation::PreparationReference<$be, $ring>>::gglwe_to_ggsw_key_prepare_reference(module, res, other, scratch)
+                <::poulpy_hal::layouts::Module<$be> as $crate::reference::preparation::PreparationReference<$be, $ring>>::gglwe_to_ggsw_key_prepare_reference(module, res, tsk, scratch)
             }
         }
     };

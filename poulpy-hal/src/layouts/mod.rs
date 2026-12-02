@@ -232,6 +232,10 @@ macro_rules! impl_host_byte_storage {
             buf[src_len..].fill(0);
         }
 
+        fn wipe_view(buf: &mut Self::BufMut<'_>) {
+            $crate::wipe_bytes(buf);
+        }
+
         fn len_bytes(buf: &Self::OwnedBuf) -> usize {
             buf.len()
         }
@@ -567,6 +571,10 @@ macro_rules! impl_backend_from {
 
             fn copy_host_to_view(buf: &mut Self::BufMut<'_>, src: &[u8]) {
                 <$from as poulpy_hal::layouts::Backend>::copy_host_to_view(buf, src)
+            }
+
+            fn wipe_view(buf: &mut Self::BufMut<'_>) {
+                <$from as $crate::layouts::Backend>::wipe_view(buf)
             }
 
             fn len_bytes(buf: &Self::OwnedBuf) -> usize {

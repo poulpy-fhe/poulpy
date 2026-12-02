@@ -20,7 +20,7 @@ use crate::{
     layouts::{
         Degree, GLWEInfos, GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendMut, GLWESecretTensorPreparedToBackendMut,
         GLWESecretTensorToBackendMut, GLWESecretTensorToBackendRef, GLWESecretToBackendMut, GLWESecretToBackendRef, LWEInfos,
-        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree,
+        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree, pair_index,
     },
 };
 
@@ -191,7 +191,7 @@ where
             // For example: (s0, s1) (x) (s0, s1) = (s0^2, s0s1, s1^2)
             for i in 0..rank {
                 for j in i..rank {
-                    let idx: usize = i * rank + j - (i * (i + 1) / 2);
+                    let idx: usize = pair_index(rank, i, j);
                     let a_dft_ref = a_dft.to_backend_ref();
                     {
                         let mut a_ij_dft_backend = a_ij_dft.to_backend_mut();

@@ -79,6 +79,10 @@ pub fn glwe_decrypt_reference<M, BE: Backend, R, P, S, Rg: Ring>(
 {
     operand_degree(module.n(), &[res.n(), pt.n(), sk.n()]);
     assert!(
+        res.to_backend_ref().rank() == sk.to_backend_ref().rank(),
+        "the ciphertext rank differs from the secret's rank"
+    );
+    assert!(
         scratch.available() >= glwe_decrypt_tmp_bytes_reference::<M, BE, _, Rg>(module, res),
         "scratch.available() < GLWEDecrypt::glwe_decrypt_tmp_bytes"
     );

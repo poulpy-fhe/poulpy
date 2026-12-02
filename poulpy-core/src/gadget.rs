@@ -277,10 +277,16 @@ pub fn gglwe_gadget_row_plaintext<BE, Rg: Ring>(
 ) where
     BE: poulpy_hal::oep::HalVecZnxImpl<Rg>,
 {
-    let position: usize = k_offset + (row + 1) * k_digit;
-    assert!(position <= k, "gadget row {row} at bit {position} is below the precision {k}");
+    let position: usize = gglwe_gadget_row_position(k, row, k_digit, k_offset);
     let src = poulpy_hal::layouts::scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(pt);
     BE::vec_znx_normalize(module, res, base2k, k, 1 - position as i64, res_col, &src, 1, pt_col, scratch);
+}
+
+/// Bit position of gadget row `row`, refused unless it lies within the precision `k`.
+pub(crate) fn gglwe_gadget_row_position(k: usize, row: usize, k_digit: usize, k_offset: usize) -> usize {
+    let position: usize = k_offset + (row + 1) * k_digit;
+    assert!(position <= k, "gadget row {row} at bit {position} is below the precision {k}");
+    position
 }
 
 /// Limbs of the gadget operand [`gglwe_gadget_dft_apply_from_dft`] lays out for `key` from a source of

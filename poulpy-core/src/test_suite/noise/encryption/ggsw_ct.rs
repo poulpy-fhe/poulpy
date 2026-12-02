@@ -90,6 +90,12 @@ where
                     )
                 }
             }
+
+            if ct.dnum().as_usize() > 0 {
+                crate::test_suite::assert_wipes_scratch::<BE>(module.ggsw_noise_tmp_bytes(&ggsw_infos), |scratch| {
+                    ct.noise_stats(module, 0, ct.rank().as_usize(), &pt_scalar.to_ref(), &sk_prepared, scratch);
+                });
+            }
         }
     }
 }

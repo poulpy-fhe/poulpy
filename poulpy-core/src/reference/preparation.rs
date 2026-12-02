@@ -1,17 +1,20 @@
 //! Preparation of stored GLWE, GGLWE, GGSW, public-key and GGLWE-to-GGSW-key layouts.
 
 use poulpy_hal::{
-    api::{VecZnxDftApply, VmpPMatPrepare, VmpPMatPrepareTmpBytes},
-    layouts::{Backend, Module, Ring, ScratchArena, Standard},
+    api::{ScratchArenaTakeMatZnx, VecZnxCopy, VecZnxDftApply, VmpPMatPrepare, VmpPMatPrepareTmpBytes},
+    layouts::{
+        Backend, Module, Ring, ScratchArena, Standard, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref,
+        mat_znx_backend_ref_from_mut,
+    },
 };
 
 use crate::{
     GetDistribution, GetDistributionMut, ScratchArenaTakeGLWE,
     api::{GLWEBytesOf, GLWENormalize},
     layouts::{
-        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGLWEToGGSWKeyToBackendRef,
-        GGSWInfos, GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut,
-        GLWEPublicKeyPreparedToBackendMut, GLWEPublicKeyToBackendRef, GLWEToBackendRef, GetDegree, LWEInfos, operand_degree,
+        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGSWInfos,
+        GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut, GLWEPublicKeyPreparedToBackendMut,
+        GLWEPublicKeyToBackendRef, GLWEToBackendRef, GetDegree, LWEInfos, operand_degree, pair_index, pairs,
     },
 };
 
@@ -58,15 +61,16 @@ pub trait PreparationReference<BE: Backend, Rg: Ring = Standard> {
     where
         A: GGLWEInfos;
 
-    fn gglwe_to_ggsw_key_prepare_reference<R, O>(&self, res: &mut R, other: &O, scratch: &mut ScratchArena<'_, BE>)
+    fn gglwe_to_ggsw_key_prepare_reference<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyToBackendRef<BE, Rg>;
+        O: GGLWEToBackendRef<BE, Rg>;
 }
 
 impl<BE: Backend, Rg: Ring> PreparationReference<BE, Rg> for Module<BE>
 where
-    Module<BE>: GLWENormalize<BE, Rg> + VecZnxDftApply<BE, Rg> + VmpPMatPrepare<BE, Rg> + VmpPMatPrepareTmpBytes,
+    Module<BE>:
+        GLWENormalize<BE, Rg> + VecZnxCopy<BE, Rg> + VecZnxDftApply<BE, Rg> + VmpPMatPrepare<BE, Rg> + VmpPMatPrepareTmpBytes,
 {
     fn glwe_prepare_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where
@@ -224,34 +228,88 @@ where
     where
         A: GGLWEInfos,
     {
-        let lvl_0: usize = self.vmp_pmat_prepare_tmp_bytes(
-            infos.dnum().into(),
-            infos.rank_in().into(),
-            (infos.rank() + 1).into(),
-            infos.size(),
-        );
-        lvl_0
+        let n: usize = operand_degree(self.ring_degree().as_usize(), &[infos.n()]);
+        let rank: usize = infos.rank_out().into();
+        let dnum: usize = infos.dnum().into();
+        let prepare: usize = self.vmp_pmat_prepare_tmp_bytes(dnum, rank, rank + 1, infos.size());
+        if rank == 1 {
+            return prepare;
+        }
+        BE::scratch_aligned(BE::mat_znx_bytes_of(n, dnum, rank, rank + 1, infos.size())) + prepare
     }
 
-    fn gglwe_to_ggsw_key_prepare_reference<R, O>(&self, res: &mut R, other: &O, scratch: &mut ScratchArena<'_, BE>)
+    fn gglwe_to_ggsw_key_prepare_reference<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyToBackendRef<BE, Rg>,
+        O: GGLWEToBackendRef<BE, Rg>,
     {
-        let noise = other.to_backend_ref().noise();
+        let tsk = tsk.to_backend_ref();
+        let noise = tsk.noise();
         {
             let mut res = res.to_backend_mut();
-            let other = other.to_backend_ref();
-            assert_eq!(res.keys.len(), other.keys.len());
-            let needed: usize = self.gglwe_to_ggsw_key_prepare_tmp_bytes_reference(&res);
+            let rank: usize = tsk.rank_out().into();
+            let dnum: usize = tsk.dnum().into();
+            assert!(
+                tsk.rank_in().as_usize() == pairs(rank),
+                "gglwe_to_ggsw_key_prepare: tsk is not a tensor key"
+            );
+            assert!(
+                res.keys.len() == rank,
+                "gglwe_to_ggsw_key_prepare: key count differs from the tensor key rank"
+            );
+            let n: usize = operand_degree(self.ring_degree().as_usize(), &[res.n(), tsk.n()]);
+            assert!(
+                res.base2k() == tsk.base2k(),
+                "gglwe_to_ggsw_key_prepare: base2k differs from the tensor key's"
+            );
+            assert!(
+                res.size() == tsk.size(),
+                "gglwe_to_ggsw_key_prepare: limb count differs from the tensor key's"
+            );
+            assert!(
+                res.dnum() == tsk.dnum(),
+                "gglwe_to_ggsw_key_prepare: dnum differs from the tensor key's"
+            );
+            assert!(
+                res.k_digit() == tsk.k_digit(),
+                "gglwe_to_ggsw_key_prepare: k_digit differs from the tensor key's"
+            );
+            assert!(
+                res.k_offset() == tsk.k_offset(),
+                "gglwe_to_ggsw_key_prepare: row offsets differ"
+            );
+            let needed: usize = self.gglwe_to_ggsw_key_prepare_tmp_bytes_reference(&tsk);
             assert!(
                 scratch.available() >= needed,
                 "scratch.available(): {} < GGLWEToGGSWKeyPreparedFactory::gglwe_to_ggsw_key_prepare_tmp_bytes: {}",
                 scratch.available(),
                 needed
             );
-            for (a, b) in res.keys.iter_mut().zip(other.keys.iter()) {
-                self.vmp_pmat_prepare(&mut a.data, &b.data, &mut scratch.borrow());
+
+            // At rank 1 the tensor key is key 0 itself.
+            if rank == 1 {
+                self.vmp_pmat_prepare(&mut res.keys[0].data, &tsk.data, scratch);
+            } else {
+                let (key, mut scratch_1) = scratch
+                    .borrow()
+                    .take_mat_znx_scratch::<Rg>(n, dnum, rank, rank + 1, tsk.size());
+                let mut key = key.into_inner();
+                for (i, res_i) in res.keys.iter_mut().enumerate() {
+                    for row in 0..dnum {
+                        for j in 0..rank {
+                            let src = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&tsk.data, row, pair_index(rank, i, j));
+                            let mut dst = mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut key, row, j);
+                            for col in 0..rank + 1 {
+                                self.vec_znx_copy(&mut dst, col, &src, col);
+                            }
+                        }
+                    }
+                    self.vmp_pmat_prepare(
+                        &mut res_i.data,
+                        &mat_znx_backend_ref_from_mut::<BE, Rg>(&key),
+                        &mut scratch_1.borrow(),
+                    );
+                }
             }
         }
         res.set_noise(noise);

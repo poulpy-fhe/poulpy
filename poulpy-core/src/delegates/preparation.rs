@@ -8,10 +8,10 @@ use crate::{
         GLWEToLWEKeyPreparedFactory, LWESwitchingKeyPreparedFactory, LWEToGLWEKeyPreparedFactory,
     },
     layouts::{
-        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGLWEToGGSWKeyToBackendRef,
-        GGSWInfos, GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut,
-        GLWEPublicKeyPreparedToBackendMut, GLWEPublicKeyToBackendRef, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut,
-        GLWEToBackendRef, GetGaloisElement, SetGaloisElement,
+        GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGSWInfos,
+        GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut, GLWEPublicKeyPreparedToBackendMut,
+        GLWEPublicKeyToBackendRef, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWEToBackendRef, GetGaloisElement,
+        SetGaloisElement,
     },
     oep::{LWEKeyPreparationImpl, PreparationImpl},
 };
@@ -219,11 +219,11 @@ impl_preparation_delegate!(
     {
         BE::gglwe_to_ggsw_key_prepare_tmp_bytes(self, infos)
     },
-    fn gglwe_to_ggsw_key_prepare<R, O>(&self, res: &mut R, other: &O, scratch: &mut ScratchArena<'_, BE>)
+    fn gglwe_to_ggsw_key_prepare<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyToBackendRef<BE, Rg>,
+        O: GGLWEToBackendRef<BE, Rg>,
     {
-        BE::gglwe_to_ggsw_key_prepare(self, res, other, scratch)
+        BE::gglwe_to_ggsw_key_prepare(self, res, tsk, scratch)
     }
 );

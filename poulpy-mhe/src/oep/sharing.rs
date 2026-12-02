@@ -101,7 +101,8 @@ pub unsafe trait MHEGLWEShareToEncProtocolImpl: MHEGLWEPatCompressedImpl {
     /// a compressed encryption of the additive `secret` under `sk`, mask drawn
     /// from `seed`, errors from `source_xe`.
     /// Panics unless `secret` has rank 0, is at most as precise as the output
-    /// and shares its layout with the plaintext.
+    /// and shares its layout with the plaintext, and `sk` has a set
+    /// distribution.
     #[allow(clippy::too_many_arguments)]
     fn mhe_glwe_share_to_enc_share_gen<P, S>(
         module: &Module<Self>,

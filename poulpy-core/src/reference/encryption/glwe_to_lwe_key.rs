@@ -12,7 +12,7 @@ use crate::layouts::operand_degree;
 use crate::{
     GGLWEEncryptSk, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
     api::GLWESecretPreparedFactory,
-    layouts::{GGLWEInfos, GGLWEToBackendMut, GLWESecretToBackendRef, LWEInfos, LWESecretToBackendRef, Rank},
+    layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEInfos, GLWESecretToBackendRef, LWEInfos, LWESecretToBackendRef, Rank},
 };
 
 /// Portable implementation using HAL operations.
@@ -72,7 +72,16 @@ where
         let sk_lwe = sk_lwe.to_backend_ref();
         let sk_glwe = sk_glwe.to_backend_ref();
 
-        assert!(sk_lwe.n().0 <= res.n().0);
+        assert!(sk_lwe.n().0 <= res.n().0, "the LWE secret's degree exceeds the key's");
+        assert!(
+            res.rank_in() == sk_glwe.rank(),
+            "the plaintext's column count differs from the key's input rank"
+        );
+        assert!(
+            res.rank_out() == Rank(1),
+            "the secret's rank differs from the key's output rank"
+        );
+        operand_degree(self.n(), &[res.n(), sk_glwe.n()]);
         crate::layouts::assert_secret_set(&sk_lwe.dist);
         assert!(
             scratch.available() >= self.glwe_to_lwe_key_encrypt_sk_tmp_bytes_reference(res),

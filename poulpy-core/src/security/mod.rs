@@ -91,8 +91,8 @@
 use crate::{
     CoreError, Distribution, GetDistribution, Result,
     layouts::{
-        GGLWELayout, GGLWEToGGSWKeyLayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWEPublicKeyLayout,
-        GLWESwitchingKeyLayout, GLWETensorKeyLayout, LWEInfos, LWEToGLWEKeyLayout,
+        GGLWELayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWEPublicKeyLayout, GLWESwitchingKeyLayout,
+        GLWETensorKeyLayout, LWEInfos, LWEToGLWEKeyLayout,
     },
 };
 
@@ -322,7 +322,6 @@ impl_validate_security!(
     GLWESwitchingKeyLayout => "switching key",
     GLWEAutomorphismKeyLayout => "automorphism key",
     GLWETensorKeyLayout => "tensor key",
-    GGLWEToGGSWKeyLayout => "GGLWE-to-GGSW key",
     LWEToGLWEKeyLayout => "LWE-to-GLWE key",
 );
 

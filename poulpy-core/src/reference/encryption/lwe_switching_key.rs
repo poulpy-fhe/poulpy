@@ -78,8 +78,8 @@ where
         let sk_lwe_in = sk_lwe_in.to_backend_ref();
         let sk_lwe_out = sk_lwe_out.to_backend_ref();
 
-        assert!(sk_lwe_in.n().0 <= res.n().0);
-        assert!(sk_lwe_out.n().0 <= res.n().0);
+        assert!(sk_lwe_in.n().0 <= res.n().0, "the input secret's degree exceeds the key's");
+        assert!(sk_lwe_out.n().0 <= res.n().0, "the output secret's degree exceeds the key's");
         operand_degree(self.n(), &[res.n()]);
         crate::layouts::assert_secret_set(&sk_lwe_out.dist);
         assert!(

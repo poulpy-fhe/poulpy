@@ -125,6 +125,10 @@ impl<F: DFTFamily> Backend for Oracle<F> {
         buf[..src.len()].copy_from_slice(src);
         buf[src.len()..].fill(0);
     }
+
+    fn wipe_view(buf: &mut &mut [u8]) {
+        poulpy_hal::wipe_bytes(buf);
+    }
     fn len_bytes(buf: &AlignedBuf) -> usize {
         buf.len()
     }

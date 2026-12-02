@@ -48,7 +48,6 @@ macro_rules! impl_gglwe_compressed_to_backend_for_field {
 }
 
 mod gglwe;
-mod gglwe_to_ggsw_key;
 mod ggsw;
 mod glwe;
 mod glwe_automorphism_key;
@@ -61,7 +60,6 @@ mod lwe_switching_key;
 mod lwe_to_glwe_key;
 
 pub use gglwe::*;
-pub use gglwe_to_ggsw_key::*;
 pub use ggsw::*;
 pub use glwe::*;
 pub use glwe_automorphism_key::*;

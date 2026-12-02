@@ -129,6 +129,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
             + ModuleLogN
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEPlaintextAlloc
+            + GLWEPlaintextBytesOf<BE>
             + GLWEEncryptSk<BE>,
     {
         assert!(
@@ -142,6 +143,10 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         assert!(
             sk_glwe.n() == module.n() as u32,
             "the secret degree differs from the module degree"
+        );
+        assert!(
+            scratch.available() >= self.encrypt_sk_tmp_bytes(module),
+            "encrypt_sk: insufficient scratch"
         );
 
         let mut data_bits: Vec<i64> = vec![0i64; module.n()];
@@ -231,6 +236,7 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             + ModuleLogN
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEPlaintextAlloc
+            + GLWEPlaintextBytesOf<BE>
             + GLWEDecrypt<BE>,
     {
         assert!(
@@ -244,6 +250,10 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
         assert!(
             sk_glwe.n() == module.n() as u32,
             "the secret degree differs from the module degree"
+        );
+        assert!(
+            scratch.available() >= self.decrypt_tmp_bytes(module),
+            "decrypt: insufficient scratch"
         );
 
         let pt_infos = GLWEPlaintextLayout {
