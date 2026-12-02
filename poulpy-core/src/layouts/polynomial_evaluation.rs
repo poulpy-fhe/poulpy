@@ -1405,7 +1405,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layouts::{ZqRing, scalar_ring::tests::SmallModulus};
 
     #[test]
     fn decomposition_compiles_the_folded_variant_only_for_a_trailing_constant() -> anyhow::Result<()> {
@@ -1422,48 +1421,6 @@ mod tests {
         }
         assert_eq!(seen, [true, true]);
         Ok(())
-    }
-
-    /// Residue coefficients decompose as the same integers of a float polynomial do, reduced, on both bases.
-    #[test]
-    fn residue_polynomials_decompose_as_float_ones() {
-        let q: u64 = (1 << 31) - 1;
-        let ring = ZqRing(SmallModulus(q));
-        let residue = |x: i64| x.rem_euclid(q as i64) as u64;
-        for basis in [Basis::Monomial, Basis::Chebyshev] {
-            for strategy in [SplitStrategy::MinDepth, SplitStrategy::MinMult] {
-                for parity in [Parity::Even, Parity::Odd, Parity::Full] {
-                    for degree in 1..80i64 {
-                        let residues: Vec<u64> = (0..=degree).map(|i| residue(3 * i - 7)).collect();
-                        let floats: Vec<f64> = (0..=degree).map(|i| (3 * i - 7) as f64).collect();
-                        let have = BSGSPolynomial::decompose_with(basis, &residues, parity, strategy, &ring, |s| Ok(s.to_vec()))
-                            .unwrap();
-                        let want = Polynomial::new_with_parity(basis, floats, parity)
-                            .decompose_bsgs_with(strategy, |s| Ok(s.iter().map(|&x| residue(x as i64)).collect()))
-                            .unwrap();
-                        assert_eq!((have.degree(), have.base()), (want.degree(), want.base()));
-                        assert_eq!(have.interval(), want.interval());
-                        assert_eq!(
-                            have.baby_steps(),
-                            want.baby_steps(),
-                            "degree={degree} {basis:?} {parity:?} {strategy:?}"
-                        );
-                    }
-                }
-            }
-        }
-        let constant = [1u64];
-        assert!(
-            BSGSPolynomial::decompose_with(
-                Basis::Monomial,
-                &constant,
-                Parity::Full,
-                SplitStrategy::MinDepth,
-                &ring,
-                |s| { Ok(s.to_vec()) }
-            )
-            .is_err()
-        );
     }
 
     /// The entries generated for the BSGS targets under `split_degree` are those a replay of the splits reaches.

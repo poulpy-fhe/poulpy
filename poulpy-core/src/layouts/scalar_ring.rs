@@ -70,36 +70,3 @@ where
         self.0.zq_mul(a, b)
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    /// Arithmetic modulo an odd `q` below `2^31`, on `u64` residues.
-    pub(crate) struct SmallModulus(pub(crate) u64);
-
-    impl ZqAdd<u64> for SmallModulus {
-        fn zq_add(&self, a: &u64, b: &u64) -> u64 {
-            (a + b) % self.0
-        }
-    }
-
-    impl ZqSub<u64> for SmallModulus {
-        fn zq_sub(&self, a: &u64, b: &u64) -> u64 {
-            (a + self.0 - b) % self.0
-        }
-    }
-
-    impl ZqMul<u64> for SmallModulus {
-        fn zq_mul(&self, a: &u64, b: &u64) -> u64 {
-            (a * b) % self.0
-        }
-    }
-
-    impl ZqFromIBig<u64> for SmallModulus {
-        fn zq_from_ibig(&self, value: &IBig) -> u64 {
-            let q = IBig::from(self.0);
-            u64::try_from(((value % &q) + &q) % &q).expect("a residue fits the word")
-        }
-    }
-}

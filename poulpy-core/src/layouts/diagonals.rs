@@ -301,7 +301,10 @@ impl<'a, T: Clone, R: ScalarRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonals<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layouts::{PlainRing, ZqRing, scalar_ring::tests::SmallModulus};
+    use dashu_int::IBig;
+    use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqMul, ZqSub};
+
+    use crate::layouts::{PlainRing, ZqRing};
 
     // (M·v)[j] = Σ_k M[j][k] v[k]
     fn matvec(m: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
@@ -376,6 +379,34 @@ mod tests {
         assert_eq!(d.galois(), (0..5).map(galois_of_rotation).collect::<Vec<_>>());
         assert!(d.galois().iter().all(|&p| d.period(p) == Some(8)));
         assert_evaluates(&d, &dense_of(8, 8, &terms));
+    }
+
+    /// Arithmetic modulo an odd `q` below `2^31`, on `u64` residues.
+    struct SmallModulus(u64);
+
+    impl ZqAdd<u64> for SmallModulus {
+        fn zq_add(&self, a: &u64, b: &u64) -> u64 {
+            (a + b) % self.0
+        }
+    }
+
+    impl ZqSub<u64> for SmallModulus {
+        fn zq_sub(&self, a: &u64, b: &u64) -> u64 {
+            (a + self.0 - b) % self.0
+        }
+    }
+
+    impl ZqMul<u64> for SmallModulus {
+        fn zq_mul(&self, a: &u64, b: &u64) -> u64 {
+            (a * b) % self.0
+        }
+    }
+
+    impl ZqFromIBig<u64> for SmallModulus {
+        fn zq_from_ibig(&self, value: &IBig) -> u64 {
+            let q = IBig::from(self.0);
+            u64::try_from(((value % &q) + &q) % &q).expect("a residue fits the word")
+        }
     }
 
     /// A map over the residues of a modulus evaluates as the integer map reduced modulo it, on every strategy.
