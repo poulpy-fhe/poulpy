@@ -12,16 +12,16 @@
 //! # Precision schedules
 //!
 //! [`GBFVBootstrappingPreset::levels`] is the schedule the library calibrated
-//! ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per point, 2026-11-24), and
+//! ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per point, 2026-12-02), and
 //! [`GBFVBootstrappingPreset::worst_case_budget`] the lowest noise budget of its seeds without a
 //! schedule. In limbs of the set's `base2k`, the drop in bits:
 //!
 //! | Set | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
 //! |---|---|---|---|---|---|---|
-//! | `N14_MAGMA`, 17 bits out of 19 limbs | ring | 3 | 17, 16, 16 | 16 (16) | 9, 8 | 127.5 |
-//! | | field | 3 | 18, 17, 17 | 17 (12) | | 168.9 |
-//! | `N14_NTT`, 47 bits out of 7 limbs | ring | 2 | 7, 6, 6 | 6 (16) | 4, 4 | 128.5 |
-//! | | field | 2 | 7, 7, 7 | 6 (12) | | 171.8 |
+//! | `N14_MAGMA`, 17 bits out of 19 limbs | ring | 3 | 17, 16, 16 | 16 (16) | 9, 9 | 129.1 |
+//! | | field | 3 | 18, 17, 17 | 17 (12) | | 170.1 |
+//! | `N14_NTT`, 47 bits out of 7 limbs | ring | 2 | 7, 6, 6 | 6 (16) | 4, 4 | 130.9 |
+//! | | field | 2 | 7, 7, 7 | 6 (12) | | 171.5 |
 //!
 //! The leading precision is the floor of the calibration: the 50 bits the inner product reads,
 //! or the whole limbs covering them.
@@ -33,10 +33,10 @@
 //!
 //! | Set | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
 //! |---|---|---|---|---|---|---|
-//! | 4 slots | ring | 5 | 17, 17, 17 | 17 (12) | 13, 13 | 201.1 |
-//! | | field | 13 | 18, 18, 18 | 18 (8) | | 229.4 |
-//! | one slot | ring | 5 | | 18 (12) | | 222.0 |
-//! | | field | 5 | | 19 (8) | | 235.1 |
+//! | 4 slots | ring | 5 | 17, 17, 17 | 17 (8) | 13, 13 | 202.7 |
+//! | | field | 9 | 18, 19, 18 | 18 (8) | | 229.3 |
+//! | one slot | ring | 5 | | 18 (8) | | 222.3 |
+//! | | field | 5 | | 19 (8) | | 236.8 |
 //!
 //! Their leading precision is the floor, the 85 bits the inner product reads, but for field
 //! bootstrapping with 4 slots, whose leading precision moves the budget by about the tolerance.
@@ -151,8 +151,8 @@ impl GBFVBootstrappingPreset {
             cts: &[17, 16, 16],
             poly: 16,
             drop: 16,
-            deferred: &[9, 8],
-            worst_case: 127.5,
+            deferred: &[9, 9],
+            worst_case: 129.1,
         },
         field: PresetSchedule {
             leading: 3,
@@ -160,7 +160,7 @@ impl GBFVBootstrappingPreset {
             poly: 17,
             drop: 12,
             deferred: &[],
-            worst_case: 168.9,
+            worst_case: 170.1,
         },
         secure: true,
     };
@@ -187,7 +187,7 @@ impl GBFVBootstrappingPreset {
             poly: 6,
             drop: 16,
             deferred: &[4, 4],
-            worst_case: 128.5,
+            worst_case: 130.9,
         },
         field: PresetSchedule {
             leading: 2,
@@ -195,7 +195,7 @@ impl GBFVBootstrappingPreset {
             poly: 6,
             drop: 12,
             deferred: &[],
-            worst_case: 171.8,
+            worst_case: 171.5,
         },
         ..Self::N14_MAGMA
     };
@@ -231,17 +231,17 @@ impl GBFVBootstrappingPreset {
             leading: 5,
             cts: &[17, 17, 17],
             poly: 17,
-            drop: 12,
+            drop: 8,
             deferred: &[13, 13],
-            worst_case: 201.1,
+            worst_case: 202.7,
         },
         field: PresetSchedule {
-            leading: 13,
-            cts: &[18, 18, 18],
+            leading: 9,
+            cts: &[18, 19, 18],
             poly: 18,
             drop: 8,
             deferred: &[],
-            worst_case: 229.4,
+            worst_case: 229.3,
         },
         secure: false,
     };
@@ -257,9 +257,9 @@ impl GBFVBootstrappingPreset {
             leading: 5,
             cts: &[],
             poly: 18,
-            drop: 12,
+            drop: 8,
             deferred: &[],
-            worst_case: 222.0,
+            worst_case: 222.3,
         },
         field: PresetSchedule {
             leading: 5,
@@ -267,7 +267,7 @@ impl GBFVBootstrappingPreset {
             poly: 19,
             drop: 8,
             deferred: &[],
-            worst_case: 235.1,
+            worst_case: 236.8,
         },
         ..Self::INSECURE_N9_FOUR_SLOTS
     };
