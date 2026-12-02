@@ -114,7 +114,7 @@ Other units the presets admit remain unmeasured.
 On the rows of `replicated_presets`, with its own keys, the logN16 preset measures 22.89 bits at `k = 2^8` and 22.27 bits at `k = 2^10`, against 23.02 and 22.98 bits with dense maps. The test covers these rows with offset and offset-free return keys, but the logN16 preset, which has no return key, and `U8_40` at `k = 64`.
 The dense rows of `replicated_presets`, `n16_d20_k673_p22_s2c` in the test suite, keep the levels of the logN16 preset and advertise 22 bits, measured at 22.98; a preset refuses every re-derivation but its radix, key digits and output `k`.
 
-With `U8_40`, EvalMod at `2^34` raises the modulus by 48 bits, and the logN14 preset refuses it, its keys over the bound of 423 bits:
+With `U8_40`, EvalMod at `2^34` raises the modulus by 48 bits, and the logN14 preset refuses it, its keys over the modulus bound:
 
 | preset | raised modulus | widest rotation key (digits x `k_digit` + aux) | tensor key | min precision, k = 64 |
 |---|---|---|---|---|

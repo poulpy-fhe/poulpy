@@ -1,6 +1,6 @@
 use std::{fmt, result};
 
-use crate::security::SecretSpec;
+use crate::security::SecretDescription;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29,14 +29,14 @@ pub enum CoreError {
     /// lives in a larger ring than its object.
     SecurityUnsupported {
         target_bits: usize,
-        secret: SecretSpec,
+        secret: SecretDescription,
         reason: &'static str,
     },
     /// The modulus of an object, named by `what`, is above the bound of its secret
     /// at `target_bits` bits of security.
     SecurityBoundExceeded {
         target_bits: usize,
-        secret: SecretSpec,
+        secret: SecretDescription,
         what: String,
         log_q: usize,
         max_log_q: usize,
@@ -71,7 +71,7 @@ impl fmt::Display for CoreError {
             CoreError::InvalidReplicatedLayout { detail } => write!(f, "invalid replicated layout: {detail}"),
             CoreError::SecurityUnsupported {
                 target_bits,
-                secret: SecretSpec { n, dist },
+                secret: SecretDescription { n, dist },
                 reason,
             } => write!(
                 f,
@@ -79,7 +79,7 @@ impl fmt::Display for CoreError {
             ),
             CoreError::SecurityBoundExceeded {
                 target_bits,
-                secret: SecretSpec { n, dist },
+                secret: SecretDescription { n, dist },
                 what,
                 log_q,
                 max_log_q,

@@ -9,4 +9,4 @@ The test `security::generate` rebuilds that file from the JSON, fails when they 
 After updating the JSON, `POULPY_REGENERATE_SECURITY_TABLE=1 cargo test -p poulpy-core --lib security::generate` rewrites the file.
 The workflow `.github/workflows/rlwe-params.yml` checks for a newer release every week and opens an issue listing the update steps, without changing the repository.
 A maintainer updates the table by hand, and the regenerated file shows each changed cell in review.
-The bounds of the validated presets may move with it, which the preset tests catch.
+The bounds of the validated presets move with it: docs and tests read them from the table, and the preset tests pin the key shapes they give.
