@@ -11,15 +11,20 @@
 //! [`ZqINTT`](poulpy_hal::api::ZqINTT). A SIMD crate can add its own executors and plug
 //! them into [`ZqPlan`].
 //!
+//! The modulus [`ZqModulus`] implements the arithmetic of the residues, [`ZqModulusNew`](poulpy_hal::api::ZqModulusNew),
+//! by the same Montgomery products.
+//!
 //! For a power-of-two `n` and an odd `q`, `psi^n = -1 mod q` makes `psi^2` a principal
 //! `n`-th root of unity, so the transform is invertible; `q` need not be prime.
 
 mod kernels;
+mod modulus;
 mod plan;
 mod table_intt;
 mod table_ntt;
 
 pub use kernels::*;
+pub use modulus::*;
 pub use plan::*;
 pub use table_intt::*;
 pub use table_ntt::*;

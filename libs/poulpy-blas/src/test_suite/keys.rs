@@ -23,8 +23,8 @@ use poulpy_core::{
     GLWEAutomorphismKeyEncryptSk, GLWELinearTransformationBabyStepsBytesOf, GLWETensorKeyEncryptSk,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{
-        Base2K, DiagonalArithmetic, GGLWELayout, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWETensorKeyAlloc,
-        GLWETensorKeyLayout, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos, TorusPrecision,
+        Base2K, GGLWELayout, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWETensorKeyAlloc, GLWETensorKeyLayout,
+        GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos, TorusPrecision,
         prepared::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedBackendRef,
             GLWETensorKeyPreparedToBackendRef,
@@ -223,7 +223,7 @@ pub fn test_blas_key_widths<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1001,7 +1001,7 @@ pub fn test_blas_key_stores_from_queries<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
     E: ReimNew<F>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -1422,7 +1422,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + CKKSLinearTransformationOps<BE, Rg>
         + CKKSMulOps<BE, Rg>,
-    F: DiagonalArithmetic + CKKSEncodingScalar,
+    F: CKKSEncodingScalar,
     S: BlasPtSide,
 {
     let label = format!("left={} {:?} log_d={}", S::LEFT, plan.pt_algorithm(), plan.log_d());
@@ -1453,7 +1453,7 @@ pub fn test_blas_queries_from_layouts<BE, F, E>(
 ) where
     BE: TestContextBackend + BlasEncodingImpl<Standard>,
     Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + BlasEncodingOps<BE, F> + CKKSLinearTransformationOps<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
 {
     let (base2k, meta): (Base2K, CoeffsMeta) = (params.base2k.into(), params.prec().into());
     let masked = BlasPlan::new(log_d).with_pt_algorithm(BlasPtAlgorithm::JklsGalois);

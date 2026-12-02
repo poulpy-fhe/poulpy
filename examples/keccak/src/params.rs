@@ -10,8 +10,8 @@ use poulpy_ckks::api::LinearTransformationStrategy;
 use poulpy_core::{
     Distribution,
     layouts::{
-        Degree, Diagonals, GGLWELayout, GLWEAutomorphismKeyLayout, GLWETensorKeyLayout, LinearTransformationLayout, Rank,
-        TorusPrecision, optimal_bsgs_giant_step,
+        Degree, Diagonals, GGLWELayout, GLWEAutomorphismKeyLayout, GLWETensorKeyLayout, LinearTransformationLayout, PlainRing,
+        Rank, TorusPrecision, optimal_bsgs_giant_step,
     },
     security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
 };
@@ -155,7 +155,7 @@ impl ValidateSecurity for Params {
 
 /// The real diagonals of a slot map.
 pub(crate) fn diagonals(map: &SlotMap) -> Diagonals<f64> {
-    Diagonals::<f64>::from_slot_map(SLOTS, SLOTS, map.iter().map(|&(o, i, w)| (o, i, w as f64)))
+    Diagonals::<f64>::from_slot_map(SLOTS, SLOTS, map.iter().map(|&(o, i, w)| (o, i, w as f64)), &PlainRing)
 }
 
 /// Their baby-step giant-step schedule.

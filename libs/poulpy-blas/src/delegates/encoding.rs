@@ -1,5 +1,4 @@
 use poulpy_ckks::{CKKSResult, api::CKKSEncodingScalar, oep::CKKSEncodingImpl};
-use poulpy_core::layouts::DiagonalArithmetic;
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
 use crate::{
@@ -18,7 +17,7 @@ use crate::{
 impl<BE, F, Rg: Ring> BlasEncodingOps<BE, F, Rg> for Module<BE>
 where
     BE: Backend + BlasEncodingImpl<Rg> + CKKSEncodingImpl<F, Rg>,
-    F: CKKSEncodingScalar + DiagonalArithmetic,
+    F: CKKSEncodingScalar,
 {
     fn blas_pt_operand_encode_tmp_bytes<A: BlasPtOperandInfos>(&self, infos: &A) -> usize {
         BE::blas_pt_operand_encode_tmp_bytes::<F, A>(self, infos)

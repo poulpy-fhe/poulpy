@@ -15,7 +15,7 @@ use poulpy_ckks::{
         parity::helpers::with_scratch,
     },
 };
-use poulpy_core::layouts::{Base2K, DiagonalArithmetic, GetDegree, LWEInfos, LinearTransformationStrategy};
+use poulpy_core::layouts::{Base2K, GetDegree, LWEInfos, LinearTransformationStrategy};
 use poulpy_hal::{
     AlignedBuf,
     api::{CnvPVecAlloc, ScratchOwnedBorrow},
@@ -90,7 +90,7 @@ pub fn test_blas_context<BE, F, E>(
         + BlasEncodingOps<BE, F, Standard>
         + CKKSLinearTransformationOps<BE, Standard>
         + CnvPVecAlloc<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
 {
     let (base2k, meta): (Base2K, CoeffsMeta) = (params.base2k.into(), params.prec().into());
     let order = module.cyclotomic_order::<Standard>();
@@ -662,7 +662,7 @@ where
         + BlasEncodingOps<BE, F, Rg>
         + CKKSLinearTransformationOps<BE, Rg>
         + CKKSMulOps<BE, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
     S: BlasPtSide,
 {
     let first: fn(usize, usize, usize) -> f64 = |m, r, c| ((m + r * 3 + c) % 5) as f64 - 2.0;
@@ -710,7 +710,7 @@ pub fn test_blas_refill<BE, F, E>(
 ) where
     BE: TestContextBackend + BlasEncodingImpl<Standard>,
     Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F> + BlasEncodingOps<BE, F> + CKKSLinearTransformationOps<BE>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
 {
     let (base2k, meta): (Base2K, CoeffsMeta) = (params.base2k.into(), params.prec().into());
     let masked = BlasPlan::new(log_d).with_pt_algorithm(BlasPtAlgorithm::JklsGalois);
@@ -766,7 +766,7 @@ fn refill_matvec<BE, F, Rg: Ring>(module: &Module<BE>, layout: &BlasMatVecOperan
 where
     BE: TestContextBackend + BlasEncodingImpl<Rg>,
     Module<BE>: CKKSEncodingOps<BE, F, Rg> + BlasEncodingOps<BE, F, Rg> + CKKSLinearTransformationOps<BE, Rg>,
-    F: TestScalar + DiagonalArithmetic,
+    F: TestScalar,
 {
     let first: fn(usize, usize) -> f64 = |r, c| ((r * 3 + c) % 5) as f64 - 2.0;
     let second: fn(usize, usize) -> f64 = |r, c| ((r + c * 2) % 9) as f64 / 4.0 - 1.0;

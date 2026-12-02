@@ -11,13 +11,14 @@
 //! are kept, each under the Galois element `5^i` of the rotation by `i` slots
 //! ([`galois_of_rotation`]), in a map `5^i -> diag_i`. This module provides:
 //!
-//! - [`Diagonals<T>`] — the diagonal map over a *real* scalar `T`
-//!   (`f64`, `i64`, ...).
+//! - [`Diagonals<T>`]: the diagonal map over a scalar `T`
+//!   (`f64`, `i64`, a residue of `Z/q`, ...).
 //! - [`Evaluate`] — a trait abstracting "a diagonal map that can be evaluated
 //!   on a plaintext-domain input". Implemented here for [`Diagonals<T>`];
 //!   schemes whose slot domain is complex (CKKS) implement it for their own
 //!   complex wrapper (e.g. `poulpy_ckks::layouts::ComplexDiagonals`).
-//! - [`DiagonalArithmetic`] — the per-scalar arithmetic used by `evaluate`.
+//! - [`DiagonalRing`]: the scalar arithmetic `evaluate` and `from_slot_map` run, by a ring value: [`PlainRing`] for
+//!   a number, [`ZqRing`] for the residues of a modulus of `Z/q`.
 //!
 //! [`Diagonals<T>`] is strictly **one-dimensional** — it represents the matrix
 //! of a single slot vector of length `slots`. Multi-dimensional packings (e.g.
@@ -36,45 +37,80 @@
 //! that many slots, at a degree smaller by the factor `slots / v.len()`. Every
 //! reader indexes modulo the stored length.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    ops::{Mul, Sub},
+};
+
+use dashu_int::IBig;
+use num_traits::Zero;
+use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqMul, ZqSub};
 
 use super::{
     LinearTransformationLayout, LinearTransformationStrategy, galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
 };
 
-/// Element-wise arithmetic on the real scalar carried by [`Diagonals`].
-///
-/// Blanket-implemented for every numeric scalar that is `Clone` and supports
-/// `Zero` / `-` / `*` (which covers `f64`, `i64`, extended-precision floats such
-/// as `f128`, etc.), so the diagonal helpers are generic over the scheme's slot
-/// scalar without any per-type wiring.
-pub trait DiagonalArithmetic: Clone {
+/// The arithmetic of the scalar `T` a [`Diagonals`] map holds, done by a ring value: [`PlainRing`] for a number, a
+/// precomputed modulus of `Z/q` in a [`ZqRing`] for its residues, so a map holds
+/// the scalar itself and the ring carries what its arithmetic needs.
+pub trait DiagonalRing<T> {
     /// The additive identity.
-    fn zero() -> Self;
-    /// `self += rhs`.
-    fn add_assign(&mut self, rhs: &Self);
-    /// `self -= rhs`.
-    fn sub_assign(&mut self, rhs: &Self);
-    /// Returns `self * rhs`.
-    fn mul(&self, rhs: &Self) -> Self;
+    fn zero(&self) -> T;
+    /// `res += a`.
+    fn add_assign(&self, res: &mut T, a: &T);
+    /// `res -= a`.
+    fn sub_assign(&self, res: &mut T, a: &T);
+    /// Returns `a b`.
+    fn mul(&self, a: &T, b: &T) -> T;
 }
 
-impl<T> DiagonalArithmetic for T
+/// The arithmetic of a number (`f64`, `i64`, an extended-precision float), which needs nothing beside its values:
+/// every [`PlainScalar`], so a scalar holding heap storage takes a ring of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlainRing;
+
+/// A number [`PlainRing`] does the arithmetic of: `Copy`, with `Zero`, `-` and `*`, blanket-implemented, the bound of
+/// generic code over the real diagonal maps of a scheme.
+pub trait PlainScalar: Copy + Zero + Sub<Output = Self> + Mul<Output = Self> {}
+
+impl<T: Copy + Zero + Sub<Output = T> + Mul<Output = T>> PlainScalar for T {}
+
+impl<T: PlainScalar> DiagonalRing<T> for PlainRing {
+    fn zero(&self) -> T {
+        T::zero()
+    }
+    fn add_assign(&self, res: &mut T, a: &T) {
+        *res = *res + *a;
+    }
+    fn sub_assign(&self, res: &mut T, a: &T) {
+        *res = *res - *a;
+    }
+    fn mul(&self, a: &T, b: &T) -> T {
+        *a * *b
+    }
+}
+
+/// The arithmetic of residues `W` in `[0, q)` by their modulus, a precomputed `M` of `Z/q` a backend instantiates.
+///
+/// Every residue given to the ring, terms and inputs included, lies in `[0, q)`: a caller obligation, unchecked.
+#[derive(Clone, Debug)]
+pub struct ZqRing<M>(pub M);
+
+impl<W, M> DiagonalRing<W> for ZqRing<M>
 where
-    T: Clone + num_traits::Zero + core::ops::Sub<Output = T> + core::ops::Mul<Output = T>,
+    M: ZqAdd<W> + ZqSub<W> + ZqMul<W> + ZqFromIBig<W>,
 {
-    fn zero() -> Self {
-        <T as num_traits::Zero>::zero()
+    fn zero(&self) -> W {
+        self.0.zq_from_ibig(&IBig::ZERO)
     }
-    fn add_assign(&mut self, rhs: &Self) {
-        // `num_traits::Zero` implies `Add<Output = Self>`.
-        *self = self.clone() + rhs.clone();
+    fn add_assign(&self, res: &mut W, a: &W) {
+        *res = self.0.zq_add(res, a);
     }
-    fn sub_assign(&mut self, rhs: &Self) {
-        *self = self.clone() - rhs.clone();
+    fn sub_assign(&self, res: &mut W, a: &W) {
+        *res = self.0.zq_sub(res, a);
     }
-    fn mul(&self, rhs: &Self) -> Self {
-        self.clone() * rhs.clone()
+    fn mul(&self, a: &W, b: &W) -> W {
+        self.0.zq_mul(a, b)
     }
 }
 
@@ -85,17 +121,17 @@ where
 /// integer, scheme-specific permutations) share the same call shape:
 ///
 /// ```ignore
-/// let out = d.evaluate(input, strategy);
+/// let out = d.evaluate(input, strategy, &PlainRing);
 /// ```
 ///
-/// `In` / `Out` differ by flavor: real diagonals take `&[T]` → `Vec<T>`; the
+/// `In` / `Out` differ by flavor: [`Diagonals<T>`] takes `&[T]` → `Vec<T>`; the
 /// CKKS complex wrapper takes `(&[T], &[T])` → `(Vec<T>, Vec<T>)` so the same
 /// trait covers both.
-pub trait Evaluate<In, Out> {
-    /// Evaluates the linear transformation on `input`, following the BSGS
+pub trait Evaluate<In, Out, R> {
+    /// Evaluates the linear transformation on `input` with the scalar arithmetic of `ring`, following the BSGS
     /// `strategy` so the result matches the homomorphic engine bit-by-bit (up to
     /// scheme precision).
-    fn evaluate(&self, input: In, strategy: LinearTransformationStrategy) -> Out;
+    fn evaluate(&self, input: In, strategy: LinearTransformationStrategy, ring: &R) -> Out;
 }
 
 /// The non-zero generalized diagonals of a square slot-matrix linear map.
@@ -191,18 +227,23 @@ impl<T> Diagonals<T> {
     }
 }
 
-impl<T: DiagonalArithmetic> Diagonals<T> {
+impl<T: Clone> Diagonals<T> {
     /// The diagonals of the map whose output slot `i + q period` sums `w x[(j + q period) mod slots]` over the
     /// `terms` `(i, j, w)`, for every `q < slots / period`: a map that repeats under a common shift of its input and
     /// output by `period`, given by the terms of its first `period` outputs. Term `(i, j, w)` adds `w` at position `i`
-    /// of the diagonal of the rotation `(j - i) mod slots`, so terms on one entry add up. Every diagonal a term reaches
-    /// is stored over `period` slots, whatever its values.
+    /// of the diagonal of the rotation `(j - i) mod slots`, so terms on one entry add up, by the arithmetic of `ring`.
+    /// Every diagonal a term reaches is stored over `period` slots, whatever its values.
     ///
     /// # Panics
     ///
     /// When `slots` is not a power of two, `period` is zero or does not divide `slots`, or a term has `i >= period` or
     /// `j >= slots`.
-    pub fn from_slot_map(slots: usize, period: usize, terms: impl IntoIterator<Item = (usize, usize, T)>) -> Self {
+    pub fn from_slot_map<R: DiagonalRing<T>>(
+        slots: usize,
+        period: usize,
+        terms: impl IntoIterator<Item = (usize, usize, T)>,
+        ring: &R,
+    ) -> Self {
         let mut diagonals = Self::new(slots);
         assert!(
             period > 0 && slots.is_multiple_of(period),
@@ -211,11 +252,8 @@ impl<T: DiagonalArithmetic> Diagonals<T> {
         for (i, j, w) in terms {
             assert!(i < period && j < slots, "slot map term out of range");
             let offset = (j as i64 - i as i64).rem_euclid(slots as i64);
-            diagonals
-                .map
-                .entry(offset)
-                .or_insert_with(|| vec![<T as DiagonalArithmetic>::zero(); period])[i]
-                .add_assign(&w);
+            let diagonal = diagonals.map.entry(offset).or_insert_with(|| vec![ring.zero(); period]);
+            ring.add_assign(&mut diagonal[i], &w);
         }
         diagonals
     }
@@ -287,12 +325,12 @@ impl<T> Diagonals<T> {
     }
 }
 
-impl<'a, T: DiagonalArithmetic> Evaluate<&'a [T], Vec<T>> for Diagonals<T> {
+impl<'a, T: Clone, R: DiagonalRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonals<T> {
     /// Evaluates `M·input` in the clear (the raw `slots × slots` matrix-vector
     /// product), mirroring the homomorphic BSGS schedule (`strategy`) so the
     /// result matches a homomorphic evaluation of the same transform. `input`
     /// has length [`Self::slots`].
-    fn evaluate(&self, input: &'a [T], strategy: LinearTransformationStrategy) -> Vec<T> {
+    fn evaluate(&self, input: &'a [T], strategy: LinearTransformationStrategy, ring: &R) -> Vec<T> {
         let slots = self.slots;
         assert_eq!(input.len(), slots, "input length must equal slots");
         let index = LinearTransformationLayout {
@@ -302,13 +340,14 @@ impl<'a, T: DiagonalArithmetic> Evaluate<&'a [T], Vec<T>> for Diagonals<T> {
         }
         .index();
 
-        let mut out = vec![T::zero(); slots];
-        let mut buff = vec![T::zero(); slots];
-        let mut rot_in = vec![T::zero(); slots];
-        let mut rot_diag = vec![T::zero(); slots];
+        let zero: T = ring.zero();
+        let mut out = vec![zero.clone(); slots];
+        let mut buff = vec![zero.clone(); slots];
+        let mut rot_in = vec![zero.clone(); slots];
+        let mut rot_diag = vec![zero.clone(); slots];
 
         for (g, &giant) in index.giant_galois.iter().enumerate() {
-            buff.iter_mut().for_each(|x| *x = T::zero());
+            buff.fill(zero.clone());
             for &baby in &index.index[g] {
                 let diag = self
                     .get(galois_compose(giant, baby))
@@ -316,15 +355,13 @@ impl<'a, T: DiagonalArithmetic> Evaluate<&'a [T], Vec<T>> for Diagonals<T> {
                 Self::rotate_slots_into(input, baby, &mut rot_in);
                 Self::rotate_slots_into(diag, galois_inverse(giant), &mut rot_diag);
                 for j in 0..slots {
-                    let mut p = rot_in[j].clone();
-                    p = p.mul(&rot_diag[j]);
-                    buff[j].add_assign(&p);
+                    ring.add_assign(&mut buff[j], &ring.mul(&rot_in[j], &rot_diag[j]));
                 }
             }
             // Giant rotation, folded straight into the output.
             let giant_rot = galois_rotation(giant, slots) as usize;
             for j in 0..slots {
-                out[j].add_assign(&buff[(j + giant_rot) % slots]);
+                ring.add_assign(&mut out[j], &buff[(j + giant_rot) % slots]);
             }
         }
         out
@@ -367,7 +404,7 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
         ] {
-            let got = d.evaluate(&v, strategy);
+            let got = d.evaluate(&v, strategy, &PlainRing);
             for (a, b) in got.iter().zip(&want) {
                 assert!((a - b).abs() < 1e-9, "{strategy:?}: {got:?} != {want:?}");
             }
@@ -396,7 +433,7 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
         ] {
-            assert_eq!(d.evaluate(&v, strategy), want, "{strategy:?}");
+            assert_eq!(d.evaluate(&v, strategy, &PlainRing), want, "{strategy:?}");
         }
     }
 
@@ -404,16 +441,79 @@ mod tests {
     fn from_slot_map_matches_matvec() {
         // Two terms on entry (1, 5) add up, and the zero term stores diagonal 1 all the same.
         let terms = [(0, 3, 2), (1, 5, 4), (1, 5, -1), (2, 2, 7), (5, 0, 3), (7, 1, -2), (6, 7, 0)];
-        let d = Diagonals::from_slot_map(8, 8, terms);
+        let d = Diagonals::from_slot_map(8, 8, terms, &PlainRing);
         assert_eq!(d.galois(), (0..5).map(galois_of_rotation).collect::<Vec<_>>());
         assert!(d.galois().iter().all(|&p| d.period(p) == Some(8)));
         assert_evaluates(&d, &dense_of(8, 8, &terms));
     }
 
+    /// Arithmetic modulo an odd `q` below `2^31`, on `u64` residues.
+    struct SmallModulus(u64);
+
+    impl ZqAdd<u64> for SmallModulus {
+        fn zq_add(&self, a: &u64, b: &u64) -> u64 {
+            (a + b) % self.0
+        }
+    }
+
+    impl ZqSub<u64> for SmallModulus {
+        fn zq_sub(&self, a: &u64, b: &u64) -> u64 {
+            (a + self.0 - b) % self.0
+        }
+    }
+
+    impl ZqMul<u64> for SmallModulus {
+        fn zq_mul(&self, a: &u64, b: &u64) -> u64 {
+            (a * b) % self.0
+        }
+    }
+
+    impl ZqFromIBig<u64> for SmallModulus {
+        fn zq_from_ibig(&self, value: &IBig) -> u64 {
+            let q = IBig::from(self.0);
+            u64::try_from(((value % &q) + &q) % &q).expect("a residue fits the word")
+        }
+    }
+
+    /// A map over the residues of a modulus evaluates as the integer map reduced modulo it, on every strategy.
+    #[test]
+    fn residue_diagonals_evaluate_as_the_integer_map() {
+        let q: u64 = 65537;
+        let ring = ZqRing(SmallModulus(q));
+        let residue = |x: i64| x.rem_euclid(q as i64) as u64;
+        let terms = [
+            (0, 3, 2i64),
+            (1, 5, 40000),
+            (1, 5, -1),
+            (2, 2, 7),
+            (5, 0, 30000),
+            (7, 1, -2),
+            (6, 7, 0),
+        ];
+        let integers = Diagonals::from_slot_map(8, 8, terms, &PlainRing);
+        let residues = Diagonals::from_slot_map(8, 8, terms.map(|(i, j, w)| (i, j, residue(w))), &ring);
+        let input: Vec<i64> = (0..8).map(|j| 9000 * j - 31000).collect();
+        let input_residues: Vec<u64> = input.iter().map(|&x| residue(x)).collect();
+        for strategy in [
+            LinearTransformationStrategy::Direct,
+            LinearTransformationStrategy::Bsgs { giant_step: 2 },
+            LinearTransformationStrategy::Bsgs { giant_step: 4 },
+            LinearTransformationStrategy::BsgsPowersOfTwo { giant_step: 2 },
+            LinearTransformationStrategy::Hypercube,
+        ] {
+            let want: Vec<u64> = integers
+                .evaluate(&input, strategy, &PlainRing)
+                .into_iter()
+                .map(residue)
+                .collect();
+            assert_eq!(residues.evaluate(&input_residues, strategy, &ring), want, "{strategy:?}");
+        }
+    }
+
     #[test]
     fn from_slot_map_repeats_over_the_period() {
         let terms = [(0, 1, 5), (1, 11, -3), (2, 2, 1), (3, 7, 2)];
-        let d = Diagonals::from_slot_map(16, 4, terms);
+        let d = Diagonals::from_slot_map(16, 4, terms, &PlainRing);
         assert!(d.galois().iter().all(|&p| d.period(p) == Some(4)));
         assert_evaluates(&d, &dense_of(16, 4, &terms));
     }
@@ -438,7 +538,7 @@ mod tests {
         assert_eq!(d.get(rot(5)), Some(&vec![6; 4]));
         assert_evaluates(&d, &m);
 
-        let mut powers = Diagonals::from_slot_map(16, 16, (0..16).map(|i| (i, (i + 3) % 16, (i % 4) as i64)));
+        let mut powers = Diagonals::from_slot_map(16, 16, (0..16).map(|i| (i, (i + 3) % 16, (i % 4) as i64)), &PlainRing);
         powers.shrink_period();
         assert_eq!(powers.get(rot(3)), Some(&vec![0, 1, 2, 3]));
 
@@ -450,25 +550,25 @@ mod tests {
     #[test]
     #[should_panic(expected = "slot map period must divide the slots")]
     fn from_slot_map_rejects_a_period_not_dividing_the_slots() {
-        Diagonals::from_slot_map(16, 5, [(0, 0, 1i64)]);
+        Diagonals::from_slot_map(16, 5, [(0, 0, 1i64)], &PlainRing);
     }
 
     #[test]
     #[should_panic(expected = "slot map period must divide the slots")]
     fn from_slot_map_rejects_a_zero_period() {
-        Diagonals::from_slot_map(16, 0, [(0, 0, 1i64)]);
+        Diagonals::from_slot_map(16, 0, [(0, 0, 1i64)], &PlainRing);
     }
 
     #[test]
     #[should_panic(expected = "slot map term out of range")]
     fn from_slot_map_rejects_an_output_past_the_period() {
-        Diagonals::from_slot_map(16, 4, [(4, 0, 1i64)]);
+        Diagonals::from_slot_map(16, 4, [(4, 0, 1i64)], &PlainRing);
     }
 
     #[test]
     #[should_panic(expected = "slot map term out of range")]
     fn from_slot_map_rejects_an_input_past_the_slots() {
-        Diagonals::from_slot_map(16, 4, [(0, 16, 1i64)]);
+        Diagonals::from_slot_map(16, 4, [(0, 16, 1i64)], &PlainRing);
     }
 
     #[test]
@@ -489,7 +589,7 @@ mod tests {
             LinearTransformationStrategy::Direct,
             LinearTransformationStrategy::Bsgs { giant_step: 2 },
         ] {
-            let got = dt.evaluate(&v, strategy);
+            let got = dt.evaluate(&v, strategy, &PlainRing);
             for (a, b) in got.iter().zip(&want) {
                 assert!((a - b).abs() < 1e-9, "{strategy:?}: {got:?} != {want:?}");
             }

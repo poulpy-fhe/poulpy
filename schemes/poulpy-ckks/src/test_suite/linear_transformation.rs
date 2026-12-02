@@ -8,6 +8,7 @@
 //! which the homomorphic engine must match up to CKKS precision.
 
 use crate::api::CKKSEncodingOps;
+use poulpy_core::layouts::PlainRing;
 use poulpy_core::test_suite::keys::TransformKeys;
 use std::collections::{HashMap, HashSet};
 
@@ -193,7 +194,7 @@ where
         module.ckks_linear_transformation_eval_self_into(&mut ct_left, &ct, &prepared_left, &atks, s)
     })
     .unwrap();
-    let (want_left_re, want_left_im) = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let (want_left_re, want_left_im) = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     assert_decrypt_precision(
         "linear_transformation_B_times_a",
         &params,
@@ -234,7 +235,7 @@ where
     .unwrap();
     let mut b_t = b.clone();
     b_t.transpose();
-    let (want_right_re, want_right_im) = b_t.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+    let (want_right_re, want_right_im) = b_t.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
     assert_decrypt_precision(
         "linear_transformation_a_times_B",
         &params,
@@ -365,7 +366,7 @@ pub fn test_linear_transformation_sum<BE, F, E>(
     );
     let (want_re, want_im) = terms
         .iter()
-        .map(|&(s, l)| bs[l].evaluate((inputs[s].0.as_slice(), inputs[s].1.as_slice()), strategy))
+        .map(|&(s, l)| bs[l].evaluate((inputs[s].0.as_slice(), inputs[s].1.as_slice()), strategy, &PlainRing))
         .reduce(|(re, im), (re_t, im_t)| want_add(&re, &im, &re_t, &im_t))
         .unwrap();
     assert_decrypt_precision(
@@ -1450,7 +1451,7 @@ pub fn test_linear_transformation_ct<BE, F, E>(
             module.ckks_linear_transformation_eval_into(&mut dst, &src, &babies, &prepared, &keys, s)
         })
         .unwrap();
-        let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy);
+        let want = b.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
         secret.assert_transform(&label, &dst, src_k, &[&src], &[first], &want, &mut scratch.borrow());
         let have = snapshot::<BE, _, Standard>(&dst);
 
@@ -1669,7 +1670,7 @@ pub fn test_linear_transformation_sum_ct<BE, F, E>(
     let want = inputs
         .iter()
         .zip(&bs)
-        .map(|((re, im), b)| b.evaluate((re.as_slice(), im.as_slice()), strategy))
+        .map(|((re, im), b)| b.evaluate((re.as_slice(), im.as_slice()), strategy, &PlainRing))
         .reduce(|(re, im), (re_t, im_t)| want_add(&re, &im, &re_t, &im_t))
         .unwrap();
     secret.assert_transform(

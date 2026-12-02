@@ -79,7 +79,7 @@ pub fn zq_intt_portable<const L: usize>(table: &ZqINTTTable<[u64; L]>, data: &mu
 /// multiplication (CIOS): `q_neg_inv = -q^(-1) mod 2^64`. The running sum stays below `2q`,
 /// in `L` words and a carry word.
 #[inline(always)]
-fn mont_mul<const L: usize>(a: &[u64; L], b: &[u64; L], q: &[u64; L], q_neg_inv: u64) -> [u64; L] {
+pub(super) fn mont_mul<const L: usize>(a: &[u64; L], b: &[u64; L], q: &[u64; L], q_neg_inv: u64) -> [u64; L] {
     let mut t: [u64; L] = [0; L];
     let mut top: u64 = 0;
     for &b_i in b {
@@ -105,14 +105,14 @@ fn mont_mul<const L: usize>(a: &[u64; L], b: &[u64; L], q: &[u64; L], q_neg_inv:
 
 /// `u + v mod q` for `u, v` in `[0, q)`.
 #[inline(always)]
-fn add_mod<const L: usize>(u: &[u64; L], v: &[u64; L], q: &[u64; L]) -> [u64; L] {
+pub(super) fn add_mod<const L: usize>(u: &[u64; L], v: &[u64; L], q: &[u64; L]) -> [u64; L] {
     let (sum, carry): ([u64; L], bool) = add(u, v);
     if carry || !less(&sum, q) { sub(&sum, q).0 } else { sum }
 }
 
 /// `u - v mod q` for `u, v` in `[0, q)`.
 #[inline(always)]
-fn sub_mod<const L: usize>(u: &[u64; L], v: &[u64; L], q: &[u64; L]) -> [u64; L] {
+pub(super) fn sub_mod<const L: usize>(u: &[u64; L], v: &[u64; L], q: &[u64; L]) -> [u64; L] {
     let (diff, borrow): ([u64; L], bool) = sub(u, v);
     if borrow { add(&diff, q).0 } else { diff }
 }

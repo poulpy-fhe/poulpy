@@ -10,7 +10,9 @@
 //! `enable-bin-fhe` and `enable-mhe` each imply it and register the CKKS,
 //! binary-FHE and multiparty ones, the multiparty ones on the standard ring only.
 //! `enable-blas` implies `enable-ckks` and wires the oracle backends into `poulpy-blas`.
-//! [`ZqOracle`] is the direct negacyclic NTT over `Z/q` behind the HAL `Zq*` traits.
+//! [`ZqOracle`] is the direct negacyclic NTT over `Z/q` behind `ZqNTT`, `ZqINTT` and `ZqNew`, and
+//! [`ZqModulusOracle`] the exact modular arithmetic of `UBig` residues behind `ZqAdd`, `ZqSub`,
+//! `ZqMul`, `ZqFromIBig`, `ZqToIBig` and `ZqModulusNew`.
 
 mod backend;
 #[cfg(feature = "enable-bin-fhe")]
@@ -54,7 +56,7 @@ pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};
 pub use ring::OracleRing;
-pub use zq::ZqOracle;
+pub use zq::{ZqModulusOracle, ZqOracle};
 
 #[cfg(feature = "enable-ckks")]
 pub use ckks_fft::EncodingFft;

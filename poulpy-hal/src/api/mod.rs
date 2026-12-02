@@ -131,6 +131,9 @@
 //! - For a transform over `Z/q`, `n` is the table degree returned by `n()`, and
 //!   `q` and `psi` are the odd modulus and the root, with `psi^n = -1 mod q`,
 //!   the table was built for.
+//! - For the arithmetic over `Z/q`, `q` is the odd modulus the precomputed
+//!   modulus was built for, a residue is an integer in `[0, q)`, and
+//!   `x mod q` is the residue congruent to the integer `x`.
 //!
 //! # Canonical form
 //!
