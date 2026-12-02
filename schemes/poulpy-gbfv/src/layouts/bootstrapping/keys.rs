@@ -26,7 +26,7 @@
 //! [`ValidateSecurity`](poulpy_core::security::ValidateSecurity), as the CKKS bootstrapping keys
 //! do: it lists every key under the secret its samples are encrypted with
 //! ([`GBFVBootstrappingSecrets`]), which
-//! `keys_layout.validate_security_128(&secrets, &RlweParams)` checks against core's 128-bit
+//! `keys_layout.validate_security_128(secrets)` checks against core's 128-bit
 //! table. The validation is opt-in: key generation checks nothing.
 
 use std::{
@@ -53,7 +53,7 @@ use poulpy_core::{
             GLWETensorKeyPreparedToBackendRef,
         },
     },
-    security::{Modulus, SecretSpec, ValidateSecurity},
+    security::{Modulus, SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -130,9 +130,9 @@ pub struct GBFVBootstrappingKeysLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingSecrets {
     /// The secret of the ciphertexts and of every key but the dense-to-sparse one.
-    pub dense: SecretSpec,
+    pub dense: SecretDescription,
     /// The secret of the dense-to-sparse key.
-    pub sparse: SecretSpec,
+    pub sparse: SecretDescription,
 }
 
 /// Every key, under the secret its samples are encrypted with, as for the CKKS bootstrapping
@@ -581,7 +581,7 @@ mod tests {
         layouts::{
             Base2K, Degree, Dnum, GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, Rank, TorusPrecision,
         },
-        security::{RlweParams, SecretSpec, ValidateSecurity},
+        security::{SecretDescription, ValidateSecurity},
     };
 
     use super::{GBFVBootstrappingKeysLayout, GBFVBootstrappingSecrets};
@@ -632,8 +632,8 @@ mod tests {
     #[test]
     fn keys_validate_under_their_secrets() {
         let secrets = GBFVBootstrappingSecrets {
-            dense: SecretSpec::new(1 << 14, Distribution::TernaryFixed(1024)),
-            sparse: SecretSpec::new(1 << 14, Distribution::TernaryFixed(32)),
+            dense: SecretDescription::new(1 << 14, Distribution::TernaryFixed(1024)),
+            sparse: SecretDescription::new(1 << 14, Distribution::TernaryFixed(32)),
         };
         let moduli = keys(5, 3).moduli(&secrets);
         let listed: Vec<(&str, usize)> = moduli.iter().map(|m| (m.what, m.log_q)).collect();
@@ -646,8 +646,8 @@ mod tests {
                 ("sparse-to-dense key", 408)
             ]
         );
-        assert_eq!(keys(5, 3).validate_security_128(&secrets, &RlweParams), Ok(()));
-        let exceeded = |layout: GBFVBootstrappingKeysLayout| match layout.validate_security_128(&secrets, &RlweParams) {
+        assert_eq!(keys(5, 3).validate_security_128(secrets), Ok(()));
+        let exceeded = |layout: GBFVBootstrappingKeysLayout| match layout.validate_security_128(secrets) {
             Err(CoreError::SecurityBoundExceeded { what, .. }) => what,
             other => panic!("accepted or refused otherwise: {other:?}"),
         };

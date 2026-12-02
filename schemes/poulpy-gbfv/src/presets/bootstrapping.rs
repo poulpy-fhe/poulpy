@@ -4,7 +4,7 @@
 //! `[4, 5, 5]`, the noise bound `K = 15` of the digit extraction and secrets of Hamming weight
 //! 1024 and 32.
 //!
-//! Every set keeps 128 bits of security against core's table ([`RlweParams`]):
+//! Every set keeps 128 bits of security against core's table ([`RlweParams`](poulpy_core::security::RlweParams)):
 //! [`GBFVBootstrappingPreset::keys_layout`] checks the ciphertexts and every key under the dense
 //! secret, within 424 bits, and the dense-to-sparse key under the sparse one, within 77.
 //!
@@ -47,7 +47,7 @@ use poulpy_core::{
         Dnum, GGLWELayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, Rank,
         TorusPrecision,
     },
-    security::{RlweParams, SecretSpec, ValidateSecurity},
+    security::{SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::layouts::Module;
 
@@ -343,8 +343,8 @@ impl GBFVBootstrappingPreset {
     pub fn secrets(&self) -> GBFVBootstrappingSecrets {
         let n: usize = 1 << self.log_n;
         GBFVBootstrappingSecrets {
-            dense: SecretSpec::new(n, Distribution::TernaryFixed(self.dense_hamming_weight)),
-            sparse: SecretSpec::new(n, Distribution::TernaryFixed(self.sparse_hamming_weight)),
+            dense: SecretDescription::new(n, Distribution::TernaryFixed(self.dense_hamming_weight)),
+            sparse: SecretDescription::new(n, Distribution::TernaryFixed(self.sparse_hamming_weight)),
         }
     }
 
@@ -418,10 +418,10 @@ impl GBFVBootstrappingPreset {
         if self.secure {
             let secrets: GBFVBootstrappingSecrets = self.secrets();
             layout
-                .validate_security_128(&secrets.dense, &RlweParams)
+                .validate_security_128(secrets.dense)
                 .map_err(|e| anyhow!("ciphertexts below 128 bits of security: {e}"))?;
             keys_layout
-                .validate_security_128(&secrets, &RlweParams)
+                .validate_security_128(secrets)
                 .map_err(|e| anyhow!("keys below 128 bits of security: {e}"))?;
         }
         Ok(keys_layout)

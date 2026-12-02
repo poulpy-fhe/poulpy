@@ -11,7 +11,7 @@ use poulpy_core::{
         Base2K, Degree, Dnum, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToBackendMut,
         IntPolyInfos, LWEInfos, Parity, Rank, TorusPrecision,
     },
-    security::{RlweParams, SecretSpec, ValidateSecurity},
+    security::{SecretDescription, ValidateSecurity},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::Module;
@@ -144,13 +144,13 @@ where
 
     // 128 bits of security against core's table, as the CKKS presets validate: the ciphertexts
     // and every key under the dense secret, the dense-to-sparse key under the sparse one.
-    let dense = SecretSpec::of(&raw);
+    let dense = SecretDescription::from(&raw);
     let secrets = GBFVBootstrappingSecrets {
         dense,
-        sparse: SecretSpec::new(n, Distribution::TernaryFixed(preset.sparse_hamming_weight())),
+        sparse: SecretDescription::new(n, Distribution::TernaryFixed(preset.sparse_hamming_weight())),
     };
-    layout.validate_security_128(&dense, &RlweParams).unwrap();
-    boot.keys_layout.validate_security_128(&secrets, &RlweParams).unwrap();
+    layout.validate_security_128(dense).unwrap();
+    boot.keys_layout.validate_security_128(secrets).unwrap();
     let start = std::time::Instant::now();
     let bytes: usize = boot.setup.generate_keys_tmp_bytes(module, &boot.keys_layout);
     let set = module.bootstrapping_keys(&boot.setup, &raw, &boot.keys_layout, bytes, 0xD5);

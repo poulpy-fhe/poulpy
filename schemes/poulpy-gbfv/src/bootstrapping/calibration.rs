@@ -73,7 +73,7 @@ pub struct GBFVBootstrappingCalibration {
     pub combined_tolerance_bits: f64,
     /// The distribution of the application's dense secret, which the throwaway secrets are drawn
     /// from: the noise, and so the schedule, depends on it. Pass the distribution the
-    /// application's secret records (`SecretSpec::of(&sk).dist`).
+    /// application's secret records (`SecretDescription::from(&sk).dist`).
     pub dense: Distribution,
     /// The sparse precision of the inner product the bootstrapping runs with.
     pub sparse_k: TorusPrecision,
