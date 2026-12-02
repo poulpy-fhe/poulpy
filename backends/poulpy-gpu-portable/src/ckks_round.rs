@@ -14,8 +14,9 @@ use crate::{
     NTT4x30Gpu,
     hal_impl::{column_mut, column_ref},
     module::handle,
+    ntt4x30::Consts,
     runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch},
-    znx::{Column, KERNEL_RADIX, geometry, normalize_limbs_unit},
+    znx::{Column, KERNEL_RADIX, UNIT_LIMBS, geometry, normalize_unit, uniform_columns},
 };
 
 /// Tables `inverse[..period] ++ U[..period]` keyed by the ring's wire tag and the shaping
@@ -148,6 +149,8 @@ fn round_kernel(
     res: &mut [u64],
     a: &[u64],
     table: &[u64],
+    // Not read: the helper's transform operand.
+    unused: &[u32],
     n: u32,
     cols: u32,
     res_base: u32,
@@ -175,6 +178,7 @@ fn round_kernel(
     extra_limb: u32,
     extra_shift: u32,
     #[comptime] group: u32,
+    #[comptime] consts: Consts,
 ) {
     let mut values = Shared::<[u32]>::new_slice(comptime!(2usize * group as usize));
     let l = UNIT_POS;
@@ -192,9 +196,9 @@ fn round_kernel(
 
     let mut c = 0u64;
     if active {
-        c = normalize_limbs_unit(
-            res, a, i, res_at, res_stride, res_size, a_at, a_stride, a_size, a_base2k, lambda, 1u32, 0u32, low_drop, low_insert,
-            a_size, 0u64, 0u64, false,
+        c = normalize_unit(
+            res, a, unused, i, res_at, res_stride, res_size, a_at, a_stride, a_size, a_size, a_base2k, lambda, 1u32, 0u32,
+            low_drop, low_insert, a_size, 0u64, 0u64, n, 1u32, 0u32, 0u32, 0u32, false, consts, UNIT_LIMBS, false,
         );
     }
     values[l as usize] = u32::cast_from(c);
@@ -222,15 +226,17 @@ fn round_kernel(
             extra_hi = (extra_hi << extra_shift as u64) | (negated >> (64u32 - extra_shift) as u64);
             extra_lo = negated << extra_shift as u64;
         }
-        normalize_limbs_unit(
+        normalize_unit(
             res,
             a,
+            unused,
             i,
             res_at,
             res_stride,
             res_size,
             a_at,
             a_stride,
+            a_size,
             a_size,
             a_base2k,
             res_base2k,
@@ -241,6 +247,14 @@ fn round_kernel(
             extra_limb,
             extra_lo,
             extra_hi,
+            n,
+            1u32,
+            0u32,
+            0u32,
+            0u32,
+            false,
+            consts,
+            UNIT_LIMBS,
             true,
         );
     }
@@ -266,25 +280,6 @@ fn shaping_table<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, profi
         )
         .expect("shaping table cache");
     table.view().binding().expect("shaping table storage")
-}
-
-/// The columns `0..cols` of an operand as `(first, step)` when they lie `step` words apart with one limb stride.
-fn uniform_columns(columns: &[Column]) -> Option<(&Column, u32)> {
-    let first = columns.first()?;
-    let step = columns.get(1).map_or(Some(0), |second| second.base.checked_sub(first.base))?;
-    columns
-        .iter()
-        .enumerate()
-        .all(|(col, column)| {
-            column.stride == first.stride
-                && column.binding.id == first.binding.id
-                && u32::try_from(col)
-                    .ok()
-                    .and_then(|col| col.checked_mul(step))
-                    .and_then(|at| first.base.checked_add(at))
-                    == Some(column.base)
-        })
-        .then_some((first, step))
 }
 
 unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<R> for NTT4x30Gpu<RT> {
@@ -371,6 +366,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<R>
         };
         let _access = access::shared();
         let table = shaping_table(module, profile);
+        let unused = handle(module)
+            .tables::<R>()
+            .of(n)
+            .twiddles
+            .view()
+            .binding()
+            .expect("transform tables hold storage");
         let source_bits = a.size() * a_base2k;
         let (_, _, low_drop, low_insert) = geometry(1, lambda, lambda, res_k as i64, source_bits);
         let (active_size, precision_padding, drop, insert) = geometry(res.size(), res_base2k, res_k, 0, source_bits);
@@ -380,13 +382,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<R>
         let extra_shift = a_base2k * (extra_limb + 1) - position;
         launch!(
             RT, Label::ShapingRound, cols * n * (2 * a.size() + res.size()) * 8 + 2 * terms * 8, round_kernel, (cols * n, RT::GROUP, RT::GROUP);
-            [target.binding => u64, source.binding => u64, table => u64];
+            [target.binding => u64, source.binding => u64, table => u64, unused => u32];
             [
                 n as u32, cols as u32, target.base, res_col, target.stride, res.size() as u32, source.base, a_col, source.stride,
                 a.size() as u32, a_base2k as u32, res_base2k as u32, table.base::<u64>(), terms as u32, lambda as u32, low_drop,
                 low_insert, active_size, precision_padding, drop, insert, extra_limb as u32, extra_shift as u32
             ];
-            [RT::GROUP]
+            [RT::GROUP, Consts::get()]
         );
     }
 }

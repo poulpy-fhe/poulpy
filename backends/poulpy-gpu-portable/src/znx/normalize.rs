@@ -454,16 +454,25 @@ fn normalize_kernel(
     }
 }
 
-/// Coefficient `i` of [`normalize_kernel`] over the `i64` limbs of `a` (one word per coefficient, no reflection), with
-/// the 128-bit two's complement value `(extra_lo, extra_hi)` added to limb `extra_limb` as it is read: the same bit
-/// stream, rounding and digit emission. With `write`, the digits go to `res` as the kernel writes them; it returns the
-/// last digit emitted, the most significant.
+/// [`normalize_unit`] reads the `i64` limbs of `a`, one word per coefficient, the 128-bit `(extra_lo, extra_hi)`
+/// added to limb `extra_limb`.
+pub(crate) const UNIT_LIMBS: u32 = 0;
+/// [`normalize_unit`] reads the image of an inverse transform under `X -> X^p`: limb `l` of coefficient `i` is
+/// `sign * (crt(dft, l, index) + [before] a[first, l, index]) + a[a_base, l, i]`, for the `index` and `sign` of
+/// output `i` under the gather `i * mul mod 2n` (`mul = p^-1`), the terms of `a` only on its first `a_size` limbs.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) const UNIT_AUTOMORPHISM: u32 = 1;
+
+/// Coefficient `i` of [`normalize_kernel`] over `size` source limbs, read as `source` says
+/// ([`UNIT_LIMBS`] or [`UNIT_AUTOMORPHISM`]): the same bit stream, rounding and digit emission. With `write`, the
+/// digits go to `res` as the kernel writes them; it returns the last digit emitted, the most significant.
 #[cube]
-#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 #[allow(clippy::too_many_arguments, unused_assignments)]
-pub(crate) fn normalize_limbs_unit(
+pub(crate) fn normalize_unit(
     res: &mut [u64],
     a: &[u64],
+    dft: &[u32],
     i: u32,
     res_base: u32,
     res_stride: u32,
@@ -471,6 +480,7 @@ pub(crate) fn normalize_limbs_unit(
     a_base: u32,
     a_stride: u32,
     a_size: u32,
+    size: u32,
     a_base2k: u32,
     res_base2k: u32,
     active_size: u32,
@@ -480,13 +490,25 @@ pub(crate) fn normalize_limbs_unit(
     extra_limb: u32,
     extra_lo: u64,
     extra_hi: u64,
+    n: u32,
+    mul: u32,
+    dft_base: u32,
+    dft_stride: u32,
+    first: u32,
+    before: bool,
+    #[comptime] c: Consts,
+    #[comptime] source: u32,
     #[comptime] write: bool,
 ) -> u64 {
     let ab = a_base2k as u64;
     let ab_up = 64u64 - ab;
     let mask = (1u64 << ab) - 1u64;
     let ones = 0xFFFF_FFFF_FFFF_FFFFu64;
-    let mut left = a_size;
+    // The coefficient output `i` gathers, and whether it wraps past `X^n = -1`.
+    let s = (i * mul) & (2u32 * n - 1u32);
+    let index = s & (n - 1u32);
+    let negate = s >= n;
+    let mut left = size;
     let mut carry_lo = 0u64;
     let mut carry_hi = 0u64;
     let mut pending = 0u64;
@@ -527,15 +549,41 @@ pub(crate) fn normalize_limbs_unit(
                 let shifted = shift_right(carry_lo, carry_hi, ab, ab_up);
                 if left != 0u32 {
                     left -= 1u32;
-                    let mut x_lo = a[(a_base + left * a_stride + i) as usize];
-                    let mut x_hi = 0u64 - (x_lo >> 63u64);
-                    if left == extra_limb {
-                        let sum = x_lo + extra_lo;
-                        x_hi += extra_hi;
-                        if sum < x_lo {
-                            x_hi += 1u64;
+                    let mut x_lo = 0u64;
+                    let mut x_hi = 0u64;
+                    if comptime!(source == UNIT_LIMBS) {
+                        x_lo = a[(a_base + left * a_stride + i) as usize];
+                        x_hi = 0u64 - (x_lo >> 63u64);
+                        if left == extra_limb {
+                            let sum = x_lo + extra_lo;
+                            x_hi += extra_hi;
+                            if sum < x_lo {
+                                x_hi += 1u64;
+                            }
+                            x_lo = sum;
                         }
-                        x_lo = sum;
+                    } else {
+                        let value = crt_at(dft, dft_base + left * dft_stride, index, n, c);
+                        x_lo = value.0;
+                        x_hi = value.1;
+                        let added = left < a_size;
+                        if before && added {
+                            let sum = add_word(x_lo, x_hi, a[(first + left * a_stride + index) as usize]);
+                            x_lo = sum.0;
+                            x_hi = sum.1;
+                        }
+                        if negate {
+                            x_hi = 0u64 - x_hi;
+                            if x_lo != 0u64 {
+                                x_hi -= 1u64;
+                            }
+                            x_lo = 0u64 - x_lo;
+                        }
+                        if added {
+                            let sum = add_word(x_lo, x_hi, a[(a_base + left * a_stride + i) as usize]);
+                            x_lo = sum.0;
+                            x_hi = sum.1;
+                        }
                     }
                     let next = absorb(x_lo, x_hi, carry_lo, shifted.0, shifted.1, ab, ab_up, mask);
                     carry_lo = next.0;

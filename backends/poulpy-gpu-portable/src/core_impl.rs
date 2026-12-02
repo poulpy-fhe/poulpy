@@ -890,7 +890,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> SamplingImpl<R> for NTT4x30Gpu<RT> {
 /// take a concrete backend type and expand once per ring: one invocation per runtime.
 macro_rules! impl_core {
     ($be:ty) => {
-        ::poulpy_core::impl_automorphism_reference_full!($be);
+        $crate::core_automorphism::impl_automorphism!($be);
         ::poulpy_core::impl_decompression_reference_full!($be);
         ::poulpy_core::impl_decryption_reference_full!($be);
         ::poulpy_core::impl_ggsw_conversion_reference_full!($be);

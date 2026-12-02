@@ -150,6 +150,8 @@ labels! {
     ShapingCorrection => "ckks.shaping_correction",
     #[cfg(feature = "enable-ckks")]
     ShapingRound => "ckks.shaping_round",
+    #[cfg(feature = "enable-core")]
+    AutomorphismAdd => "glwe.automorphism_add",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",

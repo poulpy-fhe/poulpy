@@ -18,7 +18,7 @@ pub(crate) enum Map {
 }
 
 /// Inverse of the odd `p` modulo the power of two `modulus`.
-fn inverse_odd(p: i64, modulus: u64) -> u32 {
+pub(crate) fn inverse_odd(p: i64, modulus: u64) -> u32 {
     assert!(p & 1 == 1, "p must be odd");
     let p = (p as u64) & (modulus - 1);
     // Newton iteration doubles the number of correct low bits each step.
