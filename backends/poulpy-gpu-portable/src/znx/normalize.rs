@@ -12,7 +12,7 @@
 //! significant one, each centered by the carry of the previous.
 
 use cubecl::prelude::*;
-use poulpy_hal::layouts::wipe_bytes;
+use poulpy_hal::wipe_bytes;
 
 use super::{Column, products::const_product};
 use crate::{

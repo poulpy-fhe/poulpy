@@ -59,7 +59,7 @@ impl<const ID: u8> Backend for HostVecBackend<ID> {
     }
 
     fn wipe_view(buf: &mut Self::BufMut<'_>) {
-        poulpy_hal::layouts::wipe_bytes(buf);
+        poulpy_hal::wipe_bytes(buf);
     }
     fn len_bytes(buf: &Self::OwnedBuf) -> usize {
         buf.len()

@@ -233,7 +233,7 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// Zeroes every byte of a mutable view, even when the view is released
     /// right after and never read again.
     ///
-    /// A host backend calls [`wipe_bytes`](crate::layouts::wipe_bytes): a
+    /// A host backend calls [`wipe_bytes`](crate::wipe_bytes): a
     /// plain fill is a dead store the compiler may remove. A device backend
     /// orders the erasure before every later use or release of the storage.
     fn wipe_view(buf: &mut Self::BufMut<'_>);

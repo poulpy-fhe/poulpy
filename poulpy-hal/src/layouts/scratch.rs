@@ -1,29 +1,6 @@
-use std::{
-    marker::PhantomData,
-    ptr::NonNull,
-    sync::atomic::{Ordering, compiler_fence},
-};
+use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::Backend;
-
-/// Zeroes host bytes with volatile stores, which dead-store elimination keeps.
-///
-/// The fence keeps later memory accesses after the erasure. Other copies of
-/// the bytes, such as a transfer's staging buffer, are not erased.
-pub fn wipe_bytes(bytes: &mut [u8]) {
-    // Word stores: volatile byte stores run several times slower than a fill.
-    // SAFETY: every bit pattern is a valid `u64`.
-    let (head, words, tail) = unsafe { bytes.align_to_mut::<u64>() };
-    for byte in head.iter_mut().chain(tail.iter_mut()) {
-        // SAFETY: `byte` is an exclusive reference to a live byte.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    for word in words {
-        // SAFETY: `word` is an exclusive reference to a live, aligned word.
-        unsafe { std::ptr::write_volatile(word, 0) };
-    }
-    compiler_fence(Ordering::SeqCst);
-}
 
 /// Owned scratch buffer for temporary workspace during polynomial operations.
 ///
@@ -215,23 +192,11 @@ fn align_up<B: Backend>(offset: usize) -> usize {
 mod tests {
     use std::marker::PhantomData;
 
-    use super::wipe_bytes;
     use crate::{
         api::ScratchArenaTakeVecZnx,
         layouts::{Backend, HostBytesBackend, ScratchOwned, Standard},
         test_suite::poisoned_arena,
     };
-
-    #[test]
-    fn wipe_bytes_zeroes_an_unaligned_slice() {
-        let mut bytes = [0xA5u8; 67];
-        wipe_bytes(&mut bytes[3..61]);
-        assert!(bytes[3..61].iter().all(|&b| b == 0), "a wiped byte is set");
-        assert!(
-            bytes[..3].iter().chain(&bytes[61..]).all(|&b| b == 0xA5),
-            "a byte outside the slice changed"
-        );
-    }
 
     #[test]
     fn scratch_wipe_zeroes_its_length() {

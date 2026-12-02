@@ -127,7 +127,7 @@ impl<F: DFTFamily> Backend for Oracle<F> {
     }
 
     fn wipe_view(buf: &mut &mut [u8]) {
-        poulpy_hal::layouts::wipe_bytes(buf);
+        poulpy_hal::wipe_bytes(buf);
     }
     fn len_bytes(buf: &AlignedBuf) -> usize {
         buf.len()

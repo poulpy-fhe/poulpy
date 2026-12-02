@@ -24,8 +24,8 @@
 - **Breaking:** `GALOISGENERATOR` is renamed `GALOIS_GENERATOR_ROTATION`, and `GALOIS_GENERATOR_CONJUGATION` is added, the Galois element `-1` of `X -> X^-1`: the two generate distinct subgroups of the Galois group, the rotations `<5>` and the conjugation `<-1>`.
 - `ZqN`, `ZqNTT<W>`, `ZqINTT<W>` and `ZqNew<W>` (`api::zq`): a precomputed negacyclic NTT over `Z/q`, built from the degree, an odd modulus `q` of any size and a root `psi` with `psi^n = -1 mod q`, applied in place to host slices. The forward transform evaluates at the roots of `X^n + 1` in bit-reversed order, and the inverse is normalized, the exact inverse. Construction outside that domain panics. `bit_reverse` is the `rev_m` of the contract notation. `test_suite::zq` checks an implementation against the definition (`test_zq_ntt`), two implementations against each other (`test_zq_ntt_parity`), and the refusals of construction (`test_zq_new_rejects`) and of a slice of the wrong length (`test_zq_ntt_rejects_wrong_length`), up to 192-bit moduli, on any residue word `W` that implements `ZqWord` (`UBig`, `[u64; L]`), each on the moduli it holds. `poulpy-hal` depends on `dashu-int`.
 - `ZqAdd<W>`, `ZqSub<W>`, `ZqMul<W>`, `ZqFromIBig<W>`, `ZqToIBig<W>` and `ZqModulusNew<W>` (`api::zq`): the arithmetic of residues `W` in `[0, q)` of a precomputed odd modulus `q` of any size, with the conversions from any integer and to its representative in `(-q/2, q/2]`, generic over the word as the transform is. `test_suite::zq` adds `test_zq_arithmetic`, `test_zq_arithmetic_parity` and `test_zq_modulus_new_rejects`.
-- **Breaking:** `Backend::wipe_view` is required: it zeroes a mutable view with stores the compiler cannot remove, which host backends get from the new `layouts::wipe_bytes`. `ScratchArena::wipe` erases through it instead of `copy_host_to_view`, and returns at once on an exhausted arena instead of panicking.
-  Migration: a host backend implements `wipe_view` as `poulpy_hal::layouts::wipe_bytes(buf)`; a device backend orders a device fill of the view before every later use or release of its storage.
+- **Breaking:** `Backend::wipe_view` is required: it zeroes a mutable view with stores the compiler cannot remove, which host backends get from the new `poulpy_hal::wipe_bytes`. `ScratchArena::wipe` erases through it instead of `copy_host_to_view`, and returns at once on an exhausted arena instead of panicking.
+  Migration: a host backend implements `wipe_view` as `poulpy_hal::wipe_bytes(buf)`; a device backend orders a device fill of the view before every later use or release of its storage.
 
 ### CPU backends
 
@@ -47,7 +47,7 @@
 - `poulpy-cpu-portable` implements the `Z/q` transform in `kernels::zq`, structured like FFT64: the tables `ZqNTTTable` and `ZqINTTTable` (the latter with `n^(-1)` folded into its last pass), the execute trait `ZqDFTExecute`, the kernels `zq_ntt_portable` (Cooley-Tukey) and `zq_intt_portable` (Gentleman-Sande) over residues of `L` 64-bit words (`[u64; L]`, any odd `q < 2^(64 L)`), which multiply by Montgomery's method with no allocation or division, their executors `ZqNTTPortable` and `ZqINTTPortable`, and `ZqPlan<W, FWD, INV>`, which implements the HAL traits for `W = [u64; L]`.
 - `poulpy-cpu-portable` implements the `Z/q` arithmetic with `kernels::zq::ZqModulus<[u64; L]>`, by the Montgomery products of its transform, and `poulpy-cpu-oracle` with `ZqModulusOracle` on `UBig`, which reduces exact integer results; both register `test_zq_arithmetic` and `test_zq_modulus_new_rejects`, and portable `test_zq_arithmetic_parity` against the oracle.
 - `poulpy-cpu-oracle` adds `ZqOracle`, an independent direct evaluation of the same transform, and the portable transform is checked against it.
-- Every CPU backend implements `Backend::wipe_view` with `poulpy_hal::layouts::wipe_bytes`.
+- Every CPU backend implements `Backend::wipe_view` with `poulpy_hal::wipe_bytes`.
 
 ### `poulpy-core`
 
@@ -287,7 +287,7 @@
 - **Breaking:** `AutomorphismPlan` takes the ring: `AutomorphismPlan<R>` is the `HalVecZnxDftImpl<R>::AutomorphismPlan` of `NTT4x30Gpu<RT>`. The PaCo and SHIP coefficient-encoding hooks take a plan of degree up to the module's.
 - Replicated CKKS layouts use device kernels for shaped-rounding corrections on both rings, with shaping coefficients and their inverses cached by the module. Add/subtract-one caches the unit plaintext of `ckks_plaintext_one` by radix, slot layout and scale, building it with no scratch arena of its own, and refuses first as the default bodies do, under `ckks_add_one_assign` and `ckks_sub_one_assign`. Replicated parity suites compare both rings against the portable CPU backend. The replicated conversions are selected by `impl_ckks_replicated_derived_full!` beside the rounding, and `test_ckks_bootstrap_replicated_presets_with_client` runs the replicated presets on the device, with `NTT4x30Portable` as the client.
 - `glwe_mul_plain_sum` by plaintexts of degree 1 sums the terms of a column in one launch, the kernel of the removed `glwe_const_combination`, and forwards the other dot products to the reference.
-- `Backend::wipe_view` is a device fill of the view, and host stages are wiped with `poulpy_hal::layouts::wipe_bytes`.
+- `Backend::wipe_view` is a device fill of the view, and host stages are wiped with `poulpy_hal::wipe_bytes`.
 
 ### `poulpy-bench`
 

@@ -233,7 +233,7 @@ macro_rules! impl_host_byte_storage {
         }
 
         fn wipe_view(buf: &mut Self::BufMut<'_>) {
-            $crate::layouts::wipe_bytes(buf);
+            $crate::wipe_bytes(buf);
         }
 
         fn len_bytes(buf: &Self::OwnedBuf) -> usize {
