@@ -1,6 +1,7 @@
 use poulpy_core::{
-    ComponentNoise, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWECompressedEncryptSk, GLWECopy, GLWEMaskInnerProduct,
-    GLWENormalize, GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext, VecZnxAddNoise,
+    ComponentNoise, Distribution, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWECompressedEncryptSk, GLWECopy,
+    GLWEMaskInnerProduct, GLWENormalize, GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext,
+    VecZnxAddNoise,
     layouts::{GLWEInfos, GLWEMaskToBackendRef, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
@@ -246,6 +247,10 @@ where
         assert!(
             secret.rank().as_usize() == 0,
             "invalid share: additive share must have rank zero"
+        );
+        assert!(
+            *sk.to_backend_ref().dist() != Distribution::NONE,
+            "glwe secret distribution is NONE (have you prepared the key?)"
         );
         let infos = res.glwe_layout();
         // Encryption samples directly on the output's grid, down to its low bits.

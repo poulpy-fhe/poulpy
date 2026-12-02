@@ -22,8 +22,8 @@ use poulpy_hal::{
 
 use super::{
     fixtures::{
-        P, PARTIES, SEEDS, Secret, assert_short_scratch_panics, gglwe_layout, ideal_secret, party_secrets, secret_from_seed,
-        secret_sum,
+        P, PARTIES, SEEDS, Secret, UNSET_SECRET, assert_refuses_with, assert_short_scratch_panics, gglwe_layout, ideal_secret,
+        party_secrets, secret_from_seed, secret_sum,
     },
     pat::assert_gglwe_noise,
 };
@@ -254,8 +254,9 @@ where
     prepared
 }
 
-/// Generating under a secret of another rank than the key's, or of a degree above the module's, panics before any draw,
-/// and a key whose input degree and rank differ from its output's is generated.
+/// Generating into a share of another degree than the module's, under a secret of another rank than the key's, of a
+/// degree above the module's or an unset output secret, panics before any draw, and a key whose input degree and rank
+/// differ from its output's is generated.
 pub fn test_mhe_glwe_switching_key_share_gen_rejects_shape<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -272,19 +273,31 @@ where
     let rank_one = module.glwe_secret_alloc(Rank(1));
     let large_module = Module::<BE>::new((module.n() * 2) as u64);
     let large_sk = large_module.glwe_secret_alloc(layout.rank_in);
-    for (sk_in, sk_out, expected) in [
+    let unset = module.glwe_secret_alloc(layout.rank_out);
+    let small_module = Module::<BE>::new((module.n() / 2) as u64);
+    for (case, (sk_in, sk_out, expected)) in [
+        (&sk, &sk, "invalid share: degree differs from the module's"),
         (&rank_one, &sk, "invalid share: input secret rank differs from the key's"),
         (&sk, &rank_one, "invalid share: output secret rank differs from the key's"),
         (&large_sk, &sk, "invalid share: unsupported input secret degree"),
         (&sk, &large_sk, "invalid share: unsupported output secret degree"),
-    ] {
-        let mut share = module.mhe_glwe_switching_key_share_alloc_from_infos(&layout);
+        (&sk, &unset, UNSET_SECRET),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut share = if case == 0 {
+            small_module.mhe_glwe_switching_key_share_alloc_from_infos(&GGLWELayout {
+                n: small_module.n().into(),
+                ..layout
+            })
+        } else {
+            module.mhe_glwe_switching_key_share_alloc_from_infos(&layout)
+        };
         let before = share.clone();
         let mut source_xe = Source::new([10u8; 32]);
-        super::fixtures::assert_panics_with(expected, || {
-            with_scratch::<BE, _>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(&layout), |s| {
-                module.mhe_glwe_switching_key_share_gen(&mut share, sk_in, sk_out, SEEDS[0], &mut source_xe, s)
-            });
+        assert_refuses_with::<BE>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(&layout), expected, |s| {
+            module.mhe_glwe_switching_key_share_gen(&mut share, sk_in, sk_out, SEEDS[0], &mut source_xe, s)
         });
         assert!(share == before);
         assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
@@ -305,12 +318,14 @@ where
     assert_eq!(*share.output_degree(), Degree(module.n() as u32));
 }
 
-/// Generating under a secret of another degree than the key's, into a key whose input and output ranks differ, or for
-/// an even Galois element, panics before any draw.
+/// Generating into a share of another degree than the module's, under a secret of another degree or rank than the
+/// key's or an unset one, into a key whose input and output ranks differ, or for an even Galois element, panics before
+/// any draw.
 pub fn test_mhe_glwe_automorphism_key_share_gen_rejects_shape<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
-    Module<BE>: MHEGLWEAutomorphismKeyShareAlloc<BE>
+    Module<BE>: ModuleNew<BE>
+        + MHEGLWEAutomorphismKeyShareAlloc<BE>
         + MHEGLWEAutomorphismKeyProtocol<BE>
         + GLWESecretSampling<BE>
         + GLWESecretPreparedFactory<BE>,
@@ -327,7 +342,15 @@ where
         rank_in: Rank(1),
         ..layout
     };
+    let rank_one = module.glwe_secret_alloc(Rank(1));
+    let unset = module.glwe_secret_alloc(layout.rank_out);
+    let small_module = Module::<BE>::new((module.n() / 2) as u64);
+    let small_layout = GGLWELayout {
+        n: small_module.n().into(),
+        ..layout
+    };
     for (key_layout, p, secret, expected) in [
+        (small_layout, P, &sk, "invalid share: degree differs from the module's"),
         (layout, P, &small_sk, "invalid share: secret degree differs from the key's"),
         (
             mixed_ranks,
@@ -335,16 +358,25 @@ where
             &sk,
             "invalid share: automorphism key input and output ranks differ",
         ),
+        (layout, P, &rank_one, "invalid share: secret rank differs from the key's"),
         (layout, 2, &sk, "invalid share: Galois element must be odd"),
+        (layout, P, &unset, UNSET_SECRET),
     ] {
-        let mut share = module.mhe_glwe_automorphism_key_share_alloc_from_infos(&key_layout);
+        let mut share = if key_layout.n == layout.n {
+            module.mhe_glwe_automorphism_key_share_alloc_from_infos(&key_layout)
+        } else {
+            small_module.mhe_glwe_automorphism_key_share_alloc_from_infos(&key_layout)
+        };
         let before = share.clone();
         let mut source_xe = Source::new([10u8; 32]);
-        super::fixtures::assert_panics_with(expected, || {
-            with_scratch::<BE, _>(module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(&key_layout), |s| {
-                module.mhe_glwe_automorphism_key_share_gen(&mut share, p, secret, SEEDS[0], &mut source_xe, s)
-            });
-        });
+        assert_refuses_with::<BE>(
+            module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(&GGLWELayout {
+                n: layout.n,
+                ..key_layout
+            }),
+            expected,
+            |s| module.mhe_glwe_automorphism_key_share_gen(&mut share, p, secret, SEEDS[0], &mut source_xe, s),
+        );
         assert!(share == before);
         assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
     }

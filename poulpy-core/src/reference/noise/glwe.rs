@@ -17,9 +17,9 @@ use crate::{
     },
 };
 
-/// Refuses, before a key's input secret reaches scratch, what measuring the noise of its entry `res`
-/// against `sk` would refuse after.
-pub(crate) fn key_noise_checks<BE: Backend, Rg: Ring>(
+/// Refuses, before any scratch write, what measuring the noise of `res` against `sk` and an expected
+/// message of degree `pt_want_n` would refuse after a secret reached the scratch.
+pub(crate) fn noise_checks<BE: Backend, Rg: Ring>(
     module_n: usize,
     res: &GLWEBackendRef<'_, BE, Rg>,
     sk: &GLWESecretPreparedBackendRef<'_, BE, Rg>,
@@ -27,7 +27,7 @@ pub(crate) fn key_noise_checks<BE: Backend, Rg: Ring>(
 ) {
     assert!(
         pt_want_n <= res.n().as_usize(),
-        "the expected message degree exceeds the key's"
+        "the expected message degree exceeds the measured operand's"
     );
     assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
     operand_degree(module_n, &[res.n(), sk.n()]);
@@ -114,6 +114,12 @@ where
         BE: HostBackend<ZnxWord = i64>,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        noise_checks(
+            self.n(),
+            &res.to_backend_ref(),
+            &sk_prepared.to_backend_ref(),
+            pt_want.to_backend_ref().n().as_usize(),
+        );
         let tmp_bytes: usize = self.glwe_noise_tmp_bytes(res);
         assert!(
             scratch.available() >= tmp_bytes,

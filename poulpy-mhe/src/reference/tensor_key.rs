@@ -1,5 +1,5 @@
 use poulpy_core::{
-    Distribution, GLWEEncryptPk, GLWEPlaintextBytesOf, GetDistribution, ScratchArenaTakeGLWEPlaintext,
+    GLWEEncryptPk, GLWEPlaintextBytesOf, ScratchArenaTakeGLWEPlaintext,
     api::GLWEBytesOf,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEInfos, GLWEPublicKeyPreparedToBackendRef, GLWESecretToBackendRef, LWEInfos},
 };
@@ -88,13 +88,7 @@ where
             "invalid share: public key radix differs from the key's"
         );
         assert!(pk.k() >= res.k(), "invalid share: public key less precise than the share");
-        assert!(
-            !matches!(
-                GLWEPublicKeyPreparedToBackendRef::to_backend_ref(pk).dist(),
-                Distribution::NONE | Distribution::ENCAPSULATED(_)
-            ),
-            "invalid share: public key needs a samplable distribution"
-        );
+        super::assert_public_key_samplable::<BE, _>(pk);
         super::assert_public_key_distribution::<BE, _>(pk);
         let (dnum, k_digit): (usize, usize) = (res.dnum().into(), res.k_digit().as_usize());
         let tmp_bytes: usize = self.mhe_glwe_tensor_key_share_gen_tmp_bytes_reference(&*res, pk);

@@ -1377,6 +1377,14 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::encryption::test_encrypt_sk_rejects_plaintext_base2k_mismatch
             );
             run_test!(
+                encrypt_sk_refuses_before_scratch,
+                $crate::test_suite::encryption::test_encrypt_sk_refuses_before_scratch
+            );
+            run_test!(
+                decrypt_refuses_before_scratch,
+                $crate::test_suite::encryption::test_decrypt_refuses_before_scratch
+            );
+            run_test!(
                 polynomial_approximation_eval_rejects_insufficient_capacity,
                 $crate::test_suite::polynomial_evaluation::test_polynomial_approximation_eval_rejects_insufficient_capacity
             );

@@ -19,7 +19,7 @@ use crate::{
     GLWEFill, GetDistribution, Noise, ScalarZnxFillDistribution, VecZnxAddNoise, VecZnxBigAddNoise,
     dist::Distribution,
     layouts::{
-        GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
+        Base2K, Degree, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
         prepared::{GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef},
     },
 };
@@ -376,6 +376,74 @@ where
     }
 }
 
+/// Refuses, before any write, what encrypting `res`, with a plaintext of the given radix and degree, under `pk` with
+/// errors drawn at `k_sample` refuses, and returns the law of the ephemerals.
+pub(crate) fn glwe_encrypt_pk_checks<BE: Backend, Rg: Ring, R, K>(
+    module_n: usize,
+    res: &R,
+    pt: Option<(Base2K, Degree)>,
+    pk: &K,
+    k_sample: TorusPrecision,
+) -> Distribution
+where
+    R: GLWEInfos,
+    K: GLWEPublicKeyPreparedToBackendRef<BE, Rg> + GLWEInfos,
+{
+    assert!(
+        res.base2k() == pk.base2k(),
+        "the ciphertext base2k differs from the public key's base2k"
+    );
+    assert!(
+        res.rank() == pk.rank(),
+        "the ciphertext rank differs from the public key's rank"
+    );
+    assert!(pk.k() >= res.k(), "invalid public key: less precise than the output");
+    assert!(
+        res.k() <= k_sample && k_sample <= pk.k(),
+        "invalid k_sample: outside the output and key precisions"
+    );
+    if let Some((pt_base2k, pt_n)) = pt {
+        assert!(
+            pt_base2k == pk.base2k(),
+            "the plaintext base2k differs from the public key's base2k"
+        );
+        operand_degree(module_n, &[pt_n, pk.n()]);
+    }
+
+    let pk = <K as GLWEPublicKeyPreparedToBackendRef<BE, Rg>>::to_backend_ref(pk);
+    assert!(
+        pk.data.cols_out() == pk.data.cols_in() + 1,
+        "invalid public key: entry count differs from its rank"
+    );
+    operand_degree(module_n, &[res.n(), pk.n()]);
+
+    // One ephemeral per entry, drawn like the secret: a single one leaves the masks rank-1 in u.
+    public_key_ephemeral_law(pk.dist())
+}
+
+/// Law of the ephemerals a public-key encryption draws under a key of secret law `dist`.
+///
+/// # Panics
+///
+/// On an unset, encapsulated or zero law.
+pub fn public_key_ephemeral_law(dist: &Distribution) -> Distribution {
+    match dist {
+        Distribution::NONE => panic!(
+            "invalid public key: SecretDistribution::NONE, ensure it has been correctly intialized through \
+         Self::generate"
+        ),
+        Distribution::ENCAPSULATED(_) => panic!("invalid public key: secret is tagged for encapsulation"),
+        // A zero ephemeral leaves the ciphertext as the message plus fresh noise.
+        Distribution::ZERO | Distribution::TernaryFixed(0) | Distribution::BinaryFixed(0) => {
+            panic!("invalid public key: zero ephemeral distribution")
+        }
+        Distribution::TernaryProb(p) | Distribution::BinaryProb(p) if p.is_nan() || *p <= 0.0 => {
+            panic!("invalid public key: zero ephemeral distribution")
+        }
+        dist => *dist,
+    }
+}
+
 pub(crate) trait GLWEEncryptPkInternal<BE: Backend, Rg: Ring> {
     #[allow(clippy::too_many_arguments)]
     fn glwe_encrypt_pk_internal<R, K>(
@@ -425,34 +493,16 @@ where
     {
         {
             let res_ref = res.to_backend_ref();
-
-            assert!(
-                res_ref.base2k() == pk.base2k(),
-                "the ciphertext base2k differs from the public key's base2k"
+            let dist: Distribution = glwe_encrypt_pk_checks(
+                self.n(),
+                &res_ref,
+                pt.as_ref().map(|(pt, _)| (pt.base2k(), pt.n())),
+                pk,
+                k_sample,
             );
-            assert!(
-                res_ref.rank() == pk.rank(),
-                "the ciphertext rank differs from the public key's rank"
-            );
-            assert!(pk.k() >= res_ref.k(), "invalid public key: less precise than the output");
-            assert!(
-                res_ref.k() <= k_sample && k_sample <= pk.k(),
-                "invalid k_sample: outside the output and key precisions"
-            );
-            if let Some((pt, _)) = &pt {
-                assert!(
-                    pt.base2k() == pk.base2k(),
-                    "the plaintext base2k differs from the public key's base2k"
-                );
-                operand_degree(self.n(), &[pt.n(), pk.n()]);
-            }
 
             let pk = <K as GLWEPublicKeyPreparedToBackendRef<BE, Rg>>::to_backend_ref(pk);
-            assert!(
-                pk.data.cols_out() == pk.data.cols_in() + 1,
-                "invalid public key: entry count differs from its rank"
-            );
-            let n: usize = operand_degree(self.n(), &[res_ref.n(), pk.n()]);
+            let n: usize = res_ref.n().as_usize();
             let base2k: usize = pk.base2k().into();
             let work_size: usize = k_sample.as_usize().div_ceil(base2k);
             // Plaintexts may be more precise than the selected key prefix. Keep
@@ -461,23 +511,6 @@ where
             let big_size = work_size.max(pt.as_ref().map_or(0, |(pt, _)| pt.size().min(pk.size())));
             let res_k: usize = res_ref.k().as_usize();
             let rank: usize = pk.data.cols_in();
-
-            // One ephemeral per entry, drawn like the secret: a single one leaves the masks rank-1 in u.
-            let dist: Distribution = match pk.dist() {
-                Distribution::NONE => panic!(
-                    "invalid public key: SecretDistribution::NONE, ensure it has been correctly intialized through \
-                 Self::generate"
-                ),
-                Distribution::ENCAPSULATED(_) => panic!("invalid public key: secret is tagged for encapsulation"),
-                // A zero ephemeral leaves the ciphertext as the message plus fresh noise.
-                Distribution::ZERO | Distribution::TernaryFixed(0) | Distribution::BinaryFixed(0) => {
-                    panic!("invalid public key: zero ephemeral distribution")
-                }
-                Distribution::TernaryProb(p) | Distribution::BinaryProb(p) if p.is_nan() || *p <= 0.0 => {
-                    panic!("invalid public key: zero ephemeral distribution")
-                }
-                dist => *dist,
-            };
 
             drop(res_ref);
             let res = &mut res.to_backend_mut();

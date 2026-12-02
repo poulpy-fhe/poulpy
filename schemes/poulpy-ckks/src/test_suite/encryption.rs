@@ -1,24 +1,29 @@
 //! Encrypt / decrypt round-trip tests.
 
 use super::helpers::{
-    TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, assert_ct_meta, assert_precision,
-    assert_precision_for_log_delta, ckks_decrypt_decode, ckks_decrypt_with_prec, ckks_encrypt, ckks_encrypt_with_prec, ckks_spec,
-    download_pt, gen_sk, quantized_slots, test_vector_1,
+    TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, assert_ckks_internal, assert_ct_meta,
+    assert_precision, assert_precision_for_log_delta, ckks_decrypt_decode, ckks_decrypt_with_prec, ckks_encrypt,
+    ckks_encrypt_with_prec, ckks_spec, download_pt, gen_sk, quantized_slots, refused_before_scratch, test_vector_1,
 };
-use super::parity::helpers::snapshot;
 use super::parity::helpers::with_scratch;
+use super::parity::helpers::{Snapshot, snapshot};
+use super::parity::{
+    helpers::{fixture_ciphertext, fixture_plaintext},
+    layout,
+};
 use crate::CKKSModuleInfos;
 use crate::Scale;
 use crate::{
     CKKSCompositionError, CKKSInfos, CKKSLayout, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::{CKKSDecryptOps, CKKSEncryptOps},
-    error::SPARSE_DIVISOR,
-    layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc},
+    error::{DIVISOR, SPARSE_DIVISOR},
+    layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextAlloc},
 };
 use poulpy_core::{
     GLWEDecrypt, GLWENoise, GLWENormalize, GLWESub, GetDistribution,
     api::GLWESecretPreparedFactory,
-    layouts::{GLWEInfos, GLWELayout, GLWEPlaintextAlloc, IntPolyInfos, LWEInfos},
+    layouts::{GLWEInfos, GLWELayout, GLWEPlaintextAlloc, GLWESecretLayout, IntPolyInfos, LWEInfos, Rank},
+    test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::{
     api::{ModuleNew, ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -214,11 +219,14 @@ where
             ct_n: n,
             sk_n: 2 * n,
         };
-        let err = with_scratch::<BE, _>(0, |s| call_module.ckks_decrypt(&mut pt, &ct, &sk, s)).unwrap_err();
+        let bytes = call_module.ckks_decrypt_tmp_bytes(&pt, &ct);
+        let err = refused_before_scratch::<BE, _, _>(bytes, |s| call_module.ckks_decrypt(&mut pt, &ct, &sk, s));
         assert_ckks_error("decrypt_degree_mismatch", &err, expected("ckks_decrypt"));
         assert_eq!(pt_before, snapshot::<BE, _, Rg>(&pt));
 
-        let err = with_scratch::<BE, _>(0, |s| call_module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s)).unwrap_err();
+        let bytes = call_module.ckks_encrypt_sk_tmp_bytes(&ct);
+        let err =
+            refused_before_scratch::<BE, _, _>(bytes, |s| call_module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s));
         assert_ckks_error("encrypt_degree_mismatch", &err, expected("ckks_encrypt_sk"));
         assert_eq!(ct_before, snapshot::<BE, _, Rg>(&ct));
     }
@@ -226,7 +234,9 @@ where
     // A plaintext scale above the ciphertext precision fails before encryption.
     let sk = module.glwe_secret_prepared_alloc(1usize.into());
     pt.set_log_delta(9);
-    let err = with_scratch::<BE, _>(0, |s| module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s)).unwrap_err();
+    let err = refused_before_scratch::<BE, _, _>(module.ckks_encrypt_sk_tmp_bytes(&ct), |s| {
+        module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s)
+    });
     assert_ckks_error(
         "encrypt_insufficient_budget",
         &err,
@@ -387,7 +397,9 @@ pub fn test_decrypt_rejects_output_hom_rem_too_large<BE, F, E>(
         slot_layout: SlotLayout::Full,
     });
     let (pt_before, ct_before) = (snapshot::<BE, _, Standard>(&pt), snapshot::<BE, _, Standard>(&ct));
-    let err = with_scratch::<BE, _>(0, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s)).unwrap_err();
+    let err = refused_before_scratch::<BE, _, _>(module.ckks_decrypt_tmp_bytes(&pt, &ct), |s| {
+        module.ckks_decrypt(&mut pt, &ct, &sk, s)
+    });
     assert_ckks_error(
         "decrypt_rejects_output_hom_rem_too_large",
         &err,
@@ -448,7 +460,9 @@ pub fn test_decrypt_rejects_base2k_mismatch<BE, F, E>(
         host_module.ckks_plaintext_alloc_from_slots(host_module.ckks_max_slots::<Standard>(), mismatched_base2k, src_prec.k());
     pt.set_meta(src_prec.meta());
     let (pt_before, ct_before) = (snapshot::<BE, _, Standard>(&pt), snapshot::<BE, _, Standard>(&ct));
-    let err = with_scratch::<BE, _>(0, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s)).unwrap_err();
+    let err = refused_before_scratch::<BE, _, _>(module.ckks_decrypt_tmp_bytes(&pt, &ct), |s| {
+        module.ckks_decrypt(&mut pt, &ct, &sk, s)
+    });
     assert_ckks_error(
         "decrypt_extract_base2k_mismatch",
         &err,
@@ -506,7 +520,9 @@ pub fn test_decrypt_rejects_degree_mismatch<BE, F, E>(
     let mut pt = host_module.ckks_plaintext_alloc_from_slots(m / 2, params.base2k.into(), src_prec.k());
     pt.set_meta(src_prec.meta());
     let (pt_before, ct_before) = (snapshot::<BE, _, Standard>(&pt), snapshot::<BE, _, Standard>(&ct));
-    let err = with_scratch::<BE, _>(0, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s)).unwrap_err();
+    let err = refused_before_scratch::<BE, _, _>(module.ckks_decrypt_tmp_bytes(&pt, &ct), |s| {
+        module.ckks_decrypt(&mut pt, &ct, &sk, s)
+    });
     assert_ckks_error(
         "decrypt_extract_degree_mismatch",
         &err,
@@ -636,7 +652,7 @@ pub fn test_decrypt_rejects_alignment_on_empty_arena<BE, F, E>(
     });
     for bytes in [0, module.ckks_decrypt_tmp_bytes(&pt, &ct)] {
         let before = snapshot::<BE, _, Standard>(&pt);
-        let err = with_scratch::<BE, _>(bytes, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s)).unwrap_err();
+        let err = refused_before_scratch::<BE, _, _>(bytes, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s));
         assert_ckks_error(
             "decrypt: plaintext wider than the budget",
             &err,
@@ -693,10 +709,9 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
     for bytes in [0, module.ckks_encrypt_sk_tmp_bytes(&ct)] {
         let before = snapshot::<BE, _, Standard>(&ct);
         let (mut source_xe, mut source_xa) = (Source::new([5u8; 32]), Source::new([6u8; 32]));
-        let err = with_scratch::<BE, _>(bytes, |s| {
+        let err = refused_before_scratch::<BE, _, _>(bytes, |s| {
             module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut source_xe, &mut source_xa, s)
-        })
-        .unwrap_err();
+        });
         assert_ckks_error(
             "encrypt_sk: plaintext of another radix",
             &err,
@@ -722,4 +737,150 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
             "a refused encryption drew from source_xa"
         );
     }
+}
+
+/// `ckks_encrypt_sk` refuses on its full query, which it leaves untouched, a plaintext of a degree the ciphertext's
+/// is not a multiple of, a plaintext wider than the budget aligns, an arena a byte short, then in the first
+/// encryption it makes a secret of another rank or an unset one, the ciphertext and both sources unchanged.
+pub fn test_encrypt_sk_refuses_before_scratch<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE>,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let (b, n) = (params.base2k, params.n);
+    let sk = gen_sk(&params, module, host_module, [0u8; 32]);
+    let ct_layout = layout(params, params.rank, 3 * b + 5, b - 1, 0, SlotsKind::Complex);
+    let half_layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: (n / 2).into(),
+            ..ct_layout.glwe_layout
+        },
+        meta: ct_layout.meta,
+    };
+    let pt = fixture_plaintext(module, &layout(params, 0, b + 3, b - 1, 0, SlotsKind::Complex), 43);
+    let wide_pt = fixture_plaintext(module, &layout(params, 0, 3 * b + 6, b - 1, 0, SlotsKind::Complex), 44);
+    let secret = |n: usize, rank: usize| {
+        module.glwe_secret_prepared_alloc_from_infos(&GLWESecretLayout {
+            n: n.into(),
+            rank: rank.into(),
+        })
+    };
+    let (other_rank, unset) = (secret(n, params.rank + 1), secret(n, params.rank));
+    let (sk_half, mut ct_half) = (secret(n / 2, params.rank), fixture_ciphertext(module, &half_layout, 42));
+    let mut ct = fixture_ciphertext(module, &ct_layout, 41);
+    let bytes = module.ckks_encrypt_sk_tmp_bytes(&ct);
+    let sources = || (Source::new([5u8; 32]), Source::new([6u8; 32]));
+    let assert_untouched = |ct: &CKKSCiphertextOwned<BE>, before, xe: &mut Source, xa: &mut Source| {
+        assert_eq!(
+            snapshot::<BE, _, Standard>(ct),
+            before,
+            "a refused encryption wrote the ciphertext"
+        );
+        let (mut fresh_xe, mut fresh_xa) = sources();
+        assert_eq!(xe.new_seed(), fresh_xe.new_seed(), "a refused encryption drew from source_xe");
+        assert_eq!(xa.new_seed(), fresh_xa.new_seed(), "a refused encryption drew from source_xa");
+    };
+
+    let before = snapshot::<BE, _, Standard>(&ct_half);
+    let (mut xe, mut xa) = sources();
+    let err = refused_before_scratch::<BE, _, _>(module.ckks_encrypt_sk_tmp_bytes(&ct_half), |s| {
+        module.ckks_encrypt_sk(&mut ct_half, &pt, &sk_half, &mut xe, &mut xa, s)
+    });
+    assert_ckks_error(
+        "encrypt_sk: plaintext of a degree the ciphertext's is not a multiple of",
+        &err,
+        CKKSCompositionError::PlaintextDegreeMismatch {
+            op: "ckks_encrypt_sk",
+            ct_n: n / 2,
+            pt_n: n,
+            rule: DIVISOR,
+        },
+    );
+    assert_untouched(&ct_half, before, &mut xe, &mut xa);
+
+    let before = snapshot::<BE, _, Standard>(&ct);
+    let (mut xe, mut xa) = sources();
+    let err = refused_before_scratch::<BE, _, _>(bytes, |s| module.ckks_encrypt_sk(&mut ct, &wide_pt, &sk, &mut xe, &mut xa, s));
+    assert_ckks_error(
+        "encrypt_sk: plaintext wider than the budget",
+        &err,
+        CKKSCompositionError::PlaintextAlignmentImpossible {
+            op: "ckks_encrypt_sk",
+            ct_log_budget: 2 * b + 6,
+            pt_log_delta: b - 1,
+            pt_k: 3 * b + 6,
+        },
+    );
+    assert_untouched(&ct, before, &mut xe, &mut xa);
+
+    let before = snapshot::<BE, _, Standard>(&ct);
+    let (mut xe, mut xa) = sources();
+    let err = refused_before_scratch::<BE, _, _>(bytes - 1, |s| module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s));
+    assert_ckks_internal("encrypt_sk: short arena", &err, "ckks_encrypt_sk: scratch below its query");
+    assert_untouched(&ct, before, &mut xe, &mut xa);
+
+    for (secret, message) in [
+        (&other_rank, "the ciphertext rank differs from the secret's rank"),
+        (&unset, "glwe secret distribution is NONE (have you prepared the key?)"),
+    ] {
+        // The core encryption's borrow of the ciphertext clears its estimate before refusing.
+        let before = Snapshot {
+            noise: None,
+            ..snapshot::<BE, _, Standard>(&ct)
+        };
+        let (mut xe, mut xa) = sources();
+        assert_refuses_before_scratch::<BE>(bytes, message, |s| {
+            let _ = module.ckks_encrypt_sk(&mut ct, &pt, secret, &mut xe, &mut xa, s);
+        });
+        assert_untouched(&ct, before, &mut xe, &mut xa);
+    }
+}
+
+/// `ckks_decrypt` refuses on its full query, which it leaves untouched, an arena a byte short and, in the decryption it
+/// starts with, a secret of another rank than a ciphertext whose flag is clear, the plaintext unchanged.
+pub fn test_decrypt_refuses_before_scratch<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE>,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let b = params.base2k;
+    let sk = gen_sk(&params, module, host_module, [0u8; 32]);
+    let other_rank = module.glwe_secret_prepared_alloc(Rank(params.rank as u32 + 1));
+    let mut ct = fixture_ciphertext(
+        module,
+        &layout(params, params.rank, 3 * b + 5, b - 1, 0, SlotsKind::Complex),
+        41,
+    );
+    ct.inner.set_canonical(false);
+    let mut pt = module.ckks_plaintext_alloc_from_slots(module.ckks_max_slots::<Standard>(), b.into(), (b + 3).into());
+    pt.set_meta(ct.meta());
+    let bytes = module.ckks_decrypt_tmp_bytes(&pt, &ct);
+    let before = snapshot::<BE, _, Standard>(&pt);
+
+    let err = refused_before_scratch::<BE, _, _>(bytes - 1, |s| module.ckks_decrypt(&mut pt, &ct, &sk, s));
+    assert_ckks_internal("decrypt: short arena", &err, "ckks_decrypt: scratch below its query");
+    assert_eq!(
+        snapshot::<BE, _, Standard>(&pt),
+        before,
+        "a refused decryption wrote the plaintext"
+    );
+
+    assert_refuses_before_scratch::<BE>(bytes, "the ciphertext rank differs from the secret's rank", |s| {
+        let _ = module.ckks_decrypt(&mut pt, &ct, &other_rank, s);
+    });
+    assert_eq!(
+        snapshot::<BE, _, Standard>(&pt),
+        before,
+        "a refused decryption wrote the plaintext"
+    );
 }

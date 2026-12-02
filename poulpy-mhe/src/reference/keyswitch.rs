@@ -306,6 +306,7 @@ where
         );
         assert!(pk_out.k() >= res.k(), "invalid share: public key less precise than the share");
         flood.assert_valid_for(res.base2k().as_usize(), res.k().as_usize());
+        super::assert_public_key_samplable::<BE, _>(pk_out);
         super::assert_public_key_distribution::<BE, _>(pk_out);
         let tmp_bytes = self.mhe_glwe_public_keyswitch_share_gen_tmp_bytes_reference(mask, &*res, pk_out);
         assert!(scratch.available() >= tmp_bytes, "invalid share: insufficient scratch");

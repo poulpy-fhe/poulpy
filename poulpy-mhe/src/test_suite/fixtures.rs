@@ -6,13 +6,14 @@ use poulpy_core::{
         GLWEPublicKey, GLWEPublicKeyAlloc, GLWEPublicKeyPrepared, GLWESecret, GLWESecretAlloc, GLWESecretPrepared, LWEInfos,
         Rank, TorusPrecision, k_digit_of,
     },
+    test_suite::refuse_before_scratch,
 };
 use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddScalarAssign},
     layouts::{
         Backend, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, Ring, ScalarZnxAsVecZnxBackendMut,
-        ScalarZnxToBackendRef, ScratchOwned, Standard, WriterTo,
+        ScalarZnxToBackendRef, ScratchArena, ScratchOwned, Standard, WriterTo,
     },
     source::Source,
 };
@@ -35,6 +36,9 @@ pub(crate) const P: i64 = -5;
 pub(crate) const LOG_MESSAGE: usize = 10;
 /// Output precision of the shares-to-encryption tests.
 pub(crate) const K_OUT: TorusPrecision = TorusPrecision(K.0 + 2 * BASE2K.0);
+
+/// Core's refusal of an unset secret, which every share generation refuses with before any scratch write.
+pub(crate) const UNSET_SECRET: &str = "glwe secret distribution is NONE (have you prepared the key?)";
 
 pub(crate) type Secret<BE> = (GLWESecret<AlignedBuf, i64>, GLWESecretPrepared<AlignedBuf, BE>);
 
@@ -319,21 +323,31 @@ pub(crate) fn plaintext_state(
 /// Assert a protocol boundary rejects a layout with the exact static message.
 pub(crate) fn assert_panics_with(expected: &str, f: impl FnOnce()) {
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("expected a layout rejection");
-    let message = panic
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
-    assert_eq!(message, Some(expected));
+    assert_eq!(panic_message(&*panic), Some(expected));
 }
 
-/// Runs `call` one byte below its query `bytes`, expecting `expected`; a zero query has no shorter arena.
+/// Runs `call` on exactly `bytes` of poisoned scratch, expecting the panic `expected` before any scratch write.
+pub(crate) fn assert_refuses_with<BE: Backend>(bytes: usize, expected: &str, call: impl FnOnce(&mut ScratchArena<'_, BE>)) {
+    let panic = refuse_before_scratch::<BE, ()>(bytes, call).expect_err("expected a rejection");
+    assert_eq!(panic_message(&*panic), Some(expected));
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> Option<&str> {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+}
+
+/// Runs `call` one byte below its query `bytes`, expecting `expected` before any scratch write; a zero query has no
+/// shorter arena.
 pub(crate) fn assert_short_scratch_panics<BE: Backend>(
     bytes: usize,
     expected: &str,
-    call: impl FnOnce(&mut poulpy_hal::layouts::ScratchArena<'_, BE>),
+    call: impl FnOnce(&mut ScratchArena<'_, BE>),
 ) {
     if let Some(short) = bytes.checked_sub(1) {
-        assert_panics_with(expected, || poulpy_core::test_suite::with_scratch::<BE, _>(short, call));
+        assert_refuses_with::<BE>(short, expected, call);
     }
 }
 

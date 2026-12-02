@@ -195,6 +195,12 @@ macro_rules! bin_fhe_backend_test_suite {
                 }
 
                 #[test]
+                fn bdd_key_encrypt_sk_rejects_secret_shape() {
+                    let module = ::poulpy_hal::layouts::Module::<$backend>::new(64);
+                    test_suite::test_bdd_key_encrypt_sk_rejects_secret_shape::<CGGI, $backend>(&module);
+                }
+
+                #[test]
                 fn fhe_uint_sext() {
                     test_suite::test_fhe_uint_sext(&CTX);
                 }

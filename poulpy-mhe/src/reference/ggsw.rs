@@ -1,6 +1,6 @@
 use poulpy_core::{
-    ComponentNoise, FreshNoiseEstimate, GGLWECompressedEncryptSk, GLWEBytesOf, GLWEEncryptSk, GLWEFill, GLWEKeyswitch,
-    GLWENormalize, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
+    ComponentNoise, Distribution, FreshNoiseEstimate, GGLWECompressedEncryptSk, GLWEBytesOf, GLWEEncryptSk, GLWEFill,
+    GLWEKeyswitch, GLWENormalize, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::GLWESecretPreparedFactory,
     layouts::{
         GGLWECompressedSeed, GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWECompressedToBackendRef, GGLWEInfos,
@@ -138,6 +138,10 @@ where
             u.rank() == rank,
             "invalid share: ephemeral secret rank differs from the secret's"
         );
+        assert!(
+            *u.to_backend_ref().dist() != Distribution::NONE,
+            "glwe secret distribution is NONE (have you prepared the key?)"
+        );
         let tmp_bytes: usize = self.mhe_ggsw_share_gen_tmp_bytes_reference(&*res);
         assert!(scratch.available() >= tmp_bytes, "invalid share: insufficient scratch");
         {
@@ -155,13 +159,14 @@ where
                 rest = scratch;
             }
             let (mut row_pt, mut scratch_2) = rest.take_glwe_plaintext_scratch(&circ);
+            // First write, so its checks of `pt` and `sk` refuse on an untouched scratch.
+            self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_seed(), source_xe, &mut scratch_2);
             for col in 0..r {
                 self.vec_znx_zero(
                     &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
                     col,
                 );
             }
-            self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_seed(), source_xe, &mut scratch_2);
             for j in 0..r {
                 // Entry (row, i) of `circ_s[j]` encrypts zero under `sk` over row `i` of
                 // the gadget row's common mask matrix; entry (row, l) of `circ_u[j]`

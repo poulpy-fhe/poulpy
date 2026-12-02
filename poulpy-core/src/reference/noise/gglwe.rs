@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::ScratchArenaTakeGLWEPlaintext;
 use crate::api::GLWEPlaintextBytesOf;
-use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes, key_noise_checks};
+use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes, noise_checks};
 use crate::{
     GLWENormalize,
     api::{GGLWENoise, GLWENoise},
@@ -98,7 +98,7 @@ where
         let k_digit: usize = res_backend.k_digit().as_usize();
         let k_offset: usize = res_backend.k_offset().as_usize();
         let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
-        key_noise_checks(self.n(), &res_at_backend, &sk_backend, pt_want.n());
+        noise_checks(self.n(), &res_at_backend, &sk_backend, pt_want.n());
         crate::gadget::gglwe_gadget_row_position(res_backend.k().as_usize(), res_row, k_digit, k_offset);
         let tmp_bytes: usize = self.gglwe_noise_tmp_bytes(res);
         assert!(

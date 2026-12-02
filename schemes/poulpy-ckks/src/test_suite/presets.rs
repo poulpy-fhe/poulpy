@@ -17,10 +17,11 @@ use poulpy_core::{
     },
     layouts::{
         BackendGLWESecret, BackendGLWESecretPrepared, Base2K, GGLWEInfos, GLWEAutomorphismKeyAlloc, GLWECIEmbedKeyAlloc,
-        GLWECITraceKeyAlloc, GLWESecretAlloc, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc,
+        GLWECITraceKeyAlloc, GLWESecretAlloc, GLWESecretLayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc,
         GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, SetK,
         prepared::GLWETensorKeyPreparedToBackendRef,
     },
+    test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::layouts::{ConjugateInvariant, Data, Ring, Standard, ZnxWord};
 use poulpy_hal::{
@@ -44,7 +45,8 @@ use crate::{
         BootstrappingContextPrepared, BootstrappingKeysLayout, BootstrappingKeysPrepared, BootstrappingLinearKeys,
         BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSDFTFactors,
         CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared, CoeffsMaskPrepared, DFTOutputFormat,
-        DFTPlan, DFTType, Decode, Encode, EncodedLut, EvalModPlan, EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
+        DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan, EvalModRing, ModRaisePlan,
+        ModRaisePrepared, Split,
     },
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
@@ -56,7 +58,8 @@ use crate::{
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
     test_suite::helpers::{
         LoggedBootstrappingKeys, PrecisionStats, TestContextBackend, TestContextModule, TestContextSharedModule,
-        assert_canonical_at_k, assert_ckks_error, assert_invalid_operand, ckks_spec, precision_stats, test_vector_1,
+        assert_canonical_at_k, assert_ckks_error, assert_invalid_operand, ckks_spec, precision_stats, refused_before_scratch,
+        test_vector_1,
     },
     test_suite::parity::helpers::{fixture_ciphertext, poisoned_scratch, snapshot, with_scratch},
 };
@@ -1014,9 +1017,9 @@ where
         // A layout without one of the rotation keys, or with the keyless identity, is refused.
         for bad in other_rotation_keys(layout) {
             let (mut xs, mut xa, mut xe) = sources();
-            let Err(err) = context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, &mut scratch.borrow()) else {
-                panic!("a layout of other rotation keys was accepted");
-            };
+            let err = refused_before_scratch::<BE, _, _>(bad.generate_tmp_bytes(&module), |s| {
+                context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, s)
+            });
             assert_refused_rotation_keys(&err, [xs, xa, xe], sources());
         }
     }
@@ -1055,9 +1058,9 @@ where
         // A layout without one of the rotation keys, or with the keyless identity, is refused.
         for bad in other_rotation_keys(layout) {
             let (mut xs, mut xa, mut xe) = sources();
-            let Err(err) = context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, &mut scratch.borrow()) else {
-                panic!("a layout of other rotation keys was accepted");
-            };
+            let err = refused_before_scratch::<BE, _, _>(bad.generate_tmp_bytes(&module), |s| {
+                context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, s)
+            });
             assert_refused_rotation_keys(&err, [xs, xa, xe], sources());
         }
     }
@@ -1144,7 +1147,8 @@ fn key_set_shape<D: Data, W: ZnxWord>(
 /// conversions, a module of another degree than `2N`, and keys without the
 /// dense-to-sparse key of an encapsulated recipe; its key generation leaves its arena
 /// wiped and refuses a module of another degree than twice the secret's before any draw. On the
-/// insecure `N = 2^11` preset with EvalMod on the CI ring.
+/// insecure `N = 2^11` preset with EvalMod on the CI ring. Key generation on either ring refuses
+/// every input it rejects on its full query, which it leaves untouched.
 pub fn ci_bootstrap_refuses_invalid_inputs<BE>()
 where
     BE: TestContextBackend,
@@ -1198,31 +1202,18 @@ where
             )
             .unwrap();
     });
-    for module_degree in [n, 4 * n] {
+    // Key generation refuses on its full query, which it leaves untouched, before any draw.
+    let keygen_bytes = preset.keys_layout().generate_tmp_bytes(&module);
+    let refuse = |plan: &BootstrappingPlan,
+                  module: &Module<BE>,
+                  sk: &BackendGLWESecret<BE>,
+                  layout: &BootstrappingKeysLayout,
+                  bytes: usize|
+     -> anyhow::Error {
         let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
-        let err = with_scratch::<BE, _>(0, |s| {
-            preset
-                .plan()
-                .generate_keys(
-                    &Module::<BE>::new(module_degree),
-                    &sk_raw,
-                    preset.keys_layout(),
-                    &mut source_xs,
-                    &mut source_xe,
-                    &mut source_xa,
-                    s,
-                )
-                .map(|_| ())
-        })
-        .unwrap_err();
-        assert!(
-            matches!(
-                err.downcast_ref::<CKKSCompositionError>(),
-                Some(CKKSCompositionError::InvalidOperand { op: "generate_keys", reason })
-                    if reason == "EvalMod on the CI ring takes a module of twice the degree of the dense secret"
-            ),
-            "module of degree {module_degree}: {err}"
-        );
+        let err = refused_before_scratch::<BE, _, _>(bytes, |s| {
+            plan.generate_keys(module, sk, layout, &mut source_xs, &mut source_xe, &mut source_xa, s)
+        });
         assert_eq!(
             [source_xs.new_seed(), source_xa.new_seed(), source_xe.new_seed()],
             [
@@ -1232,42 +1223,138 @@ where
             ],
             "a refused generation drew from its sources"
         );
+        err
+    };
+    let assert_operand = |err: &anyhow::Error, want: &str| {
+        assert!(
+            matches!(
+                err.downcast_ref::<CKKSCompositionError>(),
+                Some(CKKSCompositionError::InvalidOperand { op: "generate_keys", reason }) if reason == want
+            ),
+            "{err}"
+        );
+    };
+    for module_degree in [n, 4 * n] {
+        let err = refuse(
+            preset.plan(),
+            &Module::<BE>::new(module_degree),
+            &sk_raw,
+            preset.keys_layout(),
+            keygen_bytes,
+        );
+        assert_operand(
+            &err,
+            "EvalMod on the CI ring takes a module of twice the degree of the dense secret",
+        );
     }
-    // A standard plan refuses a layout with conversion keys before any draw.
-    let mut with_conversion = standard.keys_layout().clone();
+    let mut no_conversion = preset.keys_layout().clone();
+    no_conversion.conversion_keys = None;
+    let err = refuse(preset.plan(), &module, &sk_raw, &no_conversion, keygen_bytes);
+    assert_operand(
+        &err,
+        "EvalMod on the CI ring takes conversion key layouts and a fixed-weight ternary dense secret",
+    );
+    let err = refuse(preset.plan(), &module, &sk_raw, preset.keys_layout(), keygen_bytes - 1);
+    assert_eq!(err.to_string(), "generate_keys: scratch below its query");
+
+    // A standard plan refuses a layout with conversion keys, keys other than its recipe's, a secret above the module's
+    // degree or of a degree its transforms do not fill, and a short arena, before any draw, and an unset secret
+    // before the first key's write.
+    let standard_module = Module::<BE>::new(n);
+    let standard_layout = standard.keys_layout();
+    let standard_bytes = standard_layout.generate_tmp_bytes(&standard_module);
+    let mut with_conversion = standard_layout.clone();
     with_conversion.conversion_keys = preset.keys_layout().conversion_keys;
+    let err = refuse(standard.plan(), &standard_module, &sk_raw, &with_conversion, standard_bytes);
+    assert_operand(
+        &err,
+        "conversion key layouts serve EvalMod on the conjugate-invariant ring only",
+    );
+    let encapsulation = standard_layout.encapsulation.expect("an encapsulated recipe");
+    let mut no_encapsulation = standard_layout.clone();
+    no_encapsulation.encapsulation = None;
+    let mut first_factor = standard_layout.clone();
+    first_factor.first_factor_key = Some(encapsulation.dense_to_sparse);
+    let mut no_return = standard_layout.clone();
+    no_return.encapsulation = Some(EncapsulationKeysLayout {
+        sparse_to_dense: None,
+        ..encapsulation
+    });
+    for (layout, want) in [
+        (
+            &no_encapsulation,
+            "bootstrapping key layout encapsulation does not match the compiled recipe (expected true, got false)",
+        ),
+        (
+            &first_factor,
+            "bootstrapping key layout has a first-factor key layout, the compiled recipe has 0 first-factor diagonals",
+        ),
+        (
+            &no_return,
+            "bootstrapping key layout lacks a sparse-to-dense key, which the recipe uses only without the first factor on the raise",
+        ),
+    ] {
+        let err = refuse(standard.plan(), &standard_module, &sk_raw, layout, standard_bytes);
+        assert_eq!(err.to_string(), want);
+    }
+    let err = refuse(
+        standard.plan(),
+        &standard_module,
+        &sk_raw,
+        standard_layout,
+        standard_bytes - 1,
+    );
+    assert_eq!(err.to_string(), "generate_keys: scratch below its query");
+    let secret = |n: u64| {
+        module.glwe_secret_alloc_from_infos(&GLWESecretLayout {
+            n: (n as usize).into(),
+            rank: sk_layout.rank,
+        })
+    };
+    let err = refuse(
+        standard.plan(),
+        &standard_module,
+        &secret(2 * n),
+        standard_layout,
+        standard_bytes,
+    );
+    assert_eq!(
+        err.downcast_ref::<crate::CKKSError>().and_then(crate::CKKSError::composition),
+        Some(&CKKSCompositionError::InvalidOperand {
+            op: "generate_keys",
+            reason: "operand degree exceeds the module degree".into(),
+        })
+    );
+    let err = refuse(
+        standard.plan(),
+        &standard_module,
+        &secret(n / 2),
+        standard_layout,
+        standard_bytes,
+    );
+    assert_eq!(
+        err.downcast_ref::<CKKSCompositionError>(),
+        Some(&CKKSCompositionError::InvalidPlan {
+            plan: "BootstrappingPlan",
+            reason: "the transforms must fill the slots of the subring of the gap".into(),
+        })
+    );
+    let unset = secret(n);
     let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
-    let err = with_scratch::<BE, _>(0, |s| {
-        standard
-            .plan()
-            .generate_keys(
-                &Module::<BE>::new(n),
-                &sk_raw,
-                &with_conversion,
+    assert_refuses_before_scratch::<BE>(
+        standard_bytes,
+        "glwe secret distribution is NONE (have you prepared the key?)",
+        |s| {
+            let _ = standard.plan().generate_keys(
+                &standard_module,
+                &unset,
+                standard_layout,
                 &mut source_xs,
                 &mut source_xe,
                 &mut source_xa,
                 s,
-            )
-            .map(|_| ())
-    })
-    .unwrap_err();
-    assert!(
-        matches!(
-            err.downcast_ref::<CKKSCompositionError>(),
-            Some(CKKSCompositionError::InvalidOperand { op: "generate_keys", reason })
-                if reason == "conversion key layouts serve EvalMod on the conjugate-invariant ring only"
-        ),
-        "a standard plan with conversion keys: {err}"
-    );
-    assert_eq!(
-        [source_xs.new_seed(), source_xa.new_seed(), source_xe.new_seed()],
-        [
-            Source::new([7; 32]).new_seed(),
-            Source::new([1; 32]).new_seed(),
-            Source::new([2; 32]).new_seed()
-        ],
-        "a refused generation drew from its sources"
+            );
+        },
     );
     let keys_for = |layout: &BootstrappingKeysLayout| {
         prepare_keys_ci(&module, &generate_ci_keys(&module, &context, &sk_raw, layout), layout)

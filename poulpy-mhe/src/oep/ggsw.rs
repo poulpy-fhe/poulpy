@@ -29,7 +29,8 @@ pub unsafe trait MHEGGSWProtocolImpl: MHEGGLWEPatCompressedImpl {
     /// `source_xe` supplies the errors, and the message-half masks reuse the
     /// key-half seeds.
     /// Panics unless `res`, `pt` and both secrets have the module's degree, the
-    /// secrets have the share's rank and `pt` has one column.
+    /// secrets have the share's rank, `u` has a set distribution and `pt` has
+    /// one column.
     #[allow(clippy::too_many_arguments)]
     fn mhe_ggsw_share_gen<P, S, U>(
         module: &Module<Self>,

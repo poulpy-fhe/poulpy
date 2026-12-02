@@ -21,7 +21,7 @@ use poulpy_hal::{layouts::ScratchArena, source::Source};
 use crate::bdd_arithmetic::{BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyPrepared, BDDKeyPreparedFactory, BitSize, FheUint, ToBits};
 use crate::bdd_arithmetic::{FromBits, GLWECmux, UnsignedInteger};
 use crate::blind_rotation::BlindRotationAlgo;
-use poulpy_core::GLWEBytesOf;
+use poulpy_core::{GLWEBytesOf, GLWEPlaintextBytesOf};
 
 /// A DFT-prepared FHE ciphertext encoding each bit of a [`UnsignedInteger`]
 /// as a separate GGSW ciphertext.
@@ -205,7 +205,8 @@ where
             + GLWECmux<BE>
             + GLWEPack<BE>
             + GLWECopy<BE>
-            + GLWEBytesOf<BE>,
+            + GLWEBytesOf<BE>
+            + GLWEPlaintextBytesOf<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         H: GetAutomorphismKey<BE>,
     {

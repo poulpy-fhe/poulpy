@@ -28,7 +28,7 @@ pub unsafe trait MHEGLWETensorKeyProtocolImpl: MHEGGLWEPatImpl {
     /// ephemerals from `source_xu`, errors from `source_xe`.
     /// Panics unless `res`, `sk` and `pk` have the module's degree, the key
     /// layout matches its rank, `pk` has the key's rank and radix, is at least
-    /// as precise and has a samplable distribution consistent with its
+    /// as precise and has a samplable nonzero distribution consistent with its
     /// provenance.
     #[allow(clippy::too_many_arguments)]
     fn mhe_glwe_tensor_key_share_gen<S, K>(

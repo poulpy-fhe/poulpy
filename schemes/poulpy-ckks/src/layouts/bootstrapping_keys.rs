@@ -643,7 +643,8 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// ring, for missing conversion key layouts, a dense secret not of fixed-weight ternary
     /// law, or a module of another degree than twice the secret's. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
     /// before any draw for a secret of another degree than the one the plan's transforms fill or its replicated layout
-    /// states.
+    /// states. An error, before any draw or scratch write, for a layout of other keys than the recipe's or an arena
+    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`].
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -878,7 +879,9 @@ impl KeyRecipe {
             + GLWESwitchingKeyEncryptSk<BE>
             + GLWESecretSampling<BE>
             + VecZnxAutomorphism<BE>
-            + VecZnxSwitchRing<BE>,
+            + VecZnxSwitchRing<BE>
+            + GLWECIKeyEncryptSk<BE>,
+        Module<BE>: GLWETensorKeyEncryptSk<BE, ConjugateInvariant>,
     {
         let sparse_secret_hamming_weight = self.sparse_secret_hamming_weight;
         anyhow::ensure!(
@@ -908,6 +911,10 @@ impl KeyRecipe {
             "bootstrapping key layout has rotation keys of Galois elements {:?}, the compiled recipe uses {:?}",
             layout.rotation_keys.keys().collect::<Vec<_>>(),
             self.galois_elements
+        );
+        anyhow::ensure!(
+            scratch.available() >= layout.generate_tmp_bytes(module),
+            "generate_keys: scratch below its query"
         );
 
         let mut rotation_keys = HashMap::with_capacity(self.galois_elements.len());

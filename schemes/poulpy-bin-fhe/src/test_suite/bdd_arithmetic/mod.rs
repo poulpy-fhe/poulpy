@@ -26,7 +26,7 @@ use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::HostDataRef;
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, HostBackend, HostDataMut, Module, ScratchOwned},
+    layouts::{Backend, HostBackend, HostDataMut, Module, ScratchOwned, WriterTo},
     oep::HalModuleImpl,
     source::Source,
 };
@@ -49,6 +49,7 @@ use poulpy_core::layouts::{
     GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWESecret, LWESecretAlloc, ModuleCoreAlloc, Rank,
     TorusPrecision,
 };
+use poulpy_core::test_suite::assert_refuses_before_scratch;
 
 use crate::{
     bdd_arithmetic::{BDDKey, BDDKeyEncryptSk, BDDKeyLayout, BDDKeyPrepared, BDDKeyPreparedFactory},
@@ -244,3 +245,195 @@ pub(crate) static TEST_BDD_KEY_LAYOUT: BDDKeyLayout = BDDKeyLayout {
         k_aux: TorusPrecision(TEST_K_KS_LWE - 3 * TEST_LWE_BASE2K),
     },
 };
+
+/// [`TEST_BDD_KEY_LAYOUT`] at degree `n` with 8 LWE coefficients, the blind rotation, automorphism and tensor keys
+/// at degrees `cbt_n` and ranks `cbt_rank`, with a GLWE switch or not, and a GLWE-to-LWE key of input rank `ks_rank`.
+fn bdd_key_layout(n: usize, cbt_n: [usize; 3], cbt_rank: [u32; 3], bridge: bool, ks_rank: u32) -> BDDKeyLayout {
+    let mut layout = TEST_BDD_KEY_LAYOUT;
+    let cbt = &mut layout.cbt_layout;
+    (cbt.brk_layout.n_glwe, cbt.brk_layout.n_lwe, cbt.brk_layout.rank) = (cbt_n[0].into(), 8_usize.into(), Rank(cbt_rank[0]));
+    (cbt.atk_layout.n, cbt.atk_layout.rank) = (cbt_n[1].into(), Rank(cbt_rank[1]));
+    (cbt.tsk_layout.n, cbt.tsk_layout.rank) = (cbt_n[2].into(), Rank(cbt_rank[2]));
+    layout.ks_glwe_layout = layout
+        .ks_glwe_layout
+        .filter(|_| bridge)
+        .map(|ks| GLWESwitchingKeyLayout { n: n.into(), ..ks });
+    (layout.ks_lwe_layout.n, layout.ks_lwe_layout.rank_in) = (n.into(), Rank(ks_rank));
+    layout
+}
+
+/// Each refusal of the BDD key encryption, on its full query poisoned and once one byte short, before the bridge
+/// secret's draw and any scratch write: the key-switching keys' refusals, then each refusal of the circuit
+/// bootstrapping key's encryption, which runs last.
+pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
+    BRA: BlindRotationAlgo,
+    BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HalModuleImpl,
+>(
+    module: &Module<BE>,
+) where
+    Module<BE>: ModuleNew<BE>
+        + BDDKeyEncryptSk<BRA, BE>
+        + GLWESecretSampling<BE>
+        + LWESecretSampling<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>
+        + GLWESecretAlloc
+        + LWESecretAlloc,
+{
+    let n = module.n();
+    let rank = TEST_RANK;
+    let wide = Module::<BE>::new(2 * n as u64);
+    let half = Module::<BE>::new((n / 2) as u64);
+    let glwe_secret = |module: &Module<BE>, rank: u32, set: bool| {
+        let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(Rank(rank));
+        if set {
+            module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([4u8; 32]));
+        }
+        sk
+    };
+    let lwe_secret = |n_lwe: usize, binary: bool| {
+        let mut sk: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
+        if binary {
+            module.lwe_secret_fill_binary_block(&mut sk, 1, &mut Source::new([1u8; 32]));
+        } else {
+            module.lwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([1u8; 32]));
+        }
+        sk
+    };
+    let full = bdd_key_layout(n, [n; 3], [rank; 3], true, 1);
+    let direct = bdd_key_layout(n, [n; 3], [rank; 3], false, rank);
+    let cases = [
+        (
+            full,
+            glwe_secret(&wide, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret degree exceeds the GLWE switching key's",
+        ),
+        (
+            full,
+            glwe_secret(module, 1, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret rank differs from the GLWE switching key's input rank",
+        ),
+        (
+            bdd_key_layout(n, [n; 3], [rank; 3], true, rank),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE switching key's output differs from the GLWE-to-LWE key's input",
+        ),
+        (
+            direct,
+            glwe_secret(&half, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret degree differs from the GLWE-to-LWE key's",
+        ),
+        (
+            direct,
+            glwe_secret(module, 1, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret rank differs from the GLWE-to-LWE key's input rank",
+        ),
+        (
+            full,
+            glwe_secret(module, rank, true),
+            lwe_secret(n + 1, true),
+            0,
+            "the LWE secret dimension exceeds the GLWE-to-LWE key's degree",
+        ),
+        (
+            full,
+            glwe_secret(module, rank, true),
+            lwe_secret(9, true),
+            0,
+            "the LWE secret dimension differs from the blind rotation key's",
+        ),
+        (
+            full,
+            glwe_secret(&half, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret degree differs from the blind rotation key's",
+        ),
+        (
+            bdd_key_layout(n, [n, n / 2, n], [rank; 3], true, 1),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret degree differs from the automorphism key's",
+        ),
+        (
+            bdd_key_layout(n, [n, n, n / 2], [rank; 3], true, 1),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret degree differs from the tensor key's",
+        ),
+        (
+            bdd_key_layout(n, [n; 3], [1, rank, rank], true, 1),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret rank differs from the blind rotation key's",
+        ),
+        (
+            bdd_key_layout(n, [n; 3], [rank, 1, rank], true, 1),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret rank differs from the automorphism key's",
+        ),
+        (
+            bdd_key_layout(n, [n; 3], [rank, rank, 1], true, 1),
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "the GLWE secret rank differs from the tensor key's",
+        ),
+        (
+            full,
+            glwe_secret(module, rank, false),
+            lwe_secret(8, true),
+            0,
+            "glwe secret distribution is NONE (have you prepared the key?)",
+        ),
+        (
+            full,
+            glwe_secret(module, rank, true),
+            lwe_secret(8, false),
+            0,
+            "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)",
+        ),
+        (
+            full,
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            1,
+            "bdd_key_encrypt_sk: insufficient scratch",
+        ),
+    ];
+    for (layout, sk_glwe, sk_lwe, short, message) in cases {
+        let mut res: BDDKey<AlignedBuf, BRA, i64> = BDDKey::alloc_from_infos(module, &layout);
+        let bytes = |key: &BDDKey<AlignedBuf, BRA, i64>| {
+            let mut out = Vec::new();
+            key.write_to(&mut out).unwrap();
+            out
+        };
+        let before = bytes(&res);
+        let mut source_xe = Source::new([3u8; 32]);
+        let mut source_xa = Source::new([2u8; 32]);
+        let query = module.bdd_key_encrypt_sk_tmp_bytes(&layout) - short;
+        assert_refuses_before_scratch::<BE>(query, message, |s| {
+            res.encrypt_sk(module, &sk_lwe, &sk_glwe, &mut source_xe, &mut source_xa, s)
+        });
+        assert!(bytes(&res) == before, "a refused key encryption changed its destination");
+        assert!(
+            source_xe.new_seed() == Source::new([3u8; 32]).new_seed()
+                && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+            "a refused key encryption drew from its sources"
+        );
+    }
+}
