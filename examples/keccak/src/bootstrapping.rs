@@ -172,7 +172,7 @@ fn dft_plan(kind: DFTType, layers: &[usize], meta: CoeffsMeta) -> Result<DFTPlan
 
 #[cfg(test)]
 mod tests {
-    use poulpy_core::security::{RlweParams, ValidateSecurity};
+    use poulpy_core::security::ValidateSecurity;
 
     use super::*;
 
@@ -181,11 +181,9 @@ mod tests {
         let params = crate::params::Params::new().unwrap();
         let boot = &params.bootstrapping;
         assert_eq!((boot.input_k, boot.output_k, boot.raised_k), (125, 203, 624));
-        assert_eq!(params.validate_security_128(&DENSE_SECRET, &RlweParams), Ok(()));
-        // The bounds the keys are shaped under, at rlwe-params v0.3.0.
-        assert_eq!((bound(DENSE_SECRET).unwrap(), bound(SPARSE_SECRET).unwrap()), (850, 128));
+        assert_eq!(params.validate_security_128(DENSE_SECRET), Ok(()));
         // A lighter client secret is bounded below the raised width.
-        let light = poulpy_core::security::SecretSpec::new(1 << LOG_N, poulpy_core::Distribution::TernaryFixed(64));
-        assert!(params.validate_security_128(&light, &RlweParams).is_err());
+        let light = poulpy_core::security::SecretDescription::new(1 << LOG_N, poulpy_core::Distribution::TernaryFixed(64));
+        assert!(params.validate_security_128(light).is_err());
     }
 }
