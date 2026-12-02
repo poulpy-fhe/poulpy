@@ -10,7 +10,7 @@ use crate::{
     polynomial::{Basis, CKKSPolynomialEncode, Polynomial, SplitStrategy},
     shaping::ShapingUnit,
 };
-use poulpy_core::layouts::{Diagonals, GLWEPlaintextMeta, LWEInfos, LinearTransformationStrategy, TorusPrecision};
+use poulpy_core::layouts::{Diagonals, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, LinearTransformationStrategy, TorusPrecision};
 use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedBorrow},
@@ -19,8 +19,8 @@ use poulpy_hal::{
 
 use super::{
     helpers::{
-        TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, ckks_encrypt, download_pt, gen_sk,
-        test_vector_1,
+        TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, assert_invalid_operand,
+        ckks_encrypt, download_pt, gen_sk, test_vector_1,
     },
     parity::helpers::{snapshot, with_scratch},
 };
@@ -125,10 +125,11 @@ pub fn test_linear_transformation_encode_from_diagonals_rejects_zero_k<BE, F, E>
 }
 
 /// `ckks_linear_transformation_encode_into` rejects a malformed strategy with an error and a transform of another
-/// schedule or of another degree than the diagonals' period with `InvalidOperand`, a scale finer than the diagonals hold
-/// and, on a replicated layout, a period past their degree, all before any write, and refills a
-/// transform with the bits `ckks_linear_transformation_encode_from_diagonals` encodes. A `CoeffsMeta` whose scale
-/// exceeds its width surfaces from the allocating encoder as `LimbReallocationShrinksBelowMetadata`, through its context.
+/// schedule or of another degree than the diagonals' period with `InvalidOperand` and, on a replicated layout, a period
+/// past their degree, all before any write, then a scale whose coefficients pass the limbs of the diagonals with
+/// `PlaintextCoefficientOverflow`, and refills a transform with the bits
+/// `ckks_linear_transformation_encode_from_diagonals` encodes. A `CoeffsMeta` whose coefficients pass its limbs surfaces
+/// from the allocating encoder as `PlaintextCoefficientOverflow`, through its context.
 pub fn test_linear_transformation_encode_into<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -228,40 +229,42 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
         },
     );
     assert_eq!(digits(&wide), wide_before, "a rejected degree wrote the transform");
-    // A scale finer than the diagonals hold, and on a replicated layout a period past their degree, before any write.
+    // On a replicated layout, a period past the degree of the diagonals, before any write.
     let mut periodic = encode(&short, coeffs_meta).unwrap();
     let periodic_before = digits(&periodic);
-    let k = periodic.first_diagonal_plaintext().unwrap().k().as_usize();
-    let too_fine = GLWEPlaintextMeta {
-        scale: Scale::Log(k + 1),
-        ..coeffs_meta.meta
-    };
     let wide_period = GLWEPlaintextMeta {
         slot_layout: SlotLayout::Replicated(ShapingUnit::U32_45.layout(1).unwrap()),
         ..coeffs_meta.meta
     };
-    for (label, meta) in [
-        ("a scale past the diagonals", too_fine),
-        ("a period past the diagonals", wide_period),
-    ] {
-        let err = with_scratch::<BE, _>(0, |scratch| {
-            ckks_linear_transformation_encode_into(module, &mut periodic, meta, &short, strategy, scratch)
-        })
-        .unwrap_err();
-        let refused = match err.composition() {
-            Some(CKKSCompositionError::LimbReallocationShrinksBelowMetadata { .. }) => label == "a scale past the diagonals",
-            Some(CKKSCompositionError::InvalidOperand { op, reason }) => {
-                *op == "ckks_linear_transformation_encode_into" && reason.contains("needs a multiple of")
-            }
-            _ => false,
-        };
-        assert!(refused, "{label}: unexpected error: {err}");
-        assert_eq!(
-            digits(&periodic),
-            periodic_before,
-            "{label}: a rejected encoding wrote the transform"
-        );
-    }
+    let err = with_scratch::<BE, _>(0, |scratch| {
+        ckks_linear_transformation_encode_into(module, &mut periodic, wide_period, &short, strategy, scratch)
+    })
+    .unwrap_err();
+    assert_invalid_operand(
+        "a period past the diagonals",
+        &err,
+        "ckks_linear_transformation_encode_into",
+        "needs a multiple of",
+    );
+    assert_eq!(digits(&periodic), periodic_before, "a rejected encoding wrote the transform");
+    // A scale whose coefficients pass the limbs of the diagonals.
+    let encoded_k = periodic.first_diagonal_plaintext().unwrap().encoded_k().as_usize();
+    let too_fine = GLWEPlaintextMeta {
+        scale: Scale::Log(encoded_k + 1),
+        ..coeffs_meta.meta
+    };
+    let err = with_scratch::<BE, _>(bytes(&short), |scratch| {
+        ckks_linear_transformation_encode_into(module, &mut periodic, too_fine, &short, strategy, scratch)
+    })
+    .unwrap_err();
+    assert_ckks_error(
+        "a scale past the diagonals",
+        &err,
+        CKKSCompositionError::PlaintextCoefficientOverflow {
+            op: "ckks_quantize_coeffs_into",
+            encoded_k,
+        },
+    );
 
     with_scratch::<BE, _>(bytes(&twos), |scratch| {
         ckks_linear_transformation_encode_into(module, &mut lt, coeffs_meta.meta, &twos, strategy, scratch)
@@ -272,13 +275,16 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
 
     let narrow = CoeffsMeta {
         k: TorusPrecision(1),
-        ..coeffs_meta
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(params.base2k),
+            ..coeffs_meta.meta
+        },
     };
     let err: CKKSError = encode(&ones, narrow).map(drop).unwrap_err().into();
     assert!(
         matches!(
             err.composition(),
-            Some(CKKSCompositionError::LimbReallocationShrinksBelowMetadata { .. })
+            Some(CKKSCompositionError::PlaintextCoefficientOverflow { .. })
         ),
         "unexpected error: {err}"
     );

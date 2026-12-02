@@ -29,6 +29,7 @@ use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf, ReimFFT, ReimIFFT, ReimNew, ScratchAvailable, ScratchOwnedBorrow},
     layouts::{
         Backend, CyclotomicOrder, DataView, DataViewMut, HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard,
+        ZnxView,
     },
 };
 
@@ -46,8 +47,8 @@ use crate::{
         helpers::{
             QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, alloc_ct, alloc_scratch,
             assert_ckks_error, assert_ckks_internal, assert_decrypt_precision, assert_invalid_operand, assert_mul_ct_output_meta,
-            ckks_encrypt, dirty_ct, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes, test_vector_1,
-            test_vector_2, want_add,
+            ckks_encrypt, dirty_ct, download_pt, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes,
+            test_vector_1, test_vector_2, want_add,
         },
         parity::helpers::{snapshot, with_scratch},
     },
@@ -95,7 +96,7 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
     F: TestScalar,
 {
-    crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+    let lt = crate::encoding::ckks_linear_transformation_encode_from_diagonals(
         module,
         params.base2k.into(),
         params.prec().into(),
@@ -104,7 +105,18 @@ where
         transpose,
         scratch,
     )
-    .unwrap()
+    .unwrap();
+    assert_fewest_limbs::<BE, Rg>(&lt);
+    lt
+}
+
+/// The diagonals of `lt` share the fewest limbs that hold their coefficients: one, or a top limb some coefficient fills.
+pub(crate) fn assert_fewest_limbs<BE: TestContextBackend, Rg: Ring>(lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>) {
+    let diagonals = || lt.giant_steps.iter().flat_map(|gs| &gs.diagonals).map(|d| &d.plaintext);
+    let limbs = diagonals().next().expect("a transform has a diagonal").max_size();
+    assert!(diagonals().all(|pt| pt.max_size() == limbs), "the diagonals differ in limbs");
+    let fills_top = |pt: &CKKSPlaintextOwned<BE, Rg>| download_pt::<BE, Rg>(pt).data().at(0, 0).iter().any(|&digit| digit != 0);
+    assert!(limbs == 1 || diagonals().any(fills_top), "no diagonal fills the top limb");
 }
 
 /// Materializes the prepared (resident-RHS) form of a linear transformation of plaintext or ciphertext diagonals, so
@@ -204,6 +216,41 @@ where
         &sk,
         &want_left_re,
         &want_left_im,
+        &mut scratch.borrow(),
+    );
+
+    // The matrix scaled to entries whose coefficients fit one limb: where the radix is below the scale, diagonals
+    // of fewer bits than their scale.
+    let log_delta = params.prec().log_delta();
+    let shrink = F::from_f64(2f64.powi(-((log_delta + 4).saturating_sub(params.base2k) as i32))).unwrap();
+    let mut b_small = ComplexDiagonals::new(Diagonals::<F>::new(m), Diagonals::<F>::new(m));
+    for galois in b.galois() {
+        let small = |part: &Diagonals<F>| part.get(galois).map(|values| values.iter().map(|&v| v * shrink).collect());
+        if let Some(values) = small(&b.re) {
+            b_small.re.set(galois, values);
+        }
+        if let Some(values) = small(&b.im) {
+            b_small.im.set(galois, values);
+        }
+    }
+    let lt_small = encode_lt(module, &params, &b_small, n1, false, &mut scratch.borrow());
+    assert_eq!(lt_small.first_diagonal_plaintext().unwrap().max_size(), 1);
+    let prepared_small = prepare_lt(module, &lt_small);
+    let mut ct_small = alloc_ct(&params, module, params.k);
+    with_scratch::<BE, _>(self_into_bytes(&lt_small.index(), false), |s| {
+        module.ckks_linear_transformation_eval_self_into(&mut ct_small, &ct, &prepared_small, &atks, s)
+    })
+    .unwrap();
+    let (want_small_re, want_small_im) = b_small.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
+    assert_decrypt_precision(
+        "linear_transformation_small_B_times_a",
+        &params,
+        module,
+        &encoder,
+        &ct_small,
+        &sk,
+        &want_small_re,
+        &want_small_im,
         &mut scratch.borrow(),
     );
 

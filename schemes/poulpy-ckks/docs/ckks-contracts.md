@@ -92,7 +92,8 @@ The resident encoding contracts take backend scalar buffers. Host reference
 helpers carry their own host-access requirements; a native override does not
 inherit those bounds. Quantization rejects non-finite or out-of-range values
 before writing the plaintext, including when the scalar's integer casts would
-otherwise saturate.
+otherwise saturate, and on the full layout a coefficient the limbs of the
+plaintext do not hold: a plaintext holds integers, whatever its scale.
 
 ## Scratch
 

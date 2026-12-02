@@ -211,6 +211,9 @@ pub enum CKKSCompositionError {
         pt_log_delta: usize,
         pt_k: usize,
     },
+    /// A quantized coefficient does not fit the limbs of the plaintext it is encoded into, `encoded_k` bits of
+    /// balanced digits, which hold integers whatever the scale of the plaintext.
+    PlaintextCoefficientOverflow { op: &'static str, encoded_k: usize },
     /// A multiplication would consume more semantic precision than available.
     MultiplicationPrecisionUnderflow {
         op: &'static str,
@@ -325,6 +328,9 @@ impl fmt::Display for CKKSCompositionError {
                 "{op} cannot align plaintext with ciphertext: ct.log_budget + pt.log_delta = {} but plaintext precision is {pt_k} bits (ct.log_budget={ct_log_budget}, pt.log_delta={pt_log_delta})",
                 ct_log_budget + pt_log_delta
             ),
+            Self::PlaintextCoefficientOverflow { op, encoded_k } => {
+                write!(f, "{op} cannot encode a coefficient past the plaintext's {encoded_k} bits")
+            }
             Self::MultiplicationPrecisionUnderflow {
                 op,
                 lhs_log_budget,
@@ -434,6 +440,35 @@ pub(crate) fn checked_log_budget_sub(op: &'static str, available_log_budget: usi
         }
         .into()
     })
+}
+
+/// Whether `limbs` balanced digits of base `2^base2k` hold `value`: the last one leaves no carry.
+pub(crate) fn fits_limbs(value: i128, base2k: usize, limbs: usize) -> bool {
+    let unused = i128::BITS as usize - base2k;
+    let mut carry = value;
+    for _ in 0..limbs {
+        if carry == 0 {
+            return true;
+        }
+        let digit = (carry << unused) >> unused;
+        carry = carry.wrapping_sub(digit) >> base2k;
+    }
+    carry == 0
+}
+
+/// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`
+/// hold each of `values`.
+pub(crate) fn ensure_coefficients_fit(
+    op: &'static str,
+    base2k: usize,
+    encoded_k: usize,
+    values: impl IntoIterator<Item = i128>,
+) -> Result<()> {
+    let limbs = encoded_k.div_ceil(base2k);
+    if values.into_iter().any(|value| !fits_limbs(value, base2k, limbs)) {
+        return Err(CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k }.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_base2k_match(op: &'static str, ct_base2k: usize, pt_base2k: usize) -> Result<()> {
@@ -570,4 +605,37 @@ pub(crate) fn checked_mul_pt_log_budget(
         }
         .into()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits_limbs;
+
+    /// One limb holds `[-2^(K-1), 2^(K-1))`, and `l` limbs the sums of `l` such digits, whose range leans below zero.
+    #[test]
+    fn limbs_hold_the_sums_of_their_balanced_digits() {
+        for (value, base2k, limbs, fits) in [
+            (0, 4, 0, true),
+            (7, 4, 1, true),
+            (8, 4, 1, false),
+            (-8, 4, 1, true),
+            (-9, 4, 1, false),
+            // Two digits of [-8, 8) reach -136 = -8·17 and 119 = 7·17.
+            (119, 4, 2, true),
+            (120, 4, 2, false),
+            (-136, 4, 2, true),
+            (-137, 4, 2, false),
+            ((1 << 51) - 1, 52, 1, true),
+            (1 << 51, 52, 1, false),
+            (1 << 51, 52, 2, true),
+            (i128::MAX, 63, 2, false),
+            (i128::MAX, 63, 3, true),
+        ] {
+            assert_eq!(
+                fits_limbs(value, base2k, limbs),
+                fits,
+                "{value} in {limbs} limbs of {base2k} bits"
+            );
+        }
+    }
 }

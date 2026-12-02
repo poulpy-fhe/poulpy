@@ -3,10 +3,7 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     GLWEDiagonalProd, LinearTransformationPrepared,
-    layouts::{
-        Base2K, Diagonals, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, LinearTransformation, LinearTransformationPlan,
-        Rank, TorusPrecision,
-    },
+    layouts::{Base2K, Diagonals, GLWELayout, GLWEToBackendRef, LWEInfos, LinearTransformation, LinearTransformationPlan, Rank},
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
@@ -77,16 +74,13 @@ impl<BE: Backend> MergedS2CFactorPrepared<BE> {
     }
 }
 
-/// The radix and the width of the diagonals of the factors `dft` evaluates, `InvalidOperand` for `op` when it evaluates
-/// none, as a matrix whose only factor is on the raise.
-fn evaluated_diagonals<BE: Backend, Dir, Fmt>(
-    op: &'static str,
-    dft: &DFTMatrixPrepared<BE, Dir, Fmt>,
-) -> Result<(Base2K, TorusPrecision)> {
+/// The radix of the diagonals of the factors `dft` evaluates, `InvalidOperand` for `op` when it evaluates none, as a
+/// matrix whose only factor is on the raise.
+fn evaluated_diagonals<BE: Backend, Dir, Fmt>(op: &'static str, dft: &DFTMatrixPrepared<BE, Dir, Fmt>) -> Result<Base2K> {
     dft.factor_operands()
         .iter()
         .find_map(|factor| factor.first_diagonal_plaintext())
-        .map(|diagonal| (diagonal.base2k(), diagonal.encoded_k()))
+        .map(|diagonal| diagonal.base2k())
         .ok_or_else(|| invalid_operand(op, "the matrix evaluates no factor"))
 }
 
@@ -140,12 +134,13 @@ where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSLinearTransformationOps<BE>,
     {
         let dft = self.coeffs_to_slots();
-        let (base2k, k) = evaluated_diagonals("coeffs_mask", dft)?;
-        // A mask is no longer periodic: its diagonals fill the slots, however compact those of the factor are.
+        let base2k = evaluated_diagonals("coeffs_mask", dft)?;
+        // A mask is no longer periodic: its diagonals fill the slots, however compact those of the factor are, at
+        // the limbs of their own coefficients, at most the plan's.
         let dense = GLWELayout {
             n: (2usize << dft.plan().log_slots()).into(),
             base2k,
-            k,
+            k: dft.plan().coeffs_meta().k,
             rank: Rank(0),
         };
         Ok(module
@@ -183,7 +178,7 @@ where
             return refuse(MASK_CONTEXT);
         }
         let dft = self.coeffs_to_slots();
-        let (base2k, _) = evaluated_diagonals(OP, dft)?;
+        let base2k = evaluated_diagonals(OP, dft)?;
         let plan = dft.plan();
         let slots = 1usize << plan.log_slots();
         let gap = 1usize << self.log_gap();
@@ -243,7 +238,7 @@ where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F> + CKKSLinearTransformationOps<BE>,
     {
         let dft = self.slots_to_coeffs();
-        let (base2k, _) = evaluated_diagonals("merged_s2c_factor", dft)?;
+        let base2k = evaluated_diagonals("merged_s2c_factor", dft)?;
         let n = self.bootstrap_degree();
         let dense = GLWELayout {
             n: n.into(),
@@ -310,7 +305,7 @@ where
             return refuse("takes kernels of the subring of the transform");
         }
         let dft = self.slots_to_coeffs();
-        let (base2k, _) = evaluated_diagonals(OP, dft)?;
+        let base2k = evaluated_diagonals(OP, dft)?;
         let bytes = self.merged_s2c_factor_tmp_bytes(module, log_delta)?;
         ensure!(
             scratch.available() >= bytes,

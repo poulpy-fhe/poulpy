@@ -1511,7 +1511,7 @@ fn check_factor_operands<BE: Backend, P: GLWEInfos + IntPolyInfos + crate::api::
                     diagonal.baby_galois
                 );
                 let encoding = match plan.slot_layout() {
-                    SlotLayout::Full => pt.k() == plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
+                    SlotLayout::Full => pt.k() <= plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
                     SlotLayout::Replicated(_) => scales.get(index).is_some_and(|&log_delta| {
                         pt.k() == first.k()
                             && pt.lt_log_scale() == log_delta

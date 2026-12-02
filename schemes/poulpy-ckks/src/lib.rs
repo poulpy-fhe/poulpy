@@ -40,6 +40,13 @@
 //! width, and allocating a destination at exactly the `k` you want is how
 //! results are narrowed.
 //!
+//! A plaintext holds integers, the coefficients its values quantize to: its
+//! limbs take the bits of those coefficients, not those of its scale. One of
+//! small coefficients may be allocated at a `k` below its `log_delta`, where
+//! its `log_budget` reads zero, an encoding refusing a coefficient the limbs do
+//! not hold, and the linear-transformation encoder allocates its diagonals at
+//! the limbs their coefficients fill.
+//!
 //! Linear operations (additions, subtractions, plaintext additions, doubling,
 //! negation, copies, multiplication by `±i`) do not normalize. Additions,
 //! subtractions and doubling clear the wrapped GLWE's canonical flag, the others
@@ -131,8 +138,8 @@ pub mod test_suite;
 pub use error::{CKKSCompositionError, CKKSError, CKKSResult};
 pub(crate) use error::{
     checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ckks_bail, ckks_ensure, ckks_ensure_operand,
-    ensure_base2k_match, ensure_operand_degrees, ensure_plaintext_alignment, ensure_plaintext_degree_embeds,
-    ensure_plaintext_operand, invalid_operand,
+    ensure_base2k_match, ensure_coefficients_fit, ensure_operand_degrees, ensure_plaintext_alignment,
+    ensure_plaintext_degree_embeds, ensure_plaintext_operand, fits_limbs, invalid_operand,
 };
 /// Quad-precision (IEEE 754 binary128) CKKS scalar.
 ///
@@ -281,7 +288,8 @@ pub trait CKKSInfos: LWEInfos + GLWEPlaintextInfos {
     }
 
     /// Returns the base-2 logarithm of the remaining homomorphic capacity,
-    /// derived from the container's torus width: `k − log_delta`.
+    /// derived from the container's torus width: `k − log_delta`, zero for a
+    /// plaintext allocated below its scale.
     fn log_budget(&self) -> usize {
         self.k().as_usize().saturating_sub(self.log_delta())
     }
@@ -332,13 +340,14 @@ pub struct CKKSLayout {
 /// ([`polynomial::CKKSPolynomialEncode`]).
 ///
 /// The reduced form of a [`CKKSLayout`]: only the torus width `k` the operand
-/// plaintexts are allocated with and the [`GLWEPlaintextMeta`] they are stamped with.
+/// plaintexts are allocated with, which the diagonals of a linear transformation lower to the limbs their coefficients
+/// fill, and the [`GLWEPlaintextMeta`] they are stamped with.
 /// Plans carry no ring or radix information: `n` follows the module and
 /// `base2k` is passed explicitly at compile time, so there is nothing to fill
 /// with placeholders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoeffsMeta {
-    /// Torus width the operand plaintexts are allocated with.
+    /// Torus width the operand plaintexts are allocated with, at most.
     pub k: TorusPrecision,
     /// Plaintext metadata the operands are stamped with.
     pub meta: GLWEPlaintextMeta,

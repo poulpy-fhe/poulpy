@@ -10,16 +10,19 @@
 use anyhow::{Context, Result};
 use poulpy_core::layouts::{
     Base2K, Degree, GLWELayout, GLWEPlaintextMeta, GetDegree, LWEInfos, LinearTransformationLayout, LinearTransformationStrategy,
-    Rank, galois_inverse,
+    Rank, TorusPrecision, galois_inverse,
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
 use crate::api::CKKSModuleInfos;
 use crate::{
-    CKKSCompositionError, CKKSLayout, CKKSResult, CoeffsMeta, ReplicatedLayout, SetGLWEPlaintextInfos, SlotLayout,
+    CKKSCompositionError, CKKSLayout, CKKSResult, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SetGLWEPlaintextInfos, SlotLayout,
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, LinearTransformation},
-    ckks_ensure_operand, ckks_log_delta,
-    layouts::{CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals},
+    ckks_ensure, ckks_ensure_operand, ckks_log_delta, fits_limbs,
+    layouts::{
+        CKKSEncodingBuffer, CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals,
+        ScratchArenaTakeCKKSEncodingBuffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, slot_coeff_count,
+    },
     shaping::ensure_shaped_quantizable,
     znx_automorphism_host,
 };
@@ -102,6 +105,13 @@ fn ensure_complex_fits<M: CKKSModuleInfos, F: CKKSEncodingScalar, Rg: Ring>(
 /// of giant step `rot` with the shaping polynomial `g(X^(5^(-rot)))`, so that after the giant rotation their
 /// quantization error is a multiple of `g`. The diagonals are labelled full, as the ciphertext they multiply.
 ///
+/// The diagonals share one width: the fewest limbs that hold the widest of their quantized coefficients, at most
+/// those of `coeffs_meta.k`, which their `k` is lowered to. That width follows the coefficients, not the scale: small
+/// slots, or slots spread over a large degree, give coefficients far below `2^log_delta`, and diagonals of a scale
+/// above the radix can fit one limb. A transform whose `coeffs_meta.k` selects more than one limb is measured by one
+/// more slot transform of each diagonal. A replicated layout keeps the limbs of `coeffs_meta.k`, which hold the
+/// headroom of its shaping.
+///
 /// `scratch` holds [`ckks_linear_transformation_encode_tmp_bytes`] of `diagonals.period()`.
 ///
 /// # Errors
@@ -112,7 +122,8 @@ fn ensure_complex_fits<M: CKKSModuleInfos, F: CKKSEncodingScalar, Rg: Ring>(
 /// part encoded into real slots (`coeffs_meta` of real slots, or the
 /// conjugate-invariant ring). Then an error when a diagonal cannot be
 /// represented at the requested scale, the backend cannot encode a generated
-/// diagonal, or the caller-provided arena is too small.
+/// diagonal, or the caller-provided arena is too small, and
+/// [`CKKSCompositionError::PlaintextCoefficientOverflow`] for a coefficient past the limbs of `coeffs_meta.k`.
 ///
 /// # Migration
 ///
@@ -127,6 +138,30 @@ pub fn ckks_linear_transformation_encode_from_diagonals<BE, F, Rg: Ring>(
     module: &Module<BE>,
     base2k: Base2K,
     coeffs_meta: CoeffsMeta,
+    diagonals: &ComplexDiagonals<F>,
+    strategy: LinearTransformationStrategy,
+    transpose: bool,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<LinearTransformation<CKKSPlaintextOwned<BE, Rg>>>
+where
+    BE: Backend,
+    Module<BE>: CKKSLinearTransformationAlloc<BE> + CKKSEncodingOps<BE, F, Rg>,
+    F: CKKSEncodingScalar,
+{
+    encode_from_diagonals_above(module, base2k, coeffs_meta, 0, diagonals, strategy, transpose, scratch)
+}
+
+/// [`ckks_linear_transformation_encode_from_diagonals`] with diagonals of at least the limbs of `min_k` bits, when
+/// `coeffs_meta.k` selects as many.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "linear-transformation compilation needs the encoding layout, matrix, schedule, and arena"
+)]
+pub(crate) fn encode_from_diagonals_above<BE, F, Rg: Ring>(
+    module: &Module<BE>,
+    base2k: Base2K,
+    coeffs_meta: CoeffsMeta,
+    min_k: usize,
     diagonals: &ComplexDiagonals<F>,
     strategy: LinearTransformationStrategy,
     transpose: bool,
@@ -168,7 +203,8 @@ where
         glwe_layout: GLWELayout {
             n,
             base2k,
-            k: coeffs_meta.k,
+            k: diagonals_k(module, base2k, coeffs_meta, min_k, cd, strategy, scratch)
+                .context("cannot measure a linear-transformation diagonal")?,
             rank: Rank(0),
         },
         meta: coeffs_meta.meta,
@@ -177,6 +213,75 @@ where
     ckks_linear_transformation_encode_into(module, &mut lt, coeffs_meta.meta, cd, strategy, scratch)
         .context("cannot encode a linear-transformation diagonal")?;
     Ok(lt)
+}
+
+/// The `k` the diagonals of `diagonals` are allocated at: `coeffs_meta.k` lowered to the fewest limbs that hold their
+/// coefficients and `min_k` bits. One limb, and a replicated layout, whose shaping reads its headroom, are not measured.
+fn diagonals_k<BE, F, Rg: Ring>(
+    module: &Module<BE>,
+    base2k: Base2K,
+    coeffs_meta: CoeffsMeta,
+    min_k: usize,
+    diagonals: &ComplexDiagonals<F>,
+    strategy: LinearTransformationStrategy,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> CKKSResult<TorusPrecision>
+where
+    BE: Backend,
+    Module<BE>: CKKSEncodingOps<BE, F, Rg>,
+    F: CKKSEncodingScalar,
+{
+    let base2k = base2k.as_usize();
+    let limbs = coeffs_meta.k.as_usize().div_ceil(base2k);
+    if limbs == 1 || coeffs_meta.meta.slot_layout != SlotLayout::Full {
+        return Ok(coeffs_meta.k);
+    }
+    let widest = widest_coefficient(module, coeffs_meta.log_delta(), diagonals, strategy, scratch)?;
+    // The digits that hold a magnitude hold its opposite.
+    let holding = (1..limbs).find(|&limbs| fits_limbs(widest, base2k, limbs)).unwrap_or(limbs);
+    let fewest = holding.max(min_k.div_ceil(base2k)).min(limbs);
+    Ok(coeffs_meta.k.min(((fewest * base2k) as u32).into()))
+}
+
+/// Magnitude of the widest coefficient the diagonals of `diagonals` quantize to at scale `2^log_delta`.
+fn widest_coefficient<BE, F, Rg: Ring>(
+    module: &Module<BE>,
+    log_delta: usize,
+    diagonals: &ComplexDiagonals<F>,
+    strategy: LinearTransformationStrategy,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> CKKSResult<i128>
+where
+    BE: Backend,
+    Module<BE>: CKKSEncodingOps<BE, F, Rg>,
+    F: CKKSEncodingScalar,
+{
+    let len = 2 * diagonals.period();
+    let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+    ckks_ensure!(
+        scratch.available() >= required,
+        "CKKS encoding needs {required} scratch bytes, but only {} are available",
+        scratch.available()
+    );
+    let count = slot_coeff_count::<BE, Rg>(module, len);
+    let mut largest = F::zero();
+    diagonals.build_transform(strategy, |re, im| {
+        scratch.scope(|arena| -> CKKSResult<()> {
+            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(len);
+            copy_reim_host_into_encoding_buffer::<BE, F, _>(&mut values, re, im)?;
+            module.ckks_encoding_buffer_slots_to_coeffs_assign(&mut values)?;
+            download_from_encoding_buffer::<BE, F, _>(&values, |i, v| {
+                if i < count {
+                    largest = largest.max(v.abs());
+                }
+            });
+            Ok(())
+        })
+    })?;
+    // Quantization is odd and monotone: the widest coefficient is the one of the largest magnitude.
+    Ok(largest
+        .ckks_quantize(log_delta)
+        .context("a linear-transformation diagonal is not representable at its scale")?)
 }
 
 /// Scratch bytes [`ckks_linear_transformation_encode_into`] and [`ckks_linear_transformation_encode_from_diagonals`]
@@ -202,10 +307,10 @@ where
 /// [`CKKSCompositionError::InvalidOperand`], before anything is written, for malformed `diagonals` or `strategy`, a
 /// schedule of `res` other than the one they give, diagonals of `res` of another degree than the one of
 /// `diagonals.period()`, or a nonzero imaginary part encoded into real slots;
-/// [`CKKSCompositionError::LimbReallocationShrinksBelowMetadata`] for a diagonal narrower than the scale of `meta`, and
-/// on a replicated layout the shaping refusals of the encoder for each diagonal's twisted layout, all before anything is
-/// written; then a coefficient not representable at the scale of `meta`, after which the content of `res` is
-/// unspecified.
+/// and on a replicated layout [`CKKSCompositionError::LimbReallocationShrinksBelowMetadata`] for a diagonal narrower
+/// than the scale of `meta` and the shaping refusals of the encoder for each diagonal's twisted layout, all before
+/// anything is written; then a coefficient not representable at the scale of `meta`, or past the limbs of its diagonal
+/// ([`CKKSCompositionError::PlaintextCoefficientOverflow`]), after which the content of `res` is unspecified.
 pub fn ckks_linear_transformation_encode_into<BE, M, F, Rg: Ring>(
     module: &M,
     res: &mut LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
@@ -270,8 +375,8 @@ where
     let log_delta = ckks_log_delta(&meta);
     for (gs, label) in res.giant_steps.iter().zip(&labels) {
         for d in &gs.diagonals {
-            d.plaintext.check_meta(meta)?;
             if let SlotLayout::Replicated(layout) = label {
+                d.plaintext.check_meta(meta)?;
                 let (n, k) = (d.plaintext.n().as_usize(), d.plaintext.k().as_usize());
                 ensure_shaped_quantizable::<Rg>(OP, layout, n, log_delta, k - log_delta)?;
             }
@@ -306,7 +411,7 @@ where
     M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
     F: CKKSEncodingScalar,
 {
-    pt.set_meta_checked(meta)?;
+    pt.set_meta(meta);
     pt.set_slot_layout(label);
     module.ckks_encode_all_slots_host_into(pt, re, im, scratch)?;
     // The twisted label only steers the quantization: the map runs on an input labelled full.

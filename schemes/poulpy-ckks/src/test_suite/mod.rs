@@ -942,6 +942,10 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::plaintext_slots::test_plaintext_slots_add_sub_mul
             );
             run_test!(
+                plaintext_below_scale,
+                $crate::test_suite::plaintext_slots::test_plaintext_below_scale
+            );
+            run_test!(
                 linear_transformation_diagonal_slots,
                 $crate::test_suite::plaintext_slots::test_linear_transformation_diagonal_slots
             );

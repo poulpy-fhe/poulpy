@@ -42,6 +42,7 @@ use crate::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
         CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, LtDiagonalMeta,
     },
+    encoding::linear_transformation::encode_from_diagonals_above,
     layouts::{
         CKKSDFTFactors, CKKSPlaintextOwned, ComplexDiagonals, DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTPlan, DFTType,
         DftDirection, DftFormat, DftScalar,
@@ -105,15 +106,14 @@ where
                     factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
                 }
             };
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(
-                module,
-                base2k,
-                coeffs_meta,
-                cd,
-                strategy,
-                false,
-                scratch,
-            )
+            // The raise divides a product by its diagonal's scale through a convolution offset, of the bits its diagonals
+            // hold past that scale.
+            let min_k = if i == 0 && plan.first_factor_on_raise() {
+                log_delta
+            } else {
+                0
+            };
+            encode_from_diagonals_above::<BE, F, Standard>(module, base2k, coeffs_meta, min_k, cd, strategy, false, scratch)
         })
         .collect::<core::result::Result<Vec<_>, ::anyhow::Error>>()
         .map_err(crate::CKKSError::from)?;

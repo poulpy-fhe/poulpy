@@ -1212,9 +1212,16 @@ where
 }
 
 /// Bits a diagonal's product adds once divided by its scale: its encoded width
-/// past its scale.
-fn diagonal_growth<P: IntPolyInfos + CKKSInfos>(diagonal: &P) -> usize {
-    diagonal.encoded_k().as_usize() - diagonal.log_delta()
+/// past its scale, `InvalidOperand` for `op` when its limbs end below it.
+fn diagonal_growth<P: IntPolyInfos + CKKSInfos>(op: &'static str, diagonal: &P) -> CKKSResult<usize> {
+    let growth = diagonal.encoded_k().as_usize().checked_sub(diagonal.log_delta());
+    growth.ok_or_else(|| {
+        CKKSCompositionError::InvalidOperand {
+            op,
+            reason: "a diagonal of the first factor holds fewer bits than its scale".into(),
+        }
+        .into()
+    })
 }
 
 /// Limbs of the small ciphertext a first-factor key switches: its rows sit
@@ -1289,7 +1296,7 @@ where
     let Some(diagonal) = factor.first_diagonal_plaintext() else {
         ckks_bail!("{op}: the first factor has no diagonal");
     };
-    let (growth, width) = (diagonal_growth(diagonal), diagonal.encoded_k());
+    let (growth, width) = (diagonal_growth(op, diagonal)?, diagonal.encoded_k());
     let key_layout = first_factor_key(op, keys, factor.giant_steps[0].galois)?.gglwe_layout();
     for giant in &factor.giant_steps {
         ckks_ensure!(
@@ -1298,7 +1305,7 @@ where
         );
         let diagonal = &giant.diagonals[0].plaintext;
         ckks_ensure!(
-            diagonal_growth(diagonal) == growth && diagonal.encoded_k() == width,
+            diagonal.log_delta() + growth == width.as_usize() && diagonal.encoded_k() == width,
             "{op}: the diagonals of the first factor differ in scale or width"
         );
         ckks_ensure_operand!(

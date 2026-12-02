@@ -17,6 +17,7 @@ use poulpy_hal::{
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout, SlotsKind,
     api::CKKSEncodingScalar,
+    ensure_coefficients_fit,
     layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef},
 };
 
@@ -237,7 +238,9 @@ where
 /// Coefficients are rounded exactly to the nearest integer, with halfway cases
 /// away from zero ([`ckks_quantize`](crate::numerics::CKKSFloat::ckks_quantize)),
 /// one per coefficient of the plaintext. Invalid shape or non-representable scalar
-/// inputs are rejected before writing the plaintext. The input and metadata are
+/// inputs, and a coefficient past the limbs of the plaintext
+/// ([`PlaintextCoefficientOverflow`](crate::CKKSCompositionError::PlaintextCoefficientOverflow)), which hold integers
+/// of any scale, are rejected before writing the plaintext. The input and metadata are
 /// preserved, except the slot kind, which is narrowed to the ring's
 /// ([`CKKSSlotEmbedding::SLOTS`]). Host-access bounds are specific to this
 /// reference helper, not the resident encoding extension point.
@@ -253,6 +256,7 @@ where
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
+    const OP: &str = "ckks_quantize_coeffs_into";
     let coeffs = coeffs.as_slice();
     check_coefficient_count(pt, coeffs.len())?;
     let log_delta = pt.log_delta();
@@ -262,7 +266,7 @@ where
     let k = pt.encoded_k().as_usize();
     if let SlotLayout::Replicated(layout) = pt.slot_layout() {
         crate::shaping::shaped_encode_into::<_, _, Rg>(
-            "ckks_quantize_coeffs_into",
+            OP,
             pt.to_backend_mut().data_mut(),
             base2k,
             k,
@@ -285,6 +289,7 @@ where
                         .context("CKKS coefficient is not representable as an i64 at the plaintext scale")
                 })
                 .collect::<Result<_>>()?;
+            ensure_coefficients_fit(OP, base2k, k, data.iter().map(|&value| value as i128))?;
             backend.data_mut().encode_vec_i64(base2k, 0, k, &data);
         } else {
             let data: Vec<i128> = coeffs
@@ -294,6 +299,7 @@ where
                         .context("CKKS coefficient is not representable as an i128 at the plaintext scale")
                 })
                 .collect::<Result<_>>()?;
+            ensure_coefficients_fit(OP, base2k, k, data.iter().copied())?;
             backend.data_mut().encode_vec_i128(base2k, 0, k, &data);
         }
     }
