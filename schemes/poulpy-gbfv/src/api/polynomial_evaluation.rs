@@ -18,24 +18,24 @@ use crate::layouts::{
 /// A polynomial `f(x) = sum_i c_i x^i` with integer coefficients, composed with an optional
 /// ring element `el`, is precomputed once, offline, by [`GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host`]
 /// into a [`GBFVPolynomialPrepared`] of `el f(x)` for one plaintext modulus `t`: its
-/// coefficients are split into baby steps of `2^s` powers, `s` the depth-optimal split of the CKKS
-/// evaluation (`SplitStrategy::MinDepth`), and each
+/// coefficients are split into baby steps by core's depth-optimal monomial decomposition
+/// (`SplitStrategy::MinDepth`), blocks of `2^s` powers and, for the leading one, of fewer, and each
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
 /// block. So a constant `el` folds into the evaluation at no online cost.
-/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext with the core
-/// BSGS engine: the powers of `x` it reads, each of depth `ceil(log2(power))`; each baby step
-/// a sum of powers times their precomputed coefficients; and the giant steps as a binary tree
-/// that prepares each giant power once per level with `t` in it. Its depth is
+/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext by core's factored
+/// evaluation of its BSGS program: the powers of `x` it reads, each of depth
+/// `ceil(log2(power))`; each baby step a sum of powers times their precomputed coefficients;
+/// and the giant steps as a binary tree that prepares each giant power once with `t` in it. Its depth is
 /// `ceil(log2(deg + 1))`. A polynomial of parity [`Parity::Odd`] or [`Parity::Even`] reads
 /// only the powers of its parity in the baby steps.
 ///
 /// Both operations go through the extension point
 /// [`GBFVPolynomialEvaluationImpl`](crate::oep::GBFVPolynomialEvaluationImpl), whose reference, selected with
 /// [`impl_gbfv_polynomial_evaluation_reference_full!`](crate::impl_gbfv_polynomial_evaluation_reference_full),
-/// composes the GBFV operations through the selected backend with the core BSGS engine. The
-/// intermediates of the evaluation, the powers, the prepared giant powers and the baby steps,
-/// come from the arena.
+/// composes the GBFV operations through the selected backend with core's factored evaluation.
+/// The intermediates of the evaluation, the powers, the temporaries and the prepared giant
+/// powers, come from the arena.
 ///
 /// # Errors
 ///

@@ -63,7 +63,7 @@ The crate currently exposes:
   diagnostic computed as Magma's `NoiseBudget`;
 - `GBFVPolynomialEvaluationOps`: homomorphic evaluation of polynomials with integer coefficients,
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
-  through the core BSGS engine with GBFV operations, through the extension point
+  through core's factored evaluation of its BSGS program with GBFV operations, through the extension point
   `GBFVPolynomialEvaluationImpl`, whose reference composes the GBFV operations;
 - `bootstrapping`: the calibration of the precision schedule (`GBFVBootstrappingCalibration`,
   `GBFVCalibratedLevels`), and, crate-visible, the host generators the setup builds its material

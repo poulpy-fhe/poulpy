@@ -872,12 +872,10 @@ pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
     let non_zero = |index: usize| coeffs[index] != dashu_int::IBig::ZERO;
     let scaled = ptxt_mod.scaled_layout().lwe_layout();
     let multiplier = ptxt_mod.t_layout().lwe_layout();
-    let base: usize = res.base();
     let matches: bool = res.degree() == degree
-        && res.baby_steps().len() == (degree + 1).div_ceil(base)
-        && res.baby_steps().iter().zip((0..=degree).step_by(base)).all(|(block, start)| {
-            block.len() == base.min(degree + 1 - start)
-                && block.constant().is_some() == non_zero(start)
+        && res.baby_steps().iter().map(|block| block.len()).sum::<usize>() == degree + 1
+        && res.baby_steps().iter().zip(res.block_starts()).all(|(block, start)| {
+            block.constant().is_some() == non_zero(start)
                 && block.constant().is_none_or(|c| c.lwe_layout() == scaled)
                 && (1..block.len()).all(|i| {
                     block.term(i).is_some() == non_zero(start + i) && block.term(i).is_none_or(|c| c.lwe_layout() == multiplier)

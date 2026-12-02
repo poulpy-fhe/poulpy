@@ -14,12 +14,13 @@ use dashu_int::{
 use poulpy_core::{
     ComponentNoise, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
-        BSGSMeta, Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut,
-        LWEInfos, ModuleCoreAlloc, Rank, SetBSGSMeta, TorusPrecision,
+        Base2K, Degree, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut,
+        GLWEViewRef, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision, glwe_backend_ref_from_ref,
     },
 };
 use poulpy_hal::layouts::{
-    Backend, CopyFromHost, CopyToHost, Data, HostDataMut, HostDataRef, Module, ReaderFrom, ScratchArena, WriterTo, ZnxWord,
+    Backend, CopyFromHost, CopyToHost, Data, HostDataMut, HostDataRef, Module, ReaderFrom, ScratchArena, Standard, WriterTo,
+    ZnxWord,
 };
 
 use super::GBFVPlaintextModulus;
@@ -394,6 +395,63 @@ impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVCiphertextViewMut<'a, BE
     }
 }
 
+/// A GLWE ciphertext core hands over as a view, read as a GBFV ciphertext of the plaintext modulus
+/// the caller knows it to encrypt under, its data borrowed.
+pub(crate) struct GBFVCiphertextViewRef<'a, BE: Backend> {
+    inner: GLWEViewRef<'a, BE>,
+    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+}
+
+impl<'a, BE: Backend + 'a> GBFVCiphertextViewRef<'a, BE> {
+    /// `ct` read as a ciphertext of `ptxt_mod`.
+    pub(crate) fn of(ct: &'a GLWEBackendRef<'_, BE>, ptxt_mod: Arc<GBFVPlaintextModulus>) -> Self {
+        Self {
+            inner: GLWEViewRef::from_inner(glwe_backend_ref_from_ref::<BE, Standard>(ct)),
+            ptxt_mod: Some(ptxt_mod),
+        }
+    }
+}
+
+impl<BE: Backend> GBFVInfos for GBFVCiphertextViewRef<'_, BE> {
+    fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
+        self.ptxt_mod.as_ref()
+    }
+}
+
+impl<BE: Backend> LWEInfos for GBFVCiphertextViewRef<'_, BE> {
+    fn noise(&self) -> Option<ComponentNoise> {
+        self.inner.noise()
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.inner.base2k()
+    }
+
+    fn max_size(&self) -> usize {
+        self.inner.max_size()
+    }
+
+    fn n(&self) -> Degree {
+        self.inner.n()
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.inner.k()
+    }
+}
+
+impl<BE: Backend> GLWEInfos for GBFVCiphertextViewRef<'_, BE> {
+    fn rank(&self) -> Rank {
+        self.inner.rank()
+    }
+}
+
+impl<'a, BE: Backend + 'a> GLWEToBackendRef<BE> for GBFVCiphertextViewRef<'a, BE> {
+    fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord> {
+        GLWEToBackendRef::to_backend_ref(&self.inner)
+    }
+}
+
 /// Carves [`GBFVCiphertextViewMut`] workspaces from a [`ScratchArena`].
 pub trait ScratchArenaTakeGBFVCiphertext<'a, BE: Backend>: Sized {
     /// Carves a ciphertext of the layout of `infos`, of arbitrary digits, not canonical and
@@ -410,41 +468,6 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVCiphertext<'a, BE> for ScratchAre
     }
 }
 
-// The core BSGS engine bounds its values by the CKKS precision metadata but neither reads nor
-// writes it. A GBFV ciphertext carries no scale: it reports its precision `k` as its budget
-// and no scale bits, and ignores writes.
-impl<D: Data, W: ZnxWord> BSGSMeta for GBFVCiphertext<D, W> {
-    fn bsgs_log_budget(&self) -> usize {
-        self.inner.k().as_usize()
-    }
-
-    fn bsgs_log_delta(&self) -> usize {
-        0
-    }
-}
-
-impl<D: Data, W: ZnxWord> SetBSGSMeta for GBFVCiphertext<D, W> {
-    fn set_bsgs_log_budget(&mut self, _log_budget: usize) {}
-
-    fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
-}
-
-impl<BE: Backend> BSGSMeta for GBFVCiphertextViewMut<'_, BE> {
-    fn bsgs_log_budget(&self) -> usize {
-        self.inner.k().as_usize()
-    }
-
-    fn bsgs_log_delta(&self) -> usize {
-        0
-    }
-}
-
-impl<BE: Backend> SetBSGSMeta for GBFVCiphertextViewMut<'_, BE> {
-    fn set_bsgs_log_budget(&mut self, _log_budget: usize) {}
-
-    fn set_bsgs_log_delta(&mut self, _log_delta: usize) {}
-}
-
 /// A GBFV ciphertext operand read on the backend: its GLWE view and layout and the plaintext
 /// modulus it records. Implemented for every type with the three.
 pub trait GBFVCiphertextToBackendRef<BE: Backend>: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos {}
@@ -452,10 +475,13 @@ pub trait GBFVCiphertextToBackendRef<BE: Backend>: GLWEToBackendRef<BE> + GLWEIn
 impl<BE: Backend, T> GBFVCiphertextToBackendRef<BE> for T where T: GLWEToBackendRef<BE> + GLWEInfos + GBFVInfos {}
 
 /// A GBFV ciphertext operand written on the backend, which records the plaintext modulus of the
-/// result. Implemented for every type with these bounds.
-pub trait GBFVCiphertextToBackendMut<BE: Backend>: GBFVCiphertextToBackendRef<BE> + GLWEToBackendMut<BE> + SetGBFVInfos {}
+/// result and whose precision an operation may lower. Implemented for every type with these bounds.
+pub trait GBFVCiphertextToBackendMut<BE: Backend>:
+    GBFVCiphertextToBackendRef<BE> + GLWEToBackendMut<BE> + SetGBFVInfos + SetK
+{
+}
 
-impl<BE: Backend, T> GBFVCiphertextToBackendMut<BE> for T where T: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos {}
+impl<BE: Backend, T> GBFVCiphertextToBackendMut<BE> for T where T: GLWEToBackendMut<BE> + GLWEInfos + SetGBFVInfos + SetK {}
 
 /// The GLWE layout of `infos` at the precision `k`: its degree, `base2k` and rank.
 pub(crate) fn layout_at<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> GLWELayout {

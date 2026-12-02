@@ -4,10 +4,10 @@ use std::{fmt, sync::Arc};
 
 use poulpy_core::layouts::{Base2K, Degree, GLWEInfos, GLWELayout, LWEInfos, Rank, TorusPrecision};
 use poulpy_hal::{
-    api::{CnvPVecAlloc, ScratchArenaTakeCnvPVecL},
+    api::CnvPVecAlloc,
     layouts::{
-        Backend, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecLOwned, CnvPVecLToBackendMut, CnvPVecLToBackendRef,
-        CnvPVecLViewMut, PrepareHint, ScratchArena,
+        Backend, CnvPVecL, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecLOwned, CnvPVecLToBackendMut, CnvPVecLToBackendRef,
+        PrepareHint, ScratchArena,
     },
 };
 
@@ -34,12 +34,77 @@ pub struct GBFVLeftOperandPrepared<BE: Backend> {
 }
 
 /// A [`GBFVLeftOperandPrepared`] carved from a [`ScratchArena`], for an operand prepared and
-/// multiplied by within one call.
+/// multiplied by within one call. The carve also holds the operand of a narrower ciphertext.
 pub struct GBFVLeftOperandPreparedViewMut<'a, BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
-    prep: CnvPVecLViewMut<'a, BE>,
+    prep: CnvPVecLSlot<'a, BE>,
     layout: GLWELayout,
     t_k: TorusPrecision,
+}
+
+/// The convolution storage of a carved left operand: a region of the arena, viewed at the shape of
+/// the operand it holds, so one carve serves every operand it is wide enough for.
+struct CnvPVecLSlot<'a, BE: Backend + 'a> {
+    buf: BE::BufMut<'a>,
+    n: usize,
+    cols: usize,
+    size: usize,
+}
+
+impl<'a, BE: Backend + 'a> CnvPVecLSlot<'a, BE> {
+    fn bytes(&self) -> usize {
+        BE::cnv_pvec_left_bytes_of(self.n, self.cols, self.size, PrepareHint::Reuse)
+    }
+
+    /// Views the slot as an operand of degree `n`, `cols` columns and `size` limbs.
+    ///
+    /// # Panics
+    ///
+    /// When that operand is wider than the region.
+    fn reshape(&mut self, n: usize, cols: usize, size: usize) {
+        assert!(
+            BE::cnv_pvec_left_bytes_of(n, cols, size, PrepareHint::Reuse) <= BE::len_bytes_mut(&self.buf),
+            "gbfv left operand: the ciphertext is wider than the carve"
+        );
+        (self.n, self.cols, self.size) = (n, cols, size);
+    }
+
+    fn to_backend_ref(&self) -> CnvPVecLBackendRef<'_, BE> {
+        CnvPVecL::from_data(
+            BE::region_ref_mut(&self.buf, 0, self.bytes()),
+            self.n,
+            self.cols,
+            self.size,
+            PrepareHint::Reuse,
+        )
+    }
+
+    fn to_backend_mut(&mut self) -> CnvPVecLBackendMut<'_, BE> {
+        let bytes: usize = self.bytes();
+        CnvPVecL::from_data(
+            BE::region_mut_ref(&mut self.buf, 0, bytes),
+            self.n,
+            self.cols,
+            self.size,
+            PrepareHint::Reuse,
+        )
+    }
+}
+
+impl<'a, BE: Backend + 'a> GBFVLeftOperandPreparedViewMut<'a, BE> {
+    /// Views the carve as the left operand of a ciphertext of the layout of `ct_infos`, holding
+    /// none yet.
+    ///
+    /// # Panics
+    ///
+    /// When that layout is wider than the one the carve was taken for.
+    pub(crate) fn reshape<C: GLWEInfos>(&mut self, ct_infos: &C) {
+        self.layout = ct_infos.glwe_layout();
+        self.ptxt_mod = None;
+        let size: usize = self.scaled_size();
+        self.prep
+            .reshape(self.layout.n.as_usize(), self.layout.rank.as_usize() + 1, size);
+    }
 }
 
 /// The layout of a prepared left operand: the ciphertext it is prepared from, which its
@@ -158,16 +223,16 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVLeftOperandPrepared<'a, BE> for S
         P: GBFVPlaintextModulusPreparedInfos,
     {
         let layout: GLWELayout = ct_infos.glwe_layout();
-        let (prep, scratch) = self.take_cnv_pvec_left_scratch(
+        let (n, cols, size): (usize, usize, usize) = (
             layout.n.as_usize(),
             layout.rank.as_usize() + 1,
             ptxt_mod_infos.scaled_by_t_layout(&layout).size(),
-            PrepareHint::Reuse,
         );
+        let (buf, scratch) = self.take_region(BE::cnv_pvec_left_bytes_of(n, cols, size, PrepareHint::Reuse));
         (
             GBFVLeftOperandPreparedViewMut {
                 ptxt_mod: None,
-                prep,
+                prep: CnvPVecLSlot { buf, n, cols, size },
                 layout,
                 t_k: ptxt_mod_infos.t_k(),
             },

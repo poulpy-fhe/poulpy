@@ -1,23 +1,23 @@
 //! Reference GBFV polynomial evaluation: GBFV operations, through the selected backend, driving
-//! the core BSGS engine.
+//! core's factored evaluation of the BSGS program of the polynomial.
 //!
-//! The core engine owns the schedule: the baby steps over the stored powers, and the giant
-//! steps as a binary tree that prepares each giant power once per level. Every operation
-//! is a GBFV one: a coefficient multiplies a ciphertext as its flattened representative,
+//! Core owns the schedule: the baby steps as weighted sums of the stored powers, and the giant
+//! steps as a binary tree that prepares each giant power once for the products reading it. Every
+//! operation is a GBFV one: a coefficient multiplies a ciphertext as its flattened representative,
 //! prepared beforehand ([`GBFVRightOperandPrepared`](crate::layouts::GBFVRightOperandPrepared));
 //! a constant term is added as its scaled message ([`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled)); a giant power is
 //! prepared with `t` in it ([`GBFVLeftOperandPrepared`](crate::layouts::GBFVLeftOperandPrepared)).
 
-use std::cell::{Cell, RefCell};
+use std::{marker::PhantomData, sync::Arc};
 
 use anyhow::{Result, bail, ensure};
 use dashu_int::IBig;
 use poulpy_core::{
     GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWEZero,
-    api::{GLWEBSGSOps, GLWEBytesOf, GLWEPlaintextBytesOf, GLWEPolynomialEvaluation},
+    api::{GLWEBytesOf, GLWEFactoredEvaluation, GLWEFactoredOps, GLWEFactoredPrepare, GLWEPlaintextBytesOf},
     layouts::{
-        BabyStep, Basis, Degree, GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEToBackendMut, GetTensorKey,
-        LWEInfos, Parity, PowerBasis, PowerBasisProducts, SetK, TorusPrecision, power_basis_gen_count,
+        BSGSProgram, Basis, Degree, FactoredPolynomial, GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextLayout,
+        GLWEToBackendMut, GetTensorKey, LWEInfos, PowerBasis, PowerBasisProducts, TorusPrecision, power_basis_gen_count,
     },
 };
 use poulpy_hal::{
@@ -28,11 +28,11 @@ use poulpy_hal::{
 use crate::{
     api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut, GBFVInfos, GBFVLeftOperandPreparedViewMut,
-        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextToBackendRef, GBFVPlaintextViewMut,
-        GBFVPolynomialCoefficient, GBFVPolynomialPrepared, ScratchArenaTakeGBFVCiphertext,
-        ScratchArenaTakeGBFVLeftOperandPrepared, ScratchArenaTakeGBFVPlaintext, ScratchArenaTakeGBFVPlaintextScaled,
-        SetGBFVInfos,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut, GBFVCiphertextViewRef,
+        GBFVLeftOperandPreparedViewMut, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVPlaintextToBackendRef, GBFVPlaintextViewMut, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
+        ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVLeftOperandPrepared, ScratchArenaTakeGBFVPlaintext,
+        ScratchArenaTakeGBFVPlaintextScaled, SetGBFVInfos,
         coeffs::upload_coeffs,
         layout_at,
         sealed::RecordPtxtMod,
@@ -90,12 +90,12 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly`, a plaintext
     /// modulus prepared at the layout of `ptxt_mod_infos` and the tensor key of `tsk`: the copy of
     /// `x` and every power the evaluation of `poly` stores, each carved at the layout of `x`,
-    /// beside the larger of the products making them and, with a prepared giant power per level
-    /// of the giant-step tree and a ciphertext per baby step at that layout, the largest query
-    /// of the operations of the baby and giant steps at that layout, the copy into the
-    /// destination aside, a baby-step term added into its baby step, a giant-step product
-    /// together with its temporary at that layout, and the switches a drop runs at each precision below that of
-    /// `x`: a giant-step product into its factor, a baby step in place.
+    /// beside the larger of the products making them and, with the temporaries and the prepared
+    /// giant powers of the program of `poly` at that layout, the largest query of the operations
+    /// of the baby and giant steps at that layout, the copy into the destination aside, a
+    /// baby-step term added into its baby step, a giant-step product together with its temporary
+    /// at that layout, and the switches a drop runs at each precision below that of `x`: a
+    /// giant-step product into its factor, a baby step in place.
     fn gbfv_polynomial_eval_tmp_bytes_reference<R, A, M, T>(
         &self,
         res_infos: &R,
@@ -120,19 +120,20 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             + GLWENormalize<BE>;
 
     /// Writes `f(x)` into `res`, `f` precomputed by [`Self::gbfv_polynomial_prepare_host_reference`]:
-    /// the powers of `x` the evaluation reads, each of depth `ceil(log2(power))`, by `gbfv_square`
-    /// for a power of two and `gbfv_mul` of its top power of two by the rest otherwise, scheduled
-    /// by core's power-basis generator; each baby step by the core `glwe_eval_baby_step`, with the
-    /// precomputed coefficients: its constant term by `gbfv_add_pt_assign`, then each other term
-    /// added to it before the one normalization of the core `glwe_mul_prepared_plain_sum_add`;
-    /// and the giant steps by
-    /// the core `glwe_eval_giant_steps`, which prepares each giant power once per level with
-    /// `gbfv_left_operand_prepare` and multiplies by it with `gbfv_mul_prepared_assign`. With a
-    /// precision drop ([`GBFVPolynomialPrepared::level_drop`]), the giant-step products are
-    /// `gbfv_mul_prepared` into a temporary at the lower precision of their factors less the drop
-    /// and `gbfv_mod_switch`, and each baby step is narrowed by `gbfv_mod_switch_assign`. The copy
-    /// of `x`, its powers, the prepared giant powers and the baby steps live through this one
-    /// evaluation: they are carved from the arena. `res` records `t` and no noise estimate. Refuses, before writing, the operands
+    /// the powers of `x` its BSGS program reads, each of depth `ceil(log2(power))`, by
+    /// `gbfv_square` for a power of two and `gbfv_mul` of its top power of two by the rest
+    /// otherwise, scheduled by core's power-basis generator; then the program by core's
+    /// `glwe_eval_factored`: each baby step from zero, its constant term by `gbfv_add_pt_assign`,
+    /// then each other term added to it before the one normalization of the core
+    /// `glwe_mul_prepared_plain_sum_add`; each giant power prepared once with
+    /// `gbfv_left_operand_prepare` and multiplied by with `gbfv_mul_prepared_assign`, then the
+    /// other baby step of the pair added with `gbfv_add_assign`. With a precision drop
+    /// ([`GBFVPolynomialPrepared::level_drop`]), a baby step is first narrowed to its deepest
+    /// power by `gbfv_mod_switch_assign`, and a giant-step product is `gbfv_mul_prepared` into a
+    /// temporary at the lower precision of its factors less the drop and `gbfv_mod_switch`. The
+    /// copy of `x`, its powers, the temporaries and the prepared giant powers live through this
+    /// one evaluation: they are carved from the arena, a prepared giant power at the layout of `x`
+    /// and narrowed to the power it holds. `res` records `t` and no noise estimate. Refuses, before writing, the operands
     /// [`GBFVPolynomialEvaluationOps::gbfv_polynomial_eval`](crate::api::GBFVPolynomialEvaluationOps::gbfv_polynomial_eval)
     /// documents.
     #[allow(clippy::too_many_arguments)]
@@ -159,7 +160,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             + CnvOps<BE>
             + CnvPVecBytesOf
             + GLWENormalize<BE>
-            + GLWEPolynomialEvaluation<BE>;
+            + GLWEFactoredEvaluation<BE>;
 }
 
 impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Module<BE> {
@@ -241,8 +242,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(staged), &values);
         };
 
-        let base: usize = res.base();
-        for (block, start) in res.baby_steps.iter_mut().zip((0..=degree).step_by(base)) {
+        let starts: Vec<usize> = res.block_starts().collect();
+        for (block, start) in res.baby_steps.iter_mut().zip(starts) {
             for (coeff, c) in block.coeffs.iter_mut().zip(&coeffs[start..]) {
                 match coeff {
                     GBFVPolynomialCoefficient::Zero => {}
@@ -325,13 +326,16 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         .into_iter()
         .try_fold(0usize, |max, step| step.map(|step| max.max(step)))
         .expect("gbfv polynomial evaluation: scratch size overflows usize");
-        // The giant powers and the baby steps live beside the powers through the steps: a prepared
-        // giant power per level, the most the evaluation carves, so the query holds whatever drop
+        // The temporaries and the prepared giant powers of the program live beside the powers
+        // through the steps, each carved at the layout of `x`, so the query holds whatever drop
         // the polynomial is set to after it.
-        let evaluation: Option<usize> = giant_levels(poly)
+        let (temporaries, prepared): (usize, usize) = poly.program().map_or((0, 0), |bsgs| {
+            (bsgs.program().temporaries(), bsgs.program().prepared_operands())
+        });
+        let evaluation: Option<usize> = prepared
             .checked_mul(giant)
-            .zip(poly.baby_steps().len().checked_mul(product))
-            .and_then(|(giants, babies)| giants.checked_add(babies))
+            .zip(temporaries.checked_mul(product))
+            .and_then(|(giants, values)| giants.checked_add(values))
             .and_then(|live| live.checked_add(steps));
         stored_powers(poly)
             .checked_mul(product)
@@ -363,7 +367,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             + CnvOps<BE>
             + CnvPVecBytesOf
             + GLWENormalize<BE>
-            + GLWEPolynomialEvaluation<BE>,
+            + GLWEFactoredEvaluation<BE>,
     {
         const OP: &str = "gbfv_polynomial_eval";
         let recorded = check_polynomial_evaluation_operands(OP, self.n(), &*res, x, poly, ptxt_mod)?.clone();
@@ -372,96 +376,101 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             self.gbfv_polynomial_eval_tmp_bytes_reference(&*res, x, poly, ptxt_mod, tsk),
             scratch.available(),
         )?;
-        // The powers of `x`, at its layout.
+        // A prepared polynomial has degree at least 1, so a program.
+        let bsgs: &BSGSProgram = poly
+            .program()
+            .ok_or_else(|| anyhow::anyhow!("{OP}: a constant polynomial has no evaluation"))?;
+        // The powers of `x` the program reads, at its layout.
         let (mut x_copy, mut scratch) = scratch.borrow().take_gbfv_ciphertext_scratch(&x.glwe_layout());
         self.glwe_lsh(&mut x_copy, x, 0, &mut scratch);
-        x_copy.set_ptxt_mod(recorded);
+        x_copy.set_ptxt_mod(recorded.clone());
         let mut basis: PowerBasis<GBFVCiphertextViewMut<'_, BE>> = PowerBasis::new(Basis::Monomial, x_copy);
         let level_drop: TorusPrecision = poly.level_drop();
-        let powers: Vec<usize> = required_powers(poly);
         let products: GBFVPowerProducts<'_, BE, H> = GBFVPowerProducts {
             module: self,
             ptxt_mod,
             tsk,
             level_drop,
         };
-        for &power in &powers {
+        for &power in bsgs.powers() {
             scratch = products.gen_power(&mut basis, power, scratch)?;
         }
         // With a drop, a baby step is switched down to its deepest power, the lowest precision of
-        // the powers below the base, once its terms and constant are summed.
-        let baby_k: TorusPrecision = powers
+        // the powers below the base, before its giant-step product.
+        let baby_k: TorusPrecision = bsgs
+            .powers()
             .iter()
             .filter(|&&power| power < poly.base())
             .filter_map(|&power| basis.get_stored(power).map(|p| p.k()))
             .min()
             .unwrap_or(x.k());
 
-        // One prepared giant power per layout of the giant powers `base 2^l`.
-        let mut giants: Vec<(GBFVLeftOperandPreparedViewMut<'_, BE>, usize)> = Vec::with_capacity(giant_levels(poly));
-        for level in 0..giant_levels(poly) {
-            let power: &GBFVCiphertextViewMut<'_, BE> = basis
-                .get_stored(poly.base() << level)
-                .expect("the power basis holds the giant powers");
-            if giants.iter().all(|(giant, _)| giant.glwe_layout() != power.glwe_layout()) {
-                let (giant, rest) = scratch.take_gbfv_left_operand_prepared_scratch(power, ptxt_mod);
-                giants.push((giant, 0));
-                scratch = rest;
-            }
-        }
-        let ops: GBFVBSGSOps<'_, '_, BE> = GBFVBSGSOps {
-            ptxt_mod,
-            level_drop,
-            giants: RefCell::new(giants),
-            preparations: Cell::new(0),
-        };
+        // The temporaries and the prepared giant powers of the program, at the layout of `x`.
         let x_layout: GLWELayout = basis.get_stored(1).expect("the power basis holds x").glwe_layout();
-        let mut baby_steps: Vec<GBFVEvaluatedBabyStep<'_, BE>> = Vec::with_capacity(poly.baby_steps().len());
-        for coeffs in poly.baby_steps() {
-            let (mut value, rest) = scratch.take_gbfv_ciphertext_scratch(&x_layout);
+        let program: &FactoredPolynomial = bsgs.program();
+        let mut temporaries: Vec<GBFVCiphertextViewMut<'_, BE>> = Vec::with_capacity(program.temporaries());
+        for _ in 0..program.temporaries() {
+            let (temporary, rest) = scratch.take_gbfv_ciphertext_scratch(&x_layout);
+            temporaries.push(temporary);
             scratch = rest;
-            self.glwe_eval_baby_step::<_, _, _, GBFVCiphertextViewMut<'_, BE>, _>(
-                &ops,
-                &mut value,
-                poly.parity(),
-                coeffs.coefficients(),
-                &basis,
-                &mut scratch,
-            )?;
-            if level_drop.as_u32() > 0 && baby_k < value.k() {
-                self.gbfv_mod_switch_assign(&mut value, baby_k, &mut scratch)?;
-            }
-            baby_steps.push(GBFVEvaluatedBabyStep {
-                degree: coeffs.len() - 1,
-                value,
-            });
         }
-        self.glwe_eval_giant_steps::<
-            _,
-            D,
-            _,
-            GBFVCiphertextViewMut<'_, BE>,
-            GBFVPolynomialCoefficient<BE>,
-            GBFVCiphertextViewMut<'_, BE>,
-            _,
-            H,
-        >(&ops, res, &mut baby_steps, &basis, tsk, &mut scratch)?;
+        let mut prepared: Vec<GBFVLeftOperandPreparedViewMut<'_, BE>> = Vec::with_capacity(program.prepared_operands());
+        for _ in 0..program.prepared_operands() {
+            let (giant, rest) = scratch.take_gbfv_left_operand_prepared_scratch(&x_layout, ptxt_mod);
+            prepared.push(giant);
+            scratch = rest;
+        }
+        let inputs: Vec<&GBFVCiphertextViewMut<'_, BE>> = bsgs
+            .powers()
+            .iter()
+            .map(|&power| {
+                basis
+                    .get_stored(power)
+                    .expect("the power basis holds the powers of the program")
+            })
+            .collect();
+        let encoded = program.bind(poly.baby_steps().iter().map(|block| block.coefficients()).collect())?;
+        let ops: GBFVFactoredOps<'_, '_, BE> = GBFVFactoredOps {
+            ptxt_mod,
+            t: recorded,
+            level_drop,
+            baby_k,
+            carves: PhantomData,
+        };
+        self.glwe_eval_factored(
+            res,
+            &inputs,
+            &mut temporaries,
+            &mut prepared,
+            &encoded,
+            &ops,
+            tsk,
+            &mut scratch,
+        )?;
         res.set_noise(None);
         Ok(())
     }
 }
 
-/// The GBFV operations of the BSGS evaluation, with the plaintext modulus the giant powers
-/// are prepared with, the precision dropped per product
-/// ([`GBFVPolynomialPrepared::level_drop`]) and the prepared giant powers carved from the arena,
-/// one per layout of the giant powers, each with the preparation that last filled it: core uses a
-/// prepared giant power before it prepares the next, so one carve serves every power of its
-/// layout, and the products check that no later preparation overwrote theirs.
-struct GBFVBSGSOps<'a, 's, BE: Backend> {
+/// The GBFV operations of a factored evaluation: the plaintext modulus `ptxt_mod` the giant powers
+/// are prepared with, the plaintext modulus `t` of `x`, which every operand core hands over as a
+/// GLWE view is read under, the precision dropped per product
+/// ([`GBFVPolynomialPrepared::level_drop`]) and the precision of the deepest baby-step power, to
+/// which a baby step is switched down before its giant-step product. The prepared giant powers
+/// are carves of the layout of `x`, each narrowed to the power it holds.
+struct GBFVFactoredOps<'a, 's, BE: Backend> {
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    t: Arc<GBFVPlaintextModulus>,
     level_drop: TorusPrecision,
-    giants: RefCell<Vec<(GBFVLeftOperandPreparedViewMut<'s, BE>, usize)>>,
-    preparations: Cell<usize>,
+    baby_k: TorusPrecision,
+    carves: PhantomData<GBFVLeftOperandPreparedViewMut<'s, BE>>,
+}
+
+impl<BE: Backend> GBFVFactoredOps<'_, '_, BE> {
+    /// The operand `a` core hands over, read as a GBFV ciphertext of `t`.
+    fn operand<'b>(&self, a: &'b GLWEBackendRef<'_, BE>) -> GBFVCiphertextViewRef<'b, BE> {
+        GBFVCiphertextViewRef::of(a, self.t.clone())
+    }
 }
 
 /// The precision of a product of factors of the precisions `a` and `b` with the drop `drop`:
@@ -470,33 +479,33 @@ fn product_k(a: TorusPrecision, b: TorusPrecision, drop: TorusPrecision) -> Toru
     TorusPrecision(a.min(b).as_u32().saturating_sub(drop.as_u32()).max(1))
 }
 
-/// An evaluated baby step: the block's value, carved from the arena, and the degree the giant
-/// steps pair it by.
-struct GBFVEvaluatedBabyStep<'s, BE: Backend> {
-    degree: usize,
-    value: GBFVCiphertextViewMut<'s, BE>,
-}
-
-impl<'s, BE: Backend> BabyStep<BE> for GBFVEvaluatedBabyStep<'s, BE> {
-    type Value = GBFVCiphertextViewMut<'s, BE>;
-
-    fn degree(&self) -> usize {
-        self.degree
-    }
-
-    fn get(&self) -> &Self::Value {
-        &self.value
-    }
-
-    fn get_mut(&mut self) -> &mut Self::Value {
-        &mut self.value
-    }
-}
-
-impl<'s, BE, A, R> GLWEBSGSOps<BE, GBFVCiphertextViewMut<'s, BE>, GBFVPolynomialCoefficient<BE>, A, R> for GBFVBSGSOps<'_, 's, BE>
+impl<'s, BE> GLWEFactoredPrepare<BE> for GBFVFactoredOps<'_, 's, BE>
 where
-    A: GBFVCiphertextToBackendRef<BE>,
     BE: Backend<ZnxWord = i64> + 's,
+    Module<BE>: GBFVLeftOperandPreparedFactory<BE>,
+{
+    type Prepared = GBFVLeftOperandPreparedViewMut<'s, BE>;
+
+    /// The giant power `a` prepared with `t` in it, into the carve `dst` narrowed to its layout.
+    fn prepare_right(
+        &self,
+        module: &Module<BE>,
+        dst: &mut Self::Prepared,
+        a: &GLWEBackendRef<'_, BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        dst.reshape(a);
+        module.gbfv_left_operand_prepare(dst, &self.operand(a), self.ptxt_mod, scratch)
+    }
+
+    /// No value holds anything beside its temporary.
+    fn release(&self, _value: usize) {}
+}
+
+impl<'s, BE, D> GLWEFactoredOps<BE, D, GBFVPolynomialCoefficient<BE>> for GBFVFactoredOps<'_, 's, BE>
+where
+    BE: Backend<ZnxWord = i64> + 's,
+    D: GBFVCiphertextToBackendMut<BE>,
     Module<BE>: GBFVMulOps<BE>
         + GBFVAddOps<BE>
         + GBFVModSwitchOps<BE>
@@ -507,72 +516,161 @@ where
         + CnvOps<BE>
         + CnvPVecBytesOf
         + GLWENormalize<BE>,
-    R: GBFVCiphertextToBackendMut<BE>,
 {
-    /// The carve holding the prepared giant power and the preparation that filled it.
-    type Prepared = (usize, usize);
+    /// `dst` at the precision of `like`, recording `t`.
+    fn reset(&self, dst: &mut D, like: &GLWEBackendRef<'_, BE>) {
+        dst.set_k(like.k());
+        dst.set_ptxt_mod(self.t.clone());
+    }
 
-    /// Zeroes `res`, which records the plaintext modulus of `seed`.
-    fn init_accumulator(
+    /// `a` normalized into `dst`, which records `t` and no noise estimate.
+    fn copy(
         &self,
         module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
-        seed: &A,
-        _scratch: &mut ScratchArena<'_, BE>,
+        dst: &mut D,
+        a: &GLWEBackendRef<'_, BE>,
+        scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        module.glwe_zero(res);
-        res.set_noise(None);
-        if let Some(t) = seed.ptxt_mod() {
-            res.set_ptxt_mod(t.clone());
-        }
+        module.glwe_lsh(dst, &a, 0, scratch);
+        dst.set_noise(None);
+        dst.set_ptxt_mod(self.t.clone());
         Ok(())
     }
 
-    /// Adds the scaled constant term `pt` to `res`, if non-zero.
-    fn add_pt_assign(
+    /// Zeroes `dst`, which records `t`.
+    fn zero_like(&self, module: &Module<BE>, dst: &mut D, _seed: &GLWEBackendRef<'_, BE>) -> Result<()> {
+        module.glwe_zero(dst);
+        dst.set_noise(None);
+        dst.set_ptxt_mod(self.t.clone());
+        Ok(())
+    }
+
+    fn square_into<H: GetTensorKey<BE>>(
         &self,
         module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
+        dst: &mut D,
+        a: &GLWEBackendRef<'_, BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        module.gbfv_square(dst, &self.operand(a), self.ptxt_mod, tsk, scratch)
+    }
+
+    fn square_assign<H: GetTensorKey<BE>>(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        module.gbfv_square_assign(dst, self.ptxt_mod, tsk, scratch)
+    }
+
+    fn mul_into<H: GetTensorKey<BE>>(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
+        a: &GLWEBackendRef<'_, BE>,
+        b: &GLWEBackendRef<'_, BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        module.gbfv_mul(dst, &self.operand(a), &self.operand(b), self.ptxt_mod, tsk, scratch)
+    }
+
+    fn mul_assign<H: GetTensorKey<BE>>(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
+        b: &GLWEBackendRef<'_, BE>,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        module.gbfv_mul_assign(dst, &self.operand(b), self.ptxt_mod, tsk, scratch)
+    }
+
+    /// `dst` times the prepared giant power `b`. With a drop, a baby step is first switched down
+    /// to the deepest baby-step power, and the product is written at the lower precision of its
+    /// factors less the drop, into a temporary, then copied exactly into `dst` narrowed to it.
+    fn mul_prepared_assign<H: GetTensorKey<BE>>(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
+        b: &Self::Prepared,
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        if self.level_drop.as_u32() == 0 {
+            return module.gbfv_mul_prepared_assign(dst, b, tsk, scratch);
+        }
+        if self.baby_k < dst.k() {
+            module.gbfv_mod_switch_assign(dst, self.baby_k, scratch)?;
+        }
+        let k: TorusPrecision = product_k(dst.k(), b.k(), self.level_drop);
+        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*dst, k));
+        module.gbfv_mul_prepared(&mut product, &*dst, b, tsk, &mut rest)?;
+        dst.set_k(k);
+        module.gbfv_mod_switch(dst, &product, &mut rest)
+    }
+
+    /// Declined: the composed sequence adds the constant term, then each other term before the
+    /// one normalization of its product ([`Self::mul_add_plaintext`]).
+    fn try_weighted_sum(
+        &self,
+        _module: &Module<BE>,
+        _dst: &mut D,
+        _operands: &[GLWEBackendRef<'_, BE>],
+        _values: &[usize],
+        _coefficients: &[usize],
+        _table: &[GBFVPolynomialCoefficient<BE>],
+        _scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn add_assign(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
+        a: &GLWEBackendRef<'_, BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        module.gbfv_add_assign(dst, &self.operand(a), scratch)
+    }
+
+    /// Refused: a BSGS program subtracts no value.
+    fn sub_assign(
+        &self,
+        _module: &Module<BE>,
+        _dst: &mut D,
+        _a: &GLWEBackendRef<'_, BE>,
+        _scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        bail!("gbfv polynomial evaluation: a BSGS program subtracts no value")
+    }
+
+    /// Adds the scaled constant term `pt` to `dst`, if non-zero.
+    fn add_plaintext(
+        &self,
+        module: &Module<BE>,
+        dst: &mut D,
         pt: &GBFVPolynomialCoefficient<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
         match pt {
-            GBFVPolynomialCoefficient::Constant(constant) => module.gbfv_add_pt_assign(res, constant, scratch),
+            GBFVPolynomialCoefficient::Constant(constant) => module.gbfv_add_pt_assign(dst, constant, scratch),
             GBFVPolynomialCoefficient::Zero => Ok(()),
             GBFVPolynomialCoefficient::Term(_) => bail!("gbfv polynomial evaluation: only the constant term is added"),
         }
     }
 
-    /// `res = a c`, `c` the prepared coefficient `pt`: zero for a zero coefficient.
-    fn mul_pt(
-        &self,
-        module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
-        a: &A,
-        pt: &GBFVPolynomialCoefficient<BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
-        match pt {
-            GBFVPolynomialCoefficient::Term(c) => module.gbfv_mul_pt(res, a, c, scratch),
-            GBFVPolynomialCoefficient::Zero => {
-                module.glwe_zero(res);
-                res.set_noise(None);
-                if let Some(t) = a.ptxt_mod() {
-                    res.set_ptxt_mod(t.clone());
-                }
-                Ok(())
-            }
-            GBFVPolynomialCoefficient::Constant(_) => bail!("gbfv polynomial evaluation: the constant term is not multiplied"),
-        }
-    }
-
-    /// `res += a c`, `c` the prepared coefficient `pt`, added to `res` before the one
+    /// `dst += a c`, `c` the prepared coefficient `pt`, added to `dst` before the one
     /// normalization of the core `glwe_mul_prepared_plain_sum_add`: nothing for a zero coefficient.
-    fn mul_add_pt(
+    fn mul_add_plaintext(
         &self,
         module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
-        a: &A,
+        dst: &mut D,
+        a: &GLWEBackendRef<'_, BE>,
         pt: &GBFVPolynomialCoefficient<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
@@ -582,113 +680,31 @@ where
             GBFVPolynomialCoefficient::Constant(_) => bail!("gbfv polynomial evaluation: the constant term is not multiplied"),
         };
         const OP: &str = "gbfv polynomial evaluation";
-        let recorded = check_mul_pt_operands(OP, module.n(), &*res, a, c)?;
+        let a = self.operand(a);
+        let recorded = check_mul_pt_operands(OP, module.n(), &*dst, &a, c)?;
         ensure!(
-            res.ptxt_mod() == Some(recorded),
+            dst.ptxt_mod() == Some(recorded),
             "{OP}: a baby step and its term record different plaintext moduli"
         );
         check_scratch(
             OP,
-            mul_integer_tmp_bytes(module, &*res, a, c.size(), true),
+            mul_integer_tmp_bytes(module, &*dst, &a, c.size(), true),
             scratch.available(),
         )?;
-        mul_integer(module, c.k().as_usize(), res, a, c, c.size(), c.base2k(), true, scratch);
-        res.set_noise(None);
+        mul_integer(module, c.k().as_usize(), dst, &a, c, c.size(), c.base2k(), true, scratch);
+        dst.set_noise(None);
         Ok(())
     }
 
-    /// The giant power `a` prepared with `t` in it, into the carve of its layout.
-    fn prepare_right(&self, module: &Module<BE>, a: &A, scratch: &mut ScratchArena<'_, BE>) -> Result<Self::Prepared> {
-        let preparation: usize = self.preparations.get() + 1;
-        self.preparations.set(preparation);
-        let mut giants = self.giants.borrow_mut();
-        let Some(index) = giants.iter().position(|(giant, _)| giant.glwe_layout() == a.glwe_layout()) else {
-            bail!("gbfv polynomial evaluation: a giant power of another layout than the powers of the polynomial");
-        };
-        let (giant, filled) = &mut giants[index];
-        module.gbfv_left_operand_prepare(giant, a, self.ptxt_mod, scratch)?;
-        *filled = preparation;
-        Ok((index, preparation))
+    /// Refused: a monomial BSGS program scales no value by a power of two.
+    fn mul_pow2(&self, _module: &Module<BE>, _dst: &mut D, _bits: u32, _scratch: &mut ScratchArena<'_, BE>) -> Result<()> {
+        bail!("gbfv polynomial evaluation: a monomial BSGS program scales no value by a power of two")
     }
 
-    fn mul_prepared_assign<H>(
-        &self,
-        module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
-        prepared: &Self::Prepared,
-        tsk: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        H: GetTensorKey<BE>,
-    {
-        let giants = self.giants.borrow();
-        let (index, preparation): (usize, usize) = *prepared;
-        let (prepared, filled): &(GBFVLeftOperandPreparedViewMut<'s, BE>, usize) = &giants[index];
-        ensure!(
-            *filled == preparation,
-            "gbfv polynomial evaluation: a prepared giant power was overwritten before its products"
-        );
-        if self.level_drop.as_u32() == 0 {
-            return module.gbfv_mul_prepared_assign(res, prepared, tsk, scratch);
-        }
-        // The product at the lower precision of its factors less the drop, into a temporary,
-        // then copied exactly into `res` narrowed to it.
-        let k: TorusPrecision = product_k(res.k(), prepared.k(), self.level_drop);
-        let (mut product, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout_at(&*res, k));
-        module.gbfv_mul_prepared(&mut product, &*res, prepared, tsk, &mut rest)?;
-        res.set_k(k);
-        module.gbfv_mod_switch(res, &product, &mut rest)
+    /// The value carries no noise estimate.
+    fn finish(&self, dst: &mut D) {
+        dst.set_noise(None);
     }
-
-    fn add_assign(
-        &self,
-        module: &Module<BE>,
-        res: &mut GBFVCiphertextViewMut<'s, BE>,
-        a: &GBFVCiphertextViewMut<'s, BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
-        module.gbfv_add_assign(res, a, scratch)
-    }
-
-    /// `src` normalized into `res`, which records its plaintext modulus and no noise estimate.
-    fn copy(
-        &self,
-        module: &Module<BE>,
-        res: &mut R,
-        src: &GBFVCiphertextViewMut<'s, BE>,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
-        module.glwe_lsh(res, src, 0, scratch);
-        res.set_noise(None);
-        if let Some(t) = src.ptxt_mod() {
-            res.set_ptxt_mod(t.clone());
-        }
-        Ok(())
-    }
-}
-
-/// The powers of `x` a BSGS evaluation of `poly` reads: those of a baby step of its parity
-/// below its base, and the giant powers `base 2^l` of the levels of the giant-step tree.
-fn required_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> Vec<usize> {
-    let base: usize = poly.base();
-    let top: usize = (base - 1).min(poly.degree());
-    let (first, step) = match poly.parity() {
-        Parity::Even => (2, 2),
-        Parity::Odd => (1, 2),
-        Parity::Full => (1, 1),
-    };
-    let mut powers: Vec<usize> = (first..=top).step_by(step).collect();
-    if powers.is_empty() {
-        powers.push(1);
-    }
-    powers.extend((0..giant_levels(poly)).map(|l| base << l));
-    powers
-}
-
-/// The levels of the giant-step tree of the evaluation of `poly`: `ceil(log2(baby steps))`.
-fn giant_levels<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
-    poly.baby_steps().len().next_power_of_two().trailing_zeros() as usize
 }
 
 /// The widest ring element `el` the precomputation takes: a plaintext at the ciphertext degree
@@ -712,12 +728,14 @@ fn constant_layout<M: GBFVPlaintextModulusPreparedInfos>(ptxt_mod_infos: &M) -> 
     }
 }
 
-/// The number of powers of `x` the evaluation of `poly` stores, `x` included: the powers it
-/// reads and those they are made of ([`power_factors`]), replayed by core's
+/// The number of powers of `x` the evaluation of `poly` stores, `x` included: the powers its
+/// program reads and those they are made of ([`power_factors`]), replayed by core's
 /// `power_basis_gen_count`. Past the entries it tracks, every power below the base and the
 /// giant powers bound the count.
 fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
-    1 + power_basis_gen_count(required_powers(poly), power_factors, Basis::Monomial).unwrap_or(poly.base() + usize::BITS as usize)
+    let powers: &[usize] = poly.program().map_or(&[], |bsgs| bsgs.powers());
+    1 + power_basis_gen_count(powers.iter().copied(), power_factors, Basis::Monomial)
+        .unwrap_or(poly.base() + usize::BITS as usize)
 }
 
 /// The two powers `x^power` is the product of: `power / 2` twice for a power of two, else
