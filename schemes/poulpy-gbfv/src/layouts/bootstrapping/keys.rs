@@ -587,8 +587,8 @@ mod tests {
     use super::{GBFVBootstrappingKeysLayout, GBFVBootstrappingSecrets};
 
     /// Keys of the Magma-parameter shape at `N = 2^14`: dense keys of 5 digits of 68 bits and a
-    /// guard digit (408 bits), the dense-to-sparse key of 3 digits of 17 bits and a guard digit
-    /// (68 bits), the dense keys of `dense_digits` digits and the dense-to-sparse key of
+    /// guard digit (408 bits), the dense-to-sparse key of 5 digits of 10 bits and a 12-bit guard
+    /// (62 bits), the dense keys of `dense_digits` digits and the dense-to-sparse key of
     /// `sparse_digits`.
     fn keys(dense_digits: u32, sparse_digits: u32) -> GBFVBootstrappingKeysLayout {
         let (n, base2k, rank) = (Degree(1 << 14), Base2K(17), Rank(1));
@@ -601,11 +601,11 @@ mod tests {
             rank,
             k_digit: digit,
         };
-        let switching = |dnum: u32, k_digit: TorusPrecision| GLWESwitchingKeyLayout {
+        let switching = |dnum: u32, k_digit: TorusPrecision, k_aux: TorusPrecision| GLWESwitchingKeyLayout {
             n,
             base2k,
             dnum: Dnum(dnum),
-            k_aux: k_digit,
+            k_aux,
             rank_in: rank,
             rank_out: rank,
             k_digit,
@@ -621,13 +621,13 @@ mod tests {
                 rank,
                 k_digit: digit,
             },
-            dense_to_sparse: switching(sparse_digits, TorusPrecision(17)),
-            sparse_to_dense: switching(dense_digits, digit),
+            dense_to_sparse: switching(sparse_digits, TorusPrecision(10), TorusPrecision(12)),
+            sparse_to_dense: switching(dense_digits, digit, digit),
         }
     }
 
     /// The Magma-parameter keys validate at 128 bits under ternary secrets of weight 1024 and 32
-    /// (bounds of 424 and 77 bits), each key under its own secret; a dense key or a
+    /// (bounds of 423 and 62 bits), each key under its own secret; a dense key or a
     /// dense-to-sparse key one digit wider is refused, naming it.
     #[test]
     fn keys_validate_under_their_secrets() {
@@ -635,24 +635,24 @@ mod tests {
             dense: SecretDescription::new(1 << 14, Distribution::TernaryFixed(1024)),
             sparse: SecretDescription::new(1 << 14, Distribution::TernaryFixed(32)),
         };
-        let moduli = keys(5, 3).moduli(&secrets);
+        let moduli = keys(5, 5).moduli(&secrets);
         let listed: Vec<(&str, usize)> = moduli.iter().map(|m| (m.what, m.log_q)).collect();
         assert_eq!(
             listed,
             [
                 ("automorphism key", 408),
                 ("tensor key", 408),
-                ("dense-to-sparse key", 68),
+                ("dense-to-sparse key", 62),
                 ("sparse-to-dense key", 408)
             ]
         );
-        assert_eq!(keys(5, 3).validate_security_128(secrets), Ok(()));
+        assert_eq!(keys(5, 5).validate_security_128(secrets), Ok(()));
         let exceeded = |layout: GBFVBootstrappingKeysLayout| match layout.validate_security_128(secrets) {
             Err(CoreError::SecurityBoundExceeded { what, .. }) => what,
             other => panic!("accepted or refused otherwise: {other:?}"),
         };
-        assert_eq!(exceeded(keys(6, 3)), "automorphism key");
-        assert_eq!(exceeded(keys(5, 4)), "dense-to-sparse key");
+        assert_eq!(exceeded(keys(6, 5)), "automorphism key");
+        assert_eq!(exceeded(keys(5, 6)), "dense-to-sparse key");
     }
 
     /// The layouts compare by value, and their `Debug` counts the automorphism keys and prints

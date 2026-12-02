@@ -6,7 +6,8 @@
 //!
 //! Every set keeps 128 bits of security against core's table ([`RlweParams`](poulpy_core::security::RlweParams)):
 //! [`GBFVBootstrappingPreset::keys_layout`] checks the ciphertexts and every key under the dense
-//! secret, within 424 bits, and the dense-to-sparse key under the sparse one, within 77.
+//! secret, within 423 bits, and the dense-to-sparse key under the sparse one, within 62
+//! (rlwe-params v0.3.0).
 //!
 //! # Precision schedules
 //!
@@ -22,7 +23,7 @@
 //! | `N14_NTT`, 47 bits out of 7 limbs | ring | 2 | 7, 6, 6 | 6 (16) | 4, 4 | 128.5 |
 //! | | field | 2 | 7, 7, 7 | 6 (12) | | 171.8 |
 //!
-//! The leading precision is the floor of the calibration: the 51 bits the inner product reads,
+//! The leading precision is the floor of the calibration: the 50 bits the inner product reads,
 //! or the whole limbs covering them.
 //!
 //! The test suite also reads two insecure sets at `N = 2^9`, `t = X^32 - 2` and ciphertexts of 19
@@ -118,11 +119,12 @@ impl GBFVBootstrappingPreset {
     /// Magma's parameters: 17-bit digits, which the FFT64 backends take at this degree (at most
     /// 19 at a failure probability of `2^-128`), ciphertexts of 19 limbs (323 bits) in place of
     /// Magma's `q = 2^420`, keys of 5 digits of 68 bits (Magma's `dnum = 5`) and a guard digit,
-    /// 408 bits within the 424 of the dense secret's 128-bit bound, the tensor key covering the
-    /// `k + t_k <= 340` bits of the products, a sparse ciphertext of 51 bits (Magma's
+    /// 408 bits within the 423 of the dense secret's 128-bit bound, the tensor key covering the
+    /// `k + t_k <= 340` bits of the products, a sparse ciphertext of 50 bits (Magma's
     /// `sparse_q = 2^60`: the rounding to the grid of `p^2` multiplies its error, about `2^-42`,
-    /// by `p^2 ~ 2^32`) and its key of 3 digits of 17 bits and a guard digit, 68 bits within the
-    /// 77 of the sparse secret's bound.
+    /// by `p^2 ~ 2^32`) and its key of 5 digits of 10 bits and a 12-bit guard, the 62 bits of the
+    /// sparse secret's bound: digits narrower than the guard keep its key-switch noise below that
+    /// of digits as wide as it.
     pub const N14_MAGMA: Self = Self {
         name: "magma",
         log_n: 14,
@@ -141,9 +143,9 @@ impl GBFVBootstrappingPreset {
         dnum: 5,
         tensor_digit: BOOT_KEY_DIGIT,
         tensor_aux: BOOT_KEY_DIGIT,
-        sparse_k: 3 * BOOT_BASE2K,
-        sparse_digit: BOOT_BASE2K,
-        sparse_aux: BOOT_BASE2K,
+        sparse_k: 50,
+        sparse_digit: 10,
+        sparse_aux: 12,
         ring: PresetSchedule {
             leading: 3,
             cts: &[17, 16, 16],
@@ -166,7 +168,7 @@ impl GBFVBootstrappingPreset {
     /// The parameters of the NTT backends: 47-bit digits (four 30-bit primes take up to 54 at
     /// this degree and a failure probability of `2^-128`), ciphertexts of 329 bits in 7 limbs
     /// instead of 19, keys of 7 digits of 47 bits and a tensor key of digits of 47 bits; the
-    /// sparse ciphertext and its key as [`Self::N14_MAGMA`]'s, the widest its 77-bit bound
+    /// sparse ciphertext and its key as [`Self::N14_MAGMA`]'s, the widest its 62-bit bound
     /// allows. A bootstrapping leaves about the noise budget of [`Self::N14_MAGMA`], which
     /// tracks the precision `k` (the worst cases of the schedules: 1 bit more for ring, 3 for
     /// field).
@@ -351,8 +353,8 @@ impl GBFVBootstrappingPreset {
     /// The layouts of the keys of `setup`, prepared as `prepared` for [`Self::layout`]: the
     /// automorphism keys of the setup's Galois elements and the sparse-to-dense key of `dnum`
     /// digits of `key_digit` bits and a guard digit under the dense secret, the tensor key of as
-    /// many digits as the products need, and the dense-to-sparse key of the digits covering
-    /// `sparse_k` and a guard digit.
+    /// many digits as the products need, and the dense-to-sparse key of the digits of
+    /// `sparse_digit` bits covering `sparse_k` and a guard of `sparse_aux` bits.
     ///
     /// # Errors
     ///
