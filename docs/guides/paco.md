@@ -63,9 +63,11 @@ worker owns a separately configured backend module handle and scratch arena;
 at most `1 + workers.len()` branches run concurrently, and branches are
 recombined in increasing order.
 
-The only PaCo-specific backend hook is coefficient encoding, the
+The PaCo-specific backend hooks are the slot trace and slot product of
+`poulpy_ckks::oep::CKKSPaCoImpl` (`ckks_slot_trace_assign` and
+`ckks_slot_product_assign`, each with its scratch bound) and coefficient encoding, the
 input-dependent conversion of public ciphertext residues into the four beta
-plaintexts. A backend opts in by implementing
+plaintexts. A backend opts in to the latter by implementing
 `poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl`, which supplies the scratch
 bound and the encoding itself; the `CKKSPaCoOps` methods
 `ckks_paco_coeff_encodings` and `ckks_paco_coeff_encodings_tmp_bytes`
@@ -87,7 +89,7 @@ trace/fold, linear-transformation, allocation, transfer, and metadata APIs.
 ```rust,ignore
 use poulpy_ckks::{
     api::CKKSPaCoOps,
-    layouts::{PaCoContext, PaCoDFTPlan, PaCoPlan},
+    layouts::{CKKSCiphertextAlloc, PaCoContext, PaCoDFTPlan, PaCoPlan},
 };
 use poulpy_core::layouts::Base2K;
 
@@ -106,7 +108,7 @@ let context = PaCoContext::<MyBackend, f64>::compile(
 // manager. Context compilation does not create or certify key material; the
 // required secret-key relationships are stated below.
 
-let mut output = module.ckks_ciphertext_alloc(Base2K(base2k), k_boot.into());
+let mut output = module.ckks_ciphertext_alloc(Base2K(base2k), context.max_output_k(&keys)?);
 module.ckks_paco_bootstrap_into(
     &mut output, &exhausted_input, &context, &keys, &mut scratch,
 )?;
@@ -122,7 +124,8 @@ optionally `PaCoKeySet::prepare` or the clone-free consuming
 section are part of that construction and cannot be inferred by the bundle
 constructors.
 
-`PaCoPlan::k_boot(base2k, headroom)` computes a limb-aligned output capacity.
+`PaCoPlan::k_boot(base2k, headroom)` computes the limb-aligned bootstrap width: the bits the circuit consumes, the accumulator scale and `headroom` spare bits, rounded up to a limb multiple.
+`PaCoContext::max_output_k(&keys)` gives the widest output a bootstrap with `keys` produces, the bootstrapping-key width minus the bits the circuit consumes.
 Ask the module for the exact caller-arena bound with
 `ckks_paco_bootstrap_direct_tmp_bytes` or `ckks_paco_bootstrap_tmp_bytes`; the
 latter also covers the one-time dense-to-PaCo switch. Every parallel worker
@@ -143,8 +146,8 @@ The exhausted input has ring degree `N`, rank one, a sparsity leaving at least
 radix, and effective torus width `log_q`. It is accepted through a generic
 backend-readable bound rather than a concrete buffer type, so owned
 ciphertexts and scratch-carved views are equally valid inputs; the output is
-always a backend-owned ciphertext, since it must hold the full bootstrap width
-and outlive the call. Its radix may differ from the
+a backend-owned ciphertext of the context's radix whose width is at most
+`PaCoContext::max_output_k`. The input's radix may differ from the
 context's: coefficient extraction decodes the input in its own radix, while
 encapsulation normalizes the structured ciphertext to the context radix. The
 context radix fixes the bootstrapping keys, compiled plaintexts, and output. In

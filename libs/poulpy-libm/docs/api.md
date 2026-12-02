@@ -33,24 +33,26 @@ Each operation trait takes the ring `Rg` of its operands as a parameter, `Standa
 A backend implements every trait on both rings, so a scratch query on a concrete backend names its ring, as in `CKKSExpOps::<_, Standard>::ckks_exp_tmp_bytes(&module, ...)`.
 On the standard ring the sign factors are encoded at half scale, and a conjugation cleans each factor's output and restores full scale.
 On the conjugate-invariant ring the slots are real, so the factors are encoded at full scale and the sign-based operations look up no conjugation key.
-Costs and depths are the same on both rings.
+At the same ring degree, dense `ckks_fmax_slots` and `ckks_fmin_slots` use one more comparison stage on the conjugate-invariant ring.
 
 ## Precision tuning
 
 `target_bits` controls the fitted polynomial error, while `max_degree` limits its cost.
-`coeff_meta.log_delta` controls the scale of prepared coefficients independently from the input ciphertext scale.
+`coeff_meta.log_delta()` gives the scale of prepared coefficients independently from the input ciphertext scale.
 Plans used in the same circuit may use different coefficient scales.
 The input ciphertext scale remains a Poulpy encoding parameter and determines the cost of ciphertext multiplications.
 
 Increasing the target may select a higher degree, and increasing the coefficient scale may increase the modulus consumed by plaintext multiplications.
 Degree, depth, and modulus consumption change discretely, so a larger target does not always change the circuit.
 A smaller coefficient scale only saves modulus when a plaintext multiplication lies on the critical path.
-The tabulated cost formulas assume `coeff_meta.log_delta <= log_delta`; a larger coefficient scale can consume additional modulus on plaintext multiplications.
-Use the constructed plan's `degree()`, `depth()`, and `consumed_bits(...)` methods as the authoritative cost values.
+The tabulated cost formulas assume `coeff_meta.log_delta() <= D`.
+A larger coefficient scale can consume additional modulus on plaintext multiplications.
+The constructed plan reports its depth and modulus cost through `depth()` and `consumed_bits(...)`.
 
 `reduction_steps` controls exponential range reduction.
 `reciprocal_iters` controls reciprocal refinement in `softmax` and `atan2`.
-Public iteration counts control reciprocal, division, square-root, and normalization circuits.
+Public iteration counts control reciprocal, division, and square-root circuits.
+`IntervalNorm::from_max` derives the normalization step count from `max`.
 These parameters allow each stage to trade accuracy for modulus independently.
 
 ## Bootstrapping handoff
@@ -69,18 +71,9 @@ Allocate the libm destination at the full circuit/bootstrap modulus; reusing a
 destination whose previous result narrowed its precision metadata can add a
 destination-capacity alignment cost.
 
-When the bootstrap modulus is selected together with the following libm stage,
-reserve that stage before rounding to Poulpy's limb width. For the standard
-pipeline this means choosing a modulus satisfying
-
-```text
-k_boot > log_modulus_in
-       + bootstrap_plan.consumed_bits()
-       + libm_plan.consumed_bits(D_out)
-```
-
-Add the result headroom, and any post-libm budget the circuit needs, before rounding up. `D_out` is recipe-dependent;
-use the bootstrap output metadata rather than the pre-bootstrap ciphertext scale.
+For a bootstrap that restores the input scale, `D_out` is the input `log_delta()`.
+The required bootstrap output width is `D_out + required` plus any post-libm budget.
+The raised modulus is the result of `BootstrappingPlan::bootstrap_k` for that output width and input scale, rounded up to Poulpy's limb width.
 The plan's fitted `target_bits` is independent of bootstrapping, while its
 coefficient scale and polynomial depth determine how much of the refreshed budget
 the subsequent operation consumes.
@@ -92,7 +85,7 @@ The formulas below assume compatible operands at scale `D`.
 | Function | Operation | Domain | Modulus | Depth |
 |---|---|---|---:|---:|
 | `fma` | `ckks_fma(a, b, c)` | Values fitting the CKKS capacity | `D` | `1` |
-| `scalbn` | `ckks_scalbn(n, input)` | Public `i32` exponent | `max(-n, 0)` bits | `0` |
+| `scalbn` | `ckks_scalbn(n, input)` | Public `i32` exponent, nonnegative for `SlotsKind::Integer` | `max(-n, 0)` bits | `0` |
 | `ldexp` | `ckks_ldexp(n, input)` | Alias of `scalbn` | `max(-n, 0)` bits | `0` |
 
 Positive power-of-two scaling consumes headroom but no modulus.
@@ -111,8 +104,11 @@ Negative scaling consumes one modulus bit per divided power of two.
 | `log10` | `ckks_log10`, `Log10Plan` | `0 < a < b` | `P(D)` | `p` |
 | `log1p` | `ckks_log1p`, `Log1pPlan` | `-1 < a < b` | `P(D)` | `p` |
 
-The exponential plans fit a reduced interval, then apply a fixed number of squarings.
-Their cost is `approximation.consumed_bits(D) + reduction_steps * D`; their depth is the polynomial depth plus `reduction_steps`.
+The exponential plans fit a polynomial for the reduced argument.
+Each reconstruction step squares the result for `ckks_exp`, `ckks_exp2`, and `ckks_exp10`.
+For `ckks_expm1`, each reconstruction step replaces `v` with `v * (v + 2)`.
+Their cost is `approximation().consumed_bits(D) + reduction_steps() * approximation().output_log_delta(D)`.
+Their depth is the polynomial depth plus `reduction_steps()`.
 Logarithms use one fixed-domain polynomial and do not perform automatic range reduction.
 
 ## Powers and roots
@@ -121,7 +117,7 @@ Logarithms use one fixed-domain polynomial and do not perform automatic range re
 |---|---|---|---:|---:|
 | `pow` | `ckks_pow`, `PowPlan` | Positive prepared base interval; prepared exponent interval | `plan.consumed_bits(Db, De)` | `plan.depth()` |
 | `powi` | `ckks_powi(e, input)` | Public `u32` exponent | `M(e) * D` | `M(e)` |
-| `sqrt` | `ckks_sqrt(r, x, in_half)` | Positive and conditioned near `1` | `(2r + 1)D` | `2r + 1` |
+| `sqrt` | `ckks_sqrt(r, x, in_half)` | `0 < x < 3^(1/3)` | `(2r + 1)D` | `2r + 1` |
 | `cbrt` | `ckks_cbrt`, `CbrtPlan` | Any finite prepared `[a, b]` | `P(D)` | `p` |
 | `hypot` | `ckks_hypot`, `HypotPlan` | `x_interval` and `y_interval` | `plan.consumed_bits(D)` | `plan.depth()` |
 
@@ -132,7 +128,8 @@ Negative integer exponents use a reciprocal explicitly; `ckks_powi` accepts only
 
 `ckks_sqrt` uses `x` as the initial inverse-square-root estimate.
 `in_half` must encode `x / 2` at the same scale and at least the same budget.
-Self-seeding converges only for `x ∈ (0, ∛3) ≈ (0, 1.442)`; larger inputs make the Newton iterate diverge, so condition them toward `1` first (public power-of-two scaling or normalization) or drive `ckks_rsqrt_assign` directly with a hand-picked seed.
+The self-seeded Newton iteration converges to the positive inverse square root for `0 < x < 3^(1/3)`.
+Condition larger inputs toward `1` first (public power-of-two scaling or normalization) or drive `ckks_rsqrt_assign` directly with a chosen seed.
 There is no runtime guard on this bound.
 
 ## Trigonometric
@@ -212,12 +209,13 @@ These operations have no direct `libm` equivalent but complete the public functi
 | `ckks_inverse_positive_domain_assign` | Alias of Goldschmidt | `(r + 1)D` | `r + 1` |
 | `ckks_inverse_negative_domain_assign` | `-2 < x < 0` | `(r + 1)D` | `r + 1` |
 | `ckks_inverse_full_domain_assign` | `[-1, -tau] ∪ [tau, 1]` | `S(D) + (r + 3)D` | `s + r + 3` |
-| `ckks_rsqrt_assign` | Positive and conditioned near `1` | `2rD` | `2r` |
+| `ckks_rsqrt_assign` | Positive `x` with a seed `y` such that `0 < x * y^2 < 3` | `2rD` | `2r` |
 | `ckks_div(r, a, b)` | `0 < b < 2` | `(r + 2)D` | `r + 2` |
 | `ckks_interval_normalization_assign` | Prepared `[-max, max]` | `2nD` | `2n` |
 
-Here `r` is the fixed iteration count, `tau` is the sign-composite gap, and `n` is `IntervalNorm::n`.
-`ckks_rsqrt_assign` refines the estimate held in `y`; it converges to `1/sqrt(x)` only when the seed satisfies the Newton basin `0 < x·y² < 3`, and there is no runtime guard.
+Here `r` is the fixed iteration count, `tau` is the sign-composite gap, and `n` is the count returned by `IntervalNorm::steps()`.
+For positive `x` and a positive seed `y` with `0 < x * y^2 < 3`, the Newton iteration in `ckks_rsqrt_assign` converges to `1/sqrt(x)`.
+There is no runtime guard on this bound.
 Interval normalization writes both the compressed value and its per-slot factor; it is not applied implicitly.
 
 ### Predicates and selection
@@ -226,11 +224,12 @@ Interval normalization writes both the compressed value and its per-slot factor;
 |---|---:|---:|
 | `ckks_sign`, `ckks_cmp` | `S(D)` | `s` |
 | `ckks_step`, `ckks_gt`, `ckks_ge`, `ckks_lt`, `ckks_le` | `S(D) + 1` | `s` |
-| `ckks_indicator`, `ckks_eq` | `S(D) + D + 1` | `s + 1` |
+| `ckks_indicator`, `ckks_eq` | `S(D) + D + 2` | `s + 1` |
 | `ckks_select` | `D` | `1` |
 | `ckks_clamp` | `2(S(D) + D + 1)` | `2(s + 1)` |
 
 Equality and ordering are smooth masks.
+The output scale of `ckks_indicator` and `ckks_eq` is `D + 1`.
 `gt` equals `ge`, and `lt` equals `le`, because exact branching is unavailable in approximate CKKS.
 
 ### Packed operations

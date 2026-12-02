@@ -136,7 +136,7 @@ Byte counts of unprepared layouts (`GLWEBytesOf`) take no ring.
 ## Encryption & Decryption
 
 * **Encryption** → Secret-key encryption for LWE, GLWE, GGLWE, GGSW and the
-  evaluation/switching keys exposed by `api::encryption`; public-key encryption
+  evaluation/switching keys exposed by `poulpy_core::api`; public-key encryption
   for GLWE. Compressed encryption is exposed for GLWE, GGLWE, GGSW and
   automorphism/switching/tensor keys. Other compressed layouts, including
   `LWECompressed`, provide decompression without a matching public

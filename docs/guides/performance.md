@@ -104,7 +104,7 @@ The accelerated backends need both a Cargo feature and the matching target featu
 
 Build in release mode: an unoptimized build is slower by orders of magnitude and says nothing about any of the choices on this page.
 `-C target-cpu=native` is the simplest way to enable everything the build machine supports.
-Add `enable-rayon` to expose the `*Rayon` types, and `enable-core` / `enable-ckks` to wire the scheme layers in.
+Add `enable-rayon` to expose the `*Rayon` types, and `enable-ckks`, `enable-bin-fhe` or `enable-blas` to wire the scheme layers in.
 The workspace also ships a `profiling` profile — release plus debug symbols — for use with a sampling profiler.
 
 To list the instruction sets a machine has, run, with no features or flags:

@@ -303,8 +303,8 @@ operations and parameter ranges covered by the tests.
 
 `core_parity_test_suite!` runs its entries on the standard ring unless given
 `ring = ::poulpy_hal::layouts::ConjugateInvariant`, which registers the same entries on the
-conjugate-invariant ring; `core_backend_test_suite!` and encryption parity run on
-the standard ring. A `core_parity_test_suite!` entry of `tests` is the path of a
+conjugate-invariant ring; `core_backend_test_suite!` and `core_encryption_parity_test_suite!`
+take the same `ring` argument, the standard ring by default. A `core_parity_test_suite!` entry of `tests` is the path of a
 suite function generic over the two backends then the ring, called as
 `test_glwe_keyswitch_parity::<BR, BT, Rg>`, and an entry of `ring_free_tests`
 that of a test of standard-only or cross-ring operations, or of one fixing the

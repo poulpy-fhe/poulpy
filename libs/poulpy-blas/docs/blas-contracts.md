@@ -247,12 +247,13 @@ by `k d`, `Direct`, one of psi^k's rotations, as is the rotation of a row
 shift of a replicated grid one block high. The reductions rotate by `2^i d`
 (`2^i`) and its opposite, rotations of psi^(2^i) and psi^(d - 2^i) (phi^(2^i)
 and phi^(d - 2^i)), and their projections take no key. `galois_elements(order)`
-covers every map of a context, so every operation's set but `blas_rotate`'s and
-`blas_sum`'s. The preparations check the keys of their terms under either hint,
+covers every map of a context, so every operation's set but `blas_rotate`'s,
+`blas_sum`'s and `blas_matvec_diagonal`'s. The preparations check the keys of their terms under either hint,
 and the prepared product those of a hot operand's under its own context. The
-tensor key is needed if and only if a pipeline calls `blas_matmul` or
-`blas_matmul_prepared`, at `max(w_a, w_b)`, the wider of the operands' term
+tensor key is needed if and only if a pipeline calls `blas_matmul`,
+`blas_matmul_prepared` or `blas_matvec_diagonal`. The products take it at `max(w_a, w_b)`, the wider of the operands' term
 widths `a.k - 2p` and `b.k - 2p`, or `b.k - p` for a replicated right factor.
+`blas_matvec_diagonal` takes it at the wider of the vector's and the diagonals' widths.
 Every key has the rank of the blocks it switches.
 
 These sets and widths bind implementations: `GetAutomorphismKey` and

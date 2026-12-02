@@ -1,393 +1,132 @@
-# CKKS Linear Transformation via Baby-Step / Giant-Step — Specification
+# CKKS linear transformation by baby-step giant-step decomposition.
 
-Implementation specification for the homomorphic evaluation of a slot-domain linear
-map (a matrix–vector product over the CKKS slots, e.g. `CoeffsToSlots` /
-`SlotsToCoeffs`) using the baby-step / giant-step (BSGS) decomposition with hoisting
-and lazy normalization.
+## 1. Goal.
 
-The engine is **GLWE-level and scheme-agnostic** — it operates on GLWE ciphertexts,
-GGLWE automorphism keys, and prepared plaintext diagonals — so it lives in
-**poulpy-core**, beside `keyswitching` and `automorphism`. CKKS only contributes the
-diagonal *encoding* and the galois-element map; the `CKKSLinearTransformationOps`
-trait in
-[`schemes/poulpy-ckks/src/api/linear_transformation.rs`](../../schemes/poulpy-ckks/src/api/linear_transformation.rs)
-becomes a thin wrapper that drives the core engine (§11).
-The diagram [`linear_transformation.png`](../img/linear_transformation.png) is the visual companion to this text, and
-[`lt_bsgs_impl.md`](lt_bsgs_impl.md) is a file-by-file walkthrough of the default
-implementation that realizes this specification.
-
-> **Implementation status.** The engine lives in **poulpy-core** as the scheme-agnostic
-> `GLWELinearTransformationOps` module tree
-> ([`poulpy-core/src/reference/linear_transformation.rs`](../../poulpy-core/src/reference/linear_transformation.rs)):
-> the module root re-exports focused files for indexing (§3), preparation (§5), hoisted
-> baby rotations (§6.2), prepared inner products (§6.3), lazy giant rotations (§6.3), and
-> final normalization (§6.4). The one-shot borrowed API prepares a temporary transform
-> internally; the prepared evaluator implements the hoisted BSGS strategy described here. The
-> CKKS API
-> [`schemes/poulpy-ckks/src/reference/linear_transformation.rs`](../../schemes/poulpy-ckks/src/reference/linear_transformation.rs)
-> owns all `log_delta`/`log_budget` math: it derives the convolution alignment and result
-> metadata, then delegates to the core engine.
-
----
-
-## 1. Goal
-
-Given:
-
-- a CKKS ciphertext `ct` of rank `r` encrypting a slot vector `v` (`r + 1` polynomial
-  columns: column `0` is the body `b`, columns `1..=r` are the mask `a_1..a_r`; rank
-  `1` is the common case, `(b, a)`);
-- a linear map `M` over the `m` slots, given by its set of non-zero generalized
-  diagonals `{u_i}_{i ∈ I}` (each `u_i` is a slot vector, `u_i[ℓ] = M[ℓ, ℓ + i mod m]`);
-
-produce a ciphertext encrypting `M · v`, consuming a single multiplicative (rescale)
-level, using `O(√|I|)` key-switches.
-
----
-
-## 2. The diagonal method
-
-A slot-domain linear map is a sum of diagonals times rotations:
-
-```
-M · v = Σ_{i ∈ I} u_i ⊙ rot(v, i)
-```
-
-where `⊙` is the slot-wise (plaintext × ciphertext) product and `rot(v, i)` is the
-cyclic slot rotation by `i`, realized homomorphically by a key-switched ring
-automorphism. The naïve cost is `|I|` rotations (key-switches) and `|I|` rescales.
-
----
-
-## 3. BSGS factorization
-
-Pick a baby-step count `n1` (a tunable parameter, see §10). Factor every diagonal index
-as `i = n1·j + k` with the baby index `k ∈ [0, n1)` and the giant index
-`j ∈ [0, n2)`, `n2 = ⌈(max_i + 1)/n1⌉`. Using
-`rot(v, n1·j + k) = rot(rot(v, k), n1·j)` and the fact that rotation distributes over
-`⊙` and composes additively:
-
-```
-M · v = Σ_j  rot(  Σ_k  ũ_{j,k} ⊙ rot(v, k),  n1·j )
-                   └────── inner sum (PROD, §6.3) ──────┘
-        └─────────────── rotate (ROT) and accumulate ───────────────┘
-
-       ũ_{j,k} := rot( u_{n1·j + k}, −n1·j )           (pre-rotated diagonals)
-```
-
-The pre-rotated diagonals `ũ_{j,k}` are **plaintexts**: they are encoded and prepared
-once at setup. Two rotation families remain:
-
-- the **`n1` baby-step rotations** `rot(v, k)` — computed once, reused by every giant
-  step (hoisted, §6.2);
-- the **`n2` giant-step rotations** `rot(·, n1·j)` — one per giant step (§6.3).
-
-This replaces `|I|` rotations with `(n1 − 1) + (n2 − 1)` rotations, minimized at
-`n1 ≈ n2 ≈ √|I|`.
-
----
-
-## 4. Representations and primitives
-
-Three coefficient-domain representations of a polynomial column are used, plus the
-prepared-convolution and DFT forms:
-
-| Name | Poulpy type | Role |
-|---|---|---|
-| `SMALL` | [`VecZnx`](../../poulpy-hal/src/layouts/vec_znx.rs) | normalized base-`2^K` limbs; required input to gadget decomposition and to `cnv_prepare_*` |
-| `BIG` | [`VecZnxBig`](../../poulpy-hal/src/layouts/vec_znx_big.rs) | un-normalized extended-precision accumulator; supports exact add and automorphism without normalizing |
-| DFT | [`VecZnxDft`](../../poulpy-hal/src/layouts/vec_znx_dft.rs) | NTT/FFT domain; where VMP and convolution products live |
-| `CnvPVecL` / `CnvPVecR` | [`convolution.rs`](../../poulpy-hal/src/api/convolution.rs) | a polynomial prepared as the left / right operand of a bivariate convolution |
-
-Primitives (all already implemented in the HAL):
-
-| Step | Primitive | Note |
-|---|---|---|
-| DFT (mask) | `vec_znx_dft_apply` | `SMALL → DFT`; shared across baby keys (hoisting) |
-| VMP | `gglwe_product_dft` / `vmp_apply_dft_to_dft` | gadget product against an automorphism key, in DFT domain |
-| IDFT | `vec_znx_idft_apply` | `DFT → BIG` |
-| add body (small) | `vec_znx_big_add_small_assign` | `BIG += SMALL` |
-| add body (big) | `vec_znx_big_add_assign` | `BIG += BIG` (giant-step carry, §6.3) |
-| normalize | `vec_znx_big_normalize` | `BIG → SMALL` |
-| automorphism (small) | `vec_znx_automorphism` | permutation `X → X^p` on `SMALL` |
-| automorphism (big) | `vec_znx_big_automorphism_assign` | permutation on `BIG` (deferred-norm path) |
-| prepare diagonal | `cnv_pvec_right_prepare` | plaintext → `CnvPVecR`, at setup |
-| prepare rotation | `cnv_pvec_left_prepare` | `SMALL → CnvPVecL` |
-| convolution | `cnv_apply_dft` | `CnvPVecL ⊗ CnvPVecR → DFT`; **overwrites** its target column |
-| DFT accumulate | `vec_znx_dft_add_assign` / `vec_znx_dft_zero` | accumulate convolution products |
-
-> `cnv_apply_dft` overwrites the destination DFT column (it calls a `reim4_save`, not an
-> accumulate). The inner sum over baby steps must therefore be accumulated explicitly:
-> convolve into a scratch DFT column, then `vec_znx_dft_add_assign` into the accumulator
-> (or write the first term and add the rest).
-
-The composite `VMP → IDFT → add-body → normalize → automorphism` is exactly the GLWE
-automorphism in
-[`poulpy-core/.../automorphism/glwe.rs`](../../poulpy-core/src/reference/automorphism/glwe.rs);
-the baby-step rotation reuses `glwe_automorphism_reference` verbatim, the giant-step
-rotation needs one new deferred-normalization variant (§11).
-
----
-
-## 5. Inputs and precomputation
-
-Done once, at key/transform setup (not per evaluation):
-
-1. **Automorphism keys.** A GGLWE automorphism key `autokey[gal(k)]` for every distinct
-   baby galois element `gal(k)`, `k ∈ {1,…,n1−1}`, and `autokey[gal(n1·j)]` for every
-   distinct giant galois element, `j ∈ {1,…,n2−1}`. (`gal` is the slot-rotation galois
-   map; in Poulpy the key carries it via `GetGaloisElement::p()`.) `k = 0` and `j = 0`
-   are the identity — **no keys needed**.
-2. **Prepared diagonals.** For every `(j, k)` with `n1·j + k ∈ I`: encode the
-   pre-rotated diagonal `ũ_{j,k} = rot(u_{n1·j+k}, −n1·j)` as a plaintext polynomial and
-   prepare it with `cnv_pvec_right_prepare` into a `CnvPVecR`. Store indexed by `(j, k)`.
-   Zero diagonals are omitted (§8).
-
-The prepared linear transformation stores non-empty giant steps; each giant step
-maps the Galois element `gal(k)` of the real baby rotation `k` to its prepared diagonal
-`CnvPVecR`. The baby steps and the required keys are derived from those real elements.
-
----
-
-## 6. Algorithm
-
-### 6.1 Overview
-
-```
-A. Baby steps  : hoist the input once; produce {rot(v,k)}_{k} as prepared CnvPVecL.
-B. Giant steps : for each j, PROD = Σ_k ũ_{j,k} ⊙ rot(v,k); ROT it by n1·j; accumulate in BIG.
-C. Finalize    : one normalization of the BIG accumulator → output ciphertext.
-```
-
-Notation below is for rank `r`; columns are indexed `c ∈ {0,…,r}` (`0` = body).
-
-### 6.2 Phase A — hoisted baby-step rotations
-
-```
-# Optional base-2^K alignment of ct to the key's base2k (as glwe_keyswitch does).
-ct_b   = ct[0]                                  # SMALL, the shared body
-a_dft  = [ vec_znx_dft_apply(ct[c]) for c in 1..=r ]   # DFT of the mask, computed ONCE
-
-for k in 0 .. n1:
-    if k == 0:
-        rot_k = ct                              # identity: no key-switch, no automorphism
-    else:
-        g = gal(k)
-        res_dft = gglwe_product_dft(a_dft, autokey[g])     # VMP, reuses a_dft  → (r+1) cols DFT
-        res_big = [ vec_znx_idft_apply(res_dft[c]) for c in 0..=r ]   # BIG
-        vec_znx_big_add_small_assign(res_big[0], ct_b)     # add shared body
-        rot_small = [ vec_znx_big_normalize(res_big[c]) for c in 0..=r ]   # SMALL
-        rot_k = [ vec_znx_automorphism(g, rot_small[c]) for c in 0..=r ]   # permute slots
-    # Prepare for the plaintext multiplications; reused across all giant steps.
-    L[k][c] = cnv_pvec_left_prepare(rot_k[c])  for c in 0..=r        # CnvPVecL
-```
-
-`a_dft` is the single hoisted object: the `n1 − 1` non-trivial baby rotations all reuse
-it, differing only in the VMP key. After Phase A we hold the `n1` prepared rotations
-`L[0..n1]`.
-
-### 6.3 Phase B — giant-step accumulation and rotation
-
-```
-acc_big = zero (r+1 columns, BIG)               # final BIG accumulator
-
-for j in 0 .. n2:
-    # ---- PROD: inner sum Σ_k ũ_{j,k} ⊙ rot(v,k) ----
-    for c in 0 ..= r:
-        prod_dft[c] = 0 (DFT)
-        first = true
-        for k in 0 .. n1 with (n1*j + k) in I:                 # skip zero diagonals
-            R = diagonals[(j,k)]                               # CnvPVecR (precomputed)
-            if first: cnv_apply_dft(prod_dft[c], L[k][c], R); first = false
-            else:     cnv_apply_dft(tmp_dft, L[k][c], R); vec_znx_dft_add_assign(prod_dft[c], tmp_dft)
-        prod_big[c] = vec_znx_idft_apply(prod_dft[c])          # BIG
-    # prod_big = (B_j, A_1..A_r), all BIG
-
-    # ---- ROT: rotate prod_big by n1*j and accumulate ----
-    if j == 0:
-        vec_znx_big_add_assign(acc_big, prod_big)              # identity giant step, stay BIG
-    else:
-        g = gal(n1*j)
-        A_small = [ vec_znx_big_normalize(prod_big[c]) for c in 1..=r ]   # mask → SMALL (for decomposition)
-        a_dft   = [ vec_znx_dft_apply(A_small[c]) for c in 1..=r ]
-        ks_dft  = gglwe_product_dft(a_dft, autokey[g])         # VMP
-        ks_big  = [ vec_znx_idft_apply(ks_dft[c]) for c in 0..=r ]        # BIG
-        vec_znx_big_add_assign(ks_big[0], prod_big[0])         # carry body in BIG (BIG += BIG)
-        for c in 0..=r: vec_znx_big_automorphism_assign(g, ks_big[c])     # permute on BIG, no add-after
-        vec_znx_big_add_assign(acc_big, ks_big)
-```
-
-The body column `B_j` is **never normalized** between steps: it rides the `BIG`
-accumulator. Only the mask `A_j` is normalized — and only because gadget decomposition
-requires `SMALL` limbs. For `j = 0` even that is skipped.
-
-### 6.4 Phase C — finalize
-
-```
-res = [ vec_znx_big_normalize(acc_big[c]) for c in 0..=r ]     # the ONE normalization
-return res                                                     # SMALL, encrypts M·v
-```
-
----
-
-## 7. Correctness
-
-Let `KS_g` be the key-switch with `autokey[g]` and `φ_g` the ring automorphism, so that
-`rot(ct, k) = φ_{gal(k)}(KS_{gal(k)}(ct))` (Poulpy's key-switch-then-permute order, see
-`glwe_automorphism_reference`). Hoisting only shares the input DFT `a_dft` across the
-per-`k` VMPs; it computes the identical `φ_g(KS_g(ct))`, so each `L[k]` is a faithful
-encryption of `rot(v, k)`.
-
-For a giant step `j`, `prod_big` encrypts `m_j = Σ_k ũ_{j,k} ⊙ rot(v,k)` under the
-input key `s`: each `cnv_apply_dft(L[k][c], R_{j,k})` is the limb-exact product of
-column `c` of `rot(v,k)` with the plaintext `ũ_{j,k}`, and the DFT-domain sum over `k`
-is `m_j`'s column `c` (still un-normalized in `BIG`). The `ROT` block computes
-`φ_g(KS_g(prod_big)) = rot(prod_big, n1·j)`: `KS_g` processes the mask `A_j` (hence the
-`SMALL` normalization), `ks_big[0] += B_j` re-injects the carried body exactly (the
-key-switch leaves the body additive), and `φ_g` permutes every column. Permutation and
-addition on `BIG` are exact integer operations, independent of normalization, so
-deferring the limb reduction to Phase C changes nothing but rounding placement.
-Summing over `j` (with the `j = 0` identity term added directly) yields
-`Σ_j rot(m_j, n1·j) = M·v` by §3. ∎
-
-The only approximation is the final `vec_znx_big_normalize` (one rounding), plus the
-key-switch and plaintext-multiply noise inherent to CKKS.
-
----
-
-## 8. Where the savings are
-
-| # | Saving | Mechanism |
-|---|---|---|
-| 1 | **Fewer rotations** `O(√|I|)` vs `O(|I|)` | BSGS factorization (§3); choose `n1 ≈ √|I|` |
-| 2 | **Hoisting** | DFT/decompose the input mask once (`a_dft`), reuse for all `n1 − 1` baby VMPs (§6.2) |
-| 3 | **Free identities** | `k = 0` and `j = 0` are the identity: skip 2 key-switches, 2 automorphisms, and their keys (§5–6) |
-| 4 | **Lazy normalize across giant steps** | body `b` stays in `BIG`; a single `vec_znx_big_normalize` at the end instead of one per giant step (§6.3–6.4) |
-| 5 | **Lazy normalize inside PROD** | accumulate the `n1` plaintext products in the DFT domain, one IDFT per giant step instead of one per product (§6.3) |
-| 6 | **Skip `j = 0` mask normalize** | the `j = 0` accumulator stays fully `BIG` (no `ROT`), saving `r` normalizations (§6.3) |
-| 7 | **Prune zero diagonals** | iterate only over `(j,k)` with `n1·j + k ∈ I`; empty baby/giant steps drop their keys and convolutions entirely (§5, §6.3) |
-| 8 | **Setup-time preparation** | diagonals prepared into `CnvPVecR` once; each `rot(v,k)` prepared into a `CnvPVecL` map keyed by the real baby rotation `k` and reused across all `n2` giant steps (§5, §6.2) |
-| 9 | **One rescale level** | all products share the input/diagonal scale and are summed before normalization, so the whole transform costs a single rescale, not `|I|` |
-
-Further (out of scope here, noted for later):
-
-- **Structure-aware `n1`.** Choosing `n1` to divide the diagonal stride (e.g. for the
-  FFT/`CoeffsToSlots` matrices) makes the `(j,k)` grid sparse and minimizes the number
-  of *distinct* giant rotations.
-- **Double hoisting** of the giant-step key-switches (Bossuat et al., 2021) — the giant
-  inputs `A_j` differ, so they cannot share a decomposition directly, but the
-  decomposition basis-change can be partly hoisted. Requires restructuring Phase B.
-- **Conjugate symmetry** for real-valued maps, and **merging adjacent transforms**
-  (e.g. multi-level `CoeffsToSlots`) into one BSGS pass.
-
-**Headroom caveat.** Savings 4–6 are bounded by the width of the `BIG` scalar: the
-accumulator absorbs the `n1`-term convolution sum *and* the `n2`-term giant sum without
-normalizing. For large `n1·n2` and small base-`2^K`, verify the accumulation fits the
-backend's `ScalarBig` (e.g. `i128` for NTT4x30); if not, insert an intermediate
-`vec_znx_big_normalize` of the body. This is the one place laziness has a hard limit.
-
----
-
-## 9. Cost and level budget
-
-For a transform whose `|I|` non-zero diagonals factor as `n1 × n2`:
-
-| Quantity | Count |
-|---|---|
-| Input DFT (hoist) | `1` |
-| Baby-step key-switches (VMP+IDFT+norm+auto) | `n1 − 1` |
-| Plaintext convolutions (`cnv_apply_dft`) | `|I|` (one per non-zero diagonal) |
-| Giant-step key-switches (`ROT`) | `n2 − 1` |
-| `vec_znx_big_normalize` of the output | `1` (+ `r·(n2−1)` mask normalizations inside `ROT`) |
-| Rescale levels consumed | `1` |
-| Distinct automorphism keys | `(n1 − 1) + (n2 − 1)`, minus pruned-empty steps |
-| Live prepared operands | one `CnvPVecL` per distinct used baby rotation + `|I|` `CnvPVecR` |
-
-Total key-switches `(n1 − 1) + (n2 − 1)` is minimized at `n1 ≈ n2 ≈ √|I|`.
-
----
-
-## 10. Parameters and tuning
-
-- **`n1`** (baby steps): default `n1 = round(√|I|)`; expose it so callers can align it
-  with the diagonal structure of `M`. `n2 = ⌈(max_i + 1)/n1⌉`.
-- **Key sizes / `dnum`, `k_digit`**: the automorphism keys' gadget parameters set the
-  key-switch noise and the `BIG` headroom; reuse the project's existing GGLWE key
-  layout conventions.
-- **Diagonal encoding scale `Δ_pt`**: chosen so the post-multiply scale `Δ_ct · Δ_pt`
-  matches the target rescale; the `cnv_offset` argument of `cnv_apply_dft` aligns the
-  limb (the `Y = 2^{-K}` axis) when the diagonals span multiple limbs.
-
----
-
-## 11. Poulpy integration
-
-**Placement.** The engine is GLWE-level, so it lives in **poulpy-core**, not poulpy-ckks.
-This is also forced by visibility: the gadget product
-(`gglwe_product_dft` / `glwe_keyswitch_internal`) and the prepared key's `VmpPMat`
-(`GGLWEPrepared.data`) are `pub(crate)` to poulpy-core, and the only *public* VMP-bearing
-routines (`glwe_keyswitch`, `glwe_automorphism`) re-DFT the input internally and bundle
-the IDFT+normalize — i.e. they expose neither the hoisting seam nor the lazy-normalize
-seam this algorithm needs. From inside poulpy-core the right primitives are reachable;
-from poulpy-ckks they are not.
-
-- **Core engine.** `poulpy-core/src/reference/linear_transformation/` mirrors the
-  `automorphism` and `keyswitching` split. It exposes prepared-transform evaluation
-  through `glwe_linear_transformation_eval`, which takes a prepared transform, prepared
-  baby rotations, and the keyed set of GGLWE automorphism keys (`GetGaloisElement`).
-  Prepared baby rotations are addressed by the real baby-step rotation `k`, matching
-  the BSGS index, not by a dense local list position. The prepared
-  `LinearTransformation<BE>` data type also lives core-side.
-- **CKKS wrapper.** `CKKSLinearTransformationOps::ckks_linear_transformation_eval_into` /
-  `_assign` in
-  [`schemes/poulpy-ckks/src/api/linear_transformation.rs`](../../schemes/poulpy-ckks/src/api/linear_transformation.rs)
-  becomes thin: encode the diagonals (CKKS scale/`Δ_pt`), build the galois-element map,
-  and call the core engine. No FHE arithmetic in the CKKS layer.
-- **VMP reuse — do not fork.** Both the baby- and giant-step rotations get their gadget
-  product from `gglwe_product_dft` applied to a hoisted `a_dft` (DFT computed once with
-  `vec_znx_dft_apply`, reused per key). For `dsize == 1` this is a single HAL call,
-  `vmp_apply_dft_to_dft` (a fused `vmp_apply_dft_to_dft_add` also exists); for
-  `dsize > 1` it is the digit-decomposition loop already implemented and tested in
-  `gglwe_product_dft_reference`
-  ([keyswitching/glwe.rs:123](../../poulpy-core/src/reference/keyswitching/glwe.rs)) — reuse
-  it, do not reimplement it in HAL. Keys whose digits are not whole limbs first lay the
-  input out on their digit grid with `vec_znx_gadget_decompose`, then take the same DFT
-  and product. A hoisted operand is shared only by keys with whole-limb digits or with
-  one common digit width.
-- **Glue is raw HAL.** Everything around the VMP is HAL: `vec_znx_idft_apply`,
-  `vec_znx_big_add_small_assign` / `vec_znx_big_add_assign`, `vec_znx_automorphism` /
-  `vec_znx_big_automorphism_assign`, `vec_znx_big_normalize`, and the `CnvOps` trait
-  (`cnv_apply_dft`, `vec_znx_dft_add_assign`, `vec_znx_idft_apply`) for `PROD`. This is
-  the same "reused VMP + HAL glue" construction style as `glwe_automorphism_add_reference`.
-- **New helper needed.** Phase B's `ROT` is a *deferred-normalization plain
-  automorphism*: `gglwe_product_dft → idft → big_add(carry body) → big_automorphism`,
-  with **no** final normalize and **no** add-after-automorphism. It is a small variant
-  of `glwe_automorphism_add_reference`
-  ([automorphism/glwe.rs:115](../../poulpy-core/src/reference/automorphism/glwe.rs)) — that
-  function has the right `BIG`-automorphism mechanics but the wrong (`res = a + φ(KS a)`)
-  add semantics; the BSGS path wants plain `res = φ(KS a)` left un-normalized in `BIG`.
-  Factor it next to the existing automorphism variants so it can share their scratch
-  layout.
-- **Scratch.** Size scratch for: `a_dft` (hoisted), one `(r+1)`-column `BIG` result, one
-  `(r+1)`-column DFT accumulator + one DFT temp (for the convolution accumulate), the
-  `BIG` final accumulator, plus the max of the VMP / IDFT / normalize / convolution
-  `*_tmp_bytes`. Follow the additive-layout pattern of
-  `glwe_keyswitch_tmp_bytes_reference`.
-- **Hoisting seam.** Factor the "DFT the mask once, `gglwe_product_dft` per key" loop so
-  both Phase A (many baby keys, one input) and any future hoisted-giant-step optimization
-  can share it.
-
----
-
-## 12. Validation
-
-- **Functional.** Random `M` and `v`: compare decrypted `M·v` to the plaintext
-  reference within the expected CKKS precision (cf. the `ckks_poly2` example's error
-  thresholds).
-- **Identity / permutation `M`.** Exercises `k = 0`, `j = 0`, and single-diagonal paths.
-- **Sparse `M`.** Confirms zero-diagonal pruning (saving 7) and that empty steps drop
-  their keys.
-- **`n1` sweep.** Vary `n1` from `1` (pure giant) to `|I|` (pure baby); result must be
-  invariant, cost should bottom out near `√|I|`.
-- **Headroom.** A large `n1·n2` / small base-`2^K` case to confirm the `BIG` accumulator
-  does not overflow (saving 4 caveat), with and without the intermediate normalize.
+The transform applies a slot map to an encrypted vector, using one layer of diagonal products.
+The core evaluator operates on GLWE ciphertexts and accepts plaintext diagonals or ciphertext diagonals of the source rank.
+CKKS supplies the encoding, convolution alignment and output precision.
+The [implementation map](lt_bsgs_impl.md) traces the reference evaluator through the source files.
+
+## 2. The diagonal method.
+
+A diagonal acts on a rotation or a conjugated rotation of the input.
+The [linear transformation guide](../guides/linear_transformation.md) gives the diagonal formula and derives the BSGS factorization.
+
+## 3. BSGS factorization.
+
+Each scheduled diagonal is indexed by a giant and a baby whose composition gives its automorphism over the transform's slots.
+The stored diagonal is the original diagonal acted on by the inverse giant automorphism.
+
+## 4. Representations.
+
+A rank-r GLWE has one body column followed by r mask columns.
+Normalized coefficients occupy base-2^K limbs in `VecZnx`.
+The prepared left and right convolution operands are `CnvPVecL` and `CnvPVecR`.
+Products and lazy sums use `VecZnxDft` with backend word type `DftWord`.
+An inverse transform can produce extended-precision coefficients in `VecZnxBig` with backend word type `BigWord`, as defined in the [HAL backend layout](../../poulpy-hal/src/layouts/module.rs).
+
+## 5. Inputs and key sets.
+
+The plan represents each automorphism at `GALOIS_ORDER` by its Galois element, a power of 5 with sign determined by the conjugation bit.
+Rotations in a diagonal index are taken modulo the power-of-two slot count.
+`baby_key_galois` and `giant_key_galois` give the Galois elements of the keys for the chosen rotation schedule.
+`galois_elements` reduces their union at the operand's cyclotomic order, sorts it and removes duplicates.
+The identity requires no key.
+Baby keys are requested at the source precision and giant keys at the destination precision.
+Ciphertext diagonals also require a tensor key at the larger of the source and diagonal precisions.
+
+## 6. Algorithm.
+
+### 6.1. Overview.
+
+The evaluator reads prepared baby steps for one input and forms one inner product per giant step.
+For a sum of transforms with a shared giant schedule, it combines all terms of each inner product before applying the giant automorphism.
+
+### 6.2. Baby steps.
+
+Preparation normalizes a noncanonical source before preparing the cache.
+The identity reads the source directly, including when it is the only entry.
+Per-rotation preparation hoists the masks when the cache has at least one nonidentity baby and every nonidentity key has the source limb base.
+Each compatible class shares one gadget DFT of the input mask columns.
+Whole-limb digits share the source limbs, while other keys share an operand only at the same digit width and gadget input length.
+Each key switch incorporates the source body and normalizes the result before the coefficient automorphism.
+A base mismatch selects ordinary GLWE automorphisms for the nonidentity babies.
+
+The powers-of-two schedule builds each nonzero baby multiple from the multiple with its highest set bit cleared.
+All targets with the same highest bit use the same key in one doubling pass.
+The cache includes the intermediate rotations read by these passes.
+
+### 6.3. Giant products and rotations.
+
+With plaintext diagonals, each output column is a sum of convolutions of the corresponding baby column with its diagonal.
+The convolution skips the limbs selected by the alignment offset and leaves the signed shift to normalization.
+At zero offset, `cnv_offset_to_limb_offset` returns `(0, -base2k)`, leaving a whole-limb shift.
+With ciphertext diagonals, the evaluator sums the tensor columns across all pairs and all terms of the giant step in DFT, then relinearizes once.
+The rank-one, one-pass relinearization recovers digits only for the column being key-switched.
+The other relinearization path normalizes the columns into a tensor, relinearizes it and transforms the result back to DFT.
+
+On the lazy path, an identity giant contributes its DFT product directly.
+For a rotating giant, the key switch inverse-transforms and normalizes the product's mask columns for gadget decomposition.
+The body addition, automorphism and accumulation all take place in DFT.
+This path requires every rotating key to match the product and destination limb bases and to cover the switch input width.
+That width is the destination precision for plaintext products and includes any pending low alignment bits for ciphertext products.
+The fallback normalizes each product at the destination base and precision before applying its automorphism and adding it to the result.
+
+The powers-of-two giant tree combines odd and even nodes over the signed binary digits of the giant multiple.
+At each level it rotates every occupied odd child with the level key and adds it to its even sibling when present.
+The highest digit has negative weight.
+The same base and width checks select DFT nodes or normalized ciphertext leaves.
+
+### 6.4. Finalization.
+
+The lazy path inverse-transforms and normalizes the completed accumulator or tree root once per output column, applying the remaining shift.
+The fallback applies that shift during product normalization and normalizes the final sum.
+
+## 7. Correctness.
+
+The giant automorphism restores each stored diagonal and maps its baby operand to the input acted on by the composed automorphism.
+Automorphisms distribute over sums and products, recovering the diagonal method term by term.
+In the tree, each odd branch contributes the automorphism of its digit, and their composition along a leaf's path gives its giant element.
+Key switching, relinearization and rounding contribute to the error of the encrypted result.
+
+## 8. Reuse and headroom.
+
+A prepared baby supplies every giant step that references it, and resident diagonals can serve successive inputs.
+On the per-rotation lazy path, each giant product is summed in its own product buffer, then copied, added or key-switched into the lazy accumulator, which holds the contributions of successive giants until output normalization.
+Its numerical headroom depends on the number and magnitude of products accumulated per limb, including contributions from every term of a summed transform.
+If t contributions to one coefficient each have magnitude at most B, their sum can reach t * B and require ceil(log2(t)) additional bits.
+The backend's DFT precision or reconstruction range and the range of its inverse-transform coefficients bound these accumulations.
+`max_base2k` models the admissible radix for a ring degree, product count and failure target under the backend's operand assumptions.
+The giant loop does not monitor coefficient growth.
+
+The retained limb window is a separate precision bound.
+The [gadget sizing routine](../../poulpy-core/src/gadget.rs) `gglwe_product_accumulation_output_size` includes live precision, extra product limbs below the destination and guard limbs for the accumulated key switches.
+The sizing routine caps each key's requested width at its work region.
+The lazy giant driver takes the maximum of these widths across keys, then clamps each switch to its key's stored limb count.
+With heterogeneous keys, a switch can exceed its own key's work region.
+
+## 9. Cost and level budget.
+
+A per-rotation schedule takes one key switch per non-identity baby and giant step in the plan, which the [guide's cost table](../guides/linear_transformation.md#cost) gives as `(n1 - 1) + (n2 - 1)` when both identity steps are present.
+The powers-of-two schedule takes one switch per occupied odd node of each level of its giant tree.
+Ciphertext diagonals also require tensor-key switching during relinearization of each giant product, even when both steps are the identity.
+The CKKS scale and budget follow one multiplication for the whole transform, including a sum of products at the same alignment.
+
+## 10. Schedule selection.
+
+`LinearTransformationStrategy` selects the factorization, and `BsgsRotations` records how its steps are reached.
+The [split strategies](../guides/linear_transformation.md#split-strategies) cover the supported schedules.
+Among candidate widths, `optimal_bsgs_giant_step` minimizes the sum of the distinct baby rotations and distinct giant steps (rotation and conjugation bit) the diagonals reference plus their absolute difference, retaining the larger width on a tie.
+The plan built at that width also holds the identity baby step.
+
+## 11. Poulpy integration.
+
+The core accepts prepared baby operands and either resident or streamed diagonals through `glwe_linear_transformation_eval_into`.
+CKKS computes the alignment and result metadata from the source, diagonal and destination layouts.
+For plaintext diagonals the transform preserves the source scale and spends the diagonal's log scale from the source budget, with a further budget reduction when the destination is narrower.
+
+## 12. Validation.
+
+Schedule tests cover sparse and dense groups, the identity baby and required Galois elements.
+Noise tests compare hoisted babies with individual automorphisms and compare decrypted transforms across rotation schedules.
+Parity tests compare canonical outputs across backends for resident and streamed diagonals, single transforms and sums, and lazy and normalized giant rotations.

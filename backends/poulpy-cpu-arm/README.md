@@ -40,7 +40,7 @@ cargo run --example <name> --features enable-neon
 ### Running benchmarks
 
 ```bash
-cargo bench --features enable-neon
+cargo bench -p poulpy-cpu-arm --bench standard --features enable-neon,enable-ckks,enable-bin-fhe
 ```
 
 ### Running tests

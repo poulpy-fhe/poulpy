@@ -26,10 +26,13 @@ backends/
   poulpy-cpu-avx           AVX2 / FMA backend
   poulpy-cpu-avx512        AVX-512 / IFMA backend
   poulpy-cpu-arm           NEON / ASIMD backend (AArch64)
+  poulpy-gpu-portable      GPU backend (CUDA, HIP, Metal, Vulkan, WebGPU)
 tools/
-  poulpy-bench             Criterion benchmark suite
+  poulpy-bench             Criterion benchmark library
+  poulpy-release-bench     release measurements for the published tables
 examples/
   poulpy-resnet20          encrypted ResNet-20 on CIFAR-10
+  poulpy-keccak            Keccak-f[1600] with binary bootstrapping in CKKS
 ```
 
 ### poulpy-hal
@@ -97,7 +100,7 @@ The crate also ships a generic conformance suite under `test_suite/` that any ba
 ### poulpy-ckks
 
 The leveled CKKS evaluator built on core.
-It uses the same bivariate base-`2^K` representation rather than an RNS one, and exposes precision through the wrapped GLWE's `GLWEPlaintextMeta`, which tracks `log_delta` (the base-2 log of the encoding scale, as `Scale::Log`), the slot kind and `log_sparsity`, the sparse-packing factor. The remaining homomorphic headroom, `log_budget`, is not stored in it; it is derived from the ciphertext's torus width `k` as `k - log_delta`.
+It uses the same bivariate base-`2^K` representation rather than an RNS one, and exposes precision through the wrapped GLWE's `GLWEPlaintextMeta`, which tracks `log_delta` (the base-2 log of the encoding scale, as `Scale::Log`), the slot kind, `log_sparsity`, the sparse-packing factor, and `slot_layout`, the slots that carry data. The remaining homomorphic headroom, `log_budget`, is not stored in it; it is derived from the ciphertext's torus width `k` as `k - log_delta`.
 The `encoding/` folder maps complex slots to and from a plaintext polynomial through a negacyclic FFT packing of real and imaginary parts.
 The leveled arithmetic (the `api::CKKS*Ops` traits) tracks this metadata for you: addition and subtraction align operands by budget and do not consume capacity, while multiplication does in rescaling, which is a bit shift rather than a division by a prime.
 The public operations include add, subtract, negate, multiply, fused multiply-add and multiply-subtract, affine maps, slot rotation, conjugation, and multiplication or division by `i` or by powers of two.
@@ -181,18 +184,18 @@ cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
 
-Benchmark targets are split by family through the `hal-bench`, `core-bench`, `bin-fhe-bench`, and `ckks-bench` features.
+Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
+The `full`, `standard` and `light` binaries take the features of every scheme they cover.
 
 ```sh
-cargo bench -p poulpy-bench --features hal-bench,core-bench,bin-fhe-bench,ckks-bench
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe
 ```
 
-Run a single benchmark binary, optionally with acceleration.
+Run a binary of an accelerated backend, optionally filtered to one layer.
 
 ```sh
-cargo bench -p poulpy-bench --bench vec_znx --features hal-bench
 RUSTFLAGS="-C target-feature=+avx2,+fma" \
-  cargo bench -p poulpy-bench --bench vec_znx --features hal-bench,enable-avx
+  cargo bench -p poulpy-cpu-avx --bench standard --features enable-avx,enable-ckks,enable-bin-fhe -- /hal/
 ```
 
 ## Parameters and the bivariate representation

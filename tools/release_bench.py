@@ -6,7 +6,7 @@ Run it from the repository root on every machine of the release, then merge the 
 
     python3 tools/release_bench.py run --label ryzen-9950x
     python3 tools/release_bench.py run --label ryzen-9950x --suites libm blas
-    python3 tools/release_bench.py merge release.json ryzen-9950x.json m5-pro.json
+    python3 tools/release_bench.py merge release.json target/release-bench/ryzen-9950x-<commit>.json target/release-bench/m5-pro-<commit>.json
 
 `run` detects the instruction sets and GPU of the host, builds `poulpy-release-bench`
 once per set of target flags (each build in its own target directory under

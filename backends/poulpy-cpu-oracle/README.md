@@ -10,7 +10,7 @@ The oracle keeps its arithmetic simple and independently maintained, so optimize
 Both are instances of one implementation of the HAL backend interfaces, generic over `DFTFamily`, so they can take part in the shared test suites.
 It implements only the required HAL operations, directly and with plain loops, and inherits every optional operation from HAL.
 The one exception is the in-place multiplication by `X^k - 1`, whose derived body needs more scratch than the Core callers provide.
-Temporaries live on the heap, so every scratch size is zero.
+Its own operations keep their temporaries on the heap and report zero scratch, and the inherited operations report the scratch of their HAL bodies.
 Each type serves both rings: the ring is a type parameter of the operands, the standard ring by default.
 Every ring-dependent operation on the conjugate-invariant ring of degree `n` is computed in the standard ring of degree `2n`, through the embedding of the subring and back.
 Their transforms store the `n` evaluations of the image at one root of each conjugate pair.

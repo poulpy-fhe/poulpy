@@ -165,7 +165,7 @@ Coverage degrades rather than switching off. A backend with a narrower envelope 
 | CKKS parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
 | BLAS parity | vs oracle | vs oracle | vs oracle | vs oracle |
 
-The noise suite runs in `poulpy-cpu-portable` alone: the scheme-level model is backend-independent, and accelerated backends validate their outputs through parity with an already validated backend.
+The noise suite runs in `poulpy-cpu-portable` and `poulpy-cpu-oracle` alone: the scheme-level model is backend-independent, and accelerated backends validate their outputs through parity with an already validated backend.
 
 Backend crates register the core and CKKS parity suites, and in a
 `tests/determinism.rs` target `ckks_determinism_test_suite!` and
@@ -176,8 +176,7 @@ sweeps. AVX and AVX-512 jobs fall back to Intel SDE for HAL and core contracts, 
 the AVX-512 job also for BLAS parity (below); CKKS runs natively, with an additional
 optional NEON run under QEMU.
 
-Each x86 backend job compiles its test binary separately, then enforces a five-minute
-test execution budget. SDE uses bounded degrees for ordinary HAL/core sweeps and
+Each x86 backend job compiles its test binary separately, then enforces a test execution budget, eight minutes for AVX and ten minutes for each AVX-512 shard. SDE uses bounded degrees for ordinary HAL/core sweeps and
 focused large-ring tensor cases; it retains the rank, precision, offset, scratch,
 and statistical sampling checks. Native runs retain the exhaustive large-ring
 sweeps. The test log reports individual durations. Cold compilation is separately
@@ -386,17 +385,14 @@ RUSTFLAGS="-C target-feature=+avx2,+fma" cargo test -p poulpy-cpu-avx --features
 
 Native CI runs binary-FHE parity for the supported FFT/NTT and Rayon backends.
 Intel SDE runs no binary-FHE, keeping instruction emulation within the
-five-minute test execution budget. Scheme parity runs with its own compact
+test execution budget. Scheme parity runs with its own compact
 fixtures; full correctness workflows (`bin_fhe_backend_test_suite!`) run on the
 oracle and the portable serial types.
 
-Benchmark targets are split by family:
+Benchmark binaries live in the backend crates, built from the runners of `poulpy-bench` (see [tools/poulpy-bench/README.md](tools/poulpy-bench/README.md)):
 
 ```sh
-cargo check -p poulpy-bench --all-targets --features hal-bench
-cargo check -p poulpy-bench --all-targets --features core-bench
-cargo check -p poulpy-bench --all-targets --features bin-fhe-bench
-cargo check -p poulpy-bench --all-targets --features ckks-bench
+cargo check -p poulpy-cpu-portable --benches --features enable-ckks,enable-bin-fhe,enable-blas
 ```
 
 ## Contributing
