@@ -6,7 +6,8 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, bsgs_power_targets, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, bsgs_power_count, bsgs_power_targets, power_basis_gen_count,
+    split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -341,11 +342,10 @@ where
     .gen_power(basis, n, scratch)
 }
 
-/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`, replaying [`split_degree`] on the stack through
-/// core's [`power_basis_gen_count`]: a query reads this, and a step runs its query at entry. Past the entries it tracks, a
-/// `log_split` of 12 and a degree around `2^24`, it bounds the count by the whole schedule.
+/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`: core's [`bsgs_power_count`] under
+/// [`split_degree`], the split `populate_in` runs. A query reads this, and a step runs its query at entry.
 pub(crate) fn populated_powers(degree: usize, log_split: usize, parity: Parity, basis: Basis) -> usize {
-    populated_powers_union([(degree, log_split, parity)], basis)
+    bsgs_power_count(degree, log_split, parity, split_degree, basis)
 }
 
 /// [`populated_powers`] of one basis that [`populate_in`] fills for every `(degree, log_split, parity)` of `schedules`
