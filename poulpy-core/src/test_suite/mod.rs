@@ -45,6 +45,8 @@ macro_rules! core_backend_test_suite {
             ring_free_tests = {
                 lwe_switching_key_encrypt_sk_rejects_unset_secret =>
                     $crate::test_suite::noise::encryption::test_lwe_switching_key_encrypt_sk_rejects_unset_secret,
+                lwe_key_encryption_refuses_before_scratch =>
+                    $crate::test_suite::noise::encryption::test_lwe_key_encryption_refuses_before_scratch,
                 lwe_keyswitch => $crate::test_suite::noise::keyswitch::test_lwe_keyswitch,
                 glwe_ci_embed_key_encrypt_sk_rejects_mismatched_secrets =>
                     $crate::test_suite::noise::encryption::test_glwe_ci_embed_key_encrypt_sk_rejects_mismatched_secrets,
@@ -110,6 +112,15 @@ macro_rules! core_backend_test_suite {
                 glwe_encrypt_sk => $crate::test_suite::noise::encryption::test_glwe_encrypt_sk,
                 glwe_encrypt_sk_with_mask => $crate::test_suite::noise::encryption::test_glwe_encrypt_sk_with_mask,
                 glwe_compressed_encrypt_sk => $crate::test_suite::noise::encryption::test_glwe_compressed_encrypt_sk,
+                noise_refuses_before_scratch => $crate::test_suite::noise::encryption::test_noise_refuses_before_scratch,
+                encryption_refuses_before_scratch => $crate::test_suite::noise::encryption::test_encryption_refuses_before_scratch,
+                key_encryption_refuses_before_scratch =>
+                    $crate::test_suite::noise::encryption::test_key_encryption_refuses_before_scratch,
+                public_key_encryption_refuses_before_scratch =>
+                    $crate::test_suite::noise::encryption::test_public_key_encryption_refuses_before_scratch,
+                decryption_refuses_before_scratch => $crate::test_suite::noise::encryption::test_decryption_refuses_before_scratch,
+                secret_conversion_refuses_before_scratch =>
+                    $crate::test_suite::noise::encryption::test_secret_conversion_refuses_before_scratch,
                 glwe_encrypt_zero_sk => $crate::test_suite::noise::encryption::test_glwe_encrypt_zero_sk,
                 glwe_encrypt_pk => $crate::test_suite::noise::encryption::test_glwe_encrypt_pk,
                 glwe_encrypt_pk_rejects_imprecise_key => $crate::test_suite::noise::encryption::test_glwe_encrypt_pk_rejects_imprecise_key,
@@ -230,9 +241,6 @@ macro_rules! core_backend_test_suite {
                 gglwe_tensor_key_encrypt_sk => $crate::test_suite::noise::encryption::test_gglwe_tensor_key_encrypt_sk,
                 gglwe_tensor_key_compressed_encrypt_sk =>
                     $crate::test_suite::noise::encryption::test_gglwe_tensor_key_compressed_encrypt_sk,
-                gglwe_to_ggsw_key_encrypt_sk => $crate::test_suite::noise::encryption::test_gglwe_to_ggsw_key_encrypt_sk,
-                gglwe_to_ggsw_key_compressed_encrypt_sk =>
-                    $crate::test_suite::noise::encryption::test_gglwe_to_ggsw_key_compressed_encrypt_sk,
                 gglwe_switching_key_keyswitch => $crate::test_suite::noise::keyswitch::test_gglwe_switching_key_keyswitch,
                 gglwe_switching_key_keyswitch_assign => $crate::test_suite::noise::keyswitch::test_gglwe_switching_key_keyswitch_assign,
                 gglwe_switching_key_keyswitch_own_layout =>
@@ -327,6 +335,36 @@ pub fn assert_wipes_scratch<BE: poulpy_hal::layouts::Backend>(
     assert!(
         BE::to_host_bytes(&scratch.data)[..bytes].iter().all(|&b| b == 0),
         "the operation left data in its scratch"
+    );
+}
+
+/// Runs `op`, a call that an operation handling a secret must refuse, on exactly `bytes` of scratch poisoned
+/// with `0xA5`, and returns how it ended once it asserted every scratch byte still poisoned: the refusal ran
+/// before any write, so no secret outlives it unwiped. `bytes` is the operation's full query, so that only
+/// the order of its checks keeps the scratch untouched.
+pub fn refuse_before_scratch<BE: poulpy_hal::layouts::Backend, R>(
+    bytes: usize,
+    op: impl FnOnce(&mut poulpy_hal::layouts::ScratchArena<'_, BE>) -> R,
+) -> std::thread::Result<R> {
+    let mut scratch = poisoned_scratch::<BE>(bytes);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&mut scratch.arena())));
+    assert!(
+        BE::to_host_bytes(&scratch.data)[..bytes].iter().all(|&b| b == 0xA5),
+        "a refused call wrote into its scratch"
+    );
+    outcome
+}
+
+/// [`refuse_before_scratch`] for an operation refusing by a panic whose message contains `message`.
+pub fn assert_refuses_before_scratch<BE: poulpy_hal::layouts::Backend>(
+    bytes: usize,
+    message: &str,
+    op: impl FnOnce(&mut poulpy_hal::layouts::ScratchArena<'_, BE>),
+) {
+    let err = refuse_before_scratch::<BE, ()>(bytes, op).expect_err("the call was accepted");
+    assert!(
+        decryption::panic_message(&*err).contains(message),
+        "the call refused with another message"
     );
 }
 

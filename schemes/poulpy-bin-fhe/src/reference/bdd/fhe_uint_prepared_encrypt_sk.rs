@@ -29,7 +29,10 @@ pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: B
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc,
 {
-    assert!(module.n().is_multiple_of(T::BITS as usize));
+    assert!(
+        module.n().is_multiple_of(T::BITS as usize),
+        "the module degree is not a multiple of the integer width"
+    );
     assert!(
         res.n() == module.n() as u32,
         "the ciphertext degree differs from the module degree"
@@ -37,6 +40,10 @@ pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: B
     assert!(
         sk.n() == module.n() as u32,
         "the secret degree differs from the module degree"
+    );
+    assert!(
+        scratch.available() >= fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(module, &*res),
+        "fhe_uint_prepared_encrypt_sk: insufficient scratch"
     );
 
     let mut tmp_ggsw: GGSW<BE::OwnedBuf, BE::ZnxWord> = module.ggsw_alloc_from_infos(res);

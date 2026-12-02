@@ -12,10 +12,26 @@ use crate::{
     api::GLWENoise,
     decryption::{GLWEDecrypt, glwe::glwe_decrypt_body_tmp_bytes, glwe_decrypt_backend_inner},
     layouts::{
-        GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+        GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, operand_degree,
         prepared::{GLWESecretPreparedBackendRef, GLWESecretPreparedToBackendRef},
     },
 };
+
+/// Refuses, before any scratch write, what measuring the noise of `res` against `sk` and an expected
+/// message of degree `pt_want_n` would refuse after a secret reached the scratch.
+pub(crate) fn noise_checks<BE: Backend, Rg: Ring>(
+    module_n: usize,
+    res: &GLWEBackendRef<'_, BE, Rg>,
+    sk: &GLWESecretPreparedBackendRef<'_, BE, Rg>,
+    pt_want_n: usize,
+) {
+    assert!(
+        pt_want_n <= res.n().as_usize(),
+        "the expected message degree exceeds the measured operand's"
+    );
+    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
+    operand_degree(module_n, &[res.n(), sk.n()]);
+}
 
 // Coefficient-word fence: ends in `VecZnx::stats`, which is i64-only.
 pub(crate) fn glwe_noise_backend_inner<M, BE, Rg: Ring>(
@@ -98,20 +114,31 @@ where
         BE: HostBackend<ZnxWord = i64>,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        noise_checks(
+            self.n(),
+            &res.to_backend_ref(),
+            &sk_prepared.to_backend_ref(),
+            pt_want.to_backend_ref().n().as_usize(),
+        );
+        let tmp_bytes: usize = self.glwe_noise_tmp_bytes(res);
         assert!(
-            scratch.available() >= self.glwe_noise_tmp_bytes(res),
+            scratch.available() >= tmp_bytes,
             "scratch.available() < GLWENoise::glwe_noise_tmp_bytes"
         );
-        let (mut res_tmp, mut scratch) = scratch.borrow().take_glwe_scratch(res);
-        let res = if res.is_canonical() {
-            res.to_backend_ref()
-        } else {
-            self.glwe_normalize(&mut res_tmp, res, &mut scratch.borrow());
-            res_tmp.to_backend_ref()
+        let stats: Stats = {
+            let (mut res_tmp, mut scratch_1) = scratch.borrow().take_glwe_scratch(res);
+            let res = if res.is_canonical() {
+                res.to_backend_ref()
+            } else {
+                self.glwe_normalize(&mut res_tmp, res, &mut scratch_1.borrow());
+                res_tmp.to_backend_ref()
+            };
+            let pt_want_backend = pt_want.to_backend_ref();
+            let sk_backend = sk_prepared.to_backend_ref();
+            glwe_noise_backend_inner(self, &res, &pt_want_backend, &sk_backend, &mut scratch_1)
         };
-        let pt_want_backend = pt_want.to_backend_ref();
-        let sk_backend = sk_prepared.to_backend_ref();
-        glwe_noise_backend_inner(self, &res, &pt_want_backend, &sk_backend, &mut scratch)
+        scratch.wipe(tmp_bytes);
+        stats
     }
 }
 

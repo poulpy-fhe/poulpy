@@ -40,10 +40,10 @@ use poulpy_hal::layouts::CyclotomicOrder;
 use anyhow::Result;
 use poulpy_core::{
     GLWECIKeyEncryptSk, GLWEMulPreparedPlainSum, GLWETrace,
-    api::GLWECIKeyPreparedFactory,
+    api::{GLWECIKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         BackendGLWESecret, Base2K, GGLWEInfos, GGLWELayout, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
-        GLWEToBackendRef, LWEInfos, LinearTransformationBabySteps, TorusPrecision,
+        GLWESecretLayout, GLWEToBackendRef, LWEInfos, LinearTransformationBabySteps, TorusPrecision,
         prepared::{GLWEAutomorphismKeyPrepared, GLWESecretPrepared},
     },
 };
@@ -58,7 +58,7 @@ use poulpy_hal::{
 use super::helpers::{
     LoggedBootstrappingKeys, PT_PREC, QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar,
     alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal, assert_entry_then_widest, ckks_pt_cst, ckks_spec, dirty_ct,
-    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, upload_pt, want_rotate,
+    gen_atk, gen_ci_keys, gen_sk, gen_sk_with_raw, gen_tsk, next_test_seed, refused_before_scratch, upload_pt, want_rotate,
 };
 use super::parity::helpers::{fixture_ciphertext, fixture_plaintext, snapshot, with_scratch};
 use super::presets::{assert_refused, compile_context, paper_eval_mod};
@@ -421,9 +421,10 @@ where
     Ok(())
 }
 
-/// A short arena, and on the conjugate-invariant ring a shaping polynomial
-/// without an invariant shift, refuse before the encryption draws from its
-/// sources or writes the ciphertext.
+/// A short arena, on the conjugate-invariant ring a shaping polynomial
+/// without an invariant shift, and a period wider than the ring refuse before
+/// the encryption writes its arena, draws from its sources or writes the
+/// ciphertext.
 pub fn test_replicated_encryption_refuses_before_drawing<BE, F, Rg: Ring>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -443,14 +444,16 @@ where
     let mut ct = alloc_ct(&params, module, LOG_DELTA + 30);
     let bytes = module.ckks_encrypt_sk_tmp_bytes(&ct);
     let seeds = (next_test_seed(5), next_test_seed(6));
-    let mut attempt = |pt: &CKKSPlaintextOwned<BE, Rg>, bytes: usize| -> crate::CKKSError {
+    let attempt = |ct: &mut CKKSCiphertextOwned<BE, Rg>,
+                   pt: &CKKSPlaintextOwned<BE, Rg>,
+                   sk: &GLWESecretPrepared<BE::OwnedBuf, BE, Rg>,
+                   bytes: usize|
+     -> crate::CKKSError {
         let (mut xe, mut xa) = (Source::new(seeds.0), Source::new(seeds.1));
-        let before = snapshot::<BE, _, Rg>(&ct);
-        let err = with_scratch::<BE, _>(bytes, |scratch| {
-            module.ckks_encrypt_sk(&mut ct, pt, &sk, &mut xe, &mut xa, scratch)
-        })
-        .unwrap_err();
-        assert_eq!(snapshot::<BE, _, Rg>(&ct), before);
+        let before = snapshot::<BE, _, Rg>(&*ct);
+        let err =
+            refused_before_scratch::<BE, _, _>(bytes, |scratch| module.ckks_encrypt_sk(ct, pt, sk, &mut xe, &mut xa, scratch));
+        assert_eq!(snapshot::<BE, _, Rg>(&*ct), before);
         let fresh = (Source::new(seeds.0).next_i64(), Source::new(seeds.1).next_i64());
         assert_eq!(
             (xe.next_i64(), xa.next_i64()),
@@ -459,12 +462,57 @@ where
         );
         err
     };
-    let err = attempt(&pt, bytes - 1);
-    assert!(matches!(&err, crate::CKKSError::Internal(_)), "{err}");
+    let err = attempt(&mut ct, &pt, &sk, bytes - 1);
+    assert_ckks_internal("short arena", &err, "ckks_encrypt_sk: scratch below its query");
+
+    // A unit of the widest period, `2^(MAX_LOG_R + 1)` slots, exceeds a ring of degree 16 on either ring.
+    let small = |k, rank| GLWELayout {
+        n: 16usize.into(),
+        base2k: params.base2k.into(),
+        k,
+        rank,
+    };
+    let mut small_ct = fixture_ciphertext(
+        module,
+        &CKKSLayout {
+            glwe_layout: small(ct.k(), ct.rank()),
+            meta: ct.meta(),
+        },
+        70,
+    );
+    let mut small_pt = fixture_plaintext(
+        module,
+        &CKKSLayout {
+            glwe_layout: small(pt.k(), 0usize.into()),
+            meta: pt.meta(),
+        },
+        71,
+    );
+    let mut unit = [0i16; 2 << ReplicatedLayout::MAX_LOG_R];
+    unit[0] = 1;
+    small_pt.set_slot_layout(SlotLayout::Replicated(ReplicatedLayout::new(
+        LOG_K,
+        ReplicatedLayout::MAX_LOG_R as u8,
+        &unit,
+    )?));
+    let small_sk = module.glwe_secret_prepared_alloc_from_infos(&GLWESecretLayout {
+        n: 16usize.into(),
+        rank: ct.rank(),
+    });
+    let small_bytes = module.ckks_encrypt_sk_tmp_bytes(&small_ct);
+    assert_ckks_error(
+        "period wider than the ring",
+        &attempt(&mut small_ct, &small_pt, &small_sk, small_bytes),
+        crate::CKKSCompositionError::InvalidOperand {
+            op: "ckks_encrypt_sk",
+            reason: format!("period 2^{} exceeds the ring", ReplicatedLayout::MAX_LOG_R),
+        },
+    );
+
     if real_slots::<Rg>() {
         // `U = 3 + 2Y^2` has no conjugate-invariant shift.
         pt.set_slot_layout(SlotLayout::Replicated(ReplicatedLayout::new(LOG_K, 1, &[3, 0, 2, 0])?));
-        assert_invalid(&attempt(&pt, bytes), "ckks_encrypt_sk");
+        assert_invalid(&attempt(&mut ct, &pt, &sk, bytes), "ckks_encrypt_sk");
     }
     Ok(())
 }
@@ -4138,12 +4186,14 @@ where
     let sk = module.glwe_secret_alloc_from_infos(&shape(1, 1, n / 2, b));
     let fresh = || [12, 13, 14].map(|b| Source::new([b; 32]));
     let [xs, xe, xa] = &mut fresh();
-    let result = with_scratch::<BE, _>(0, |s| ctx.generate_keys(module, &sk, key_layouts, xs, xe, xa, s));
+    let err = refused_before_scratch::<BE, _, _>(key_layouts.generate_tmp_bytes(module), |s| {
+        ctx.generate_keys(module, &sk, key_layouts, xs, xe, xa, s)
+    });
     let off_degree = E::InvalidPlan {
         plan: "BootstrappingPlan",
         reason: "a replicated layout takes the degree it states".into(),
     };
-    assert_eq!(result.err().unwrap().downcast_ref::<E>(), Some(&off_degree));
+    assert_eq!(err.downcast_ref::<E>(), Some(&off_degree));
     assert!([xs, xe, xa].map(|s| s.new_seed()) == fresh().map(|mut s| s.new_seed()));
     // An arena a byte below the query, then EvalMod on an input off the layout CoeffsToSlots writes.
     let bytes = module.ckks_bootstrap_tmp_bytes(&out(), input, ctx, key_layouts);

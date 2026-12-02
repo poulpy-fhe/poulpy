@@ -41,9 +41,9 @@ use crate::{
     GLWEDecrypt, GLWENoise,
     api::TransferInto,
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEToGGSWKey, GGSW, GGSWAlloc, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEInfos, GLWEPlaintext,
-        GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef,
-        LWEInfos, SetBase2k,
+        GGLWE, GGLWEAlloc, GGSW, GGSWAlloc, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc,
+        GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendRef, GLWETensorKey, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+        SetBase2k,
     },
 };
 use poulpy_hal::AlignedBuf;
@@ -337,11 +337,9 @@ pub fn upload_glwe_automorphism_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWo
     }
 }
 
-pub fn upload_gglwe_to_ggsw_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostStaged, Rg: Ring>(
+pub fn upload_glwe_tensor_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostStaged, Rg: Ring>(
     module: &Module<BE>,
-    src: &GGLWEToGGSWKey<AlignedBuf, i64, Rg>,
-) -> GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Rg> {
-    GGLWEToGGSWKey {
-        keys: src.keys.iter().map(|key| upload_gglwe(module, key)).collect(),
-    }
+    src: &GLWETensorKey<AlignedBuf, i64, Rg>,
+) -> GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Rg> {
+    GLWETensorKey(upload_gglwe(module, &src.0))
 }

@@ -21,7 +21,8 @@ use poulpy_hal::{
 };
 
 use super::fixtures::{
-    BASE2K, K, PARTIES, RANK, SEEDS, assert_short_scratch_panics, collective_public_key, ideal_secret, party_secrets,
+    BASE2K, K, PARTIES, RANK, SEEDS, assert_refuses_with, assert_short_scratch_panics, collective_public_key, ideal_secret,
+    party_secrets,
 };
 use crate::{api::MHEGLWEPublicKeyProtocol, layouts::MHEGLWEPublicKeyShareAlloc};
 
@@ -503,17 +504,17 @@ where
     let mut res = module.mhe_glwe_public_key_share_alloc_from_infos(&layout);
     let before = res.clone();
     let mut source_xe = Source::new([10u8; 32]);
-    super::fixtures::assert_panics_with("invalid secret: a public key share needs a samplable distribution", || {
-        with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout), |s| {
-            module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0], &mut source_xe, s)
-        })
-    });
+    assert_refuses_with::<BE>(
+        module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
+        "invalid secret: a public key share needs a samplable distribution",
+        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0], &mut source_xe, s),
+    );
     assert!(res == before);
     assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
 }
 
-/// Generating under a secret of another degree or rank panics before any draw, and the scratch query panics on a
-/// layout of another degree than the module's.
+/// Generating into a share of another degree than the module's, or under a secret of another degree or rank, panics
+/// before any draw, and the scratch query panics on a layout of another degree than the module's.
 pub fn test_mhe_glwe_public_key_share_gen_rejects_shape<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -542,14 +543,26 @@ where
         let mut res = module.mhe_glwe_public_key_share_alloc_from_infos(&layout);
         let before = res.clone();
         let mut source_xe = Source::new([10u8; 32]);
-        super::fixtures::assert_panics_with(expected, || {
-            with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout), |s| {
-                module.mhe_glwe_public_key_share_gen(&mut res, sk, SEEDS[0], &mut source_xe, s)
-            });
+        assert_refuses_with::<BE>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout), expected, |s| {
+            module.mhe_glwe_public_key_share_gen(&mut res, sk, SEEDS[0], &mut source_xe, s)
         });
         assert!(res == before);
         assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
     }
+    let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
+    let mut res = small_module.mhe_glwe_public_key_share_alloc_from_infos(&GLWELayout {
+        n: small_module.n().into(),
+        ..layout
+    });
+    let before = res.clone();
+    let mut source_xe = Source::new([10u8; 32]);
+    assert_refuses_with::<BE>(
+        module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
+        "invalid share: degree differs from the module's",
+        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0], &mut source_xe, s),
+    );
+    assert!(res == before);
+    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
     super::fixtures::assert_panics_with("invalid layout: degree differs from the module's", || {
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&GLWELayout {
             n: (module.n() / 2).into(),

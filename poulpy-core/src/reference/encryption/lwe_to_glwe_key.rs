@@ -74,9 +74,19 @@ where
         R: GGLWEToBackendMut<BE> + GGLWEInfos,
     {
         let sk_lwe = sk_lwe.to_backend_ref();
+        let sk_glwe_ref = sk_glwe.to_backend_ref();
 
-        assert!(sk_lwe.n().0 <= res.n().0);
-        crate::layouts::assert_secret_set(&sk_glwe.to_backend_ref().dist);
+        assert!(sk_lwe.n().0 <= res.n().0, "the LWE secret's degree exceeds the key's");
+        assert!(
+            res.rank_in() == Rank(1),
+            "the plaintext's column count differs from the key's input rank"
+        );
+        assert!(
+            res.rank_out() == sk_glwe_ref.rank(),
+            "the secret's rank differs from the key's output rank"
+        );
+        operand_degree(self.n(), &[res.n(), sk_glwe_ref.n()]);
+        crate::layouts::assert_secret_set(&sk_glwe_ref.dist);
         assert!(
             scratch.available() >= self.lwe_to_glwe_key_encrypt_sk_tmp_bytes_reference(res),
             "insufficient scratch for LWE-to-GLWE key encryption"

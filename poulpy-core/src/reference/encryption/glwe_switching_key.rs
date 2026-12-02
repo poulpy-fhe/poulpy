@@ -72,8 +72,16 @@ where
         let sk_in = sk_in.to_backend_ref();
         let sk_out_ref = sk_out.to_backend_ref();
 
-        assert!(sk_in.n().0 <= res.n().0);
-        assert!(sk_out_ref.n().0 <= res.n().0);
+        assert!(sk_in.n().0 <= res.n().0, "the input secret's degree exceeds the key's");
+        assert!(sk_out_ref.n().0 <= res.n().0, "the output secret's degree exceeds the key's");
+        assert!(
+            res.rank_in() == sk_in.rank(),
+            "the plaintext's column count differs from the key's input rank"
+        );
+        assert!(
+            res.rank_out() == sk_out_ref.rank(),
+            "the secret's rank differs from the key's output rank"
+        );
         crate::layouts::assert_secret_set(sk_out.dist());
         assert!(
             scratch.available()

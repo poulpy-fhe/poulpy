@@ -230,6 +230,13 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// `src.len()` is at most the byte length of `buf`; the bytes past
     /// `src.len()` are zeroed.
     fn copy_host_to_view(buf: &mut Self::BufMut<'_>, src: &[u8]);
+    /// Zeroes every byte of a mutable view, even when the view is released
+    /// right after and never read again.
+    ///
+    /// A host backend calls [`wipe_bytes`](crate::wipe_bytes): a
+    /// plain fill is a dead store the compiler may remove. A device backend
+    /// orders the erasure before every later use or release of the storage.
+    fn wipe_view(buf: &mut Self::BufMut<'_>);
     /// Returns the number of bytes stored in a backend-owned buffer.
     fn len_bytes(buf: &Self::OwnedBuf) -> usize;
     /// Returns the number of bytes spanned by a shared borrowed view.

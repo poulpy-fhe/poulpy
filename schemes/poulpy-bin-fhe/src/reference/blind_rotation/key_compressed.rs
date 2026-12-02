@@ -44,7 +44,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
         res.keys.len() as u32 == sk_lwe.n(),
         "the key count differs from the LWE secret dimension"
     );
-    assert!(sk_glwe.n() <= module.n() as u32);
+    assert!(sk_glwe.n() <= module.n() as u32, "operand degree exceeds the module degree");
     assert!(
         sk_glwe.rank() == res.keys[0].rank(),
         "the GLWE secret rank differs from the key rank"
@@ -62,8 +62,6 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
 
         let mut source_xa: Source = Source::new(seed_xa);
 
-        res.dist = *sk_lwe.dist();
-
         let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         let sk_ref = sk_lwe.data();
         let mut sk_host = vec![0u8; BE::scalar_znx_bytes_of(sk_ref.n(), sk_ref.cols())];
@@ -78,6 +76,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
             module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_seed(), source_xe, &mut scratch_iter);
         }
     }
+    res.dist = *sk_lwe.dist();
 
     scratch.wipe(blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference(
         module,

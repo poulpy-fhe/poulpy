@@ -51,7 +51,6 @@ mod diagonal_operand;
 mod diagonals;
 mod galois;
 mod gglwe;
-mod gglwe_to_ggsw_key;
 mod ggsw;
 mod glwe;
 mod glwe_automorphism_key;
@@ -86,19 +85,17 @@ pub mod prepared;
 pub use self::compressed::GLWEToLWESwitchingKeyCompressed;
 pub use self::compressed::{
     GGLWECompressed, GGLWECompressedSeed, GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWECompressedToBackendRef,
-    GGLWEToGGSWKeyCompressed, GGLWEToGGSWKeyCompressedSeedMut, GGLWEToGGSWKeyCompressedToBackendMut,
-    GGLWEToGGSWKeyCompressedToBackendRef, GGSWCompressed, GGSWCompressedSeed, GGSWCompressedSeedMut, GGSWCompressedToBackendMut,
-    GGSWCompressedToBackendRef, GLWEAutomorphismKeyCompressed, GLWECompressed, GLWECompressedSeed, GLWECompressedSeedMut,
-    GLWECompressedToBackendMut, GLWECompressedToBackendRef, GLWEPublicKeyCompressed, GLWEPublicKeyCompressedSeed,
-    GLWEPublicKeyCompressedSeedMut, GLWEPublicKeyCompressedToBackendMut, GLWEPublicKeyCompressedToBackendRef,
-    GLWESwitchingKeyCompressed, GLWETensorKeyCompressed, GLWEToLWEKeyCompressed, LWECompressed, LWECompressedToBackendMut,
-    LWECompressedToBackendRef, LWESwitchingKeyCompressed, LWEToGLWEKeyCompressed,
+    GGSWCompressed, GGSWCompressedSeed, GGSWCompressedSeedMut, GGSWCompressedToBackendMut, GGSWCompressedToBackendRef,
+    GLWEAutomorphismKeyCompressed, GLWECompressed, GLWECompressedSeed, GLWECompressedSeedMut, GLWECompressedToBackendMut,
+    GLWECompressedToBackendRef, GLWEPublicKeyCompressed, GLWEPublicKeyCompressedSeed, GLWEPublicKeyCompressedSeedMut,
+    GLWEPublicKeyCompressedToBackendMut, GLWEPublicKeyCompressedToBackendRef, GLWESwitchingKeyCompressed,
+    GLWETensorKeyCompressed, GLWEToLWEKeyCompressed, LWECompressed, LWECompressedToBackendMut, LWECompressedToBackendRef,
+    LWESwitchingKeyCompressed, LWEToGLWEKeyCompressed,
 };
 pub use diagonal_operand::*;
 pub use diagonals::*;
 pub use galois::*;
 pub use gglwe::*;
-pub use gglwe_to_ggsw_key::*;
 pub use ggsw::*;
 pub use glwe::*;
 pub use glwe_automorphism_key::*;
@@ -835,62 +832,6 @@ impl<B: Backend> GLWEToLWEKeyAlloc for Module<B> {
     }
 }
 
-/// Allocates [`GGLWEToGGSWKey`] layouts on a [`Module`].
-pub trait GGLWEToGGSWKeyAlloc: ModuleCoreAlloc {
-    fn gglwe_to_ggsw_key_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKey<Self::OwnedBuf, Self::ZnxWord, Rg>;
-
-    fn gglwe_to_ggsw_key_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKey<Self::OwnedBuf, Self::ZnxWord, Rg>;
-}
-
-impl<B: Backend> GGLWEToGGSWKeyAlloc for Module<B> {
-    fn gglwe_to_ggsw_key_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKey<B::OwnedBuf, B::ZnxWord, Rg> {
-        assert_eq!(
-            infos.rank_in(),
-            infos.rank_out(),
-            "rank_in != rank_out is not supported for GGLWEToGGSWKey"
-        );
-        GGLWEToGGSWKey {
-            keys: (0..infos.rank().as_usize())
-                .map(|_| self.gglwe_alloc_from_infos(infos))
-                .collect(),
-        }
-    }
-
-    fn gglwe_to_ggsw_key_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKey<B::OwnedBuf, B::ZnxWord, Rg> {
-        self.gglwe_to_ggsw_key_alloc_from_infos(&GGLWELayout {
-            n: self.ring_degree(),
-            base2k,
-            dnum,
-            k_aux,
-            rank_in: rank,
-            rank_out: rank,
-            k_digit,
-            k_offset: TorusPrecision(0),
-            stride: 1,
-        })
-    }
-}
-
 /// Allocates [`LWE`] layouts on a [`Module`].
 pub trait LWEAlloc: ModuleCoreAlloc {
     fn lwe_alloc_from_infos<A: LWEInfos, Rg: Ring>(&self, infos: &A) -> LWE<Self::OwnedBuf, Self::ZnxWord, Rg>;
@@ -1494,43 +1435,6 @@ impl<B: Backend> LWESwitchingKeyCompressedAlloc for Module<B> {
         k_aux: TorusPrecision,
     ) -> LWESwitchingKeyCompressed<B::OwnedBuf, B::ZnxWord> {
         LWESwitchingKeyCompressed::alloc::<B>(n, base2k, dnum, k_aux)
-    }
-}
-
-/// Allocates [`GGLWEToGGSWKeyCompressed`] layouts on a [`Module`].
-pub trait GGLWEToGGSWKeyCompressedAlloc: ModuleCoreCompressedAlloc {
-    fn gglwe_to_ggsw_key_compressed_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKeyCompressed<Self::OwnedBuf, Self::ZnxWord, Rg>;
-
-    fn gglwe_to_ggsw_key_compressed_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKeyCompressed<Self::OwnedBuf, Self::ZnxWord, Rg>;
-}
-
-impl<B: Backend> GGLWEToGGSWKeyCompressedAlloc for Module<B> {
-    fn gglwe_to_ggsw_key_compressed_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKeyCompressed<B::OwnedBuf, B::ZnxWord, Rg> {
-        GGLWEToGGSWKeyCompressed::alloc_from_infos::<B, _>(infos)
-    }
-
-    fn gglwe_to_ggsw_key_compressed_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKeyCompressed<B::OwnedBuf, B::ZnxWord, Rg> {
-        GGLWEToGGSWKeyCompressed::alloc::<B>(self.ring_degree(), base2k, dnum, k_digit, k_aux, rank)
     }
 }
 

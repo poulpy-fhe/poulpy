@@ -14,6 +14,7 @@ use crate::{
     decryption::{glwe::glwe_decrypt_body_tmp_bytes, glwe_decrypt_backend_inner},
     layouts::{
         GLWEInfos, GLWEPlaintext, GLWESecretPrepared, GLWESecretTensorPrepared, GLWETensor, GLWEToBackendMut, GLWEToBackendRef,
+        LWEInfos,
         prepared::{GLWESecretPreparedToBackendMut, GLWESecretPreparedToBackendRef, GLWESecretTensorPreparedToBackendRef},
     },
 };
@@ -65,14 +66,22 @@ pub fn glwe_tensor_decrypt_reference<M, BE: Backend, R: Data, P: Data, S0: Data,
     GLWESecretPrepared<S0, BE, Rg>: GLWESecretPreparedToBackendRef<BE, Rg> + GLWEInfos,
     GLWESecretTensorPrepared<S1, BE, Rg>: GLWESecretTensorPreparedToBackendRef<BE, Rg> + GLWEInfos,
 {
+    let rank: usize = sk.rank().as_usize();
+    assert!(
+        res.to_backend_ref().rank().as_usize() == crate::layouts::pairs(rank) + rank,
+        "the ciphertext rank differs from the secret's rank"
+    );
+    assert!(
+        sk_tensor.rank() == sk.rank(),
+        "the tensor secret's rank differs from the secret's rank"
+    );
+    operand_degree(module.n(), &[res.n(), pt.n(), sk.n(), sk_tensor.n()]);
     let tmp_bytes: usize = glwe_tensor_decrypt_tmp_bytes_reference::<M, BE, _, Rg>(module, res);
     assert!(
         scratch.available() >= tmp_bytes,
         "scratch.available() < GLWETensorDecrypt::glwe_tensor_decrypt_tmp_bytes"
     );
     {
-        let rank: usize = sk.rank().as_usize();
-
         let (mut sk_grouped, mut scratch_1) = scratch
             .borrow()
             .take_glwe_secret_prepared_scratch(sk.n(), (crate::layouts::pairs(rank) + rank).into());

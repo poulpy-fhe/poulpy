@@ -7,7 +7,7 @@ use poulpy_core::{
     api::{GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Base2K, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEMask, GLWEMaskAlloc, GLWEPlaintext, GLWEPlaintextAlloc,
-        GLWEPublicKeyPrepared, GLWESecretPrepared, LWEInfos, Rank, TorusPrecision,
+        GLWEPublicKeyPrepared, GLWESecretLayout, GLWESecretPrepared, LWEInfos, Rank, TorusPrecision,
     },
     test_suite::with_scratch,
 };
@@ -20,8 +20,8 @@ use poulpy_hal::{
 };
 
 use super::fixtures::{
-    BASE2K, K, PARTIES, RANK, Secret, assert_panics_with, assert_short_scratch_panics, collective_public_key, ideal_secret,
-    party_secrets, secret_from_seed, secret_from_seed_at,
+    BASE2K, K, PARTIES, RANK, Secret, assert_panics_with, assert_refuses_with, assert_short_scratch_panics,
+    collective_public_key, ideal_secret, party_secrets, secret_from_seed, secret_from_seed_at,
 };
 use crate::{
     MHEGLWEPublicKeyswitchShareAlloc,
@@ -289,22 +289,21 @@ where
         let mut source_xu = Source::new([20u8; 32]);
         let mut source_xe = Source::new([10u8; 32]);
         let mut source_smudge = Source::new([30u8; 32]);
-        assert_panics_with(
+        assert_refuses_with::<BE>(
+            share_bytes,
             "invalid public key: ephemeral distribution differs from its secret provenance",
-            || {
-                with_scratch::<BE, _>(share_bytes, |s| {
-                    module.mhe_glwe_public_keyswitch_share_gen(
-                        &mut share,
-                        &mask,
-                        &parties_in[0].1,
-                        &pk_out,
-                        FLOOD,
-                        &mut source_xu,
-                        &mut source_xe,
-                        &mut source_smudge,
-                        s,
-                    )
-                });
+            |s| {
+                module.mhe_glwe_public_keyswitch_share_gen(
+                    &mut share,
+                    &mask,
+                    &parties_in[0].1,
+                    &pk_out,
+                    FLOOD,
+                    &mut source_xu,
+                    &mut source_xe,
+                    &mut source_smudge,
+                    s,
+                )
             },
         );
         assert!(share == before);
@@ -403,24 +402,23 @@ where
     let mut source_a = Source::new([20u8; 32]);
     let mut source_b = Source::new([10u8; 32]);
     let mut source_c = Source::new([30u8; 32]);
-    assert_panics_with("invalid share: public key less precise than the share", || {
-        with_scratch::<BE, _>(
-            module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &pk_layout),
-            |s| {
-                module.mhe_glwe_public_keyswitch_share_gen(
-                    &mut res,
-                    &ct,
-                    &sk_in,
-                    &pk_out,
-                    FLOOD,
-                    &mut source_a,
-                    &mut source_b,
-                    &mut source_c,
-                    s,
-                )
-            },
-        )
-    });
+    assert_refuses_with::<BE>(
+        module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &pk_layout),
+        "invalid share: public key less precise than the share",
+        |s| {
+            module.mhe_glwe_public_keyswitch_share_gen(
+                &mut res,
+                &ct,
+                &sk_in,
+                &pk_out,
+                FLOOD,
+                &mut source_a,
+                &mut source_b,
+                &mut source_c,
+                s,
+            )
+        },
+    );
     assert!(res.inner == before);
     for (source, seed) in [
         (&mut source_a, [20u8; 32]),
@@ -431,7 +429,8 @@ where
     }
 }
 
-/// Generating into a share that is not a body of the mask's layout, or under a secret of another rank, panics.
+/// Generating from a mask of another degree than the module's or of rank 0, into a share that is not a body of the
+/// mask's layout, or under a secret of another degree or rank, panics.
 pub fn test_mhe_glwe_private_keyswitch_share_gen_rejects_layout_mismatch<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -440,50 +439,88 @@ where
 {
     let layout = glwe_layout(module);
     let body = GLWELayout { rank: Rank(0), ..layout };
-    let ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
-    let gen_bytes = module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout);
-    for (res_layout, rank_in, rank_out, expected) in [
-        (layout, RANK, RANK, "invalid share: share rank differs from 0"),
+    let half = GLWELayout {
+        n: (module.n() / 2).into(),
+        ..layout
+    };
+    let (n, half_n) = (module.n(), module.n() / 2);
+    for (mask_layout, res_layout, (n_in, rank_in), (n_out, rank_out), expected) in [
         (
+            half,
+            GLWELayout { rank: Rank(0), ..half },
+            (half_n, RANK),
+            (half_n, RANK),
+            "invalid share: mask degree differs from the module's",
+        ),
+        (
+            layout,
+            layout,
+            (n, RANK),
+            (n, RANK),
+            "invalid share: share rank differs from 0",
+        ),
+        (
+            layout,
             GLWELayout {
                 base2k: Base2K(BASE2K.0 + 1),
                 ..body
             },
-            RANK,
-            RANK,
+            (n, RANK),
+            (n, RANK),
             "invalid share: share and mask layouts differ",
         ),
         (
+            layout,
             body,
-            Rank(1),
-            RANK,
+            (half_n, RANK),
+            (n, RANK),
+            "invalid share: input secret degree differs from the mask's",
+        ),
+        (
+            layout,
+            body,
+            (n, RANK),
+            (half_n, RANK),
+            "invalid share: output secret degree differs from the mask's",
+        ),
+        (
+            layout,
+            body,
+            (n, Rank(1)),
+            (n, RANK),
             "invalid share: input secret rank differs from the mask's",
         ),
         (
+            layout,
             body,
-            RANK,
-            Rank(1),
+            (n, RANK),
+            (n, Rank(1)),
             "invalid share: output secret rank differs from the mask's",
         ),
+        (body, body, (n, Rank(0)), (n, Rank(0)), "GLWE mask rank must be positive"),
     ] {
+        let ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&mask_layout);
         let mut res = MHEGLWEPrivateKeyswitchShare {
             inner: module.glwe_alloc_from_infos(&res_layout),
         };
-        let sk_in: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(rank_in);
-        let sk_out: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(rank_out);
+        let sk_in = module.glwe_secret_prepared_alloc_from_infos(&secret_layout(n_in, rank_in));
+        let sk_out = module.glwe_secret_prepared_alloc_from_infos(&secret_layout(n_out, rank_out));
+        let gen_bytes = module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&GLWELayout {
+            n: layout.n,
+            ..mask_layout
+        });
         let before = res.clone();
         let mut source_smudge = Source::new([10u8; 32]);
-        assert_panics_with(expected, || {
-            with_scratch::<BE, _>(gen_bytes, |s| {
-                module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk_in, &sk_out, FLOOD, &mut source_smudge, s)
-            });
+        assert_refuses_with::<BE>(gen_bytes, expected, |s| {
+            module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk_in, &sk_out, FLOOD, &mut source_smudge, s)
         });
         assert!(res == before);
         assert_eq!(source_smudge.next_i64(), Source::new([10u8; 32]).next_i64());
     }
 }
 
-/// Generating into a share of another radix, under a secret of another rank or a public key of another layout, panics.
+/// Generating from a mask of another degree than the module's, into a share of another radix, under a secret of another
+/// degree or rank or a public key of another layout, panics.
 pub fn test_mhe_glwe_public_keyswitch_share_gen_rejects_layout_mismatch<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -491,55 +528,125 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     let layout = glwe_layout(module);
-    let ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
+    let half = GLWELayout {
+        n: (module.n() / 2).into(),
+        ..layout
+    };
+    let (n, half_n) = (module.n(), module.n() / 2);
 
     let gen_bytes = module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &layout);
-    for (res_layout, rank_in, pk_layout, expected) in [
+    for (mask_layout, res_layout, (n_in, rank_in), pk_layout, expected) in [
         (
+            half,
+            half,
+            (half_n, RANK),
+            half,
+            "invalid share: mask degree differs from the module's",
+        ),
+        (
+            layout,
             GLWELayout {
                 base2k: Base2K(BASE2K.0 + 1),
                 ..layout
             },
-            RANK,
+            (n, RANK),
             layout,
             "invalid share: share and mask layouts differ",
         ),
         (
             layout,
-            Rank(1),
+            layout,
+            (half_n, RANK),
+            layout,
+            "invalid share: input secret degree differs from the mask's",
+        ),
+        (
+            layout,
+            layout,
+            (n, Rank(1)),
             layout,
             "invalid share: input secret rank differs from the mask's",
         ),
         (
             layout,
-            RANK,
+            layout,
+            (n, RANK),
             GLWELayout { rank: Rank(1), ..layout },
             "invalid share: public key and share layouts differ",
         ),
     ] {
+        let ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&mask_layout);
         let mut res = MHEGLWEPublicKeyswitchShare {
             inner: module.glwe_alloc_from_infos(&res_layout),
         };
-        let sk_in: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(rank_in);
+        let sk_in = module.glwe_secret_prepared_alloc_from_infos(&secret_layout(n_in, rank_in));
         let pk_out: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
         let before = res.clone();
         let mut source_xu = Source::new([20u8; 32]);
         let mut source_xe = Source::new([10u8; 32]);
         let mut source_smudge = Source::new([30u8; 32]);
-        assert_panics_with(expected, || {
-            with_scratch::<BE, _>(gen_bytes, |s| {
-                module.mhe_glwe_public_keyswitch_share_gen(
-                    &mut res,
-                    &ct,
-                    &sk_in,
-                    &pk_out,
-                    FLOOD,
-                    &mut source_xu,
-                    &mut source_xe,
-                    &mut source_smudge,
-                    s,
-                )
-            });
+        assert_refuses_with::<BE>(gen_bytes, expected, |s| {
+            module.mhe_glwe_public_keyswitch_share_gen(
+                &mut res,
+                &ct,
+                &sk_in,
+                &pk_out,
+                FLOOD,
+                &mut source_xu,
+                &mut source_xe,
+                &mut source_smudge,
+                s,
+            )
+        });
+        assert!(res == before);
+        assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+    }
+}
+
+/// Generating under a public key whose ephemeral law is unset, encapsulated or zero panics before the secret's inner
+/// product reaches the scratch.
+pub fn test_mhe_glwe_public_keyswitch_share_gen_rejects_pk_distribution<BE>(module: &Module<BE>)
+where
+    BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+    Module<BE>: MHEGLWEPublicKeyswitchProtocol<BE>
+        + GLWESecretSampling<BE>
+        + GLWESecretPreparedFactory<BE>
+        + GLWEPublicKeyPreparedFactory<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let layout = glwe_layout(module);
+    let ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
+    let (_, sk_in) = secret_from_seed(module, [150u8; 32]);
+    let gen_bytes = module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &layout);
+    for (dist, expected) in [
+        (Distribution::NONE, "invalid share: public key needs a samplable distribution"),
+        (
+            Distribution::ENCAPSULATED("private distribution label"),
+            "invalid share: public key needs a samplable distribution",
+        ),
+        (Distribution::ZERO, "invalid public key: zero ephemeral distribution"),
+    ] {
+        let mut pk_out: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&layout);
+        *pk_out.dist_mut() = dist;
+        let mut res = module.mhe_glwe_public_keyswitch_share_alloc_from_infos(&layout);
+        let before = res.clone();
+        let mut source_xu = Source::new([20u8; 32]);
+        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_smudge = Source::new([30u8; 32]);
+        assert_refuses_with::<BE>(gen_bytes, expected, |s| {
+            module.mhe_glwe_public_keyswitch_share_gen(
+                &mut res,
+                &ct,
+                &sk_in,
+                &pk_out,
+                FLOOD,
+                &mut source_xu,
+                &mut source_xe,
+                &mut source_smudge,
+                s,
+            )
         });
         assert!(res == before);
         assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
@@ -602,11 +709,11 @@ where
     };
     let before = res.clone();
     let mut source_smudge = Source::new([30u8; 32]);
-    assert_panics_with("invalid noise: Gaussian bound outside the precision", || {
-        with_scratch::<BE, _>(module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout), |s| {
-            module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, too_wide(body_layout.k), &mut source_smudge, s)
-        });
-    });
+    assert_refuses_with::<BE>(
+        module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout),
+        "invalid noise: Gaussian bound outside the precision",
+        |s| module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, too_wide(body_layout.k), &mut source_smudge, s),
+    );
     assert!(res == before);
     assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
 }
@@ -634,24 +741,23 @@ where
     let mut source_xu = Source::new([20u8; 32]);
     let mut source_xe = Source::new([10u8; 32]);
     let mut source_smudge = Source::new([30u8; 32]);
-    assert_panics_with("invalid noise: Gaussian bound outside the precision", || {
-        with_scratch::<BE, _>(
-            module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &public_layout, &public_layout),
-            |s| {
-                module.mhe_glwe_public_keyswitch_share_gen(
-                    &mut res,
-                    &ct,
-                    &sk,
-                    &pk,
-                    too_wide(public_layout.k),
-                    &mut source_xu,
-                    &mut source_xe,
-                    &mut source_smudge,
-                    s,
-                )
-            },
-        );
-    });
+    assert_refuses_with::<BE>(
+        module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &public_layout, &public_layout),
+        "invalid noise: Gaussian bound outside the precision",
+        |s| {
+            module.mhe_glwe_public_keyswitch_share_gen(
+                &mut res,
+                &ct,
+                &sk,
+                &pk,
+                too_wide(public_layout.k),
+                &mut source_xu,
+                &mut source_xe,
+                &mut source_smudge,
+                s,
+            )
+        },
+    );
     assert!(res == before);
     assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
     assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
@@ -663,6 +769,10 @@ fn too_wide(k: TorusPrecision) -> Noise {
     Noise::Gaussian {
         sigma: 2.0f64.powi((k.as_usize() - 3) as i32),
     }
+}
+
+fn secret_layout(n: usize, rank: Rank) -> GLWESecretLayout {
+    GLWESecretLayout { n: n.into(), rank }
 }
 
 fn glwe_layout<BE: poulpy_hal::layouts::Backend>(module: &Module<BE>) -> GLWELayout {
@@ -776,10 +886,8 @@ where
     let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
     let gen_bytes = module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout);
     let mut source_smudge = Source::new([30u8; 32]);
-    assert_panics_with("invalid share: mask not canonical", || {
-        with_scratch::<BE, _>(gen_bytes, |s| {
-            module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, FLOOD, &mut source_smudge, s)
-        });
+    assert_refuses_with::<BE>(gen_bytes, "invalid share: mask not canonical", |s| {
+        module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, FLOOD, &mut source_smudge, s)
     });
     assert!(res == before);
     assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
@@ -803,20 +911,18 @@ where
     let mut source_xu = Source::new([20u8; 32]);
     let mut source_xe = Source::new([10u8; 32]);
     let mut source_smudge = Source::new([30u8; 32]);
-    assert_panics_with("invalid share: mask not canonical", || {
-        with_scratch::<BE, _>(gen_bytes, |s| {
-            module.mhe_glwe_public_keyswitch_share_gen(
-                &mut res,
-                &ct,
-                &sk,
-                &pk,
-                FLOOD,
-                &mut source_xu,
-                &mut source_xe,
-                &mut source_smudge,
-                s,
-            )
-        });
+    assert_refuses_with::<BE>(gen_bytes, "invalid share: mask not canonical", |s| {
+        module.mhe_glwe_public_keyswitch_share_gen(
+            &mut res,
+            &ct,
+            &sk,
+            &pk,
+            FLOOD,
+            &mut source_xu,
+            &mut source_xe,
+            &mut source_smudge,
+            s,
+        )
     });
     assert!(res == before);
     assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());

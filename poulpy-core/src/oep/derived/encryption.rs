@@ -5,7 +5,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use crate::layouts::operand_degree;
+use crate::layouts::{operand_degree, pairs};
 use crate::{
     Distribution, GLWENormalize, GetDistribution, GetDistributionMut, Noise, ScratchArenaTakeGLWEPlaintext,
     ScratchArenaTakeGLWESecretPrepared, ScratchArenaTakeGLWESecretTensor, VecZnxAddNoise,
@@ -19,6 +19,7 @@ use crate::{
         prepared::{GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef},
     },
     oep::EncryptionImpl,
+    reference::encryption::glwe_encrypt_pk_checks,
 };
 use poulpy_hal::{
     layouts::{Module, Ring, ScalarZnxToBackendRef, ScratchArena, ZnxInfos},
@@ -269,6 +270,7 @@ pub(crate) fn ggsw_encrypt_pk_derived<BE, R, P, K, Rg: Ring>(
     let noise = public_key_encryption_noise::<BE, _, _, Rg>(res, pk, PublicKeyBodyNoise::Sampled);
     let k_sample = public_key_sample_precision::<BE, _, _, Rg>(res, pk);
     operand_degree(module.n(), &[res.n(), pt.n().into(), pk.n()]);
+    glwe_encrypt_pk_checks::<BE, Rg, _, _>(module.n(), res, Some((res.base2k(), res.n())), pk, k_sample);
     assert!(
         scratch.available() >= ggsw_encrypt_pk_tmp_bytes_derived(module, res, pk),
         "insufficient scratch for GGSW public-key encryption"
@@ -347,6 +349,11 @@ pub(crate) fn glwe_tensor_key_encrypt_sk_derived<BE, R, S, Rg: Ring>(
         res.rank_out() == sk.rank(),
         "the tensor key's output rank differs from the secret's rank"
     );
+    // A tensor key's infos derive its input rank from its output rank; the nested encryption reads the stored one.
+    assert!(
+        res.to_backend_mut().rank_in().as_usize() == pairs(sk.rank().as_usize()),
+        "the plaintext's column count differs from the key's input rank"
+    );
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_encrypt_sk", &*res);
     crate::layouts::assert_secret_set(sk.dist());
@@ -409,6 +416,11 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     assert!(
         res.rank_out() == sk.rank(),
         "the tensor key's output rank differs from the secret's rank"
+    );
+    // A tensor key's infos derive its input rank from its output rank; the nested encryption reads the stored one.
+    assert!(
+        res.to_backend_mut().rank_in().as_usize() == pairs(sk.rank().as_usize()),
+        "the plaintext's column count differs from the key's input rank"
     );
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_compressed_encrypt_sk", &*res);

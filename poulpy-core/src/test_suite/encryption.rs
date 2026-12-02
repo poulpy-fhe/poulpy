@@ -1,26 +1,24 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc},
     layouts::{Backend, Module, Ring, ScratchOwned},
     source::Source,
 };
 
-use super::{decryption::panic_message, poisoned_scratch};
+use super::{assert_refuses_before_scratch, poisoned_scratch};
 use crate::{
     GLWEEncryptSk,
     api::GLWESecretPreparedFactory,
-    layouts::{GLWEAlloc, GLWEPlaintextAlloc},
+    layouts::{Base2K, Degree, GLWEAlloc, GLWELayout, GLWEPlaintextAlloc, Rank, TorusPrecision},
 };
 
-/// Secret-key encryption rejects mismatched operand degrees and degrees above the module in all builds.
+/// Secret-key encryption rejects mismatched operand degrees and degrees above the module in all builds, before any
+/// write into its full query of scratch.
 pub fn test_glwe_encrypt_degree_mismatch<BE: Backend, Rg: Ring>()
 where
     Module<BE>: ModuleNew<BE> + GLWEEncryptSk<BE, Rg> + GLWESecretPreparedFactory<BE, Rg>,
 {
     let n = 2 * BE::MIN_DEGREE.max(16);
     let module = Module::<BE>::new(n as u64);
-    let mut scratch = poisoned_scratch::<BE>(0);
     let mut xe = Source::new([1; 32]);
     let mut xa = Source::new([2; 32]);
 
@@ -39,18 +37,21 @@ where
             let mut ct = ct_module.glwe_alloc(8usize.into(), 8usize.into(), 1usize.into());
             let pt = pt_module.glwe_plaintext_alloc(8usize.into(), 8usize.into());
             let sk = sk_module.glwe_secret_prepared_alloc(1usize.into());
-            let err = catch_unwind(AssertUnwindSafe(|| {
-                module.glwe_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, &mut scratch.arena());
-            }))
-            .expect_err("encryption accepted mismatched degrees");
-            assert!(panic_message(&*err).contains(message));
+            // A ciphertext above the module degree has no query: its module-degree twin sizes the arena.
+            let bytes: usize = module.glwe_encrypt_sk_tmp_bytes(&GLWELayout {
+                n: Degree(ct_module.n().min(n) as u32),
+                base2k: Base2K(8),
+                k: TorusPrecision(8),
+                rank: Rank(1),
+            });
+            assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
+                module.glwe_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, scratch);
+            });
 
             if ct_module.n() != n || sk_module.n() != n {
-                let err = catch_unwind(AssertUnwindSafe(|| {
-                    module.glwe_encrypt_zero_sk(&mut ct, &sk, &mut xe, &mut xa, &mut scratch.arena());
-                }))
-                .expect_err("zero encryption accepted mismatched degrees");
-                assert!(panic_message(&*err).contains(message));
+                assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
+                    module.glwe_encrypt_zero_sk(&mut ct, &sk, &mut xe, &mut xa, scratch);
+                });
             }
         }
     }

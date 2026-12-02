@@ -16,6 +16,12 @@ pub(crate) fn pairs(rank: usize) -> usize {
     (((rank + 1) * rank) >> 1).max(1)
 }
 
+/// Index of the product `s_i * s_j` among the [`pairs`] of a rank-`rank` tensor, `i` and `j` in either order.
+pub(crate) fn pair_index(rank: usize, i: usize, j: usize) -> usize {
+    let (lo, hi) = if i <= j { (i, j) } else { (j, i) };
+    lo * rank + hi - lo * (lo + 1) / 2
+}
+
 /// Tensor of a [`GLWESecret`](crate::layouts::GLWESecret): the `(rank + 1) * rank / 2` distinct products
 /// `s_i * s_j` of a base secret `(s_0, ..., s_{rank-1})`, e.g.
 /// `(1, s_0, s_1)^(x)2 = (s_0^2, s_0*s_1, s_1^2)`.
@@ -76,13 +82,10 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWEInfos for GLWESecretTensor<D, W, Rg> {
 }
 
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GLWESecretTensor<D, W, Rg> {
-    pub fn at(&self, mut i: usize, mut j: usize) -> ScalarZnx<&[u8], W, Rg> {
-        if i > j {
-            std::mem::swap(&mut i, &mut j);
-        };
+    pub fn at(&self, i: usize, j: usize) -> ScalarZnx<&[u8], W, Rg> {
         let rank: usize = self.rank().into();
         ScalarZnx::from_data(
-            bytemuck::cast_slice(self.data.at(i * rank + j - (i * (i + 1) / 2), 0)),
+            bytemuck::cast_slice(self.data.at(pair_index(rank, i, j), 0)),
             self.n().into(),
             1,
         )
@@ -90,17 +93,10 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GLWESecretTensor<D, W, Rg> {
 }
 
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GLWESecretTensor<D, W, Rg> {
-    pub fn at_mut(&mut self, mut i: usize, mut j: usize) -> ScalarZnx<&mut [u8], W, Rg> {
-        if i > j {
-            std::mem::swap(&mut i, &mut j);
-        };
+    pub fn at_mut(&mut self, i: usize, j: usize) -> ScalarZnx<&mut [u8], W, Rg> {
         let rank: usize = self.rank().into();
         let n = self.n().into();
-        ScalarZnx::from_data(
-            bytemuck::cast_slice_mut(self.data.at_mut(i * rank + j - (i * (i + 1) / 2), 0)),
-            n,
-            1,
-        )
+        ScalarZnx::from_data(bytemuck::cast_slice_mut(self.data.at_mut(pair_index(rank, i, j), 0)), n, 1)
     }
 }
 

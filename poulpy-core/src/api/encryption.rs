@@ -8,8 +8,7 @@ use poulpy_hal::{
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedSeedMut, GGLWEToGGSWKeyCompressedToBackendMut,
-        GGLWEToGGSWKeyToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut, GGSWCompressedToBackendMut, GGSWInfos,
+        GGLWEInfos, GGLWEToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut, GGSWCompressedToBackendMut, GGSWInfos,
         GGSWToBackendMut, GLWECompressedSeedMut, GLWECompressedToBackendMut, GLWEInfos, GLWEPublicKeyToBackendMut,
         GLWESecretToBackendRef, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
         LWEPlaintextToBackendRef, LWESecretToBackendRef, LWEToBackendMut, SetGaloisElement,
@@ -360,26 +359,6 @@ pub trait GGSWEncryptPk<BE: Backend, Rg: Ring = Standard> {
 /// # Panics
 ///
 /// When the encrypting secret has the `NONE` distribution, before any draw or write.
-pub trait GGLWEToGGSWKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
-    fn gglwe_to_ggsw_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GGLWEInfos;
-
-    fn gglwe_to_ggsw_key_encrypt_sk<R, S>(
-        &self,
-        res: &mut R,
-        sk: &S,
-        source_xe: &mut Source,
-        source_xa: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GGLWEToGGSWKeyToBackendMut<BE, Rg>,
-        S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
-}
-
-/// # Panics
-///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
 pub trait GLWESwitchingKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_switching_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -646,25 +625,5 @@ pub trait GLWETensorKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         R: GGLWECompressedToBackendMut<BE, Rg> + GGLWEInfos + GGLWECompressedSeedMut,
-        S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
-}
-
-/// # Panics
-///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
-pub trait GGLWEToGGSWKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GGLWEInfos;
-
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk<R, S>(
-        &self,
-        res: &mut R,
-        sk: &S,
-        seed_xa: [u8; 32],
-        source_xe: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GGLWEToGGSWKeyCompressedToBackendMut<BE, Rg> + GGLWEToGGSWKeyCompressedSeedMut + GGLWEInfos,
         S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
 }

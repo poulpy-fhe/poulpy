@@ -6,16 +6,14 @@ use poulpy_hal::{
 use crate::{
     GetDistribution, GetDistributionMut,
     api::{
-        GGLWECompressedEncryptSk, GGLWEEncryptSk, GGLWEToGGSWKeyCompressedEncryptSk, GGLWEToGGSWKeyEncryptSk,
-        GGSWCompressedEncryptSk, GGSWEncryptPk, GGSWEncryptSk, GLWEAutomorphismKeyCompressedEncryptSk,
-        GLWEAutomorphismKeyEncryptSk, GLWECompressedEncryptSk, GLWEEncryptPk, GLWEEncryptPkSmudged, GLWEEncryptSk, GLWEFill,
-        GLWEPublicKeyCompressedGenerate, GLWEPublicKeyGenerate, GLWESwitchingKeyCompressedEncryptSk, GLWESwitchingKeyEncryptSk,
-        GLWETensorKeyCompressedEncryptSk, GLWETensorKeyEncryptSk, GLWEToLWEKeyEncryptSk, LWEEncryptSk, LWEFillMask,
-        LWESwitchingKeyEncryptSk, LWEToGLWEKeyEncryptSk,
+        GGLWECompressedEncryptSk, GGLWEEncryptSk, GGSWCompressedEncryptSk, GGSWEncryptPk, GGSWEncryptSk,
+        GLWEAutomorphismKeyCompressedEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWECompressedEncryptSk, GLWEEncryptPk,
+        GLWEEncryptPkSmudged, GLWEEncryptSk, GLWEFill, GLWEPublicKeyCompressedGenerate, GLWEPublicKeyGenerate,
+        GLWESwitchingKeyCompressedEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyCompressedEncryptSk, GLWETensorKeyEncryptSk,
+        GLWEToLWEKeyEncryptSk, LWEEncryptSk, LWEFillMask, LWESwitchingKeyEncryptSk, LWEToGLWEKeyEncryptSk,
     },
     layouts::{
-        GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedSeedMut,
-        GGLWEToGGSWKeyCompressedToBackendMut, GGLWEToGGSWKeyToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut,
+        GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWEInfos, GGLWEToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut,
         GGSWCompressedToBackendMut, GGSWInfos, GGSWToBackendMut, GLWECompressedSeedMut, GLWECompressedToBackendMut, GLWEInfos,
         GLWEPublicKeyToBackendMut, GLWESecretToBackendRef, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GLWEToBackendRef,
         LWEInfos, LWEPlaintextToBackendRef, LWESecretToBackendRef, LWEToBackendMut, SetGaloisElement,
@@ -365,29 +363,6 @@ impl_encryption_delegate!(
 );
 
 impl_encryption_delegate!(
-    GGLWEToGGSWKeyEncryptSk<BE, Rg>,
-    fn gglwe_to_ggsw_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GGLWEInfos,
-    {
-        BE::gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(self, infos)
-    },
-    fn gglwe_to_ggsw_key_encrypt_sk<R, S>(
-        &self,
-        res: &mut R,
-        sk: &S,
-        source_xe: &mut Source,
-        source_xa: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GGLWEToGGSWKeyToBackendMut<BE, Rg>,
-        S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
-    {
-        BE::gglwe_to_ggsw_key_encrypt_sk(self, res, sk, source_xe, source_xa, scratch)
-    }
-);
-
-impl_encryption_delegate!(
     GLWESwitchingKeyEncryptSk<BE, Rg>,
     fn glwe_switching_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -619,29 +594,6 @@ impl_encryption_delegate!(
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
         BE::ggsw_compressed_encrypt_sk(self, res, pt, sk, seed_xa, source_xe, scratch)
-    }
-);
-
-impl_encryption_delegate!(
-    GGLWEToGGSWKeyCompressedEncryptSk<BE, Rg>,
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GGLWEInfos,
-    {
-        BE::gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes(self, infos)
-    },
-    fn gglwe_to_ggsw_key_compressed_encrypt_sk<R, S>(
-        &self,
-        res: &mut R,
-        sk: &S,
-        seed_xa: [u8; 32],
-        source_xe: &mut Source,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) where
-        R: GGLWEToGGSWKeyCompressedToBackendMut<BE, Rg> + GGLWEToGGSWKeyCompressedSeedMut + GGLWEInfos,
-        S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
-    {
-        BE::gglwe_to_ggsw_key_compressed_encrypt_sk(self, res, sk, seed_xa, source_xe, scratch)
     }
 );
 

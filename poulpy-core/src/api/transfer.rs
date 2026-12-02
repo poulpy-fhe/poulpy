@@ -27,8 +27,8 @@ use poulpy_hal::layouts::{
 };
 
 use crate::layouts::{
-    GGLWE, GGLWEToGGSWKey, GGLWEViewMut, GGSW, GLWE, GLWEAutomorphismKey, GLWECIKey, GLWEPlaintext, GLWEPublicKey, GLWESecret,
-    GLWESwitchingKey, GLWETensor, GLWETensorKey, GLWEToLWEKey, LWE, LWEPlaintext, LWESecret,
+    GGLWE, GGLWEViewMut, GGSW, GLWE, GLWEAutomorphismKey, GLWECIKey, GLWEPlaintext, GLWEPublicKey, GLWESecret, GLWESwitchingKey,
+    GLWETensor, GLWETensorKey, GLWEToLWEKey, LWE, LWEPlaintext, LWESecret,
     compressed::{GGLWECompressed, GLWECompressed, GLWEPublicKeyCompressed},
 };
 
@@ -398,20 +398,6 @@ where
 {
     fn transfer_into(&self, dst: &mut GLWEToLWEKey<D2, W>) {
         self.0.transfer_into(&mut dst.0);
-    }
-}
-
-impl<D1, D2, W, Rg: Ring> TransferInto<GGLWEToGGSWKey<D2, W, Rg>> for GGLWEToGGSWKey<D1, W, Rg>
-where
-    D1: Data + CopyToHost,
-    D2: Data + CopyFromHost,
-    W: ZnxWord,
-{
-    fn transfer_into(&self, dst: &mut GGLWEToGGSWKey<D2, W, Rg>) {
-        assert_eq!(self.keys.len(), dst.keys.len(), "transfer_into: GGLWEToGGSWKey key count");
-        for (src, dst) in self.keys.iter().zip(&mut dst.keys) {
-            src.transfer_into(dst);
-        }
     }
 }
 

@@ -147,7 +147,7 @@ authenticated:
   honestly finalized collective objects of the session; a share encrypted
   under another key reveals its secret part to that key's holder.
 - `read_from` checks a share's layout, not its provenance.
-- Share generation zeroes the scratch it was given before returning, as
+- Share generation erases the scratch it was given before returning, as
   core's secret-handling operations do. Encryption-to-shares finalization
   also zeroes its scratch after normalizing the private additive share.
 
