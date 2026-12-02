@@ -75,6 +75,7 @@ mod lwe_switching_key;
 mod lwe_to_glwe_key;
 mod plaintext_meta;
 mod polynomial_evaluation;
+mod scalar_ring;
 mod scratch_views;
 mod validation;
 
@@ -124,6 +125,7 @@ pub use lwe_to_glwe_key::*;
 pub use plaintext_meta::*;
 pub use polynomial_evaluation::*;
 pub use prepared::*;
+pub use scalar_ring::*;
 pub use scratch_views::*;
 pub use validation::*;
 

@@ -27,8 +27,8 @@
 use std::collections::BTreeSet;
 
 use poulpy_core::layouts::{
-    DiagonalRing, Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy,
-    PlainScalar, galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
+    Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, ScalarRing,
+    galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
 };
 
 /// A complex slot-matrix linear map for CKKS.
@@ -109,7 +109,7 @@ impl<T> ComplexDiagonals<T> {
     }
 }
 
-impl<T: Clone, R: DiagonalRing<T>> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>), R> for ComplexDiagonals<T> {
+impl<T: Clone, R: ScalarRing<T>> Evaluate<(&[T], &[T]), (Vec<T>, Vec<T>), R> for ComplexDiagonals<T> {
     /// Evaluates the complex `M·(u_re + i·u_im)` in the clear, returning
     /// `(re_out, im_out)`, by decomposing into four real matrix-vector products
     /// on the underlying [`Diagonals`]:

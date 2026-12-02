@@ -17,8 +17,8 @@
 //!   on a plaintext-domain input". Implemented here for [`Diagonals<T>`];
 //!   schemes whose slot domain is complex (CKKS) implement it for their own
 //!   complex wrapper (e.g. `poulpy_ckks::layouts::ComplexDiagonals`).
-//! - [`DiagonalRing`]: the scalar arithmetic `evaluate` and `from_slot_map` run, by a ring value: [`PlainRing`] for
-//!   a number, [`ZqRing`] for the residues of a modulus of `Z/q`.
+//! - The scalar arithmetic `evaluate` and `from_slot_map` run is a [`ScalarRing`] value: [`PlainRing`] for a number,
+//!   [`ZqRing`] for the residues of a modulus of `Z/q`.
 //!
 //! [`Diagonals<T>`] is strictly **one-dimensional** — it represents the matrix
 //! of a single slot vector of length `slots`. Multi-dimensional packings (e.g.
@@ -37,82 +37,12 @@
 //! that many slots, at a degree smaller by the factor `slots / v.len()`. Every
 //! reader indexes modulo the stored length.
 
-use std::{
-    collections::BTreeMap,
-    ops::{Mul, Sub},
-};
-
-use dashu_int::IBig;
-use num_traits::Zero;
-use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqMul, ZqSub};
+use std::collections::BTreeMap;
 
 use super::{
-    LinearTransformationLayout, LinearTransformationStrategy, galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
+    LinearTransformationLayout, LinearTransformationStrategy, ScalarRing, galois_compose, galois_inverse, galois_of_rotation,
+    galois_rotation,
 };
-
-/// The arithmetic of the scalar `T` a [`Diagonals`] map holds, done by a ring value: [`PlainRing`] for a number, a
-/// precomputed modulus of `Z/q` in a [`ZqRing`] for its residues, so a map holds
-/// the scalar itself and the ring carries what its arithmetic needs.
-pub trait DiagonalRing<T> {
-    /// The additive identity.
-    fn zero(&self) -> T;
-    /// `res += a`.
-    fn add_assign(&self, res: &mut T, a: &T);
-    /// `res -= a`.
-    fn sub_assign(&self, res: &mut T, a: &T);
-    /// Returns `a b`.
-    fn mul(&self, a: &T, b: &T) -> T;
-}
-
-/// The arithmetic of a number (`f64`, `i64`, an extended-precision float), which needs nothing beside its values:
-/// every [`PlainScalar`], so a scalar holding heap storage takes a ring of its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PlainRing;
-
-/// A number [`PlainRing`] does the arithmetic of: `Copy`, with `Zero`, `-` and `*`, blanket-implemented, the bound of
-/// generic code over the real diagonal maps of a scheme.
-pub trait PlainScalar: Copy + Zero + Sub<Output = Self> + Mul<Output = Self> {}
-
-impl<T: Copy + Zero + Sub<Output = T> + Mul<Output = T>> PlainScalar for T {}
-
-impl<T: PlainScalar> DiagonalRing<T> for PlainRing {
-    fn zero(&self) -> T {
-        T::zero()
-    }
-    fn add_assign(&self, res: &mut T, a: &T) {
-        *res = *res + *a;
-    }
-    fn sub_assign(&self, res: &mut T, a: &T) {
-        *res = *res - *a;
-    }
-    fn mul(&self, a: &T, b: &T) -> T {
-        *a * *b
-    }
-}
-
-/// The arithmetic of residues `W` in `[0, q)` by their modulus, a precomputed `M` of `Z/q` a backend instantiates.
-///
-/// Every residue given to the ring, terms and inputs included, lies in `[0, q)`: a caller obligation, unchecked.
-#[derive(Clone, Debug)]
-pub struct ZqRing<M>(pub M);
-
-impl<W, M> DiagonalRing<W> for ZqRing<M>
-where
-    M: ZqAdd<W> + ZqSub<W> + ZqMul<W> + ZqFromIBig<W>,
-{
-    fn zero(&self) -> W {
-        self.0.zq_from_ibig(&IBig::ZERO)
-    }
-    fn add_assign(&self, res: &mut W, a: &W) {
-        *res = self.0.zq_add(res, a);
-    }
-    fn sub_assign(&self, res: &mut W, a: &W) {
-        *res = self.0.zq_sub(res, a);
-    }
-    fn mul(&self, a: &W, b: &W) -> W {
-        self.0.zq_mul(a, b)
-    }
-}
 
 /// Plaintext-domain evaluator for "a diagonal map that represents a linear
 /// transformation on slot vectors".
@@ -238,7 +168,7 @@ impl<T: Clone> Diagonals<T> {
     ///
     /// When `slots` is not a power of two, `period` is zero or does not divide `slots`, or a term has `i >= period` or
     /// `j >= slots`.
-    pub fn from_slot_map<R: DiagonalRing<T>>(
+    pub fn from_slot_map<R: ScalarRing<T>>(
         slots: usize,
         period: usize,
         terms: impl IntoIterator<Item = (usize, usize, T)>,
@@ -325,7 +255,7 @@ impl<T> Diagonals<T> {
     }
 }
 
-impl<'a, T: Clone, R: DiagonalRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonals<T> {
+impl<'a, T: Clone, R: ScalarRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonals<T> {
     /// Evaluates `M·input` in the clear (the raw `slots × slots` matrix-vector
     /// product), mirroring the homomorphic BSGS schedule (`strategy`) so the
     /// result matches a homomorphic evaluation of the same transform. `input`
@@ -371,6 +301,7 @@ impl<'a, T: Clone, R: DiagonalRing<T>> Evaluate<&'a [T], Vec<T>, R> for Diagonal
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layouts::{PlainRing, ZqRing, scalar_ring::tests::SmallModulus};
 
     // (M·v)[j] = Σ_k M[j][k] v[k]
     fn matvec(m: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
@@ -445,34 +376,6 @@ mod tests {
         assert_eq!(d.galois(), (0..5).map(galois_of_rotation).collect::<Vec<_>>());
         assert!(d.galois().iter().all(|&p| d.period(p) == Some(8)));
         assert_evaluates(&d, &dense_of(8, 8, &terms));
-    }
-
-    /// Arithmetic modulo an odd `q` below `2^31`, on `u64` residues.
-    struct SmallModulus(u64);
-
-    impl ZqAdd<u64> for SmallModulus {
-        fn zq_add(&self, a: &u64, b: &u64) -> u64 {
-            (a + b) % self.0
-        }
-    }
-
-    impl ZqSub<u64> for SmallModulus {
-        fn zq_sub(&self, a: &u64, b: &u64) -> u64 {
-            (a + self.0 - b) % self.0
-        }
-    }
-
-    impl ZqMul<u64> for SmallModulus {
-        fn zq_mul(&self, a: &u64, b: &u64) -> u64 {
-            (a * b) % self.0
-        }
-    }
-
-    impl ZqFromIBig<u64> for SmallModulus {
-        fn zq_from_ibig(&self, value: &IBig) -> u64 {
-            let q = IBig::from(self.0);
-            u64::try_from(((value % &q) + &q) % &q).expect("a residue fits the word")
-        }
     }
 
     /// A map over the residues of a modulus evaluates as the integer map reduced modulo it, on every strategy.
