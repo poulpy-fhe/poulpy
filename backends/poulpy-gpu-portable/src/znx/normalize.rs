@@ -454,6 +454,168 @@ fn normalize_kernel(
     }
 }
 
+/// Coefficient `i` of [`normalize_kernel`] over the `i64` limbs of `a` (one word per coefficient, no reflection), with
+/// the 128-bit two's complement value `(extra_lo, extra_hi)` added to limb `extra_limb` as it is read: the same bit
+/// stream, rounding and digit emission. With `write`, the digits go to `res` as the kernel writes them; it returns the
+/// last digit emitted, the most significant.
+#[cube]
+#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+#[allow(clippy::too_many_arguments, unused_assignments)]
+pub(crate) fn normalize_limbs_unit(
+    res: &mut [u64],
+    a: &[u64],
+    i: u32,
+    res_base: u32,
+    res_stride: u32,
+    res_size: u32,
+    a_base: u32,
+    a_stride: u32,
+    a_size: u32,
+    a_base2k: u32,
+    res_base2k: u32,
+    active_size: u32,
+    precision_padding: u32,
+    drop: u32,
+    insert: u32,
+    extra_limb: u32,
+    extra_lo: u64,
+    extra_hi: u64,
+    #[comptime] write: bool,
+) -> u64 {
+    let ab = a_base2k as u64;
+    let ab_up = 64u64 - ab;
+    let mask = (1u64 << ab) - 1u64;
+    let ones = 0xFFFF_FFFF_FFFF_FFFFu64;
+    let mut left = a_size;
+    let mut carry_lo = 0u64;
+    let mut carry_hi = 0u64;
+    let mut pending = 0u64;
+    let mut available = 0u32;
+    let mut rounding = 0u64;
+    let mut sticky = 0u64;
+    let mut padding = insert;
+    let mut last = 0u64;
+    let fields = active_size + 2u32;
+    for field in 0..fields {
+        let mut count = 0u32;
+        let mut width = 0u32;
+        let mut zeroes = 0u32;
+        let discard = field == 0u32;
+        if field == 0u32 {
+            if drop > 1u32 {
+                count = drop - 1u32;
+            }
+        } else if field == 1u32 {
+            if drop > 0u32 {
+                count = 1u32;
+            }
+        } else {
+            width = res_base2k;
+            if field == 2u32 && precision_padding != 0u32 {
+                width = res_base2k - precision_padding;
+            }
+            if padding > 0u32 {
+                zeroes = min(padding, width);
+                padding -= zeroes;
+            }
+            count = width - zeroes;
+        }
+        let mut result = 0u64;
+        let mut written = 0u32;
+        while count != 0u32 {
+            if available == 0u32 {
+                let shifted = shift_right(carry_lo, carry_hi, ab, ab_up);
+                if left != 0u32 {
+                    left -= 1u32;
+                    let mut x_lo = a[(a_base + left * a_stride + i) as usize];
+                    let mut x_hi = 0u64 - (x_lo >> 63u64);
+                    if left == extra_limb {
+                        let sum = x_lo + extra_lo;
+                        x_hi += extra_hi;
+                        if sum < x_lo {
+                            x_hi += 1u64;
+                        }
+                        x_lo = sum;
+                    }
+                    let next = absorb(x_lo, x_hi, carry_lo, shifted.0, shifted.1, ab, ab_up, mask);
+                    carry_lo = next.0;
+                    carry_hi = next.1;
+                    pending = next.2;
+                    available = a_base2k;
+                } else if discard && sign_only(carry_lo, carry_hi) {
+                    // Only the sign extension is left to discard: ones below a negative value.
+                    if carry_lo == ones {
+                        sticky = 1u64;
+                    }
+                    count = 0u32;
+                } else {
+                    pending = carry_lo & mask;
+                    carry_lo = shifted.0;
+                    carry_hi = shifted.1;
+                    available = a_base2k;
+                }
+            }
+            if count != 0u32 {
+                let mut take = count;
+                if available < take {
+                    take = available;
+                }
+                let keep = (1u64 << (take as u64)) - 1u64;
+                if discard {
+                    sticky |= pending & keep;
+                } else {
+                    result |= (pending & keep) << (written as u64);
+                    written += take;
+                }
+                pending >>= take as u64;
+                available -= take;
+                count -= take;
+            }
+        }
+        if field == 1u32 {
+            rounding = result;
+        } else if field >= 2u32 {
+            let (digit, carry) = emit(result, rounding, sticky, field, width, zeroes, precision_padding);
+            rounding = carry;
+            last = digit;
+            if write {
+                res[(res_base + (active_size + 1u32 - field) * res_stride + i) as usize] = digit;
+            }
+        }
+    }
+    if write {
+        for limb in active_size..res_size {
+            res[(res_base + limb * res_stride + i) as usize] = 0u64;
+        }
+    }
+    last
+}
+
+/// The `(active_size, precision_padding, drop, insert)` of a normalization of `source_bits` bits into `res_size`
+/// limbs at `res_base2k` and precision `res_k`, offset by `offset` bits, as [`launch`] derives them.
+pub(crate) fn geometry(
+    res_size: usize,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    source_bits: usize,
+) -> (u32, u32, u32, u32) {
+    let (active_size, precision_padding) = if res_k == res_size * res_base2k {
+        (res_size, 0)
+    } else {
+        let active_size = res_k.div_ceil(res_base2k);
+        (active_size, active_size * res_base2k - res_k)
+    };
+    let source_bits = source_bits as i128;
+    let drop = (source_bits - res_k as i128 - offset as i128).clamp(-(res_k as i128) - 64, source_bits + 192);
+    (
+        active_size as u32,
+        precision_padding as u32,
+        drop.max(0) as u32,
+        (-drop).max(0) as u32,
+    )
+}
+
 /// What a normalization reads.
 enum Source<'a, RT: GpuRuntime> {
     /// `i64` or `i128` limbs.
@@ -599,12 +761,6 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
     if res.size == 0 || res.n == 0 {
         return;
     }
-    let (active_size, precision_padding) = if res_k == res.size * res_base2k {
-        (res.size, 0)
-    } else {
-        let active_size = res_k.div_ceil(res_base2k);
-        (active_size, active_size * res_base2k - res_k)
-    };
     // Operands a mode does not read are bound to a buffer of the launch.
     let terms = match source {
         Source::Products { terms, .. } => terms,
@@ -647,11 +803,7 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
         (false, 2) => Label::NormalizeBig,
         _ => Label::NormalizeLimbs,
     };
-    // Past these bounds every further bit dropped is sign extension, and
-    // every further bit inserted lies below the last digit.
-    let source_bits = (source_size * a_base2k) as i128;
-    let drop = (source_bits - res_k as i128 - offset as i128).clamp(-(res_k as i128) - 64, source_bits + 192);
-    let (drop, insert) = (drop.max(0) as u32, (-drop).max(0) as u32);
+    let (active_size, precision_padding, drop, insert) = geometry(res.size, res_base2k, res_k, offset, source_size * a_base2k);
     let source_bytes = match dft {
         _ if !terms.is_empty() => terms.iter().map(|(a, b, _)| 8 * a.size.min(a_size + b.size)).sum(),
         Some(dft) => dft.size * 16 + a_size * 8,
@@ -687,8 +839,8 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
             a.words,
             a_base2k as u32,
             res_base2k as u32,
-            active_size as u32,
-            precision_padding as u32,
+            active_size,
+            precision_padding,
             drop,
             insert,
             dft.map_or(0, |dft| dft.base),
