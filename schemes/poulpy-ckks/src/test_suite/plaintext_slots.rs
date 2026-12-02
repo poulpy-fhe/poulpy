@@ -282,12 +282,13 @@ where
     F: TestScalar,
 {
     let prec = params.prec();
-    b.build_transform(strategy, |pre_re, pre_im| {
+    let Ok(lt) = b.build_transform(strategy, |pre_re, pre_im| {
         let mut pt = module.ckks_plaintext_alloc_from_slots(pre_re.len(), params.base2k.into(), prec.k());
         pt.set_meta_checked(prec.meta()).unwrap();
         module.ckks_encode_slots_host_into(&mut pt, pre_re, pre_im, scratch).unwrap();
-        pt
-    })
+        Ok::<_, std::convert::Infallible>(pt)
+    });
+    lt
 }
 
 /// `dec(lt(enc(a), B)) ≈ B·a` for a map of `m < N/2` slots, whose diagonals are plaintexts of `m` slots, on the prepared

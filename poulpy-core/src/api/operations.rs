@@ -9,6 +9,7 @@ use poulpy_hal::layouts::{
 use crate::layouts::{
     Degree, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
     GGSWToBackendRef, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+    TorusPrecision,
 };
 
 /// Trace over the levels `levels`, summed or normalized: the sum of the Galois conjugates of the visited levels.
@@ -792,24 +793,43 @@ pub trait GLWEMulXpMinusOne<BE: Backend> {
         R: GLWEToBackendMut<BE>;
 }
 
-/// Copies a canonical GLWE's torus value into the destination layout.
-///
-/// The destination keeps its layout metadata and copies the source's component
-/// noise metadata. Narrowing rounds to its logical `k`,
-/// including partial limbs; differing radices are converted. With equal radices
-/// and no precision loss, this is a limb copy with zero-extension. A rank-zero
-/// source may be copied into a higher-rank destination, whose mask is zeroed.
-/// Equal-layout copies also preserve unnormalized digits verbatim; normalizing
-/// such an intermediate remains the caller's responsibility.
-/// Exact copies preserve noise metadata; narrowing the torus precision clears it.
+/// Copies of a GLWE into another layout: its torus value ([`Self::glwe_copy`]) or its rounded integer at a given
+/// precision ([`Self::glwe_extract_int`]).
 pub trait GLWECopy<BE: Backend, Rg: Ring = Standard> {
     /// Scratch for the given source and destination layouts (zero for the
     /// equal-radix, non-narrowing path).
     fn glwe_copy_tmp_bytes<R: GLWEInfos, A: GLWEInfos>(&self, res: &R, a: &A) -> usize;
 
+    /// Copies a canonical GLWE's torus value into the destination layout.
+    ///
+    /// The destination keeps its layout metadata and copies the source's component
+    /// noise metadata. Narrowing rounds to its logical `k`,
+    /// including partial limbs; differing radices are converted. With equal radices
+    /// and no precision loss, this is a limb copy with zero-extension. A rank-zero
+    /// source may be copied into a higher-rank destination, whose mask is zeroed.
+    /// Equal-layout copies also preserve unnormalized digits verbatim; normalizing
+    /// such an intermediate remains the caller's responsibility.
+    /// Exact copies preserve noise metadata; narrowing the torus precision clears it.
     fn glwe_copy<R, A>(&self, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GLWEToBackendMut<BE, Rg>,
+        A: GLWEToBackendRef<BE, Rg>;
+
+    fn glwe_extract_int_tmp_bytes(&self) -> usize;
+
+    /// Writes into each column of the integer polynomial `res` the integer `round(a 2^a_k)` modulo
+    /// `2^res.encoded_k()`, canonical at the [`encoded_k`](IntPolyInfos::encoded_k) and radix of `res`, `a` the
+    /// value of that column of `a` at its `k`, read on its live limbs: `a_k` the `encoded_k` of an integer polynomial
+    /// `a` copies its integer across radices and widths. A source of higher rank gives its first `res.rank() + 1`
+    /// columns, a ciphertext's body into a plaintext.
+    ///
+    /// # Panics
+    ///
+    /// Before any write, for operands of different degrees or of a degree above the module's, or an arena below
+    /// [`Self::glwe_extract_int_tmp_bytes`].
+    fn glwe_extract_int<R, A>(&self, res: &mut R, a: &A, a_k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>)
+    where
+        R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
         A: GLWEToBackendRef<BE, Rg>;
 }
 

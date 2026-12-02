@@ -31,7 +31,6 @@ use crate::{
     layouts::{
         Base2K, DiagonalOperand, GGLWEInfos, GLWE, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
         IntPolyInfos, LWEInfos, TorusPrecision,
-        prepared::{GGLWEPreparedToBackendRef, GLWETensorKeyPrepared, GLWETensorKeyPreparedBackendRef},
     },
     reference::keyswitching::GGLWEProductReference,
 };
@@ -1914,15 +1913,6 @@ pub(crate) fn product_tensor_k(operands_k: TorusPrecision, res_k: TorusPrecision
     operands_k.max(res_k.min(tsk.gglwe_layout().max_input_k()))
 }
 
-/// A tensor key looked up once, the source of every product it serves.
-pub(crate) struct Resolved<'k, 'a, BE: Backend + 'a, Rg: Ring>(pub(crate) &'k GLWETensorKeyPreparedBackendRef<'a, BE, Rg>);
-
-impl<'a, BE: Backend + 'a, Rg: Ring> GetTensorKey<BE, Rg> for Resolved<'_, 'a, BE, Rg> {
-    fn lookup_tensor_key(&self, _k: TorusPrecision) -> crate::Result<GLWETensorKeyPreparedBackendRef<'_, BE, Rg>> {
-        Ok(GLWETensorKeyPrepared(GGLWEPreparedToBackendRef::to_backend_ref(&self.0)))
-    }
-}
-
 /// The limbs and route of a one-pass product, from [`one_pass_shape`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnePassShape {
@@ -2453,7 +2443,7 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
         &mut diag,
         &mut cross,
         &shape,
-        &Resolved(tsk),
+        &tsk,
         &mut scratch,
         None,
     );
@@ -3604,6 +3594,16 @@ pub trait GLWECopyReference<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg>,
         A: GLWEToBackendRef<BE, Rg>;
+
+    /// Query of [`Self::glwe_extract_int_reference`], forwarded to by `impl_glwe_copy_reference_full!`.
+    fn glwe_extract_int_tmp_bytes_reference(&self) -> usize;
+
+    /// Reference body of [`GLWECopyImpl::glwe_extract_int`](crate::oep::GLWECopyImpl::glwe_extract_int), forwarded to
+    /// by `impl_glwe_copy_reference_full!`.
+    fn glwe_extract_int_reference<R, A>(&self, res: &mut R, a: &A, a_k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>)
+    where
+        R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<BE, Rg>;
 }
 
 impl<BE: Backend, Rg: Ring> GLWECopyReference<BE, Rg> for Module<BE>
@@ -3672,6 +3672,41 @@ where
             }
         }
         res.set_noise(noise.map(|noise| noise.with_rank(rank)));
+    }
+
+    fn glwe_extract_int_tmp_bytes_reference(&self) -> usize {
+        self.vec_znx_normalize_tmp_bytes()
+    }
+
+    fn glwe_extract_int_reference<R, A>(&self, res: &mut R, a: &A, a_k: TorusPrecision, scratch: &mut ScratchArena<'_, BE>)
+    where
+        R: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
+        A: GLWEToBackendRef<BE, Rg>,
+    {
+        let res_k = res.encoded_k().as_usize();
+        let a = a.to_backend_ref();
+        operand_degree(self.n(), &[res.n(), a.n()]);
+        assert!(
+            scratch.available() >= self.vec_znx_normalize_tmp_bytes(),
+            "glwe_extract_int: scratch below its query"
+        );
+        let a_base2k = a.base2k().as_usize();
+        let a_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data).window_limbs(0, 1, a.k().as_usize().div_ceil(a_base2k));
+        let mut res = res.to_backend_mut();
+        let res_base2k = res.base2k().as_usize();
+        for col in 0..res.rank().as_usize() + 1 {
+            self.vec_znx_normalize(
+                &mut res.data,
+                res_base2k,
+                res_k,
+                a_k.as_usize() as i64 - res_k as i64,
+                col,
+                &a_live,
+                a_base2k,
+                col,
+                &mut scratch.borrow(),
+            );
+        }
     }
 }
 
@@ -4219,6 +4254,17 @@ macro_rules! impl_glwe_copy_reference_full {
         R: $crate::layouts::GLWEToBackendMut<$be, $ring>,
         A: $crate::layouts::GLWEToBackendRef<$be, $ring> {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_copy_reference::<R, A>(module, res, a, scratch)
+        }
+
+    fn glwe_extract_int_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>) -> usize {
+            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_extract_int_tmp_bytes_reference(module)
+        }
+
+    fn glwe_extract_int<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A, a_k: $crate::layouts::TorusPrecision, scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>)
+    where
+        R: $crate::layouts::GLWEToBackendMut<$be, $ring> + $crate::layouts::IntPolyInfos,
+        A: $crate::layouts::GLWEToBackendRef<$be, $ring> {
+            <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_extract_int_reference::<R, A>(module, res, a, a_k, scratch)
         }
         }
     };

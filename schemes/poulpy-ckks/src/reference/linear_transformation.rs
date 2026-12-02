@@ -7,12 +7,12 @@
 
 use crate::{CKKSError, CKKSResult as Result, ckks_ensure, ckks_ensure_operand, operand_cyclotomic_order};
 use crate::{GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind};
-use poulpy_core::layouts::{BabyStepOperand, GLWEPlaintextInfos, LinearTransformationPlan, galois_at, galois_is_identity};
+use poulpy_core::layouts::{BabyStepOperand, GLWEPlaintextInfos, LinearTransformationPlan, galois_at};
 use poulpy_core::{
     CoreError, GLWEDiagonalProd, GLWELinearTransformationOps, LinearTransformationBabySteps, LinearTransformationPrepared,
     layouts::{
-        BsgsRotations, DiagonalOperand, GGLWEInfos, GLWEAutomorphismKeyPreparedBackendRef, GLWEInfos, GLWEToBackendMut,
-        GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos, TorusPrecision,
+        DiagonalOperand, GGLWEInfos, GLWEAutomorphismKeyPreparedBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef,
+        GetAutomorphismKey, GetTensorKey, LWEInfos, TorusPrecision,
         prepared::{GLWETensorKeyPreparedBackendRef, PreparedDiagonal},
     },
 };
@@ -571,11 +571,7 @@ where
         .iter()
         .filter(|gs| !gs.diagonals.is_empty())
         .map(|gs| gs.galois);
-    let elements: Vec<i64> = match lt.rotations {
-        BsgsRotations::PerRotation => giants.filter(|&p| !galois_is_identity(p)).collect(),
-        rotations => rotations.giant_key_galois(giants),
-    };
-    for galois in elements {
+    for galois in lt.rotations.giant_key_galois(giants) {
         let p = galois_at(galois, cyclotomic_order);
         keys.get_automorphism_key(p, giant_k)
             .map_err(|source| CKKSCompositionError::automorphism_key_lookup(op, p, giant_k.into(), source))?;

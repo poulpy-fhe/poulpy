@@ -2175,13 +2175,11 @@ where
             [narrow],
             capacity
         );
-        let encrypted = batch_map::<F>(LOG_K, log_r, 0).build_transform(
-            LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r },
-            |re, im| {
+        let encrypted = batch_map::<F>(LOG_K, log_r, 0)
+            .build_transform(LinearTransformationStrategy::Bsgs { giant_step: 2 << log_r }, |re, im| {
                 encrypt_batch(params, module, &sk, SlotLayout::Full, (re, im), LOG_DELTA_DIAG, k, 2)
-                    .expect("an encrypted diagonal")
-            },
-        );
+            })
+            .expect("an encrypted diagonal");
         refused!(
             Rg,
             SELF_INTO,

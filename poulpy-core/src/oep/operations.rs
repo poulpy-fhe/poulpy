@@ -9,7 +9,7 @@ use poulpy_hal::layouts::{
 use crate::GLWELeftOperandRef;
 use crate::layouts::{
     Degree, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
-    GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
+    GGSWToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, TorusPrecision,
 };
 
 /// Backend-provided GLWE-by-plaintext multiplication operations.
@@ -725,6 +725,22 @@ pub unsafe trait GLWECopyImpl<Rg: Ring = Standard>: Backend {
     fn glwe_copy<R, A>(module: &Module<Self>, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, Self>)
     where
         R: GLWEToBackendMut<Self, Rg>,
+        A: GLWEToBackendRef<Self, Rg>;
+
+    /// Scratch bound of [`Self::glwe_extract_int`]; may report less than the reference, never less than the body takes.
+    fn glwe_extract_int_tmp_bytes(module: &Module<Self>) -> usize;
+
+    /// Reproduces
+    /// [`glwe_extract_int_reference`](crate::reference::operations::GLWECopyReference::glwe_extract_int_reference) bit
+    /// for bit, within [`Self::glwe_extract_int_tmp_bytes`]; free in kernels and scratch use.
+    fn glwe_extract_int<R, A>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &A,
+        a_k: TorusPrecision,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self, Rg> + IntPolyInfos,
         A: GLWEToBackendRef<Self, Rg>;
 }
 

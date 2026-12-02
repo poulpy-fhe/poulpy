@@ -24,7 +24,7 @@ use crate::{
     gadget::prod_dft_size,
     layouts::{
         Base2K, Degree, DiagonalOperand, GLWEBackendRef, GLWEInfos, LWEInfos, LinearTransformation,
-        LinearTransformationGiantStep, Rank, TorusPrecision, galois_from_parts, galois_parts,
+        LinearTransformationGiantStep, LinearTransformationPlan, Rank, TorusPrecision, galois_from_parts, galois_parts,
     },
 };
 
@@ -64,6 +64,33 @@ pub struct PreparedDiagonal<D: Data, BE: Backend, Rg: Ring = Standard> {
     /// What the scheme claims of the plaintext the diagonal encodes, set during the populate step: opaque to the core
     /// engine, which only checks that summed transforms share its scale. The default claims nothing.
     pub(crate) plaintext_meta: crate::layouts::GLWEPlaintextMeta,
+}
+
+impl<BE: Backend, Rg: Ring> LinearTransformation<PreparedDiagonal<BE::OwnedBuf, BE, Rg>> {
+    /// The bytes [`Self::alloc_prepared_from_index`](LinearTransformation::alloc_prepared_from_index) allocates for `index` and diagonals of the layout of `pt_infos`.
+    ///
+    /// # Panics
+    ///
+    /// When the count overflows `usize`.
+    pub fn bytes_of_prepared_from_index<M, P>(module: &M, index: &LinearTransformationPlan, pt_infos: &P) -> usize
+    where
+        M: CnvPVecBytesOf + ?Sized,
+        P: GLWEInfos,
+    {
+        let diagonal: usize = module.cnv_pvec_right_bytes_of(
+            pt_infos.n().as_usize().max(BE::MIN_DEGREE),
+            pt_infos.rank().as_usize() + 1,
+            pt_infos.size(),
+            PrepareHint::Reuse,
+        );
+        index
+            .index
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+            .checked_mul(diagonal)
+            .expect("bytes_of_prepared_from_index: the byte count overflows usize")
+    }
 }
 
 impl<D: Data, BE: Backend, Rg: Ring> PreparedDiagonal<D, BE, Rg> {

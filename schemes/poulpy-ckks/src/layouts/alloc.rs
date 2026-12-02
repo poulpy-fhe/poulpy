@@ -1,9 +1,9 @@
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEAlloc, GLWEInfos, GLWEPlaintextAlloc, GLWEPlaintextLayout, GetDegree, LinearTransformation,
-    LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationLayout, ModuleCoreAlloc, Rank,
-    TorusPrecision,
+    LinearTransformationLayout, ModuleCoreAlloc, Rank, TorusPrecision,
 };
 use poulpy_hal::layouts::{Backend, Module, Ring};
+use std::convert::Infallible;
 
 use crate::{CKKSInfos, GLWEPlaintextMeta, SetCKKSInfos, api::CKKSModuleInfos};
 
@@ -127,26 +127,8 @@ pub trait CKKSLinearTransformationAlloc<BE: Backend>: CKKSPlaintextAlloc<BE> {
     where
         A: CKKSInfos,
     {
-        let plan = layout.index();
-        LinearTransformation {
-            giant_steps: plan
-                .giant_galois
-                .iter()
-                .zip(&plan.index)
-                .map(|(&galois, babies)| LinearTransformationGiantStep {
-                    galois,
-                    diagonals: babies
-                        .iter()
-                        .map(|&baby_galois| LinearTransformationDiagonal {
-                            baby_galois,
-                            plaintext: self.ckks_plaintext_alloc_from_infos(infos),
-                        })
-                        .collect(),
-                })
-                .collect(),
-            baby_galois: plan.baby_galois,
-            rotations: plan.rotations,
-        }
+        let Ok(lt) = layout.build_transform(|_, _, _| Ok::<_, Infallible>(self.ckks_plaintext_alloc_from_infos(infos)));
+        lt
     }
 }
 
@@ -201,7 +183,9 @@ mod tests {
                 slot_layout: SlotLayout::Full,
             },
         };
-        let built = cd.build_transform(strategy, |_, _| module.ckks_plaintext_alloc_from_infos::<_, Standard>(&infos));
+        let Ok(built) = cd.build_transform(strategy, |_, _| {
+            Ok::<_, Infallible>(module.ckks_plaintext_alloc_from_infos::<_, Standard>(&infos))
+        });
         let alloc = module.ckks_linear_transformation_alloc_from_infos(&layout, &infos);
         let schedule = |t: &LinearTransformation<_>| -> Vec<(i64, Vec<i64>)> {
             t.giant_steps

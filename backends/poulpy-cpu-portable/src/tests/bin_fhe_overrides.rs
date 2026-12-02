@@ -65,6 +65,23 @@ unsafe impl poulpy_core::oep::GLWECopyImpl<Standard> for OverrideBackend {
         module.glwe_copy_reference(res, a, &mut rest);
         assert!(marker.iter().all(|&x| x == 0x39));
     }
+    fn glwe_extract_int_tmp_bytes(module: &Module<Self>) -> usize {
+        use poulpy_core::reference::operations::GLWECopyReference;
+        GLWECopyReference::<Self, Standard>::glwe_extract_int_tmp_bytes_reference(module)
+    }
+    fn glwe_extract_int<R, A>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &A,
+        a_k: TorusPrecision,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self, Standard> + IntPolyInfos,
+        A: GLWEToBackendRef<Self, Standard>,
+    {
+        use poulpy_core::reference::operations::GLWECopyReference;
+        module.glwe_extract_int_reference(res, a, a_k, scratch)
+    }
 }
 const KEYSWITCH_PER_LIMB: usize = 4096;
 /// A key switch whose workspace grows with the source's allocated capacity, as the contract allows.

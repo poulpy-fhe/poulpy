@@ -6,7 +6,8 @@ use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::GetTensorKey;
 use poulpy_core::layouts::{
     GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, power_basis_gen_count, split_degree,
+    POWER_BASIS_TRACKED_ENTRIES, PowerBasisProducts, Rank, Scale, bsgs_power_count, bsgs_power_targets, power_basis_gen_count,
+    split_degree,
 };
 use poulpy_hal::layouts::{Backend, Data, Module, Ring, ScratchArena, Standard, ZnxWord};
 
@@ -341,27 +342,10 @@ where
     .gen_power(basis, n, scratch)
 }
 
-/// The powers a basis computes directly for a polynomial of `degree`: its largest power of two, then its baby steps.
-fn populate_targets(degree: usize, log_split: usize, parity: Parity) -> impl Iterator<Item = usize> {
-    let log_degree = (usize::BITS - degree.leading_zeros()) as usize;
-    let largest_pow2 = 1usize << (log_degree - 1);
-    let baby_limit = (1usize << log_split).min(degree + 1);
-    let (first, step) = match parity {
-        Parity::Even => (4, 2),
-        Parity::Odd => (3, 2),
-        Parity::Full => (3, 1),
-    };
-    (largest_pow2 >= 2)
-        .then_some(largest_pow2)
-        .into_iter()
-        .chain((first..baby_limit).step_by(step))
-}
-
-/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`, replaying [`split_degree`] on the stack through
-/// core's [`power_basis_gen_count`]: a query reads this, and a step runs its query at entry. Past the entries it tracks, a
-/// `log_split` of 12 and a degree around `2^24`, it bounds the count by the whole schedule.
+/// Powers [`populate_in`] adds to a `basis` of a polynomial of `degree`: core's [`bsgs_power_count`] under
+/// [`split_degree`], the split `populate_in` runs. A query reads this, and a step runs its query at entry.
 pub(crate) fn populated_powers(degree: usize, log_split: usize, parity: Parity, basis: Basis) -> usize {
-    populated_powers_union([(degree, log_split, parity)], basis)
+    bsgs_power_count(degree, log_split, parity, split_degree, basis)
 }
 
 /// [`populated_powers`] of one basis that [`populate_in`] fills for every `(degree, log_split, parity)` of `schedules`
@@ -378,7 +362,7 @@ pub(crate) fn populated_powers_union(schedules: impl IntoIterator<Item = (usize,
     }
     let targets = schedules
         .into_iter()
-        .flat_map(|(degree, log_split, parity)| populate_targets(degree, log_split, parity));
+        .flat_map(|(degree, log_split, parity)| bsgs_power_targets(degree, log_split, parity));
     power_basis_gen_count(targets, split_degree, basis).expect("the baby steps lie within the tracked entries")
 }
 
@@ -411,7 +395,7 @@ where
         basis.set_power(1, x);
     }
 
-    for n in populate_targets(degree, log_split, parity) {
+    for n in bsgs_power_targets(degree, log_split, parity) {
         scratch = match basis.basis() {
             Basis::Monomial => gen_monomial(basis, n, module, tsk, scratch)?,
             Basis::Chebyshev => gen_chebyshev(basis, n, module, tsk, count_doubling, scratch)?,
@@ -508,26 +492,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn populated_powers_counts_the_replayed_schedule() {
-        for degree in 1..2048 {
-            for log_split in 1..9 {
-                for parity in [Parity::Even, Parity::Odd, Parity::Full] {
-                    for basis in [Basis::Monomial, Basis::Chebyshev] {
-                        let mut powers = BTreeSet::new();
-                        for n in populate_targets(degree, log_split, parity) {
-                            add(&mut powers, n, basis);
-                        }
-                        assert_eq!(
-                            populated_powers(degree, log_split, parity, basis),
-                            powers.len(),
-                            "degree {degree}, log_split {log_split}, {parity:?}, {basis:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
     /// One basis filled for two schedules counts each power once.
     #[test]
     fn populated_powers_union_counts_shared_powers_once() {
@@ -538,7 +502,7 @@ mod tests {
             for basis in [Basis::Monomial, Basis::Chebyshev] {
                 let mut powers = BTreeSet::new();
                 for (degree, log_split, parity) in [a, b] {
-                    for n in populate_targets(degree, log_split, parity) {
+                    for n in bsgs_power_targets(degree, log_split, parity) {
                         add(&mut powers, n, basis);
                     }
                 }

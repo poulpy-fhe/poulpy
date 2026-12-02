@@ -13,8 +13,8 @@ use poulpy_ckks::{
     layouts::CKKSRightOperandPrepared,
 };
 use poulpy_core::layouts::{
-    Base2K, BsgsRotations, GGLWEInfos, GGLWELayout, GLWEInfos, GetAutomorphismKey, GetDegree, GetTensorKey, LWEInfos, Rank,
-    TorusPrecision, galois_parts,
+    Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GetAutomorphismKey, GetDegree, GetTensorKey, LWEInfos, Rank, TorusPrecision,
+    galois_parts,
     prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
 };
 use poulpy_hal::layouts::{Backend, Module, PrepareHint, Ring, ScratchArena};
@@ -363,8 +363,9 @@ pub(crate) fn lt_uses<P: LtDiagonalMeta>(
 }
 
 /// The rotation keys poulpy-ckks looks up to evaluate `lt`, by its rotation schedule: the keys of its baby steps at
-/// `baby_k`, then those of its non-empty giant steps at `giant_k`, one per rotation for
-/// [`BsgsRotations::PerRotation`], the doubling passes' and the giant tree's for [`BsgsRotations::PowersOfTwo`].
+/// `baby_k`, then those of its non-empty giant steps at `giant_k`, one per non-identity rotation for
+/// [`BsgsRotations::PerRotation`](poulpy_core::layouts::BsgsRotations::PerRotation), the doubling passes' and the
+/// giant tree's for [`BsgsRotations::PowersOfTwo`](poulpy_core::layouts::BsgsRotations::PowersOfTwo).
 fn bsgs_uses<P>(
     lt: &LinearTransformation<P>,
     baby_k: TorusPrecision,
@@ -377,10 +378,7 @@ fn bsgs_uses<P>(
         .iter()
         .filter(|gs| !gs.diagonals.is_empty())
         .map(|gs| gs.galois);
-    let giants: Vec<i64> = match lt.rotations {
-        BsgsRotations::PerRotation => giants.collect(),
-        rotations => rotations.giant_key_galois(giants),
-    };
+    let giants: Vec<i64> = lt.rotations.giant_key_galois(giants);
     let babies = lt.rotations.baby_key_galois(lt.baby_galois().iter().copied());
     let babies = babies.into_iter().map(|galois| (galois, baby_k));
     babies
