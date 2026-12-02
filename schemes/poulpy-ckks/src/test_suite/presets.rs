@@ -51,7 +51,7 @@ use crate::{
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
     presets::bootstrapping::{
-        BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c,
+        BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k99_p22_s2c,
         n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
@@ -619,7 +619,7 @@ pub fn preset_label(preset: &BootstrappingPreset) -> String {
 
 /// Every replicated preset, in a stable order.
 const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] =
-    [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored];
+    [n14_d20_k99_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored];
 
 /// Every replicated preset, for `layout`, in a stable order.
 fn all_replicated(layout: ReplicatedLayout) -> anyhow::Result<Vec<BootstrappingPreset>> {
@@ -674,7 +674,7 @@ pub(crate) fn paper_eval_mod(layout: &ReplicatedLayout, log_n: usize) -> EvalMod
     paper_eval_mod_spec(layout, log_n).plan(13)
 }
 
-/// Insecure replicated preset at `N = 2^11`: the circuit of `n14_d20_k109_p22_s2c` on a ring small enough for a default
+/// Insecure replicated preset at `N = 2^11`: the circuit of `n14_d20_k99_p22_s2c` on a ring small enough for a default
 /// test run, under the placeholder secret bounds of `insecure_n11_d35_k180_p20_s2c`. It measures 23.28 bits on 8 values
 /// of `U16_40` at radix 52, 0.28 bit above the 23 it advertises.
 fn insecure_n11_d20_k109_p23_s2c(layout: ReplicatedLayout) -> anyhow::Result<BootstrappingPreset> {
@@ -734,7 +734,7 @@ where
         return_key.dnum = preset.bootstrap_k().div_ceil(wide.k_digit.as_usize()).into();
         BootstrappingPresetRun::<BE, BC>::setup(full).check(&format!("{backend} full-width"));
     }
-    // The logN14 preset refuses `U8_40`, whose EvalMod scale takes its keys over the modulus bound.
+    // The logN14 preset refuses `U8_40`, whose EvalMod runs at `2^33`.
     for preset in REPLICATED
         .iter()
         .filter_map(|build| build(ShapingUnit::U8_40.layout(6).unwrap()).ok())
@@ -2581,20 +2581,20 @@ mod tests {
     /// raised width), the gadgets `(dnum, k_digit, k_aux)` of the widest rotation key, of the tensor key,
     /// of the key to the ephemeral secret and of the key back, and the bits SlotsToCoeffs, EvalMod and CoeffsToSlots
     /// consume, for a unit at the EvalMod scale floor and for `U8_40`, whose EvalMod runs at `2^34` and which the logN14
-    /// preset refuses, its keys over the modulus bound: the digits of fewest rows under the modulus bounds, off a limb
-    /// boundary where no whole limb fits.
+    /// preset refuses, its EvalMod at `2^33`: the digits of fewest rows under the modulus bounds, off a limb boundary where
+    /// no whole limb fits.
     #[test]
     fn replicated_presets_pin_their_widths_and_key_gadgets() {
         let gadget = |key: &dyn GGLWEInfos| {
             let layout = key.gglwe_layout();
             (layout.dnum.0, layout.k_digit.0, layout.k_aux.0)
         };
-        let widths = [[59, 51, 109], [59, 51, 389], [153, 51, 763]];
+        let widths = [[59, 51, 99], [59, 51, 389], [153, 51, 763]];
         for (unit, pins) in [
             (
                 ShapingUnit::U32_45,
                 [
-                    Some((386, [(13, 30, 33), (7, 52, 59), (9, 6, 8), (2, 29, 37)], [26, 219, 34])),
+                    Some((376, [(9, 42, 45), (7, 52, 59), (9, 6, 8), (2, 29, 43)], [26, 219, 34])),
                     Some((666, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 219, 34])),
                     Some((
                         1148,
@@ -2620,7 +2620,7 @@ mod tests {
                 let built = build(unit.layout(6).unwrap());
                 let Some((raised, gadgets, consumed)) = pin else {
                     let err = built.unwrap_err().to_string();
-                    assert!(err.contains("sparse-to-dense key"), "{unit:?}: {err}");
+                    assert!(err.contains("runs EvalMod at 2^32 at most"), "{unit:?}: {err}");
                     continue;
                 };
                 let preset = &built.unwrap();
@@ -2655,8 +2655,8 @@ mod tests {
     }
 
     /// Every replicated preset takes the units of at least 30 bits of suppression and refuses those of `R = 2` and those
-    /// targeting 20 bits, stating the suppression it needs, but the logN14 preset `U8_40`, whose EvalMod scale takes its
-    /// keys over the modulus bound. A setting it does not re-derive is refused, and so are maps for a preset of the full
+    /// targeting 20 bits, stating the suppression it needs, but the logN14 preset `U8_40`, whose EvalMod runs above the
+    /// `2^32` it takes. A setting it does not re-derive is refused, and so are maps for a preset of the full
     /// layout.
     #[test]
     fn replicated_presets_refuse_weak_units_and_other_settings() {
@@ -2666,7 +2666,7 @@ mod tests {
                 let over_bound = i == 0 && unit == ShapingUnit::U8_40;
                 match build(unit.layout(6).unwrap()) {
                     Ok(_) => assert!(strong && !over_bound, "{unit:?} accepted"),
-                    Err(err) if over_bound => assert!(err.to_string().contains("sparse-to-dense key"), "{err}"),
+                    Err(err) if over_bound => assert!(err.to_string().contains("runs EvalMod at 2^32 at most"), "{err}"),
                     Err(err) => assert!(!strong && err.to_string().contains("which needs a unit suppressing"), "{err}"),
                 }
             }

@@ -26,12 +26,13 @@
 //!
 //! ## Replicated layouts
 //!
-//! [`n14_d20_k109_p22_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_ffr_factored`] bootstrap the caller's
+//! [`n14_d20_k99_p22_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_ffr_factored`] bootstrap the caller's
 //! [replicated layout](crate::SlotLayout::Replicated) with the circuit of
 //! [ePrint 2026/2513](https://eprint.iacr.org/2026/2513) ([`BootstrappingPlan::with_slot_layout`]), whose input and output
 //! widths do not depend on the layout, and whose raised modulus and keys follow the unit's EvalMod scale, the tensor key
 //! covering the result of EvalMod's widest product, computed its shaping depth under the scale. They refuse a unit whose
-//! suppression is less than 8 bits above their precision, and re-derive their radix, key digits and output width only.
+//! suppression is less than 8 bits above their precision, the logN14 preset a unit whose EvalMod runs above `2^32`, and
+//! re-derive their radix, key digits and output width only.
 //!
 //! ## Security
 //!
@@ -134,6 +135,8 @@ pub(crate) struct PresetSpec {
     /// Widest digit, in limbs, of the high-modulus keys, each of which takes the
     /// digit of fewest rows its use admits up to it; `None` leaves them uncapped.
     pub(crate) max_dsize: Option<usize>,
+    /// Widest EvalMod scale, in bits, of the layouts the preset takes; `None` takes every scale.
+    pub(crate) max_eval_mod_log_delta: Option<usize>,
     pub(crate) dense_to_sparse_dsize: usize,
     pub(crate) pipeline: BootstrappingPipeline,
     pub(crate) log_msg_ratio: usize,
@@ -846,6 +849,7 @@ pub fn n16_d35_k636_p20_c2s() -> Result<BootstrappingPreset> {
             sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
+            max_eval_mod_log_delta: None,
             dense_to_sparse_dsize: 1,
             pipeline: BootstrappingPipeline::C2SFirst,
             log_msg_ratio: 6,
@@ -898,6 +902,7 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
             sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
+            max_eval_mod_log_delta: None,
             dense_to_sparse_dsize: 1,
             pipeline: BootstrappingPipeline::S2CFirst,
             log_msg_ratio: 13,
@@ -946,6 +951,7 @@ pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
             sparse_hamming_weight: 32,
             bounds: ModulusBounds::RlweParams128,
             max_dsize: None,
+            max_eval_mod_log_delta: None,
             dense_to_sparse_dsize: 1,
             pipeline: BootstrappingPipeline::C2SFirst,
             log_msg_ratio: 5,
@@ -1001,6 +1007,7 @@ pub(crate) fn insecure_n11_d35_k180_p20_s2c() -> Result<BootstrappingPreset> {
                 sparse: 1024,
             },
             max_dsize: None,
+            max_eval_mod_log_delta: None,
             dense_to_sparse_dsize: 1,
             pipeline: BootstrappingPipeline::S2CFirst,
             log_msg_ratio: 13,
@@ -1093,19 +1100,24 @@ pub fn all() -> Result<Vec<BootstrappingPreset>> {
     PRESETS.iter().map(|build| build()).collect()
 }
 
-/// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 109 bits, at least 22
-/// bits of precision on the data slots. The input and raised widths are 59 and 386 bits. It measures 22.97 bits at
-/// least, on 64 values of `U32_45`, the unit it was measured on: the other units of 30 bits of suppression or more that
-/// its check admits, and the batch sizes the precision test does not run, are not measured.
+/// Replicated preset at `N = 2^14` for batches at the leveled scale `2^20`: 2 levels, outputs of 99 bits, at least 22
+/// bits of precision on the data slots, for the units whose EvalMod runs at `2^32` at most. The input and raised widths
+/// are 59 and 376 bits. It measures 23.06 bits at least, on 64 values of `U32_45`, the unit it was measured on: the other
+/// units of 30 bits of suppression or more that its check admits, and the batch sizes the precision test does not run,
+/// are not measured.
 ///
 /// # Errors
 ///
-/// When the unit of `layout` suppresses fewer than 30 bits, the plan refuses `layout` at `N = 2^14`
-/// ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed the modulus bounds of the secrets, as for `U8_40`.
-pub fn n14_d20_k109_p22_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
+/// When the unit of `layout` suppresses fewer than 30 bits, its EvalMod runs above `2^32`, as for `U8_40`, the plan
+/// refuses `layout` at `N = 2^14` ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed the modulus bounds of
+/// the secrets.
+pub fn n14_d20_k99_p22_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
     build(
-        "n14_d20_k109_p22_s2c",
-        paper_spec("n14_d20_k109_p22_s2c", 14, 109, 22, layout),
+        "n14_d20_k99_p22_s2c",
+        PresetSpec {
+            max_eval_mod_log_delta: Some(32),
+            ..paper_spec("n14_d20_k99_p22_s2c", 14, 99, 22, layout)
+        },
     )
 }
 
@@ -1178,6 +1190,7 @@ pub(crate) fn paper_spec(
         sparse_hamming_weight: 32,
         bounds: ModulusBounds::RlweParams128,
         max_dsize: None,
+        max_eval_mod_log_delta: None,
         dense_to_sparse_dsize: 1,
         pipeline: BootstrappingPipeline::S2CFirst,
         log_msg_ratio: 13,
@@ -1302,6 +1315,14 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
             "{} guarantees {} bits, which needs a unit suppressing {needed} bits, but it suppresses {suppression:.2}",
             spec.name,
             spec.log2_precision
+        );
+    }
+    if let Some(max) = spec.max_eval_mod_log_delta {
+        let log_delta = spec.eval_mod.log_delta;
+        ensure!(
+            log_delta <= max,
+            "{} runs EvalMod at 2^{max} at most, but the layout needs 2^{log_delta}",
+            spec.name
         );
     }
     let schedule = |fixed: &[(usize, usize)]| match spec.slot_layout {
@@ -1951,7 +1972,7 @@ mod tests {
     fn presets_validate_the_raised_ciphertext_and_every_key() {
         let layout = crate::shaping::ShapingUnit::U32_45.layout(4).unwrap();
         let replicated =
-            [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored].map(|build| build(layout).unwrap());
+            [n14_d20_k99_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored].map(|build| build(layout).unwrap());
         for preset in all().unwrap().into_iter().chain(replicated) {
             assert_eq!(
                 (preset.dense_secret_hamming_weight(), preset.sparse_secret_hamming_weight()),
