@@ -574,7 +574,7 @@ macro_rules! impl_backend_from {
             }
 
             fn wipe_view(buf: &mut Self::BufMut<'_>) {
-                <$from as poulpy_hal::layouts::Backend>::wipe_view(buf)
+                <$from as $crate::layouts::Backend>::wipe_view(buf)
             }
 
             fn len_bytes(buf: &Self::OwnedBuf) -> usize {

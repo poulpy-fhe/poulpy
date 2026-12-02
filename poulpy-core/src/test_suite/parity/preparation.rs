@@ -12,7 +12,10 @@ use crate::{
         LWESwitchingKeyPreparedFactory, LWEToGLWEKeyPreparedFactory,
     },
     layouts::*,
-    test_suite::parity::{ParityBackend, ParityShapes, poisoned_scratch},
+    test_suite::{
+        parity::{ParityBackend, ParityShapes, poisoned_scratch},
+        refusal::assert_refusal,
+    },
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
@@ -278,6 +281,37 @@ where
                 &mut prepared,
                 &source,
                 &mut poisoned_scratch::<BE>(m.gglwe_to_ggsw_key_prepare_tmp_bytes(&source)).borrow(),
+            );
+            let not_tensor = m.gglwe_alloc_from_infos(&GGLWELayout {
+                rank_in: Rank(tensor_infos.rank_in.0 + 1),
+                ..tensor_infos
+            });
+            let mut fresh = m.gglwe_to_ggsw_key_prepared_alloc_from_infos(&tensor_infos);
+            assert_refusal(
+                "gglwe_to_ggsw_key_prepare: tsk is not a tensor key",
+                &mut fresh,
+                |p| p.noise(),
+                |p| {
+                    m.gglwe_to_ggsw_key_prepare(
+                        p,
+                        &not_tensor,
+                        &mut poisoned_scratch::<BE>(m.gglwe_to_ggsw_key_prepare_tmp_bytes(&source)).borrow(),
+                    )
+                },
+            );
+            let mut wrong_count =
+                m.gglwe_to_ggsw_key_prepared_alloc(b, dn, crate::layouts::k_digit_of(b, ds), aux, Rank(rank.0 + 1));
+            assert_refusal(
+                "gglwe_to_ggsw_key_prepare: key count differs from the tensor key rank",
+                &mut wrong_count,
+                |p| p.noise(),
+                |p| {
+                    m.gglwe_to_ggsw_key_prepare(
+                        p,
+                        &source,
+                        &mut poisoned_scratch::<BE>(m.gglwe_to_ggsw_key_prepare_tmp_bytes(&source)).borrow(),
+                    )
+                },
             );
         }
     }

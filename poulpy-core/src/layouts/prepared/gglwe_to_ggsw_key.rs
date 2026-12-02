@@ -92,7 +92,7 @@ impl<D: Data, BE: Backend, Rg: Ring> GGLWEInfos for GGLWEToGGSWKeyPrepared<D, BE
 impl<D: Data, BE: Backend, Rg: Ring> GGLWEToGGSWKeyPrepared<D, BE, Rg> {
     /// Returns a mutable reference to the `i`-th prepared GGLWE key element.
     ///
-    /// The `i`-th element corresponds to `GGLWEPrepared_s([s[i]*s[0], s[i]*s[1], ..., s[i]*s[rank]])`.
+    /// The `i`-th element corresponds to `GGLWEPrepared_s([s[i]*s[0], s[i]*s[1], ..., s[i]*s[rank-1]])`.
     ///
     /// # Panics
     ///
@@ -106,7 +106,7 @@ impl<D: Data, BE: Backend, Rg: Ring> GGLWEToGGSWKeyPrepared<D, BE, Rg> {
 impl<D: Data, BE: Backend, Rg: Ring> GGLWEToGGSWKeyPrepared<D, BE, Rg> {
     /// Returns a reference to the `i`-th prepared GGLWE key element.
     ///
-    /// The `i`-th element corresponds to `GGLWEPrepared_s([s[i]*s[0], s[i]*s[1], ..., s[i]*s[rank]])`.
+    /// The `i`-th element corresponds to `GGLWEPrepared_s([s[i]*s[0], s[i]*s[1], ..., s[i]*s[rank-1]])`.
     ///
     /// # Panics
     ///

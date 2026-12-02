@@ -787,6 +787,8 @@ where
 
     /// Prepares the [`GLWETensorKey`](crate::layouts::GLWETensorKey) `tsk` into `res`:
     /// input column `j` of key `i` is the tensor key entry of `s[min(i, j)]*s[max(i, j)]`.
+    /// Only the layout is checked: `tsk.rank_in()` is the number of products of `rank_out`
+    /// secrets, which at rank 1 any rank-1 GGLWE matches, so another key is not refused there.
     fn gglwe_to_ggsw_key_prepare<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
     where
         R: GGLWEToGGSWKeyPreparedToBackendMut<BE, Rg>,

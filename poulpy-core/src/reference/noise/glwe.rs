@@ -12,10 +12,26 @@ use crate::{
     api::GLWENoise,
     decryption::{GLWEDecrypt, glwe::glwe_decrypt_body_tmp_bytes, glwe_decrypt_backend_inner},
     layouts::{
-        GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+        GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, operand_degree,
         prepared::{GLWESecretPreparedBackendRef, GLWESecretPreparedToBackendRef},
     },
 };
+
+/// Refuses, before a key's input secret reaches scratch, what measuring the noise of its entry `res`
+/// against `sk` would refuse after.
+pub(crate) fn key_noise_checks<BE: Backend, Rg: Ring>(
+    module_n: usize,
+    res: &GLWEBackendRef<'_, BE, Rg>,
+    sk: &GLWESecretPreparedBackendRef<'_, BE, Rg>,
+    pt_want_n: usize,
+) {
+    assert!(
+        pt_want_n <= res.n().as_usize(),
+        "the expected message degree exceeds the key's"
+    );
+    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
+    operand_degree(module_n, &[res.n(), sk.n()]);
+}
 
 // Coefficient-word fence: ends in `VecZnx::stats`, which is i64-only.
 pub(crate) fn glwe_noise_backend_inner<M, BE, Rg: Ring>(

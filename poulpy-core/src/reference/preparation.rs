@@ -14,7 +14,7 @@ use crate::{
     layouts::{
         GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendRef, GGLWEToGGSWKeyPreparedToBackendMut, GGSWInfos,
         GGSWPreparedToBackendMut, GGSWToBackendRef, GLWEInfos, GLWEPreparedToBackendMut, GLWEPublicKeyPreparedToBackendMut,
-        GLWEPublicKeyToBackendRef, GLWEToBackendRef, GetDegree, LWEInfos, operand_degree, pairs,
+        GLWEPublicKeyToBackendRef, GLWEToBackendRef, GetDegree, LWEInfos, operand_degree, pair_index, pairs,
     },
 };
 
@@ -231,8 +231,11 @@ where
         let n: usize = operand_degree(self.ring_degree().as_usize(), &[infos.n()]);
         let rank: usize = infos.rank_out().into();
         let dnum: usize = infos.dnum().into();
-        BE::scratch_aligned(BE::mat_znx_bytes_of(n, dnum, rank, rank + 1, infos.size()))
-            + self.vmp_pmat_prepare_tmp_bytes(dnum, rank, rank + 1, infos.size())
+        let prepare: usize = self.vmp_pmat_prepare_tmp_bytes(dnum, rank, rank + 1, infos.size());
+        if rank == 1 {
+            return prepare;
+        }
+        BE::scratch_aligned(BE::mat_znx_bytes_of(n, dnum, rank, rank + 1, infos.size())) + prepare
     }
 
     fn gglwe_to_ggsw_key_prepare_reference<R, O>(&self, res: &mut R, tsk: &O, scratch: &mut ScratchArena<'_, BE>)
@@ -246,24 +249,33 @@ where
             let mut res = res.to_backend_mut();
             let rank: usize = tsk.rank_out().into();
             let dnum: usize = tsk.dnum().into();
-            assert_eq!(
-                tsk.rank_in().as_usize(),
-                pairs(rank),
+            assert!(
+                tsk.rank_in().as_usize() == pairs(rank),
                 "gglwe_to_ggsw_key_prepare: tsk is not a tensor key"
             );
-            assert_eq!(
-                res.keys.len(),
-                rank,
+            assert!(
+                res.keys.len() == rank,
                 "gglwe_to_ggsw_key_prepare: key count differs from the tensor key rank"
             );
             let n: usize = operand_degree(self.ring_degree().as_usize(), &[res.n(), tsk.n()]);
-            assert_eq!(res.base2k(), tsk.base2k());
-            assert_eq!(res.size(), tsk.size());
-            assert_eq!(res.dnum(), tsk.dnum());
-            assert_eq!(res.k_digit(), tsk.k_digit());
-            assert_eq!(
-                res.k_offset(),
-                tsk.k_offset(),
+            assert!(
+                res.base2k() == tsk.base2k(),
+                "gglwe_to_ggsw_key_prepare: base2k differs from the tensor key's"
+            );
+            assert!(
+                res.size() == tsk.size(),
+                "gglwe_to_ggsw_key_prepare: limb count differs from the tensor key's"
+            );
+            assert!(
+                res.dnum() == tsk.dnum(),
+                "gglwe_to_ggsw_key_prepare: dnum differs from the tensor key's"
+            );
+            assert!(
+                res.k_digit() == tsk.k_digit(),
+                "gglwe_to_ggsw_key_prepare: k_digit differs from the tensor key's"
+            );
+            assert!(
+                res.k_offset() == tsk.k_offset(),
                 "gglwe_to_ggsw_key_prepare: row offsets differ"
             );
             let needed: usize = self.gglwe_to_ggsw_key_prepare_tmp_bytes_reference(&tsk);
@@ -274,26 +286,30 @@ where
                 needed
             );
 
-            let (key, mut scratch_1) = scratch
-                .borrow()
-                .take_mat_znx_scratch::<Rg>(n, dnum, rank, rank + 1, tsk.size());
-            let mut key = key.into_inner();
-            for (i, res_i) in res.keys.iter_mut().enumerate() {
-                for row in 0..dnum {
-                    for j in 0..rank {
-                        let (lo, hi) = if i <= j { (i, j) } else { (j, i) };
-                        let src = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&tsk.data, row, lo * rank + hi - lo * (lo + 1) / 2);
-                        let mut dst = mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut key, row, j);
-                        for col in 0..rank + 1 {
-                            self.vec_znx_copy(&mut dst, col, &src, col);
+            // At rank 1 the tensor key is key 0 itself.
+            if rank == 1 {
+                self.vmp_pmat_prepare(&mut res.keys[0].data, &tsk.data, scratch);
+            } else {
+                let (key, mut scratch_1) = scratch
+                    .borrow()
+                    .take_mat_znx_scratch::<Rg>(n, dnum, rank, rank + 1, tsk.size());
+                let mut key = key.into_inner();
+                for (i, res_i) in res.keys.iter_mut().enumerate() {
+                    for row in 0..dnum {
+                        for j in 0..rank {
+                            let src = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&tsk.data, row, pair_index(rank, i, j));
+                            let mut dst = mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut key, row, j);
+                            for col in 0..rank + 1 {
+                                self.vec_znx_copy(&mut dst, col, &src, col);
+                            }
                         }
                     }
+                    self.vmp_pmat_prepare(
+                        &mut res_i.data,
+                        &mat_znx_backend_ref_from_mut::<BE, Rg>(&key),
+                        &mut scratch_1.borrow(),
+                    );
                 }
-                self.vmp_pmat_prepare(
-                    &mut res_i.data,
-                    &mat_znx_backend_ref_from_mut::<BE, Rg>(&key),
-                    &mut scratch_1.borrow(),
-                );
             }
         }
         res.set_noise(noise);

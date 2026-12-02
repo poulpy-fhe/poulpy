@@ -15,7 +15,7 @@ use crate::ScratchArenaTakeGLWEPlaintext;
 use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::layouts::{GGSW, GGSWInfos, GGSWToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GLWEViewRef, LWEInfos};
-use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes};
+use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes, key_noise_checks};
 use crate::{
     GLWENormalize,
     api::{GGSWNoise, GLWENoise},
@@ -107,6 +107,9 @@ where
         let base2k: usize = res_backend.base2k().into();
         let res_k = res_backend.k().as_usize();
         let k_digit: usize = res_backend.k_digit().as_usize();
+        let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
+        key_noise_checks(self.n(), &res_at_backend, &sk_backend, pt_want.n());
+        crate::gadget::gglwe_gadget_row_position(res_k, res_row, k_digit, 0);
         let tmp_bytes: usize = self.ggsw_noise_tmp_bytes(res);
         assert!(
             scratch.available() >= tmp_bytes,
@@ -162,7 +165,6 @@ where
                 }
             }
 
-            let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
             let pt_backend = pt.to_backend_ref();
             glwe_noise_backend_inner(self, &res_at_backend, &pt_backend, &sk_backend, &mut scratch_1)
         };

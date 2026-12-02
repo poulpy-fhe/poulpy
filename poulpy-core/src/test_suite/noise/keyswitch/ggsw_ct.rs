@@ -53,7 +53,7 @@ where
         .chain([key_base2k / 2 + 1, key_base2k + 1, 2 * key_base2k - 1])
         .collect();
 
-    for rank in 1_usize..3 {
+    for rank in 1_usize..4 {
         for &k_digit in &k_digits {
             let n: usize = module.n();
             let dnum_in: usize = k_in / in_base2k;

@@ -137,15 +137,15 @@ Byte counts of unprepared layouts (`GLWEBytesOf`) take no ring.
 
 * **Encryption** → Secret-key encryption for LWE, GLWE, GGLWE, GGSW and the
   evaluation/switching keys exposed by `api::encryption`; public-key encryption
-  for GLWE. Compressed encryption is exposed for GLWE, GGLWE, GGSW,
-  automorphism/switching/tensor keys and GGLWE-to-GGSW keys. Other compressed
-  layouts, including `LWECompressed`, provide decompression without a matching
-  public compressed-encryption operation.
+  for GLWE. Compressed encryption is exposed for GLWE, GGLWE, GGSW and
+  automorphism/switching/tensor keys. Other compressed layouts, including
+  `LWECompressed`, provide decompression without a matching public
+  compressed-encryption operation.
 * **Decryption** → Available for `LWE`, `GLWE`, LWE matrices and GLWE tensors.
   `GGLWE` and `GGSW` objects contain GLWE entries that can be decrypted individually.
 * **Scratch** → Encryption, key generation, decryption and noise measurement
   erase the scratch they were given before returning (`ScratchArena::wipe`
-  over their own `_tmp_bytes`, with stores the compiler cannot remove), so no
+  over their own `_tmp_bytes`, through `Backend::wipe_view`), so no
   secret-derived temporary outlives the call.
 
 ```rust

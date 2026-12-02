@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::ScratchArenaTakeGLWEPlaintext;
 use crate::api::GLWEPlaintextBytesOf;
-use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes};
+use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes, key_noise_checks};
 use crate::{
     GLWENormalize,
     api::{GGLWENoise, GLWENoise},
@@ -92,16 +92,20 @@ where
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        let res_backend = res.to_backend_ref();
+        let sk_backend = sk_prepared.to_backend_ref();
+        let base2k: usize = res_backend.base2k().into();
+        let k_digit: usize = res_backend.k_digit().as_usize();
+        let k_offset: usize = res_backend.k_offset().as_usize();
+        let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
+        key_noise_checks(self.n(), &res_at_backend, &sk_backend, pt_want.n());
+        crate::gadget::gglwe_gadget_row_position(res_backend.k().as_usize(), res_row, k_digit, k_offset);
         let tmp_bytes: usize = self.gglwe_noise_tmp_bytes(res);
         assert!(
             scratch.available() >= tmp_bytes,
             "scratch.available() < GGLWENoise::gglwe_noise_tmp_bytes"
         );
 
-        let res_backend = res.to_backend_ref();
-        let sk_backend = sk_prepared.to_backend_ref();
-        let base2k: usize = res_backend.base2k().into();
-        let k_digit: usize = res_backend.k_digit().as_usize();
         let stats: Stats = {
             // `pt_want` of a key is its input secret: staged in scratch, never on the heap.
             let (mut pt_want_backend, scratch_1) = scratch.borrow().take_scalar_znx_scratch::<Rg>(pt_want.n(), 1);
@@ -118,13 +122,12 @@ where
                     pt_k,
                     res_row,
                     k_digit,
-                    res_backend.k_offset().as_usize(),
+                    k_offset,
                     &pt_want_backend.to_backend_ref(),
                     0,
                     &mut scratch_1.borrow(),
                 );
             }
-            let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
             let pt_backend = pt.to_backend_ref();
             glwe_noise_backend_inner(self, &res_at_backend, &pt_backend, &sk_backend, &mut scratch_1)
         };

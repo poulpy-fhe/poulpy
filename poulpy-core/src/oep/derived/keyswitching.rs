@@ -164,7 +164,11 @@ mod ggsw {
         T: GGLWEInfos,
     {
         assert_eq!(key_infos.rank_in(), key_infos.rank_out());
-        assert_eq!(key_infos.rank_in(), tsk_infos.rank_out());
+        assert_eq!(
+            key_infos.rank_in(),
+            tsk_infos.rank_out(),
+            "ggsw_keyswitch_tmp_bytes: the key rank differs from the tensor key rank"
+        );
         operand_degree(module.n(), &[res_infos.n(), a_infos.n(), key_infos.n(), tsk_infos.n()]);
 
         module
