@@ -91,8 +91,9 @@ impl Params {
         &self.layouts
     }
 
-    /// Width of the SlotsToCoeffs input.
-    pub(crate) fn in_k(&self) -> usize {
+    /// The `k` of the SlotsToCoeffs input, which an encrypted image has: a ciphertext read from a stream in the place
+    /// of [`Client::encrypt_image`](crate::Client::encrypt_image)'s is allocated at it.
+    pub fn in_k(&self) -> usize {
         self.preset.input_k()
     }
 
@@ -101,8 +102,9 @@ impl Params {
         self.preset.log_modulus()
     }
 
-    /// Width of the logits.
-    pub(crate) fn logits_k(&self) -> usize {
+    /// The `k` of the logits [`Server::infer`](crate::Server::infer) returns: a ciphertext read from a stream in their
+    /// place is allocated at it.
+    pub fn logits_k(&self) -> usize {
         self.level0_k() + LOG_LOGIT_RANGE
     }
 
