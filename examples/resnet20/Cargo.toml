@@ -11,6 +11,8 @@ publish = false
 [features]
 # Runs the server and the tests on the CUDA backend of poulpy-gpu-portable.
 enable-cuda = ["dep:poulpy-gpu-portable", "poulpy-gpu-portable/enable-cuda"]
+# Runs the server on the AVX-512 IFMA backend of poulpy-cpu-avx512, on its Rayon pool.
+enable-ifma = ["dep:poulpy-cpu-avx512", "poulpy-cpu-avx512/enable-ifma", "poulpy-cpu-avx512/enable-rayon"]
 
 [dependencies]
 poulpy-hal = {workspace = true}
@@ -21,3 +23,4 @@ rand = {workspace = true}
 serde_json = {workspace = true}
 poulpy-cpu-portable = {workspace = true, features = ["enable-ckks"]}
 poulpy-gpu-portable = {workspace = true, optional = true, features = ["enable-ckks"]}
+poulpy-cpu-avx512 = {workspace = true, optional = true, features = ["enable-ckks"]}

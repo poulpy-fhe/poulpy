@@ -3592,6 +3592,7 @@ dependencies = [
  "anyhow",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-cpu-avx512",
  "poulpy-cpu-portable",
  "poulpy-gpu-portable",
  "poulpy-hal",
