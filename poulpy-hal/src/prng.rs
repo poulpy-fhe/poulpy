@@ -99,7 +99,8 @@ mod tests {
     fn a_dropped_stream_holds_the_state_of_stream_zero_of_the_zero_seed() {
         let mut stream = ManuallyDrop::new(ChaCha8::stream(&SecretSeed::from([7u8; 32]), 3));
         stream.next_u64();
-        // SAFETY: the stream is dropped once, and its storage stays live.
+        // SAFETY: the stream is dropped once, and its destructor leaves a valid value and frees nothing, so the
+        // draw below is defined.
         unsafe { ManuallyDrop::drop(&mut stream) };
         assert_eq!(stream.next_u64(), ChaCha8::stream(&SecretSeed::from([0u8; 32]), 0).next_u64());
     }

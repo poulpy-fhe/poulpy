@@ -178,7 +178,8 @@ mod tests {
     #[test]
     fn a_dropped_secret_seed_holds_zeroes() {
         let mut seed = ManuallyDrop::new(SecretSeed::from([7u8; 32]));
-        // SAFETY: the seed is dropped once, and its storage stays live.
+        // SAFETY: the seed is dropped once, and its destructor leaves a valid value and frees nothing, so the read
+        // below is defined.
         unsafe { ManuallyDrop::drop(&mut seed) };
         assert_eq!(seed.as_bytes(), &[0u8; 32]);
     }
@@ -187,7 +188,8 @@ mod tests {
     fn a_dropped_source_holds_the_state_of_the_zero_seed() {
         let mut source = ManuallyDrop::new(Source::new([7u8; 32]));
         source.next_u64();
-        // SAFETY: the source is dropped once, and its storage stays live.
+        // SAFETY: the source is dropped once, and its destructor leaves a valid value and frees nothing, so the
+        // draw below is defined.
         unsafe { ManuallyDrop::drop(&mut source) };
         assert_eq!(source.next_u64(), Source::new([0u8; 32]).next_u64());
     }

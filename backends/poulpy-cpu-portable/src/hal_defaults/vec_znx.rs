@@ -298,7 +298,8 @@ where
         vec_znx_copy_portable::<Self, Rg>(res, res_col, a, a_col);
     }
 
-    /// Refuses through [`check_fill_uniform`] before it draws its seed from `source`.
+    /// Refuses through [`check_fill_uniform`] before it draws its seed from `source`. The seed and the stream it opens
+    /// are erased when the fill ends: a mask may be a secret share.
     fn vec_znx_fill_uniform_source_default(
         _module: &Module<Self>,
         base2k: usize,
@@ -310,7 +311,7 @@ where
         for<'x> Self::BufMut<'x>: HostDataMut,
     {
         check_fill_uniform(base2k, k, res, res_col);
-        let mut source = Source::new(source.new_seed());
+        let mut source = Source::new(*source.new_secret_seed().as_bytes());
         vec_znx_fill_uniform_portable::<Self, Rg>(base2k, k, res, res_col, &mut source);
     }
 }

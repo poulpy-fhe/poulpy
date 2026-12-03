@@ -237,7 +237,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         check_fill_uniform(base2k, k, res, res_col);
         let live = k.div_ceil(base2k);
         let Some(res) = column_mut(res, res_col) else { return };
-        fill_mask::<RT>(&res, live, base2k, (base2k - k % base2k) % base2k, &source.new_seed());
+        fill_mask::<RT>(
+            &res,
+            live,
+            base2k,
+            (base2k - k % base2k) % base2k,
+            source.new_secret_seed().as_bytes(),
+        );
         if live < res.size {
             let tail = Column {
                 base: res.base + live as u32 * res.stride,

@@ -15,12 +15,17 @@
 //! secrets) run one thread per coefficient, the laws of variable size (a
 //! Gaussian of bound above 64, the block secret) one thread per chunk of
 //! `STREAM_CHUNK` coefficients. A fixed-weight secret draws its positions into
-//! two bitmaps by blocks of 64 steps, each block on one thread per bitmap
-//! word then on one thread, and one thread per 64 coefficients writes the
-//! bitmaps out.
+//! two bitmaps block by block, a block being the steps `j` of one bitmap word
+//! `j / 64`: one launch zeroes its temporary and draws the first block, then
+//! each block takes a launch of one thread per word below its own, when
+//! there is one, and a launch of one thread, and one thread per 64
+//! coefficients writes the bitmaps out.
 //!
-//! The launchers of secrets and noise wipe their host copy of the key words
-//! once the launch is recorded.
+//! Every launcher wipes its host copy of the key words once the launch is
+//! recorded: a mask may be a secret share. A fixed-weight draw passes them
+//! to its first launch only, which keeps them in the temporary. The scalars
+//! of a launch, the key words among them, pass through the buffers of the
+//! device framework, which these wipes do not reach.
 
 use cubecl::prelude::*;
 use poulpy_hal::{prng::STREAM_CHUNK, wipe_bytes};
@@ -762,8 +767,8 @@ fn probability_kernel(
 
 /// Words of the temporary of a fixed-weight draw past its three arrays of
 /// `words` words: the positions of a block's 64 steps, the mask of their
-/// signs and the stream word the next draw starts at.
-const FIXED_WEIGHT_TAIL: u32 = 66;
+/// signs, the stream word the next draw starts at and the 8 key words.
+const FIXED_WEIGHT_TAIL: u32 = 74;
 
 /// The first step of block `own` of a fixed-weight draw: its steps are the
 /// steps `j` from `n - weight` to `n - 1` whose word `j / 64` is `own`.
@@ -823,7 +828,8 @@ fn fixed_weight_scan_kernel(bits: &mut [u64], n: u32, words: u32, weight: u32, o
 /// coefficients at uniform positions by Floyd's algorithm, on one thread. Bit
 /// `i` of the first bitmap of `words` 64-bit words is set when coefficient
 /// `i` is nonzero, of the second when it is `-1`. With `init` the thread
-/// zeroes the temporary and draws the first block. Otherwise it finishes
+/// zeroes the temporary, stores the key words `k0` to `k7` in its tail, where
+/// the later launches read them, and draws the first block. Otherwise it finishes
 /// block `own` after [`fixed_weight_scan_kernel`]: it gathers the steps whose
 /// position was taken, applies the block to its own word, where a taken
 /// position sends the value to `j`, and draws the next block. It draws a
@@ -856,6 +862,10 @@ fn fixed_weight_draw_kernel(
             for w in 0..tail + FIXED_WEIGHT_TAIL {
                 bits[w as usize] = 0u64;
             }
+            let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+            for i in 0..8u32 {
+                bits[(tail + 66u32 + i) as usize] = u64::cast_from(key[i as usize]);
+            }
             next = (n - weight) / 64u32;
         } else {
             let start = fixed_weight_start(n, weight, own);
@@ -886,7 +896,10 @@ fn fixed_weight_draw_kernel(
             }
         }
         if next < words {
-            let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+            let mut key = Array::<u32>::new(8usize);
+            for i in 0..8u32 {
+                key[i as usize] = u32::cast_from(bits[(tail + 66u32 + i) as usize]);
+            }
             let mut rng = rng_at(&key, 0u32, u32::cast_from(bits[(tail + 65u32) as usize]));
             let start = fixed_weight_start(n, weight, next);
             let mut negative = 0u64;
@@ -1149,16 +1162,17 @@ pub(crate) fn fixed_weight_bytes(n: usize) -> usize {
 /// (ternary: `-1` or `1` with probability 1/2, independently) at uniform
 /// positions and zeroes elsewhere. `bits`, a view from the start of its
 /// allocation, holds [`fixed_weight_bytes`] bytes, uninitialized, and is left
-/// zeroed. Each block of 64 steps takes two launches, one thread per word
-/// below its own then one thread, so no launch grows with the weight.
+/// zeroed. One launch zeroes the temporary and draws the first block; each
+/// block, the steps `j` of one word `j / 64`, then takes a launch of one
+/// thread per word below its own, when there is one, and a launch of one
+/// thread, so no launch grows with the weight.
 pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, weight: usize, ternary: bool, seed: &[u8; 32]) {
     let (n, words) = (res.n, res.n.div_ceil(64));
     assert!(
         bits.base::<u64>() == 0 && bits.len >= fixed_weight_bytes(n),
-        "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 66 words"
+        "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 74 words"
     );
-    let mut k = key(seed);
-    let draw = |own: usize, init: bool| {
+    let draw = |own: usize, init: bool, k: &[u32; 8]| {
         launch!(
             RT, Label::SampleSecret, 8 * (if init { 3 * words } else { own }) + 1024, fixed_weight_draw_kernel,
             (1, RT::GROUP, RT::GROUP);
@@ -1174,7 +1188,9 @@ pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, we
             [ternary]
         );
     };
-    draw(0, true);
+    let mut k = key(seed);
+    draw(0, true, &k);
+    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
     for own in (n - weight) / 64..words {
         if own > 0 {
             launch!(
@@ -1184,9 +1200,8 @@ pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, we
                 [ternary]
             );
         }
-        draw(own, false);
+        draw(own, false, &[0; 8]);
     }
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
     launch!(
         RT, Label::SampleSecret, words * 40 + n * 8, fixed_weight_write_kernel, (words, RT::GROUP, RT::GROUP);
         [res.binding => u64, bits => u64];
@@ -1219,7 +1234,7 @@ pub(crate) fn fill_block<RT: GpuRuntime>(res: &Column, block: usize, seed: &[u8;
 /// balanced, the low `pad` bits of limb `live - 1` cleared.
 pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize, pad: usize, seed: &[u8; 32]) {
     let draws = live * res.n;
-    let k = key(seed);
+    let mut k = key(seed);
     launch!(
         RT, Label::SampleMask, draws * 8, mask_kernel, (draws.div_ceil(8), RT::GROUP, RT::GROUP);
         [res.binding => u64];
@@ -1235,6 +1250,7 @@ pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize
         ];
         []
     );
+    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
 /// The `words` words of keystream `stream` under `seed` from its word

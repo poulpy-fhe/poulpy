@@ -263,7 +263,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
     ) {
         check_fill_uniform(base2k, k, res, res_col);
         let size = k.div_ceil(base2k);
-        let mut source = Source::new(source.new_seed());
+        let mut source = Source::new(*source.new_secret_seed().as_bytes());
         let (range, half) = (1u64 << base2k, 1i64 << (base2k - 1));
         for j in 0..res.size() {
             let limb = res.at_mut(res_col, j);
