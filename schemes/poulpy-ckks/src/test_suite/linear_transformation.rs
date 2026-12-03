@@ -29,6 +29,7 @@ use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf, ReimFFT, ReimIFFT, ReimNew, ScratchAvailable, ScratchOwnedBorrow},
     layouts::{
         Backend, CyclotomicOrder, DataView, DataViewMut, HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard,
+        ZnxView,
     },
 };
 
@@ -46,8 +47,8 @@ use crate::{
         helpers::{
             QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, alloc_ct, alloc_scratch,
             assert_ckks_error, assert_ckks_internal, assert_decrypt_precision, assert_invalid_operand, assert_mul_ct_output_meta,
-            ckks_encrypt, dirty_ct, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes, test_vector_1,
-            test_vector_2, want_add,
+            ckks_encrypt, dirty_ct, download_pt, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes,
+            test_vector_1, test_vector_2, want_add,
         },
         parity::helpers::{snapshot, with_scratch},
     },
@@ -95,28 +96,10 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
     F: TestScalar,
 {
-    encode_lt_at(module, params, params.prec().into(), b, n1, transpose, scratch)
-}
-
-/// [`encode_lt`] at `coeffs_meta`.
-fn encode_lt_at<BE, F, Rg: Ring>(
-    module: &Module<BE>,
-    params: &CKKSTestParams,
-    coeffs_meta: CoeffsMeta,
-    b: &ComplexDiagonals<F>,
-    n1: usize,
-    transpose: bool,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> LinearTransformation<CKKSPlaintextOwned<BE, Rg>>
-where
-    BE: TestContextBackend,
-    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
-    F: TestScalar,
-{
     crate::encoding::ckks_linear_transformation_encode_from_diagonals(
         module,
         params.base2k.into(),
-        coeffs_meta,
+        params.prec().into(),
         b,
         LinearTransformationStrategy::Bsgs { giant_step: n1 },
         transpose,
@@ -225,62 +208,6 @@ where
         &mut scratch.borrow(),
     );
 
-    // The matrix scaled to entries whose coefficients fit one limb: where the radix is below the scale, diagonals
-    // of fewer bits than their scale.
-    let log_delta = params.prec().log_delta();
-    let shrink = F::from_f64(2f64.powi(-((log_delta + 4).saturating_sub(params.base2k) as i32))).unwrap();
-    let mut b_small = ComplexDiagonals::new(Diagonals::<F>::new(m), Diagonals::<F>::new(m));
-    for galois in b.galois() {
-        let small = |part: &Diagonals<F>| part.get(galois).map(|values| values.iter().map(|&v| v * shrink).collect());
-        if let Some(values) = small(&b.re) {
-            b_small.re.set(galois, values);
-        }
-        if let Some(values) = small(&b.im) {
-            b_small.im.set(galois, values);
-        }
-    }
-    let fewest = CoeffsMeta::from(params.prec()).with_fewest_limbs();
-    let lt_small = encode_lt_at(module, &params, fewest, &b_small, n1, false, &mut scratch.borrow());
-    assert_eq!(lt_small.first_diagonal_plaintext().unwrap().max_size(), 1);
-    let eval = |lt: &LinearTransformation<CKKSPlaintextOwned<BE, Standard>>| {
-        let prepared = prepare_lt(module, lt);
-        let mut res = alloc_ct(&params, module, params.k);
-        with_scratch::<BE, _>(self_into_bytes(&lt.index(), false), |s| {
-            module.ckks_linear_transformation_eval_self_into(&mut res, &ct, &prepared, &atks, s)
-        })
-        .unwrap();
-        res
-    };
-    let ct_small = eval(&lt_small);
-    // The same diagonals at the limbs of their `k` give the same ciphertext.
-    let lt_wide = encode_lt(module, &params, &b_small, n1, false, &mut scratch.borrow());
-    assert_eq!(
-        lt_wide.first_diagonal_plaintext().unwrap().max_size(),
-        params.prec().k().as_usize().div_ceil(params.base2k)
-    );
-    assert_eq!(
-        snapshot::<BE, _, Standard>(&ct_small),
-        snapshot::<BE, _, Standard>(&eval(&lt_wide))
-    );
-    // So does the matrix itself, at the limbs of its entries.
-    let lt_fewest = encode_lt_at(module, &params, fewest, &b, n1, false, &mut scratch.borrow());
-    assert_eq!(
-        snapshot::<BE, _, Standard>(&eval(&lt_fewest)),
-        snapshot::<BE, _, Standard>(&ct_left)
-    );
-    let (want_small_re, want_small_im) = b_small.evaluate((a_re.as_slice(), a_im.as_slice()), strategy, &PlainRing);
-    assert_decrypt_precision(
-        "linear_transformation_small_B_times_a",
-        &params,
-        module,
-        &encoder,
-        &ct_small,
-        &sk,
-        &want_small_re,
-        &want_small_im,
-        &mut scratch.borrow(),
-    );
-
     // Streamed (plaintext-RHS) path must match the resident path against the
     // same reference — same unified evaluator, different `P`.
     let mut ct_left_streamed = alloc_ct(&params, module, params.k);
@@ -321,6 +248,61 @@ where
         &want_right_im,
         &mut scratch.borrow(),
     );
+}
+
+/// Diagonals of entries far below their scale, at a `k` of two limbs: a transform encodes them on two limbs, the top
+/// one zero, and under [`CoeffsMeta::fewest_limbs`] on the other limb alone.
+pub fn test_linear_transformation_fewest_limbs<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    _host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard>,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let base2k = params.base2k;
+    // A scale of `2^(base2k + 4)` and entries of at most `2^-8`: coefficients below `2^(base2k - 3)`.
+    let at_k = CoeffsMeta::from_delta_budget(base2k + 4, base2k - 4);
+    let shrink = F::from_f64(2f64.powi(-8)).unwrap();
+    let mut b = complex_diagonals::<F>(&[0, 1, 3], params.n / 2, 0);
+    b.re.scale(&shrink, &PlainRing);
+    b.im.scale(&shrink, &PlainRing);
+    let bytes = crate::encoding::ckks_linear_transformation_encode_tmp_bytes::<BE, _, F, Standard>(module, b.period());
+    let limbs = |coeffs_meta: CoeffsMeta| -> Vec<Vec<Vec<i64>>> {
+        let lt = with_scratch::<BE, _>(bytes, |scratch| {
+            crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+                module,
+                base2k.into(),
+                coeffs_meta,
+                &b,
+                LinearTransformationStrategy::Direct,
+                false,
+                scratch,
+            )
+        })
+        .unwrap();
+        lt.giant_steps
+            .iter()
+            .flat_map(|gs| &gs.diagonals)
+            .map(|d| {
+                let host = download_pt::<BE, Standard>(&d.plaintext);
+                (0..host.size()).map(|limb| host.data().at(0, limb).to_vec()).collect()
+            })
+            .collect()
+    };
+    let fewest = limbs(at_k.with_fewest_limbs());
+    for (at_k, fewest) in limbs(at_k).iter().zip(&fewest) {
+        assert_eq!(at_k.len(), 2, "a diagonal is not at the two limbs of its k");
+        assert!(at_k[0].iter().all(|&c| c == 0), "the top limb of a diagonal is not zero");
+        assert!(at_k[1].iter().any(|&c| c != 0), "a diagonal is zero");
+        assert_eq!(
+            fewest.as_slice(),
+            &at_k[1..],
+            "a diagonal at the fewest limbs is not its low limb"
+        );
+    }
 }
 
 /// The summed transform with shared giant steps, `Σ_t M_t·a_t`, on its exact

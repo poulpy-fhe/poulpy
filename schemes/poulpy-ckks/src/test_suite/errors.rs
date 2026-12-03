@@ -158,8 +158,12 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
             .map(|d| (download_pt::<BE, Standard>(&d.plaintext).inner.data().clone(), d.plaintext.meta()))
             .collect()
     };
-    // At the limbs of the entries, which a scale within `i128` passes.
-    let coeffs_meta = CoeffsMeta::from(params.prec()).with_fewest_limbs();
+    // At the fewest limbs that hold the entries, which a scale within `i128` passes.
+    let prec = params.prec();
+    let coeffs_meta = CoeffsMeta {
+        k: ((prec.log_delta() + 3).div_ceil(params.base2k) * params.base2k).into(),
+        ..prec.into()
+    };
     let strategy = LinearTransformationStrategy::Bsgs { giant_step: 2 };
     let (ones, twos) = (map(&[0, 1, 2, 3], 1.0), map(&[0, 1, 2, 3], 2.0));
     let bytes = |diagonals: &ComplexDiagonals<F>| {
