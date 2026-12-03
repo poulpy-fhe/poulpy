@@ -1694,11 +1694,12 @@ fn block_scaled<F: DftScalar>(
     let mut scaled = crate::layouts::ComplexDiagonals::new(Diagonals::new(slots), Diagonals::new(slots));
     for d in last.galois() {
         let shift = galois_rotation(d, slots) as usize;
-        let at = |part: &Diagonals<F>, j: usize| part.get(d).map_or(F::zero(), |v| v[j % v.len()]);
+        let (last_re, last_im) = (last.re.get(d), last.im.get(d));
+        let at = |part: Option<&Vec<F>>, j: usize| part.map_or(F::zero(), |v| v[j % v.len()]);
         let (mut re, mut im) = (Vec::with_capacity(slots), Vec::with_capacity(slots));
         for j in 0..slots {
             let (scale_re, scale_im) = &values[(j + shift) % slots / m];
-            let (a, b, c, e) = (at(&last.re, j), at(&last.im, j), scale_re[j], scale_im[j]);
+            let (a, b, c, e) = (at(last_re, j), at(last_im, j), scale_re[j], scale_im[j]);
             re.push(a * c - b * e);
             im.push(a * e + b * c);
         }
