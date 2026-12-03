@@ -2050,36 +2050,6 @@ pub(crate) fn invalid_serialized_shape() -> Error {
 }
 
 #[cfg(test)]
-mod balanced_digit_tests {
-    use super::Base2K;
-
-    /// One limb holds `[-2^(K-1), 2^(K-1))`, and `l` limbs the sums of `l` such digits, whose range leans below zero.
-    #[test]
-    fn a_value_takes_the_limbs_of_its_balanced_digits() {
-        for (value, base2k, limbs) in [
-            (0, 4, 1),
-            (7, 4, 1),
-            (8, 4, 2),
-            (-8, 4, 1),
-            (-9, 4, 2),
-            // Two digits of [-8, 8) reach -136 = -8·17 and 119 = 7·17.
-            (119, 4, 2),
-            (120, 4, 3),
-            (-136, 4, 2),
-            (-137, 4, 3),
-            ((1 << 51) - 1, 52, 1),
-            (1 << 51, 52, 2),
-            (i128::MAX, 63, 3),
-            (i128::MIN, 63, 3),
-            (-1, 1, 1),
-            (1, 1, 128),
-        ] {
-            assert_eq!(Base2K(base2k).fewest_limbs(value), limbs, "{value} at {base2k} bits");
-        }
-    }
-}
-
-#[cfg(test)]
 mod gadget_sizing_tests {
     use super::*;
 

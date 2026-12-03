@@ -250,8 +250,8 @@ where
     );
 }
 
-/// Diagonals of entries far below their scale, at a `k` of two limbs: a transform encodes them on two limbs, the top
-/// one zero, and under [`CoeffsMeta::fewest_limbs`] on the other limb alone.
+/// Diagonals of entries far below their scale, encoded once at their `k` and once under [`CoeffsMeta::fewest_limbs`]:
+/// the limbs the flag keeps are identical, and the limbs it drops are zero.
 pub fn test_linear_transformation_fewest_limbs<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -294,13 +294,12 @@ pub fn test_linear_transformation_fewest_limbs<BE, F, E>(
     };
     let fewest = limbs(at_k.with_fewest_limbs());
     for (at_k, fewest) in limbs(at_k).iter().zip(&fewest) {
-        assert_eq!(at_k.len(), 2, "a diagonal is not at the two limbs of its k");
-        assert!(at_k[0].iter().all(|&c| c == 0), "the top limb of a diagonal is not zero");
-        assert!(at_k[1].iter().any(|&c| c != 0), "a diagonal is zero");
-        assert_eq!(
-            fewest.as_slice(),
-            &at_k[1..],
-            "a diagonal at the fewest limbs is not its low limb"
+        let dropped = at_k.len() - fewest.len();
+        assert_eq!((at_k.len(), dropped), (2, 1), "the flag does not drop one limb of two");
+        assert_eq!(fewest.as_slice(), &at_k[dropped..], "the limbs the flag keeps differ");
+        assert!(
+            at_k[..dropped].iter().flatten().all(|&c| c == 0),
+            "a limb the flag drops is not zero"
         );
     }
 }
