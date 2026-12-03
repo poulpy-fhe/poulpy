@@ -1511,7 +1511,7 @@ fn check_factor_operands<BE: Backend, P: GLWEInfos + IntPolyInfos + crate::api::
                     diagonal.baby_galois
                 );
                 let encoding = match plan.slot_layout() {
-                    SlotLayout::Full => pt.k() == plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
+                    SlotLayout::Full => pt.k() <= plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
                     SlotLayout::Replicated(_) => scales.get(index).is_some_and(|&log_delta| {
                         pt.k() == first.k()
                             && pt.lt_log_scale() == log_delta
@@ -1661,7 +1661,10 @@ where
     );
     // A sign bit, the integer bits of the largest entry, and one bit for what its rounding carries.
     let budget = 2 + integer;
-    let coeffs_meta = crate::CoeffsMeta::from_delta_budget(log_delta, budget);
+    let coeffs_meta = CoeffsMeta {
+        fewest_limbs: plan.coeffs_meta.fewest_limbs,
+        ..CoeffsMeta::from_delta_budget(log_delta, budget)
+    };
     let factor = crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, poulpy_hal::layouts::Standard>(
         module,
         base2k,

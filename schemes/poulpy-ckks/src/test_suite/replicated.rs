@@ -2586,7 +2586,13 @@ where
     with_scratch::<BE, _>(bytes, |s| module.ckks_to_replicated(&mut res, &ckks, &conv, &keys, s))?;
     assert_eq!(res.slot_layout(), SlotLayout::Replicated(single));
     assert_eq!(stamped(&res), want);
-    let fresh = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &ckks, 1);
+    // The fresh value as the layout decodes it: the mean of its data slots, one each period.
+    let fresh = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &ckks, slots_of::<BE, Rg>(module, SlotLayout::Full, 1));
+    let mean = |slots: &[F]| {
+        let data: Vec<F> = slots.iter().copied().step_by(1 << single.log_r()).collect();
+        vec![data.iter().fold(F::zero(), |sum, &v| sum + v) / F::from_usize(data.len()).unwrap()]
+    };
+    let fresh = (mean(&fresh.0), mean(&fresh.1));
     let got = decrypt_batch::<BE, F, Rg>(&params, module, &sk, &res, 1);
     let fresh_bits = precision((&fresh.0, &fresh.1), (&values.0, &values.1));
     let bits = precision((&got.0, &got.1), (&values.0, &values.1));

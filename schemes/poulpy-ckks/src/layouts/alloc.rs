@@ -76,10 +76,11 @@ pub trait CKKSPlaintextAlloc<BE: Backend>:
     /// [`GLWEPlaintextMeta`] is not needed to size the buffer: set it afterwards with
     /// [`SetCKKSInfos::set_meta`] (the `_from_infos` variants do this for you).
     fn ckks_plaintext_alloc<Rg: Ring>(&self, n: Degree, base2k: Base2K, k: TorusPrecision) -> CKKSPlaintextOwned<BE, Rg> {
-        // `k` is the effective torus width (`log_delta + log_budget`); the buffer
-        // auto-sizes to `ceil(k / base2k)` limbs, so the integer-poly storage spans
-        // `max_k` while `k` records the meaningful precision. The semantic meta is
-        // independent of sizing and defaults here; callers set it via `set_meta`.
+        // `k` is the effective torus width (`log_delta + log_budget`), or the bits of
+        // coefficients that take fewer; the buffer auto-sizes to `ceil(k / base2k)`
+        // limbs, so the integer-poly storage spans `max_k` while `k` records the
+        // meaningful precision. The semantic meta is independent of sizing and
+        // defaults here; callers set it via `set_meta`.
         CKKSPlaintext::from_inner(
             self.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout { n, base2k, k }),
             GLWEPlaintextMeta::default(),

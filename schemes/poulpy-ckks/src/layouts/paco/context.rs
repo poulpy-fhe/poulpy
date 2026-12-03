@@ -201,6 +201,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                         log_sparsity: 0,
                         slot_layout: SlotLayout::Full,
                     },
+                    fewest_limbs: false,
                 },
                 diagonals,
                 poulpy_core::layouts::LinearTransformationStrategy::Bsgs { giant_step },

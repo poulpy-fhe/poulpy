@@ -33,7 +33,8 @@ pub use poulpy_core::layouts::{
 /// [`CKKSCompositionError::InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a zero
 /// `coeff_meta.k`, before allocating anything, then
 /// [`LimbReallocationShrinksBelowMetadata`](crate::CKKSCompositionError::LimbReallocationShrinksBelowMetadata) for a
-/// scale above `coeff_meta.k`; on a replicated layout only, `InvalidOperand`, under its own name, for a period above
+/// scale above `coeff_meta.k`, unless the full layout takes its limbs from the constants
+/// ([`CoeffsMeta::fewest_limbs`]); on a replicated layout only, `InvalidOperand`, under its own name, for a period above
 /// the degree of `module`, for a unit whose shaping profile the ring refuses, and for a `coeff_meta` of 126 bits of
 /// scale and budget or more, which leaves no shaping pass within `i128`; and on both layouts an error for a constant
 /// not representable at the coefficient scale.

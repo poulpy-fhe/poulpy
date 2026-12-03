@@ -45,9 +45,11 @@
 
 use std::collections::BTreeMap;
 
+use num_traits::ToPrimitive;
+
 use super::{
-    LinearTransformationLayout, LinearTransformationStrategy, ScalarRing, galois_compose, galois_from_parts, galois_inverse,
-    galois_of_rotation, galois_parts, galois_rotation,
+    Base2K, LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, ScalarRing, TorusPrecision, galois_compose,
+    galois_from_parts, galois_inverse, galois_of_rotation, galois_parts, galois_rotation,
 };
 
 /// Plaintext-domain evaluator for "a diagonal map that represents a linear
@@ -494,6 +496,45 @@ fn min_period<T: PartialEq>(v: &[T]) -> usize {
         f += 1;
     }
     period
+}
+
+impl<T: PlainScalar + PartialOrd + ToPrimitive, L> Diagonals<T, L> {
+    /// The `k` of the fewest limbs of `2^base2k` that hold every integer up to the largest magnitude among the entries
+    /// of the diagonals, scaled by `2^log_scale`: one limb for an empty map, and [`i128::BITS`] limbs from `2^126`.
+    /// The largest magnitude is read as an `f64`, rounded up.
+    ///
+    /// A scheme whose encoding bounds the coefficients of a plaintext by the entries of its diagonal allocates the
+    /// diagonals at this `k`, whatever their scale: entries below one take fewer limbs than their scale does.
+    ///
+    /// # Panics
+    ///
+    /// For a radix outside `1..=127` bits, as [`Base2K::fewest_limbs`].
+    pub fn smallest_k(&self, base2k: Base2K, log_scale: usize) -> TorusPrecision {
+        let zero = T::zero();
+        let mut largest = zero;
+        for &entry in self.map.values().flatten() {
+            let magnitude = if entry < zero { zero - entry } else { entry };
+            if magnitude > largest {
+                largest = magnitude;
+            }
+        }
+        let scaled = largest
+            .to_f64()
+            .map(|largest| largest * 2f64.powi(log_scale as i32))
+            .filter(|&scaled| scaled < 2f64.powi(126));
+        let limbs = match scaled {
+            Some(scaled) => {
+                let bound = scaled.ceil() as i128;
+                // The `f64` is the entry to within one part in `2^52`.
+                base2k.fewest_limbs(bound + (bound >> 52) + 1)
+            }
+            None => {
+                base2k.assert_i128_digits();
+                i128::BITS as usize
+            }
+        };
+        ((limbs * base2k.as_usize()) as u32).into()
+    }
 }
 
 impl<'a, T: Clone, R: ScalarRing<T>, L: SlotPermutation> Evaluate<&'a [T], Vec<T>, R> for Diagonals<T, L> {

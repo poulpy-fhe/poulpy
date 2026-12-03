@@ -1625,6 +1625,37 @@ newtype_u32!(
     Base2K
 );
 
+impl Base2K {
+    /// The count of balanced digits of this radix, of `1..=127` bits, in `value`, at least one: the fewest limbs that
+    /// hold it. [`i128::BITS`] when none does, the digits of base 2 holding no positive value.
+    ///
+    /// A balanced digit of radix `2^K` lies in `[-2^(K-1), 2^(K-1))`, so the values a count of limbs holds lean below
+    /// zero: two digits of 4 bits hold `[-136, 119]`, and the limbs that hold a magnitude hold its opposite.
+    ///
+    /// # Panics
+    ///
+    /// For a radix outside `1..=127` bits.
+    pub fn fewest_limbs(self, value: i128) -> usize {
+        self.assert_i128_digits();
+        let unused = i128::BITS - self.0;
+        let most = i128::BITS as usize;
+        let mut carry = value;
+        for limbs in 1..most {
+            let digit = (carry << unused) >> unused;
+            carry = carry.wrapping_sub(digit) >> self.0;
+            if carry == 0 {
+                return limbs;
+            }
+        }
+        most
+    }
+
+    /// Panics unless this radix is one of `1..=127` bits, those of the balanced digits of an `i128`.
+    pub(crate) fn assert_i128_digits(self) {
+        assert!((1..=127).contains(&self.0), "base2k must be in [1, 127], got {}", self.0);
+    }
+}
+
 newtype_u32!(
     /// Number of gadget-decomposition digits used in GGLWE / GGSW
     /// ciphertexts.
@@ -2026,6 +2057,17 @@ pub(crate) fn invalid_serialized_shape() -> Error {
         ErrorKind::InvalidData,
         "serialized shape does not match the destination component shape",
     )
+}
+
+#[cfg(test)]
+mod balanced_digit_tests {
+    use super::Base2K;
+
+    #[test]
+    #[should_panic(expected = "base2k must be in [1, 127], got 0")]
+    fn fewest_limbs_refuses_a_radix_outside_an_i128() {
+        Base2K(0).fewest_limbs(1);
+    }
 }
 
 #[cfg(test)]

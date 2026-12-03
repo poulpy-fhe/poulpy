@@ -557,6 +557,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
                     scale: Scale::Log(8),
                     ..Default::default()
                 },
+                fewest_limbs: false,
             },
             16,
         ),

@@ -359,7 +359,8 @@ fn plan(
             f_mod_inv_degree: None,
             scaling: None,
             split_strategy: SplitStrategy::MinDepth,
-            coeffs_meta: meta(16, 2),
+            // The largest coefficient of this polynomial is about 6.
+            coeffs_meta: meta(16, 4),
             f_mod_log_delta: 24,
             packed: false,
         },

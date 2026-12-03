@@ -1,7 +1,7 @@
 //! Polynomial constants, each on its own plaintext.
 
-use anyhow::Result;
-use poulpy_core::layouts::{Base2K, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDegree, LWEInfos};
+use anyhow::{Context, Result};
+use poulpy_core::layouts::{Base2K, Degree, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDegree, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use crate::{
@@ -12,6 +12,43 @@ use crate::{
 };
 
 use super::{CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSScalar, plaintext::quantize_into_plaintext};
+
+/// A zero plaintext of degree `degree` for a constant of coefficients `coeffs`, labelled `meta`: at `coeff_meta.k`,
+/// which must hold the scale, or under [`CoeffsMeta::fewest_limbs`] at the fewest limbs that hold `coeffs`.
+fn constant_alloc<B, F, Rg: Ring>(
+    module: &Module<B>,
+    base2k: Base2K,
+    coeff_meta: CoeffsMeta,
+    meta: GLWEPlaintextMeta,
+    degree: Degree,
+    coeffs: &[F],
+) -> Result<CKKSPlaintextOwned<B, Rg>>
+where
+    B: Backend,
+    Module<B>: CKKSPlaintextAlloc<B>,
+    F: CKKSScalar,
+{
+    coeff_meta.ensure_holds_scale(base2k)?;
+    let k = if coeff_meta.measures(base2k.as_usize()) {
+        let widest = coeffs.iter().fold(F::zero(), |widest, v| widest.max(v.abs()));
+        coeff_meta.k.min(smallest_k(base2k, coeff_meta.log_delta(), widest)?)
+    } else {
+        coeff_meta.k
+    };
+    let mut pt = module.ckks_plaintext_alloc(degree, base2k, k);
+    pt.set_meta(meta);
+    Ok(pt)
+}
+
+/// The `k` of the fewest limbs of `2^base2k` that hold a coefficient of magnitude `widest` quantized at `2^log_delta`.
+fn smallest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
+    // Quantization is odd and monotone: the widest coefficient is the one of the largest magnitude.
+    let quantized = widest
+        .ckks_quantize(log_delta)
+        .context("a coefficient is not representable at its scale")?;
+    let limbs = base2k.fewest_limbs(quantized);
+    Ok(((limbs * base2k.as_usize()) as u32).into())
+}
 
 /// The degree of a constant of `slot_layout`: 1 on the full layout, the degree of the period of `π_S` on a replicated
 /// one.
@@ -34,7 +71,7 @@ fn encode_constants<B, F, Rg: Ring>(
 where
     B: Backend,
     Module<B>: CKKSPlaintextAlloc<B> + GetDegree + CKKSModuleInfos,
-    F: Copy,
+    F: CKKSScalar,
 {
     // A period past the ring is capped at it, which `encode` refuses.
     let degree = constant_degree::<_, Rg>(module, coeff_meta.meta.slot_layout);
@@ -45,8 +82,7 @@ where
     values
         .iter()
         .map(|&value| {
-            let mut pt = module.ckks_plaintext_alloc(degree.into(), base2k, coeff_meta.k);
-            pt.set_meta_checked(meta)?;
+            let mut pt = constant_alloc(module, base2k, coeff_meta, meta, degree.into(), &[value])?;
             encode(&mut pt, value)?;
             Ok(pt)
         })
@@ -122,15 +158,15 @@ where
         .zip(im)
         .map(|(&re, &im)| {
             let degree = complex_constant_degree::<_, Rg>(module, coeff_meta.meta.slot_layout, im == F::zero());
-            let mut pt = module.ckks_plaintext_alloc(degree.into(), base2k, coeff_meta.k);
-            pt.set_meta_checked(GLWEPlaintextMeta {
+            let meta = GLWEPlaintextMeta {
                 slots: if im == F::zero() {
                     SlotsKind::Real
                 } else {
                     SlotsKind::Complex
                 },
                 ..coeff_meta.meta
-            })?;
+            };
+            let mut pt = constant_alloc(module, base2k, coeff_meta, meta, degree.into(), &[re, im])?;
             encode(&mut pt, re, im)?;
             Ok(pt)
         })
@@ -192,7 +228,9 @@ pub(crate) fn encode_host_complex_constants<F: CKKSScalar, Rg: Ring>(
 /// anything, and on a replicated layout for a period past the degree of `module`, a shaping the ring refuses or a
 /// `coeff_meta` of 126 bits of scale and budget or more, which leaves no shaping pass within `i128`;
 /// [`LimbReallocationShrinksBelowMetadata`](crate::CKKSCompositionError::LimbReallocationShrinksBelowMetadata) for a
-/// scale above `coeff_meta.k`; and an error for a value not representable at the scale of `coeff_meta`.
+/// scale above `coeff_meta.k`, unless the limbs follow the coefficients ([`CoeffsMeta::fewest_limbs`] on the full
+/// layout); and an error for a value not representable at the scale of `coeff_meta`, or past the limbs of
+/// `coeff_meta.k` ([`PlaintextCoefficientOverflow`](crate::CKKSCompositionError::PlaintextCoefficientOverflow)).
 pub fn ckks_encode_host_constants<F: CKKSScalar, Rg: Ring>(
     module: &Module<HostBytesBackend>,
     base2k: Base2K,

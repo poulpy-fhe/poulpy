@@ -40,6 +40,15 @@
 //! width, and allocating a destination at exactly the `k` you want is how
 //! results are narrowed.
 //!
+//! A plaintext holds integers, the coefficients its values quantize to: its
+//! limbs take the bits of those coefficients, not those of its scale. One of
+//! small coefficients may be allocated at a `k` below its `log_delta`, where
+//! its `log_budget` reads zero, an encoding refusing a coefficient the limbs do
+//! not hold. An encoder that allocates its operands from a [`CoeffsMeta`] takes
+//! such a `k` under [`CoeffsMeta::fewest_limbs`], and
+//! [`layouts::ComplexDiagonals::smallest_k`] gives it, from their entries, for
+//! the diagonals of a transform allocated before its values.
+//!
 //! Linear operations (additions, subtractions, plaintext additions, doubling,
 //! negation, copies, multiplication by `±i`) do not normalize. Additions,
 //! subtractions and doubling clear the wrapped GLWE's canonical flag, the others
@@ -281,7 +290,8 @@ pub trait CKKSInfos: LWEInfos + GLWEPlaintextInfos {
     }
 
     /// Returns the base-2 logarithm of the remaining homomorphic capacity,
-    /// derived from the container's torus width: `k − log_delta`.
+    /// derived from the container's torus width: `k − log_delta`, zero for a
+    /// plaintext allocated below its scale.
     fn log_budget(&self) -> usize {
         self.k().as_usize().saturating_sub(self.log_delta())
     }
@@ -332,20 +342,29 @@ pub struct CKKSLayout {
 /// ([`polynomial::CKKSPolynomialEncode`]).
 ///
 /// The reduced form of a [`CKKSLayout`]: only the torus width `k` the operand
-/// plaintexts are allocated with and the [`GLWEPlaintextMeta`] they are stamped with.
+/// plaintexts are allocated with, the [`GLWEPlaintextMeta`] they are stamped with, and whether their limbs follow
+/// their coefficients instead of `k`.
 /// Plans carry no ring or radix information: `n` follows the module and
 /// `base2k` is passed explicitly at compile time, so there is nothing to fill
 /// with placeholders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoeffsMeta {
-    /// Torus width the operand plaintexts are allocated with.
+    /// Torus width the operand plaintexts are allocated with, at most under [`Self::fewest_limbs`].
     pub k: TorusPrecision,
     /// Plaintext metadata the operands are stamped with.
     pub meta: GLWEPlaintextMeta,
+    /// Allocates each operand at the limbs its values need, at most those of `k`, and lowers its `k` to them: a
+    /// plaintext holds integers, of the bits of its coefficients, not of its scale. A constant takes the fewest limbs
+    /// that hold the integers it quantizes to, and the diagonals of a linear transformation share the limbs of
+    /// [`layouts::ComplexDiagonals::smallest_k`], which their entries give. Only an operand whose `k` selects more than
+    /// one limb is lowered. A replicated slot layout, whose shaping reads the headroom above the scale, keeps the
+    /// limbs of `k`, and so does an allocation made from a layout before its values: that one takes as `k` the result
+    /// of [`layouts::ComplexDiagonals::smallest_k`].
+    pub fewest_limbs: bool,
 }
 
 impl CoeffsMeta {
-    /// Coefficient meta with `k = log_delta + log_budget`.
+    /// Coefficient meta with `k = log_delta + log_budget`, operands at the limbs of `k`.
     pub fn from_delta_budget(log_delta: usize, log_budget: usize) -> Self {
         Self {
             k: (log_delta + log_budget).into(),
@@ -355,7 +374,44 @@ impl CoeffsMeta {
                 log_sparsity: 0,
                 slot_layout: SlotLayout::Full,
             },
+            fewest_limbs: false,
         }
+    }
+
+    /// This meta with [`Self::fewest_limbs`] set.
+    pub fn with_fewest_limbs(self) -> Self {
+        Self {
+            fewest_limbs: true,
+            ..self
+        }
+    }
+
+    /// Whether the limbs of the operands follow their coefficients: [`Self::fewest_limbs`] on the full layout.
+    pub(crate) fn follows_coefficients(&self) -> bool {
+        self.fewest_limbs && self.meta.slot_layout == SlotLayout::Full
+    }
+
+    /// Whether an encoder measures its operands: their limbs follow their coefficients and `k` selects more than
+    /// one limb of `2^base2k`.
+    pub(crate) fn measures(&self, base2k: usize) -> bool {
+        self.follows_coefficients() && self.k.as_usize() > base2k
+    }
+
+    /// [`CKKSCompositionError::LimbReallocationShrinksBelowMetadata`] for a scale above `k` at radix `base2k`, unless
+    /// the limbs of the operands follow their coefficients ([`Self::fewest_limbs`] on the full layout): operands of
+    /// values the encoder does not measure need the bits of their scale.
+    pub(crate) fn ensure_holds_scale(&self, base2k: Base2K) -> Result<(), CKKSCompositionError> {
+        let (k, log_delta, base2k) = (self.k.as_usize(), self.log_delta(), base2k.as_usize());
+        if self.follows_coefficients() || log_delta <= k {
+            return Ok(());
+        }
+        let requested_limbs = k.div_ceil(base2k);
+        Err(CKKSCompositionError::LimbReallocationShrinksBelowMetadata {
+            max_k: requested_limbs * base2k,
+            log_delta,
+            base2k,
+            requested_limbs,
+        })
     }
 
     /// The operand encoding scale.
@@ -388,6 +444,7 @@ impl From<CKKSLayout> for CoeffsMeta {
         Self {
             k: layout.glwe_layout.k,
             meta: layout.meta,
+            fewest_limbs: false,
         }
     }
 }

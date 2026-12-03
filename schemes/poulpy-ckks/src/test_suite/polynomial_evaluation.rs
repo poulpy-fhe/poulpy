@@ -2122,6 +2122,7 @@ pub fn test_polynomial_approximation_eval_rejects_insufficient_capacity<BE, F, E
             scale: Scale::Log(b / 2),
             ..Default::default()
         },
+        fewest_limbs: false,
     };
     let poly = Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])
         .encode_bsgs_with::<Standard>(host_module, b.into(), coeff_meta, SplitStrategy::MinDepth)

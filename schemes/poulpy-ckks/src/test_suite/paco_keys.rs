@@ -240,6 +240,7 @@ where
                         log_sparsity: 0,
                         slot_layout: SlotLayout::Full,
                     },
+                    fewest_limbs: false,
                 },
                 cd,
                 LinearTransformationStrategy::Bsgs { giant_step: 2 },
