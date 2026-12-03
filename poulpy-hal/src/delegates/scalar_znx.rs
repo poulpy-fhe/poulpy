@@ -3,6 +3,7 @@ use crate::{
     layouts::{Backend, ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef},
     oep::{HalScalarZnxCIImpl, HalScalarZnxImpl},
     sampling::Distribution,
+    source::SecretSeed,
 };
 
 macro_rules! impl_scalar_znx_delegate {
@@ -58,7 +59,7 @@ impl_scalar_znx_delegate!(
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     ) {
         B::scalar_znx_fill_distribution(self, res, res_col, dist, seed);
     }

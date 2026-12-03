@@ -6,6 +6,7 @@ use poulpy_hal::{
     oep::{HalSamplingImpl, HalVecZnxBigImpl},
     prng::{ChaCha8, PRNGId},
     sampling::Noise,
+    source::SecretSeed,
 };
 
 use super::operand::{
@@ -278,7 +279,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {

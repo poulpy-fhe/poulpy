@@ -51,7 +51,7 @@ fn main() {
         &mut <ScalarZnx<AlignedBuf, i64> as ScalarZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut s),
         0,
         Distribution::TernaryProb(0.5),
-        source.new_seed(),
+        &source.new_secret_seed(),
     );
 
     // Buffer to store s in the DFT domain
@@ -152,7 +152,7 @@ fn main() {
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut ct),
         0, // Selects the first column of ct (ct[0])
         noise,
-        source.new_seed(),
+        &source.new_secret_seed(),
     );
 
     // Final ciphertext: ct = (-a * s + m + e, a)

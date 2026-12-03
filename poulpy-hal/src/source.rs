@@ -1,10 +1,49 @@
+use std::sync::atomic::{Ordering, compiler_fence};
+
 use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use rand_core::{Infallible, Rng, TryRng};
+
+use crate::wipe_bytes;
 
 /// 2^53, the number of distinct values representable in the 53-bit significand
 /// of an IEEE-754 `f64`. Used as the denominator when converting a random
 /// `u64` to a uniformly distributed floating-point value in `[0, 1)`.
 const MAXF64: f64 = 9007199254740992.0;
+
+/// Overwrites the key, the counters and the buffered output of `rng` with the state of the all-zero seed.
+pub(crate) fn wipe_chacha8(rng: &mut ChaCha8Rng) {
+    // SAFETY: `rng` is an exclusive reference to a live value, and a `ChaCha8Rng` owns no resource that
+    // overwriting it without a drop would leak.
+    unsafe { std::ptr::write_volatile(rng, ChaCha8Rng::from_seed([0u8; 32])) };
+    compiler_fence(Ordering::SeqCst);
+}
+
+/// The 32-byte seed of a secret: a secret key, encryption randomness or noise.
+///
+/// Its bytes are erased with [`wipe_bytes`] when it is dropped. It is neither `Copy` nor `Clone`, and the
+/// sampling operations borrow it: a value that moves leaves its bytes at the place it left, so a seed is
+/// kept where it is created and passed by reference.
+pub struct SecretSeed([u8; 32]);
+
+impl SecretSeed {
+    /// The 32 bytes of the seed.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl From<[u8; 32]> for SecretSeed {
+    /// Takes `bytes` as a secret seed. The array the caller passed stays the caller's to erase.
+    fn from(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl Drop for SecretSeed {
+    fn drop(&mut self) {
+        wipe_bytes(&mut self.0);
+    }
+}
 
 /// Deterministic pseudorandom number generator based on ChaCha8.
 ///
@@ -12,9 +51,8 @@ const MAXF64: f64 = 9007199254740992.0;
 /// lattice-based cryptographic operations. Given the same 32-byte seed,
 /// the output sequence is identical across platforms.
 ///
-/// **Not suitable for cryptographic key generation.** This type is intended
-/// for deterministic test vectors, noise sampling, and reproducible
-/// benchmarks, not for generating secrets.
+/// The stream is as secret as its seed: a `Source` that draws secrets is seeded with 32 bytes the caller
+/// keeps secret. Its key, counters and buffered output are erased when it is dropped.
 pub struct Source {
     source: ChaCha8Rng,
 }
@@ -43,6 +81,13 @@ impl Source {
     pub fn new_seed(&mut self) -> [u8; 32] {
         let mut seed: [u8; 32] = [0u8; 32];
         self.fill_bytes(&mut seed);
+        seed
+    }
+
+    /// Draws 32 bytes as the seed of a secret, erased when it is dropped.
+    pub fn new_secret_seed(&mut self) -> SecretSeed {
+        let mut seed = SecretSeed([0u8; 32]);
+        self.fill_bytes(&mut seed.0);
         seed
     }
 
@@ -96,6 +141,12 @@ impl Source {
     }
 }
 
+impl Drop for Source {
+    fn drop(&mut self) {
+        wipe_chacha8(&mut self.source);
+    }
+}
+
 /// Implements [`TryRng`] by delegating to the inner [`ChaCha8Rng`].
 /// The blanket `impl<R: TryRng<Error = Infallible>> Rng for R` in `rand_core`
 /// then provides [`Rng`] automatically.
@@ -115,5 +166,29 @@ impl TryRng for Source {
     #[inline(always)]
     fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
         self.source.try_fill_bytes(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::ManuallyDrop;
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_secret_seed_holds_zeroes() {
+        let mut seed = ManuallyDrop::new(SecretSeed::from([7u8; 32]));
+        // SAFETY: the seed is dropped once, and its storage stays live.
+        unsafe { ManuallyDrop::drop(&mut seed) };
+        assert_eq!(seed.as_bytes(), &[0u8; 32]);
+    }
+
+    #[test]
+    fn a_dropped_source_holds_the_state_of_the_zero_seed() {
+        let mut source = ManuallyDrop::new(Source::new([7u8; 32]));
+        source.next_u64();
+        // SAFETY: the source is dropped once, and its storage stays live.
+        unsafe { ManuallyDrop::drop(&mut source) };
+        assert_eq!(source.next_u64(), Source::new([0u8; 32]).next_u64());
     }
 }

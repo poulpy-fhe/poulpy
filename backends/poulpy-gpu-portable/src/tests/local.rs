@@ -19,7 +19,7 @@ use poulpy_hal::{
         VmpPMatToBackendRef, ZnxView,
     },
     sampling::Noise,
-    source::Source,
+    source::{SecretSeed, Source},
     test_suite::{
         TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, upload_vec_znx, vec_znx_backend_mut,
         vec_znx_backend_ref,
@@ -1376,7 +1376,7 @@ fn uniform_noise_beyond_the_keystream_word_range_is_refused() {
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                 0,
                 Noise::Uniform { bits },
-                [0; 32],
+                &SecretSeed::from([0; 32]),
             )
         }))
         .expect_err("vec_znx_add_noise accepted uniform noise beyond the keystream word range");

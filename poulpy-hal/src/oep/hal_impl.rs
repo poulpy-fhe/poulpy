@@ -6,7 +6,7 @@ use crate::layouts::{
 };
 use crate::prng::PRNG;
 use crate::sampling::{Distribution, Noise};
-use crate::source::Source;
+use crate::source::{SecretSeed, Source};
 
 /// Module construction extension point.
 ///
@@ -365,7 +365,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 }
 
@@ -382,7 +382,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 
     /// `vec_znx_add_noise` under `P`.
@@ -393,7 +393,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 
     /// `vec_znx_big_add_noise` under `P`.
@@ -404,7 +404,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 }
 
@@ -420,7 +420,7 @@ pub unsafe trait HalScalarZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 
     /// `res[res_col] = a[a_col](X^k)`. Default body: `scalar_znx_automorphism_derived`,
@@ -818,7 +818,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &SecretSeed,
     );
 }
 

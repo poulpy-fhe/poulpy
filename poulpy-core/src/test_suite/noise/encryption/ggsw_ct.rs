@@ -58,7 +58,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                source_xs.new_seed(),
+                &source_xs.new_secret_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -148,7 +148,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                source_xs.new_seed(),
+                &source_xs.new_secret_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -335,7 +335,7 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                source_xs.new_seed(),
+                &source_xs.new_secret_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));

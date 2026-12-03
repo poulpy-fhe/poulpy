@@ -24,7 +24,7 @@ use crate::{
     },
     prng::{ChaCha8, PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
-    source::Source,
+    source::{SecretSeed, Source},
     test_suite::{
         PoisonedArena, TestBackend, TestParams, download_scalar_znx, download_vec_znx, poisoned_arena, scalar_znx_backend_mut,
         upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref, window::download_big,
@@ -87,7 +87,7 @@ fn fill<BE: TestBackend<Rg>, Rg: Ring>(
     start: &ScalarZnx<AlignedBuf, i64, Rg>,
     col: usize,
     dist: Distribution,
-    seed: [u8; 32],
+    seed: &SecretSeed,
 ) -> ScalarZnx<AlignedBuf, i64, Rg>
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
@@ -105,7 +105,7 @@ fn add_noise<BE: TestBackend<Rg>, Rg: Ring>(
     base2k: usize,
     k: usize,
     noise: Noise,
-    seed: [u8; 32],
+    seed: &SecretSeed,
 ) -> VecZnxOwned<i64, Rg>
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
@@ -123,7 +123,7 @@ fn big_add_noise<BE: TestBackend<Rg>, Rg: Ring>(
     base2k: usize,
     k: usize,
     noise: Noise,
-    seed: [u8; 32],
+    seed: &SecretSeed,
 ) -> VecZnxOwned<i64, Rg>
 where
     Module<BE>: VecZnxBigAddNoise<BE, Rg>
@@ -203,7 +203,7 @@ where
         Distribution::ZERO,
     ] {
         let mut source: Source = Source::new([1u8; 32]);
-        let drawn = fill(module, &start, 1, dist, source.new_seed());
+        let drawn = fill(module, &start, 1, dist, &source.new_secret_seed());
         let col = drawn.at(1, 0);
         assert!(
             drawn.at(0, 0).iter().all(|&x| x == SENTINEL),
@@ -241,17 +241,17 @@ where
 
         if !matches!(dist, Distribution::ZERO) {
             // The same seed gives the same column, the next seed of the source another one.
-            let again = fill(module, &start, 1, dist, Source::new([1u8; 32]).new_seed());
+            let again = fill(module, &start, 1, dist, &Source::new([1u8; 32]).new_secret_seed());
             assert!(again.at(1, 0) == col, "{dist:?}: not a function of the seed");
-            let next = fill(module, &start, 1, dist, source.new_seed());
+            let next = fill(module, &start, 1, dist, &source.new_secret_seed());
             assert!(next.at(1, 0) != col, "{dist:?}: another seed gave the same column");
         }
     }
 
     for dist in [Distribution::TernaryProb(0.25), Distribution::BinaryBlock(8)] {
-        let seed = Source::new([28u8; 32]).new_seed();
-        let alone = fill(module, &host_scalar::<Rg>(n, 1, || SENTINEL), 0, dist, seed);
-        let third = fill(module, &host_scalar::<Rg>(n, 3, || SENTINEL), 2, dist, seed);
+        let seed = Source::new([28u8; 32]).new_secret_seed();
+        let alone = fill(module, &host_scalar::<Rg>(n, 1, || SENTINEL), 0, dist, &seed);
+        let third = fill(module, &host_scalar::<Rg>(n, 3, || SENTINEL), 2, dist, &seed);
         assert!(
             alone.at(0, 0) == third.at(2, 0),
             "{dist:?}: the draw depends on the destination"
@@ -278,7 +278,7 @@ where
         let draws = (1usize << 14).div_ceil(degree);
         let (mut sum, mut squares, mut empty, mut blocks) = (0i64, 0i64, 0usize, 0usize);
         for _ in 0..draws {
-            let drawn = fill(module, &start, 0, dist, source.new_seed());
+            let drawn = fill(module, &start, 0, dist, &source.new_secret_seed());
             let col = drawn.at(0, 0);
             let support: fn(&i64) -> bool = match dist {
                 Distribution::TernaryProb(_) | Distribution::TernaryFixed(_) => ternary,
@@ -355,10 +355,10 @@ where
         // The column is checked before the law.
         (Distribution::NONE, COLS, column),
     ] {
-        let seed = source.new_seed();
+        let seed = source.new_secret_seed();
         let mut res = upload_scalar_znx::<BE, Rg>(&start);
         let refused = refusal(&format!("{dist:?} in column {col}: accepted"), || {
-            module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut res), col, dist, seed)
+            module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut res), col, dist, &seed)
         });
         assert_eq!(refused, message, "{dist:?} in column {col}");
         let after = download_scalar_znx::<BE, Rg>(&res);
@@ -449,7 +449,7 @@ where
     for case in noise_refusals(module.n()) {
         let start = random_digits::<Rg>(case.degree, SIZE, BASE2K, &mut source);
         let mut res = upload_vec_znx::<BE, Rg>(&start);
-        let seed = source.new_seed();
+        let seed = source.new_secret_seed();
         let refused = refusal(&format!("{case:?}: accepted"), || {
             module.vec_znx_add_noise(
                 case.base2k,
@@ -457,7 +457,7 @@ where
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res).window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                seed,
+                &seed,
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -477,7 +477,7 @@ where
     for case in noise_refusals(module.n()) {
         let mut res = VecZnxBigOwned::<BE, Rg>::alloc(case.degree, COLS, SIZE);
         let before = download_big::<BE, Rg>(&res);
-        let seed = source.new_seed();
+        let seed = source.new_secret_seed();
         let refused = refusal(&format!("{case:?}: accepted"), || {
             module.vec_znx_big_add_noise(
                 case.base2k,
@@ -485,7 +485,7 @@ where
                 &mut res.to_backend_mut().window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                seed,
+                &seed,
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -578,7 +578,7 @@ fn added_digits<BE: TestBackend<Rg>, Rg: Ring>(
     start: i64,
     k: usize,
     noise: Noise,
-    seed: [u8; 32],
+    seed: &SecretSeed,
 ) -> Vec<i64>
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
@@ -607,7 +607,7 @@ fn big_added_digits<BE: TestBackend<Rg>, Rg: Ring>(
     start: i64,
     k: usize,
     noise: Noise,
-    seed: [u8; 32],
+    seed: &SecretSeed,
 ) -> Vec<i64>
 where
     Module<BE>: VecZnxBigAddNoise<BE, Rg>
@@ -688,7 +688,7 @@ where
             let (mut negative, mut positive, mut wide) = (0usize, 0usize, 0usize);
             let mut low_bits = [0usize; 8];
             for _ in 0..rounds {
-                let got = add_noise(module, &start, BASE2K, k, noise, source.new_seed());
+                let got = add_noise(module, &start, BASE2K, k, noise, &source.new_secret_seed());
                 for i in 0..n {
                     for limb in 0..live {
                         assert!(
@@ -768,7 +768,7 @@ where
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut a),
                     col_i,
                     Noise::ENCRYPTION,
-                    source.new_seed(),
+                    &source.new_secret_seed(),
                 );
             }
             assert_two_additions(&download_vec_znx::<BE, Rg>(&a), col_i, k);
@@ -778,14 +778,14 @@ where
     for k in [2 * BASE2K - 3, 2 * BASE2K + 1] {
         let live = k.div_ceil(BASE2K);
         for noise in SEED_CHECKED_NOISES {
-            let seed = source.new_seed();
-            let alone = added_digits(module, 1, live, 0, 0, k, noise, seed);
+            let seed = source.new_secret_seed();
+            let alone = added_digits(module, 1, live, 0, 0, k, noise, &seed);
             assert!(
-                alone == added_digits(module, 3, live + 2, 2, 11, k, noise, seed),
+                alone == added_digits(module, 3, live + 2, 2, 11, k, noise, &seed),
                 "{noise:?}, k = {k}: the draw depends on the destination"
             );
             assert!(
-                alone != added_digits(module, 1, live, 0, 0, k, noise, source.new_seed()),
+                alone != added_digits(module, 1, live, 0, 0, k, noise, &source.new_secret_seed()),
                 "{noise:?}, k = {k}: another seed gave the same draw"
             );
         }
@@ -816,7 +816,7 @@ where
                     &mut a.to_backend_mut(),
                     col_i,
                     Noise::ENCRYPTION,
-                    source.new_seed(),
+                    &source.new_secret_seed(),
                 );
             }
 
@@ -842,14 +842,14 @@ where
     for k in [2 * BASE2K - 3, 2 * BASE2K + 1] {
         let live = k.div_ceil(BASE2K);
         for noise in SEED_CHECKED_NOISES {
-            let seed = source.new_seed();
-            let alone = big_added_digits(module, 1, live, 0, 0, k, noise, seed);
+            let seed = source.new_secret_seed();
+            let alone = big_added_digits(module, 1, live, 0, 0, k, noise, &seed);
             assert!(
-                alone == big_added_digits(module, 3, live + 2, 2, 11, k, noise, seed),
+                alone == big_added_digits(module, 3, live + 2, 2, 11, k, noise, &seed),
                 "{noise:?}, k = {k}: the draw depends on the destination"
             );
             assert!(
-                alone != big_added_digits(module, 1, live, 0, 0, k, noise, source.new_seed()),
+                alone != big_added_digits(module, 1, live, 0, 0, k, noise, &source.new_secret_seed()),
                 "{noise:?}, k = {k}: another seed gave the same draw"
             );
         }
@@ -965,9 +965,9 @@ fn compare_secret<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     // The starts differ, so equal columns after the call show that both sides wrote.
     let start_ref = host_scalar::<Rg>(n, COLS, || source.next_i64());
     let start_test = host_scalar::<Rg>(n, COLS, || source.next_i64());
-    let seed = source.new_seed();
-    let want = fill(module_ref, &start_ref, 1, dist, seed);
-    let got = fill(module_test, &start_test, 1, dist, seed);
+    let seed = source.new_secret_seed();
+    let want = fill(module_ref, &start_ref, 1, dist, &seed);
+    let got = fill(module_test, &start_test, 1, dist, &seed);
     for (side, drawn, start) in [("reference", &want, &start_ref), ("tested", &got, &start_test)] {
         assert_eq!(
             first_difference(drawn.at(0, 0), start.at(0, 0)),
@@ -984,7 +984,7 @@ fn compare_secret<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
 
 /// Asserts that `BinaryProb(1/2)` at degree `n` under `seed` sets coefficient `i` exactly when `w64(S, i mod 256)` of
 /// the stream `S` of `P` for its chunk is below `2^63`.
-fn assert_binary_prob_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: [u8; 32])
+fn assert_binary_prob_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &SecretSeed)
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
@@ -1031,13 +1031,13 @@ pub fn test_scalar_znx_fill_distribution_matches_reference<BR: TestBackend<Rg>, 
     }
 
     match module_ref.prng() {
-        PRNGId::ChaCha8 => assert_binary_prob_law::<ChaCha8, BR, Rg>(module_ref, params.n, source.new_seed()),
+        PRNGId::ChaCha8 => assert_binary_prob_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_secret_seed()),
     }
 }
 
 /// Asserts that `Uniform { bits: 64 }` at degree `n` under `seed` adds to coefficient `i` the signed
 /// `w64(S, i mod 256)` of the stream `S` of `P` for its chunk.
-fn assert_uniform_64_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: [u8; 32])
+fn assert_uniform_64_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &SecretSeed)
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
@@ -1070,9 +1070,9 @@ pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBac
             for (base2k, k) in PLACEMENTS.into_iter().filter(|&(_, k)| fits(noise, k)) {
                 let live = k.div_ceil(base2k);
                 let start = random_digits::<Rg>(n, live + 1, base2k, &mut source);
-                let seed = source.new_seed();
-                let want = add_noise(module_ref, &start, base2k, k, noise, seed);
-                let got = add_noise(module_test, &start, base2k, k, noise, seed);
+                let seed = source.new_secret_seed();
+                let want = add_noise(module_ref, &start, base2k, k, noise, &seed);
+                let got = add_noise(module_test, &start, base2k, k, noise, &seed);
                 let what = format!("{noise:?} at degree {n}, radix {base2k}, precision {k}");
                 written |= assert_matches(&want, &got, &start, live, &what);
             }
@@ -1081,7 +1081,7 @@ pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBac
     }
 
     match module_ref.prng() {
-        PRNGId::ChaCha8 => assert_uniform_64_law::<ChaCha8, BR, Rg>(module_ref, params.n, source.new_seed()),
+        PRNGId::ChaCha8 => assert_uniform_64_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_secret_seed()),
     }
 }
 
@@ -1118,9 +1118,9 @@ pub fn test_vec_znx_big_add_noise_matches_reference<BR: TestBackend<Rg>, BT: Tes
             {
                 let live = k.div_ceil(base2k);
                 let start = random_digits::<Rg>(n, live + 1, base2k, &mut source);
-                let seed = source.new_seed();
-                let want = big_add_noise(module_ref, &start, base2k, k, noise, seed);
-                let got = big_add_noise(module_test, &start, base2k, k, noise, seed);
+                let seed = source.new_secret_seed();
+                let want = big_add_noise(module_ref, &start, base2k, k, noise, &seed);
+                let got = big_add_noise(module_test, &start, base2k, k, noise, &seed);
                 let what = format!("{noise:?} at degree {n}, radix {base2k}, precision {k}");
                 written |= assert_matches(&want, &got, &start, live, &what);
             }

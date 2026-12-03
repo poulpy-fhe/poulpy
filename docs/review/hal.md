@@ -8,7 +8,7 @@
 - **Contracts fix values, not layouts.** A contract states DFT-domain results through `idft` and prepared operands through the polynomial they read as, never a slot order, word type or byte representation.
 - **Rounding is explicit.** A normalizing, rounding or decomposing operation takes an explicit `k` and is defined through `rnd`, ties to even. No other rounding mode is added.
 - **Radix and precision are arguments.** HAL layouts carry no radix or precision: operations reading digits take `base2k` and `k` as parameters. A layout's `size` never changes after construction; fewer limbs go through borrowed views.
-- **Sampling is defined by laws.** A secret or noise operation takes a seed, and its contract fixes the integers it draws by the PRNG's byte stream, the seed, the law and the degree alone, never the radix, the precision or the backend. A PRNG is a type a backend opts into and a module names, and a law reads at most one stream per chunk of coefficients, never one per coefficient.
+- **Sampling is defined by laws.** A secret or noise operation borrows its seed, a `SecretSeed` that its owner erases on drop, and its contract fixes the integers it draws by the PRNG's byte stream, the seed, the law and the degree alone, never the radix, the precision or the backend. A PRNG is a type a backend opts into and a module names, and a law reads at most one stream per chunk of coefficients, never one per coefficient.
 
 ## Kernels and backends
 

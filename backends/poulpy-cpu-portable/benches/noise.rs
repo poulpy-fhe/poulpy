@@ -32,7 +32,7 @@ fn noise(c: &mut Criterion) {
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                     0,
                     noise,
-                    source.new_seed(),
+                    &source.new_secret_seed(),
                 );
                 black_box(&destination);
             })
@@ -46,7 +46,7 @@ fn noise(c: &mut Criterion) {
                 &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                 0,
                 Noise::ENCRYPTION,
-                source.new_seed(),
+                &source.new_secret_seed(),
             );
             black_box(&destination);
         })

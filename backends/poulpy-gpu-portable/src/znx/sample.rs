@@ -14,9 +14,10 @@
 //! fixed size (uniform noise, a Gaussian of bound up to 64, the probability
 //! secrets) run one thread per coefficient, the laws of variable size (a
 //! Gaussian of bound above 64, the block secret) one thread per chunk of
-//! `STREAM_CHUNK` coefficients. A fixed-weight secret draws its positions on
-//! one thread into two bitmaps, which one thread per 64 coefficients writes
-//! out.
+//! `STREAM_CHUNK` coefficients. A fixed-weight secret draws its positions into
+//! two bitmaps by blocks of 64 steps, each block on one thread per bitmap
+//! word then on one thread, and one thread per 64 coefficients writes the
+//! bitmaps out.
 //!
 //! The launchers of secrets and noise wipe their host copy of the key words
 //! once the launch is recorded.
@@ -759,20 +760,85 @@ fn probability_kernel(
     }
 }
 
-/// Exactly `weight` nonzero coefficients at uniform positions, by Floyd's
-/// algorithm on one thread, into two bitmaps of `words` 64-bit words each:
-/// bit `i` of the first is set when coefficient `i` is nonzero, of the second
-/// when it is `-1`. The thread zeroes both, then at each step reads and writes
-/// every word of the first, and of the second under the ternary law, through
-/// a mask, so that its branches and its addresses depend only on the step and
-/// on the rejections of the draws.
+/// Words of the temporary of a fixed-weight draw past its three arrays of
+/// `words` words: the positions of a block's 64 steps, the mask of their
+/// signs and the stream word the next draw starts at.
+const FIXED_WEIGHT_TAIL: u32 = 66;
+
+/// The first step of block `own` of a fixed-weight draw: its steps are the
+/// steps `j` from `n - weight` to `n - 1` whose word `j / 64` is `own`.
+#[cube]
+fn fixed_weight_start(n: u32, weight: u32, own: u32) -> u32 {
+    max(n - weight, 64u32 * own)
+}
+
+/// The number of steps of block `own` of a fixed-weight draw.
+#[cube]
+fn fixed_weight_steps(n: u32, weight: u32, own: u32) -> u32 {
+    min(n, 64u32 * own + 64u32) - fixed_weight_start(n, weight, own)
+}
+
+/// The bit of position `t` in the bitmap word `w`, zero when `t` lies in
+/// another word, without a branch on `t`.
+#[cube]
+fn fixed_weight_bit(w: u32, t: u32) -> u64 {
+    (1u64 << u64::cast_from(t % 64u32)) & (0u64 - u64::cast_from(w == t / 64u32))
+}
+
+/// The words below the own word of block `own` of a fixed-weight draw, one
+/// thread per word: the thread applies the block's steps in order to its word
+/// of the two bitmaps and writes, in its word of the third array, the steps
+/// whose position it found taken. A block writes at or below its own word: a
+/// step `j` takes a position `t <= j`, or `j` when `t` is taken.
+#[cube(launch_unchecked)]
+fn fixed_weight_scan_kernel(bits: &mut [u64], n: u32, words: u32, weight: u32, own: u32, #[comptime] ternary: bool) {
+    let w = ABSOLUTE_POS as u32;
+    if w < own {
+        let negative = bits[(3u32 * words + 64u32) as usize];
+        let mut occupied = bits[w as usize];
+        let mut minus = 0u64;
+        if ternary {
+            minus = bits[(words + w) as usize];
+        }
+        // Bit `b`: the position step `b` drew lies in `w` and was taken.
+        let mut taken = 0u64;
+        for b in 0..fixed_weight_steps(n, weight, own) {
+            let step = u64::cast_from(b);
+            let t = u32::cast_from(bits[(3u32 * words + b) as usize]);
+            let bit = fixed_weight_bit(w, t);
+            taken |= (((occupied & bit) >> u64::cast_from(t % 64u32)) & 1u64) << step;
+            let placed = bit & !occupied;
+            occupied |= placed;
+            minus |= placed & (0u64 - ((negative >> step) & 1u64));
+        }
+        bits[w as usize] = occupied;
+        if ternary {
+            bits[(words + w) as usize] = minus;
+        }
+        bits[(2u32 * words + w) as usize] = taken;
+    }
+}
+
+/// The sequential part of a fixed-weight draw, exactly `weight` nonzero
+/// coefficients at uniform positions by Floyd's algorithm, on one thread. Bit
+/// `i` of the first bitmap of `words` 64-bit words is set when coefficient
+/// `i` is nonzero, of the second when it is `-1`. With `init` the thread
+/// zeroes the temporary and draws the first block. Otherwise it finishes
+/// block `own` after [`fixed_weight_scan_kernel`]: it gathers the steps whose
+/// position was taken, applies the block to its own word, where a taken
+/// position sends the value to `j`, and draws the next block. It draws a
+/// block's positions and signs into the tail of the temporary, which it
+/// zeroes after the last block. Its branches and its addresses depend only on
+/// the steps and on the rejections of the draws.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn fixed_weight_kernel(
+fn fixed_weight_draw_kernel(
     bits: &mut [u64],
     n: u32,
     words: u32,
     weight: u32,
+    own: u32,
+    init: u32,
     k0: u32,
     k1: u32,
     k2: u32,
@@ -784,47 +850,66 @@ fn fixed_weight_kernel(
     #[comptime] ternary: bool,
 ) {
     if ABSOLUTE_POS == 0 {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
-        let mut rng = new_rng();
-        for w in 0..2u32 * words {
-            bits[w as usize] = 0u64;
-        }
-        for j in (n - weight)..n {
-            let t = below_u32(j + 1u32, &mut rng, &key, 0u32);
-            let mut negative = 0u64;
-            if ternary {
-                negative = 0u64 - u64::cast_from(next_u32(&mut rng, &key, 0u32) & 1u32);
+        let tail = 3u32 * words;
+        let mut next = own + 1u32;
+        if init == 1u32 {
+            for w in 0..tail + FIXED_WEIGHT_TAIL {
+                bits[w as usize] = 0u64;
             }
-            let shift = u64::cast_from(t % 64u32);
-            let bit = 1u64 << shift;
-            let word = t / 64u32;
-            // The occupancy word of `t`, read through the mask of every word.
+            next = (n - weight) / 64u32;
+        } else {
+            let start = fixed_weight_start(n, weight, own);
+            let negative = bits[(tail + 64u32) as usize];
             let mut taken = 0u64;
-            for w in 0..words {
-                let hit = 0u64 - u64::cast_from(w == word);
-                let occupied = bits[w as usize];
-                let placed = bit & hit & !occupied;
-                taken |= occupied & hit;
-                bits[w as usize] = occupied | placed;
+            for w in 0..own {
+                taken |= bits[(2u32 * words + w) as usize];
+            }
+            let mut occupied = bits[own as usize];
+            let mut minus = 0u64;
+            if ternary {
+                minus = bits[(words + own) as usize];
+            }
+            for b in 0..fixed_weight_steps(n, weight, own) {
+                let step = u64::cast_from(b);
+                let t = u32::cast_from(bits[(tail + b) as usize]);
+                let bit = fixed_weight_bit(own, t);
+                taken |= (((occupied & bit) >> u64::cast_from(t % 64u32)) & 1u64) << step;
+                // A taken position sends the value to `j`, free: every earlier step wrote below `j`.
+                let moved = (0u64 - ((taken >> step) & 1u64)) & (1u64 << u64::cast_from((start + b) % 64u32));
+                let placed = (bit & !occupied) | moved;
+                occupied |= placed;
+                minus |= placed & (0u64 - ((negative >> step) & 1u64));
+            }
+            bits[own as usize] = occupied;
+            if ternary {
+                bits[(words + own) as usize] = minus;
+            }
+        }
+        if next < words {
+            let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+            let mut rng = rng_at(&key, 0u32, u32::cast_from(bits[(tail + 65u32) as usize]));
+            let start = fixed_weight_start(n, weight, next);
+            let mut negative = 0u64;
+            for b in 0..fixed_weight_steps(n, weight, next) {
+                bits[(tail + b) as usize] = u64::cast_from(below_u32(start + b + 1u32, &mut rng, &key, 0u32));
                 if ternary {
-                    let sign = (words + w) as usize;
-                    bits[sign] |= placed & negative;
+                    negative |= u64::cast_from(next_u32(&mut rng, &key, 0u32) & 1u32) << u64::cast_from(b);
                 }
             }
-            // When `t` was taken the value goes to `j`, free: every earlier step wrote below `j`.
-            let moved = (0u64 - ((taken >> shift) & 1u64)) & (1u64 << u64::cast_from(j % 64u32));
-            bits[(j / 64u32) as usize] |= moved;
-            if ternary {
-                bits[(words + j / 64u32) as usize] |= moved & negative;
+            bits[(tail + 64u32) as usize] = negative;
+            bits[(tail + 65u32) as usize] = u64::cast_from(rng[COUNTER] * 16u32 + rng[NEXT] - 16u32);
+        } else {
+            for w in 0..FIXED_WEIGHT_TAIL {
+                bits[(tail + w) as usize] = 0u64;
             }
         }
     }
 }
 
-/// Overwrites the one-limb column `res` from the bitmaps of
-/// [`fixed_weight_kernel`], one thread per word `w`: each coefficient from
-/// `64 w` to `64 w + 63` below `n` is `1`, `-1` or `0`, written without a
-/// branch on the bits. The thread zeroes the two words it reads.
+/// Overwrites the one-limb column `res` from the bitmaps of a fixed-weight
+/// draw, one thread per word `w`: each coefficient from `64 w` to `64 w + 63`
+/// below `n` is `1`, `-1` or `0`, written without a branch on the bits. The
+/// thread zeroes its word of the three arrays of the temporary.
 #[cube(launch_unchecked)]
 fn fixed_weight_write_kernel(res: &mut [u64], bits: &mut [u64], n: u32, res_base: u32, words: u32) {
     let w = ABSOLUTE_POS as u32;
@@ -833,6 +918,7 @@ fn fixed_weight_write_kernel(res: &mut [u64], bits: &mut [u64], n: u32, res_base
         let negative = bits[(words + w) as usize];
         bits[w as usize] = 0u64;
         bits[(words + w) as usize] = 0u64;
+        bits[(2u32 * words + w) as usize] = 0u64;
         let start = 64u32 * w;
         for b in 0..min(n - start, 64u32) {
             let nonzero = 0u64 - ((occupied >> u64::cast_from(b)) & 1u64);
@@ -1052,34 +1138,59 @@ pub(crate) fn fill_probability<RT: GpuRuntime>(res: &Column, threshold: Option<u
     wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
+/// Bytes of the device temporary [`fill_fixed_weight`] takes at degree `n`:
+/// the two bitmaps and the taken steps, of `ceil(n / 64)` 64-bit words each,
+/// and the tail of a block's draws.
+pub(crate) fn fixed_weight_bytes(n: usize) -> usize {
+    (3 * n.div_ceil(64) + FIXED_WEIGHT_TAIL as usize) * size_of::<u64>()
+}
+
 /// Overwrites the one-limb column `res` with `weight` coefficients `1`
 /// (ternary: `-1` or `1` with probability 1/2, independently) at uniform
 /// positions and zeroes elsewhere. `bits`, a view from the start of its
-/// allocation, holds the two bitmaps of `2 * ceil(n / 64)` 64-bit words,
-/// uninitialized, and is left zeroed.
+/// allocation, holds [`fixed_weight_bytes`] bytes, uninitialized, and is left
+/// zeroed. Each block of 64 steps takes two launches, one thread per word
+/// below its own then one thread, so no launch grows with the weight.
 pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, weight: usize, ternary: bool, seed: &[u8; 32]) {
-    let words = res.n.div_ceil(64);
+    let (n, words) = (res.n, res.n.div_ceil(64));
     assert!(
-        bits.base::<u64>() == 0 && bits.len >= 2 * words * size_of::<u64>(),
-        "the bitmaps of a fixed-weight secret take 2 * ceil(n / 64) words"
+        bits.base::<u64>() == 0 && bits.len >= fixed_weight_bytes(n),
+        "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 66 words"
     );
     let mut k = key(seed);
-    launch!(
-        RT, Label::SampleSecret, 16 * words * (2 * weight + 1), fixed_weight_kernel, (1, RT::GROUP, RT::GROUP);
-        [bits => u64];
-        [
-            res.n as u32,
-            words as u32,
-            weight as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
-        ];
-        [ternary]
-    );
+    let draw = |own: usize, init: bool| {
+        launch!(
+            RT, Label::SampleSecret, 8 * (if init { 3 * words } else { own }) + 1024, fixed_weight_draw_kernel,
+            (1, RT::GROUP, RT::GROUP);
+            [bits => u64];
+            [
+                n as u32,
+                words as u32,
+                weight as u32,
+                own as u32,
+                init as u32,
+                k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
+            ];
+            [ternary]
+        );
+    };
+    draw(0, true);
+    for own in (n - weight) / 64..words {
+        if own > 0 {
+            launch!(
+                RT, Label::SampleSecret, own * 560, fixed_weight_scan_kernel, (own, RT::GROUP, RT::GROUP);
+                [bits => u64];
+                [n as u32, words as u32, weight as u32, own as u32];
+                [ternary]
+            );
+        }
+        draw(own, false);
+    }
     wipe_bytes(bytemuck::bytes_of_mut(&mut k));
     launch!(
-        RT, Label::SampleSecret, words * 32 + res.n * 8, fixed_weight_write_kernel, (words, RT::GROUP, RT::GROUP);
+        RT, Label::SampleSecret, words * 40 + n * 8, fixed_weight_write_kernel, (words, RT::GROUP, RT::GROUP);
         [res.binding => u64, bits => u64];
-        [res.n as u32, res.base, words as u32];
+        [n as u32, res.base, words as u32];
         []
     );
 }

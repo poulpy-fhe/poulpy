@@ -124,7 +124,7 @@ where
                 GLWEToBackendMut::<BE>::to_backend_mut(public).data_mut(),
                 0,
                 flood,
-                source_smudge.new_seed(),
+                &source_smudge.new_secret_seed(),
             );
             self.glwe_normalize_assign(public, &mut scratch_1);
         }

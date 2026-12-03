@@ -395,7 +395,7 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            Source::new([1u8; 32]).new_seed(),
+            &Source::new([1u8; 32]).new_secret_seed(),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -935,7 +935,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
                     l,
                     *pk.dist(),
-                    source_xu.new_seed(),
+                    &source_xu.new_secret_seed(),
                 );
                 module.svp_ppol_prepare(&mut u_prepared.to_backend_mut(), l, &scalar_znx_backend_ref::<BE, Rg>(&u), l);
             }
@@ -972,7 +972,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut big.to_backend_mut(),
                     0,
                     Noise::ENCRYPTION,
-                    source_xe.new_seed(),
+                    &source_xe.new_secret_seed(),
                 );
                 if col == 0 {
                     if size < pk.size() {

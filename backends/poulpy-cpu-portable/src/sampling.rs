@@ -35,7 +35,7 @@ macro_rules! impl_sampling_host {
                 res: &mut ::poulpy_hal::layouts::ScalarZnxBackendMut<'_, $be, Rg>,
                 res_col: usize,
                 dist: ::poulpy_hal::sampling::Distribution,
-                seed: [u8; 32],
+                seed: &::poulpy_hal::source::SecretSeed,
             ) {
                 $crate::scalar_znx_fill_distribution_portable::<P, _, _, _>(res, res_col, dist, seed);
             }
@@ -47,7 +47,7 @@ macro_rules! impl_sampling_host {
                 res: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, $be, Rg>,
                 res_col: usize,
                 noise: ::poulpy_hal::sampling::Noise,
-                seed: [u8; 32],
+                seed: &::poulpy_hal::source::SecretSeed,
             ) {
                 $crate::kernels::vec_znx::vec_znx_add_noise_portable::<P, $be, Rg>(module, base2k, k, res, res_col, noise, seed);
             }
@@ -59,7 +59,7 @@ macro_rules! impl_sampling_host {
                 mut res: &mut ::poulpy_hal::layouts::VecZnxBigBackendMut<'_, $be, Rg>,
                 res_col: usize,
                 noise: ::poulpy_hal::sampling::Noise,
-                seed: [u8; 32],
+                seed: &::poulpy_hal::source::SecretSeed,
             ) {
                 $big_kernel(module, base2k, k, &mut res, res_col, noise, seed);
             }
