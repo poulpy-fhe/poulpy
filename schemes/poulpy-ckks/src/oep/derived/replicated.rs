@@ -136,6 +136,8 @@ where
     let log_budget = checked_log_budget_sub(OP, a.log_budget(), ctx.to.consumed)?;
     ensure_landing(OP, res, log_budget, ctx.log_delta)?;
     let (mut x, mut scratch) = wide_stage(OP, module, &*res, a, ctx, &ctx.to, keys, scratch)?;
+    // The map lands the `k` values of `a` on the period `kR`, which the label of `a` may understate.
+    x.set_log_sparsity(ctx.trace_levels - ctx.layout.log_r());
     x.set_slot_layout(SlotLayout::Replicated(ctx.layout));
     ckks_round_landing(OP, module, res, &x, ctx.log_delta, &mut scratch)
 }
