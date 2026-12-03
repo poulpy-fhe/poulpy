@@ -18,6 +18,7 @@ pub mod derived;
 pub mod embed;
 pub mod mat_znx;
 pub mod reim;
+pub mod sampling;
 pub mod serialization;
 pub mod svp;
 pub mod transfer;

@@ -650,10 +650,14 @@ impl BigWordHadamardProduct for $rayon {
     }
 }
 
+$crate::__private::poulpy_cpu_portable::impl_sampling_host!($rayon, fft64);
+
 unsafe impl<Rg: Ring> $crate::__private::poulpy_hal::oep::HalScalarZnxImpl<Rg> for $rayon
 where
     Self: HalVecZnxImpl<Rg>,
-{}
+{
+    $crate::__private::poulpy_cpu_portable::hal_impl_scalar_znx!(Rg);
+}
 unsafe impl<Rg: Ring> $crate::__private::poulpy_hal::oep::HalMatZnxImpl<Rg> for $rayon
 where
     Self: HalVecZnxImpl<Rg>,
@@ -1221,6 +1225,8 @@ where
             &mut scratch,
         )
     }
+
+    $crate::__private::poulpy_cpu_portable::hal_impl_vec_znx_big_add_noise!(Rg);
 }
 unsafe impl<Rg: Ring> HalSvpImpl<Rg> for $rayon
 where

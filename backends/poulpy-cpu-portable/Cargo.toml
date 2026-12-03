@@ -33,7 +33,6 @@ dashu-int = {workspace = true}
 bytemuck = {workspace = true}
 rand = {workspace = true}
 rand_distr = {workspace = true}
-rand_core = {workspace = true}
 
 [package.metadata.docs.rs]
 all-features = true
@@ -139,4 +138,3 @@ required-features = ["enable-core"]
 [[bench]]
 name = "noise"
 harness = false
-required-features = ["enable-core"]

@@ -39,10 +39,7 @@ mod mhe;
 mod normalize;
 mod ntt;
 mod ring;
-#[cfg(feature = "enable-core")]
 mod sampling;
-#[cfg(feature = "enable-core")]
-mod scalar_znx_fill;
 mod zq;
 
 #[cfg(feature = "enable-core")]
@@ -56,10 +53,8 @@ pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};
 pub use ring::OracleRing;
+pub use sampling::gaussian_thresholds;
 pub use zq::{ZqModulusOracle, ZqOracle};
 
 #[cfg(feature = "enable-ckks")]
 pub use ckks_fft::EncodingFft;
-
-#[cfg(feature = "enable-core")]
-pub(crate) use scalar_znx_fill::ScalarZnxFill;

@@ -1,10 +1,11 @@
 use poulpy_hal::{
     api::{
-        ModuleN, ScratchArenaTakeScalarZnx, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft,
-        SvpApplyDftToDftAssign, VecZnxAddAssign, VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftApply, VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource,
-        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
-        VecZnxSubAssign, VecZnxSubNegateAssign, VecZnxZero, VmpApplyDftToDft, VmpApplyDftToDftTmpBytes,
+        ModuleN, ScalarZnxFillDistribution, ScratchArenaTakeScalarZnx, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig,
+        ScratchArenaTakeVecZnxDft, SvpApplyDftToDftAssign, VecZnxAddAssign, VecZnxAddNoise, VecZnxBigAddNoise,
+        VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftApply,
+        VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxNormalize,
+        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign, VecZnxSubNegateAssign, VecZnxZero, VmpApplyDftToDft,
+        VmpApplyDftToDftTmpBytes,
     },
     layouts::{
         Backend, Module, Ring, ScalarZnxToBackendMut, ScratchArena, Standard, VecZnx, VecZnxBigToBackendMut,
@@ -16,7 +17,7 @@ use poulpy_hal::{
 
 use crate::layouts::operand_degree;
 use crate::{
-    GLWEFill, GetDistribution, Noise, ScalarZnxFillDistribution, VecZnxAddNoise, VecZnxBigAddNoise,
+    GLWEFill, GetDistribution, Noise,
     dist::Distribution,
     layouts::{
         Base2K, Degree, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
@@ -518,7 +519,7 @@ where
             let (mut u, scratch_1) = scratch.take_scalar_znx_scratch(n, rank);
             let (mut u_dft, scratch_1) = scratch_1.take_vec_znx_dft_scratch(n, rank, 1);
             for l in 0..rank {
-                self.scalar_znx_fill_distribution(&mut u.to_backend_mut(), l, dist, source_xu);
+                self.scalar_znx_fill_distribution(&mut u.to_backend_mut(), l, dist, source_xu.new_seed());
                 self.vec_znx_dft_apply(
                     1,
                     0,
@@ -545,7 +546,14 @@ where
                     if i > 0 || body_noise {
                         // The product keeps only leading whole limbs of the key. Add
                         // fresh error at the selected grid, then normalize once.
-                        self.vec_znx_big_add_noise(base2k, k_sample.as_usize(), &mut ci_big, 0, Noise::ENCRYPTION, source_xe);
+                        self.vec_znx_big_add_noise(
+                            base2k,
+                            k_sample.as_usize(),
+                            &mut ci_big,
+                            0,
+                            Noise::ENCRYPTION,
+                            source_xe.new_seed(),
+                        );
                     }
 
                     if let Some((pt, col)) = &pt
@@ -683,7 +691,14 @@ where
         }
 
         // c[0] += e
-        self.vec_znx_add_noise(base2k, k, &mut c0.to_backend_mut(), 0, Noise::ENCRYPTION, source_xe);
+        self.vec_znx_add_noise(
+            base2k,
+            k,
+            &mut c0.to_backend_mut(),
+            0,
+            Noise::ENCRYPTION,
+            source_xe.new_seed(),
+        );
 
         // c[0] += m if col = 0
         if let Some((pt, col)) = &pt

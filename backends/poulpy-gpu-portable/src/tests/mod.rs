@@ -149,6 +149,23 @@ backend_test_suite! {
     }
 }
 
+// No `_matches_reference` comparison: the device draws one keystream per coefficient, not the chunk streams of the
+// sampling laws, so its values differ from those of every CPU backend.
+backend_test_suite! {
+    mod sampling,
+    backend = super::Gpu,
+    params = TestParams { size: 1 << 12, base2k: 50, n: 1 << 12 },
+    tests = {
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
+    }
+}
+
 cross_backend_test_suite! {
     mod vec_znx_dft,
     backend_ref = poulpy_cpu_portable::NTT4x30Portable,

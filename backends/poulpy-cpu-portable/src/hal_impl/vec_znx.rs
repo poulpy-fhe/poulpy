@@ -182,6 +182,44 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
         ) {
             <Self as HalVecZnxDefault<$ring>>::vec_znx_fill_uniform_source_default(module, base2k, k, res, res_col, source)
         }
+
+        fn vec_znx_add_noise(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            base2k: usize,
+            k: usize,
+            res: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>,
+            res_col: usize,
+            noise: ::poulpy_hal::sampling::Noise,
+            seed: [u8; 32],
+        ) {
+            match module.prng() {
+                ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<
+                    ::poulpy_hal::prng::ChaCha8,
+                    $ring,
+                >>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed),
+            }
+        }
+    };
+}
+
+/// HAL `ScalarZnx` methods.
+#[macro_export]
+macro_rules! hal_impl_scalar_znx {
+    ($ring:ty) => {
+        fn scalar_znx_fill_distribution(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::ScalarZnxBackendMut<'_, Self, $ring>,
+            res_col: usize,
+            dist: ::poulpy_hal::sampling::Distribution,
+            seed: [u8; 32],
+        ) {
+            match module.prng() {
+                ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<
+                    ::poulpy_hal::prng::ChaCha8,
+                    $ring,
+                >>::scalar_znx_fill_distribution(module, res, res_col, dist, seed),
+            }
+        }
     };
 }
 

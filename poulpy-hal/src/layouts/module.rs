@@ -1,9 +1,11 @@
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, checked_product, vec_znx_alloc_zeroed};
+use crate::prng::{PRNG, PRNGId};
 use crate::{
     GALOIS_GENERATOR_ROTATION,
-    api::{ModuleLogN, ModuleN},
+    api::{ModuleLogN, ModuleN, ModuleNew},
+    oep::HalSamplingImpl,
 };
 
 mod sealed {
@@ -390,6 +392,7 @@ pub const MAX_RING_DEGREE: u64 = 1 << 17;
 pub struct Module<B: Backend> {
     ptr: NonNull<B::Handle>,
     n: u64,
+    prng: PRNGId,
     _marker: PhantomData<B>,
 }
 
@@ -457,6 +460,17 @@ impl<B: Backend> Module<B> {
         crate::api::ModuleNew::new(n)
     }
 
+    /// Creates a backend module for ring degree `N` whose sampling operations follow the PRNG `P`.
+    pub fn with_prng<P: PRNG>(n: u64) -> Self
+    where
+        Self: ModuleNew<B>,
+        B: HalSamplingImpl<P>,
+    {
+        let mut module = <Self as ModuleNew<B>>::new(n);
+        module.prng = P::ID;
+        module
+    }
+
     /// Creates a module from a [`NonNull`] backend handle.
     ///
     /// # Safety
@@ -474,6 +488,7 @@ impl<B: Backend> Module<B> {
         Self {
             ptr,
             n,
+            prng: PRNGId::ChaCha8,
             _marker: PhantomData,
         }
     }
@@ -491,6 +506,7 @@ impl<B: Backend> Module<B> {
         Self {
             ptr: NonNull::new(ptr).expect("null module ptr"),
             n,
+            prng: PRNGId::ChaCha8,
             _marker: PhantomData,
         }
     }
@@ -506,6 +522,12 @@ impl<B: Backend> Module<B> {
     #[inline]
     pub fn n(&self) -> usize {
         self.n as usize
+    }
+
+    /// Returns the PRNG the sampling operations of this module follow.
+    #[inline]
+    pub fn prng(&self) -> PRNGId {
+        self.prng
     }
 
     /// Same as [`Self::n`].
@@ -571,8 +593,8 @@ impl<B: Backend> Module<B> {
     where
         Other: Backend<Handle = B::Handle>,
     {
-        // Safety: Module is #[repr(C)] and only contains an optional NonNull<Handle>,
-        // a u64, and a ZST PhantomData. When `Handle` matches, the layout is identical.
+        // Safety: Module is #[repr(C)] and only contains a NonNull<Handle>,
+        // a u64, a PRNGId, and a ZST PhantomData. When `Handle` matches, the layout is identical.
         unsafe { &*(self as *const Self as *const Module<Other>) }
     }
 

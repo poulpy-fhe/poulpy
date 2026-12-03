@@ -1,14 +1,14 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxRotateAssign},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxRotateAssign},
     layouts::{Module, ScalarZnx, ScratchOwned, Standard, ZnxViewMut},
     source::Source,
     test_suite::TestParams,
 };
 
+use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::layouts::prepared::GGSWPreparedToBackendRef;
 use crate::test_suite::poisoned_scratch;
-use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
     GGSWEncryptSk, GGSWExternalProduct, GGSWNoise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
@@ -90,7 +90,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             let k: usize = 1;
@@ -241,7 +241,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             let k: usize = 1;

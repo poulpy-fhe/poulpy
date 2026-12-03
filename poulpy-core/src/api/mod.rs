@@ -12,9 +12,6 @@
 //! - `noise` -- runtime noise measurement helpers for ciphertexts.
 //! - `operations` -- arithmetic helpers, packing, trace, and tensoring.
 //! - `preparation` -- allocation and preparation of prepared ciphertexts and keys.
-//! - `sampling` -- in-place sampling of secret distributions into a `ScalarZnx`
-//!   column and of `Noise` samples over `ceil(k / base2k)` limbs of a
-//!   `VecZnx` / `VecZnxBig` column.
 //! - `secret` -- sampling, preparation, tensoring and LWE/GLWE conversion of secrets.
 //!
 //! Scheme authors can program against these traits directly. Execution is
@@ -35,7 +32,6 @@ mod linear_transformation;
 mod noise;
 mod operations;
 mod preparation;
-mod sampling;
 mod secret;
 mod transfer;
 
@@ -53,6 +49,5 @@ pub use linear_transformation::*;
 pub use noise::*;
 pub use operations::*;
 pub use preparation::*;
-pub use sampling::*;
 pub use secret::*;
 pub use transfer::*;

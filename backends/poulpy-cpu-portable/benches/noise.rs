@@ -2,10 +2,11 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use poulpy_core::{Noise, VecZnxAddNoise};
 use poulpy_cpu_portable::FFT64Portable;
 use poulpy_hal::{
+    api::VecZnxAddNoise,
     layouts::{Module, VecZnxToBackendMut},
+    sampling::Noise,
     source::Source,
 };
 
@@ -31,7 +32,7 @@ fn noise(c: &mut Criterion) {
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                     0,
                     noise,
-                    &mut source,
+                    source.new_seed(),
                 );
                 black_box(&destination);
             })
@@ -45,7 +46,7 @@ fn noise(c: &mut Criterion) {
                 &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                 0,
                 Noise::ENCRYPTION,
-                &mut source,
+                source.new_seed(),
             );
             black_box(&destination);
         })

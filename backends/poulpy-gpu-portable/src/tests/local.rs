@@ -1305,15 +1305,14 @@ fn device_keystream_is_chacha8() {
 /// shifts none, one bit and a full digit less one; both destinations, `i64`
 /// and `i128`, start from other content, and the other column and the limb
 /// past the precision stay unchanged.
-#[cfg(feature = "enable-core")]
 #[test]
 #[expect(
     clippy::needless_range_loop,
     reason = "a limb and a coefficient index the model, the before and the after layouts at once"
 )]
 fn device_noise_matches_its_host_model() {
-    use poulpy_core::{Noise, oep::SamplingImpl};
     use poulpy_cpu_portable::kernels::noise::gaussian_cumulative_table_portable;
+    use poulpy_hal::{oep::HalSamplingImpl, prng::ChaCha8, sampling::Noise};
     use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
     use rand_core::Rng;
 
@@ -1403,7 +1402,7 @@ fn device_noise_matches_its_host_model() {
                 // `i64` limbs: two columns, one limb past the precision.
                 let before = coefficients(n * 2 * (size + 1), &mut fill);
                 let mut small = VecZnx::from_data(Gpu::from_host_bytes(&before), n, 2, size + 1);
-                Gpu::vec_znx_add_noise(
+                <Gpu as HalSamplingImpl<ChaCha8, Standard>>::vec_znx_add_noise(
                     module,
                     base2k,
                     k,
@@ -1432,7 +1431,15 @@ fn device_noise_matches_its_host_model() {
                     2,
                     size + 1,
                 );
-                Gpu::vec_znx_big_add_noise(module, base2k, k, &mut big.to_backend_mut(), 1, noise, seed);
+                <Gpu as HalSamplingImpl<ChaCha8, Standard>>::vec_znx_big_add_noise(
+                    module,
+                    base2k,
+                    k,
+                    &mut big.to_backend_mut(),
+                    1,
+                    noise,
+                    seed,
+                );
                 let after: Vec<i128> = bytemuck::pod_collect_to_vec(&Gpu::to_host_bytes(big.data()));
                 let old: Vec<i128> = bytemuck::pod_collect_to_vec(&before);
                 for limb in 0..=size {

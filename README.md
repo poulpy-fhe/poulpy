@@ -142,13 +142,13 @@ checks reference forwarding and dispatch through custom core methods; the
 
 A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` ship theirs as functions generic over the backend type; a backend instantiates them with a macro and a parameter set, and inherits the conformance checks.
 
-`poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
+`poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, sampling, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
 
 `poulpy-core` provides complementary checks:
 
 * `core_backend_test_suite!` checks scheme correctness by encrypting, operating, decrypting and comparing residual noise against the analytic bound. Verification reads coefficients, so it is host-only.
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
-* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair with identical sampled inputs. Optional controlled-sampling support handles backends with different random streams.
+* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair with identical sampled inputs. Backends that follow the sampling laws of `poulpy-hal` draw them from the same seeds; optional controlled-sampling support handles a backend whose draws differ.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 

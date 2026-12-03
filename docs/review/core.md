@@ -26,7 +26,7 @@
 
 - **Mutable access clears noise.** Every mutable accessor of a noise-carrying layout clears the estimate before handing out storage, so an output keeps one only when its body sets it.
 - **Honest estimates.** An estimate the model cannot compute is positive infinity, never a guess.
-- **Sampling contract.** A sampler validates its law, radix, precision and placement before drawing, draws one child seed from its source, writes only its column, and returns values fixed by seed, degree, law, precision and radix alone, sampled from the exact law.
+- **Sampling goes through hal.** Core holds no sampler: it draws secrets and noise through hal's sampling operations, each call taking a child seed of the caller's source, and masks through hal's fills.
 - **Refuse unusable secrets.** Encryption and key generation refuse, before any draw or write, a secret or key they cannot run on (no distribution set, a zero law). They never judge its security.
 - **Compressed forms mirror the unprepared ones.** A compressed encryption draws and stores entry for entry as its unprepared form, and decompression restores every metadata field.
 

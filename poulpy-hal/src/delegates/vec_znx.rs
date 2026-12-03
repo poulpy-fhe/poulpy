@@ -1,6 +1,6 @@
 use crate::{
     api::{
-        VecZnxAdd, VecZnxAddAssign, VecZnxAddScalarAssign, VecZnxAutomorphism, VecZnxAutomorphismAssign,
+        VecZnxAdd, VecZnxAddAssign, VecZnxAddNoise, VecZnxAddScalarAssign, VecZnxAutomorphism, VecZnxAutomorphismAssign,
         VecZnxAutomorphismAssignTmpBytes, VecZnxCIEmbed, VecZnxCITrace, VecZnxCopy, VecZnxFillUniformSource,
         VecZnxFillUniformSourceAll, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxLsh, VecZnxLshAdd,
         VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes, VecZnxMulXpMinusOne, VecZnxMulXpMinusOneAssign,
@@ -14,6 +14,7 @@ use crate::{
         VecZnxToBackendMut,
     },
     oep::{HalVecZnxCIImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
+    sampling::Noise,
     source::Source,
 };
 
@@ -529,5 +530,20 @@ impl_vec_znx_delegate!(
         R: VecZnxToBackendMut<B, Rg>,
     {
         B::vec_znx_fill_uniform_source_all(self, base2k, k, res, source);
+    }
+);
+
+impl_vec_znx_delegate!(
+    VecZnxAddNoise<B, Rg>,
+    fn vec_znx_add_noise(
+        &self,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: [u8; 32],
+    ) {
+        B::vec_znx_add_noise(self, base2k, k, res, res_col, noise, seed);
     }
 );

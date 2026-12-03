@@ -7,6 +7,7 @@ use poulpy_hal::api::{
 use poulpy_hal::layouts::{
     ConjugateInvariant, HostDataRef, Ring, ScratchOwned, Standard, SvpPPolOwned, VecZnxBigOwned, VecZnxDftOwned, VmpPMatOwned,
 };
+use poulpy_hal::prng::{ChaCha8, PRNGId};
 use poulpy_hal::test_suite::TestBackend;
 use poulpy_hal::{AlignedBuf, backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
@@ -34,6 +35,12 @@ mod libm_tests;
 mod linear_transformation_batch;
 #[cfg(feature = "enable-core")]
 mod product_step_hooks;
+
+#[test]
+fn module_reports_its_prng() {
+    assert_eq!(Module::<FFT64Portable>::new(64).prng(), PRNGId::ChaCha8);
+    assert_eq!(Module::<FFT64Portable>::with_prng::<ChaCha8>(64).prng(), PRNGId::ChaCha8);
+}
 
 /// A square's constant coefficient has mean `(2n - 1) * 2^(2K) / 12` on the conjugate-invariant ring: one radix past
 /// the model's, it exceeds `Q/2` by itself.
@@ -743,28 +750,63 @@ backend_test_suite! {
     }
 }
 
-// Gated on `enable-core`, like `core_impl`, which implements the noise seam for both portable backends.
-#[cfg(feature = "enable-core")]
 backend_test_suite! {
-    mod sampling_core,
+    mod sampling_ntt4x30,
     backend = crate::NTT4x30Portable,
-    // the core suite computes at the module degree, no sweep
+    // the suite computes at the module degree, no sweep
     params = TestParams { size: 1<<12, base2k: 12, n: 1<<12 },
     tests = {
-        test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-        test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
     }
 }
 
-#[cfg(feature = "enable-core")]
 backend_test_suite! {
-    mod sampling_core_fft64,
+    mod sampling_fft64,
     backend = crate::FFT64Portable,
-    // the core suite computes at the module degree, no sweep
+    // the suite computes at the module degree, no sweep
     params = TestParams { size: 1<<12, base2k: 17, n: 1<<12 },
     tests = {
-        test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-        test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
+    }
+}
+
+cross_backend_test_suite! {
+    mod sampling_reference_fft64,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
+    backend_test = crate::FFT64Portable,
+    params = TestParams { size: 1<<11, base2k: 17, n: 1<<11 },
+    tests = {
+        test_scalar_znx_fill_distribution_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_matches_reference,
+        test_vec_znx_add_noise_matches_reference => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_matches_reference,
+        test_vec_znx_big_add_noise_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_matches_reference,
+    }
+}
+
+cross_backend_test_suite! {
+    mod sampling_reference_ntt4x30,
+    backend_ref = poulpy_cpu_oracle::NTT4x30Oracle,
+    backend_test = crate::NTT4x30Portable,
+    params = TestParams { size: 1<<11, base2k: 12, n: 1<<11 },
+    tests = {
+        test_scalar_znx_fill_distribution_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_matches_reference,
+        test_vec_znx_add_noise_matches_reference => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_matches_reference,
+        test_vec_znx_big_add_noise_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_matches_reference,
     }
 }
 
@@ -916,10 +958,10 @@ fn test_glwe_public_key_rank1_golden() {
     use poulpy_core::test_suite::noise::encryption::glwe_public_key_rank1_digests;
     use poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples;
     use poulpy_cpu_oracle::test_suite::{ControlledSamplingFFT64Oracle, ControlledSamplingNTT4x30Oracle};
-    // Pins the discrete-Gaussian sampler and PNM3 component-noise wire format.
+    // Pins the sampling laws and the PNM3 component-noise wire format.
     // Digests cover the public key, encryption of a message, and encryption of zero.
-    const FFT64: [u64; 3] = [10730429572768833744, 6552976574473435114, 2808201506074398554];
-    const NTT4X30: [u64; 3] = [4602341734208517830, 18313272238932549559, 6020135798703935868];
+    const FFT64: [u64; 3] = [18130075420525033960, 15217094135631367529, 12507534388962931150];
+    const NTT4X30: [u64; 3] = [4446630691424306922, 6044187650749404339, 10730610874496680393];
     assert_eq!(
         (
             glwe_public_key_rank1_digests::<_, Standard>(&Module::<FFT64Portable>::new(256), 17),
@@ -989,7 +1031,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,
@@ -1034,7 +1075,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,
@@ -1729,7 +1769,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,
@@ -1776,7 +1815,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,

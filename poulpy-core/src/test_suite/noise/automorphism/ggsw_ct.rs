@@ -1,15 +1,15 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphismAssign},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphismAssign},
     layouts::{Module, ScalarZnx, ScratchOwned, Standard},
     source::Source,
     test_suite::TestParams,
 };
 
+use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::layouts::LWEInfos;
 use crate::layouts::prepared::{GGLWEToGGSWKeyPreparedToBackendRef, GLWEAutomorphismKeyPreparedToBackendRef};
 use crate::test_suite::poisoned_scratch;
-use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
     GGSWAutomorphism, GGSWEncryptSk, GGSWNoise, GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
@@ -156,7 +156,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
             let mut pt_scalar_backend = upload_scalar_znx::<BE, Standard>(&pt_scalar);
             let mut ct_in = upload_ggsw(module, &ct_in_template);
@@ -349,7 +349,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
             let mut pt_scalar_backend = upload_scalar_znx::<BE, Standard>(&pt_scalar);
             let mut ct = upload_ggsw(module, &ct_template);

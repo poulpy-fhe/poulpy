@@ -8,14 +8,16 @@ use std::marker::PhantomData;
 use poulpy_hal::{
     layouts::{
         CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant, MatZnxBackendRef,
-        Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef,
-        VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef,
-        ZnxView, ZnxViewMut, assert_dense,
+        Module, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut,
+        VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
+        VmpPMatBackendRef, ZnxView, ZnxViewMut, assert_dense,
     },
     oep::{
-        HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl,
-        HalVecZnxMonomialImpl, HalVmpImpl,
+        HalCnvImpl, HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxBigImpl,
+        HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl,
     },
+    prng::{ChaCha8, PRNGId},
+    sampling::{Distribution, Noise},
     source::Source,
 };
 
@@ -53,8 +55,23 @@ fn switch_ring(res: &mut [i64], a: &[i64]) {
     }
 }
 
-unsafe impl<F: DFTFamily, Rg: OracleRing> poulpy_hal::oep::HalScalarZnxImpl<Rg> for Oracle<F> {}
-unsafe impl<F: DFTFamily, Rg: OracleRing> poulpy_hal::oep::HalMatZnxImpl<Rg> for Oracle<F> {}
+unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
+    fn scalar_znx_fill_distribution(
+        module: &Module<Self>,
+        res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
+        res_col: usize,
+        dist: Distribution,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+            }
+        }
+    }
+}
+
+unsafe impl<F: DFTFamily, Rg: OracleRing> HalMatZnxImpl<Rg> for Oracle<F> {}
 
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
     fn vec_znx_zero(_module: &Module<Self>, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize) {
@@ -261,6 +278,22 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         if !k.is_multiple_of(base2k) {
             let mask = !0i64 << (base2k - k % base2k);
             res.at_mut(res_col, size - 1).iter_mut().for_each(|x| *x &= mask);
+        }
+    }
+
+    fn vec_znx_add_noise(
+        module: &Module<Self>,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, Self, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
         }
     }
 }
@@ -541,6 +574,22 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
     ) {
         assert_dense(a, "vec_znx_big_automorphism_assign");
         apply_poly(a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+    }
+
+    fn vec_znx_big_add_noise(
+        module: &Module<Self>,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+        }
     }
 }
 

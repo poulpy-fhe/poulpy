@@ -1,10 +1,10 @@
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::{
     api::{
-        ScalarZnxAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDft, SvpPPolAlloc, SvpPPolPrepare,
-        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign,
-        VecZnxDftAlloc, VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
-        VmpApplyDftToDftTmpBytes,
+        ScalarZnxAlloc, ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDft, SvpPPolAlloc,
+        SvpPPolPrepare, VecZnxAddNoise, VecZnxBigAddNoise, VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigNormalize,
+        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VmpApplyDftToDftTmpBytes,
     },
     layouts::{
         Module, PrepareHint, ReaderFrom, Ring, ScratchOwned, SvpPPolToBackendMut, SvpPPolToBackendRef, ToOwnedDeep,
@@ -22,7 +22,7 @@ use crate::test_suite::refusal::{assert_refused_untouched, glwe_state};
 use crate::{
     GLWECompressedEncryptSk, GLWEDecompress, GLWEDecrypt, GLWEEncryptPk, GLWEEncryptPkSmudged, GLWEEncryptSk, GLWEFill,
     GLWENoise, GLWENormalize, GLWEPublicKeyCompressedGenerate, GLWEPublicKeyDecompress, GLWEPublicKeyGenerate, GLWESub,
-    GetDistribution, GetDistributionMut, Noise, ScalarZnxFillDistribution, VecZnxAddNoise, VecZnxBigAddNoise,
+    GetDistribution, GetDistributionMut, Noise,
     api::{GLWEPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
     dist::Distribution,
     encryption::DEFAULT_SIGMA_XE,
@@ -395,7 +395,7 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            &mut Source::new([1u8; 32]),
+            Source::new([1u8; 32]).new_seed(),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -931,7 +931,12 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
             let mut u = module.scalar_znx_alloc(n, rank);
             let mut u_prepared = module.svp_ppol_alloc(n, rank, PrepareHint::Reuse);
             for l in 0..rank {
-                module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut u), l, *pk.dist(), &mut source_xu);
+                module.scalar_znx_fill_distribution(
+                    &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
+                    l,
+                    *pk.dist(),
+                    source_xu.new_seed(),
+                );
                 module.svp_ppol_prepare(&mut u_prepared.to_backend_mut(), l, &scalar_znx_backend_ref::<BE, Rg>(&u), l);
             }
 
@@ -967,7 +972,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut big.to_backend_mut(),
                     0,
                     Noise::ENCRYPTION,
-                    &mut source_xe,
+                    source_xe.new_seed(),
                 );
                 if col == 0 {
                     if size < pk.size() {

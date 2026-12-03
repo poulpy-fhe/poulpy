@@ -8,9 +8,9 @@
 //! Arithmetic fixtures use arbitrary canonical coefficients to stress carries,
 //! widths and poisoned outputs. Mutation variants and each backend's advertised
 //! scratch are checked independently. Encryption tests require identical realized
-//! draws, using matching streams or an optional controlled-sampling adapter.
-//! Same-seed byte equality is not required by the sampling contract; distribution
-//! and source-consumption checks remain separate.
+//! draws: backends that follow the sampling laws of [`poulpy_hal::api`] draw them
+//! from the same seeds, and a backend whose draws differ runs under the optional
+//! controlled-sampling adapter.
 //!
 //! The [`super::noise`] suite additionally checks scheme noise bounds. Backend
 //! crates register these contract suites for their supported implementations.

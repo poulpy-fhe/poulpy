@@ -18,9 +18,9 @@
 //! other core operations. The polynomial-evaluation schedule composes the
 //! caller's `GLWEFactoredOps` arithmetic policy, which owns scheme precision and rounding.
 //!
-//! A family's supertraits are exactly the OEP families, core, sampling or HAL, that
+//! A family's supertraits are exactly the OEP families, core or HAL, that
 //! its default bodies dispatch through, each listed even when another implies it, as
-//! `EncryptionImpl: SamplingImpl + HalVecZnxImpl + GLWENormalizeImpl + SecretImpl`,
+//! `EncryptionImpl: HalVecZnxImpl + GLWENormalizeImpl + SecretImpl`,
 //! so a default reaches each constituent through the backend's selection with no
 //! bound on the module. A family that only a reference body composes bounds that
 //! reference instead, as `GLWEAutomorphismReference` bounds the module by
@@ -31,7 +31,7 @@
 //! `impl_*_reference_full!` macros implement a backend's `*Impl` family with the
 //! available reference algorithms and derived defaults. Purely derived families
 //! have `impl_*_derived_full!` macros. [`crate::impl_core_reference_full!`] selects
-//! the provided implementations for all core families except [`SamplingImpl`] and
+//! the provided implementations for all core families except
 //! the families without a ring parameter: the standard-only families (LWE conversion,
 //! LWE key switching, the encryption, preparation and decompression of the LWE keys,
 //! packing, GLWE/GGSW rotate, `mul_xp_minus_one`), whose traits take standard-ring
@@ -40,7 +40,7 @@
 //! conjugate-invariant operand, and whose degree switch and conjugate-invariant key
 //! encryption and preparation take standard ones.
 //!
-//! Every other family, [`SamplingImpl`] included, takes the operand ring as its trait
+//! Every other family takes the operand ring as its trait
 //! parameter and is implemented once per ring. Its opt-in macro implements both rings
 //! with `($be)` and one ring with `($be, $ring)`; `docs/guides/layering-contract.md`
 //! describes both arms and a per-ring override.
@@ -88,8 +88,8 @@
 //! and metadata with a caller-selected validated backend, allowing one backend
 //! to bootstrap another through transitive validation.
 //! Each backend prepares its own objects and uses its own advertised scratch
-//! budget. Sampling streams may differ between backends; randomized parity tests
-//! control sampled values separately.
+//! budget. A backend whose draws are not those the sampling laws fix is
+//! compared on controlled sampled values.
 
 mod automorphism;
 mod ci_conversion;
@@ -104,7 +104,6 @@ mod keyswitching;
 mod linear_transformation;
 mod operations;
 mod preparation;
-mod sampling;
 mod secret;
 
 pub use automorphism::*;
@@ -121,10 +120,9 @@ pub use keyswitching::*;
 pub use linear_transformation::*;
 pub use operations::*;
 pub use preparation::*;
-pub use sampling::*;
 pub use secret::*;
 
-/// Forwards every core family except sampling, the standard-only families (LWE conversion,
+/// Forwards every core family except the standard-only families (LWE conversion,
 /// LWE key switching, the LWE key encryption, preparation and decompression, packing,
 /// GLWE/GGSW rotate, `mul_xp_minus_one`) and the conjugate-invariant conversions.
 ///

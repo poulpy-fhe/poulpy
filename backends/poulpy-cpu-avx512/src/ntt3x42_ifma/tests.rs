@@ -202,8 +202,28 @@ mod ntt3x42_ifma_tests {
         params = TestParams { size: 1<<12, base2k: 50, n: 1<<12 },
         tests = {
             test_vec_znx_fill_uniform => poulpy_hal::test_suite::vec_znx::test_vec_znx_fill_uniform,
-            test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-            test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+            test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+            test_scalar_znx_fill_distribution_refusals =>
+                poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+            test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+            test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+            test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+            test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
+        }
+    }
+
+    // Emulation caps the swept degree at one chunk of 256 coefficients; a native run sweeps several chunks.
+    cross_backend_test_suite! {
+        mod sampling_reference,
+        backend_ref = crate::NTT4x30Avx512,
+        backend_test = crate::NTT3x42Ifma,
+        params = crate::tests::bounded_emulation_params(TestParams { size: 1<<11, base2k: 50, n: 1<<11 }, 256),
+        tests = {
+            test_scalar_znx_fill_distribution_matches_reference =>
+                poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_matches_reference,
+            test_vec_znx_add_noise_matches_reference => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_matches_reference,
+            test_vec_znx_big_add_noise_matches_reference =>
+                poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_matches_reference,
         }
     }
 

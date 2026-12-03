@@ -1,20 +1,23 @@
 //! Optional FFT64 comparison adapter, on both rings, for controlled encryption parity.
 //!
-//! The generic parity suite and sample provider live in `poulpy-core`; callers
-//! may select this adapter, another adapter, or backends with matching streams.
+//! The generic parity suite and sample provider live in `poulpy-core`. The
+//! adapter serves a tested backend whose draws are not those the sampling laws
+//! fix; callers may select it, another adapter, or, for a backend that follows
+//! the laws, a backend that follows them too.
 use super::ControlledSamplingFFT64Portable;
-use poulpy_core::{
-    Distribution, Noise,
-    oep::SamplingImpl,
-    test_suite::parity::controlled_sampling::{add_noise_samples, scalar_samples},
+use poulpy_core::test_suite::parity::controlled_sampling::{add_noise_samples, scalar_samples};
+use poulpy_hal::{
+    layouts::*,
+    oep::HalSamplingImpl,
+    prng::PRNG,
+    sampling::{Distribution, Noise},
 };
-use poulpy_hal::layouts::*;
 
 // Safety: these test comparison backends copy distribution-correct draws from
 // the backend under test and mutate only the selected coefficient/limb column.
 macro_rules! impl_controlled_sampling {
     ($($be:ty),+) => {$(
-        unsafe impl<Rg: Ring> SamplingImpl<Rg> for $be {
+        unsafe impl<P: PRNG, Rg: Ring> HalSamplingImpl<P, Rg> for $be {
             fn scalar_znx_fill_distribution(
                 _: &Module<Self>,
                 res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
@@ -65,9 +68,9 @@ mod tests {
     }
     // Safety: forwarding to the same correct samplers with a bijection on seeds
     // preserves their distribution, buffer bounds, and per-backend determinism.
-    unsafe impl<Rg: Ring> SamplingImpl<Rg> for DifferentSamplingFFT64Portable
+    unsafe impl<P: PRNG, Rg: Ring> HalSamplingImpl<P, Rg> for DifferentSamplingFFT64Portable
     where
-        FFT64Portable: SamplingImpl<Rg>,
+        FFT64Portable: HalSamplingImpl<P, Rg>,
     {
         fn scalar_znx_fill_distribution(
             module: &Module<Self>,
@@ -76,7 +79,13 @@ mod tests {
             dist: Distribution,
             seed: [u8; 32],
         ) {
-            FFT64Portable::scalar_znx_fill_distribution(module.reinterpret(), res, col, dist, changed_seed(seed));
+            <FFT64Portable as HalSamplingImpl<P, Rg>>::scalar_znx_fill_distribution(
+                module.reinterpret(),
+                res,
+                col,
+                dist,
+                changed_seed(seed),
+            );
         }
         fn vec_znx_add_noise(
             module: &Module<Self>,
@@ -87,7 +96,15 @@ mod tests {
             noise: Noise,
             seed: [u8; 32],
         ) {
-            FFT64Portable::vec_znx_add_noise(module.reinterpret(), base2k, k, res, col, noise, changed_seed(seed));
+            <FFT64Portable as HalSamplingImpl<P, Rg>>::vec_znx_add_noise(
+                module.reinterpret(),
+                base2k,
+                k,
+                res,
+                col,
+                noise,
+                changed_seed(seed),
+            );
         }
         fn vec_znx_big_add_noise(
             module: &Module<Self>,
@@ -98,7 +115,7 @@ mod tests {
             noise: Noise,
             seed: [u8; 32],
         ) {
-            FFT64Portable::vec_znx_big_add_noise(
+            <FFT64Portable as HalSamplingImpl<P, Rg>>::vec_znx_big_add_noise(
                 module.reinterpret(),
                 base2k,
                 k,

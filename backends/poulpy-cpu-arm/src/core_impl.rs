@@ -110,7 +110,7 @@ impl_glwe_tensoring_reference_full!(NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]
 impl_gglwe_product_digits_strided_reference_full!(FFT64NeonRayon);
 
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64Neon, fft64);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64Neon);
 ::poulpy_core::impl_conversion_reference_full!(super::FFT64Neon);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::FFT64Neon);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::FFT64Neon);
@@ -121,7 +121,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64Neon, fft64);
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::FFT64Neon);
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30Neon, ntt4x30);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30Neon);
 ::poulpy_core::impl_conversion_reference_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::NTT4x30Neon);
@@ -133,7 +133,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30Neon, ntt4x30);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::NTT4x30Neon);
 #[cfg(feature = "enable-rayon")]
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64NeonRayon, fft64);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_conversion_reference_full!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
@@ -155,7 +155,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64NeonRayon, fft64);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30NeonRayon, ntt4x30);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_conversion_reference_full!(super::NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]

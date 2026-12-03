@@ -129,7 +129,7 @@ pub mod source {
     pub use poulpy_hal::source::*;
 }
 
-pub use scalar_znx_fill::ScalarZnxFill;
+pub use scalar_znx_fill::scalar_znx_fill_distribution_portable;
 
 pub use fft64::FFT64Portable;
 pub use ntt4x30::{NTT4x30Portable, NTT4x30PortableHandle};
