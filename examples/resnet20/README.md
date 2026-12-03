@@ -11,7 +11,15 @@ cargo run --release -p poulpy-resnet20 --features enable-cuda --bin encrypted_in
 cargo run --release -p poulpy-resnet20 --bin plain_accuracy -- 10
 ```
 
-Without `enable-cuda`, `encrypted_inference` runs on the CPU, about 100 seconds per image on one core.
+Without a feature, `encrypted_inference` runs on the portable CPU backend, about 100 seconds per image on one core.
+With `enable-ifma` it runs on the AVX-512 IFMA backend and its Rayon pool, about 20 seconds per image on one core:
+
+```sh
+RUSTFLAGS="-C target-feature=+avx2,+fma,+avx512f,+avx512ifma,+avx512vl,+bmi2,+adx" \
+    cargo run --release -p poulpy-resnet20 --features enable-ifma --bin encrypted_inference -- 10
+```
+
+The three servers run the same circuit on the same keys: the feature picks the backend at compile time.
 
 One full inference against the cleartext network is also a test, left out of the default run:
 

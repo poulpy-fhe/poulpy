@@ -1,7 +1,7 @@
 //! Encrypted ResNet-20 inference on the first images of the CIFAR-10 test batch, `encrypted_inference [images]`. Ten
-//! are built in; the crate's README gets the others. The server runs on the CPU, or on the GPU with the `enable-cuda`
-//! feature, which records the whole circuit once as a graph. Each image is compared with the cleartext forward pass
-//! that uses the same polynomial ReLU.
+//! are built in; the crate's README gets the others. The server runs on the CPU, on AVX-512 IFMA and Rayon with the
+//! `enable-ifma` feature, or on the GPU with the `enable-cuda` feature, which records the whole circuit once as a graph.
+//! Each image is compared with the cleartext forward pass that uses the same polynomial ReLU.
 
 use std::time::{Duration, Instant};
 

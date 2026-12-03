@@ -26,11 +26,14 @@ pub use server::Server;
 
 /// The client's backend, which holds the secret.
 pub type Host = NTT4x30Portable;
-/// The server's backend: the CPU, or the GPU with the `enable-cuda` feature.
-#[cfg(not(feature = "enable-cuda"))]
+/// The server's backend: the portable CPU backend, the AVX-512 IFMA backend on its Rayon pool with the `enable-ifma`
+/// feature, or the GPU with the `enable-cuda` feature, which wins over `enable-ifma`.
+#[cfg(not(any(feature = "enable-cuda", feature = "enable-ifma")))]
 pub type ServerBackend = NTT4x30Portable;
 #[cfg(feature = "enable-cuda")]
 pub type ServerBackend = poulpy_gpu_portable::NTT4x30Cuda;
+#[cfg(all(feature = "enable-ifma", not(feature = "enable-cuda")))]
+pub type ServerBackend = poulpy_cpu_avx512::NTT3x42IfmaRayon;
 
 /// The bootstrapping keys, as the client generates them.
 pub type KeySet = BootstrappingKeySet<<Host as Backend>::OwnedBuf, i64>;
