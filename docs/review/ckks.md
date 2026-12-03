@@ -35,7 +35,7 @@
 
 ## Plaintexts and numerics
 
-- **One value per coefficient.** Encoders and decoders take exactly one value per coefficient or slot of the plaintext's layout and refuse any other count. A non-finite or out-of-range value is rejected before any write.
+- **Exact value counts.** Encoders and decoders take exactly the number of values their layout defines, one per coefficient or slot, or per distinct slot of a replicated layout, and refuse any other count. A non-finite or out-of-range value is rejected before any write.
 - **Byte-identical setup.** Encoding, decoding and setup constants are byte-identical on every backend and platform. Setup math goes through `CKKSFloat`, never platform math, and irrational constants never pass through `f64`.
 
 ## Plans, bootstrapping and presets
