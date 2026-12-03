@@ -15,7 +15,6 @@
 - **Degree embedding is declared.** Only the operand slots a contract names accept an operand of smaller degree, bit for bit equal to the embedded dense operand and at no extra cost.
 - **Calls are logically synchronous.** A backend defers execution only under the synchronization contract of `poulpy-hal/docs/backend_safety_contract.md`, where every new backend capability or obligation is stated. Library code never relies on `synchronize`.
 - **Zero-copy needs a marker.** A buffer moves between backends without a copy only under a layout-compatibility marker, an `unsafe` claim of byte-identical buffers for every shape on both rings, backed by tests.
-- **New required methods are breaking.** A new required OEP method or family, or a new argument an overridable method reads, is `**Breaking:**` and says what out-of-tree backends must add.
 
 ## Tests
 

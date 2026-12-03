@@ -43,6 +43,6 @@ Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU c
 
 - **Backend crates instantiate.** A backend crate hand-writes tests only for its own kernels, constants and plumbing, each against an independent definition over shapes reaching every branch (tails, edges, empty sizes).
 - **Overridden kernel traits have a shared check.** A kernel trait that backends override has a bit-exact check in the shared suite, called for every implementing type.
-- **Probes prove dispatch.** An OEP method a composition must reach has a counting probe on a test-only backend, asserting that the composition enters it and that its query includes the probe's extra scratch.
+- **Probes prove dispatch.** An OEP method a composition must reach has a counting probe on a test-only backend, asserting that the composition enters it, that a call the API rejects never does, and that its query includes the probe's extra scratch when the probed body has a query.
 - **Twins cross their floors.** Every split of a twin is reached by a parity test whose size crosses its parallel floor, on a pool the test installs.
 - **Emulated lanes.** A test meant for a filtered or emulated lane carries a name its filter selects and a degree its budget affords.

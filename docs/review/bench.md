@@ -8,5 +8,5 @@ Rules for `poulpy-bench` and the bench binaries of the backend crates.
 - **Only the call is timed.** Setup happens before the timed closure, which allocates nothing: it calls the operation, then `module.synchronize()`.
 - **Real operands.** Every operand the call reads holds backend-filled or uploaded data inside the operation's contract domain, canonical where the operation reads digits, with exactly the keys the call looks up and layouts from the sweep point. Scratch is sized from the queries.
 - **Unlisted runners never run.** Every runner is in a table, every table runs from a target, and tiers are filters of one sweep.
-- **Verified before timed.** A runner with a precision contract checks its first result against the documented bound, and a property a runner asserts is also pinned by a test of the owning crate.
+- **Verified before timed.** A runner with a precision contract checks a result against the documented bound before its timing loop, and a property a runner asserts is also pinned by a test of the owning crate.
 - **Claims cite registered runners.** A performance claim cites ids of a registered runner run through a backend binary, with machine and parameters.

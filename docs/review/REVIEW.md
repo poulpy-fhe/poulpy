@@ -4,7 +4,7 @@ Entry point for reviewing a poulpy diff: the one file a review needs to be given
 
 ## Files to read
 
-Read `workspace.md`, then each file the diff selects, all in full:
+Read `workspace.md` and the layering model it relies on, `docs/guides/layering-contract.md`, then each file the diff selects, all in full:
 
 - `hal.md`: `poulpy-hal/` or a backend crate.
 - `core.md`: `poulpy-core/`.

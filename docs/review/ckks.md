@@ -9,20 +9,20 @@
 
 ## Errors and validation
 
-- **Typed refusals.** A condition the caller can fix returns a `CKKSCompositionError` carrying the invoked public method as `op`, and a new variant exists only for a condition callers branch on. Invariants and backend failures are the untyped internal error, and setup adds context to an error without flattening it into a string.
-- **Validate, stamp, then work.** A fallible body checks every term, output and key, then stamps, then computes.
+- **Typed refusals.** A condition the caller can fix returns a `CKKSCompositionError` carrying as `op` the public method that raises it, never a private helper, and a new variant exists only for a condition callers branch on. Scratch shortfalls, invariants and backend failures are the untyped internal error, and setup adds context to an error without flattening it into a string.
+- **Validate, stamp, then work.** A fallible body checks the structure of every term and output (degrees, layouts, scales), then keys and budget, then stamps, then computes.
 - **Plans validate once.** A plan or setup type validates at construction and makes invalid shapes unrepresentable; its evaluators re-check only what depends on runtime operands.
 
 ## Degree, ring and keys
 
-- **Any degree up to the module's.** Operations take ciphertexts of any degree up to the module's, and take temporaries, Galois elements and slot counts at the operand's degree, from the ring's queries, never a standard-ring formula.
+- **Any degree up to the module's.** Operations take ciphertexts of any degree up to the module's, and take temporaries, Galois elements and slot counts at the operand's degree, from the ring's queries, never a standard-ring formula. A plan compiled at one degree refuses operands of another.
 - **Standard-only by need.** A family is standard-only when it needs complex slots or standard-ring automorphisms.
 - **Keys at the decomposed `k`.** Keys are sized, checked and looked up at the `k` the switch decomposes, and a pipeline validates every key before any work.
-- **Key sets from the schedule.** A key-consuming pipeline derives its Galois elements from the schedule it evaluates, never a hand-kept list, and the identity rotation looks up no key.
+- **Key sets from the schedule.** A key-consuming pipeline derives its Galois elements from the schedule it evaluates, never a hand-kept list, and a rotation by the identity looks up no Galois key.
 
 ## Metadata
 
-- **Every operation stamps everything.** Every operation, overrides included, stamps `k`, radix, rank, scale, slot kind and sparsity. The budget is always derived as `k - log_delta`, never stored.
+- **Every operation stamps everything.** Every operation, overrides included, stamps every metadata field of its output. The budget is always derived as `k - log_delta`, never stored.
 - **No rescale operation.** Products rescale through the convolution offset, results land at `res.k()`, and rounding is the one precision reduction.
 - **One formula per accounting rule.** Offsets, budgets and scales each come from one shared helper, fused paths included, never re-derived at a call site.
 - **Stamp before the rounding write.** Offsets are computed against the pre-stamp `res`, and the final metadata is stamped before any step rounds into `res`.
@@ -35,14 +35,13 @@
 
 ## Plaintexts and numerics
 
-- **One value per coefficient.** Encoders and decoders take exactly one value per coefficient or slot and refuse any other count. A non-finite or out-of-range value is rejected before any write.
+- **One value per coefficient.** Encoders and decoders take exactly one value per coefficient or slot of the plaintext's layout and refuse any other count. A non-finite or out-of-range value is rejected before any write.
 - **Byte-identical setup.** Encoding, decoding and setup constants are byte-identical on every backend and platform. Setup math goes through `CKKSFloat`, never platform math, and irrational constants never pass through `f64`.
 
 ## Plans, bootstrapping and presets
 
 - **One API per step.** A bootstrap flavour is a plan setting, never a method. A step's doc says what it does according to the plan and links it; routes and parameters are documented once, on the plan's types.
 - **One generator, one model.** Every homomorphic DFT factor comes from one generator, and key layouts, entry checks and the `k` of each stage derive from one model, so a route change updates them together.
-- **Entry checks.** A composition checks before any work what its steps would refuse, and stamps nothing itself.
 - **`consumed_bits`.** Every compiled plan or approximation exposes the budget its evaluation consumes, which the evaluation checks before any write.
 - **Presets.** A public preset states its measured precision, derives its key shapes from their use, takes the modulus bound of each secret from core's security tables, and is pinned by a test.
 
