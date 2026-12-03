@@ -250,6 +250,8 @@ unsafe impl HalModuleImpl for NTT3x42IfmaRayon {
     }
 }
 
+poulpy_cpu_portable::impl_sampling_host!(NTT3x42IfmaRayon, ntt4x30);
+
 unsafe impl poulpy_hal::oep::HalVecZnxMonomialImpl for NTT3x42IfmaRayon {
     poulpy_cpu_portable::hal_impl_vec_znx_monomial!();
 }
@@ -260,7 +262,13 @@ unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for NTT3x42IfmaRayon {
 
 unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for NTT3x42IfmaRayon {}
 
-unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT3x42IfmaRayon where Self: HalVecZnxImpl<Rg> {}
+unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT3x42IfmaRayon
+where
+    Self: HalVecZnxImpl<Rg>,
+{
+    poulpy_cpu_portable::hal_impl_scalar_znx!(Rg);
+}
+
 unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for NTT3x42IfmaRayon where Self: HalVecZnxImpl<Rg> {}
 
 unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for NTT3x42IfmaRayon

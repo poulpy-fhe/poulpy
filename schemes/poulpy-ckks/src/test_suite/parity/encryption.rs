@@ -1,5 +1,5 @@
 //! Encryption parity given identical realized draws. The caller selects both
-//! backends and, when their streams differ, installs a controlled-sampling adapter.
+//! backends and, when their draws differ, installs a controlled-sampling adapter.
 use super::{arithmetic::layout, helpers::*};
 use crate::{CKKSInfos, SlotLayout, SlotsKind, oep::CKKSEncryptionImpl, shaping::ShapingUnit, test_suite::CKKSTestParams};
 use poulpy_core::{Distribution, GLWEFill, GLWESecretPreparedFactory, GetDistributionMut, layouts::*};
@@ -100,9 +100,10 @@ where
     (results, sources)
 }
 
-/// Both backends must receive identical draws, either through matching streams
-/// or a caller-installed controlled-sampling scope. Equal seeds alone do not
-/// establish that condition. Each backend prepares the same secret independently.
+/// Both backends must receive identical draws: backends that follow the sampling
+/// laws of [`poulpy_hal::api`] draw them from equal seeds, and a backend whose
+/// draws differ runs under a caller-installed controlled-sampling scope. Each
+/// backend prepares the same secret independently.
 pub fn test_encryption_parity<BR, BT, Rg: Ring>(params: CKKSTestParams, module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: Backend<ZnxWord = i64> + CKKSEncryptionImpl<Rg>,

@@ -3,7 +3,9 @@ use poulpy_hal::{
         Module, Ring, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
         VecZnxBigBackendRef,
     },
-    oep::HalVecZnxBigImpl,
+    oep::{HalSamplingImpl, HalVecZnxBigImpl},
+    prng::{ChaCha8, PRNGId},
+    sampling::Noise,
 };
 
 use super::operand::{
@@ -267,5 +269,21 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_automorphism_assign");
         let Some(a) = big_column_mut(a, a_col) else { return };
         permute_assign(module, &a, automorphism_map::<R>(k));
+    }
+
+    fn vec_znx_big_add_noise(
+        module: &Module<Self>,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        noise: Noise,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+        }
     }
 }

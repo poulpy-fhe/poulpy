@@ -35,7 +35,7 @@ use crate::oep::{
     AutomorphismImpl, DecryptionImpl, GGLWECopyImpl, GGLWEExternalProductImpl, GGLWEKeyswitchImpl, GGLWEProductDigitsStridedImpl,
     GGSWConversionImpl, GGSWCopyImpl, GGSWExternalProductImpl, GGSWKeyswitchImpl, GLWEAddImpl, GLWECopyImpl,
     GLWEExternalProductImpl, GLWEKeyswitchImpl, GLWEMulPlainImpl, GLWENegateImpl, GLWENormalizeImpl, GLWEShiftImpl, GLWESubImpl,
-    GLWETensoringImpl, SamplingImpl, SecretImpl,
+    GLWETensoringImpl, SecretImpl,
 };
 use crate::{
     GLWEDecrypt, GLWENoise,
@@ -80,7 +80,6 @@ pub trait TestBackend<Rg: Ring = Standard>:
     + DecryptionImpl<Rg>
     + GGSWConversionImpl<Rg>
     + AutomorphismImpl<Rg>
-    + SamplingImpl<Rg>
     + SecretImpl<Rg>
 where
     Self: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -112,7 +111,6 @@ where
         + DecryptionImpl<Rg>
         + GGSWConversionImpl<Rg>
         + AutomorphismImpl<Rg>
-        + SamplingImpl<Rg>
         + SecretImpl<Rg>,
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,

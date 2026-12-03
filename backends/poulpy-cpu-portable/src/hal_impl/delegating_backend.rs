@@ -182,7 +182,13 @@ macro_rules! impl_fft64_delegating_backend {
             crate::fft64_ring_arith_ci!();
         }
 
-        unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for $be where Self: HalVecZnxImpl<Rg> {}
+        unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for $be
+        where
+            Self: HalVecZnxImpl<Rg>,
+        {
+            crate::hal_impl_scalar_znx!(Rg);
+        }
+
         unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for $be where Self: HalVecZnxImpl<Rg> {}
 
         unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for $be

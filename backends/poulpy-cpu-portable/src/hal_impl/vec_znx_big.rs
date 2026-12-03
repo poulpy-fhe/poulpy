@@ -223,6 +223,32 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
             let mut scratch = scratch.borrow();
             <Self as $defaults<$ring>>::vec_znx_big_automorphism_assign_default(module, k, &mut res, res_col, &mut scratch);
         }
+
+        $crate::hal_impl_vec_znx_big_add_noise!($ring);
+    };
+}
+
+/// HAL `vec_znx_big_add_noise`, dispatched on the module's PRNG.
+#[macro_export]
+macro_rules! hal_impl_vec_znx_big_add_noise {
+    ($ring:ty) => {
+        fn vec_znx_big_add_noise(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            base2k: usize,
+            k: usize,
+            res: &mut ::poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, $ring>,
+            res_col: usize,
+            noise: ::poulpy_hal::sampling::Noise,
+            seed: [u8; 32],
+        ) {
+            match module.prng() {
+                ::poulpy_hal::prng::PRNGId::ChaCha8 => {
+                    <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::ChaCha8, $ring>>::vec_znx_big_add_noise(
+                        module, base2k, k, res, res_col, noise, seed,
+                    )
+                }
+            }
+        }
     };
 }
 

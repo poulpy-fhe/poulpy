@@ -32,7 +32,7 @@ public API → delegates → backend *Impl
 | `delegates` | Dispatches public operations through the backend's `*Impl` traits. |
 | `oep` | Defines backend hooks, derived defaults and explicit opt-in macros. |
 | `reference` | Reusable algorithms built from HAL operations. |
-| `test_suite` | Shared parity, sampling and scheme/noise tests instantiated by backend crates. |
+| `test_suite` | Shared parity and scheme/noise tests instantiated by backend crates. |
 
 Core follows HAL's distinction between reference and derived implementations.
 `GLWERotateReference` rotates each ciphertext polynomial through HAL.
@@ -57,9 +57,10 @@ Parity compares caller-selected backends on the same logical inputs. A validated
 backend can bootstrap another for the same operations and parameter ranges.
 Each backend prepares its own keys and allocates its own
 advertised scratch budget; tests compare integer results and metadata, never
-opaque prepared bytes. Sampling allows backend-specific random streams. Seeded
-reproducibility and statistical contracts are tested separately from encryption
-composition parity using controlled sampled inputs.
+opaque prepared bytes. Secrets and noise are drawn by the sampling operations of
+`poulpy-hal`, whose laws fix the values a seed gives, and its sampling suite
+tests them. Encryption composition parity compares backends that follow the laws
+directly, and uses controlled sampled inputs for a backend whose draws differ.
 
 ## Layouts
 
@@ -187,7 +188,7 @@ Concrete backend crates instantiate the noise/sampling suite through
 `backend_ref` and `backend_test` types, and `core_parity_test_suite!` runs on
 the conjugate-invariant ring with `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
 Core also supplies optional [controlled-sampling support](src/test_suite/parity/controlled_sampling.rs) for
-comparisons between backends with different random streams. Callers supply any
+comparisons with a backend whose draws are not those the sampling laws fix. Callers supply any
 sampling adapters needed by their selected pair.
 The [backend guide](docs/core-contracts.md) describes the implementation and
 testing requirements.

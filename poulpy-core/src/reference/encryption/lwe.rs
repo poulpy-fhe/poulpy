@@ -1,14 +1,14 @@
 use poulpy_hal::{
     api::{
-        ScratchArenaTakeVecZnxBig, VecZnxBigBytesOf, VecZnxBigInnerSum, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
-        VecZnxBigScalarProduct, VecZnxBigSubSmallNegateAssign, VecZnxFillUniformSource,
+        ScratchArenaTakeVecZnxBig, VecZnxBigAddNoise, VecZnxBigBytesOf, VecZnxBigInnerSum, VecZnxBigNormalize,
+        VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSubSmallNegateAssign, VecZnxFillUniformSource,
     },
     layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBigToBackendRef},
     source::Source,
 };
 
 use crate::{
-    Distribution, LWEFillMask, Noise, VecZnxBigAddNoise,
+    Distribution, LWEFillMask, Noise,
     layouts::{LWEInfos, LWEPlaintextToBackendRef, LWESecretToBackendRef, LWEToBackendMut},
 };
 
@@ -140,7 +140,14 @@ where
                 self.vec_znx_big_sub_small_negate_assign(&mut tmp_scalar, 0, &pt.data, 0);
 
                 // tmp_scalar = m - <mask, sk> + e
-                self.vec_znx_big_add_noise(base2k, res.k().as_usize(), &mut tmp_scalar, 0, Noise::ENCRYPTION, source_xe);
+                self.vec_znx_big_add_noise(
+                    base2k,
+                    res.k().as_usize(),
+                    &mut tmp_scalar,
+                    0,
+                    Noise::ENCRYPTION,
+                    source_xe.new_seed(),
+                );
 
                 // Normalize into res.body.
                 {

@@ -152,10 +152,11 @@ appropriate. Diagonals sit at the degree of their period on every backend, below
 a backend's minimum degree too, so their storage compares as is. The tested buffers remain opaque; the harness uses explicit
 transfers instead of `HostDataRef`/`HostDataMut` bounds.
 
-Encryption parity needs identical realized random draws. Matching seeds alone
-do not guarantee this when samplers differ. Supply matching streams or a
-controlled-sampling comparison adapter; retain the separate sampling contract
-tests and independent mathematical conformance suite.
+Encryption parity needs identical realized random draws. Backends that follow
+the sampling laws of `poulpy-hal` draw them from the same seeds; a backend whose
+draws differ is compared through a controlled-sampling comparison adapter. The
+sampling tests of `poulpy-hal` and the independent mathematical conformance
+suite run separately.
 
 Register `ckks_determinism_test_suite!(mod <name>, backend = <type>)` for each
 backend type, adding `, f32` when the type encodes in `f32`. It checks the

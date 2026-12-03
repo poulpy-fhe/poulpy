@@ -47,8 +47,8 @@ per family and ring:
   `impl_<family>_derived_full!`, an empty `unsafe impl`. Each crate has one
   umbrella, `impl_<crate>_reference_full!`, that expands to its family macros;
   those of poulpy-core and poulpy-ckks cover the families serving both rings
-  that their docs list, the backend adding the rest (core's sampling, the
-  scalar-generic CKKS families) and the standard-only and cross-ring ones.
+  that their docs list, the backend adding the rest (the scalar-generic CKKS
+  families) and the standard-only and cross-ring ones.
 - **A hand-written `unsafe impl` of the family.** It implements the methods it
   replaces, forwards the other required methods and their `_tmp_bytes` queries
   to the reference, and keeps the derived defaults.

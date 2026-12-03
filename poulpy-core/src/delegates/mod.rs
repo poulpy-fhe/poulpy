@@ -16,5 +16,4 @@ mod keyswitching;
 mod linear_transformation;
 mod operations;
 mod preparation;
-mod sampling;
 mod secret;

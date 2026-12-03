@@ -1,13 +1,13 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, Ring, ScalarZnx, ScratchOwned, ZnxViewMut},
     source::Source,
     test_suite::TestParams,
 };
 
+use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
-use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
     GGSWCompressedEncryptSk, GGSWDecompress, GGSWEncryptPk, GGSWEncryptSk, GGSWNoise, GLWEPublicKeyGenerate,
     api::{GGSWPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
@@ -58,7 +58,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -148,7 +148,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -335,7 +335,7 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));

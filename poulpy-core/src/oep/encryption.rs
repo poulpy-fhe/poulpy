@@ -16,13 +16,13 @@ use crate::{
         compressed::{GLWEPublicKeyCompressedSeedMut, GLWEPublicKeyCompressedToBackendMut},
         prepared::{GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef},
     },
-    oep::{GLWENormalizeImpl, SamplingImpl, SecretImpl},
+    oep::{GLWENormalizeImpl, SecretImpl},
 };
 
 /// Backend-provided encryption, key generation and mask sampling.
 ///
-/// Methods that sample draw through [`SamplingImpl`], whose streams are the backend's own, so a body is
-/// reproduced given the same sampled values.
+/// Methods that sample draw through the HAL sampling operations, whose draws the sampling laws of
+/// [`poulpy_hal::api`] fix, so a body is reproduced given the same sources.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
@@ -31,7 +31,7 @@ use crate::{
 /// The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
-    Backend + SamplingImpl<Rg> + HalVecZnxImpl<Rg> + GLWENormalizeImpl<Rg> + SecretImpl<Rg>
+    Backend + HalVecZnxImpl<Rg> + GLWENormalizeImpl<Rg> + SecretImpl<Rg>
 {
     /// Reproduces
     /// [`glwe_fill_mask_from_source_reference`](crate::reference::encryption::GLWEFillReference::glwe_fill_mask_from_source_reference)

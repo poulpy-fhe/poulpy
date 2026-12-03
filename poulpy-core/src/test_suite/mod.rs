@@ -20,11 +20,10 @@ pub mod keys;
 pub mod noise;
 pub mod parity;
 pub(crate) mod refusal;
-pub mod sampling;
 pub mod serialization;
 pub mod step_hooks;
 
-/// Registers the core noise and sampling suites for `backend`, at every swept degree.
+/// Registers the core noise suites for `backend`, at every swept degree.
 ///
 /// A test generic over the ring is called as `<test>::<backend, ring>(&TestParams, &Module<backend>)`, `ring` being
 /// optional and `::poulpy_hal::layouts::Standard` by default. A test without a ring parameter is called as
@@ -145,7 +144,6 @@ macro_rules! core_backend_test_suite {
                     $crate::test_suite::noise::encryption::test_glwe_automorphism_key_encrypt_sk_rejects_unset_secret,
                 glwe_tensor_key_encrypt_sk_rejects_unset_secret =>
                     $crate::test_suite::noise::encryption::test_glwe_tensor_key_encrypt_sk_rejects_unset_secret,
-                scalar_znx_fill_distribution => $crate::test_suite::sampling::test_scalar_znx_fill_distribution,
                 glwe_base2k_conv => $crate::test_suite::noise::test_glwe_base2k_conversion,
                 glwe_mul_relinearize_sum_rejects_no_pairs =>
                     $crate::test_suite::noise::glwe_tensor::test_glwe_mul_relinearize_sum_rejects_no_pairs,

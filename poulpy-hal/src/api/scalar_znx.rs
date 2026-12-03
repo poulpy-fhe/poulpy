@@ -1,4 +1,7 @@
-use crate::layouts::{Backend, ConjugateInvariant, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, Standard};
+use crate::{
+    layouts::{Backend, ConjugateInvariant, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, Standard},
+    sampling::Distribution,
+};
 
 /// Substitution `X -> X^k` on a column of a scalar vector.
 ///
@@ -46,5 +49,27 @@ pub trait ScalarZnxCIEmbed<B: Backend> {
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, B, ConjugateInvariant>,
         a_col: usize,
+    );
+}
+
+/// Filling of a column with a secret drawn from a seed.
+///
+/// ```text
+/// op         scalar_znx_fill_distribution(res, res_col, dist, seed)
+/// class      basis
+/// mutation   out-of-place
+/// definition for 0 <= i < res.n(), res[res_col,0,i] = secret(dist, seed, res.n())[i]; the other columns of res are untouched
+/// domain     res: a ScalarZnx of any degree, which the module degree does not bound; res_col < res.cols(); dist: TernaryFixed(h) or BinaryFixed(h) with h <= res.n(), TernaryProb(p) or BinaryProb(p) with p in [0, 1], BinaryBlock(b) with b >= 1 dividing res.n(), or ZERO; seed: 32 bytes
+/// ensures    res[res_col] holds the secret that dist, seed, res.n() and the module's PRNG fix; nothing else enters the draw
+/// test       test_scalar_znx_fill_distribution, test_scalar_znx_fill_distribution_refusals, test_scalar_znx_fill_distribution_matches_reference
+/// ```
+pub trait ScalarZnxFillDistribution<B: Backend, Rg: Ring = Standard> {
+    /// Writes the secret that `dist` and `seed` fix into `res[res_col]`.
+    fn scalar_znx_fill_distribution(
+        &self,
+        res: &mut ScalarZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        dist: Distribution,
+        seed: [u8; 32],
     );
 }

@@ -3460,7 +3460,6 @@ dependencies = [
  "poulpy-core",
  "poulpy-hal",
  "poulpy-mhe",
- "rand 0.10.3",
  "rand_distr",
 ]
 
@@ -3485,7 +3484,6 @@ dependencies = [
  "poulpy-libm",
  "poulpy-mhe",
  "rand 0.10.3",
- "rand_core 0.10.1",
  "rand_distr",
 ]
 

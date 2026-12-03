@@ -5,10 +5,11 @@
 //! the seed is the key and the coefficient's index the stream. A draw thus
 //! depends on the seed, the degree, the law and the placement only, never on
 //! the column, the other columns, the allocated limbs or the destination's
-//! content, as `SamplingImpl` requires. The laws are those of the portable
-//! samplers: the cumulative table of a Gaussian of bound up to 64, the exact
-//! rejection sampler of Canonne, Kamath and Steinke (2020) above, on
-//! fixed-width integers, and uniform noise and secrets drawn exactly.
+//! content, as `HalSamplingImpl` requires. The values are the device's own,
+//! not those the sampling laws fix. A Gaussian of bound up to 64 is drawn by
+//! its cumulative table, one above by the exact rejection sampler of Canonne,
+//! Kamath and Steinke (2020) on fixed-width integers, and uniform noise and
+//! secrets exactly.
 
 use cubecl::prelude::*;
 
@@ -903,7 +904,16 @@ pub(crate) fn fill_block<RT: GpuRuntime>(res: &Column, block: usize, seed: &[u8;
 
 /// The first `words` words of keystream `stream` under `seed`, for the test
 /// that the generator is ChaCha8.
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        feature = "enable-cuda",
+        feature = "enable-hip",
+        feature = "enable-metal",
+        feature = "enable-vulkan",
+        feature = "enable-wgpu"
+    )
+))]
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
 fn keystream_kernel(
@@ -928,7 +938,16 @@ fn keystream_kernel(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        feature = "enable-cuda",
+        feature = "enable-hip",
+        feature = "enable-metal",
+        feature = "enable-vulkan",
+        feature = "enable-wgpu"
+    )
+))]
 pub(crate) fn keystream<RT: GpuRuntime>(seed: &[u8; 32], stream: u32, words: usize) -> Vec<u32> {
     let out = crate::runtime::GpuBuf::<RT>::zeroed(words * 4);
     let binding = out.view().binding().expect("buffer holds storage");

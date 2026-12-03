@@ -122,7 +122,7 @@ macro_rules! impl_digits_strided {
 impl_digits_strided!(Standard);
 impl_digits_strided!(ConjugateInvariant);
 
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64PortableRayon, fft64);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64PortableRayon);
 ::poulpy_core::impl_conversion_reference_full!(super::FFT64PortableRayon);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::FFT64PortableRayon);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::FFT64PortableRayon);
@@ -133,7 +133,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64PortableRayon, fft64);
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::FFT64PortableRayon);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::FFT64PortableRayon);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::FFT64PortableRayon);
-poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30PortableRayon, ntt4x30);
+poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30PortableRayon);
 ::poulpy_core::impl_conversion_reference_full!(super::NTT4x30PortableRayon);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::NTT4x30PortableRayon);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::NTT4x30PortableRayon);

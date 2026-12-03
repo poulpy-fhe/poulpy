@@ -1,11 +1,10 @@
 use poulpy_core::{
     ComponentNoise, Distribution, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWECompressedEncryptSk, GLWECopy,
     GLWEMaskInnerProduct, GLWENormalize, GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext,
-    VecZnxAddNoise,
     layouts::{GLWEInfos, GLWEMaskToBackendRef, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
-    api::{VecZnxAddAssign, VecZnxFillUniformSource},
+    api::{VecZnxAddAssign, VecZnxAddNoise, VecZnxFillUniformSource},
     layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
@@ -125,7 +124,7 @@ where
                 GLWEToBackendMut::<BE>::to_backend_mut(public).data_mut(),
                 0,
                 flood,
-                source_smudge,
+                source_smudge.new_seed(),
             );
             self.glwe_normalize_assign(public, &mut scratch_1);
         }

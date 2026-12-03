@@ -67,7 +67,7 @@ where
     ::poulpy_core::impl_gglwe_product_digits_strided_reference!(Rg);
 }
 
-crate::impl_cpu_core_defaults!(super::FFT64Portable, fft64);
+crate::impl_cpu_core_defaults!(super::FFT64Portable);
 ::poulpy_core::impl_conversion_reference_full!(super::FFT64Portable);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::FFT64Portable);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::FFT64Portable);
@@ -78,7 +78,7 @@ crate::impl_cpu_core_defaults!(super::FFT64Portable, fft64);
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::FFT64Portable);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::FFT64Portable);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::FFT64Portable);
-crate::impl_cpu_core_defaults!(super::NTT4x30Portable, ntt4x30);
+crate::impl_cpu_core_defaults!(super::NTT4x30Portable);
 ::poulpy_core::impl_conversion_reference_full!(super::NTT4x30Portable);
 ::poulpy_core::impl_lwe_keyswitch_reference_full!(super::NTT4x30Portable);
 ::poulpy_core::impl_lwe_key_encryption_reference_full!(super::NTT4x30Portable);

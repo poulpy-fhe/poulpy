@@ -1,13 +1,15 @@
 //! Optional controlled draws for encryption parity between arbitrary backends.
 //!
 //! A caller-selected comparison backend may opt into the tested backend's
-//! realized samples. This preserves each backend's freedom to map a seed to its
-//! own random stream without selecting a particular comparison implementation.
-use crate::{Distribution, Noise, oep::SamplingImpl};
+//! realized samples, so that a backend whose draws are not those the sampling
+//! laws fix is compared without selecting a particular comparison
+//! implementation. Backends that follow the laws draw the same values from a
+//! seed and need no such backend.
+use crate::{Distribution, Noise};
 use poulpy_hal::{
     api::*,
     layouts::*,
-    oep::{HalVecZnxBigImpl, HalVecZnxImpl},
+    oep::{HalScalarZnxImpl, HalVecZnxBigImpl, HalVecZnxImpl},
     test_suite::{download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, vec_znx_backend_mut},
 };
 use std::sync::{Arc, Mutex, RwLock};
@@ -16,12 +18,12 @@ trait SampleProvider: Send + Sync {
     fn scalar(&self, n: usize, dist: Distribution, seed: [u8; 32]) -> Vec<i64>;
     fn noise(&self, n: usize, base2k: usize, k: usize, noise: Noise, seed: [u8; 32], big: bool) -> Vec<i64>;
 }
-// SamplingImpl guarantees that selected columns and spare allocation do not
+// The sampling laws guarantee that selected columns and spare allocation do not
 // change a seeded draw, so the provider can use minimal single-column buffers.
 struct BackendSamples<B: Backend>(Module<B>);
 impl<B> SampleProvider for BackendSamples<B>
 where
-    B: Backend<ZnxWord = i64> + HalVecZnxImpl + HalVecZnxBigImpl + SamplingImpl,
+    B: Backend<ZnxWord = i64> + HalVecZnxImpl + HalVecZnxBigImpl + HalScalarZnxImpl,
 {
     fn scalar(&self, n: usize, dist: Distribution, seed: [u8; 32]) -> Vec<i64> {
         let mut out = self.0.scalar_znx_alloc(n, 1);
@@ -92,7 +94,7 @@ impl Drop for Scope {
 /// keeps its own sampling and encryption.
 pub fn with_backend_samples<B, R>(tested: Module<B>, test: impl FnOnce(&Module<B>) -> R) -> R
 where
-    B: Backend<ZnxWord = i64> + HalVecZnxImpl + HalVecZnxBigImpl + SamplingImpl + 'static,
+    B: Backend<ZnxWord = i64> + HalVecZnxImpl + HalVecZnxBigImpl + HalScalarZnxImpl + 'static,
 {
     let _active = ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let samples: Arc<BackendSamples<B>> = Arc::new(BackendSamples::<B>(tested));
@@ -163,10 +165,11 @@ pub fn add_noise_samples<R: ZnxViewMut>(
 
 /// Registers encryption parity for a caller-selected comparison and tested backend.
 ///
-/// The pair must receive identical realized random draws. Backends with matching
-/// streams can be selected directly; otherwise select a sampling adapter that
-/// uses [`scalar_samples`] and [`noise_samples`]. No comparison backend is fixed
-/// by this suite. Sampling distributions are validated separately.
+/// The pair must receive identical realized random draws. Backends that follow
+/// the sampling laws can be selected directly; otherwise select a sampling
+/// adapter that uses [`scalar_samples`] and [`noise_samples`]. No comparison
+/// backend is fixed by this suite. Sampling distributions are validated
+/// separately.
 ///
 /// `params` is optional and defaults to degree 256 with radix 12. Callers may
 /// select another supported degree; both modules use the supplied module size.

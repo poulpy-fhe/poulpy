@@ -134,6 +134,12 @@ pub mod oep;
 /// Deterministic pseudorandom number generation based on ChaCha8.
 pub mod source;
 
+/// Families of byte streams that the sampling laws read.
+pub mod prng;
+
+/// Probability distributions of secrets and of added noise.
+pub mod sampling;
+
 /// Fully generic, backend-parametric test functions.
 ///
 /// Backend crates instantiate these via the [`backend_test_suite!`] and

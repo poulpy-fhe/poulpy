@@ -16,6 +16,7 @@ Every ring-dependent operation on the conjugate-invariant ring of degree `n` is 
 Their transforms store the `n` evaluations of the image at one root of each conjugate pair.
 Prepared products use ordinary transform order.
 Normalization reconstructs each coefficient as an arbitrary-precision integer, rounds once, and writes centered radix digits.
+Secrets and noise are drawn by the sampling laws of `poulpy-hal`, from the oracle's own model of the laws on arbitrary-precision integers.
 An embedded operand, whose degree divides the call degree, is materialized through its degree embedding before the dense operation runs.
 Prepared convolution operands are embedded directly in the transform domain by repeating evaluations, without an inverse or larger forward transform.
 

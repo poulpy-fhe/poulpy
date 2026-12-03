@@ -3,13 +3,15 @@
 //! Small Gaussians use a full cumulative-table scan. Large Gaussians use the
 //! exact rational rejection sampler of Canonne, Kamath and Steinke (2020),
 //! Algorithm 3, in `u128` arithmetic whenever it fits. Only that rejection
-//! path has sample-dependent running time.
+//! path has sample-dependent running time. Every path draws by the noise laws of [`poulpy_hal::api`].
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use dashu_int::{IBig, Sign, UBig, ops::BitTest};
-use poulpy_core::Noise;
-use poulpy_hal::{layouts::ZnxViewMut, source::Source};
-use rand_core::Rng;
+use poulpy_hal::{
+    layouts::ZnxViewMut,
+    prng::{PRNG, STREAM_CHUNK},
+    sampling::Noise,
+};
 
 // floor(2^128 P(|z| <= i)), for the exact binary64 value 3.2, truncated at
 // six sigma: B = floor(6 * 3.2) = 19.
@@ -175,8 +177,9 @@ trait Exact: Clone + PartialOrd + From<u64> {
     /// `self * factor`, or `None` when it does not fit.
     fn checked_mul_u64(&self, factor: u64) -> Option<Self>;
     fn to_ubig(&self) -> UBig;
-    /// A uniform integer below `self > 0`, by exact rejection.
-    fn below(&self, source: &mut Source) -> Self;
+    /// A uniform integer below `self > 0`: 32-bit words, least significant first, cut to the bit length of
+    /// `self - 1`, drawn again until below `self`.
+    fn below<P: PRNG>(&self, source: &mut P) -> Self;
 }
 
 impl Exact for u128 {
@@ -204,24 +207,18 @@ impl Exact for u128 {
     fn to_ubig(&self) -> UBig {
         UBig::from(*self)
     }
-    fn below(&self, source: &mut Source) -> Self {
+    fn below<P: PRNG>(&self, source: &mut P) -> Self {
         if *self == 1 {
             return 0;
         }
-        let bits = (u128::BITS - (self - 1).leading_zeros()) as usize;
-        if bits <= 64 {
-            let mask = u64::MAX >> (64 - bits);
-            return match u64::try_from(*self) {
-                Ok(limit) => source.next_u64n(limit, mask),
-                Err(_) => source.next_u64(),
-            } as u128;
-        }
-        let len = bits.div_ceil(8);
-        let mut bytes = [0u8; 16];
+        let bits = u128::BITS - (self - 1).leading_zeros();
+        let mask = u128::MAX >> (u128::BITS - bits);
         loop {
-            source.fill_bytes(&mut bytes[..len]);
-            bytes[len - 1] &= u8::MAX >> ((8 - bits % 8) % 8);
-            let value = u128::from_le_bytes(bytes);
+            let mut value = 0u128;
+            for word in 0..bits.div_ceil(32) {
+                value |= (source.next_u32() as u128) << (32 * word);
+            }
+            value &= mask;
             if value < *self {
                 return value;
             }
@@ -254,23 +251,19 @@ impl Exact for UBig {
     fn to_ubig(&self) -> UBig {
         self.clone()
     }
-    fn below(&self, source: &mut Source) -> Self {
-        if self == &UBig::ONE {
-            return UBig::ZERO;
+    fn below<P: PRNG>(&self, source: &mut P) -> Self {
+        if let Ok(limit) = u128::try_from(self) {
+            return UBig::from(limit.below(source));
         }
         let bits = (self - 1u8).bit_len();
-        if bits <= 64 {
-            let mask = u64::MAX >> (64 - bits);
-            return UBig::from(match u64::try_from(self) {
-                Ok(limit) => source.next_u64n(limit, mask),
-                Err(_) => source.next_u64(),
-            });
-        }
-        let mut bytes = vec![0u8; bits.div_ceil(8)];
+        let mask = (UBig::ONE << bits) - 1u8;
+        // Whole 32-bit words in stream order are the little-endian bytes of the integer.
+        let mut bytes = vec![0u8; 4 * bits.div_ceil(32)];
         loop {
-            source.fill_bytes(&mut bytes);
-            *bytes.last_mut().unwrap() &= u8::MAX >> ((8 - bits % 8) % 8);
-            let value = UBig::from_le_bytes(&bytes);
+            for word in bytes.chunks_exact_mut(4) {
+                word.copy_from_slice(&source.next_u32().to_le_bytes());
+            }
+            let value = UBig::from_le_bytes(&bytes) & &mask;
             if &value < self {
                 return value;
             }
@@ -279,7 +272,7 @@ impl Exact for UBig {
 }
 
 /// Exact Bernoulli(exp(-num/den)) for a ratio in [0, 1].
-fn bernoulli_exp_unit<T: Exact>(num: &T, den: &T, source: &mut Source) -> bool {
+fn bernoulli_exp_unit<T: Exact, P: PRNG>(num: &T, den: &T, source: &mut P) -> bool {
     let mut j = 1u64;
     loop {
         let continues = match den.checked_mul_u64(j) {
@@ -297,11 +290,11 @@ fn bernoulli_exp_unit<T: Exact>(num: &T, den: &T, source: &mut Source) -> bool {
 /// Both widths draw identical entropy, so this matches the `UBig` sampler.
 #[cold]
 #[inline(never)]
-fn series_continues_wide<T: Exact>(num: &T, den: &T, j: u64, source: &mut Source) -> bool {
+fn series_continues_wide<T: Exact, P: PRNG>(num: &T, den: &T, j: u64, source: &mut P) -> bool {
     (den.to_ubig() * j).below(source) < num.to_ubig()
 }
 
-fn bernoulli_exp<T: Exact>(num: &T, den: &T, source: &mut Source) -> bool {
+fn bernoulli_exp<T: Exact, P: PRNG>(num: &T, den: &T, source: &mut P) -> bool {
     let one = T::from(1);
     let zero = T::from(0);
     let mut whole = num.div(den);
@@ -378,7 +371,7 @@ impl<T: Exact> RejectionGaussian<T> {
     }
 
     /// Returns `(negative, magnitude)`.
-    fn sample(&self, source: &mut Source) -> (bool, T) {
+    fn sample<P: PRNG>(&self, source: &mut P) -> (bool, T) {
         let one = T::from(1);
         let zero = T::from(0);
         loop {
@@ -412,8 +405,7 @@ impl<T: Exact> RejectionGaussian<T> {
 
 /// Scans every threshold, independently of the sampled value.
 #[inline(always)]
-fn sample_table(table: &[u128], source: &mut Source, sign: u64) -> i64 {
-    let u = source.next_u128();
+fn scan_table(table: &[u128], u: u128, sign: u64) -> i64 {
     let mut magnitude = 0i64;
     for threshold in table {
         magnitude += (u >= *threshold) as i64;
@@ -427,15 +419,12 @@ fn sample_table(table: &[u128], source: &mut Source, sign: u64) -> i64 {
 const TABLE_BATCH: usize = 64;
 
 #[inline(always)]
-fn table_entropy(source: &mut Source, high: &mut [i64; TABLE_BATCH], low: &mut [i64; TABLE_BATCH]) -> u64 {
-    let mut bytes = [0u8; 8 * TABLE_BATCH];
-    source.fill_bytes(&mut bytes);
-    for (word, bytes) in high.iter_mut().zip(bytes.chunks_exact(8)) {
-        *word = i64::from_le_bytes(bytes.try_into().unwrap()) ^ i64::MIN;
+fn table_entropy<P: PRNG>(source: &mut P, high: &mut [i64; TABLE_BATCH], low: &mut [i64; TABLE_BATCH]) -> u64 {
+    for word in high.iter_mut() {
+        *word = source.next_u64() as i64 ^ i64::MIN;
     }
-    source.fill_bytes(&mut bytes);
-    for (word, bytes) in low.iter_mut().zip(bytes.chunks_exact(8)) {
-        *word = i64::from_le_bytes(bytes.try_into().unwrap()) ^ i64::MIN;
+    for word in low.iter_mut() {
+        *word = source.next_u64() as i64 ^ i64::MIN;
     }
     source.next_u64()
 }
@@ -462,15 +451,18 @@ fn scan_table_batch(table: &[u128], high: &[i64; TABLE_BATCH], low: &[i64; TABLE
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64", test))]
 #[inline(always)]
-fn add_table_vectorizable<W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], source: &mut Source) {
-    for chunk in res.chunks_mut(TABLE_BATCH) {
-        let mut high = [0i64; TABLE_BATCH];
-        let mut low = [0i64; TABLE_BATCH];
-        let signs = table_entropy(source, &mut high, &mut low);
-        let magnitude = scan_table_batch(table, &high, &low);
-        for (i, dst) in chunk.iter_mut().enumerate() {
-            let sign = -(((signs >> i) & 1) as i64);
-            dst.add_noise_digit(((magnitude[i] ^ sign) - sign) << shift);
+fn add_table_vectorizable<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: [u8; 32]) {
+    for (c, chunk) in res.chunks_mut(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        for batch in chunk.chunks_mut(TABLE_BATCH) {
+            let mut high = [0i64; TABLE_BATCH];
+            let mut low = [0i64; TABLE_BATCH];
+            let signs = table_entropy(&mut source, &mut high, &mut low);
+            let magnitude = scan_table_batch(table, &high, &low);
+            for (i, dst) in batch.iter_mut().enumerate() {
+                let sign = -(((signs >> i) & 1) as i64);
+                dst.add_noise_digit(((magnitude[i] ^ sign) - sign) << shift);
+            }
         }
     }
 }
@@ -480,40 +472,43 @@ fn add_table_vectorizable<W: NoiseWord>(res: &mut [W], shift: usize, table: &[u1
 // table, so CPU feature selection cannot change a backend's seeded output.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-unsafe fn add_table_avx2<W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], source: &mut Source) {
-    add_table_vectorizable(res, shift, table, source);
+unsafe fn add_table_avx2<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: [u8; 32]) {
+    add_table_vectorizable::<P, W>(res, shift, table, seed);
 }
 
 #[cfg(any(not(target_arch = "aarch64"), test))]
-fn add_table_scalar<W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], source: &mut Source) {
-    for chunk in res.chunks_mut(TABLE_BATCH) {
-        let mut high = [0i64; TABLE_BATCH];
-        let mut low = [0i64; TABLE_BATCH];
-        let signs = table_entropy(source, &mut high, &mut low);
-        for (i, dst) in chunk.iter_mut().enumerate() {
-            let u = ((high[i] ^ i64::MIN) as u64 as u128) << 64 | (low[i] ^ i64::MIN) as u64 as u128;
-            let magnitude = table.iter().fold(0i64, |count, threshold| count + (u >= *threshold) as i64);
-            let sign = -(((signs >> i) & 1) as i64);
-            dst.add_noise_digit(((magnitude ^ sign) - sign) << shift);
+fn add_table_scalar<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: [u8; 32]) {
+    for (c, chunk) in res.chunks_mut(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        for batch in chunk.chunks_mut(TABLE_BATCH) {
+            let mut high = [0i64; TABLE_BATCH];
+            let mut low = [0i64; TABLE_BATCH];
+            let signs = table_entropy(&mut source, &mut high, &mut low);
+            for (i, dst) in batch.iter_mut().enumerate() {
+                let u = ((high[i] ^ i64::MIN) as u64 as u128) << 64 | (low[i] ^ i64::MIN) as u64 as u128;
+                let magnitude = table.iter().fold(0i64, |count, threshold| count + (u >= *threshold) as i64);
+                let sign = -(((signs >> i) & 1) as i64);
+                dst.add_noise_digit(((magnitude ^ sign) - sign) << shift);
+            }
         }
     }
 }
 
-fn add_table<W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], source: &mut Source) {
+fn add_table<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: [u8; 32]) {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("avx2") {
         // Safety: the complete function is guarded by runtime ISA detection.
-        unsafe { add_table_avx2(res, shift, table, source) };
+        unsafe { add_table_avx2::<P, W>(res, shift, table, seed) };
         return;
     }
     // NEON is baseline on aarch64; ordinary Rust vectorizes without dispatch.
     #[cfg(target_arch = "aarch64")]
     {
-        add_table_vectorizable(res, shift, table, source);
+        add_table_vectorizable::<P, W>(res, shift, table, seed);
     }
     #[cfg(not(target_arch = "aarch64"))]
     {
-        add_table_scalar(res, shift, table, source);
+        add_table_scalar::<P, W>(res, shift, table, seed);
     }
 }
 
@@ -538,27 +533,37 @@ impl NoiseWord for i128 {
 const STAGE: usize = 64;
 
 /// Adds one coefficient's digits on `limbs` at a time, in coefficient order,
-/// staging `STAGE` coefficients so that writes run limb by limb.
-fn add_by_limb<R: ZnxViewMut>(res: &mut R, col: usize, limbs: Range<usize>, mut digits: impl FnMut(&mut [i64]))
-where
+/// staging `STAGE` coefficients so that writes run limb by limb. `digits`
+/// receives the coefficient's position in its chunk and the chunk's stream.
+fn add_by_limb<P: PRNG, R: ZnxViewMut>(
+    res: &mut R,
+    col: usize,
+    limbs: Range<usize>,
+    seed: [u8; 32],
+    mut digits: impl FnMut(usize, &mut P, &mut [i64]),
+) where
     R::Scalar: NoiseWord,
 {
     let count = limbs.len();
     let mut column = vec![0i64; count];
     let mut staged = vec![0i64; count * STAGE];
     let n = res.n();
-    for start in (0..n).step_by(STAGE) {
-        let len = STAGE.min(n - start);
-        for i in 0..len {
-            digits(&mut column);
-            for (offset, &digit) in column.iter().enumerate() {
-                staged[offset * STAGE + i] = digit;
+    for (c, first) in (0..n).step_by(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        let end = n.min(first + STREAM_CHUNK);
+        for start in (first..end).step_by(STAGE) {
+            let len = STAGE.min(end - start);
+            for i in 0..len {
+                digits(start - first + i, &mut source, &mut column);
+                for (offset, &digit) in column.iter().enumerate() {
+                    staged[offset * STAGE + i] = digit;
+                }
             }
-        }
-        for (offset, limb) in limbs.clone().enumerate() {
-            let staged = &staged[offset * STAGE..][..len];
-            for (dst, &digit) in res.at_mut(col, limb)[start..start + len].iter_mut().zip(staged) {
-                dst.add_noise_digit(digit);
+            for (offset, limb) in limbs.clone().enumerate() {
+                let staged = &staged[offset * STAGE..][..len];
+                for (dst, &digit) in res.at_mut(col, limb)[start..start + len].iter_mut().zip(staged) {
+                    dst.add_noise_digit(digit);
+                }
             }
         }
     }
@@ -596,33 +601,56 @@ fn integer_digits(sample: IBig, base2k: usize, shift: usize, digits: &mut [i64])
     }
 }
 
-/// Uniform bits are consumed in public, fixed-size chunks. Signed extension
-/// and balanced carries use word arithmetic only, including above 128 bits.
-fn add_uniform<R: ZnxViewMut>(res: &mut R, col: usize, base2k: usize, size: usize, shift: usize, bits: usize, source: &mut Source)
-where
+/// Each coefficient reads `ceil(bits / 64)` words, whatever the radix. Signed extension and balanced carries use
+/// word arithmetic only, including above 128 bits.
+fn add_uniform<P: PRNG, R: ZnxViewMut>(
+    res: &mut R,
+    col: usize,
+    base2k: usize,
+    size: usize,
+    shift: usize,
+    bits: usize,
+    seed: [u8; 32],
+) where
     R::Scalar: NoiseWord,
 {
     if bits <= base2k - shift {
         let mask = (1u64 << bits) - 1;
         let sign_bit = 1u64 << (bits - 1);
-        for dst in res.at_mut(col, size - 1) {
-            let word = source.next_u64() & mask;
-            let signed = (word ^ sign_bit).wrapping_sub(sign_bit) as i64;
-            dst.add_noise_digit(signed << shift);
+        for (c, chunk) in res.at_mut(col, size - 1).chunks_mut(STREAM_CHUNK).enumerate() {
+            let mut source = P::stream(seed, c as u64);
+            for dst in chunk {
+                let word = source.next_u64() & mask;
+                let signed = (word ^ sign_bit).wrapping_sub(sign_bit) as i64;
+                dst.add_noise_digit(signed << shift);
+            }
         }
         return;
     }
     let mask = (1u64 << base2k) - 1;
     let half = 1u64 << (base2k - 1);
-    add_by_limb(res, col, 0..size, |digits| {
-        let mut remaining = bits;
+    let words = bits.div_ceil(64);
+    add_by_limb::<P, R>(res, col, 0..size, seed, |_, source, digits| {
+        // The sample's bits, least significant first, are read word by word as the digits need them, then the words
+        // left unread, so that a coefficient reads its `words` whatever the radix and the precision.
+        let mut pending = 0u128;
+        let mut available = 0;
+        let mut read = 0;
+        let mut offset = 0;
         let mut padding = shift;
         let mut sign = 0u64;
         let mut carry = 0u64;
         for digit in digits.iter_mut().rev() {
-            let width = remaining.min(base2k - padding);
-            let word = source.next_u64() & ((1u64 << width) - 1);
-            remaining -= width;
+            let width = (bits - offset).min(base2k - padding);
+            if available < width {
+                pending |= (source.next_u64() as u128) << available;
+                available += 64;
+                read += 1;
+            }
+            let word = pending as u64 & ((1u64 << width) - 1);
+            pending >>= width;
+            available -= width;
+            offset += width;
             if width != 0 {
                 sign = word >> (width - 1);
             }
@@ -633,23 +661,24 @@ where
             carry = balanced >> base2k;
             padding = 0;
         }
+        for _ in read..words {
+            source.next_u64();
+        }
     });
 }
 
-/// Adds one full-width integer sample per coefficient at precision `k`.
-pub fn add_noise_portable<R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, source: &mut Source)
+/// Adds one full-width integer sample per coefficient at precision `k`, drawn under `seed` by the noise laws of
+/// [`poulpy_hal::api`].
+///
+/// The caller has passed the arguments through [`Noise::check_add`].
+pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: [u8; 32])
 where
     R::Scalar: NoiseWord,
 {
-    noise.validate();
-    assert!((1..=63).contains(&base2k), "noise radix must be in 1..=63");
-    assert!(k > 0, "noise precision must be positive");
     let size = k.div_ceil(base2k);
-    assert!(size <= res.size(), "noise precision exceeds destination allocation");
-    assert!(col < res.cols(), "noise column exceeds destination allocation");
     let shift = (base2k - k % base2k) % base2k;
     match noise {
-        Noise::Uniform { bits } => add_uniform(res, col, base2k, size, shift, bits, source),
+        Noise::Uniform { bits } => add_uniform::<P, R>(res, col, base2k, size, shift, bits, seed),
         Noise::Gaussian { sigma } => {
             let (_, _, bound) = Noise::gaussian_parts(sigma);
             let limbs = size - small_limbs(base2k, size, bound.bit_len())..size;
@@ -662,29 +691,30 @@ where
                     &dynamic
                 };
                 if (table.len() as u128) << shift < 1u128 << (base2k - 1) {
-                    add_table(res.at_mut(col, size - 1), shift, table, source);
+                    add_table::<P, _>(res.at_mut(col, size - 1), shift, table, seed);
                 } else {
+                    // The same batches as `add_table`, spread over the limbs a sample needs.
+                    let mut high = [0i64; TABLE_BATCH];
+                    let mut low = [0i64; TABLE_BATCH];
                     let mut signs = 0u64;
-                    let mut index = 0usize;
-                    add_by_limb(res, col, limbs, |digits| {
-                        if index.is_multiple_of(64) {
-                            signs = source.next_u64();
+                    add_by_limb::<P, R>(res, col, limbs, seed, |r, source, digits| {
+                        let e = r % TABLE_BATCH;
+                        if e == 0 {
+                            signs = table_entropy(source, &mut high, &mut low);
                         }
-                        index += 1;
-                        let sample = sample_table(table, source, signs & 1);
-                        signs >>= 1;
-                        small_digits(sample, base2k, shift, digits);
+                        let u = ((high[e] ^ i64::MIN) as u64 as u128) << 64 | (low[e] ^ i64::MIN) as u64 as u128;
+                        small_digits(scan_table(table, u, (signs >> e) & 1), base2k, shift, digits);
                     });
                 }
             } else if let Some(gaussian) = RejectionGaussian::<u128>::new(sigma) {
-                add_by_limb(res, col, limbs, |digits| {
+                add_by_limb::<P, R>(res, col, limbs, seed, |_, source, digits| {
                     let (negative, magnitude) = gaussian.sample(source);
                     let magnitude = magnitude as i64;
                     small_digits(if negative { -magnitude } else { magnitude }, base2k, shift, digits);
                 });
             } else {
                 let gaussian = RejectionGaussian::<UBig>::new(sigma).unwrap();
-                add_by_limb(res, col, 0..size, |digits| {
+                add_by_limb::<P, R>(res, col, 0..size, seed, |_, source, digits| {
                     let (negative, magnitude) = gaussian.sample(source);
                     let sign = if negative { Sign::Negative } else { Sign::Positive };
                     integer_digits(IBig::from_parts(sign, magnitude), base2k, shift, digits);
@@ -698,13 +728,12 @@ where
 mod tests {
     use super::*;
     use crate::FFT64Portable;
-    #[cfg(feature = "enable-core")]
     use crate::NTT4x30Portable;
-    #[cfg(feature = "enable-core")]
-    use poulpy_core::{VecZnxAddNoise, VecZnxBigAddNoise};
-    #[cfg(feature = "enable-core")]
+    use poulpy_cpu_oracle::gaussian_thresholds;
     use poulpy_hal::api::*;
     use poulpy_hal::layouts::*;
+    use poulpy_hal::prng::ChaCha8;
+    use poulpy_hal::source::Source;
 
     fn assert_pmf(sigma: f64, bound: i64, mut sample: impl FnMut() -> i64) {
         let draws = 200_000usize;
@@ -736,23 +765,26 @@ mod tests {
     }
 
     #[test]
-    fn encryption_table_matches_integer_construction() {
+    fn cumulative_tables_match_independent_derivation() {
         assert_eq!(cumulative_table(3.2), ENCRYPTION_CDT);
+        for sigma in [1.0, 1.5, 3.2, 5.2, 10.0, 10.75] {
+            assert_eq!(cumulative_table(sigma), gaussian_thresholds(sigma), "sigma = {sigma}");
+        }
         assert_eq!(cumulative_table(1.0).len(), 6);
         assert_eq!(cumulative_table(10.75).len(), 64);
     }
 
     #[test]
     fn table_probability_mass_function() {
-        let mut source = Source::new([31; 32]);
+        let mut source = ChaCha8::stream([31; 32], 0);
         assert_pmf(3.2, 19, || {
-            let sign = source.next_u64() & 1;
-            sample_table(&ENCRYPTION_CDT, &mut source, sign)
+            let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
+            scan_table(&ENCRYPTION_CDT, u, source.next_u64() & 1)
         });
         let table = cumulative_table(1.0);
         assert_pmf(1.0, 6, || {
-            let sign = source.next_u64() & 1;
-            sample_table(&table, &mut source, sign)
+            let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
+            scan_table(&table, u, source.next_u64() & 1)
         });
     }
 
@@ -760,12 +792,14 @@ mod tests {
     fn rejection_probability_mass_functions() {
         for (sigma, bound) in [(4.0, 24), (3.2, 19)] {
             let gaussian = RejectionGaussian::<UBig>::new(sigma).unwrap();
-            let mut source = Source::new([43; 32]);
+            let mut source = ChaCha8::stream([43; 32], 0);
             assert_pmf(sigma, bound, || i64::try_from(signed(gaussian.sample(&mut source))).unwrap());
         }
         assert!(RejectionGaussian::<u128>::new(3.2).is_none());
+        assert!(RejectionGaussian::<u128>::new(2f64.powi(29)).is_some());
+        assert!(RejectionGaussian::<u128>::new(2f64.powi(31)).is_none());
         let gaussian = RejectionGaussian::<u128>::new(4.0).unwrap();
-        let mut source = Source::new([43; 32]);
+        let mut source = ChaCha8::stream([43; 32], 0);
         assert_pmf(4.0, 24, || i64::try_from(signed(gaussian.sample(&mut source))).unwrap());
     }
 
@@ -797,149 +831,13 @@ mod tests {
 
     #[test]
     fn scalar_and_vector_tables_have_identical_seeded_output() {
-        for len in [1, 7, 64, 193] {
+        for len in [1, 7, 64, 193, 600] {
             let mut scalar = vec![7i64; len];
             let mut vector = scalar.clone();
-            let mut source_scalar = Source::new([51; 32]);
-            let mut source_vector = Source::new([51; 32]);
-            add_table_scalar(&mut scalar, 3, &ENCRYPTION_CDT, &mut source_scalar);
-            add_table(&mut vector, 3, &ENCRYPTION_CDT, &mut source_vector);
+            add_table_scalar::<ChaCha8, _>(&mut scalar, 3, &ENCRYPTION_CDT, [51; 32]);
+            add_table::<ChaCha8, _>(&mut vector, 3, &ENCRYPTION_CDT, [51; 32]);
             assert_eq!(scalar, vector);
-            assert_eq!(source_scalar.new_seed(), source_vector.new_seed());
         }
-    }
-
-    fn reconstruct<R: ZnxView<Scalar = i64>>(res: &R, col: usize, index: usize, base2k: usize, k: usize) -> IBig {
-        let size = k.div_ceil(base2k);
-        let mut value = IBig::ZERO;
-        for limb in 0..size {
-            value = (value << base2k) + res.at(col, limb)[index];
-        }
-        let padding = (base2k - k % base2k) % base2k;
-        assert_eq!(&value & ((IBig::ONE << padding) - 1u8), IBig::ZERO);
-        value >> padding
-    }
-
-    #[cfg(feature = "enable-core")]
-    #[test]
-    fn gaussian_reconstructs_beyond_128_bits_and_preserves_columns() {
-        let module = Module::<FFT64Portable>::new(64);
-        let (base2k, k, size) = (17, 211, 14);
-        let noise = Noise::Gaussian { sigma: 2f64.powi(150) };
-        let mut res = module.vec_znx_alloc(64, 2, size);
-        res.at_mut(0, 0).fill(99);
-        let mut parent = Source::new([97; 32]);
-        let mut expected_parent = Source::new([97; 32]);
-        let mut expected_source = Source::new(expected_parent.new_seed());
-        assert!(RejectionGaussian::<u128>::new(2f64.powi(150)).is_none());
-        let gaussian = RejectionGaussian::<UBig>::new(2f64.powi(150)).unwrap();
-        module.vec_znx_add_noise(
-            base2k,
-            k,
-            &mut poulpy_hal::test_suite::vec_znx_backend_mut::<FFT64Portable, Standard>(&mut res),
-            1,
-            noise,
-            &mut parent,
-        );
-        let mut exceeds_128_bits = false;
-        for index in 0..64 {
-            let actual = reconstruct(&res, 1, index, base2k, k);
-            assert_eq!(actual, signed(gaussian.sample(&mut expected_source)));
-            exceeds_128_bits |= actual.into_parts().1.bit_len() > 128;
-        }
-        assert!(exceeds_128_bits, "large Gaussian samples were truncated to 128 bits");
-        assert!(res.at(0, 0).iter().all(|x| *x == 99));
-        for limb in 1..size {
-            assert!(res.at(0, limb).iter().all(|x| *x == 0));
-        }
-        assert!(res.at(1, size - 1).iter().all(|x| *x == 0));
-        assert_eq!(parent.new_seed(), expected_parent.new_seed());
-    }
-
-    #[test]
-    fn carried_tables_replay_exactly() {
-        for (base2k, k) in [(3usize, 20usize), (5, 11), (12, 49), (17, 69), (52, 209), (63, 253)] {
-            for (noise, table) in [
-                (Noise::ENCRYPTION, ENCRYPTION_CDT.to_vec()),
-                (Noise::Gaussian { sigma: 5.2 }, cumulative_table(5.2)),
-            ] {
-                let size = k.div_ceil(base2k);
-                let mut res = VecZnx::<_, _, Standard>::from_data(
-                    <FFT64Portable as Backend>::alloc_zeroed_bytes(VecZnx::<poulpy_hal::AlignedBuf, i64>::bytes_of(
-                        193,
-                        2,
-                        size + 1,
-                    )),
-                    193,
-                    2,
-                    size + 1,
-                );
-                for limb in 0..=size {
-                    res.at_mut(0, limb).fill(91);
-                }
-                let mut source = Source::new([61; 32]);
-                let mut replay = Source::new([61; 32]);
-                add_noise_portable(base2k, k, &mut res, 1, noise, &mut source);
-                let mut signs = 0;
-                for index in 0..res.n() {
-                    if index % 64 == 0 {
-                        signs = replay.next_u64();
-                    }
-                    let sample = sample_table(&table, &mut replay, signs & 1);
-                    signs >>= 1;
-                    assert_eq!(reconstruct(&res, 1, index, base2k, k), IBig::from(sample));
-                    for limb in 0..size {
-                        let digit = res.at(1, limb)[index];
-                        assert!((-(1i64 << (base2k - 1))..1i64 << (base2k - 1)).contains(&digit));
-                    }
-                }
-                for limb in 0..=size {
-                    assert!(res.at(0, limb).iter().all(|&x| x == 91));
-                }
-                assert!(res.at(1, size).iter().all(|&x| x == 0));
-                assert_eq!(source.new_seed(), replay.new_seed());
-            }
-        }
-    }
-
-    #[test]
-    fn fixed_width_rejection_replays_bignum() {
-        for sigma in [16.75, 1024.0, 2f64.powi(29)] {
-            assert!(RejectionGaussian::<u128>::new(sigma).is_some());
-            let gaussian = RejectionGaussian::<UBig>::new(sigma).unwrap();
-            for (base2k, k) in [(3usize, 50usize), (17, 43), (63, 253)] {
-                let size = k.div_ceil(base2k);
-                let mut res = VecZnx::<_, _, Standard>::from_data(
-                    <FFT64Portable as Backend>::alloc_zeroed_bytes(VecZnx::<poulpy_hal::AlignedBuf, i64>::bytes_of(
-                        193,
-                        2,
-                        size + 1,
-                    )),
-                    193,
-                    2,
-                    size + 1,
-                );
-                for limb in 0..=size {
-                    res.at_mut(0, limb).fill(91);
-                }
-                let mut source = Source::new([71; 32]);
-                let mut replay = Source::new([71; 32]);
-                add_noise_portable(base2k, k, &mut res, 1, Noise::Gaussian { sigma }, &mut source);
-                for index in 0..res.n() {
-                    assert_eq!(reconstruct(&res, 1, index, base2k, k), signed(gaussian.sample(&mut replay)));
-                    for limb in 0..size {
-                        let digit = res.at(1, limb)[index];
-                        assert!((-(1i64 << (base2k - 1))..1i64 << (base2k - 1)).contains(&digit));
-                    }
-                }
-                for limb in 0..=size {
-                    assert!(res.at(0, limb).iter().all(|&x| x == 91));
-                }
-                assert!(res.at(1, size).iter().all(|&x| x == 0));
-                assert_eq!(source.new_seed(), replay.new_seed());
-            }
-        }
-        assert!(RejectionGaussian::<u128>::new(2f64.powi(31)).is_none());
     }
 
     #[test]
@@ -947,67 +845,18 @@ mod tests {
         // `den * 2` overflows `u128`, and the first series test passes with
         // probability `num / den`.
         for (num, den) in [(u128::MAX, u128::MAX), (1 << 127, (1 << 127) + 1), (3 << 125, u128::MAX - 1)] {
-            let mut source = Source::new([83; 32]);
-            let mut replay = Source::new([83; 32]);
+            let mut source = ChaCha8::stream([83; 32], 0);
+            let mut replay = ChaCha8::stream([83; 32], 0);
             for _ in 0..10_000 {
                 assert_eq!(
                     bernoulli_exp_unit(&num, &den, &mut source),
                     bernoulli_exp_unit(&UBig::from(num), &UBig::from(den), &mut replay)
                 );
             }
-            assert_eq!(source.new_seed(), replay.new_seed());
+            assert_eq!(source.next_u64(), replay.next_u64());
         }
     }
 
-    #[test]
-    fn uniform_reconstructs_full_width_and_balanced_digits() {
-        let module = Module::<FFT64Portable>::new(64);
-        for (base2k, k, bits) in [(17usize, 211usize, 173usize), (3, 19, 1), (7, 37, 23), (63, 257, 193)] {
-            let size = k.div_ceil(base2k);
-            let mut res = module.vec_znx_alloc::<Standard>(64, 2, size + 1);
-            let mut source = Source::new([109; 32]);
-            let mut expected = Source::new([109; 32]);
-            add_noise_portable(base2k, k, &mut res, 1, Noise::Uniform { bits }, &mut source);
-            let mut positive = false;
-            let mut negative = false;
-            for index in 0..64 {
-                let padding = (base2k - k % base2k) % base2k;
-                let mut remaining = bits;
-                let mut raw = UBig::ZERO;
-                let mut offset = 0;
-                for limb in (0..size).rev() {
-                    let width = remaining.min(base2k - if limb == size - 1 { padding } else { 0 });
-                    let word = if bits <= base2k - padding && limb != size - 1 {
-                        0
-                    } else {
-                        expected.next_u64() & ((1u64 << width) - 1)
-                    };
-                    raw += UBig::from(word) << offset;
-                    offset += width;
-                    remaining -= width;
-                }
-                let sign = &raw >> (bits - 1);
-                let want = IBig::from(raw) - (IBig::from(sign) << bits);
-                let actual = reconstruct(&res, 1, index, base2k, k);
-                assert_eq!(actual, want);
-                positive |= actual > IBig::ZERO;
-                negative |= actual < IBig::ZERO;
-                for limb in 0..size {
-                    let digit = res.at(1, limb)[index];
-                    assert!(digit >= -(1i64 << (base2k - 1)) && digit < 1i64 << (base2k - 1));
-                    assert_eq!(res.at(0, limb)[index], 0);
-                }
-            }
-            assert!(negative);
-            if bits > 1 {
-                assert!(positive);
-            }
-            assert!(res.at(1, size).iter().all(|x| *x == 0));
-            assert_eq!(source.new_seed(), expected.new_seed());
-        }
-    }
-
-    #[cfg(feature = "enable-core")]
     #[test]
     fn narrow_radix_gaussian_carries_and_wide_backend_match() {
         let fft = Module::<FFT64Portable>::new(64);
@@ -1027,61 +876,22 @@ mod tests {
                     &mut poulpy_hal::test_suite::vec_znx_backend_mut::<FFT64Portable, Standard>(&mut small),
                     0,
                     noise,
-                    &mut Source::new([17; 32]),
+                    Source::new([17; 32]).new_seed(),
                 );
-                ntt.vec_znx_big_add_noise(base2k, k, &mut wide.to_backend_mut(), 0, noise, &mut Source::new([17; 32]));
+                ntt.vec_znx_big_add_noise(
+                    base2k,
+                    k,
+                    &mut wide.to_backend_mut(),
+                    0,
+                    noise,
+                    Source::new([17; 32]).new_seed(),
+                );
                 for limb in 0..size {
                     for index in 0..64 {
                         assert_eq!(small.at(0, limb)[index] as i128, wide.at(0, limb)[index]);
                     }
                 }
             }
-        }
-    }
-    #[test]
-    fn rejects_before_sampling_or_mutation() {
-        use poulpy_hal::layouts::{VecZnx, vec_znx_backend_mut};
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-
-        let noise = Noise::Uniform { bits: 80 };
-        for (base2k, k, col, message) in [
-            (17, 100, 2, "noise column exceeds destination allocation"),
-            (0, 100, 1, "noise radix must be in 1..=63"),
-            (64, 100, 1, "noise radix must be in 1..=63"),
-            (17, 120, 1, "noise precision exceeds destination allocation"),
-        ] {
-            let mut result = VecZnx::from_data(
-                <crate::FFT64Portable as Backend>::alloc_zeroed_bytes(VecZnx::<poulpy_hal::AlignedBuf, i64>::bytes_of(8, 2, 6)),
-                8,
-                2,
-                6,
-            );
-            for limb in 0..6 {
-                result.at_mut(1, limb).fill(7);
-            }
-            let before: Vec<_> = (0..6).flat_map(|limb| result.at(1, limb).iter().copied()).collect();
-            let mut source = Source::new([99; 32]);
-            let mut pristine = Source::new([99; 32]);
-            let error = catch_unwind(AssertUnwindSafe(|| {
-                add_noise_portable(
-                    base2k,
-                    k,
-                    &mut vec_znx_backend_mut::<crate::FFT64Portable, Standard>(&mut result),
-                    col,
-                    noise,
-                    &mut source,
-                );
-            }))
-            .unwrap_err();
-            let actual = error
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| error.downcast_ref::<String>().map(String::as_str));
-            assert_eq!(actual, Some(message));
-            assert_eq!(source.new_seed(), pristine.new_seed());
-            let after: Vec<_> = (0..6).flat_map(|limb| result.at(1, limb).iter().copied()).collect();
-            assert_eq!(after, before);
-            assert!((0..6).all(|limb| result.at(0, limb).iter().all(|&x| x == 0)));
         }
     }
 }

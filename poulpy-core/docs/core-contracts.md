@@ -30,10 +30,11 @@ and the temporary or slot of each, and the derived schedule the order of the
 operations.
 
 `impl_core_reference_full!` selects the available reference algorithms and
-derived defaults, except sampling and the families without a ring parameter
+derived defaults, except the families without a ring parameter
 ([Rings](#rings)). Use individual family macros when replacing
-a family, so its `*Impl` is defined only once. Sampling is supplied through
-the mandatory `SamplingImpl`, including full-width flooding.
+a family, so its `*Impl` is defined only once. Sampling, full-width flooding
+included, is a set of poulpy-hal operations (`ScalarZnxFillDistribution`,
+`VecZnxAddNoise`, `VecZnxBigAddNoise`).
 Preparation, decompression and the secret operations dispatch through
 `PreparationImpl`, `DecompressionImpl` and `SecretImpl`, whose method docs name the
 required or derived body of each method; see the
@@ -63,7 +64,7 @@ before writing it.
 ## Rings
 
 Every core family takes the operand ring as its trait parameter
-(`GLWEKeyswitchImpl<Rg>`, `SamplingImpl<Rg>`) and is selected per ring, as the
+(`GLWEKeyswitchImpl<Rg>`, `EncryptionImpl<Rg>`) and is selected per ring, as the
 [layering contract](../../docs/guides/layering-contract.md#selecting-an-implementation)
 states, except the standard-only families (LWE conversion, LWE key switching, the
 encryption, preparation and decompression of the LWE keys, packing, GLWE/GGSW rotate,
@@ -311,8 +312,9 @@ that of a test of standard-only or cross-ring operations, or of one fixing the
 standard ring, which takes no ring:
 `test_glwe_rotate_parity::<BR, BT>`.
 
-Encryption parity requires identical sampled inputs. Backends with matching
-random streams can be compared directly; otherwise use the optional
+Encryption parity requires identical sampled inputs. Backends that follow the
+[sampling laws](#sampling-laws) draw the same values from a seed and are
+compared directly; a backend whose draws differ uses the optional
 [controlled-sampling support](../src/test_suite/parity/controlled_sampling.rs).
 
 ## Running the tests
@@ -334,29 +336,16 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core --no-deps --features enable-
 
 ## Full-precision smudging
 
-`VecZnxAddNoise` dispatches to the mandatory `SamplingImpl`. It adds
-one independent integer sample per coefficient, scaled by `2^-k` at the
-destination's precision `k`, to a column with sufficient signed-word headroom. Each sample is
-decomposed across all necessary balanced limbs; drawing independent Gaussian
-limbs or shifting a small machine-word sample is not equivalent. Other columns
-remain untouched, and padding below the sampling precision contributes zero. Each sum of an existing digit and the sampled balanced digit must fit its signed
-word. The result is unnormalized; repeated additions are valid while that
-headroom remains. Normalization restores balanced digits.
+Core adds encryption noise and floods with the poulpy-hal operations `VecZnxAddNoise` and `VecZnxBigAddNoise`, whose
+contracts, laws and tests are part of the [`poulpy_hal::api`](../../poulpy-hal/src/api/mod.rs) documentation.
+Secret-key encryption uses `Noise::ENCRYPTION` at the output precision; public-key encryption uses the derived
+intermediate sampling precision before its final normalization, as described above. A flood is a `Noise` with an
+exact dyadic Gaussian parameter `sigma >= 1`, truncated at six `sigma`, or a signed uniform width, and
+`Noise::assert_valid_for` checks it against its destination before protocol mutation. Sampling takes no scratch
+arena. Distributional exactness assumes uniform private bits.
 
-Secret-key encryption uses `Noise::ENCRYPTION` at the output precision;
-public-key encryption uses the derived intermediate sampling precision before
-its final normalization, as described above. The same
-`Noise` descriptor represents floods, with an exact dyadic Gaussian parameter
-`sigma >= 1`, truncated at six `sigma`, or a signed uniform width. `Noise::assert_valid_for` checks a flood against its
-destination before protocol mutation. Sampling takes no scratch arena. The
-production small-Gaussian path scans a 128-bit cumulative table; larger
-Gaussians use exact integer rejection and may take variable time.
-Distributional exactness assumes uniform private bits.
+## Sampling laws
 
-The delegate only derives a private child seed and dispatches. Backend
-implementations validate their input before drawing randomness or mutating
-the destination. Same-backend seeds reproduce samples; different
-backends may select different exact sampling algorithms. Tests for replacements
-must reconstruct complete integers, exercise widths beyond 128 bits, and check
-low bits and partial-limb padding. A variance or histogram check alone is not a
-proof of negligible statistical error.
+The sampling laws are part of the poulpy-hal API documentation, in
+[`poulpy_hal::api`](../../poulpy-hal/src/api/mod.rs). The encryption bodies
+derive one seed per column per call from their sources.

@@ -11,6 +11,8 @@ use poulpy_hal::{
     oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
 };
 
+crate::impl_sampling_host!(FFT64Portable, fft64);
+
 unsafe impl poulpy_hal::oep::HalVecZnxMonomialImpl for FFT64Portable {
     crate::hal_impl_vec_znx_monomial!();
 }
@@ -21,7 +23,13 @@ unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for FFT64Portable {
 
 unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for FFT64Portable {}
 
-unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for FFT64Portable where Self: HalVecZnxImpl<Rg> {}
+unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for FFT64Portable
+where
+    Self: HalVecZnxImpl<Rg>,
+{
+    crate::hal_impl_scalar_znx!(Rg);
+}
+
 unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for FFT64Portable where Self: HalVecZnxImpl<Rg> {}
 
 unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for FFT64Portable
@@ -70,6 +78,8 @@ where
     crate::hal_impl_vec_znx_dft!(FFT64VecZnxDftDefault, Rg);
 }
 
+crate::impl_sampling_host!(NTT4x30Portable, ntt4x30);
+
 unsafe impl poulpy_hal::oep::HalVecZnxMonomialImpl for NTT4x30Portable {
     crate::hal_impl_vec_znx_monomial!();
 }
@@ -80,7 +90,13 @@ unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for NTT4x30Portable {
 
 unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for NTT4x30Portable {}
 
-unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT4x30Portable where Self: HalVecZnxImpl<Rg> {}
+unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT4x30Portable
+where
+    Self: HalVecZnxImpl<Rg>,
+{
+    crate::hal_impl_scalar_znx!(Rg);
+}
+
 unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for NTT4x30Portable where Self: HalVecZnxImpl<Rg> {}
 
 unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for NTT4x30Portable

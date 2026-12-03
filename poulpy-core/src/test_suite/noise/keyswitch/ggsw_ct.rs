@@ -1,15 +1,15 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, ScalarZnx, ScratchOwned, Standard},
     source::Source,
     test_suite::TestParams,
 };
 
+use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::layouts::LWEInfos;
 use crate::layouts::prepared::{GGLWEPreparedToBackendRef, GGLWEToGGSWKeyPreparedToBackendRef};
 use crate::test_suite::poisoned_scratch;
-use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
     GGSWCopy, GGSWEncryptSk, GGSWKeyswitch, GGSWNoise, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
@@ -157,7 +157,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             module.ggsw_encrypt_sk(
@@ -341,7 +341,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                source_xs.new_seed(),
             );
 
             module.ggsw_encrypt_sk(
@@ -507,7 +507,7 @@ where
             &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
             0,
             Distribution::TernaryFixed(n),
-            &mut source_xs,
+            source_xs.new_seed(),
         );
         let mut ggsw_in: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_layout);
         module.ggsw_encrypt_sk(

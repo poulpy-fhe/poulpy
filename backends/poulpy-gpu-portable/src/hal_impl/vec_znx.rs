@@ -1,8 +1,16 @@
 use poulpy_cpu_portable::kernels::vec_znx::vec_znx_fill_uniform_portable;
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{ConjugateInvariant, HostBytesBackend, Module, Ring, ScratchArena, VecZnx, VecZnxBackendMut, VecZnxBackendRef},
-    oep::{HalMatZnxImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
+    layouts::{
+        ConjugateInvariant, HostBytesBackend, Module, Ring, ScalarZnxBackendMut, ScratchArena, VecZnx, VecZnxBackendMut,
+        VecZnxBackendRef,
+    },
+    oep::{
+        HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl,
+        HalVecZnxMonomialImpl,
+    },
+    prng::{ChaCha8, PRNGId},
+    sampling::{Distribution, Noise},
     source::Source,
 };
 
@@ -242,6 +250,22 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         }
         upload_column::<RT, R>(res, res_col, host.data());
     }
+
+    fn vec_znx_add_noise(
+        module: &Module<Self>,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_col: usize,
+        noise: Noise,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+        }
+    }
 }
 
 /// Writes the `size * n` coefficients of `host`, limb after limb, into column `col` of `res`.
@@ -326,7 +350,22 @@ unsafe impl<RT: GpuRuntime> HalVecZnxCIImpl for NTT4x30Gpu<RT> {
     }
 }
 
-// The scalar and matrix families compose the vector kernels: their derived bodies.
+// The matrix family and the derived methods of the scalar family compose the vector kernels; the scalar family
+// samples through the device samplers.
 unsafe impl<RT: GpuRuntime> HalScalarZnxCIImpl for NTT4x30Gpu<RT> {}
-unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {}
+unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {
+    fn scalar_znx_fill_distribution(
+        module: &Module<Self>,
+        res: &mut ScalarZnxBackendMut<'_, Self, R>,
+        res_col: usize,
+        dist: Distribution,
+        seed: [u8; 32],
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, R>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+            }
+        }
+    }
+}
 unsafe impl<RT: GpuRuntime, R: Ring> HalMatZnxImpl<R> for NTT4x30Gpu<RT> {}

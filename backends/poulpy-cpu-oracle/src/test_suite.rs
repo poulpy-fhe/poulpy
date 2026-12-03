@@ -3,7 +3,14 @@
 
 use std::marker::PhantomData;
 
-use crate::{DFTFamily, Fft64, Ntt4x30, Oracle};
+use poulpy_core::test_suite::parity::controlled_sampling::{add_noise_samples, scalar_samples};
+use poulpy_hal::{
+    layouts::ZnxViewMut,
+    prng::PRNG,
+    sampling::{Distribution, Noise},
+};
+
+use crate::{DFTFamily, Fft64, Ntt4x30, Oracle, family::Int};
 
 /// The transform family `F`, whose oracle samples by copying the draws of the
 /// current [`poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples`]
@@ -51,6 +58,28 @@ impl<F: DFTFamily> DFTFamily for ControlledSampling<F> {
     }
     fn ci_mul_assign(res: &mut [Self::Dft], a: &[Self::Dft]) {
         F::ci_mul_assign(res, a)
+    }
+
+    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: [u8; 32]) {
+        res.copy_from_slice(&scalar_samples(res.len(), dist, seed));
+    }
+
+    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: [u8; 32])
+    where
+        R::Scalar: Int,
+    {
+        add_noise_samples(res, base2k, k, col, noise, seed, false, |dst, digit| {
+            *dst = dst.add(R::Scalar::from(digit))
+        });
+    }
+
+    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: [u8; 32])
+    where
+        R::Scalar: Int,
+    {
+        add_noise_samples(res, base2k, k, col, noise, seed, true, |dst, digit| {
+            *dst = dst.add(R::Scalar::from(digit))
+        });
     }
 }
 

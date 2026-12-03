@@ -1,13 +1,13 @@
 //! Encryption parity between caller-selected backends receiving identical draws.
-//! Backends with matching random streams can be compared directly. Otherwise,
-//! the caller supplies a sampling adapter using [`super::controlled_sampling`];
-//! seed equality alone does not imply identical samples across backends.
+//! Backends that follow the sampling laws draw the same values from a seed and
+//! are compared directly. Otherwise, the caller supplies a sampling adapter
+//! using [`super::controlled_sampling`].
 use super::{ParityBackend, ParityShapes, poisoned_scratch, unnormalized_twin};
 use crate::{
     ComponentNoise, Distribution, GetDistribution, GetDistributionMut,
     api::*,
     layouts::*,
-    oep::{DecompressionImpl, DecryptionImpl, EncryptionImpl, GLWENormalizeImpl, PreparationImpl, SamplingImpl},
+    oep::{DecompressionImpl, DecryptionImpl, EncryptionImpl, GLWENormalizeImpl, PreparationImpl},
 };
 use poulpy_hal::{
     api::{VecZnxAddAssign, VecZnxCopy, VecZnxFillUniformSource},
@@ -25,7 +25,6 @@ pub trait EncryptionParityBackend<Rg: Ring = Standard>:
     + DecryptionImpl<Rg>
     + GLWENormalizeImpl<Rg>
     + PreparationImpl<Rg>
-    + SamplingImpl<Rg>
     + HalModuleImpl
     + HalVecZnxImpl<Rg>
     + HalVecZnxBigImpl<Rg>
@@ -42,7 +41,6 @@ impl<B, Rg: Ring> EncryptionParityBackend<Rg> for B where
         + DecryptionImpl<Rg>
         + GLWENormalizeImpl<Rg>
         + PreparationImpl<Rg>
-        + SamplingImpl<Rg>
         + HalModuleImpl
         + HalVecZnxImpl<Rg>
         + HalVecZnxBigImpl<Rg>

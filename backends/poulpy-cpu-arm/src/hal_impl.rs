@@ -27,6 +27,8 @@ use poulpy_hal::{
 
 pub(crate) use poulpy_cpu_portable::hal_defaults::take_host_typed;
 
+poulpy_cpu_portable::impl_sampling_host!(FFT64Neon, fft64);
+
 unsafe impl poulpy_hal::oep::HalVecZnxMonomialImpl for FFT64Neon {
     poulpy_cpu_portable::hal_impl_vec_znx_monomial!();
 }
@@ -37,7 +39,13 @@ unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for FFT64Neon {
 
 unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for FFT64Neon {}
 
-unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for FFT64Neon where Self: HalVecZnxImpl<Rg> {}
+unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for FFT64Neon
+where
+    Self: HalVecZnxImpl<Rg>,
+{
+    poulpy_cpu_portable::hal_impl_scalar_znx!(Rg);
+}
+
 unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for FFT64Neon where Self: HalVecZnxImpl<Rg> {}
 
 unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for FFT64Neon
@@ -87,6 +95,8 @@ where
     poulpy_cpu_portable::hal_impl_vec_znx_dft!(FFT64VecZnxDftDefault, Rg);
 }
 
+poulpy_cpu_portable::impl_sampling_host!(NTT4x30Neon, ntt4x30);
+
 unsafe impl poulpy_hal::oep::HalVecZnxMonomialImpl for NTT4x30Neon {
     poulpy_cpu_portable::hal_impl_vec_znx_monomial!();
 }
@@ -97,7 +107,13 @@ unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for NTT4x30Neon {
 
 unsafe impl poulpy_hal::oep::HalScalarZnxCIImpl for NTT4x30Neon {}
 
-unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT4x30Neon where Self: HalVecZnxImpl<Rg> {}
+unsafe impl<Rg: Ring> poulpy_hal::oep::HalScalarZnxImpl<Rg> for NTT4x30Neon
+where
+    Self: HalVecZnxImpl<Rg>,
+{
+    poulpy_cpu_portable::hal_impl_scalar_znx!(Rg);
+}
+
 unsafe impl<Rg: Ring> poulpy_hal::oep::HalMatZnxImpl<Rg> for NTT4x30Neon where Self: HalVecZnxImpl<Rg> {}
 
 unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for NTT4x30Neon
