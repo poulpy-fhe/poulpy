@@ -495,8 +495,8 @@ pub(crate) const CONST_DEGREES: std::ops::RangeInclusive<usize> = 1..=2;
 /// `scratch`, each operand at the limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch
 /// reads the ciphertext a second time, rotated by half its degree. Returns `false`, having written nothing but
 /// `scratch`, for constants of other or of several degrees, of degree 2 over the conjugate-invariant ring, more terms
-/// than one launch takes, a radix the kernel does not handle, a ciphertext whose flag is clear, operands without
-/// storage or a destination that overlaps one of them.
+/// than one launch takes, a radix the kernel does not handle, a prepared left operand, a ciphertext whose flag is
+/// clear, operands without storage or a destination that overlaps one of them.
 pub(crate) fn const_mul_plain_sum<RT: GpuRuntime, R, A, B, Rg: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut R,
@@ -512,15 +512,15 @@ where
     B: GLWEToBackendRef<NTT4x30Gpu<RT>, Rg> + IntPolyInfos + GLWEInfos,
 {
     let (base2k, res_k) = (res.base2k().as_usize(), res.k().as_usize());
-    let canonical = a.iter().all(|a| match a.to_left_operand() {
-        GLWELeftOperand::Ciphertext(a) => a.is_canonical(),
-        GLWELeftOperand::Prepared(_) => true,
-    });
+    // A prepared operand is refused here, before a launch shifts the constants.
+    let ciphertexts = a
+        .iter()
+        .all(|a| matches!(a.to_left_operand(), GLWELeftOperand::Ciphertext(a) if a.is_canonical()));
     let b_n = b.first().map_or(1, |b| b.n().as_usize());
     // `X^(n/2)` is a rotation by half the degree on the standard ring only.
     let rotates = b_n == 1 || (res.n().as_usize() >= 2 && !handle(module).tables::<Rg>().invariant());
     let one_degree = CONST_DEGREES.contains(&b_n) && b.iter().all(|b| b.n().as_usize() == b_n);
-    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !canonical || !one_degree || !rotates {
+    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !ciphertexts || !one_degree || !rotates {
         return false;
     }
     let split = |t: usize| cnv_offset_to_plaintext_shift(offsets[t], base2k);
