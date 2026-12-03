@@ -81,17 +81,17 @@ impl Client {
         )
     }
 
-    /// `image`, `[3][32][32]`, in the real slots, as the activation the first layer reads.
+    /// `image`, `[3][32][32]`, in the coefficients, as the first convolution reads it.
     pub fn encrypt_image(&mut self, image: &[f64]) -> Result<CKKSCiphertextOwned<Host>> {
         let (params, base2k) = (&self.params, self.params.preset().base2k().into());
-        let re = params.layouts().image.pack_slots(image)?;
+        let coeffs = params.layouts().image.pack(image)?;
         let mut pt = self
             .module
-            .ckks_plaintext_alloc_from_slots(re.len(), base2k, params.in_k().into());
+            .ckks_plaintext_alloc(coeffs.len().into(), base2k, params.image_k().into());
         pt.set_meta(params.activation_meta());
         self.module
-            .ckks_encode_slots_host_into(&mut pt, &re, &vec![0.0; re.len()], &mut self.scratch.borrow())?;
-        let mut ct = self.module.ckks_ciphertext_alloc(base2k, params.in_k().into());
+            .ckks_encode_coeffs_host_into(&mut pt, &coeffs, &mut self.scratch.borrow())?;
+        let mut ct = self.module.ckks_ciphertext_alloc(base2k, params.image_k().into());
         self.module.ckks_encrypt_sk(
             &mut ct,
             &pt,
@@ -123,13 +123,13 @@ mod tests {
     use super::Client;
     use crate::{Host, Params, model::test_images};
 
-    /// The preset of the network derives, and the client encrypts an image at the width the server reads.
+    /// The preset of the network derives, and the client encrypts an image at the `k` the server reads.
     #[test]
     fn the_client_encrypts_an_image() {
         let params = Params::new().unwrap();
         let (image, _) = &test_images(1).unwrap()[0];
         let ct = Client::new(&params, [0; 32], [1; 32]).encrypt_image(image).unwrap();
-        assert_eq!(ct.k().as_usize(), params.in_k());
+        assert_eq!(ct.k().as_usize(), params.image_k());
     }
 
     /// A client rebuilt from the secret seed decrypts as the first does, with the samples of its own sampling seed.

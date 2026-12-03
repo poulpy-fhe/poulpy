@@ -1,6 +1,6 @@
 # Encrypted ResNet-20 on CIFAR-10
 
-ResNet-20 inference at degree `2^15` over the real-slot S2C-first bootstrap of `poulpy-ckks`: every convolution is folded into the last factor of SlotsToCoeffs, which it runs in the level of that factor, and the bootstrap ends on the unit circle, where the ReLU is a trigonometric polynomial of 4 levels. Stage 1 fills every real slot, so its rows have no padding and a read past a row's end lands on the next row: the weights keep their zero-padded training at a cost of 0.13% on the test set.
+ResNet-20 inference at degree `2^15` over the real-slot S2C-first bootstrap of `poulpy-ckks`: every convolution is folded into the last factor of SlotsToCoeffs, which it runs in the level of that factor, and the bootstrap ends on the unit circle, where the ReLU is a trigonometric polynomial of 4 levels. The image is encrypted in the coefficients, at a modulus of `2^49`: the first convolution takes no SlotsToCoeffs, and is three plaintext products, on the image and on two of its rotations. Stage 1 fills every real slot, so its rows have no padding and a read past a row's end lands on the next row: the weights keep their zero-padded training at a cost of 0.13% on the test set.
 
 The weights and the first ten CIFAR-10 test images are built into the crate.
 

@@ -1,9 +1,10 @@
 //! ResNet-20 on CIFAR-10 with poulpy-ckks and S2C-first bootstrapping.
 //!
 //! [`Params`] derives the bootstrap, a [`Client`] holds the secret, generates the keys and encrypts an image, and a
-//! [`Server`] runs the network on it; [`model`] is the network in the clear. Every convolution runs in the last factor
-//! of the SlotsToCoeffs of a bootstrap: `layout` says where a tensor sits in the coefficients, `kernel` turns a
-//! convolution into the polynomials of that factor and `merged` evaluates it.
+//! [`Server`] runs the network on it; [`model`] is the network in the clear. Every convolution but the first runs in
+//! the last factor of the SlotsToCoeffs of a bootstrap: `layout` says where a tensor sits in the coefficients, `kernel`
+//! turns a convolution into the polynomials of that factor and `merged` evaluates it. The image comes in the
+//! coefficients, and `stem` evaluates the first convolution on it.
 
 mod client;
 mod kernel;
@@ -13,6 +14,7 @@ pub mod model;
 mod params;
 mod relu;
 mod server;
+mod stem;
 
 use poulpy_ckks::layouts::{BootstrappingContextPrepared, BootstrappingKeySet, CKKSCiphertextOwned, CKKSPlaintextOwned};
 use poulpy_cpu_portable::NTT4x30Portable;
