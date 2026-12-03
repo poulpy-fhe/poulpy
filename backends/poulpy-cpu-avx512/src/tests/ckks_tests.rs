@@ -3,12 +3,17 @@
 mod small_bootstrapping_presets {
     use poulpy_ckks::test_suite::presets::{
         bootstrapping_plan_keys_match_context, ci_bootstrap_refuses_invalid_inputs, small_c2s_preset_meets_precision,
-        small_s2c_preset_meets_precision,
+        small_s2c_preset_meets_precision, test_bootstrapping_key_set_serialization,
     };
 
     #[test]
     fn ntt4x30_bootstrapping_plan_keys_match_context() {
         bootstrapping_plan_keys_match_context::<crate::NTT4x30Avx512>();
+    }
+
+    #[test]
+    fn ntt4x30_bootstrapping_key_set_serialization() {
+        test_bootstrapping_key_set_serialization::<crate::NTT4x30Avx512>();
     }
 
     #[test]

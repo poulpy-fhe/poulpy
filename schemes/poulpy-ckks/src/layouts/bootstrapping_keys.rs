@@ -25,6 +25,8 @@
 //! kept unprepared on purpose: the unprepared form is what one serializes to send
 //! online, and on accelerators (GPU) it is what lives in device memory, prepared
 //! on the fly right before use.
+//! It implements [`WriterTo`], and [`ReaderFrom`] into the set
+//! [`BootstrappingPlan::alloc_keys`] allocates.
 //!
 //! [`BootstrappingKeySet::prepare`] produces a **prepared**
 //! [`BootstrappingKeysPrepared`] bundle (everything preprocessed up front) for the
@@ -33,7 +35,10 @@
 //! (lazy / streaming / on-the-fly-prepared) can implement [`BootstrappingKeys`]
 //! directly instead of materializing the whole bundle.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    io::{self, Read, Write},
+};
 
 use anyhow::Result;
 use poulpy_core::{
@@ -61,8 +66,9 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{VecZnxAutomorphism, VecZnxSwitchRing},
     layouts::{
-        Backend, ConjugateInvariant, CopyToHost, CyclotomicOrder, Data, HostDataMut, HostDataRef, Module, ScratchArena, Standard,
-        ZnxWord, scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
+        Backend, ConjugateInvariant, CopyToHost, CyclotomicOrder, Data, HostDataMut, HostDataRef, Module, ReaderFrom,
+        ScratchArena, Standard, WriterTo, ZnxWord, scalar_znx_as_vec_znx_backend_mut_from_mut,
+        scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
     source::Source,
 };
@@ -377,6 +383,154 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
         };
         keys.keys_layout = keys.read_keys_layout();
         Ok(keys)
+    }
+}
+
+/// The refusal of a stream of other keys than its receiver's.
+fn other_keys() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the serialized bootstrapping keys are not the receiver's",
+    )
+}
+
+fn read_word<const N: usize, R: Read>(reader: &mut R) -> io::Result<[u8; N]> {
+    let mut word = [0u8; N];
+    reader.read_exact(&mut word)?;
+    Ok(word)
+}
+
+/// Writes whether an optional key follows, a `u8` tag of 0 or 1.
+fn write_presence<Wr: Write>(present: bool, writer: &mut Wr) -> io::Result<()> {
+    writer.write_all(&[u8::from(present)])
+}
+
+/// Reads the tag of [`write_presence`], refusing another than the receiver's `present`.
+fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
+    if read_word::<1, _>(reader)? != [u8::from(present)] {
+        return Err(other_keys());
+    }
+    Ok(())
+}
+
+/// Writes the count of `keys`, then its `(Galois element, key)` pairs in ascending order of the element.
+fn write_galois_map<K: WriterTo, Wr: Write>(keys: &HashMap<i64, K>, writer: &mut Wr) -> io::Result<()> {
+    writer.write_all(&(keys.len() as u64).to_le_bytes())?;
+    let mut elements: Vec<i64> = keys.keys().copied().collect();
+    elements.sort_unstable();
+    for element in elements {
+        writer.write_all(&element.to_le_bytes())?;
+        keys[&element].write_to(writer)?;
+    }
+    Ok(())
+}
+
+/// Reads the format of [`write_galois_map`] into `keys`, `read_key` reading the key of an element into its entry, and
+/// refuses a stream of another count, or whose elements are not those of `keys` in ascending order, before the key of
+/// the first that differs: every entry is read once.
+fn read_galois_map<K, R: Read>(
+    keys: &mut HashMap<i64, K>,
+    reader: &mut R,
+    read_key: impl Fn(&mut K, i64, &mut R) -> io::Result<()>,
+) -> io::Result<()> {
+    if u64::from_le_bytes(read_word(reader)?) != keys.len() as u64 {
+        return Err(other_keys());
+    }
+    let mut entries: Vec<(i64, &mut K)> = keys.iter_mut().map(|(&element, key)| (element, key)).collect();
+    entries.sort_unstable_by_key(|&(element, _)| element);
+    for (element, key) in entries {
+        if i64::from_le_bytes(read_word(reader)?) != element {
+            return Err(other_keys());
+        }
+        read_key(key, element, reader)?;
+    }
+    Ok(())
+}
+
+impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
+    /// Serialises the keys in little-endian binary format, each in its own: the rotation keys, the tensor key, that of
+    /// the conjugate-invariant ring, the encapsulation keys, the first-factor keys, then the conversion keys. A map of
+    /// keys is its count (`u64`), then its `(Galois element, key)` pairs (`i64`, key) in ascending order of the
+    /// element, and an optional key a `u8` tag, 0 or 1, then the key: the encapsulation keys are a tag, the
+    /// dense-to-sparse key, then the optional sparse-to-dense key, and the conversion keys a tag, the trace key, then
+    /// the embedding key.
+    ///
+    /// A rotation key whose Galois element differs from its entry's is [`std::io::ErrorKind::InvalidInput`], writing
+    /// nothing. A key its own writer refuses is refused as the stream reaches it, after the keys before it.
+    fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
+        if self.rotation_keys.iter().any(|(&element, key)| key.p() != element) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a rotation key's Galois element differs from its entry's",
+            ));
+        }
+        write_galois_map(&self.rotation_keys, writer)?;
+        write_presence(self.tensor_key.is_some(), writer)?;
+        if let Some(key) = &self.tensor_key {
+            key.write_to(writer)?;
+        }
+        write_presence(self.ci_tensor_key.is_some(), writer)?;
+        if let Some(key) = &self.ci_tensor_key {
+            key.write_to(writer)?;
+        }
+        write_presence(self.encapsulation_keys.is_some(), writer)?;
+        if let Some((dense_to_sparse, sparse_to_dense)) = &self.encapsulation_keys {
+            dense_to_sparse.write_to(writer)?;
+            write_presence(sparse_to_dense.is_some(), writer)?;
+            if let Some(key) = sparse_to_dense {
+                key.write_to(writer)?;
+            }
+        }
+        write_galois_map(&self.first_factor_keys, writer)?;
+        write_presence(self.conversion_keys.is_some(), writer)?;
+        if let Some((trace, embed)) = &self.conversion_keys {
+            trace.write_to(writer)?;
+            embed.write_to(writer)?;
+        }
+        Ok(())
+    }
+}
+
+impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
+    /// Reads the format of [`WriterTo::write_to`] into a set of the same keys, which [`BootstrappingPlan::alloc_keys`]
+    /// allocates. A stream of other keys than the receiver's, by presence or by the Galois elements of a map, which
+    /// are the receiver's in ascending order, is [`std::io::ErrorKind::InvalidData`], as is a rotation key whose Galois
+    /// element differs from its entry's, before that key is read. A refusal leaves the keys read before it in place.
+    fn read_from<R: Read>(&mut self, reader: &mut R) -> io::Result<()> {
+        read_galois_map(&mut self.rotation_keys, reader, |key, element, reader| {
+            let p = read_word(reader)?;
+            if i64::from_le_bytes(p) != element {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a rotation key's Galois element differs from its entry's",
+                ));
+            }
+            // The key's own stream opens with the element just read.
+            key.read_from(&mut p.as_slice().chain(reader))
+        })?;
+        read_presence(self.tensor_key.is_some(), reader)?;
+        if let Some(key) = &mut self.tensor_key {
+            key.read_from(reader)?;
+        }
+        read_presence(self.ci_tensor_key.is_some(), reader)?;
+        if let Some(key) = &mut self.ci_tensor_key {
+            key.read_from(reader)?;
+        }
+        read_presence(self.encapsulation_keys.is_some(), reader)?;
+        if let Some((dense_to_sparse, sparse_to_dense)) = &mut self.encapsulation_keys {
+            dense_to_sparse.read_from(reader)?;
+            read_presence(sparse_to_dense.is_some(), reader)?;
+            if let Some(key) = sparse_to_dense {
+                key.read_from(reader)?;
+            }
+        }
+        read_galois_map(&mut self.first_factor_keys, reader, |key, _, reader| key.read_from(reader))?;
+        read_presence(self.conversion_keys.is_some(), reader)?;
+        if let Some((trace, embed)) = &mut self.conversion_keys {
+            trace.read_from(reader)?;
+            embed.read_from(reader)?;
+        }
+        Ok(())
     }
 }
 
@@ -715,6 +869,30 @@ impl BootstrappingPlan {
             .generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
     }
 
+    /// The keys [`Self::generate_keys`] returns for `layout`, allocated and unfilled: what a holder of keys generated
+    /// elsewhere reads them into ([`ReaderFrom`]). `module` serves the degree of the keys, twice the secret's with
+    /// EvalMod on the conjugate-invariant ring.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for conversion key layouts with EvalMod on the
+    /// standard ring, for none on the conjugate-invariant ring, and for a module below the degree of the keys. As
+    /// [`Self::generate_keys`] for a plan that does not fit the degree and for a layout of other keys than the
+    /// recipe's.
+    pub fn alloc_keys<BE>(
+        &self,
+        module: &Module<BE>,
+        layout: &BootstrappingKeysLayout,
+    ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
+    where
+        BE: Backend,
+        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + CyclotomicOrder,
+    {
+        let n = layout.tensor_key.n().as_usize();
+        let order = crate::operand_cyclotomic_order::<_, Standard>("alloc_keys", module, n)?;
+        self.key_recipe(n, order)?.alloc_keys(module, layout)
+    }
+
     /// The keys' recipe, on a ring of degree `n`, whose slots, or those of the subring of the gap, both transforms must
     /// fill, as compiling the context checks.
     pub(crate) fn key_recipe(&self, n: usize, cyclotomic_order: i64) -> Result<KeyRecipe> {
@@ -855,6 +1033,97 @@ impl KeyRecipe {
         Ok(keys)
     }
 
+    /// Refuses a `layout` of other raise and rotation keys than the recipe's.
+    fn check_linear_layout(&self, layout: &BootstrappingKeysLayout) -> Result<()> {
+        let encapsulated = self.sparse_secret_hamming_weight.is_some();
+        anyhow::ensure!(
+            encapsulated == layout.encapsulation.is_some(),
+            "bootstrapping key layout encapsulation does not match the compiled recipe (expected {}, got {})",
+            encapsulated,
+            layout.encapsulation.is_some()
+        );
+
+        let first_factor_galois = &self.first_factor_galois;
+        anyhow::ensure!(
+            first_factor_galois.is_empty() == layout.first_factor_key.is_none(),
+            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor diagonals",
+            if layout.first_factor_key.is_some() { "a" } else { "no" },
+            first_factor_galois.len()
+        );
+        if let Some(encaps) = &layout.encapsulation {
+            anyhow::ensure!(
+                encaps.sparse_to_dense.is_some() == first_factor_galois.is_empty(),
+                "bootstrapping key layout {} a sparse-to-dense key, which the recipe uses only without the first factor on the raise",
+                if encaps.sparse_to_dense.is_some() { "has" } else { "lacks" }
+            );
+        }
+
+        anyhow::ensure!(
+            layout.rotation_keys.keys().eq(&self.galois_elements),
+            "bootstrapping key layout has rotation keys of Galois elements {:?}, the compiled recipe uses {:?}",
+            layout.rotation_keys.keys().collect::<Vec<_>>(),
+            self.galois_elements
+        );
+        Ok(())
+    }
+
+    /// The keys [`Self::generate_keys`] returns for `layout`, allocated and unfilled.
+    fn alloc_keys<BE>(
+        &self,
+        module: &Module<BE>,
+        layout: &BootstrappingKeysLayout,
+    ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
+    where
+        BE: Backend,
+        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
+    {
+        let standard = self.eval_mod_ring == EvalModRing::Standard;
+        if standard == layout.conversion_keys.is_some() {
+            let reason = if standard {
+                "conversion key layouts serve EvalMod on the conjugate-invariant ring only"
+            } else {
+                "EvalMod on the conjugate-invariant ring takes conversion key layouts"
+            };
+            return Err(CKKSCompositionError::InvalidOperand {
+                op: "alloc_keys",
+                reason: reason.into(),
+            }
+            .into());
+        }
+        if let Some((trace, _)) = &layout.conversion_keys {
+            crate::ensure_operand_degrees("alloc_keys", module, [trace.n()])?;
+        }
+        self.check_linear_layout(layout)?;
+        let switching_key = |key: &GLWESwitchingKeyLayout| module.glwe_switching_key_alloc_from_infos(key);
+        Ok(BootstrappingKeySet {
+            rotation_keys: layout
+                .rotation_keys
+                .iter()
+                .map(|(&p, key)| (p, module.glwe_automorphism_key_alloc_from_infos(key)))
+                .collect(),
+            tensor_key: standard.then(|| module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key)),
+            ci_tensor_key: (!standard)
+                .then(|| module.glwe_tensor_key_alloc_from_infos::<_, ConjugateInvariant>(&layout.tensor_key)),
+            encapsulation_keys: layout.encapsulation.as_ref().map(|keys| {
+                (
+                    switching_key(&keys.dense_to_sparse),
+                    keys.sparse_to_dense.as_ref().map(switching_key),
+                )
+            }),
+            first_factor_keys: layout
+                .first_factor_key
+                .iter()
+                .flat_map(|key| self.first_factor_galois.iter().map(|&galois| (galois, switching_key(key))))
+                .collect(),
+            conversion_keys: layout.conversion_keys.as_ref().map(|(trace, embed)| {
+                (
+                    module.glwe_ci_trace_key_alloc_from_infos(trace),
+                    module.glwe_ci_embed_key_alloc_from_infos(embed),
+                )
+            }),
+        })
+    }
+
     /// The keys of [`Self::generate_keys`] common to both rings, and the tensor key of the standard ring.
     #[expect(
         clippy::too_many_arguments,
@@ -884,34 +1153,8 @@ impl KeyRecipe {
         Module<BE>: GLWETensorKeyEncryptSk<BE, ConjugateInvariant>,
     {
         let sparse_secret_hamming_weight = self.sparse_secret_hamming_weight;
-        anyhow::ensure!(
-            sparse_secret_hamming_weight.is_some() == layout.encapsulation.is_some(),
-            "bootstrapping key layout encapsulation does not match the compiled recipe (expected {}, got {})",
-            sparse_secret_hamming_weight.is_some(),
-            layout.encapsulation.is_some()
-        );
-
         let (order, first_factor_galois) = (self.cyclotomic_order, &self.first_factor_galois);
-        anyhow::ensure!(
-            first_factor_galois.is_empty() == layout.first_factor_key.is_none(),
-            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor diagonals",
-            if layout.first_factor_key.is_some() { "a" } else { "no" },
-            first_factor_galois.len()
-        );
-        if let Some(encaps) = &layout.encapsulation {
-            anyhow::ensure!(
-                encaps.sparse_to_dense.is_some() == first_factor_galois.is_empty(),
-                "bootstrapping key layout {} a sparse-to-dense key, which the recipe uses only without the first factor on the raise",
-                if encaps.sparse_to_dense.is_some() { "has" } else { "lacks" }
-            );
-        }
-
-        anyhow::ensure!(
-            layout.rotation_keys.keys().eq(&self.galois_elements),
-            "bootstrapping key layout has rotation keys of Galois elements {:?}, the compiled recipe uses {:?}",
-            layout.rotation_keys.keys().collect::<Vec<_>>(),
-            self.galois_elements
-        );
+        self.check_linear_layout(layout)?;
         anyhow::ensure!(
             scratch.available() >= layout.generate_tmp_bytes(module),
             "generate_keys: scratch below its query"
@@ -1333,5 +1576,108 @@ impl ValidateSecurity for CKKSFoldKeysLayout {
             moduli.push(Modulus::of("automorphism key", secrets.input, automorphism));
         }
         moduli
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        io::{self, ErrorKind, Read, Write},
+    };
+
+    use poulpy_hal::layouts::WriterTo;
+
+    use super::{read_galois_map, read_presence, write_galois_map, write_presence};
+
+    /// A key of one byte.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Key(u8);
+
+    impl WriterTo for Key {
+        fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
+            writer.write_all(&[self.0])
+        }
+    }
+
+    const ELEMENTS: [i64; 3] = [-3, 5, 9];
+
+    fn keys(fill: impl Fn(usize) -> u8) -> HashMap<i64, Key> {
+        ELEMENTS
+            .iter()
+            .enumerate()
+            .map(|(i, &element)| (element, Key(fill(i))))
+            .collect()
+    }
+
+    fn read(receiver: &mut HashMap<i64, Key>, mut stream: &[u8]) -> io::Result<usize> {
+        read_galois_map(receiver, &mut stream, |key, _, reader| {
+            reader.read_exact(std::slice::from_mut(&mut key.0))
+        })?;
+        Ok(stream.len())
+    }
+
+    /// The stream of [`write_galois_map`] for the keys `1, 2, 3` under [`ELEMENTS`], with its element at `position`
+    /// replaced by `element`.
+    fn stream_with(position: usize, element: i64) -> Vec<u8> {
+        let mut stream = Vec::new();
+        write_galois_map(&keys(|i| i as u8 + 1), &mut stream).unwrap();
+        stream[8 + 9 * position..][..8].copy_from_slice(&element.to_le_bytes());
+        stream
+    }
+
+    #[test]
+    fn galois_map_round_trips_in_ascending_order() {
+        let written = keys(|i| i as u8 + 1);
+        let mut stream = Vec::new();
+        write_galois_map(&written, &mut stream).unwrap();
+        let mut want = 3u64.to_le_bytes().to_vec();
+        for (i, element) in ELEMENTS.iter().enumerate() {
+            want.extend(element.to_le_bytes());
+            want.push(i as u8 + 1);
+        }
+        assert!(stream == want, "a map is its count, then its pairs in ascending order");
+
+        let mut receiver = keys(|_| 0);
+        assert_eq!(read(&mut receiver, &stream).unwrap(), 0);
+        assert_eq!(receiver, written);
+    }
+
+    #[test]
+    fn galois_map_refuses_another_count() {
+        let mut stream = stream_with(0, ELEMENTS[0]);
+        stream[..8].copy_from_slice(&2u64.to_le_bytes());
+        let mut receiver = keys(|_| 0);
+        assert_eq!(read(&mut receiver, &stream).unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(receiver, keys(|_| 0));
+    }
+
+    /// At every position: an element the receiver lacks, and one it holds at another position, which read by lookup
+    /// would fill one entry twice and leave another unread.
+    #[test]
+    fn galois_map_refuses_other_elements_before_their_key() {
+        for position in 0..ELEMENTS.len() {
+            for element in [7, ELEMENTS[(position + 1) % ELEMENTS.len()]] {
+                let mut receiver = keys(|_| 0);
+                let err = read(&mut receiver, &stream_with(position, element)).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::InvalidData, "position {position}, element {element}");
+                let read_before = keys(|i| if i < position { i as u8 + 1 } else { 0 });
+                assert_eq!(receiver, read_before, "position {position}, element {element}");
+            }
+        }
+    }
+
+    #[test]
+    fn presence_refuses_another_tag_than_the_receivers() {
+        for present in [false, true] {
+            let mut tag = Vec::new();
+            write_presence(present, &mut tag).unwrap();
+            assert_eq!(tag, [u8::from(present)]);
+            read_presence(present, &mut tag.as_slice()).unwrap();
+            for other in [u8::from(!present), 2] {
+                let err = read_presence(present, &mut [other].as_slice()).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::InvalidData, "receiver {present}, tag {other}");
+            }
+        }
     }
 }

@@ -42,11 +42,11 @@ use crate::{
         CKKSLinearTransformationOps, CKKSPow2Ops,
     },
     layouts::{
-        BootstrappingContextPrepared, BootstrappingKeysLayout, BootstrappingKeysPrepared, BootstrappingLinearKeys,
-        BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSDFTFactors,
-        CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared, CoeffsMaskPrepared, DFTOutputFormat,
-        DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan, EvalModRing, ModRaisePlan,
-        ModRaisePrepared, Split,
+        BootstrappingContextPrepared, BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingKeysPrepared,
+        BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc,
+        CKKSCiphertextOwned, CKKSDFTFactors, CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared,
+        CoeffsMaskPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan,
+        EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
     },
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
@@ -1064,6 +1064,166 @@ where
             assert_refused_rotation_keys(&err, [xs, xa, xe], sources());
         }
     }
+}
+
+/// [`WriterTo`] and [`ReaderFrom`] of a bootstrapping key set: the set [`BootstrappingPlan::alloc_keys`] allocates
+/// holds the keys written, the stream read to its end and opening with the count of rotation keys and the least Galois
+/// element: with the encapsulation keys and without, with the first factor on the raise and with EvalMod on the
+/// conjugate-invariant ring, on the insecure `N = 2^11` S2C-first preset. The allocation refuses a layout of other
+/// rotation keys, conversion key layouts on the standard ring, none on the conjugate-invariant ring and a module below
+/// the degree of the keys. The reader refuses with [`std::io::ErrorKind::InvalidData`] the stream of another plan's
+/// keys, that of a set with other optional keys than the receiver's and, at every rotation key, a key under another
+/// Galois element than its entry's, before reading it. The writer refuses with
+/// [`std::io::ErrorKind::InvalidInput`], writing nothing, a set holding such a key, at every entry.
+pub fn test_bootstrapping_key_set_serialization<BE>()
+where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + GLWECIKeyEncryptSk<BE>,
+    Module<BE>: TestContextSharedModule<BE, ConjugateInvariant>,
+{
+    let standard = crate::presets::bootstrapping::insecure_n11_d35_k180_p20_s2c().unwrap();
+    let on_raise = standard.with_first_factor_on_raise(&[(4, 4), (3, 4), (3, 4)]).unwrap();
+    let folded = EvalModRing::ConjugateInvariant {
+        pre: CIConversion::Folded,
+        post: CIConversion::Product { log_delta: 38 },
+    };
+    let ci = standard.with_eval_mod_ring(folded).unwrap();
+    let n = standard.n() as u64;
+    let mut sets = Vec::new();
+    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n)] {
+        let label = preset_label(preset);
+        let module = Module::<BE>::new(degree);
+        let (sk_raw, _) = dense_secret(&module, preset);
+        let (plan, layout) = (preset.plan(), preset.keys_layout());
+        let (mut xs, mut xa, mut xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let keys = with_scratch::<BE, _>(layout.generate_tmp_bytes(&module), |s| {
+            plan.generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, s)
+        })
+        .unwrap();
+        let mut bytes = Vec::new();
+        keys.write_to(&mut bytes).unwrap();
+        let least = *layout.rotation_keys.keys().next().unwrap();
+        assert!(
+            bytes[..8] == (layout.rotation_keys.len() as u64).to_le_bytes(),
+            "{label}: the stream opens with the count of rotation keys"
+        );
+        assert!(
+            bytes[8..16] == least.to_le_bytes(),
+            "{label}: the least Galois element comes first"
+        );
+
+        let mut read = plan.alloc_keys(&module, layout).unwrap();
+        let mut stream = bytes.as_slice();
+        read.read_from(&mut stream).unwrap();
+        assert!(stream.is_empty(), "{label}: bytes left in the stream");
+        assert_same_keys(&label, &read, &keys);
+        sets.push((keys, bytes));
+    }
+    let on_raise_stream = sets.pop().map(|_| sets.pop().unwrap().1).unwrap();
+    let (mut keys, stream) = sets.pop().unwrap();
+
+    let module = Module::<BE>::new(n);
+    let (plan, layout) = (standard.plan(), standard.keys_layout());
+    for bad in other_rotation_keys(layout) {
+        let err = plan.alloc_keys(&module, &bad).err().unwrap();
+        assert!(
+            err.to_string()
+                .starts_with("bootstrapping key layout has rotation keys of Galois elements"),
+            "{err}"
+        );
+    }
+    let (ci_plan, ci_layout) = (ci.plan(), ci.keys_layout());
+    assert_refused(
+        "standard",
+        plan.alloc_keys(&module, ci_layout),
+        "alloc_keys",
+        "conversion key layouts serve EvalMod on the conjugate-invariant ring only",
+    );
+    assert_refused(
+        "ci",
+        ci_plan.alloc_keys(&module, layout),
+        "alloc_keys",
+        "EvalMod on the conjugate-invariant ring takes conversion key layouts",
+    );
+    let err = ci_plan.alloc_keys(&module, ci_layout).err().unwrap();
+    assert_eq!(
+        err.downcast_ref::<crate::CKKSError>().and_then(crate::CKKSError::composition),
+        Some(&CKKSCompositionError::InvalidOperand {
+            op: "alloc_keys",
+            reason: "operand degree exceeds the module degree".into(),
+        })
+    );
+    let invalid_data = |keys: &mut BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>, stream: &[u8]| {
+        assert_eq!(
+            keys.read_from(&mut &*stream).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    };
+    invalid_data(&mut plan.alloc_keys(&module, layout).unwrap(), &on_raise_stream);
+
+    // Each rotation key under the Galois element of the next: its own stream opens with it, past its entry's.
+    let elements: Vec<i64> = layout.rotation_keys.keys().copied().collect();
+    let other = |i: usize| elements[(i + 1) % elements.len()];
+    let unread = plan.alloc_keys(&module, layout).unwrap();
+    let mut read = plan.alloc_keys(&module, layout).unwrap();
+    let mut key_start = 16;
+    for (i, element) in elements.iter().enumerate() {
+        let mut misfiled = stream.clone();
+        misfiled[key_start..][..8].copy_from_slice(&other(i).to_le_bytes());
+        invalid_data(&mut read, &misfiled);
+        assert!(
+            read.rotation_keys[element] == unread.rotation_keys[element],
+            "a refused key was read"
+        );
+        let mut key = Vec::new();
+        keys.rotation_keys[element].write_to(&mut key).unwrap();
+        key_start += 8 + key.len();
+    }
+
+    for (i, &element) in elements.iter().enumerate() {
+        let misfiled = keys.rotation_keys[&other(i)].clone();
+        let own = keys.rotation_keys.insert(element, misfiled).unwrap();
+        let mut written = Vec::new();
+        assert_eq!(
+            keys.write_to(&mut written).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(written.is_empty(), "a refused set was written");
+        keys.rotation_keys.insert(element, own);
+    }
+
+    // A set without its optional keys: no preset is without the encapsulation.
+    keys.encapsulation_keys = None;
+    let mut bare_stream = Vec::new();
+    keys.write_to(&mut bare_stream).unwrap();
+    let mut bare = plan.alloc_keys(&module, layout).unwrap();
+    invalid_data(&mut bare, &bare_stream);
+    bare.encapsulation_keys = None;
+    invalid_data(&mut bare, &stream);
+    let mut left = bare_stream.as_slice();
+    bare.read_from(&mut left).unwrap();
+    assert!(left.is_empty(), "bytes left in the stream");
+    assert_same_keys("without the encapsulation", &bare, &keys);
+}
+
+/// Asserts that `read` holds the keys of `written`.
+fn assert_same_keys<D: HostDataRef, W: ZnxWord>(
+    label: &str,
+    read: &BootstrappingKeySet<D, W>,
+    written: &BootstrappingKeySet<D, W>,
+) {
+    assert!(read.rotation_keys == written.rotation_keys, "{label}: rotation keys");
+    assert!(read.tensor_key == written.tensor_key, "{label}: tensor key");
+    assert!(read.ci_tensor_key == written.ci_tensor_key, "{label}: CI tensor key");
+    assert!(
+        read.encapsulation_keys == written.encapsulation_keys,
+        "{label}: encapsulation keys"
+    );
+    assert!(
+        read.first_factor_keys == written.first_factor_keys,
+        "{label}: first-factor keys"
+    );
+    assert!(read.conversion_keys == written.conversion_keys, "{label}: conversion keys");
 }
 
 /// `layout` without its last rotation key, and with the keyless identity added.
