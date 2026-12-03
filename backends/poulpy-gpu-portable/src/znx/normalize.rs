@@ -95,7 +95,8 @@ fn emit(result: u64, rounding: u64, sticky: u64, field: u32, width: u32, zeroes:
     } else {
         value += rounding;
     }
-    let carry = (value + (1u64 << (w - 1u64))) >> w;
+    // `1 << (w - 1)`, whose plain form overflows when the compiler folds it at a transient zero width.
+    let carry = (value + ((1u64 << w) >> 1u64)) >> w;
     let mut digit = value - (carry << w);
     if field == 2u32 && precision_padding != 0u32 {
         digit <<= precision_padding as u64;

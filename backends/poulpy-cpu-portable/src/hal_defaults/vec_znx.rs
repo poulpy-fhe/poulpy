@@ -21,6 +21,7 @@ use crate::kernels::{fft64::convolution::I64Ops, ntt4x30::I128BigOps, znx_normal
 use poulpy_hal::{
     api::HostBufMut,
     layouts::{Backend, HostDataMut, HostDataRef, Module, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef},
+    sampling::check_fill_uniform,
     source::Source,
 };
 
@@ -297,6 +298,7 @@ where
         vec_znx_copy_portable::<Self, Rg>(res, res_col, a, a_col);
     }
 
+    /// Refuses through [`check_fill_uniform`] before it draws its seed from `source`.
     fn vec_znx_fill_uniform_source_default(
         _module: &Module<Self>,
         base2k: usize,
@@ -307,6 +309,7 @@ where
     ) where
         for<'x> Self::BufMut<'x>: HostDataMut,
     {
+        check_fill_uniform(base2k, k, res, res_col);
         let mut source = Source::new(source.new_seed());
         vec_znx_fill_uniform_portable::<Self, Rg>(base2k, k, res, res_col, &mut source);
     }

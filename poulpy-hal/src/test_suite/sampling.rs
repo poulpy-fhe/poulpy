@@ -2,9 +2,9 @@
 //!
 //! On one backend: the supports, weights and moments of the secret laws, the supports, moments and placement of the
 //! noise laws, the columns and limbs left untouched, the dependence of a draw on its seed alone, and every refusal of
-//! each operation, with its message. Against a comparison backend: every law digit for digit, over several degrees,
-//! powers of two and others, radixes and precisions, with one secret law and one noise law recomputed from the stream
-//! of the module's PRNG.
+//! each operation and of the uniform fill, with its message. Against a comparison backend: every law digit for digit,
+//! over several degrees, powers of two and others, radixes and precisions, with one secret law and one noise law
+//! recomputed from the stream of the module's PRNG.
 
 use std::{
     f64::consts::SQRT_2,
@@ -17,7 +17,7 @@ use crate::{
     AlignedBuf, alloc_aligned,
     api::{
         ScalarZnxFillDistribution, VecZnxAddNoise, VecZnxBigAddNoise, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxBigSubSmallAssign,
+        VecZnxBigNormalizeTmpBytes, VecZnxBigSubSmallAssign, VecZnxFillUniformSource,
     },
     layouts::{
         Module, Ring, ScalarZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxView, ZnxViewMut,
@@ -492,6 +492,48 @@ where
         assert!(
             download_big::<BE, Rg>(&res).raw() == before.raw(),
             "{case:?}: res was written before the refusal"
+        );
+    }
+}
+
+pub fn test_vec_znx_fill_uniform_refusals<BE: TestBackend<Rg>, Rg: Ring>(_params: &TestParams, module: &Module<BE>)
+where
+    Module<BE>: VecZnxFillUniformSource<BE, Rg>,
+{
+    let k = 2 * BASE2K;
+    let radix = "uniform fill radix must be in 1..=62";
+    let zero = "uniform fill precision must be positive";
+    let wide = "uniform fill precision exceeds destination allocation";
+    let column = "uniform fill column exceeds destination allocation";
+    let mut source: Source = Source::new([41u8; 32]);
+    // (base2k, k, col, message), the first three pinning the order of the checks.
+    for (base2k, k, col, message) in [
+        (0, 0, COLS, radix),
+        (BASE2K, 0, COLS, zero),
+        (BASE2K, SIZE * BASE2K + 1, COLS, wide),
+        (0, k, 1, radix),
+        (63, k, 1, radix),
+        (BASE2K, 0, 1, zero),
+        (BASE2K, SIZE * BASE2K + 1, 1, wide),
+        (BASE2K, k, COLS, column),
+    ] {
+        let case = format!("base2k={base2k} k={k} col={col}");
+        let start = random_digits::<Rg>(module.n(), SIZE, BASE2K, &mut source);
+        let mut res = upload_vec_znx::<BE, Rg>(&start);
+        let seed = source.new_seed();
+        let mut caller = Source::new(seed);
+        let refused = refusal(&format!("{case}: accepted"), || {
+            module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), col, &mut caller)
+        });
+        assert_eq!(refused, message, "{case}");
+        assert!(
+            download_vec_znx::<BE, Rg>(&res) == start,
+            "{case}: res was written before the refusal"
+        );
+        assert_eq!(
+            caller.new_seed(),
+            Source::new(seed).new_seed(),
+            "{case}: source was read before the refusal"
         );
     }
 }

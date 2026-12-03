@@ -17,7 +17,7 @@ use poulpy_hal::{
         HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl,
     },
     prng::{ChaCha8, PRNGId},
-    sampling::{Distribution, Noise},
+    sampling::{Distribution, Noise, check_fill_uniform},
     source::Source,
 };
 
@@ -261,9 +261,8 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         res_col: usize,
         source: &mut Source,
     ) {
-        assert!(k != 0, "uniform sampling precision must be non-zero");
+        check_fill_uniform(base2k, k, res, res_col);
         let size = k.div_ceil(base2k);
-        assert!(size <= res.size(), "k ({k}) exceeds the allocation ({} limbs)", res.size());
         let mut source = Source::new(source.new_seed());
         let (range, half) = (1u64 << base2k, 1i64 << (base2k - 1));
         for j in 0..res.size() {

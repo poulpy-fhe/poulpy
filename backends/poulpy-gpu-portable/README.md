@@ -11,8 +11,8 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
 | `enable-core`, `enable-ckks`, `enable-blas` | the scheme layers, on every backend type | none |
 
-CKKS encoding and decoding, the PaCo and SHIP coefficient encodings, the uniform fill of a coefficient column and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
-The device draws one keystream per coefficient, so its secrets and noise are its own, not the values the sampling laws of `poulpy-hal` fix.
+CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-blas`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
 A CPU backend such as `NTT4x30Portable` can generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 

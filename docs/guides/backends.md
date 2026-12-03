@@ -95,8 +95,8 @@ A backend type owns one device for the life of the process: the first device of 
 
 Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
-CKKS encoding and decoding, the PaCo and SHIP coefficient encodings, the uniform fill of a coefficient column and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
-The device draws one keystream per coefficient, so its secrets and noise are its own, not the values the sampling laws of `poulpy-hal` fix.
+CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
 Scheme operations are the reference bodies of `poulpy-core` and `poulpy-ckks`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
 
@@ -129,6 +129,7 @@ Limits of the GPU backends:
 
 - Normalization runs on the device for radix widths from 1 to 62 bits. The wider radices the HAL admits for a 128-bit source or an inverse transform go through the host.
 - A window whose degree is not a power-of-two fraction of its operand's is rejected with a panic.
+- Uniform noise wider than `2^29 - 64` bits, whose words pass the 32-bit word addressing of a chunk stream, is rejected with a panic.
 
 ## How to use a backend
 

@@ -1,22 +1,28 @@
-//! Tests of what no upstream suite reaches: the two crate-internal products
-//! against their reference compositions, and views the suites do not build.
+//! Tests of what no upstream suite reaches: the crate-internal products
+//! against their reference compositions, views the suites do not build, the
+//! device keystream against `rand_chacha`, the device mask against the
+//! portable backend, and the refusals of this crate's own checks.
 
 use once_cell::sync::Lazy;
 use poulpy_core::reference::{keyswitching::GGLWEProductDigitsStridedReference, operations::GLWETensoringReference};
 use poulpy_hal::{
+    AlignedBuf,
     api::{
-        CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
+        CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
         VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy,
-        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VmpPMatAlloc, VmpPMatPrepare,
-        VmpPMatPrepareTmpBytes,
+        VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
         Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx,
         VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut,
         VmpPMatToBackendRef, ZnxView,
     },
+    sampling::Noise,
+    source::Source,
     test_suite::{
-        TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref,
+        TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, upload_vec_znx, vec_znx_backend_mut,
+        vec_znx_backend_ref,
     },
 };
 
@@ -548,13 +554,8 @@ fn glwe_mul_columns_rejects_a_right_operand_below_the_minimum_degree() {
         )
     }))
     .expect_err("glwe_mul_columns accepted a right operand below MIN_DEGREE");
-    let message = refusal
-        .downcast_ref::<&str>()
-        .map(|message| message.to_string())
-        .or_else(|| refusal.downcast_ref::<String>().cloned())
-        .unwrap_or_default();
     assert_eq!(
-        message,
+        refusal_message(refusal),
         "convolution: right operand degree does not embed into the destination's"
     );
     assert!(
@@ -1283,177 +1284,111 @@ fn idft_normalize_windows() {
 }
 
 /// The device generator is ChaCha8: its keystream of each stream matches
-/// `rand_chacha`'s, block boundaries included.
+/// `rand_chacha`'s, block boundaries included, from the stream's first word
+/// and from a word inside a block, a block's last word or a block's first.
 #[test]
 fn device_keystream_is_chacha8() {
     use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
     use rand_core::Rng;
     let seed: [u8; 32] = std::array::from_fn(|i| (i * 37 + 11) as u8);
-    for stream in [0u32, 1, 4097] {
-        let have = crate::znx::sample::keystream::<super::Runtime>(&seed, stream, 40);
+    let starts = [0u32, 1, 4097].map(|stream| (stream, 0u32)).into_iter().chain(
+        [0u32, 4097]
+            .into_iter()
+            .flat_map(|stream| [1u32, 15, 16, 17, 1000].map(|start| (stream, start))),
+    );
+    for (stream, start) in starts {
+        let have = crate::znx::sample::keystream::<super::Runtime>(&seed, stream, start, 40);
         let mut reference = ChaCha8Rng::from_seed(seed);
         reference.set_stream(stream as u64);
+        reference.set_word_pos(start as u128);
         let want: Vec<u32> = (0..40).map(|_| reference.next_u32()).collect();
-        assert_eq!(have, want, "stream {stream}");
+        assert_eq!(have, want, "stream {stream} from word {start}");
     }
 }
 
-/// The device samplers draw, coefficient for coefficient, what a host model of
-/// them draws from `rand_chacha`: the keystream of stream `i` for coefficient
-/// `i`, portable's cumulative tables and portable's uniform digit layout. The
-/// radices cover a digit within a word, at a word and across words, the
-/// shifts none, one bit and a full digit less one; both destinations, `i64`
-/// and `i128`, start from other content, and the other column and the limb
-/// past the precision stay unchanged.
-#[test]
-#[expect(
-    clippy::needless_range_loop,
-    reason = "a limb and a coefficient index the model, the before and the after layouts at once"
-)]
-fn device_noise_matches_its_host_model() {
-    use poulpy_cpu_portable::kernels::noise::gaussian_cumulative_table_portable;
-    use poulpy_hal::{oep::HalSamplingImpl, prng::ChaCha8, sampling::Noise};
-    use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
-    use rand_core::Rng;
+/// `vec_znx_fill_uniform_source` on `module` into column `col` of a copy of
+/// `before`, from a caller stream seeded with `seed`: the copy after the call
+/// and the caller stream's next seed.
+fn uniform_filled<B: Backend<ZnxWord = i64>>(
+    module: &Module<B>,
+    before: &VecZnx<&[u8], i64>,
+    base2k: usize,
+    k: usize,
+    col: usize,
+    seed: [u8; 32],
+) -> (VecZnx<AlignedBuf, i64>, [u8; 32])
+where
+    Module<B>: VecZnxFillUniformSource<B>,
+{
+    let mut res = upload_vec_znx::<B, Standard>(before);
+    let mut source = Source::new(seed);
+    module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<B, Standard>(&mut res), col, &mut source);
+    (download_vec_znx::<B, Standard>(&res), source.new_seed())
+}
 
-    let module = &*MODULE;
-    let n = N;
-    let seed: [u8; 32] = std::array::from_fn(|i| (i * 13 + 5) as u8);
-    let stream = |i: usize| {
-        let mut rng = ChaCha8Rng::from_seed(seed);
-        rng.set_stream(i as u64);
-        rng
-    };
-    let next_u64 = |rng: &mut ChaCha8Rng| rng.next_u32() as u64 | (rng.next_u32() as u64) << 32;
-    // The digits the samplers add to limbs `0..size` of coefficient `i`.
-    let model = |noise: Noise, base2k: usize, size: usize, shift: usize, i: usize| -> Vec<i64> {
-        let mut digits = vec![0i64; size];
-        let mut rng = stream(i);
-        let balanced = |value: i128, first: usize, digits: &mut Vec<i64>| {
-            let mut value = value;
-            let half = 1i128 << (base2k - 1);
-            for digit in digits[first..].iter_mut().rev() {
-                let carry = (value + half) >> base2k;
-                *digit = (value - (carry << base2k)) as i64;
-                value = carry;
-            }
-        };
-        match noise {
-            Noise::Uniform { bits } if bits <= base2k - shift => {
-                let mask = (1u64 << bits) - 1;
-                let sign_bit = 1u64 << (bits - 1);
-                let word = next_u64(&mut rng) & mask;
-                digits[size - 1] = ((word ^ sign_bit).wrapping_sub(sign_bit) as i64) << shift;
-            }
-            Noise::Uniform { bits } => {
-                let (mask, half) = ((1u64 << base2k) - 1, 1u64 << (base2k - 1));
-                let (mut remaining, mut padding, mut sign, mut carry) = (bits, shift, 0u64, 0u64);
-                for digit in digits.iter_mut().rev() {
-                    let width = remaining.min(base2k - padding);
-                    let word = next_u64(&mut rng) & ((1u64 << width) - 1);
-                    remaining -= width;
-                    if width != 0 {
-                        sign = word >> (width - 1);
-                    }
-                    let extension = 0u64.wrapping_sub(sign) << (width + padding);
-                    let balanced = (((word << padding) | extension) & mask) + carry + half;
-                    *digit = (balanced & mask) as i64 - half as i64;
-                    carry = balanced >> base2k;
-                    padding = 0;
-                }
-            }
-            Noise::Gaussian { sigma } => {
-                let table = gaussian_cumulative_table_portable(sigma);
-                let negative = rng.next_u32() & 1 == 1;
-                let u = (0..4).fold(0u128, |u, _| u << 32 | rng.next_u32() as u128);
-                let magnitude = table.iter().filter(|&&threshold| u >= threshold).count() as i128;
-                let value = if negative { -magnitude } else { magnitude } << shift;
-                let first = if (table.len() as u128) << shift < 1u128 << (base2k - 1) {
-                    size - 1
-                } else if base2k == 1 {
-                    0
-                } else {
-                    let bound_bits = (u64::BITS - (table.len() as u64).leading_zeros()) as usize;
-                    size - size.min(2 + bound_bits / base2k)
-                };
-                balanced(value, first, &mut digits);
-            }
-        }
-        digits
-    };
-    let mut fill = 0x0f1e_2d3c_4b5a_6978u64;
-    for base2k in [1usize, 2, 17, 31, 32, 33, 50, 62, 63] {
-        for shift in [0, 1, base2k - 1] {
-            let size = 3;
-            let k = size * base2k - shift;
-            // The padding is below the radix: radix 1 has none.
-            if shift >= base2k {
-                continue;
-            }
-            for noise in [
-                Noise::ENCRYPTION,
-                Noise::Gaussian { sigma: 10.0 },
-                Noise::Uniform { bits: 5 },
-                Noise::Uniform { bits: 64 },
-                Noise::Uniform { bits: 100 },
-            ] {
-                let case = format!("base2k={base2k} shift={shift} {noise:?}");
-                let want: Vec<Vec<i64>> = (0..n).map(|i| model(noise, base2k, size, shift, i)).collect();
-                // `i64` limbs: two columns, one limb past the precision.
-                let before = coefficients(n * 2 * (size + 1), &mut fill);
-                let mut small = VecZnx::from_data(Gpu::from_host_bytes(&before), n, 2, size + 1);
-                <Gpu as HalSamplingImpl<ChaCha8, Standard>>::vec_znx_add_noise(
-                    module,
-                    base2k,
-                    k,
-                    &mut vec_znx_backend_mut::<Gpu, Standard>(&mut small),
-                    1,
-                    noise,
-                    seed,
-                );
-                let (old, new) = (
-                    VecZnx::<&[u8], i64>::from_data(&before[..], n, 2, size + 1),
-                    download_vec_znx::<Gpu, Standard>(&small),
-                );
-                for limb in 0..=size {
-                    assert_eq!(old.at(0, limb), new.at(0, limb), "{case}: column 0 changed");
-                    for i in 0..n {
-                        let added = new.at(1, limb)[i].wrapping_sub(old.at(1, limb)[i]);
-                        let expected = if limb < size { want[i][limb] } else { 0 };
-                        assert_eq!(added, expected, "{case}: i64 limb {limb} coefficient {i}");
-                    }
-                }
-                // `i128` limbs, the same draw.
-                let before = coefficients(2 * n * 2 * (size + 1), &mut fill);
-                let mut big = poulpy_hal::layouts::VecZnxBig::<<Gpu as Backend>::OwnedBuf, i128, Gpu>::from_data(
-                    Gpu::from_host_bytes(&before),
-                    n,
-                    2,
-                    size + 1,
-                );
-                <Gpu as HalSamplingImpl<ChaCha8, Standard>>::vec_znx_big_add_noise(
-                    module,
-                    base2k,
-                    k,
-                    &mut big.to_backend_mut(),
-                    1,
-                    noise,
-                    seed,
-                );
-                let after: Vec<i128> = bytemuck::pod_collect_to_vec(&Gpu::to_host_bytes(big.data()));
-                let old: Vec<i128> = bytemuck::pod_collect_to_vec(&before);
-                for limb in 0..=size {
-                    for col in 0..2 {
-                        for i in 0..n {
-                            let at = (limb * 2 + col) * n + i;
-                            let added = after[at].wrapping_sub(old[at]);
-                            let expected = if col == 1 && limb < size { want[i][limb] as i128 } else { 0 };
-                            assert_eq!(added, expected, "{case}: i128 column {col} limb {limb} coefficient {i}");
-                        }
-                    }
+/// The device mask equals the portable backend's, destination and caller
+/// stream alike, on destinations of other content, at the degrees below the
+/// suites': at degree 2 a generator block spans four limbs, at degree 1 eight,
+/// and a column's last block is partial; at the radix ends and one between,
+/// at precisions of one bit, one limb, a partial last limb and every limb, in
+/// either column.
+#[test]
+fn device_mask_matches_portable() {
+    let (cols, size) = (2, 5);
+    let portable = Module::<poulpy_cpu_portable::NTT4x30Portable>::new(N as u64);
+    let seed: [u8; 32] = std::array::from_fn(|i| (i * 29 + 3) as u8);
+    let mut fill = 0x6d61_736b_0000_0001u64;
+    for n in [1, 2] {
+        for base2k in [1, 17, 62] {
+            for k in [1, base2k, 3 * base2k + 1, size * base2k] {
+                for col in 0..cols {
+                    let bytes = coefficients(n * cols * size, &mut fill);
+                    let before = VecZnx::<&[u8], i64>::from_data(&bytes[..], n, cols, size);
+                    let have = uniform_filled(&*MODULE, &before, base2k, k, col, seed);
+                    let want = uniform_filled(&portable, &before, base2k, k, col, seed);
+                    assert!(have == want, "n={n} base2k={base2k} k={k} col={col}");
                 }
             }
         }
+    }
+}
+
+/// The message a refused call panicked with.
+fn refusal_message(refusal: Box<dyn std::any::Any + Send>) -> String {
+    refusal
+        .downcast_ref::<&str>()
+        .map(|message| message.to_string())
+        .or_else(|| refusal.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// Uniform noise whose words lie past the 32-bit word addressing of a chunk
+/// stream, from the narrowest such width, is refused before any write.
+#[test]
+fn uniform_noise_beyond_the_keystream_word_range_is_refused() {
+    for bits in [(1 << 29) - 63, 1 << 29] {
+        let mut res = vector::<Standard>(N, 1, 1, &mut 1);
+        let before = Gpu::to_host_bytes(res.data());
+        let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            MODULE.vec_znx_add_noise(
+                50,
+                50,
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                0,
+                Noise::Uniform { bits },
+                [0; 32],
+            )
+        }))
+        .expect_err("vec_znx_add_noise accepted uniform noise beyond the keystream word range");
+        assert_eq!(
+            refusal_message(refusal),
+            "uniform noise beyond the 32-bit keystream word range",
+            "bits={bits}"
+        );
+        assert!(
+            Gpu::to_host_bytes(res.data()) == before,
+            "a refused noise wrote its destination: bits={bits}"
+        );
     }
 }
 

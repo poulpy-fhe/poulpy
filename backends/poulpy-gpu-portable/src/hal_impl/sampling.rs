@@ -1,7 +1,7 @@
 //! The device samplers of the HAL sampling operations, under ChaCha8.
 //!
-//! The device draws one keystream per coefficient, so its values are its own,
-//! not those the sampling laws fix.
+//! The samplers follow the sampling laws of `poulpy_hal::api`, so a seed gives
+//! the values of every backend.
 
 use std::{
     collections::HashMap,
@@ -14,6 +14,7 @@ use poulpy_hal::{
     oep::HalSamplingImpl,
     prng::ChaCha8,
     sampling::{Distribution, Noise},
+    wipe_bytes,
 };
 
 use super::operand::{big_column_mut, column_mut, scalar_column};
@@ -140,31 +141,35 @@ fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, plac
     }
 }
 
-/// The device samplers. A draw depends only on the seed, the degree, the law
-/// and the placement: every coefficient has its own keystream, so the values
-/// are the device's own, not those the sampling laws fix.
+/// The device samplers. They follow the sampling laws, so a draw depends only
+/// on the seed, the degree, the law and the placement, and its values are
+/// those of every backend.
 unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<RT> {
     fn scalar_znx_fill_distribution(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut ScalarZnxBackendMut<'_, Self, R>,
         res_col: usize,
         dist: Distribution,
-        seed: [u8; 32],
+        mut seed: [u8; 32],
     ) {
         dist.check_fill(res, res_col);
         // `floor(prob * 2^64)`, the product being exact: one is the only probability it does not fit.
         let threshold = |prob: f64| (prob < 1.0).then(|| (prob * 2f64.powi(64)) as u64);
-        let Some(column) = scalar_column(res, res_col) else { return };
-        match dist {
-            Distribution::TernaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), true, &seed),
-            Distribution::BinaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), false, &seed),
-            Distribution::BinaryBlock(block) => fill_block::<RT>(&column, block, &seed),
-            Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
-                lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column));
-                fill_fixed_weight::<RT>(&column, hw, matches!(dist, Distribution::TernaryFixed(_)), &seed);
+        if let Some(column) = scalar_column(res, res_col) {
+            match dist {
+                Distribution::TernaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), true, &seed),
+                Distribution::BinaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), false, &seed),
+                Distribution::BinaryBlock(block) => fill_block::<RT>(&column, block, &seed),
+                Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
+                    handle(module).with_temp(2 * column.n.div_ceil(64) * size_of::<u64>(), |temp| {
+                        let bits = temp.view().binding().expect("temporary holds storage");
+                        fill_fixed_weight::<RT>(&column, &bits, hw, matches!(dist, Distribution::TernaryFixed(_)), &seed);
+                    })
+                }
+                _ => lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column)),
             }
-            _ => lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column)),
         }
+        wipe_bytes(&mut seed);
     }
 
     fn vec_znx_add_noise(
@@ -174,12 +179,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         res: &mut VecZnxBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        mut seed: [u8; 32],
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
-        let Some(res) = column_mut(res, res_col) else { return };
-        add_noise(module, &res, &place, noise, &seed);
+        if let Some(res) = column_mut(res, res_col) {
+            add_noise(module, &res, &place, noise, &seed);
+        }
+        wipe_bytes(&mut seed);
     }
 
     fn vec_znx_big_add_noise(
@@ -189,11 +196,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        mut seed: [u8; 32],
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        add_noise(module, &res, &place, noise, &seed);
+        if let Some(res) = big_column_mut(res, res_col) {
+            add_noise(module, &res, &place, noise, &seed);
+        }
+        wipe_bytes(&mut seed);
     }
 }
