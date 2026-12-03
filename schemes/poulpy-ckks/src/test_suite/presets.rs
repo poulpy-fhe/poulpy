@@ -1119,8 +1119,9 @@ where
         assert_same_keys(&label, &read, &keys);
         sets.push((keys, bytes));
     }
-    let on_raise_stream = sets.pop().map(|_| sets.pop().unwrap().1).unwrap();
-    let (mut keys, stream) = sets.pop().unwrap();
+    let Ok([(mut keys, stream), (_, on_raise_stream), _]) = <[_; 3]>::try_from(sets) else {
+        unreachable!("one set per preset")
+    };
 
     let module = Module::<BE>::new(n);
     let (plan, layout) = (standard.plan(), standard.keys_layout());

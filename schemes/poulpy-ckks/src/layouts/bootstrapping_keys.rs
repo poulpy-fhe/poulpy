@@ -56,10 +56,11 @@ use poulpy_core::{
         GLWESecretToBackendRef, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut,
         GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
         GLWETensorKeyPrepared, GetAutomorphismKey, GetGaloisElement, GetTensorKey, LWEInfos, ModuleCoreAlloc, TorusPrecision,
-        galois_at,
+        check_automorphism_key_map, galois_at,
         prepared::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedToBackendRef,
         },
+        read_automorphism_key_map, read_galois_map, write_galois_map,
     },
     security::{Modulus, SecretDescription, ValidateSecurity},
 };
@@ -386,20 +387,6 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
     }
 }
 
-/// The refusal of a stream of other keys than its receiver's.
-fn other_keys() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "the serialized bootstrapping keys are not the receiver's",
-    )
-}
-
-fn read_word<const N: usize, R: Read>(reader: &mut R) -> io::Result<[u8; N]> {
-    let mut word = [0u8; N];
-    reader.read_exact(&mut word)?;
-    Ok(word)
-}
-
 /// Writes whether an optional key follows, a `u8` tag of 0 or 1.
 fn write_presence<Wr: Write>(present: bool, writer: &mut Wr) -> io::Result<()> {
     writer.write_all(&[u8::from(present)])
@@ -407,42 +394,13 @@ fn write_presence<Wr: Write>(present: bool, writer: &mut Wr) -> io::Result<()> {
 
 /// Reads the tag of [`write_presence`], refusing another than the receiver's `present`.
 fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
-    if read_word::<1, _>(reader)? != [u8::from(present)] {
-        return Err(other_keys());
-    }
-    Ok(())
-}
-
-/// Writes the count of `keys`, then its `(Galois element, key)` pairs in ascending order of the element.
-fn write_galois_map<K: WriterTo, Wr: Write>(keys: &HashMap<i64, K>, writer: &mut Wr) -> io::Result<()> {
-    writer.write_all(&(keys.len() as u64).to_le_bytes())?;
-    let mut elements: Vec<i64> = keys.keys().copied().collect();
-    elements.sort_unstable();
-    for element in elements {
-        writer.write_all(&element.to_le_bytes())?;
-        keys[&element].write_to(writer)?;
-    }
-    Ok(())
-}
-
-/// Reads the format of [`write_galois_map`] into `keys`, `read_key` reading the key of an element into its entry, and
-/// refuses a stream of another count, or whose elements are not those of `keys` in ascending order, before the key of
-/// the first that differs: every entry is read once.
-fn read_galois_map<K, R: Read>(
-    keys: &mut HashMap<i64, K>,
-    reader: &mut R,
-    read_key: impl Fn(&mut K, i64, &mut R) -> io::Result<()>,
-) -> io::Result<()> {
-    if u64::from_le_bytes(read_word(reader)?) != keys.len() as u64 {
-        return Err(other_keys());
-    }
-    let mut entries: Vec<(i64, &mut K)> = keys.iter_mut().map(|(&element, key)| (element, key)).collect();
-    entries.sort_unstable_by_key(|&(element, _)| element);
-    for (element, key) in entries {
-        if i64::from_le_bytes(read_word(reader)?) != element {
-            return Err(other_keys());
-        }
-        read_key(key, element, reader)?;
+    let mut tag = 0u8;
+    reader.read_exact(std::slice::from_mut(&mut tag))?;
+    if tag != u8::from(present) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the serialized bootstrapping keys are not the receiver's",
+        ));
     }
     Ok(())
 }
@@ -458,12 +416,7 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
     /// A rotation key whose Galois element differs from its entry's is [`std::io::ErrorKind::InvalidInput`], writing
     /// nothing. A key its own writer refuses is refused as the stream reaches it, after the keys before it.
     fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
-        if self.rotation_keys.iter().any(|(&element, key)| key.p() != element) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a rotation key's Galois element differs from its entry's",
-            ));
-        }
+        check_automorphism_key_map(&self.rotation_keys)?;
         write_galois_map(&self.rotation_keys, writer)?;
         write_presence(self.tensor_key.is_some(), writer)?;
         if let Some(key) = &self.tensor_key {
@@ -497,17 +450,7 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
     /// are the receiver's in ascending order, is [`std::io::ErrorKind::InvalidData`], as is a rotation key whose Galois
     /// element differs from its entry's, before that key is read. A refusal leaves the keys read before it in place.
     fn read_from<R: Read>(&mut self, reader: &mut R) -> io::Result<()> {
-        read_galois_map(&mut self.rotation_keys, reader, |key, element, reader| {
-            let p = read_word(reader)?;
-            if i64::from_le_bytes(p) != element {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "a rotation key's Galois element differs from its entry's",
-                ));
-            }
-            // The key's own stream opens with the element just read.
-            key.read_from(&mut p.as_slice().chain(reader))
-        })?;
+        read_automorphism_key_map(&mut self.rotation_keys, reader)?;
         read_presence(self.tensor_key.is_some(), reader)?;
         if let Some(key) = &mut self.tensor_key {
             key.read_from(reader)?;
@@ -524,7 +467,7 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
                 key.read_from(reader)?;
             }
         }
-        read_galois_map(&mut self.first_factor_keys, reader, |key, _, reader| key.read_from(reader))?;
+        read_galois_map(&mut self.first_factor_keys, reader)?;
         read_presence(self.conversion_keys.is_some(), reader)?;
         if let Some((trace, embed)) = &mut self.conversion_keys {
             trace.read_from(reader)?;
@@ -890,7 +833,9 @@ impl BootstrappingPlan {
     {
         let n = layout.tensor_key.n().as_usize();
         let order = crate::operand_cyclotomic_order::<_, Standard>("alloc_keys", module, n)?;
-        self.key_recipe(n, order)?.alloc_keys(module, layout)
+        let recipe = self.key_recipe(n, order)?;
+        recipe.check_layout("alloc_keys", module, layout)?;
+        Ok(recipe.alloc_keys(module, layout))
     }
 
     /// The keys' recipe, on a ring of degree `n`, whose slots, or those of the subring of the gap, both transforms must
@@ -989,52 +934,66 @@ impl KeyRecipe {
             }
             .into()
         };
-        if self.eval_mod_ring == EvalModRing::Standard {
-            if layout.conversion_keys.is_some() {
+        let ci_hamming_weight = if self.eval_mod_ring == EvalModRing::Standard {
+            None
+        } else {
+            let (true, Distribution::TernaryFixed(hamming_weight)) = (layout.conversion_keys.is_some(), *sk_dense.dist()) else {
                 return Err(refuse(
-                    "conversion key layouts serve EvalMod on the conjugate-invariant ring only",
+                    "EvalMod on the CI ring takes conversion key layouts and a fixed-weight ternary dense secret",
+                ));
+            };
+            if 2 * sk_dense.n().as_usize() != module.n() {
+                return Err(refuse(
+                    "EvalMod on the CI ring takes a module of twice the degree of the dense secret",
                 ));
             }
-            let keys = self.generate_linear_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)?;
-            scratch.wipe(layout.generate_tmp_bytes(module));
-            return Ok(keys);
-        }
-        let (Some((trace_layout, embed_layout)), Distribution::TernaryFixed(hamming_weight)) =
-            (layout.conversion_keys, *sk_dense.dist())
-        else {
-            return Err(refuse(
-                "EvalMod on the CI ring takes conversion key layouts and a fixed-weight ternary dense secret",
-            ));
+            Some(hamming_weight)
         };
-        if 2 * sk_dense.n().as_usize() != module.n() {
-            return Err(refuse(
-                "EvalMod on the CI ring takes a module of twice the degree of the dense secret",
-            ));
-        }
-        let mut keys = self.generate_linear_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)?;
-        let mut ci_tensor_key = module.glwe_tensor_key_alloc_from_infos::<_, ConjugateInvariant>(&layout.tensor_key);
-        let conversion_keys = {
+        self.check_layout("generate_keys", module, layout)?;
+        anyhow::ensure!(
+            scratch.available() >= layout.generate_tmp_bytes(module),
+            "generate_keys: scratch below its query"
+        );
+
+        let mut keys = self.alloc_keys(module, layout);
+        self.encrypt_linear_keys(&mut keys, module, sk_dense, source_xs, source_xe, source_xa, scratch);
+        if let (Some(hamming_weight), Some(ci_tensor_key), Some((trace_key, embed_key))) =
+            (ci_hamming_weight, &mut keys.ci_tensor_key, &mut keys.conversion_keys)
+        {
             let (mut sk_ci, mut scratch) = scratch
                 .borrow()
                 .take_glwe_secret_scratch::<ConjugateInvariant>(sk_dense.n(), sk_dense.rank());
             module.glwe_secret_fill_ternary_hw(&mut sk_ci, hamming_weight, source_xs);
             // Created here and wiped before returning: it backs no public key and is not serialized.
             *sk_ci.dist_mut() = Distribution::ENCAPSULATED("ci-eval-mod");
-            module.glwe_tensor_key_encrypt_sk(&mut ci_tensor_key, &sk_ci, source_xe, source_xa, &mut scratch);
-            let mut trace_key = module.glwe_ci_trace_key_alloc_from_infos(&trace_layout);
-            module.glwe_ci_trace_key_encrypt_sk(&mut trace_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
-            let mut embed_key = module.glwe_ci_embed_key_alloc_from_infos(&embed_layout);
-            module.glwe_ci_embed_key_encrypt_sk(&mut embed_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
-            (trace_key, embed_key)
-        };
+            module.glwe_tensor_key_encrypt_sk(ci_tensor_key, &sk_ci, source_xe, source_xa, &mut scratch);
+            module.glwe_ci_trace_key_encrypt_sk(trace_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
+            module.glwe_ci_embed_key_encrypt_sk(embed_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
+        }
         scratch.wipe(layout.generate_tmp_bytes(module));
-        keys.ci_tensor_key = Some(ci_tensor_key);
-        keys.conversion_keys = Some(conversion_keys);
         Ok(keys)
     }
 
-    /// Refuses a `layout` of other raise and rotation keys than the recipe's.
-    fn check_linear_layout(&self, layout: &BootstrappingKeysLayout) -> Result<()> {
+    /// Refuses a `layout` of other keys than the recipe's, or of conversion keys of a degree `module` does not serve,
+    /// as `op`.
+    fn check_layout<BE: Backend>(&self, op: &'static str, module: &Module<BE>, layout: &BootstrappingKeysLayout) -> Result<()> {
+        let standard = self.eval_mod_ring == EvalModRing::Standard;
+        if standard == layout.conversion_keys.is_some() {
+            let reason = if standard {
+                "conversion key layouts serve EvalMod on the conjugate-invariant ring only"
+            } else {
+                "EvalMod on the conjugate-invariant ring takes conversion key layouts"
+            };
+            return Err(CKKSCompositionError::InvalidOperand {
+                op,
+                reason: reason.into(),
+            }
+            .into());
+        }
+        if let Some((trace, _)) = &layout.conversion_keys {
+            crate::ensure_operand_degrees(op, module, [trace.n()])?;
+        }
+
         let encapsulated = self.sparse_secret_hamming_weight.is_some();
         anyhow::ensure!(
             encapsulated == layout.encapsulation.is_some(),
@@ -1067,35 +1026,19 @@ impl KeyRecipe {
         Ok(())
     }
 
-    /// The keys [`Self::generate_keys`] returns for `layout`, allocated and unfilled.
+    /// The keys [`Self::generate_keys`] returns for a `layout` [`Self::check_layout`] accepts, allocated and unfilled.
     fn alloc_keys<BE>(
         &self,
         module: &Module<BE>,
         layout: &BootstrappingKeysLayout,
-    ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
+    ) -> BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>
     where
         BE: Backend,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
     {
         let standard = self.eval_mod_ring == EvalModRing::Standard;
-        if standard == layout.conversion_keys.is_some() {
-            let reason = if standard {
-                "conversion key layouts serve EvalMod on the conjugate-invariant ring only"
-            } else {
-                "EvalMod on the conjugate-invariant ring takes conversion key layouts"
-            };
-            return Err(CKKSCompositionError::InvalidOperand {
-                op: "alloc_keys",
-                reason: reason.into(),
-            }
-            .into());
-        }
-        if let Some((trace, _)) = &layout.conversion_keys {
-            crate::ensure_operand_degrees("alloc_keys", module, [trace.n()])?;
-        }
-        self.check_linear_layout(layout)?;
         let switching_key = |key: &GLWESwitchingKeyLayout| module.glwe_switching_key_alloc_from_infos(key);
-        Ok(BootstrappingKeySet {
+        BootstrappingKeySet {
             rotation_keys: layout
                 .rotation_keys
                 .iter()
@@ -1121,25 +1064,25 @@ impl KeyRecipe {
                     module.glwe_ci_embed_key_alloc_from_infos(embed),
                 )
             }),
-        })
+        }
     }
 
-    /// The keys of [`Self::generate_keys`] common to both rings, and the tensor key of the standard ring.
+    /// Encrypts in `keys` those of [`Self::generate_keys`] common to both rings, and the tensor key of the standard
+    /// ring.
     #[expect(
         clippy::too_many_arguments,
-        reason = "key generation takes the secret, the layout, three sources and a scratch arena"
+        reason = "key generation takes the keys, the secret, three sources and a scratch arena"
     )]
-    fn generate_linear_keys<BE>(
+    fn encrypt_linear_keys<BE>(
         &self,
+        keys: &mut BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>,
         module: &Module<BE>,
         sk_dense: &BackendGLWESecret<BE>,
-        layout: &BootstrappingKeysLayout,
         source_xs: &mut Source,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
-    where
+    ) where
         BE: Backend,
         BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -1148,130 +1091,99 @@ impl KeyRecipe {
             + GLWESwitchingKeyEncryptSk<BE>
             + GLWESecretSampling<BE>
             + VecZnxAutomorphism<BE>
-            + VecZnxSwitchRing<BE>
-            + GLWECIKeyEncryptSk<BE>,
-        Module<BE>: GLWETensorKeyEncryptSk<BE, ConjugateInvariant>,
+            + VecZnxSwitchRing<BE>,
     {
-        let sparse_secret_hamming_weight = self.sparse_secret_hamming_weight;
         let (order, first_factor_galois) = (self.cyclotomic_order, &self.first_factor_galois);
-        self.check_linear_layout(layout)?;
-        anyhow::ensure!(
-            scratch.available() >= layout.generate_tmp_bytes(module),
-            "generate_keys: scratch below its query"
-        );
+        let BootstrappingKeySet {
+            rotation_keys,
+            tensor_key,
+            encapsulation_keys,
+            first_factor_keys,
+            ..
+        } = keys;
 
-        let mut rotation_keys = HashMap::with_capacity(self.galois_elements.len());
-        for (&p, atk_layout) in &layout.rotation_keys {
-            let mut atk = module.glwe_automorphism_key_alloc_from_infos(atk_layout);
-            module.glwe_automorphism_key_encrypt_sk(&mut atk, p, sk_dense, source_xe, source_xa, scratch);
-            rotation_keys.insert(p, atk);
+        let mut rotation_keys: Vec<_> = rotation_keys.iter_mut().collect();
+        rotation_keys.sort_unstable_by_key(|&(&p, _)| p);
+        for (&p, atk) in rotation_keys {
+            module.glwe_automorphism_key_encrypt_sk(atk, p, sk_dense, source_xe, source_xa, scratch);
         }
 
         // Tensor (relinearization) key for EvalMod's ct×ct squaring.
-        let tensor_key = (self.eval_mod_ring == EvalModRing::Standard).then(|| {
-            let mut key = module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key);
-            module.glwe_tensor_key_encrypt_sk(&mut key, sk_dense, source_xe, source_xa, scratch);
-            key
-        });
+        if let Some(key) = tensor_key {
+            module.glwe_tensor_key_encrypt_sk(key, sk_dense, source_xe, source_xa, scratch);
+        }
 
         // First-factor keys: each diagonal's term is rotated with no key, which leaves
         // it under the rotated raise secret, then switched to the dense secret.
-        let first_factor = |sk_raise: &GLWESecretBackendRef<'_, BE>,
-                            source_xe: &mut Source,
-                            source_xa: &mut Source,
-                            scratch: &mut ScratchArena<'_, BE>| {
-            let mut keys = HashMap::with_capacity(first_factor_galois.len());
-            if let Some(key_layout) = &layout.first_factor_key {
-                let rank = sk_raise.rank();
-                let (mut sk_rotated, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_raise.n(), rank);
-                *sk_rotated.dist_mut() = *sk_raise.dist();
-                for &galois in first_factor_galois {
-                    {
-                        let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_raise.data());
-                        let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_rotated.data_mut());
-                        for col in 0..rank.as_usize() {
-                            module.vec_znx_automorphism(galois_at(galois, order), &mut res, col, &sk, col);
-                        }
-                    }
-                    let mut key = module.glwe_switching_key_alloc_from_infos(key_layout);
-                    module.glwe_switching_key_encrypt_sk(&mut key, &sk_rotated, sk_dense, source_xe, source_xa, &mut scratch);
-                    keys.insert(galois, key);
-                }
+        let mut first_factor = |sk_raise: &GLWESecretBackendRef<'_, BE>,
+                                source_xe: &mut Source,
+                                source_xa: &mut Source,
+                                scratch: &mut ScratchArena<'_, BE>| {
+            if first_factor_galois.is_empty() {
+                return;
             }
-            keys
+            let rank = sk_raise.rank();
+            let (mut sk_rotated, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_raise.n(), rank);
+            *sk_rotated.dist_mut() = *sk_raise.dist();
+            for &galois in first_factor_galois {
+                {
+                    let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_raise.data());
+                    let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_rotated.data_mut());
+                    for col in 0..rank.as_usize() {
+                        module.vec_znx_automorphism(galois_at(galois, order), &mut res, col, &sk, col);
+                    }
+                }
+                let key = first_factor_keys
+                    .get_mut(&galois)
+                    .expect("the set holds a key per first-factor diagonal");
+                module.glwe_switching_key_encrypt_sk(key, &sk_rotated, sk_dense, source_xe, source_xa, &mut scratch);
+            }
         };
-        let first_factor_keys;
 
         // Sparse-secret encapsulation key-switching keys.
-        let encapsulation_keys = match (sparse_secret_hamming_weight, &layout.encapsulation) {
-            (Some(hamming_weight), Some(encaps)) => {
-                let keys = {
-                    let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
-                    if self.log_gap == 0 {
-                        module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
-                    } else {
-                        let rank = sk_dense.rank();
-                        // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
-                        let subring = (sk_dense.n().as_usize() >> self.log_gap).into();
-                        {
-                            let scratch = scratch.borrow();
-                            let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);
-                            module.glwe_secret_fill_ternary_hw(&mut sk_subring, hamming_weight, source_xs);
-                            let sk_subring = GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_subring);
-                            let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_subring.data());
-                            let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_sparse.data_mut());
-                            for col in 0..rank.as_usize() {
-                                module.vec_znx_switch_ring(&mut res, col, &sk, col);
-                            }
+        match (self.sparse_secret_hamming_weight, encapsulation_keys) {
+            (Some(hamming_weight), Some((dense_to_sparse, sparse_to_dense))) => {
+                let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
+                if self.log_gap == 0 {
+                    module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
+                } else {
+                    let rank = sk_dense.rank();
+                    // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
+                    let subring = (sk_dense.n().as_usize() >> self.log_gap).into();
+                    {
+                        let scratch = scratch.borrow();
+                        let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);
+                        module.glwe_secret_fill_ternary_hw(&mut sk_subring, hamming_weight, source_xs);
+                        let sk_subring = GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_subring);
+                        let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_subring.data());
+                        let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_sparse.data_mut());
+                        for col in 0..rank.as_usize() {
+                            module.vec_znx_switch_ring(&mut res, col, &sk, col);
                         }
                     }
-                    *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
+                }
+                *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
 
-                    let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&encaps.dense_to_sparse);
-                    module.glwe_switching_key_encrypt_sk(
-                        &mut dense_to_sparse,
-                        sk_dense,
-                        &sk_sparse,
-                        source_xe,
-                        source_xa,
-                        &mut scratch,
-                    );
-                    let sparse_to_dense = encaps.sparse_to_dense.map(|s2d_layout| {
-                        let mut key = module.glwe_switching_key_alloc_from_infos(&s2d_layout);
-                        module.glwe_switching_key_encrypt_sk(&mut key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
-                        key
-                    });
-                    // The raise runs under the sparse secret: so do the first factor's products.
-                    first_factor_keys = first_factor(
-                        &GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_sparse),
-                        source_xe,
-                        source_xa,
-                        &mut scratch,
-                    );
-                    (dense_to_sparse, sparse_to_dense)
-                };
-                Some(keys)
-            }
-            (None, None) => {
-                first_factor_keys = first_factor(
-                    &GLWESecretToBackendRef::<BE>::to_backend_ref(sk_dense),
+                module.glwe_switching_key_encrypt_sk(dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, &mut scratch);
+                if let Some(key) = sparse_to_dense {
+                    module.glwe_switching_key_encrypt_sk(key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
+                }
+                // The raise runs under the sparse secret: so do the first factor's products.
+                first_factor(
+                    &GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_sparse),
                     source_xe,
                     source_xa,
-                    scratch,
+                    &mut scratch,
                 );
-                None
             }
+            (None, None) => first_factor(
+                &GLWESecretToBackendRef::<BE>::to_backend_ref(sk_dense),
+                source_xe,
+                source_xa,
+                scratch,
+            ),
             _ => unreachable!("recipe/layout encapsulation mismatch validated above"),
-        };
-
-        Ok(BootstrappingKeySet {
-            rotation_keys,
-            tensor_key,
-            ci_tensor_key: None,
-            encapsulation_keys,
-            first_factor_keys,
-            conversion_keys: None,
-        })
+        }
     }
 }
 
@@ -1581,91 +1493,9 @@ impl ValidateSecurity for CKKSFoldKeysLayout {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::HashMap,
-        io::{self, ErrorKind, Read, Write},
-    };
+    use std::io::ErrorKind;
 
-    use poulpy_hal::layouts::WriterTo;
-
-    use super::{read_galois_map, read_presence, write_galois_map, write_presence};
-
-    /// A key of one byte.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct Key(u8);
-
-    impl WriterTo for Key {
-        fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
-            writer.write_all(&[self.0])
-        }
-    }
-
-    const ELEMENTS: [i64; 3] = [-3, 5, 9];
-
-    fn keys(fill: impl Fn(usize) -> u8) -> HashMap<i64, Key> {
-        ELEMENTS
-            .iter()
-            .enumerate()
-            .map(|(i, &element)| (element, Key(fill(i))))
-            .collect()
-    }
-
-    fn read(receiver: &mut HashMap<i64, Key>, mut stream: &[u8]) -> io::Result<usize> {
-        read_galois_map(receiver, &mut stream, |key, _, reader| {
-            reader.read_exact(std::slice::from_mut(&mut key.0))
-        })?;
-        Ok(stream.len())
-    }
-
-    /// The stream of [`write_galois_map`] for the keys `1, 2, 3` under [`ELEMENTS`], with its element at `position`
-    /// replaced by `element`.
-    fn stream_with(position: usize, element: i64) -> Vec<u8> {
-        let mut stream = Vec::new();
-        write_galois_map(&keys(|i| i as u8 + 1), &mut stream).unwrap();
-        stream[8 + 9 * position..][..8].copy_from_slice(&element.to_le_bytes());
-        stream
-    }
-
-    #[test]
-    fn galois_map_round_trips_in_ascending_order() {
-        let written = keys(|i| i as u8 + 1);
-        let mut stream = Vec::new();
-        write_galois_map(&written, &mut stream).unwrap();
-        let mut want = 3u64.to_le_bytes().to_vec();
-        for (i, element) in ELEMENTS.iter().enumerate() {
-            want.extend(element.to_le_bytes());
-            want.push(i as u8 + 1);
-        }
-        assert!(stream == want, "a map is its count, then its pairs in ascending order");
-
-        let mut receiver = keys(|_| 0);
-        assert_eq!(read(&mut receiver, &stream).unwrap(), 0);
-        assert_eq!(receiver, written);
-    }
-
-    #[test]
-    fn galois_map_refuses_another_count() {
-        let mut stream = stream_with(0, ELEMENTS[0]);
-        stream[..8].copy_from_slice(&2u64.to_le_bytes());
-        let mut receiver = keys(|_| 0);
-        assert_eq!(read(&mut receiver, &stream).unwrap_err().kind(), ErrorKind::InvalidData);
-        assert_eq!(receiver, keys(|_| 0));
-    }
-
-    /// At every position: an element the receiver lacks, and one it holds at another position, which read by lookup
-    /// would fill one entry twice and leave another unread.
-    #[test]
-    fn galois_map_refuses_other_elements_before_their_key() {
-        for position in 0..ELEMENTS.len() {
-            for element in [7, ELEMENTS[(position + 1) % ELEMENTS.len()]] {
-                let mut receiver = keys(|_| 0);
-                let err = read(&mut receiver, &stream_with(position, element)).unwrap_err();
-                assert_eq!(err.kind(), ErrorKind::InvalidData, "position {position}, element {element}");
-                let read_before = keys(|i| if i < position { i as u8 + 1 } else { 0 });
-                assert_eq!(receiver, read_before, "position {position}, element {element}");
-            }
-        }
-    }
+    use super::{read_presence, write_presence};
 
     #[test]
     fn presence_refuses_another_tag_than_the_receivers() {

@@ -505,6 +505,10 @@ impl Server {
     /// circuit does not depend on the image and a server records before it holds one. The first run uploads what the
     /// device builds on first use, a host write a recording must not see. The recording binds the server's buffers and
     /// arenas, so it lives as long as this borrow, and the plain [`Self::infer`] must not run while it does.
+    ///
+    /// # Errors
+    ///
+    /// A step of the circuit refusing in the first run, as it would in [`Self::infer`].
     pub fn record(&self) -> Result<RecordedInference<'_>> {
         {
             let state = &mut *self.state.borrow_mut();
