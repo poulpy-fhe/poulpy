@@ -25,7 +25,7 @@ fn main() -> Result<()> {
     );
 
     let start = Instant::now();
-    let mut client = Client::new(&params, rand::random());
+    let mut client = Client::new(&params, rand::random(), rand::random());
     let key_set = client.keys()?;
     println!("client keys: {:.1} s", start.elapsed().as_secs_f64());
     let start = Instant::now();
@@ -34,7 +34,7 @@ fn main() -> Result<()> {
     #[cfg(feature = "enable-cuda")]
     let mut server = {
         let start = Instant::now();
-        let mut recorded = server.record(&client.encrypt_image(&images[0].0)?)?;
+        let mut recorded = server.record()?;
         let host = recorded.replay.host_events();
         println!(
             "recorded in {:.1} s: {} launches, graph {}, {:.2} GiB retained, host reads {}, writes {}, syncs {}, \

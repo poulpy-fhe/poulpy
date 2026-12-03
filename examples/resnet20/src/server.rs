@@ -22,7 +22,7 @@ use poulpy_ckks::{
     },
 };
 use poulpy_core::{
-    api::TransferInto,
+    api::{GLWENormalize, TransferInto},
     layouts::{GLWEInfos, LWEInfos, SetGLWEPlaintextInfos, SetK},
 };
 use poulpy_hal::{
@@ -320,6 +320,7 @@ impl Server {
             ..bufs.level0.meta()
         });
         let mut bytes = <Module<ServerBackend> as CKKSPow2Ops<ServerBackend>>::ckks_double_tmp_bytes(&module, blocks.size())
+            .max(<Module<ServerBackend> as GLWENormalize<ServerBackend>>::glwe_normalize_tmp_bytes(&module))
             .max(module.ckks_mod_raise_tmp_bytes(raised, &bufs.level0, &context, keys_layout))
             .max(module.ckks_bootstrap_eval_mod_tmp_bytes(&bufs.reduced, raised, &run, keys_layout));
         for atk in keys_layout.rotation_key_layouts() {
@@ -373,7 +374,7 @@ impl Server {
         Ok(())
     }
 
-    /// The logits of the encrypted `image`, in the coefficients of a level-0 ciphertext.
+    /// The logits of the encrypted `image`, in the coefficients of a level-0 ciphertext, normalized: it serializes.
     ///
     /// # Errors
     ///
@@ -404,7 +405,10 @@ impl Server {
             )?;
             self.to_blocks(&bufs.activated, &mut bufs.blocks, scratch)?;
         }
-        self.layer(&self.head, &Skip::None, self.params.logits_k(), bufs, scratch)
+        self.layer(&self.head, &Skip::None, self.params.logits_k(), bufs, scratch)?;
+        // The sums of the head are lazy, and a stream takes normalized limbs only.
+        self.module.glwe_normalize_assign(&mut bufs.level0, &mut scratch.borrow());
+        Ok(())
     }
 
     /// SlotsToCoeffs of the activation `slots` into `blocks`, from its input width, short of its last factor.
@@ -497,15 +501,20 @@ pub struct RecordedInference<'a> {
 
 #[cfg(feature = "enable-cuda")]
 impl Server {
-    /// Runs the circuit on `image`, then records it. The recording binds the server's buffers and arenas, so it lives
-    /// as long as this borrow, and the plain [`Self::infer`] must not run while it does.
+    /// Runs the circuit once, then records it: on the image buffer as it stands, zeros on a new server, since the
+    /// circuit does not depend on the image and a server records before it holds one. The first run uploads what the
+    /// device builds on first use, a host write a recording must not see. The recording binds the server's buffers and
+    /// arenas, so it lives as long as this borrow, and the plain [`Self::infer`] must not run while it does.
     ///
     /// # Errors
     ///
-    /// As [`Self::infer`], for the first run: it uploads what the device builds on first use, a host write a recording
-    /// must not see.
-    pub fn record(&self, image: &CKKSCiphertextOwned<Host>) -> Result<RecordedInference<'_>> {
-        self.infer(image)?;
+    /// A step of the circuit refusing in the first run, as it would in [`Self::infer`].
+    pub fn record(&self) -> Result<RecordedInference<'_>> {
+        {
+            let state = &mut *self.state.borrow_mut();
+            state.bufs.image.set_meta(self.params.activation_meta());
+            self.run(state)?;
+        }
         poulpy_hal::api::ModuleSynchronize::synchronize(&self.module);
         let replay = poulpy_gpu_portable::Replay::record(move || {
             self.run(&mut self.state.borrow_mut())
@@ -531,6 +540,8 @@ impl RecordedInference<'_> {
 
 #[cfg(test)]
 mod tests {
+    use poulpy_hal::layouts::WriterTo;
+
     use super::Server;
     use crate::{
         Client, Params,
@@ -543,9 +554,10 @@ mod tests {
         let params = Params::new().unwrap();
         let model = ResNet20::load().unwrap();
         let (image, _) = &test_images(1).unwrap()[0];
-        let mut client = Client::new(&params, [0; 32]);
+        let mut client = Client::new(&params, [0; 32], [1; 32]);
         let server = Server::new(&params, &model, client.keys().unwrap()).unwrap();
         let out = server.infer(&client.encrypt_image(image).unwrap()).unwrap();
+        out.write_to(&mut std::io::sink()).expect("the logits serialize");
         let logits = client.decrypt_logits(&out).unwrap();
         let err = max_error(&logits, &model.forward(image, Variant::Polynomial));
         println!(

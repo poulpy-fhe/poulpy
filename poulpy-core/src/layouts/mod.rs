@@ -50,6 +50,7 @@ mod macros;
 mod diagonal_operand;
 mod diagonals;
 mod galois;
+mod galois_map;
 mod gglwe;
 mod ggsw;
 mod glwe;
@@ -95,6 +96,7 @@ pub use self::compressed::{
 pub use diagonal_operand::*;
 pub use diagonals::*;
 pub use galois::*;
+pub use galois_map::*;
 pub use gglwe::*;
 pub use ggsw::*;
 pub use glwe::*;
