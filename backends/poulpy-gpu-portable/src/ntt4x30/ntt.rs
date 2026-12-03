@@ -245,6 +245,8 @@ fn tile_pass(
     #[comptime] scale: bool,
     #[comptime] mode: u32,
     #[comptime] source: u32,
+    // The source is embedded: `src_log_gap` is not zero. A source of the degree of the transform pays nothing for it.
+    #[comptime] embeds: bool,
 ) {
     let mt = g.mt as usize;
     let ln = g.log_n as usize;
@@ -347,15 +349,22 @@ fn tile_pass(
                     x.push(src[sbase + plane + first + (e << lgs)]);
                 } else {
                     let j = first + (e << lgs);
-                    let hit = (j & src_mask) == 0usize;
-                    let js = j >> src_lg;
-                    let loaded = load_limb(src[sbase + 2 * js], src[sbase + 2 * js + 1], q, load_r, load_c63, load_mu);
-                    let direct = select(hit, loaded, 0u32);
+                    let mut js = j;
+                    if embeds {
+                        js = j >> src_lg;
+                    }
+                    let mut direct = load_limb(src[sbase + 2 * js], src[sbase + 2 * js + 1], q, load_r, load_c63, load_mu);
+                    if embeds {
+                        direct = select((j & src_mask) == 0usize, direct, 0u32);
+                    }
                     if source == SOURCE_LIMBS_INVARIANT {
                         let n = 1usize << ln;
-                        // `other` is a multiple of the gap exactly when `j` is.
-                        let other = ((n - j) & (n - 1)) >> src_lg;
-                        let reflected = load_limb(
+                        let mut other = (n - j) & (n - 1);
+                        if embeds {
+                            // `other` is a multiple of the gap exactly when `j` is.
+                            other >>= src_lg;
+                        }
+                        let mut reflected = load_limb(
                             src[sbase + 2 * other],
                             src[sbase + 2 * other + 1],
                             q,
@@ -363,7 +372,9 @@ fn tile_pass(
                             load_c63,
                             load_mu,
                         );
-                        let reflected = select(hit, reflected, 0u32);
+                        if embeds {
+                            reflected = select((j & src_mask) == 0usize, reflected, 0u32);
+                        }
                         // `i * reflected` is in `[0, 2q)`, the difference in `(0, 3q)`.
                         let turned = reflected * unit - reflected.mul_hi(unit_q) * q;
                         let mixed = mul_lazy(direct + q + q - turned, basis[plane + j], q);
@@ -470,7 +481,7 @@ fn launch<RT: GpuRuntime>(
             src.stride,
             src_log_gap,
         ];
-        [Consts::get(), tile, inverse, scale, mode, source]
+        [Consts::get(), tile, inverse, scale, mode, source, src_log_gap != 0]
     );
 }
 
