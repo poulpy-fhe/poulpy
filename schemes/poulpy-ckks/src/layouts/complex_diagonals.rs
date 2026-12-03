@@ -207,8 +207,9 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
         let mut pairs = Diagonals::new(self.slots());
         for galois in self.galois() {
             let period = self.diagonal_period(galois).expect("indexed diagonal present");
-            let part = |d: &Diagonals<T>, j: usize| d.get(galois).map_or_else(T::zero, |v| v[j % v.len()]);
-            pairs.set(galois, (0..period).map(|j| (part(&self.re, j), part(&self.im, j))).collect());
+            let (re, im) = (self.re.get(galois), self.im.get(galois));
+            let part = |d: Option<&Vec<T>>, j: usize| d.map_or_else(T::zero, |v| v[j % v.len()]);
+            pairs.set(galois, (0..period).map(|j| (part(re, j), part(im, j))).collect());
         }
         pairs
     }

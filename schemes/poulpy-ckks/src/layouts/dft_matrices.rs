@@ -457,12 +457,9 @@ pub fn ckks_dft_matrices_gen<F: DftScalar>(literal: &DFTPlan, log_n: usize) -> V
         for idx in last.galois() {
             // Expand the stored period to the working vector: the zeroed
             // diagonal has no shorter period.
-            let mut re: Vec<F> = (0..dslots)
-                .map(|x| last.re.get(idx).map_or(F::zero(), |v| v[x % v.len()]))
-                .collect();
-            let mut im: Vec<F> = (0..dslots)
-                .map(|x| last.im.get(idx).map_or(F::zero(), |v| v[x % v.len()]))
-                .collect();
+            let expand =
+                |part: Option<&Vec<F>>| -> Vec<F> { (0..dslots).map(|x| part.map_or(F::zero(), |v| v[x % v.len()])).collect() };
+            let (mut re, mut im) = (expand(last.re.get(idx)), expand(last.im.get(idx)));
             for x in 0..slots {
                 re[x + slots] = F::zero();
                 im[x + slots] = F::zero();
