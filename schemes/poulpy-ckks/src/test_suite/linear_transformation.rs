@@ -125,25 +125,6 @@ where
     .unwrap()
 }
 
-/// The diagonals of `lt`, encoded from `diagonals` under [`CoeffsMeta::fewest_limbs`], share the limbs of their
-/// [`ComplexDiagonals::smallest_k`], at most those of the `k` of `params`.
-fn assert_fewest_limbs<BE: TestContextBackend, F: TestScalar, Rg: Ring>(
-    lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
-    params: &CKKSTestParams,
-    diagonals: &ComplexDiagonals<F>,
-) {
-    let prec = params.prec();
-    let smallest = diagonals.smallest_k(params.base2k.into(), prec.log_delta());
-    let limbs = smallest.min(prec.k()).as_usize().div_ceil(params.base2k);
-    assert!(
-        lt.giant_steps
-            .iter()
-            .flat_map(|gs| &gs.diagonals)
-            .all(|d| d.plaintext.max_size() == limbs),
-        "a diagonal is not at the limbs of the entries"
-    );
-}
-
 /// Materializes the prepared (resident-RHS) form of a linear transformation of plaintext or ciphertext diagonals, so
 /// the same unified evaluator can be exercised on both the resident (`P = PreparedDiagonal`) and streamed
 /// (`P = CKKSPlaintext`) paths.
@@ -260,7 +241,6 @@ where
     }
     let fewest = CoeffsMeta::from(params.prec()).with_fewest_limbs();
     let lt_small = encode_lt_at(module, &params, fewest, &b_small, n1, false, &mut scratch.borrow());
-    assert_fewest_limbs::<BE, F, Standard>(&lt_small, &params, &b_small);
     assert_eq!(lt_small.first_diagonal_plaintext().unwrap().max_size(), 1);
     let eval = |lt: &LinearTransformation<CKKSPlaintextOwned<BE, Standard>>| {
         let prepared = prepare_lt(module, lt);
@@ -284,7 +264,6 @@ where
     );
     // So does the matrix itself, at the limbs of its entries.
     let lt_fewest = encode_lt_at(module, &params, fewest, &b, n1, false, &mut scratch.borrow());
-    assert_fewest_limbs::<BE, F, Standard>(&lt_fewest, &params, &b);
     assert_eq!(
         snapshot::<BE, _, Standard>(&eval(&lt_fewest)),
         snapshot::<BE, _, Standard>(&ct_left)

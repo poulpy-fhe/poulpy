@@ -257,7 +257,6 @@
 - Add `ComplexDiagonals::smallest_k`, the `k` a transform of the diagonals is allocated at for its limbs to follow their entries at a scale: `Diagonals::smallest_k` of the wider part, one bit above the scale, the coefficients of a plaintext being bounded by the moduli of its slots. Add `CKKSEncodingHostOps::ckks_slots_host_smallest_k` and `ckks_coeffs_host_smallest_k`, the `k` of the fewest limbs that hold the coefficients host slots, or host coefficients, quantize to at a scale, by the slot transform of an encoding for the first.
 - **Behaviour:** an encoding refuses a quantized coefficient that the limbs of its plaintext do not hold with the new `CKKSCompositionError::PlaintextCoefficientOverflow` (`op`, `encoded_k`), before any write, where it wrapped it: `ckks_quantize_coeffs_into_reference`, which every backend's encoder forwards to, and the host codec `encode_host_floats`, on the full layout. A plaintext holds integers whatever its scale: one of small coefficients may be allocated at a `k` below its `log_delta`.
 - **Behaviour:** on the full layout `ckks_linear_transformation_encode_into` no longer refuses a `meta` whose scale exceeds a diagonal's `k` (`LimbReallocationShrinksBelowMetadata`), before any write: it refuses a coefficient past a diagonal's limbs (`PlaintextCoefficientOverflow`), after which the content of the transform is unspecified. A replicated layout, whose shaping reads the bits a diagonal holds past its scale, keeps the refusal.
-- `ckks_backend_test_suite!` registers `test_plaintext_below_scale`.
 
 ### `poulpy-bin-fhe`
 
