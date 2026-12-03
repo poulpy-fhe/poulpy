@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-bench"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "criterion",
  "poulpy-bin-fhe",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-bin-fhe"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "byteorder",
  "itertools 0.15.0",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-blas"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-ckks"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "astro-float-num",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-arm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-avx"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3366,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-avx512"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "libc",
@@ -3382,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-portable"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3398,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-rayon"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3411,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-gpu-portable"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3427,7 +3427,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-hal"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3445,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-libm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "libm",
