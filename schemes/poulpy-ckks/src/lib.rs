@@ -44,12 +44,10 @@
 //! limbs take the bits of those coefficients, not those of its scale. One of
 //! small coefficients may be allocated at a `k` below its `log_delta`, where
 //! its `log_budget` reads zero, an encoding refusing a coefficient the limbs do
-//! not hold. Such a `k` is given, on the full slot layout, by
-//! [`ckks_slots_host_smallest_k`](api::CKKSEncodingHostOps::ckks_slots_host_smallest_k)
-//! and [`ckks_coeffs_host_smallest_k`](api::CKKSEncodingHostOps::ckks_coeffs_host_smallest_k)
-//! for host values and by [`layouts::ComplexDiagonals::smallest_k`], from their
-//! entries, for the diagonals of a transform; an encoder that allocates its
-//! operands from a [`CoeffsMeta`] takes it under [`CoeffsMeta::fewest_limbs`].
+//! not hold. An encoder that allocates its operands from a [`CoeffsMeta`] takes
+//! such a `k` under [`CoeffsMeta::fewest_limbs`], and
+//! [`layouts::ComplexDiagonals::smallest_k`] gives it, from their entries, for
+//! the diagonals of a transform allocated before its values.
 //!
 //! Linear operations (additions, subtractions, plaintext additions, doubling,
 //! negation, copies, multiplication by `±i`) do not normalize. Additions,
@@ -142,8 +140,8 @@ pub mod test_suite;
 pub use error::{CKKSCompositionError, CKKSError, CKKSResult};
 pub(crate) use error::{
     checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ckks_bail, ckks_ensure, ckks_ensure_operand,
-    ensure_base2k_match, ensure_coefficients_fit, ensure_operand_degrees, ensure_plaintext_alignment,
-    ensure_plaintext_degree_embeds, ensure_plaintext_operand, invalid_operand,
+    ensure_base2k_match, ensure_operand_degrees, ensure_plaintext_alignment, ensure_plaintext_degree_embeds,
+    ensure_plaintext_operand, invalid_operand,
 };
 /// Quad-precision (IEEE 754 binary128) CKKS scalar.
 ///
@@ -399,11 +397,21 @@ impl CoeffsMeta {
         self.follows_coefficients() && self.k.as_usize() > base2k
     }
 
-    /// The `k` of an operand whose coefficients the limbs of `smallest` hold, under [`Self::measures`]: `k` lowered to
-    /// them, at least the limbs of `2^base2k` that hold `min_k` bits.
-    pub(crate) fn fitted_k(&self, base2k: usize, min_k: usize, smallest: TorusPrecision) -> TorusPrecision {
-        let floor = TorusPrecision((min_k.div_ceil(base2k) * base2k) as u32);
-        self.k.min(smallest.max(floor))
+    /// [`CKKSCompositionError::LimbReallocationShrinksBelowMetadata`] for a scale above `k` at radix `base2k`, unless
+    /// the limbs of the operands follow their coefficients ([`Self::fewest_limbs`] on the full layout): operands of
+    /// values the encoder does not measure need the bits of their scale.
+    pub(crate) fn ensure_holds_scale(&self, base2k: Base2K) -> Result<(), CKKSCompositionError> {
+        let (k, log_delta, base2k) = (self.k.as_usize(), self.log_delta(), base2k.as_usize());
+        if self.follows_coefficients() || log_delta <= k {
+            return Ok(());
+        }
+        let requested_limbs = k.div_ceil(base2k);
+        Err(CKKSCompositionError::LimbReallocationShrinksBelowMetadata {
+            max_k: requested_limbs * base2k,
+            log_delta,
+            base2k,
+            requested_limbs,
+        })
     }
 
     /// The operand encoding scale.

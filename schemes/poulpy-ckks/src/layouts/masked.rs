@@ -1,12 +1,12 @@
 //! Polynomial constants, each on its own plaintext.
 
-use anyhow::Result;
-use poulpy_core::layouts::{Base2K, Degree, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDegree, LWEInfos};
+use anyhow::{Context, Result};
+use poulpy_core::layouts::{Base2K, Degree, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDegree, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
 use crate::{
     CKKSCompositionError, CKKSError, CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SlotLayout, SlotsKind,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, smallest_k},
+    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar},
     encoding::linear_transformation::period_degree,
     shaping::{conjugate_invariant, masked_constant},
 };
@@ -28,20 +28,26 @@ where
     Module<B>: CKKSPlaintextAlloc<B>,
     F: CKKSScalar,
 {
-    if !coeff_meta.follows_coefficients() {
-        let mut pt = module.ckks_plaintext_alloc(degree, base2k, coeff_meta.k);
-        pt.set_meta_checked(meta)?;
-        return Ok(pt);
-    }
+    coeff_meta.ensure_holds_scale(base2k)?;
     let k = if coeff_meta.measures(base2k.as_usize()) {
         let widest = coeffs.iter().fold(F::zero(), |widest, v| widest.max(v.abs()));
-        coeff_meta.fitted_k(base2k.as_usize(), 0, smallest_k(base2k, coeff_meta.log_delta(), widest)?)
+        coeff_meta.k.min(smallest_k(base2k, coeff_meta.log_delta(), widest)?)
     } else {
         coeff_meta.k
     };
     let mut pt = module.ckks_plaintext_alloc(degree, base2k, k);
     pt.set_meta(meta);
     Ok(pt)
+}
+
+/// The `k` of the fewest limbs of `2^base2k` that hold a coefficient of magnitude `widest` quantized at `2^log_delta`.
+fn smallest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
+    // Quantization is odd and monotone: the widest coefficient is the one of the largest magnitude.
+    let quantized = widest
+        .ckks_quantize(log_delta)
+        .context("a coefficient is not representable at its scale")?;
+    let limbs = base2k.fewest_limbs(quantized);
+    Ok(((limbs * base2k.as_usize()) as u32).into())
 }
 
 /// The degree of a constant of `slot_layout`: 1 on the full layout, the degree of the period of `π_S` on a replicated

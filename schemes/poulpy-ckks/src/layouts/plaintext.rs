@@ -13,9 +13,9 @@ use poulpy_core::layouts::{
 };
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring, Standard, ZnxWord};
 
-use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta, ensure_coefficients_fit};
+use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta};
 
-use super::CKKSScalar;
+use super::{CKKSScalar, validation::ensure_coefficients_fit};
 
 /// CKKS plaintext in the ZNX (torus) domain.
 pub struct CKKSPlaintext<D: Data, W: ZnxWord, Rg: Ring = Standard> {

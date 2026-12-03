@@ -207,6 +207,28 @@ where
     Ok(())
 }
 
+/// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`
+/// hold each of `values`. The values those limbs hold are an interval: its extremes decide.
+pub(crate) fn ensure_coefficients_fit(
+    op: &'static str,
+    base2k: usize,
+    encoded_k: usize,
+    values: impl IntoIterator<Item = i128>,
+) -> Result<()> {
+    let limbs = encoded_k.div_ceil(base2k);
+    let (lowest, highest) = values
+        .into_iter()
+        .fold((0, 0), |(lowest, highest), value| (value.min(lowest), value.max(highest)));
+    let radix = Base2K(base2k as u32);
+    if [lowest, highest]
+        .into_iter()
+        .any(|value| value != 0 && radix.fewest_limbs(value) > limbs)
+    {
+        return Err(CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k }.into());
+    }
+    Ok(())
+}
+
 /// Rejects metadata that claims more torus precision than the backing
 /// allocation can hold. Active-limb sufficiency (a backend view truncated
 /// below the metadata) is checked separately by
@@ -1212,16 +1234,12 @@ where
 }
 
 /// Bits a diagonal's product adds once divided by its scale: its encoded width
-/// past its scale, `InvalidOperand` for `op` when its limbs end below it.
+/// past its scale, an internal error for `op` when its limbs end below it.
 fn diagonal_growth<P: IntPolyInfos + CKKSInfos>(op: &'static str, diagonal: &P) -> CKKSResult<usize> {
-    let growth = diagonal.encoded_k().as_usize().checked_sub(diagonal.log_delta());
-    growth.ok_or_else(|| {
-        CKKSCompositionError::InvalidOperand {
-            op,
-            reason: "a diagonal of the first factor holds fewer bits than its scale".into(),
-        }
-        .into()
-    })
+    let Some(growth) = diagonal.encoded_k().as_usize().checked_sub(diagonal.log_delta()) else {
+        ckks_bail!("{op}: a diagonal of the first factor holds fewer bits than its scale");
+    };
+    Ok(growth)
 }
 
 /// Limbs of the small ciphertext a first-factor key switches: its rows sit

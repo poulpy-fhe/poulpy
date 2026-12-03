@@ -36,7 +36,6 @@ pub use conjugate::CKKSConjugateOps;
 pub use copy::CKKSCopyOps;
 pub use dft::{CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps};
 pub use encoding::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar};
-pub(crate) use encoding::{ensure_radix, smallest_k};
 pub use encryption::{CKKSDecryptOps, CKKSEncryptOps};
 pub use eval_mod::CKKSEvalModOps;
 pub use factored_polynomial::CKKSFactoredPolynomialEvaluationOps;

@@ -6,10 +6,9 @@
 //! native FFT and plaintext codec without a device-to-host round-trip.
 
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
-use anyhow::Context;
 use bytemuck::Pod;
 use num_traits::FloatConst;
-use poulpy_core::layouts::{Base2K, IntPolyInfos, SlotsKind, TorusPrecision};
+use poulpy_core::layouts::{IntPolyInfos, SlotsKind};
 use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 
 use crate::{
@@ -322,59 +321,6 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
         })
     }
 
-    /// The `k` of the fewest limbs of `2^base2k` that hold the coefficients the slots `re + i·im` quantize to at scale
-    /// `2^log_delta`, on the full slot layout: the least `k` a plaintext of these slots is allocated at, whatever its
-    /// scale. A plaintext holds integers: slots of small modulus, or spread over a large degree, give coefficients
-    /// far below `2^log_delta`, and one allocated at this `k` multiplies and adds as one allocated above its scale,
-    /// on fewer limbs. It costs the slot transform of an encoding.
-    ///
-    /// Scratch: [`Self::ckks_encoding_host_tmp_bytes`] of the slot count.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for parts of different lengths, a slot count
-    /// that is not a non-zero power of two, or a radix outside `1..=63`; then an error for an arena below the
-    /// scratch above or a coefficient not representable at the scale.
-    fn ckks_slots_host_smallest_k(
-        &self,
-        base2k: Base2K,
-        log_delta: usize,
-        re: &[F],
-        im: &[F],
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<TorusPrecision> {
-        const OP: &str = "ckks_slots_host_smallest_k";
-        ckks_ensure_operand!(OP, re.len() == im.len(), "real and imaginary slot counts differ");
-        ckks_ensure_operand!(
-            OP,
-            !re.is_empty() && re.len().is_power_of_two(),
-            "slot count must be a non-zero power of two, got {}",
-            re.len()
-        );
-        ensure_radix(OP, base2k)?;
-        smallest_k(
-            base2k,
-            log_delta,
-            widest_slot_coefficient::<BE, F, Rg, _>(self, re, im, scratch)?,
-        )
-    }
-
-    /// The `k` of the fewest limbs of `2^base2k` that hold the integers `coeffs` quantize to at scale `2^log_delta`,
-    /// on the full slot layout: [`Self::ckks_slots_host_smallest_k`] of polynomial coefficients.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a radix outside `1..=63`, then an error
-    /// for a coefficient not representable at the scale.
-    fn ckks_coeffs_host_smallest_k(&self, base2k: Base2K, log_delta: usize, coeffs: &[F]) -> Result<TorusPrecision> {
-        ensure_radix("ckks_coeffs_host_smallest_k", base2k)?;
-        smallest_k(
-            base2k,
-            log_delta,
-            coeffs.iter().fold(F::zero(), |widest, v| widest.max(v.abs())),
-        )
-    }
-
     /// Quantizes host polynomial coefficients without applying an IFFT.
     fn ckks_encode_coeffs_host_into<P>(&self, pt: &mut P, coeffs: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
@@ -418,64 +364,4 @@ where
     F: CKKSEncodingScalar,
     T: CKKSEncodingOps<BE, F, Rg>,
 {
-}
-
-/// `InvalidOperand` for `op` unless `base2k` is a radix an encoder quantizes to.
-pub(crate) fn ensure_radix(op: &'static str, base2k: Base2K) -> Result<()> {
-    ckks_ensure_operand!(
-        op,
-        (1..=63).contains(&base2k.as_usize()),
-        "base2k must be in [1, 63], got {base2k}"
-    );
-    Ok(())
-}
-
-/// The largest magnitude among the coefficients of the slots `re + i·im`, parts of one length, a power of two.
-/// `scratch` holds [`CKKSEncodingBuffer::bytes_of`] of twice that length.
-fn widest_slot_coefficient<BE, F, Rg, M>(module: &M, re: &[F], im: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<F>
-where
-    BE: Backend,
-    F: CKKSEncodingScalar,
-    Rg: Ring,
-    M: CKKSEncodingOps<BE, F, Rg> + ?Sized,
-{
-    let len = re
-        .len()
-        .checked_mul(2)
-        .ok_or_else(|| anyhow::anyhow!("CKKS slot count overflows usize"))?;
-    let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
-    ckks_ensure!(
-        scratch.available() >= required,
-        "CKKS encoding needs {required} scratch bytes, but only {} are available",
-        scratch.available()
-    );
-    // The transformed buffer leads with the coefficients of the plaintext of these slots.
-    let coefficients = re.len() * 4 / Rg::CYCLOTOMIC_ORDER_FACTOR as usize;
-    let mut widest = F::zero();
-    scratch.scope(|arena| -> Result<()> {
-        let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(len);
-        copy_reim_host_into_encoding_buffer::<BE, F, _>(&mut values, re, im)?;
-        module.ckks_encoding_buffer_slots_to_coeffs_assign(&mut values)?;
-        download_from_encoding_buffer::<BE, F, _>(&values, |i, v| {
-            if i < coefficients {
-                widest = widest.max(v.abs());
-            }
-        });
-        Ok(())
-    })?;
-    Ok(widest)
-}
-
-/// The integer a coefficient of magnitude `widest` quantizes to at scale `2^log_delta`.
-fn quantized_magnitude<F: CKKSScalar>(log_delta: usize, widest: F) -> Result<i128> {
-    // Quantization is odd and monotone: the widest coefficient is the one of the largest magnitude.
-    Ok(widest
-        .ckks_quantize(log_delta)
-        .context("a coefficient is not representable at its scale")?)
-}
-
-/// The `k` of the fewest limbs of `2^base2k` that hold a coefficient of magnitude `widest` quantized at `2^log_delta`.
-pub(crate) fn smallest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
-    let limbs = base2k.fewest_limbs(quantized_magnitude(log_delta, widest)?);
-    Ok(((limbs * base2k.as_usize()) as u32).into())
 }

@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-use poulpy_core::layouts::{Base2K, Degree};
+use poulpy_core::layouts::Degree;
 use poulpy_hal::api::ModuleN;
 
 /// Typed error returned by every fallible CKKS **operation** (the `api` op
@@ -440,25 +440,6 @@ pub(crate) fn checked_log_budget_sub(op: &'static str, available_log_budget: usi
         }
         .into()
     })
-}
-
-/// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`
-/// hold each of `values`.
-pub(crate) fn ensure_coefficients_fit(
-    op: &'static str,
-    base2k: usize,
-    encoded_k: usize,
-    values: impl IntoIterator<Item = i128>,
-) -> Result<()> {
-    let limbs = encoded_k.div_ceil(base2k);
-    let base2k = Base2K(base2k as u32);
-    if values
-        .into_iter()
-        .any(|value| value != 0 && base2k.fewest_limbs(value) > limbs)
-    {
-        return Err(CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k }.into());
-    }
-    Ok(())
 }
 
 pub(crate) fn ensure_base2k_match(op: &'static str, ct_base2k: usize, pt_base2k: usize) -> Result<()> {

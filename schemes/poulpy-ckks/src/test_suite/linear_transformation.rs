@@ -29,12 +29,11 @@ use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf, ReimFFT, ReimIFFT, ReimNew, ScratchAvailable, ScratchOwnedBorrow},
     layouts::{
         Backend, CyclotomicOrder, DataView, DataViewMut, HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard,
-        ZnxView,
     },
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
+    CKKSCompositionError, CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
     api::{
         CKKSCopyOps, CKKSLinearTransformationOps, LinearTransformation, LinearTransformationBabySteps,
         LinearTransformationPrepared,
@@ -47,8 +46,8 @@ use crate::{
         helpers::{
             QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, alloc_ct, alloc_scratch,
             assert_ckks_error, assert_ckks_internal, assert_decrypt_precision, assert_invalid_operand, assert_mul_ct_output_meta,
-            ckks_encrypt, dirty_ct, download_pt, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes,
-            test_vector_1, test_vector_2, want_add,
+            ckks_encrypt, dirty_ct, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes, test_vector_1,
+            test_vector_2, want_add,
         },
         parity::helpers::{snapshot, with_scratch},
     },
@@ -248,60 +247,6 @@ where
         &want_right_im,
         &mut scratch.borrow(),
     );
-}
-
-/// Diagonals of entries far below their scale, encoded once at their `k` and once under [`CoeffsMeta::fewest_limbs`]:
-/// the limbs the flag keeps are identical, and the limbs it drops are zero.
-pub fn test_linear_transformation_fewest_limbs<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    _host_module: &Module<HostBytesBackend>,
-) where
-    BE: TestContextBackend,
-    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard>,
-    F: TestScalar,
-    E: ReimNew<F>,
-{
-    let base2k = params.base2k;
-    // A scale of `2^(base2k + 4)` and entries of at most `2^-8`: coefficients below `2^(base2k - 3)`.
-    let at_k = CoeffsMeta::from_delta_budget(base2k + 4, base2k - 4);
-    let shrink = F::from_f64(2f64.powi(-8)).unwrap();
-    let mut b = complex_diagonals::<F>(&[0, 1, 3], params.n / 2, 0);
-    b.re.scale(&shrink, &PlainRing);
-    b.im.scale(&shrink, &PlainRing);
-    let bytes = crate::encoding::ckks_linear_transformation_encode_tmp_bytes::<BE, _, F, Standard>(module, b.period());
-    let limbs = |coeffs_meta: CoeffsMeta| -> Vec<Vec<Vec<i64>>> {
-        let lt = with_scratch::<BE, _>(bytes, |scratch| {
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals(
-                module,
-                base2k.into(),
-                coeffs_meta,
-                &b,
-                LinearTransformationStrategy::Direct,
-                false,
-                scratch,
-            )
-        })
-        .unwrap();
-        lt.giant_steps
-            .iter()
-            .flat_map(|gs| &gs.diagonals)
-            .map(|d| {
-                let host = download_pt::<BE, Standard>(&d.plaintext);
-                (0..host.size()).map(|limb| host.data().at(0, limb).to_vec()).collect()
-            })
-            .collect()
-    };
-    let fewest = limbs(at_k.with_fewest_limbs());
-    for (at_k, fewest) in limbs(at_k).iter().zip(&fewest) {
-        let dropped = at_k.len() - fewest.len();
-        assert_eq!((at_k.len(), dropped), (2, 1), "the flag does not drop one limb of two");
-        assert_eq!(fewest.as_slice(), &at_k[dropped..], "the limbs the flag keeps differ");
-        assert!(
-            at_k[..dropped].iter().flatten().all(|&c| c == 0),
-            "a limb the flag drops is not zero"
-        );
-    }
 }
 
 /// The summed transform with shared giant steps, `Σ_t M_t·a_t`, on its exact

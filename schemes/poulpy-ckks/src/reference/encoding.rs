@@ -17,8 +17,7 @@ use poulpy_hal::{
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout, SlotsKind,
     api::CKKSEncodingScalar,
-    ensure_coefficients_fit,
-    layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef},
+    layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, validation::ensure_coefficients_fit},
 };
 
 pub use crate::encoding::{ckks_paco_coeff_encodings_host, ckks_ship_coeff_encodings_host};

@@ -37,12 +37,12 @@ use poulpy_hal::{
 
 use crate::reference::linear_transformation::PlaintextDiagonalKeys;
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, SetCKKSInfos, SlotLayout,
+    CKKSCompositionError, CKKSCtBounds, CoeffsMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
         CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, LtDiagonalMeta,
     },
-    encoding::linear_transformation::encode_from_diagonals_above,
+    encoding::ckks_linear_transformation_encode_from_diagonals,
     layouts::{
         CKKSDFTFactors, CKKSPlaintextOwned, ComplexDiagonals, DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTPlan, DFTType,
         DftDirection, DftFormat, DftScalar,
@@ -103,20 +103,26 @@ where
                 // The last `Encode` factor is quantized with the shaping of the layout it writes.
                 SlotLayout::Replicated(layout) => {
                     let shaped = plan.kind == DFTType::Encode && i == last;
-                    crate::CoeffsMeta {
+                    CoeffsMeta {
                         fewest_limbs: plan.coeffs_meta.fewest_limbs,
                         ..factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
                     }
                 }
             };
-            // The raise divides a product by its diagonal's scale through a convolution offset, of the bits its diagonals
-            // hold past that scale.
-            let min_k = if i == 0 && plan.first_factor_on_raise() {
-                log_delta
-            } else {
-                0
+            // The keys of the raise are sized from the `k` of its factor, whose limbs it keeps.
+            let coeffs_meta = CoeffsMeta {
+                fewest_limbs: coeffs_meta.fewest_limbs && !(i == 0 && plan.first_factor_on_raise()),
+                ..coeffs_meta
             };
-            encode_from_diagonals_above::<BE, F, Standard>(module, base2k, coeffs_meta, min_k, cd, strategy, false, scratch)
+            ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(
+                module,
+                base2k,
+                coeffs_meta,
+                cd,
+                strategy,
+                false,
+                scratch,
+            )
         })
         .collect::<core::result::Result<Vec<_>, ::anyhow::Error>>()
         .map_err(crate::CKKSError::from)?;

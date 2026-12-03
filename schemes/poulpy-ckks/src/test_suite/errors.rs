@@ -6,7 +6,9 @@ use crate::{
         ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_into,
         ckks_linear_transformation_encode_tmp_bytes,
     },
-    layouts::{CKKSPlaintextAlloc, CKKSPlaintextOwned, ComplexDiagonals, EvalModPlan, ckks_eval_mod_compile},
+    layouts::{
+        CKKSPlaintextAlloc, CKKSPlaintextOwned, ComplexDiagonals, EvalModPlan, ckks_encode_host_constants, ckks_eval_mod_compile,
+    },
     polynomial::{Basis, CKKSPolynomialEncode, Polynomial, SplitStrategy},
     shaping::ShapingUnit,
 };
@@ -124,12 +126,13 @@ pub fn test_linear_transformation_encode_from_diagonals_rejects_zero_k<BE, F, E>
     );
 }
 
-/// `ckks_linear_transformation_encode_into` rejects a malformed strategy with an error and a transform of another
-/// schedule or of another degree than the diagonals' period with `InvalidOperand` and, on a replicated layout, a period
-/// past their degree, all before any write, then a scale whose coefficients pass the limbs of the diagonals with
-/// `PlaintextCoefficientOverflow`, and refills a transform with the bits
-/// `ckks_linear_transformation_encode_from_diagonals` encodes. A `CoeffsMeta` whose coefficients pass its limbs surfaces
-/// from the allocating encoder as `PlaintextCoefficientOverflow`, through its context.
+/// `ckks_linear_transformation_encode_into` rejects a malformed strategy with an error, a transform of another
+/// schedule or of another degree than the diagonals' period with `InvalidOperand`, on a replicated layout a period
+/// past their degree, and a scale above the diagonals whose entries pass their limbs with
+/// `PlaintextCoefficientOverflow`, all before any write, and refills a transform with the bits
+/// `ckks_linear_transformation_encode_from_diagonals` encodes. The allocating encoder rejects a `CoeffsMeta` whose
+/// scale exceeds its `k` with `LimbReallocationShrinksBelowMetadata`, and one whose coefficients pass its limbs with
+/// the quantizer's `PlaintextCoefficientOverflow`, through its context.
 pub fn test_linear_transformation_encode_into<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -252,13 +255,13 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
         "needs a multiple of",
     );
     assert_eq!(digits(&periodic), periodic_before, "a rejected encoding wrote the transform");
-    // A scale whose coefficients pass the limbs of the diagonals.
+    // A scale above the diagonals whose entries pass their limbs, before any write.
     let encoded_k = periodic.first_diagonal_plaintext().unwrap().encoded_k().as_usize();
     let too_fine = GLWEPlaintextMeta {
         scale: Scale::Log(encoded_k + 1),
         ..coeffs_meta.meta
     };
-    let err = with_scratch::<BE, _>(bytes(&short), |scratch| {
+    let err = with_scratch::<BE, _>(0, |scratch| {
         ckks_linear_transformation_encode_into(module, &mut periodic, too_fine, &short, strategy, scratch)
     })
     .unwrap_err();
@@ -266,10 +269,11 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
         "a scale past the diagonals",
         &err,
         CKKSCompositionError::PlaintextCoefficientOverflow {
-            op: "ckks_quantize_coeffs_into",
+            op: "ckks_linear_transformation_encode_into",
             encoded_k,
         },
     );
+    assert_eq!(digits(&periodic), periodic_before, "a rejected scale wrote the transform");
 
     with_scratch::<BE, _>(bytes(&twos), |scratch| {
         ckks_linear_transformation_encode_into(module, &mut lt, coeffs_meta.meta, &twos, strategy, scratch)
@@ -278,21 +282,83 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
     let want = encode(&twos, coeffs_meta).unwrap();
     assert_eq!(digits(&lt), digits(&want), "encoding again does not refill the transform");
 
+    let base2k = params.base2k;
     let narrow = CoeffsMeta {
         k: TorusPrecision(1),
-        meta: GLWEPlaintextMeta {
-            scale: Scale::Log(params.base2k),
-            ..coeffs_meta.meta
-        },
-        fewest_limbs: false,
+        ..coeffs_meta
     };
     let err: CKKSError = encode(&ones, narrow).map(drop).unwrap_err().into();
-    assert!(
-        matches!(
-            err.composition(),
-            Some(CKKSCompositionError::PlaintextCoefficientOverflow { .. })
-        ),
-        "unexpected error: {err}"
+    assert_ckks_error(
+        "a scale above k",
+        &err,
+        CKKSCompositionError::LimbReallocationShrinksBelowMetadata {
+            max_k: base2k,
+            log_delta: coeffs_meta.log_delta(),
+            base2k,
+            requested_limbs: 1,
+        },
+    );
+    // Entries of one at a scale of one limb: coefficients of `2^base2k`.
+    let one_limb = CoeffsMeta {
+        k: base2k.into(),
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(base2k),
+            ..coeffs_meta.meta
+        },
+        ..coeffs_meta
+    };
+    let err: CKKSError = encode(&ones, one_limb).map(drop).unwrap_err().into();
+    assert_ckks_error(
+        "a coefficient past one limb",
+        &err,
+        CKKSCompositionError::PlaintextCoefficientOverflow {
+            op: "ckks_quantize_coeffs_into",
+            encoded_k: base2k,
+        },
+    );
+}
+
+/// `ckks_encode_host_constants` rejects a scale above `coeff_meta.k` with `LimbReallocationShrinksBelowMetadata`, and a
+/// constant whose coefficient passes the limbs of `coeff_meta.k` with `PlaintextCoefficientOverflow`.
+pub fn test_encode_host_constants_rejects_narrow_k<BE, F, E>(
+    params: CKKSTestParams,
+    _module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard>,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let base2k = params.base2k;
+    let one_limb = |log_delta: usize| CoeffsMeta {
+        k: base2k.into(),
+        ..CoeffsMeta::from_delta_budget(log_delta, 0)
+    };
+    let encode = |coeff_meta: CoeffsMeta| -> CKKSError {
+        ckks_encode_host_constants::<F, Standard>(host_module, base2k.into(), coeff_meta, &[F::one()])
+            .map(drop)
+            .unwrap_err()
+            .into()
+    };
+    assert_ckks_error(
+        "a scale above k",
+        &encode(one_limb(base2k + 1)),
+        CKKSCompositionError::LimbReallocationShrinksBelowMetadata {
+            max_k: base2k,
+            log_delta: base2k + 1,
+            base2k,
+            requested_limbs: 1,
+        },
+    );
+    // A constant of one at a scale of one limb: the coefficient `2^base2k`.
+    assert_ckks_error(
+        "a coefficient past one limb",
+        &encode(one_limb(base2k)),
+        CKKSCompositionError::PlaintextCoefficientOverflow {
+            op: "ckks_encode_host_constants",
+            encoded_k: base2k,
+        },
     );
 }
 

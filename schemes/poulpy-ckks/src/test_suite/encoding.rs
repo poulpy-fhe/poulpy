@@ -2,16 +2,16 @@
 
 use crate::CKKSModuleInfos;
 use crate::Scale;
-use poulpy_core::layouts::Base2K;
+use poulpy_core::layouts::{Base2K, LWEInfos};
 use poulpy_hal::{
     api::ReimNew,
-    layouts::{HostBytesBackend, Module, Standard},
+    layouts::{HostBytesBackend, Module, Standard, ZnxView},
 };
 
 use crate::SlotsKind;
 use crate::{
-    CKKSInfos, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    layouts::CKKSPlaintextAlloc,
+    CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
+    layouts::{CKKSPlaintextAlloc, ckks_encode_host_constants},
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{
         CKKSTestParams,
@@ -58,6 +58,40 @@ pub fn test_encode_decode_slots_host_roundtrip<BE, F, E>(
 
     assert_precision_for_log_delta("encode_decode_slots_host re", &re_out, &re_in, log_delta, params.n);
     assert_precision_for_log_delta("encode_decode_slots_host im", &im_out, &im_in, log_delta, params.n);
+}
+
+/// Constants far below their scale, encoded once at their `k` and once under [`CoeffsMeta::fewest_limbs`]: the limbs the
+/// flag keeps are identical, and the limbs it drops are zero.
+pub fn test_encode_host_constants_fewest_limbs<BE, F, E>(
+    params: CKKSTestParams,
+    _module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let base2k = params.base2k;
+    // A scale of `2^(base2k + 4)` and constants of at most `2^-8`: coefficients of at most `2^(base2k - 4)`.
+    let at_k = CoeffsMeta::from_delta_budget(base2k + 4, base2k - 4);
+    let values = [1.0, -0.75, 0.3].map(|v| F::from_f64(v * 2f64.powi(-8)).unwrap());
+    let limbs = |coeffs_meta: CoeffsMeta| -> Vec<Vec<Vec<i64>>> {
+        ckks_encode_host_constants::<F, Standard>(host_module, base2k.into(), coeffs_meta, &values)
+            .unwrap()
+            .iter()
+            .map(|pt| (0..pt.size()).map(|limb| pt.data().at(0, limb).to_vec()).collect())
+            .collect()
+    };
+    let fewest = limbs(at_k.with_fewest_limbs());
+    for (at_k, fewest) in limbs(at_k).iter().zip(&fewest) {
+        let dropped = at_k.len() - fewest.len();
+        assert_eq!((at_k.len(), dropped), (2, 1), "the flag does not drop one limb of two");
+        assert_eq!(fewest.as_slice(), &at_k[dropped..], "the limbs the flag keeps differ");
+        assert!(
+            at_k[..dropped].iter().flatten().all(|&c| c == 0),
+            "a limb the flag drops is not zero"
+        );
+    }
 }
 
 /// A coefficient buffer of another length than the plaintext's degree is `InvalidOperand` of `ckks_encode_coeffs_into`

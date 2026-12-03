@@ -500,11 +500,15 @@ fn min_period<T: PartialEq>(v: &[T]) -> usize {
 
 impl<T: PlainScalar + PartialOrd + ToPrimitive, L> Diagonals<T, L> {
     /// The `k` of the fewest limbs of `2^base2k` that hold every integer up to the largest magnitude among the entries
-    /// of the diagonals, scaled by `2^log_scale`: one limb for an empty map, and [`i128::BITS`] limbs past the
-    /// integers of an `i128`. The largest magnitude is read as an `f64`, rounded up.
+    /// of the diagonals, scaled by `2^log_scale`: one limb for an empty map, and [`i128::BITS`] limbs from `2^126`.
+    /// The largest magnitude is read as an `f64`, rounded up.
     ///
     /// A scheme whose encoding bounds the coefficients of a plaintext by the entries of its diagonal allocates the
     /// diagonals at this `k`, whatever their scale: entries below one take fewer limbs than their scale does.
+    ///
+    /// # Panics
+    ///
+    /// For a radix outside `1..=127` bits, as [`Base2K::fewest_limbs`].
     pub fn smallest_k(&self, base2k: Base2K, log_scale: usize) -> TorusPrecision {
         let zero = T::zero();
         let mut largest = zero;
@@ -514,15 +518,21 @@ impl<T: PlainScalar + PartialOrd + ToPrimitive, L> Diagonals<T, L> {
                 largest = magnitude;
             }
         }
-        let limbs = largest
+        let scaled = largest
             .to_f64()
             .map(|largest| largest * 2f64.powi(log_scale as i32))
-            .filter(|&scaled| scaled < 2f64.powi(126))
-            .map_or(i128::BITS as usize, |scaled| {
+            .filter(|&scaled| scaled < 2f64.powi(126));
+        let limbs = match scaled {
+            Some(scaled) => {
                 let bound = scaled.ceil() as i128;
                 // The `f64` is the entry to within one part in `2^52`.
                 base2k.fewest_limbs(bound + (bound >> 52) + 1)
-            });
+            }
+            None => {
+                base2k.assert_i128_digits();
+                i128::BITS as usize
+            }
+        };
         ((limbs * base2k.as_usize()) as u32).into()
     }
 }
