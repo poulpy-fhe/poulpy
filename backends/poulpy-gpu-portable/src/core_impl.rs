@@ -479,19 +479,24 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     }
 }
 
-/// Scratch of the constants [`const_mul_plain_sum`] shifts, all at once.
-pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, b_size: usize) -> usize {
+/// Scratch of the constants of degree `b_n` [`const_mul_plain_sum`] shifts, all at once.
+pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, b_n: usize, b_size: usize) -> usize {
     use poulpy_hal::{api::VecZnxRshTmpBytes, layouts::Backend};
-    NTT4x30Gpu::<RT>::scratch_aligned(NTT4x30Gpu::<RT>::vec_znx_bytes_of(1, CONST_TERMS, b_size + 1))
+    NTT4x30Gpu::<RT>::scratch_aligned(NTT4x30Gpu::<RT>::vec_znx_bytes_of(b_n, CONST_TERMS, b_size + 1))
         + module.vec_znx_rsh_tmp_bytes(b_size + 1)
 }
 
-/// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants of degree 1, checked by the caller, with the terms of a
-/// column summed inside the launch that normalizes them into an accumulator of `acc_size` limbs, each constant with a
-/// sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in `scratch`, each operand
-/// at the limbs the reference reads. Returns `false`, having written nothing but `scratch`, for more terms than one
-/// launch takes, a radix the kernel does not handle, a ciphertext whose flag is clear, operands without storage or a
-/// destination that is one of them.
+/// The degrees of the constants [`const_mul_plain_sum`] takes: 1, and 2, the complex constants of the standard ring.
+pub(crate) const CONST_DEGREES: std::ops::RangeInclusive<usize> = 1..=2;
+
+/// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants all of degree 1, or all of degree 2 over the standard ring,
+/// with the terms of a column summed inside the launch that normalizes them into an accumulator of `acc_size` limbs,
+/// each constant with a sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in
+/// `scratch`, each operand at the limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch
+/// reads the ciphertext a second time, rotated by half its degree. Returns `false`, having written nothing but
+/// `scratch`, for constants of other or of several degrees, of degree 2 over the conjugate-invariant ring, more terms
+/// than one launch takes, a radix the kernel does not handle, a prepared left operand, a ciphertext whose flag is
+/// clear, operands without storage or a destination that overlaps one of them.
 pub(crate) fn const_mul_plain_sum<RT: GpuRuntime, R, A, B, Rg: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut R,
@@ -507,18 +512,22 @@ where
     B: GLWEToBackendRef<NTT4x30Gpu<RT>, Rg> + IntPolyInfos + GLWEInfos,
 {
     let (base2k, res_k) = (res.base2k().as_usize(), res.k().as_usize());
-    let canonical = a.iter().all(|a| match a.to_left_operand() {
-        GLWELeftOperand::Ciphertext(a) => a.is_canonical(),
-        GLWELeftOperand::Prepared(_) => true,
-    });
-    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !canonical {
+    // A prepared operand is refused here, before a launch shifts the constants.
+    let ciphertexts = a
+        .iter()
+        .all(|a| matches!(a.to_left_operand(), GLWELeftOperand::Ciphertext(a) if a.is_canonical()));
+    let b_n = b.first().map_or(1, |b| b.n().as_usize());
+    // `X^(n/2)` is a rotation by half the degree on the standard ring only.
+    let rotates = b_n == 1 || (res.n().as_usize() >= 2 && !handle(module).tables::<Rg>().invariant());
+    let one_degree = CONST_DEGREES.contains(&b_n) && b.iter().all(|b| b.n().as_usize() == b_n);
+    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !ciphertexts || !one_degree || !rotates {
         return false;
     }
     let split = |t: usize| cnv_offset_to_plaintext_shift(offsets[t], base2k);
     // The limbs the reference reads: a plaintext's encoded ones and a ciphertext's live ones.
     let encoded = |t: usize| b[t].encoded_k().as_usize().div_ceil(base2k);
     let b_size = (0..b.len()).map(encoded).max().unwrap_or(0);
-    let (mut shifted, mut scratch) = scratch.borrow().take_vec_znx_scratch(1, a.len(), b_size + 1);
+    let (mut shifted, mut scratch) = scratch.borrow().take_vec_znx_scratch(b_n, a.len(), b_size + 1);
     for (t, b) in b.iter().enumerate() {
         if split(t).0 != 0 {
             let b = b.to_backend_ref();
@@ -553,7 +562,7 @@ where
     // The normalization reads the sum as it forms it: the destination is apart from the operands.
     let apart = (0..a.len()).all(|t| {
         let (a, b) = (left(t, 0).expect("checked above"), constant(t).expect("checked above"));
-        a.binding.id != res0.binding.id && b.binding.id != res0.binding.id
+        !a.binding.overlaps(&res0.binding) && !b.binding.overlaps(&res0.binding)
     });
     if !apart {
         return false;
@@ -586,7 +595,7 @@ where
 }
 
 /// `GLWEMulPlainImpl` as `poulpy_core::impl_glwe_mul_plain_reference_full!`
-/// registers it, with a sum by constants summed in one launch per column.
+/// registers it, with a sum by constants of degree 1 or 2 summed in one launch per column.
 macro_rules! impl_mul_plain {
     ($be:ty) => {
         impl_mul_plain!($be, ::poulpy_hal::layouts::Standard);
@@ -642,9 +651,9 @@ macro_rules! impl_mul_plain {
                 B: ::poulpy_core::layouts::IntPolyInfos + ::poulpy_core::layouts::GLWEInfos,
             {
                 let reference = <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPlainReference<$be, $ring>>::glwe_mul_plain_sum_tmp_bytes_reference::<R, A, B>(module, res, a, b);
-                if b.n().as_usize() == 1 {
+                if $crate::core_impl::CONST_DEGREES.contains(&b.n().as_usize()) {
                     let encoded = ::poulpy_core::layouts::IntPolyInfos::encoded_k(b).as_usize().div_ceil(b.base2k().as_usize());
-                    reference.max($crate::core_impl::const_mul_plain_sum_tmp_bytes(module, encoded))
+                    reference.max($crate::core_impl::const_mul_plain_sum_tmp_bytes(module, b.n().as_usize(), encoded))
                 } else {
                     reference
                 }
@@ -670,7 +679,7 @@ macro_rules! impl_mul_plain {
                     scratch.available() >= <Self as ::poulpy_core::oep::GLWEMulPlainImpl<$ring>>::glwe_mul_plain_sum_tmp_bytes(module, res, &a_layout, &b_layout),
                     "glwe_mul_plain_sum: scratch below its query"
                 );
-                if b_layout.n.as_usize() != 1 || !$crate::core_impl::const_mul_plain_sum(module, res, a, b, offsets, acc_size, scratch) {
+                if !$crate::core_impl::const_mul_plain_sum(module, res, a, b, offsets, acc_size, scratch) {
                     <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPlainReference<$be, $ring>>::glwe_mul_plain_sum_reference::<R, A, B>(module, res, a, b, offsets, scratch)
                 }
             }
