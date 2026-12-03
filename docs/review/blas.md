@@ -9,7 +9,7 @@
 ## Validation and queries
 
 - **Metadata-only validators.** Every operation has a public `validate_blas_<op>` reading metadata only, which every implementation calls first; it then asserts its scratch, works, and stamps.
-- **Fixed error order.** Every implementation returns the reference's errors in its order before any write to `res`: structure, then keys, then poulpy-ckks's budget errors, which pass through as raised. blas adds no error type and panics only on scratch and on invariants its validator guarantees.
+- **Fixed error order.** Every implementation returns the reference's errors in its order before any write to `res`: structure, then keys, then poulpy-ckks's budget errors, which pass through as raised. blas adds no error type, and an operation panics only on scratch and on invariants its validator guarantees.
 - **Planning queries.** Every operation has public key-use, output-layout and scratch queries, and every product a radix helper. They read shapes and layouts only, never public values, and share the implementation's helpers and predicates.
 - **Client-side key sets.** Every key-consuming operation has a key set computable on the host from the plan alone, equal to the keys the operation looks up.
 

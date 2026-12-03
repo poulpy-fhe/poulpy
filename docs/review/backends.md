@@ -25,7 +25,7 @@ Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU c
 ## Crate roles
 
 - **Portable defines the plumbing.** poulpy-cpu-portable depends on no other backend crate and alone defines the default traits, the binding and registration macros and the shared CPU test suites; a helper a second crate needs moves there. It chooses no algorithm by `cfg(target_feature)`.
-- **The oracle shares nothing.** The oracle depends on no other backend crate and derives every table and constant from its definition. Its bodies read as the contract's definition: plain serial loops, no SIMD, no fast path, no `unsafe`, only the required methods. It alone may heap-allocate temporaries. Its own tests check it against mathematics, never another backend.
+- **The oracle shares nothing.** The oracle depends on no other backend crate and derives every table and constant from its definition. Its bodies read as the contract's definition: plain serial loops, no SIMD, no fast path, no `unsafe`, only the required methods. Among the CPU crates it alone may heap-allocate temporaries. Its own tests check it against mathematics, never another backend.
 - **Rayon twins.** A twin is a retagged marker sharing its base's handle and storage, never a copy. It returns its base's exact words for every input, pool width and nesting depth, forwarding or parallelizing every method its base specializes. Kernels shared with the base are generic over the task executor.
 - **SIMD crates.** An instruction-set crate refuses a misconfigured build at compile time, detects its extensions once in its module factory, and is an empty shell off target. Kernels use unaligned loads, and AVX-512 kernels fill 512-bit registers. A kernel's doc names the portable kernel it reproduces, which its test compares with.
 
@@ -35,7 +35,7 @@ Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU c
 - **One generic backend.** The backend is one type generic over a sealed runtime; no code is written per runtime outside its marker and registrations.
 - **Calls queue.** A backend call returns once its launches are queued, in submission order. Only `synchronize` and a transfer to the host wait, and library code never synchronizes or reads back inside an operation.
 - **Bounds checked on the host.** Kernels launch unchecked, so every bound is checked on the host before the launch. Views that may overlap are passed as aliases of one buffer.
-- **Host stages are exceptions.** An operation runs on the host only where no device kernel can serve it, through the portable implementation on host copies, and a new host stage states its reason. Secrets and noise are drawn on the device, and a host copy a secret reaches is wiped.
+- **Host stages are exceptions.** An operation runs on the host only where no device kernel can serve it, through the portable implementation on host copies, which live on the heap, and a new host stage states its reason. Secrets and noise are drawn on the device, and a host copy a secret reaches is wiped.
 - **Composites stay recordable.** A composite operation issues no host read, write, synchronization or allocation when its data is on the device; a change adding one states that cost.
 - **Captures are exclusive.** A recording holds exclusive access to the device for the whole capture and ends the capture on drop, so a panicking body leaves nothing recording.
 - **Stated runs.** A PR touching the crate states the runtimes and devices its suites ran on, and the device framework stays pinned to one exact release.

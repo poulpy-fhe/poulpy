@@ -14,7 +14,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 - **Dependency direction.** hal depends on no poulpy crate, core on hal, ckks, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
 - **No backend in library crates.** Library code, docs, tests and doc examples name no backend type, backend crate or instruction set. Registrations and runnable examples live in backend crates, or in an unpublished crate under `examples/` when an application selects its backend by feature.
-- **Library APIs need no features.** Library crates expose their whole API without features. A library feature gates only its exported test suite or an optional dependency that changes no API. A backend feature is `enable-<what it enables>`, implies the layers it needs and gates something in its own crate; one kept only for compatibility says so in its `Cargo.toml`.
+- **Library APIs need no features.** Library crates expose their whole API without features. A library feature gates only its exported test suite or an optional dependency that changes no API. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
 
 ## Design rulings
 
@@ -26,7 +26,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Caller owns modules and scratch.** No operation, in a library or a backend, builds a module or allocates a scratch arena: the caller supplies both, one arena per worker.
 - **Sampling happens in place.** The backend draws every sampled quantity in place from a seed through the sampling OEP family or hal's fills, never in scheme code. A draw is staged through the host only when it is public and the contract fixes its stream on every backend. A new quantity is a new method of the sampling family.
 - **Policy stays with the caller.** The library keeps no key store and no key-selection policy: it exposes information queries (Galois elements, key layouts and uses) and looks keys up through caller sources.
-- **Every algorithm path stays exposed.** Each algorithm path is bit-exact against its own reference circuit and caller-selectable, never pruned or picked by a measurement. A runtime predicate picks the path in the caller's place only between paths giving identical bits, to send a fallback the inputs the main path cannot run, or for a metadata-chosen specialization.
+- **Every algorithm path stays exposed.** Each algorithm path is bit-exact against its own reference circuit, never pruned or picked by a measurement, and caller-selectable unless a runtime predicate picks it. A predicate picks a path only between paths giving identical bits, to send a fallback the inputs the main path cannot run, or for a metadata-chosen specialization.
 - **Metadata-chosen specializations.** A predicate may select a cheaper circuit giving other bits only when it reads operand and key metadata alone (labels, shapes, key noise estimates), that metadata establishes that the circuit computes the same message, exactly or with modeled noise within a documented slack of the general path's, and the circuit costs no more scale, key switches or keys. Missing metadata selects the general path. The specialization keeps its own reference circuit and tests on both sides of the predicate.
 - **Exact gadget decomposition.** Every gadget product refuses an input more precise than its key's `max_input_k` before any write, and decomposes exactly. Only a metadata-chosen specialization decomposes inexactly, within its noise slack, and it still refuses that input.
 - **Plaintexts are immutable and dense.** A plaintext is allocated once at its `k`, never relabelled, and dense at its own degree `n` dividing `N`.
@@ -46,10 +46,10 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Release checks for caller input.** A check of caller input holds in every build, as an `assert!` or a typed error, with a message naming the violated requirement; `debug_assert!` serves only implied invariants.
 - **Hot paths carry no checks.** A kernel validates once at entry: no assert, checked accessor or offset computation per limb or coefficient.
 - **Numeric bounds are caller obligations.** Numeric input bounds (digit ranges, headroom, representability) are documented on the item and never scanned in release.
-- **Checked size arithmetic.** Sizes, counts and offsets computed from caller dimensions use checked arithmetic, and an overflow fails as its crate fails: a panic, a typed error, or `InvalidData` in a reader.
+- **Checked size arithmetic.** Sizes, counts and offsets computed from caller dimensions use checked arithmetic, and an overflow fails as its item fails: a panic, the item's error, or `InvalidData` in a reader.
 - **Static messages on secret paths.** On a path a secret reaches, a message formats no value read from a secret-carrying operand, its layout metadata included, and no scratch size. Public security parameters (law, degree, bound) are not secret and may be formatted, unless a code-scanning alert flags the message.
 - **Overrides refuse like the reference.** An override or fast path rejects exactly what its reference rejects, in the same order, before any write, with the same panic or error. A refusal several implementations make goes through one shared helper with one message.
-- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, serialization returns `std::io::Result`, and setup outside the API traits `anyhow::Result`. No crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
+- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, serialization returns `std::io::Result`, and setup outside the API traits `anyhow::Result`. Allocators and queries returning a bare value panic in every crate. No crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
 
 ## Scratch and allocation
 
@@ -64,7 +64,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **One module, every degree.** A degree-`N` module serves every power-of-two degree from `BE::MIN_DEGREE` to `N`, and from 1 on coefficient-domain layouts. An operation reads degrees from its operands, never from a degree argument, checks that the module serves them, computes Galois elements at the operand's degree and ring, and never builds or chooses another module. Only an item with no operand to read (an allocator, a query without layouts, a plan constructor) takes the degree.
 - **Modules are immutable.** A module builds every table of both rings and of every degree it serves at construction. Nothing is built lazily afterwards; a scheme plan cached across calls lives in the module's plan cache, never in a global.
 - **The ring is a type of the operand.** The ring is a compile-time type parameter of each operand, never a runtime switch or a backend property. One module serves both rings, ring quantities come from the ring type, and ring-generic code names its ring in every bound and path.
-- **Degree bounds.** Rings go up to `MAX_RING_DEGREE = 2^17`; code or tests serving only larger degrees are dead. Floors and sweeps derive from `BE::MIN_DEGREE`, never a literal.
+- **Degree bounds.** Rings go up to `MAX_RING_DEGREE = 2^17`; code or tests serving only larger degrees are dead. Outside the coefficient domain, floors in checks, tables and sweeps derive from `BE::MIN_DEGREE`, never a literal; a sweep of a coefficient-domain operand may go down to degree 1.
 - **Prepared objects never move.** Prepared and DFT objects stay on the backend and ring that made them. Only coefficient-domain layouts are transferred, serialized or compared.
 
 ## Layouts and memory
@@ -94,7 +94,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Draw order is contract.** The draw order per source and the derivation of child seeds are documented on the API trait and kept by every implementation.
 - **Sources come from caller seeds.** Library code seeds a `Source` only from a caller-supplied seed or one drawn from it, never a constant.
 - **Randomness obligations are the caller's.** Seed distinctness, domain separation and the security of the secret distribution are documented caller obligations, never enforced by an operation: security validation is a separate opt-in call.
-- **Secret temporaries are carved and wiped.** A secret-reading operation carves its secret-derived temporaries from the caller's scratch, never the heap or the host, refuses before its first scratch write, and wipes its scratch budget before returning. Both are tested.
+- **Secret temporaries are carved and wiped.** A secret-reading operation carves its secret-derived temporaries from the caller's scratch, never the heap or the host, refuses before its first scratch write, and wipes its scratch budget before returning. Both are tested. Only a backend's host stage may hold a host copy a secret reaches, and it wipes that copy.
 
 ## Serialization
 
