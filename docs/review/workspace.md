@@ -94,7 +94,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Draw order is contract.** The draw order per source and the derivation of child seeds are documented on the API trait and kept by every implementation.
 - **Sources come from caller seeds.** Library code seeds a `Source` only from a caller-supplied seed or one drawn from it, never a constant.
 - **Randomness obligations are the caller's.** Seed distinctness, domain separation and the security of the secret distribution are documented caller obligations, never enforced by an operation: security validation is a separate opt-in call.
-- **Secret temporaries are carved and wiped.** A secret-reading operation carves its secret-derived temporaries from the caller's scratch, never the heap or the host, refuses before its first scratch write, and wipes its scratch budget before returning. Both are tested. Only a backend's host stage may hold a host copy a secret reaches, and it wipes that copy.
+- **Secret temporaries are carved and wiped.** A top-level secret-reading operation (encryption, key and share generation, decryption, secret preparation and conversion) carves its secret-derived temporaries from the caller's scratch, never the heap or the host, refuses before its first scratch write, and wipes its scratch budget before returning. Both are tested.
 
 ## Serialization
 
