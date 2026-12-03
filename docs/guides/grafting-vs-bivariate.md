@@ -18,6 +18,7 @@ This has several consequences.
 - Precision can only be managed at **prime-chain granularity**, not bit granularity.
 - The machine word of 64 bits is under-utilized, since primes are smaller than a word.
 - Parameter sets become **circuit-specific**, because the prime chain encodes a level schedule, and key-switching keys are tied to that schedule.
+- Key-switching keys are quantized by primes too. A gadget digit is a group of RNS factors and the auxiliary modulus $P$ is a product of special primes, so key size and key-switching noise move in steps of a prime.
 - Suitable small NTT primes are scarce for ring dimensions $2^{14}$ to $2^{17}$, which constrains parameter design.
 - Plaintexts must themselves be carried in RNS across the entire moduli chain, so a ciphertext over 30 primes implies at least a 30x expansion of every plaintext.
 
@@ -44,6 +45,19 @@ There is no scale-to-prime link to break in the first place.
 Rescaling and scale management are bit shifts, the digit decomposition needed for key-switching is implicit in the representation, and there are no NTT primes to pick at all.
 Plaintexts stay native integer polynomials at their own width, with no RNS expansion.
 
+## Bit-granular keys
+
+A major advantage of the bivariate representation is that key-switching keys are bit-granular.
+A gadget key in Poulpy is described by its digit width `k_digit`, its digit count `dnum` and the auxiliary precision `k_aux` that guards the digits, and its precision is $k = \mathrm{dnum} \cdot k_{\mathrm{digit}} + k_{\mathrm{aux}}$ bits.
+`k_digit` and `k_aux` are free bit counts, not multiples of the limb size `base2k`, and the limbs a digit spans, $\lceil k_{\mathrm{digit}} / \mathrm{base2k} \rceil$, are derived from them.
+This has three consequences.
+
+- **Key size and key noise are set to the bit.** `k_digit` trades key size against key-switching noise, and `k_aux` plays the role of the RNS special modulus $P$. Both take the exact value the noise budget calls for, where RNS-CKKS rounds each of them up to whole primes.
+- **One key serves every precision.** A key switch on an input of `input_k` bits reads $\lceil \mathrm{input\_k} / k_{\mathrm{digit}} \rceil$ digits, and only the key limbs those digits and their guard cover. A key generated once at the top precision is used at every lower precision, with a cost that follows the input's width in bits, without a modulus the key must match.
+- **Digit width and limb size are independent.** The digit width is chosen for the key budget and `base2k` for the arithmetic. A key stored at one digit width can also be read at any multiple of it.
+
+Grafting widens the set of moduli at which an RNS key can be used, but the key itself stays an RNS object, with its digits and auxiliary modulus counted in RNS factors.
+
 ## Side-by-side
 
 | Aspect | Grafting (RNS-CKKS) | Bivariate (Poulpy) |
@@ -52,6 +66,8 @@ Plaintexts stay native integer polynomials at their own width, with no RNS expan
 | Scale and modulus coupling | Decoupled via added tooling | Absent by construction |
 | Rescale granularity | Arbitrary, but approximate | Exact bit shift |
 | Key-switching DFTs | Grows with RNS factor count | Linear in limbs, decomposition implicit |
+| Key digits and auxiliary modulus | Whole RNS factors | Bits (`k_digit`, `k_aux`) |
+| Key reuse across levels | Any modulus bit-length via universal sprout | Any precision up to the key's, by reading fewer digits |
 | NTT primes | Word-size primes still needed | None required |
 | Machine-word use | Word-size primes, awkward sprouts | Sub-word limbs, flat vectorizable layout |
 | Plaintext layouts | Full moduli chain | Own width |
@@ -67,6 +83,7 @@ Grafting is an evolutionary additive fix.
 It preserves the RNS and NTT ecosystem and its word-size-prime throughput, and it recovers bit granularity by adding rational rescale and universal sprouts.
 The bivariate representation is a by design structural choice.
 By decomposing coefficients in base $2^K$ it never incurs the scale and modulus coupling, it gets bit-granular rescaling and implicit digit decomposition for free, and it avoids NTT primes entirely.
+The same holds for keys, whose digit width and auxiliary precision are bit counts, so key size and key-switching noise are tuned to the bit and one key serves every precision below the one it was generated at.
 The cost is leaving the RNS ecosystem and adopting a new arithmetic stack.
 
 The most consequential structural difference is in key-switching, the most frequent and expensive FHE operation.
