@@ -293,14 +293,14 @@ where
     let at_scale = upload_pt(module, &host(prec.k().as_usize(), &small_re, &small_im).unwrap());
     assert!(below.k().as_usize() < log_delta && below.max_size() == 1 && at_scale.max_size() > below.max_size());
     let bytes = <Module<BE> as CKKSEncodingHostOps<BE, F, Standard>>::ckks_encoding_host_tmp_bytes(module, m);
-    let fewest_k = |re: &[F], im: &[F]| {
+    let smallest_k = |re: &[F], im: &[F]| {
         with_scratch::<BE, _>(bytes, |s| {
-            module.ckks_slots_host_fewest_k(params.base2k.into(), log_delta, re, im, s)
+            module.ckks_slots_host_smallest_k(params.base2k.into(), log_delta, re, im, s)
         })
         .unwrap()
     };
     assert_eq!(
-        fewest_k(&small_re, &small_im),
+        smallest_k(&small_re, &small_im),
         below.max_k(),
         "the measured k is not the limb of the plaintext"
     );
@@ -309,7 +309,7 @@ where
     let coeffs_k = |integer: u64| {
         let coefficient = F::from_f64(integer as f64 * 2f64.powi(-(log_delta as i32))).unwrap();
         module
-            .ckks_coeffs_host_fewest_k(params.base2k.into(), log_delta, &[coefficient, -coefficient])
+            .ckks_coeffs_host_smallest_k(params.base2k.into(), log_delta, &[coefficient, -coefficient])
             .unwrap()
             .as_usize()
     };
@@ -369,7 +369,7 @@ where
         im2.iter().map(|&v| v * past).collect(),
     );
     assert!(
-        fewest_k(&re2, &im2).as_usize() > params.base2k,
+        smallest_k(&re2, &im2).as_usize() > params.base2k,
         "slots past the limb measure one limb"
     );
     let err = host(k, &re2, &im2).map(drop).unwrap_err();

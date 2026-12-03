@@ -6,7 +6,7 @@ use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena}
 
 use crate::{
     CKKSCompositionError, CKKSError, CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SlotLayout, SlotsKind,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, fewest_k},
+    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, smallest_k},
     encoding::linear_transformation::period_degree,
     shaping::{conjugate_invariant, masked_constant},
 };
@@ -35,7 +35,7 @@ where
     }
     let k = if coeff_meta.measures(base2k.as_usize()) {
         let widest = coeffs.iter().fold(F::zero(), |widest, v| widest.max(v.abs()));
-        coeff_meta.fitted_k(base2k.as_usize(), 0, fewest_k(base2k, coeff_meta.log_delta(), widest)?)
+        coeff_meta.fitted_k(base2k.as_usize(), 0, smallest_k(base2k, coeff_meta.log_delta(), widest)?)
     } else {
         coeff_meta.k
     };

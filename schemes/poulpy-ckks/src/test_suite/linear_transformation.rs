@@ -126,15 +126,15 @@ where
 }
 
 /// The diagonals of `lt`, encoded from `diagonals` under [`CoeffsMeta::fewest_limbs`], share the limbs of their
-/// [`ComplexDiagonals::fewest_k`], at most those of the `k` of `params`.
+/// [`ComplexDiagonals::smallest_k`], at most those of the `k` of `params`.
 fn assert_fewest_limbs<BE: TestContextBackend, F: TestScalar, Rg: Ring>(
     lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
     params: &CKKSTestParams,
     diagonals: &ComplexDiagonals<F>,
 ) {
     let prec = params.prec();
-    let fewest = diagonals.fewest_k(params.base2k.into(), prec.log_delta());
-    let limbs = fewest.min(prec.k()).as_usize().div_ceil(params.base2k);
+    let smallest = diagonals.smallest_k(params.base2k.into(), prec.log_delta());
+    let limbs = smallest.min(prec.k()).as_usize().div_ceil(params.base2k);
     assert!(
         lt.giant_steps
             .iter()

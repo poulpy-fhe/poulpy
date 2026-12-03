@@ -452,7 +452,10 @@ pub(crate) fn ensure_coefficients_fit(
 ) -> Result<()> {
     let limbs = encoded_k.div_ceil(base2k);
     let base2k = Base2K(base2k as u32);
-    if values.into_iter().any(|value| !base2k.holds(limbs, value)) {
+    if values
+        .into_iter()
+        .any(|value| value != 0 && base2k.fewest_limbs(value) > limbs)
+    {
         return Err(CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k }.into());
     }
     Ok(())

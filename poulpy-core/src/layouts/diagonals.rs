@@ -505,7 +505,7 @@ impl<T: PlainScalar + PartialOrd + ToPrimitive, L> Diagonals<T, L> {
     ///
     /// A scheme whose encoding bounds the coefficients of a plaintext by the entries of its diagonal allocates the
     /// diagonals at this `k`, whatever their scale: entries below one take fewer limbs than their scale does.
-    pub fn fewest_k(&self, base2k: Base2K, log_scale: usize) -> TorusPrecision {
+    pub fn smallest_k(&self, base2k: Base2K, log_scale: usize) -> TorusPrecision {
         let zero = T::zero();
         let mut largest = zero;
         for &entry in self.map.values().flatten() {
@@ -929,23 +929,23 @@ mod tests {
 
     /// The limbs follow the largest entry at the scale, not the scale: one limb up to the integers it holds.
     #[test]
-    fn fewest_k_follows_the_largest_entry_at_the_scale() {
+    fn smallest_k_follows_the_largest_entry_at_the_scale() {
         let mut d = Diagonals::<f64>::new(4);
-        assert_eq!(d.fewest_k(Base2K(4), 10), TorusPrecision(4));
+        assert_eq!(d.smallest_k(Base2K(4), 10), TorusPrecision(4));
         d.set(galois_of_rotation(0), vec![0.25, -0.5]);
         d.set(galois_of_rotation(1), vec![0.125]);
         // One digit of [-8, 8) holds 0.5·2^3 = 4, not 0.5·2^4 = 8.
-        assert_eq!(d.fewest_k(Base2K(4), 3), TorusPrecision(4));
-        assert_eq!(d.fewest_k(Base2K(4), 4), TorusPrecision(8));
-        assert_eq!(d.fewest_k(Base2K(52), 51), TorusPrecision(52));
-        assert_eq!(d.fewest_k(Base2K(52), 52), TorusPrecision(104));
-        assert_eq!(d.fewest_k(Base2K(52), 200), TorusPrecision(128 * 52));
+        assert_eq!(d.smallest_k(Base2K(4), 3), TorusPrecision(4));
+        assert_eq!(d.smallest_k(Base2K(4), 4), TorusPrecision(8));
+        assert_eq!(d.smallest_k(Base2K(52), 51), TorusPrecision(52));
+        assert_eq!(d.smallest_k(Base2K(52), 52), TorusPrecision(104));
+        assert_eq!(d.smallest_k(Base2K(52), 200), TorusPrecision(128 * 52));
 
         let mut integers = Diagonals::<i64>::new(2);
         integers.set(galois_of_rotation(0), vec![-6, 3]);
-        assert_eq!(integers.fewest_k(Base2K(4), 0), TorusPrecision(4));
+        assert_eq!(integers.smallest_k(Base2K(4), 0), TorusPrecision(4));
         integers.set(galois_of_rotation(1), vec![8]);
-        assert_eq!(integers.fewest_k(Base2K(4), 0), TorusPrecision(8));
+        assert_eq!(integers.smallest_k(Base2K(4), 0), TorusPrecision(8));
     }
 
     #[test]

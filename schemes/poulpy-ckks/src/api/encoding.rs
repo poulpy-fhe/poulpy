@@ -335,7 +335,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for parts of different lengths, a slot count
     /// that is not a non-zero power of two, or a radix outside `1..=63`; then an error for an arena below the
     /// scratch above or a coefficient not representable at the scale.
-    fn ckks_slots_host_fewest_k(
+    fn ckks_slots_host_smallest_k(
         &self,
         base2k: Base2K,
         log_delta: usize,
@@ -343,7 +343,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
         im: &[F],
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<TorusPrecision> {
-        const OP: &str = "ckks_slots_host_fewest_k";
+        const OP: &str = "ckks_slots_host_smallest_k";
         ckks_ensure_operand!(OP, re.len() == im.len(), "real and imaginary slot counts differ");
         ckks_ensure_operand!(
             OP,
@@ -352,7 +352,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
             re.len()
         );
         ensure_radix(OP, base2k)?;
-        fewest_k(
+        smallest_k(
             base2k,
             log_delta,
             widest_slot_coefficient::<BE, F, Rg, _>(self, re, im, scratch)?,
@@ -360,15 +360,15 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     }
 
     /// The `k` of the fewest limbs of `2^base2k` that hold the integers `coeffs` quantize to at scale `2^log_delta`,
-    /// on the full slot layout: [`Self::ckks_slots_host_fewest_k`] of polynomial coefficients.
+    /// on the full slot layout: [`Self::ckks_slots_host_smallest_k`] of polynomial coefficients.
     ///
     /// # Errors
     ///
     /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for a radix outside `1..=63`, then an error
     /// for a coefficient not representable at the scale.
-    fn ckks_coeffs_host_fewest_k(&self, base2k: Base2K, log_delta: usize, coeffs: &[F]) -> Result<TorusPrecision> {
-        ensure_radix("ckks_coeffs_host_fewest_k", base2k)?;
-        fewest_k(
+    fn ckks_coeffs_host_smallest_k(&self, base2k: Base2K, log_delta: usize, coeffs: &[F]) -> Result<TorusPrecision> {
+        ensure_radix("ckks_coeffs_host_smallest_k", base2k)?;
+        smallest_k(
             base2k,
             log_delta,
             coeffs.iter().fold(F::zero(), |widest, v| widest.max(v.abs())),
@@ -475,7 +475,7 @@ fn quantized_magnitude<F: CKKSScalar>(log_delta: usize, widest: F) -> Result<i12
 }
 
 /// The `k` of the fewest limbs of `2^base2k` that hold a coefficient of magnitude `widest` quantized at `2^log_delta`.
-pub(crate) fn fewest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
+pub(crate) fn smallest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
     let limbs = base2k.fewest_limbs(quantized_magnitude(log_delta, widest)?);
     Ok(((limbs * base2k.as_usize()) as u32).into())
 }

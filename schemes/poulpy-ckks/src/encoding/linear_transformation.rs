@@ -103,7 +103,7 @@ fn ensure_complex_fits<M: CKKSModuleInfos, F: CKKSEncodingScalar, Rg: Ring>(
 /// quantization error is a multiple of `g`. The diagonals are labelled full, as the ciphertext they multiply.
 ///
 /// The diagonals share the limbs of `coeffs_meta.k`, or, under [`CoeffsMeta::fewest_limbs`], those of
-/// [`ComplexDiagonals::fewest_k`], at most those of `coeffs_meta.k`, which their `k` is lowered to. Those limbs follow
+/// [`ComplexDiagonals::smallest_k`], at most those of `coeffs_meta.k`, which their `k` is lowered to. Those limbs follow
 /// the entries of the diagonals, not the scale: entries below one give coefficients below `2^log_delta`, and diagonals
 /// of a scale above the radix can fit one limb.
 ///
@@ -204,7 +204,7 @@ where
 }
 
 /// The `k` the diagonals of `diagonals` are allocated at: `coeffs_meta.k`, lowered when `coeffs_meta` measures its
-/// operands to the limbs of [`ComplexDiagonals::fewest_k`], at least those of `min_k` bits.
+/// operands to the limbs of [`ComplexDiagonals::smallest_k`], at least those of `min_k` bits.
 fn diagonals_k<F: CKKSEncodingScalar>(
     base2k: Base2K,
     coeffs_meta: CoeffsMeta,
@@ -214,7 +214,11 @@ fn diagonals_k<F: CKKSEncodingScalar>(
     if !coeffs_meta.measures(base2k.as_usize()) {
         return coeffs_meta.k;
     }
-    coeffs_meta.fitted_k(base2k.as_usize(), min_k, diagonals.fewest_k(base2k, coeffs_meta.log_delta()))
+    coeffs_meta.fitted_k(
+        base2k.as_usize(),
+        min_k,
+        diagonals.smallest_k(base2k, coeffs_meta.log_delta()),
+    )
 }
 
 /// Scratch bytes [`ckks_linear_transformation_encode_into`] and [`ckks_linear_transformation_encode_from_diagonals`]
