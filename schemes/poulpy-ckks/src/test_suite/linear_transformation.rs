@@ -29,7 +29,6 @@ use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf, ReimFFT, ReimIFFT, ReimNew, ScratchAvailable, ScratchOwnedBorrow},
     layouts::{
         Backend, CyclotomicOrder, DataView, DataViewMut, HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, Standard,
-        ZnxView,
     },
 };
 
@@ -47,8 +46,8 @@ use crate::{
         helpers::{
             QueryLog, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar, alloc_ct, alloc_scratch,
             assert_ckks_error, assert_ckks_internal, assert_decrypt_precision, assert_invalid_operand, assert_mul_ct_output_meta,
-            ckks_encrypt, dirty_ct, download_pt, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes,
-            test_vector_1, test_vector_2, want_add,
+            ckks_encrypt, dirty_ct, gen_atk, gen_sk_with_raw, gen_tsk, pt_eval_tmp_bytes, pt_self_into_tmp_bytes, test_vector_1,
+            test_vector_2, want_add,
         },
         parity::helpers::{snapshot, with_scratch},
     },
@@ -126,13 +125,23 @@ where
     .unwrap()
 }
 
-/// The diagonals of `lt` share the fewest limbs that hold their coefficients: one, or a top limb some coefficient fills.
-fn assert_fewest_limbs<BE: TestContextBackend, Rg: Ring>(lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>) {
-    let diagonals = || lt.giant_steps.iter().flat_map(|gs| &gs.diagonals).map(|d| &d.plaintext);
-    let limbs = diagonals().next().expect("a transform has a diagonal").max_size();
-    assert!(diagonals().all(|pt| pt.max_size() == limbs), "the diagonals differ in limbs");
-    let fills_top = |pt: &CKKSPlaintextOwned<BE, Rg>| download_pt::<BE, Rg>(pt).data().at(0, 0).iter().any(|&digit| digit != 0);
-    assert!(limbs == 1 || diagonals().any(fills_top), "no diagonal fills the top limb");
+/// The diagonals of `lt`, encoded from `diagonals` under [`CoeffsMeta::fewest_limbs`], share the limbs of their
+/// [`ComplexDiagonals::fewest_k`], at most those of the `k` of `params`.
+fn assert_fewest_limbs<BE: TestContextBackend, F: TestScalar, Rg: Ring>(
+    lt: &LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
+    params: &CKKSTestParams,
+    diagonals: &ComplexDiagonals<F>,
+) {
+    let prec = params.prec();
+    let fewest = diagonals.fewest_k(params.base2k.into(), prec.log_delta());
+    let limbs = fewest.min(prec.k()).as_usize().div_ceil(params.base2k);
+    assert!(
+        lt.giant_steps
+            .iter()
+            .flat_map(|gs| &gs.diagonals)
+            .all(|d| d.plaintext.max_size() == limbs),
+        "a diagonal is not at the limbs of the entries"
+    );
 }
 
 /// Materializes the prepared (resident-RHS) form of a linear transformation of plaintext or ciphertext diagonals, so
@@ -251,21 +260,8 @@ where
     }
     let fewest = CoeffsMeta::from(params.prec()).with_fewest_limbs();
     let lt_small = encode_lt_at(module, &params, fewest, &b_small, n1, false, &mut scratch.borrow());
-    assert_fewest_limbs::<BE, Standard>(&lt_small);
-    let small = lt_small.first_diagonal_plaintext().unwrap();
-    assert_eq!(small.max_size(), 1);
-    assert_eq!(
-        crate::encoding::ckks_linear_transformation_fewest_k(
-            module,
-            params.base2k.into(),
-            log_delta,
-            &b_small,
-            strategy,
-            &mut scratch.borrow()
-        )
-        .unwrap(),
-        small.max_k()
-    );
+    assert_fewest_limbs::<BE, F, Standard>(&lt_small, &params, &b_small);
+    assert_eq!(lt_small.first_diagonal_plaintext().unwrap().max_size(), 1);
     let eval = |lt: &LinearTransformation<CKKSPlaintextOwned<BE, Standard>>| {
         let prepared = prepare_lt(module, lt);
         let mut res = alloc_ct(&params, module, params.k);
@@ -286,9 +282,9 @@ where
         snapshot::<BE, _, Standard>(&ct_small),
         snapshot::<BE, _, Standard>(&eval(&lt_wide))
     );
-    // So does the matrix itself, at the fewest limbs that hold it.
+    // So does the matrix itself, at the limbs of its entries.
     let lt_fewest = encode_lt_at(module, &params, fewest, &b, n1, false, &mut scratch.borrow());
-    assert_fewest_limbs::<BE, Standard>(&lt_fewest);
+    assert_fewest_limbs::<BE, F, Standard>(&lt_fewest, &params, &b);
     assert_eq!(
         snapshot::<BE, _, Standard>(&eval(&lt_fewest)),
         snapshot::<BE, _, Standard>(&ct_left)

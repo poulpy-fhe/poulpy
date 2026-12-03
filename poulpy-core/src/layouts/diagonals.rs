@@ -45,9 +45,11 @@
 
 use std::collections::BTreeMap;
 
+use num_traits::ToPrimitive;
+
 use super::{
-    LinearTransformationLayout, LinearTransformationStrategy, ScalarRing, galois_compose, galois_from_parts, galois_inverse,
-    galois_of_rotation, galois_parts, galois_rotation,
+    Base2K, LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, ScalarRing, TorusPrecision, galois_compose,
+    galois_from_parts, galois_inverse, galois_of_rotation, galois_parts, galois_rotation,
 };
 
 /// Plaintext-domain evaluator for "a diagonal map that represents a linear
@@ -496,6 +498,35 @@ fn min_period<T: PartialEq>(v: &[T]) -> usize {
     period
 }
 
+impl<T: PlainScalar + PartialOrd + ToPrimitive, L> Diagonals<T, L> {
+    /// The `k` of the fewest limbs of `2^base2k` that hold every integer up to the largest magnitude among the entries
+    /// of the diagonals, scaled by `2^log_scale`: one limb for an empty map, and [`i128::BITS`] limbs past the
+    /// integers of an `i128`. The largest magnitude is read as an `f64`, rounded up.
+    ///
+    /// A scheme whose encoding bounds the coefficients of a plaintext by the entries of its diagonal allocates the
+    /// diagonals at this `k`, whatever their scale: entries below one take fewer limbs than their scale does.
+    pub fn fewest_k(&self, base2k: Base2K, log_scale: usize) -> TorusPrecision {
+        let zero = T::zero();
+        let mut largest = zero;
+        for &entry in self.map.values().flatten() {
+            let magnitude = if entry < zero { zero - entry } else { entry };
+            if magnitude > largest {
+                largest = magnitude;
+            }
+        }
+        let limbs = largest
+            .to_f64()
+            .map(|largest| largest * 2f64.powi(log_scale as i32))
+            .filter(|&scaled| scaled < 2f64.powi(126))
+            .map_or(i128::BITS as usize, |scaled| {
+                let bound = scaled.ceil() as i128;
+                // The `f64` is the entry to within one part in `2^52`.
+                base2k.fewest_limbs(bound + (bound >> 52) + 1)
+            });
+        ((limbs * base2k.as_usize()) as u32).into()
+    }
+}
+
 impl<'a, T: Clone, R: ScalarRing<T>, L: SlotPermutation> Evaluate<&'a [T], Vec<T>, R> for Diagonals<T, L> {
     /// Evaluates `M·input` in the clear (the raw `slots × slots` matrix-vector
     /// product), mirroring the homomorphic BSGS schedule (`strategy`) so the
@@ -894,6 +925,27 @@ mod tests {
     fn compose_refuses_tiles_that_do_not_nest() {
         let a = Diagonals::<i64, TwoRows>::with_layout(TwoRows { rotations: 4 });
         a.compose(&Diagonals::with_layout(TwoRows { rotations: 3 }), &PlainRing);
+    }
+
+    /// The limbs follow the largest entry at the scale, not the scale: one limb up to the integers it holds.
+    #[test]
+    fn fewest_k_follows_the_largest_entry_at_the_scale() {
+        let mut d = Diagonals::<f64>::new(4);
+        assert_eq!(d.fewest_k(Base2K(4), 10), TorusPrecision(4));
+        d.set(galois_of_rotation(0), vec![0.25, -0.5]);
+        d.set(galois_of_rotation(1), vec![0.125]);
+        // One digit of [-8, 8) holds 0.5·2^3 = 4, not 0.5·2^4 = 8.
+        assert_eq!(d.fewest_k(Base2K(4), 3), TorusPrecision(4));
+        assert_eq!(d.fewest_k(Base2K(4), 4), TorusPrecision(8));
+        assert_eq!(d.fewest_k(Base2K(52), 51), TorusPrecision(52));
+        assert_eq!(d.fewest_k(Base2K(52), 52), TorusPrecision(104));
+        assert_eq!(d.fewest_k(Base2K(52), 200), TorusPrecision(128 * 52));
+
+        let mut integers = Diagonals::<i64>::new(2);
+        integers.set(galois_of_rotation(0), vec![-6, 3]);
+        assert_eq!(integers.fewest_k(Base2K(4), 0), TorusPrecision(4));
+        integers.set(galois_of_rotation(1), vec![8]);
+        assert_eq!(integers.fewest_k(Base2K(4), 0), TorusPrecision(8));
     }
 
     #[test]

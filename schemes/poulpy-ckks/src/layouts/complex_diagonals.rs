@@ -26,9 +26,10 @@
 
 use std::collections::BTreeSet;
 
+use num_traits::ToPrimitive;
 use poulpy_core::layouts::{
-    Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainRing, PlainScalar,
-    ScalarRing, galois_inverse, galois_of_rotation, galois_rotation,
+    Base2K, Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainRing,
+    PlainScalar, ScalarRing, TorusPrecision, galois_inverse, galois_of_rotation, galois_rotation,
 };
 
 /// The arithmetic of complex values held as `(re, im)` pairs of a real scalar:
@@ -262,6 +263,21 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
             Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
             encode(&pre_re, &pre_im)
         })
+    }
+}
+
+impl<T: PlainScalar + PartialOrd + ToPrimitive> ComplexDiagonals<T> {
+    /// The `k` of limbs of `2^base2k` that hold the coefficients these diagonals quantize to at scale `2^log_delta`,
+    /// on the full slot layout: [`Diagonals::fewest_k`] of the wider of the two parts, one bit above the scale. A
+    /// transform of these diagonals is allocated at it, whatever its scale and its schedule.
+    ///
+    /// It reads the entries alone. A coefficient of a plaintext is at most the largest modulus among its slots, itself
+    /// under twice the largest part, so entries below one take fewer limbs than their scale does; the coefficients of
+    /// slots spread over a large degree lie lower still, which the entries do not show.
+    pub fn fewest_k(&self, base2k: Base2K, log_delta: usize) -> TorusPrecision {
+        self.re
+            .fewest_k(base2k, log_delta + 1)
+            .max(self.im.fewest_k(base2k, log_delta + 1))
     }
 }
 

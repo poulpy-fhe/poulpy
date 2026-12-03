@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-use poulpy_core::layouts::Degree;
+use poulpy_core::layouts::{Base2K, Degree};
 use poulpy_hal::api::ModuleN;
 
 /// Typed error returned by every fallible CKKS **operation** (the `api` op
@@ -442,29 +442,6 @@ pub(crate) fn checked_log_budget_sub(op: &'static str, available_log_budget: usi
     })
 }
 
-/// Whether `limbs` balanced digits of base `2^base2k` hold `value`: the last one leaves no carry.
-pub(crate) fn fits_limbs(value: i128, base2k: usize, limbs: usize) -> bool {
-    let unused = i128::BITS as usize - base2k;
-    let mut carry = value;
-    for _ in 0..limbs {
-        if carry == 0 {
-            return true;
-        }
-        let digit = (carry << unused) >> unused;
-        carry = carry.wrapping_sub(digit) >> base2k;
-    }
-    carry == 0
-}
-
-/// The fewest balanced digits of base `2^base2k`, at least one, that hold `value` and its opposite; `i128::BITS` when
-/// none does, the digits of base 2 holding no positive value.
-pub(crate) fn fewest_limbs(value: i128, base2k: usize) -> usize {
-    // The digits that hold a magnitude hold its opposite.
-    let magnitude = value.saturating_abs();
-    let most = i128::BITS as usize;
-    (1..most).find(|&limbs| fits_limbs(magnitude, base2k, limbs)).unwrap_or(most)
-}
-
 /// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`
 /// hold each of `values`.
 pub(crate) fn ensure_coefficients_fit(
@@ -474,7 +451,8 @@ pub(crate) fn ensure_coefficients_fit(
     values: impl IntoIterator<Item = i128>,
 ) -> Result<()> {
     let limbs = encoded_k.div_ceil(base2k);
-    if values.into_iter().any(|value| !fits_limbs(value, base2k, limbs)) {
+    let base2k = Base2K(base2k as u32);
+    if values.into_iter().any(|value| !base2k.holds(limbs, value)) {
         return Err(CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k }.into());
     }
     Ok(())
@@ -614,51 +592,4 @@ pub(crate) fn checked_mul_pt_log_budget(
         }
         .into()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{fewest_limbs, fits_limbs};
-
-    /// One limb holds `[-2^(K-1), 2^(K-1))`, and `l` limbs the sums of `l` such digits, whose range leans below zero.
-    #[test]
-    fn limbs_hold_the_sums_of_their_balanced_digits() {
-        for (value, base2k, limbs, fits) in [
-            (0, 4, 0, true),
-            (7, 4, 1, true),
-            (8, 4, 1, false),
-            (-8, 4, 1, true),
-            (-9, 4, 1, false),
-            // Two digits of [-8, 8) reach -136 = -8·17 and 119 = 7·17.
-            (119, 4, 2, true),
-            (120, 4, 2, false),
-            (-136, 4, 2, true),
-            (-137, 4, 2, false),
-            ((1 << 51) - 1, 52, 1, true),
-            (1 << 51, 52, 1, false),
-            (1 << 51, 52, 2, true),
-            (i128::MAX, 63, 2, false),
-            (i128::MAX, 63, 3, true),
-        ] {
-            assert_eq!(
-                fits_limbs(value, base2k, limbs),
-                fits,
-                "{value} in {limbs} limbs of {base2k} bits"
-            );
-        }
-        for (value, base2k, limbs) in [
-            (0, 4, 1),
-            (7, 4, 1),
-            (-8, 4, 2),
-            (119, 4, 2),
-            (-136, 4, 3),
-            ((1 << 51) - 1, 52, 1),
-            (1 << 51, 52, 2),
-            (i128::MAX, 63, 3),
-            (i128::MIN, 63, 3),
-            (1, 1, 128),
-        ] {
-            assert_eq!(fewest_limbs(value, base2k), limbs, "{value} at {base2k} bits");
-        }
-    }
 }

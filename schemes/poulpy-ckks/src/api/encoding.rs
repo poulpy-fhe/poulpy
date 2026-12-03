@@ -5,7 +5,7 @@
 //! caller's backend arena. This lets a device backend compose its
 //! native FFT and plaintext codec without a device-to-host round-trip.
 
-use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand, fewest_limbs};
+use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use anyhow::Context;
 use bytemuck::Pod;
 use num_traits::FloatConst;
@@ -432,12 +432,7 @@ pub(crate) fn ensure_radix(op: &'static str, base2k: Base2K) -> Result<()> {
 
 /// The largest magnitude among the coefficients of the slots `re + i·im`, parts of one length, a power of two.
 /// `scratch` holds [`CKKSEncodingBuffer::bytes_of`] of twice that length.
-pub(crate) fn widest_slot_coefficient<BE, F, Rg, M>(
-    module: &M,
-    re: &[F],
-    im: &[F],
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<F>
+fn widest_slot_coefficient<BE, F, Rg, M>(module: &M, re: &[F], im: &[F], scratch: &mut ScratchArena<'_, BE>) -> Result<F>
 where
     BE: Backend,
     F: CKKSEncodingScalar,
@@ -472,7 +467,7 @@ where
 }
 
 /// The integer a coefficient of magnitude `widest` quantizes to at scale `2^log_delta`.
-pub(crate) fn quantized_magnitude<F: CKKSScalar>(log_delta: usize, widest: F) -> Result<i128> {
+fn quantized_magnitude<F: CKKSScalar>(log_delta: usize, widest: F) -> Result<i128> {
     // Quantization is odd and monotone: the widest coefficient is the one of the largest magnitude.
     Ok(widest
         .ckks_quantize(log_delta)
@@ -480,7 +475,7 @@ pub(crate) fn quantized_magnitude<F: CKKSScalar>(log_delta: usize, widest: F) ->
 }
 
 /// The `k` of the fewest limbs of `2^base2k` that hold a coefficient of magnitude `widest` quantized at `2^log_delta`.
-fn fewest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
-    let base2k = base2k.as_usize();
-    Ok(((fewest_limbs(quantized_magnitude(log_delta, widest)?, base2k) * base2k) as u32).into())
+pub(crate) fn fewest_k<F: CKKSScalar>(base2k: Base2K, log_delta: usize, widest: F) -> Result<TorusPrecision> {
+    let limbs = base2k.fewest_limbs(quantized_magnitude(log_delta, widest)?);
+    Ok(((limbs * base2k.as_usize()) as u32).into())
 }

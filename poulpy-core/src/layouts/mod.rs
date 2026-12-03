@@ -1625,6 +1625,33 @@ newtype_u32!(
     Base2K
 );
 
+impl Base2K {
+    /// Whether `limbs` balanced digits of this radix, of `1..=127` bits, hold `value`: the last one leaves no carry.
+    ///
+    /// A balanced digit of radix `2^K` lies in `[-2^(K-1), 2^(K-1))`, so the values `limbs` of them hold lean below zero.
+    pub fn holds(self, limbs: usize, value: i128) -> bool {
+        let unused = i128::BITS - self.0;
+        let mut carry = value;
+        for _ in 0..limbs {
+            if carry == 0 {
+                return true;
+            }
+            let digit = (carry << unused) >> unused;
+            carry = carry.wrapping_sub(digit) >> self.0;
+        }
+        carry == 0
+    }
+
+    /// The fewest balanced digits of this radix, of `1..=127` bits, at least one, that hold `value` and its opposite;
+    /// `i128::BITS` when none does, the digits of base 2 holding no positive value.
+    pub fn fewest_limbs(self, value: i128) -> usize {
+        // The digits that hold a magnitude hold its opposite.
+        let magnitude = value.saturating_abs();
+        let most = i128::BITS as usize;
+        (1..most).find(|&limbs| self.holds(limbs, magnitude)).unwrap_or(most)
+    }
+}
+
 newtype_u32!(
     /// Number of gadget-decomposition digits used in GGLWE / GGSW
     /// ciphertexts.
@@ -2026,6 +2053,53 @@ pub(crate) fn invalid_serialized_shape() -> Error {
         ErrorKind::InvalidData,
         "serialized shape does not match the destination component shape",
     )
+}
+
+#[cfg(test)]
+mod balanced_digit_tests {
+    use super::Base2K;
+
+    /// One limb holds `[-2^(K-1), 2^(K-1))`, and `l` limbs the sums of `l` such digits, whose range leans below zero.
+    #[test]
+    fn limbs_hold_the_sums_of_their_balanced_digits() {
+        for (value, base2k, limbs, holds) in [
+            (0, 4, 0, true),
+            (7, 4, 1, true),
+            (8, 4, 1, false),
+            (-8, 4, 1, true),
+            (-9, 4, 1, false),
+            // Two digits of [-8, 8) reach -136 = -8·17 and 119 = 7·17.
+            (119, 4, 2, true),
+            (120, 4, 2, false),
+            (-136, 4, 2, true),
+            (-137, 4, 2, false),
+            ((1 << 51) - 1, 52, 1, true),
+            (1 << 51, 52, 1, false),
+            (1 << 51, 52, 2, true),
+            (i128::MAX, 63, 2, false),
+            (i128::MAX, 63, 3, true),
+        ] {
+            assert_eq!(
+                Base2K(base2k).holds(limbs, value),
+                holds,
+                "{value} in {limbs} limbs of {base2k} bits"
+            );
+        }
+        for (value, base2k, limbs) in [
+            (0, 4, 1),
+            (7, 4, 1),
+            (-8, 4, 2),
+            (119, 4, 2),
+            (-136, 4, 3),
+            ((1 << 51) - 1, 52, 1),
+            (1 << 51, 52, 2),
+            (i128::MAX, 63, 3),
+            (i128::MIN, 63, 3),
+            (1, 1, 128),
+        ] {
+            assert_eq!(Base2K(base2k).fewest_limbs(value), limbs, "{value} at {base2k} bits");
+        }
+    }
 }
 
 #[cfg(test)]

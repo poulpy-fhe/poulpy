@@ -44,12 +44,12 @@
 //! limbs take the bits of those coefficients, not those of its scale. One of
 //! small coefficients may be allocated at a `k` below its `log_delta`, where
 //! its `log_budget` reads zero, an encoding refusing a coefficient the limbs do
-//! not hold. The smallest such `k` is measured, on the full slot layout, by
+//! not hold. Such a `k` is given, on the full slot layout, by
 //! [`ckks_slots_host_fewest_k`](api::CKKSEncodingHostOps::ckks_slots_host_fewest_k)
 //! and [`ckks_coeffs_host_fewest_k`](api::CKKSEncodingHostOps::ckks_coeffs_host_fewest_k)
-//! for host values and by [`encoding::ckks_linear_transformation_fewest_k`] for
-//! the diagonals of a transform; an encoder that allocates its operands from a
-//! [`CoeffsMeta`] takes it under [`CoeffsMeta::fewest_limbs`].
+//! for host values and by [`layouts::ComplexDiagonals::fewest_k`], from their
+//! entries, for the diagonals of a transform; an encoder that allocates its
+//! operands from a [`CoeffsMeta`] takes it under [`CoeffsMeta::fewest_limbs`].
 //!
 //! Linear operations (additions, subtractions, plaintext additions, doubling,
 //! negation, copies, multiplication by `±i`) do not normalize. Additions,
@@ -143,7 +143,7 @@ pub use error::{CKKSCompositionError, CKKSError, CKKSResult};
 pub(crate) use error::{
     checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ckks_bail, ckks_ensure, ckks_ensure_operand,
     ensure_base2k_match, ensure_coefficients_fit, ensure_operand_degrees, ensure_plaintext_alignment,
-    ensure_plaintext_degree_embeds, ensure_plaintext_operand, fewest_limbs, invalid_operand,
+    ensure_plaintext_degree_embeds, ensure_plaintext_operand, invalid_operand,
 };
 /// Quad-precision (IEEE 754 binary128) CKKS scalar.
 ///
@@ -355,13 +355,13 @@ pub struct CoeffsMeta {
     pub k: TorusPrecision,
     /// Plaintext metadata the operands are stamped with.
     pub meta: GLWEPlaintextMeta,
-    /// Allocates each operand at the fewest limbs that hold the coefficients it quantizes to, at most those of `k`,
-    /// and lowers its `k` to them: a plaintext holds integers, of the bits of its coefficients, not of its scale.
-    /// The diagonals of a linear transformation share the limbs of the widest. Measuring costs a pass over the
-    /// values at encoding, a slot transform for each diagonal, and only an operand whose `k` selects more than one
-    /// limb is measured. A replicated slot layout, whose shaping reads the headroom above the scale, keeps the limbs
-    /// of `k`, and so does an allocation made from a layout before its values: that one takes as `k` the result of
-    /// [`encoding::ckks_linear_transformation_fewest_k`].
+    /// Allocates each operand at the limbs its values need, at most those of `k`, and lowers its `k` to them: a
+    /// plaintext holds integers, of the bits of its coefficients, not of its scale. A constant takes the fewest limbs
+    /// that hold the integers it quantizes to, and the diagonals of a linear transformation share the limbs of
+    /// [`layouts::ComplexDiagonals::fewest_k`], which their entries give. Only an operand whose `k` selects more than
+    /// one limb is lowered. A replicated slot layout, whose shaping reads the headroom above the scale, keeps the
+    /// limbs of `k`, and so does an allocation made from a layout before its values: that one takes as `k` the result
+    /// of [`layouts::ComplexDiagonals::fewest_k`].
     pub fewest_limbs: bool,
 }
 
@@ -399,12 +399,11 @@ impl CoeffsMeta {
         self.follows_coefficients() && self.k.as_usize() > base2k
     }
 
-    /// The `k` of an operand whose widest quantized coefficient is `widest`, under [`Self::measures`]: `k` lowered
-    /// to the fewest limbs of `2^base2k` that hold it and `min_k` bits.
-    pub(crate) fn fitted_k(&self, base2k: usize, min_k: usize, widest: i128) -> TorusPrecision {
-        let limbs = fewest_limbs(widest, base2k).max(min_k.div_ceil(base2k));
-        self.k
-            .min(((limbs.min(self.k.as_usize().div_ceil(base2k)) * base2k) as u32).into())
+    /// The `k` of an operand whose coefficients the limbs of `fewest` hold, under [`Self::measures`]: `k` lowered to
+    /// them, at least the limbs of `2^base2k` that hold `min_k` bits.
+    pub(crate) fn fitted_k(&self, base2k: usize, min_k: usize, fewest: TorusPrecision) -> TorusPrecision {
+        let floor = TorusPrecision((min_k.div_ceil(base2k) * base2k) as u32);
+        self.k.min(fewest.max(floor))
     }
 
     /// The operand encoding scale.
