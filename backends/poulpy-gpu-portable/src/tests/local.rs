@@ -1595,10 +1595,11 @@ fn linear_transformation_parity_takes_the_batched_giant_steps() {
     }
 }
 
-/// The sum by constants against its reference, each on exactly its query, poisoned, into flag-clear destinations
-/// holding other bits: one to four terms summed inside the launch that normalizes them, every other constant shifted by
-/// a sub-limb amount first, a fifth term left to the reference; the override's result equals the reference's in data,
-/// flag and noise, and one byte below its query is refused with the destination unchanged.
+/// The sum by constants of degree 1 and of degree 2 against its reference, each on exactly its query, poisoned, into
+/// flag-clear destinations holding other bits: one to four terms summed inside the launch that normalizes them, every
+/// other constant shifted by a sub-limb amount first, a fifth term left to the reference; the override's result equals
+/// the reference's in data, flag and noise, and one byte below its query is refused with the destination unchanged.
+/// Constants of both degrees in one sum, and of degree 2 over the conjugate-invariant ring, are left to the reference.
 #[cfg(feature = "enable-core")]
 #[test]
 fn const_mul_plain_sum_matches_reference() {
@@ -1620,12 +1621,13 @@ fn const_mul_plain_sum_matches_reference() {
         k: k.into(),
         rank: 1usize.into(),
     };
-    let b_layout = GLWEPlaintextLayout {
-        n: 1usize.into(),
+    let b_layout = |b_n: usize| GLWEPlaintextLayout {
+        n: b_n.into(),
         base2k: base2k.into(),
         k: (3 * base2k).into(),
     };
-    for count in 1..=5usize {
+    for (b_n, count) in [1, 2].into_iter().flat_map(|b_n| (1..=5usize).map(move |count| (b_n, count))) {
+        let b_layout = b_layout(b_n);
         let mut operands = Vec::new();
         let mut constants = Vec::new();
         for _ in 0..count {
@@ -1669,25 +1671,25 @@ fn const_mul_plain_sum_matches_reference() {
                 module.glwe_mul_plain_sum(&mut have, &a, &b, &offsets, &mut scratch.arena().split_at(bytes - 1).0);
             }))
             .err()
-            .unwrap_or_else(|| panic!("one byte below the query was accepted: terms={count} res_k={res_k}"));
+            .unwrap_or_else(|| panic!("one byte below the query was accepted: degree={b_n} terms={count} res_k={res_k}"));
             assert_eq!(
                 refusal.downcast_ref::<&str>().copied(),
                 Some("glwe_mul_plain_sum: scratch below its query"),
-                "terms={count} res_k={res_k}"
+                "degree={b_n} terms={count} res_k={res_k}"
             );
             assert!(
                 state(&have) == before,
-                "a refused sum wrote its destination: terms={count} res_k={res_k}"
+                "a refused sum wrote its destination: degree={b_n} terms={count} res_k={res_k}"
             );
             let mut scratch = poisoned(bytes);
             module.glwe_mul_plain_sum(&mut have, &a, &b, &offsets, &mut scratch.arena().split_at(bytes).0);
             assert!(
                 state(&want) == state(&have),
-                "sum by constants differs from its reference: terms={count} res_k={res_k}"
+                "sum by constants differs from its reference: degree={b_n} terms={count} res_k={res_k}"
             );
             // The fused path itself takes up to four terms, on the scratch of its constants.
             let (.., acc_size) = glwe_mul_plain_sum_layouts::<Gpu, _, _, _, Standard>(&have, &a, &b, &offsets);
-            let fused_bytes = crate::core_impl::const_mul_plain_sum_tmp_bytes(module, b_layout.size());
+            let fused_bytes = crate::core_impl::const_mul_plain_sum_tmp_bytes(module, b_n, b_layout.size());
             let mut scratch = poisoned(fused_bytes);
             let fused = crate::core_impl::const_mul_plain_sum(
                 module,
@@ -1701,6 +1703,33 @@ fn const_mul_plain_sum_matches_reference() {
             assert_eq!(fused, count <= 4, "the kernel takes up to four terms");
         }
     }
+    // Whether the kernel takes one term per constant, of these degrees, over a ring: metadata alone decides.
+    macro_rules! fused {
+        ($ring:ty, $degrees:expr) => {{
+            let layout = layout(5 * base2k);
+            let operands: Vec<_> = $degrees
+                .iter()
+                .map(|_| module.glwe_alloc_from_infos::<_, $ring>(&layout))
+                .collect();
+            let constants: Vec<_> = $degrees
+                .iter()
+                .map(|&b_n: &usize| module.glwe_plaintext_alloc_from_infos::<_, $ring>(&b_layout(b_n)))
+                .collect();
+            let (a, b): (Vec<_>, Vec<_>) = (operands.iter().collect(), constants.iter().collect());
+            let offsets = vec![base2k; a.len()];
+            let mut res = module.glwe_alloc_from_infos::<_, $ring>(&layout);
+            let (.., acc_size) = glwe_mul_plain_sum_layouts::<Gpu, _, _, _, $ring>(&res, &a, &b, &offsets);
+            let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 16);
+            crate::core_impl::const_mul_plain_sum(module, &mut res, &a, &b, &offsets, acc_size, &mut scratch.arena())
+        }};
+    }
+    assert!(fused!(Standard, [2, 2]) && fused!(ConjugateInvariant, [1, 1]));
+    assert!(!fused!(Standard, [1, 2]), "the kernel takes constants of one degree");
+    assert!(!fused!(Standard, [4]), "the kernel takes constants of degree 1 or 2");
+    assert!(
+        !fused!(ConjugateInvariant, [2]),
+        "a constant of degree 2 rotates over the standard ring only"
+    );
 }
 
 /// The products of two and four sources against one key in one launch equal one launch per

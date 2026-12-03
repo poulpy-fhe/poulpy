@@ -291,11 +291,11 @@
 
 ### `poulpy-gpu-portable`
 
-- The right preparation embeds a smaller-degree operand in the load of its forward transform.
+- The right preparation embeds a smaller-degree operand in the load of its forward transform, a kernel variant of its own: a source of the transform's degree pays nothing for it.
 - **Breaking:** `NTT4x30Gpu<RT>` and its aliases `NTT4x30Cuda`, `NTT4x30Hip` and `NTT4x30Wgpu` lose their ring parameter, and `handle::<RT, R>` becomes `handle::<RT>`: one type serves both rings, `Module::new` uploading for every degree `n` from `MIN_DEGREE` the twiddles both rings read and, beside them, the basis change of the conjugate-invariant ring, `alpha^-k` modulo each prime for `k < n`.
 - **Breaking:** `AutomorphismPlan` takes the ring: `AutomorphismPlan<R>` is the `HalVecZnxDftImpl<R>::AutomorphismPlan` of `NTT4x30Gpu<RT>`. The PaCo and SHIP coefficient-encoding hooks take a plan of degree up to the module's.
 - Replicated CKKS layouts use device kernels for shaped-rounding corrections on both rings, with shaping coefficients and their inverses cached by the module. Add/subtract-one caches the unit plaintext of `ckks_plaintext_one` by radix, slot layout and scale, building it with no scratch arena of its own, and refuses first as the default bodies do, under `ckks_add_one_assign` and `ckks_sub_one_assign`. Replicated parity suites compare both rings against the portable CPU backend. The replicated conversions are selected by `impl_ckks_replicated_derived_full!` beside the rounding, and `test_ckks_bootstrap_replicated_presets_with_client` runs the replicated presets on the device, with `NTT4x30Portable` as the client.
-- `glwe_mul_plain_sum` by plaintexts of degree 1 sums the terms of a column in one launch, the kernel of the removed `glwe_const_combination`, and forwards the other dot products to the reference.
+- `glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring (the complex constants `b0 + b1 * X^(n/2)`), sums the terms of a column in one launch, the kernel of the removed `glwe_const_combination`, and forwards the other dot products to the reference. The launch takes operands carved from the scratch arena that holds the destination.
 - `Backend::wipe_view` is a device fill of the view, and host stages are wiped with `poulpy_hal::wipe_bytes`.
 
 ### `poulpy-bench`

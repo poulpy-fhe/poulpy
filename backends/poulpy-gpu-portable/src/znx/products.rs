@@ -322,6 +322,51 @@ pub(crate) fn const_product(
     (lo, hi)
 }
 
+/// One term of the sums [`normalize_products`](super::normalize_products) normalizes: [`const_product`] by a constant
+/// of degree `b_n`, 1 or 2. A constant of degree 2 is `b0 + b1 * X^(n/2)` over the standard ring, limb `v` holding its
+/// two coefficients side by side: `b1` multiplies `a` rotated by half its degree, coefficient `i ^ (n / 2)`, negated
+/// where the rotation wraps.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn const_term(
+    a: &[u64],
+    b: &[u64],
+    i: u32,
+    n: u32,
+    top: u32,
+    a_base: u32,
+    a_stride: u32,
+    a_size: u32,
+    b_base: u32,
+    b_stride: u32,
+    b_size: u32,
+    #[comptime] b_n: u32,
+) -> (u64, u64) {
+    let product = const_product(a, b, i, top, a_base, a_stride, a_size, b_base, b_stride, b_size);
+    let mut lo = product.0;
+    let mut hi = product.1;
+    if comptime!(b_n == 2) {
+        let half = n >> 1u32;
+        let rotated = const_product(a, b, i ^ half, top, a_base, a_stride, a_size, b_base + 1u32, b_stride, b_size);
+        if i < half {
+            let difference = lo - rotated.0;
+            hi -= rotated.1;
+            if lo < rotated.0 {
+                hi -= 1u64;
+            }
+            lo = difference;
+        } else {
+            let sum = lo + rotated.0;
+            hi += rotated.1;
+            if sum < lo {
+                hi += 1u64;
+            }
+            lo = sum;
+        }
+    }
+    (lo, hi)
+}
+
 /// Most terms [`normalize_products`](super::normalize_products) takes: the kernel binds four
 /// pairs of operand buffers. A combination of more terms takes the reference.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
