@@ -339,9 +339,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core --no-deps --features enable-
 Core adds encryption noise and floods with the poulpy-hal operations `VecZnxAddNoise` and `VecZnxBigAddNoise`, whose
 contracts, laws and tests are part of the [`poulpy_hal::api`](../../poulpy-hal/src/api/mod.rs) documentation.
 Secret-key encryption uses `Noise::ENCRYPTION` at the output precision; public-key encryption uses the derived
-intermediate sampling precision before its final normalization, as described above. A flood is a `Noise` with an
-exact dyadic Gaussian parameter `sigma >= 1`, truncated at six `sigma`, or a signed uniform width, and
-`Noise::assert_valid_for` checks it against its destination before protocol mutation. Sampling takes no scratch
+intermediate sampling precision before its final normalization, as described above. A flood is a `Noise`: a
+Gaussian of exact dyadic `sigma >= 1` truncated at six `sigma`, a signed uniform width, or a centered binomial of
+parameter `eta`. `Noise::assert_valid_for` checks it against its destination before protocol mutation. Sampling takes no scratch
 arena. Distributional exactness assumes uniform private bits.
 
 ## Sampling laws

@@ -2,8 +2,8 @@
 //! the shape of every key, and the maps of a round.
 //!
 //! The 128-bit bounds are those `poulpy-ckks` validates its presets with: [`RlweParams`], the rlwe-params table
-//! vendored in `poulpy-core`, at `N = 2^15` and an error of deviation 3.2. [`Params`] lists every modulus under the
-//! client's secret, and validates through [`ValidateSecurity`].
+//! vendored in `poulpy-core`, at `N = 2^15` and an error of deviation 3.2, at most that of the encryption error.
+//! [`Params`] lists every modulus under the client's secret, and validates through [`ValidateSecurity`].
 
 use anyhow::{Result, ensure};
 use poulpy_ckks::api::LinearTransformationStrategy;

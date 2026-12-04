@@ -368,7 +368,7 @@ where
                 });
                 assert_noise_tag(&ct, base, parties, ordinary, k);
                 for (flood, variance) in [
-                    // Even the default Gaussian is a flood at `k`, not a body error at `sample`.
+                    // Even the encryption noise is a flood at `k`, not a body error at `sample`.
                     (Noise::ENCRYPTION, sigma2),
                     (Noise::Uniform { bits: 4 }, 21.25),
                     (Noise::Gaussian { sigma: 128.0 }, 16384.0),

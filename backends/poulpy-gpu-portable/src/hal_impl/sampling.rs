@@ -25,7 +25,8 @@ use crate::{
     znx::{
         Column, Term, lincomb,
         sample::{
-            Placement, add_rejection, add_table, add_uniform, fill_block, fill_fixed_weight, fill_probability, fixed_weight_bytes,
+            Placement, add_binomial, add_rejection, add_table, add_uniform, fill_block, fill_fixed_weight, fill_probability,
+            fixed_weight_bytes,
         },
     },
 };
@@ -117,23 +118,27 @@ fn noise_placement(base2k: usize, k: usize) -> Placement {
     }
 }
 
+/// The first limb a sample of magnitude at most `bound` reaches: a sample within half a digit lands on the last
+/// limb alone.
+fn first_limb(place: &Placement, bound: usize) -> usize {
+    if (bound as u128) << place.shift < 1u128 << (place.base2k - 1) {
+        place.size - 1
+    } else if place.base2k == 1 {
+        0
+    } else {
+        place.size - place.size.min(2 + (bound.ilog2() as usize + 1) / place.base2k)
+    }
+}
+
 /// Adds a draw of `noise` to `res`, an `i64` or `i128` column.
 fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
     match noise {
         Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
+        Noise::CenteredBinomial { eta } => add_binomial::<RT>(res, place, first_limb(place, eta), eta, seed.as_bytes()),
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
             GaussianPlan::Table { table, entries } => {
                 let binding = table.view().binding().expect("the table holds storage");
-                // A sample within half a digit lands on the last limb alone.
-                let first = if (*entries as u128) << place.shift < 1u128 << (place.base2k - 1) {
-                    place.size - 1
-                } else if place.base2k == 1 {
-                    0
-                } else {
-                    let bound_bits = (u64::BITS - (*entries as u64).leading_zeros()) as usize;
-                    place.size - place.size.min(2 + bound_bits / place.base2k)
-                };
-                add_table::<RT>(res, place, first, &binding, *entries, seed.as_bytes());
+                add_table::<RT>(res, place, first_limb(place, *entries), &binding, *entries, seed.as_bytes());
             }
             GaussianPlan::Rejection { consts, limbs, v_max } => {
                 let binding = consts.view().binding().expect("the constants hold storage");

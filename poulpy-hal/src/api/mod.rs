@@ -114,6 +114,8 @@
 //! - `w32(S,t)` and `w64(S,t)` are the little-endian integers of bytes
 //!   `4t..4t+3` and `8t..8t+7` of the stream `S`, so that
 //!   `w64(S,t) = w32(S,2t) + 2^32 * w32(S,2t+1)`.
+//! - `bit(S,t)` is bit `t mod 64` of `w64(S, floor(t/64))`, bit 0 the least
+//!   significant.
 //! - `draw(s,t,b)` is the low `b` bits of the `t`-th 64-bit word drawn from
 //!   the stream `s`, numbered from zero, as an unsigned integer.
 //! - `reseed(source)` is the byte stream of a [`Source`](crate::source::Source)
@@ -272,6 +274,10 @@
 //! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives
 //! coefficient `i`:
 //!
+//! - **Centered binomial, `eta` in `1..=32`.** Fixed size, the `2*eta` bits
+//!   of `S` from bit `2*eta*r`. `z` is the number of `t < eta` with
+//!   `bit(S, 2*eta*r + t) = 1`, minus the number of `t < eta` with
+//!   `bit(S, 2*eta*r + eta + t) = 1`.
 //! - **Uniform, `bits`.** Fixed size. With `m = ceil(bits/64)`, `v` is the sum
 //!   over `t < m` of `w64(S, r*m + t) * 2^(64t)`, reduced to its low `bits`
 //!   bits. `z = v - 2^bits` if bit `bits - 1` of `v` is set, else `z = v`.

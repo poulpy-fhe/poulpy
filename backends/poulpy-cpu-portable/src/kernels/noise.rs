@@ -1,6 +1,7 @@
 //! Integer noise samplers shared by every host backend.
 //!
-//! Small Gaussians use a full cumulative-table scan. Large Gaussians use the
+//! A centered binomial counts the ones of two bit fields. Small Gaussians use a
+//! full cumulative-table scan. Large Gaussians use the
 //! exact rational rejection sampler of Canonne, Kamath and Steinke (2020),
 //! Algorithm 3, in `u128` arithmetic whenever it fits. Only that rejection
 //! path has sample-dependent running time. Every path draws by the noise laws of [`poulpy_hal::api`].
@@ -13,31 +14,6 @@ use poulpy_hal::{
     sampling::Noise,
     source::PrivateSeed,
 };
-
-// floor(2^128 P(|z| <= i)), for the exact binary64 value 3.2, truncated at
-// six sigma: B = floor(6 * 3.2) = 19.
-// The integer interval constructor below independently verifies these values.
-const ENCRYPTION_CDT: [u128; 19] = [
-    0x1fea56814b22fdba95eb5e667e6e5a60,
-    0x5cb44ba97e1c7ec189f6ed45c750fb3d,
-    0x9135c4d2ab6095d14f19cef5351bb08e,
-    0xba57841ec437e11bdc02a6ee70688e9e,
-    0xd790d29879901e3ca85bb6f44ba681d9,
-    0xea65b1358d74fa5cefbfd8a861090c33,
-    0xf5672d96e886ce60171cdc74e9e08229,
-    0xfb3c9d22cc87d5961a1933fea5a5cd5c,
-    0xfe0a92b033d640642b58e139859d2cff,
-    0xff439d380073529141f946ad5f6a635f,
-    0xffbf67e425d189c54415a63a75a24ade,
-    0xffebcdf3a4629f94471ba8011b9486c9,
-    0xfffa3f2f78880d440020335435a4ef82,
-    0xfffe81f40111a23abc4a9117693b3646,
-    0xffffa5d06bc38afb5ea8a82477ac592f,
-    0xffffeca4870dfe3c4afb8aae1df170e6,
-    0xfffffc3b68ed3b4a782ac81cafdf35ae,
-    0xffffff58143b961199ccc63c7e7eb149,
-    0xffffffe850ce70a637c977f072a256b1,
-];
 
 fn ceil_div(a: UBig, b: &UBig) -> UBig {
     (a + b - 1u8) / b
@@ -143,15 +119,10 @@ fn cumulative_table(sigma: f64) -> Vec<u128> {
 ///
 /// Panics unless `sigma` is finite, at least 1 and `floor(6 sigma) <= 64`.
 pub fn gaussian_cumulative_table_portable(sigma: f64) -> Vec<u128> {
-    let noise = Noise::Gaussian { sigma };
-    noise.validate();
+    Noise::Gaussian { sigma }.validate();
     let (_, _, bound) = Noise::gaussian_parts(sigma);
     assert!(bound <= UBig::from(64u8), "the cumulative table serves bounds up to 64");
-    if noise == Noise::ENCRYPTION {
-        ENCRYPTION_CDT.to_vec()
-    } else {
-        cumulative_table(sigma)
-    }
+    cumulative_table(sigma)
 }
 
 // ponytail: one table per thread, for the last sigma; key a map by sigma if callers alternate.
@@ -634,23 +605,14 @@ fn add_uniform<P: PRNG, R: ZnxViewMut>(
     add_by_limb::<P, R>(res, col, 0..size, seed, |_, source, digits| {
         // The sample's bits, least significant first, are read word by word as the digits need them, then the words
         // left unread, so that a coefficient reads its `words` whatever the radix and the precision.
-        let mut pending = 0u128;
-        let mut available = 0;
-        let mut read = 0;
+        let mut queue = BitQueue::default();
         let mut offset = 0;
         let mut padding = shift;
         let mut sign = 0u64;
         let mut carry = 0u64;
         for digit in digits.iter_mut().rev() {
             let width = (bits - offset).min(base2k - padding);
-            if available < width {
-                pending |= (source.next_u64() as u128) << available;
-                available += 64;
-                read += 1;
-            }
-            let word = pending as u64 & ((1u64 << width) - 1);
-            pending >>= width;
-            available -= width;
+            let word = queue.take(source, width) & ((1u64 << width) - 1);
             offset += width;
             if width != 0 {
                 sign = word >> (width - 1);
@@ -662,9 +624,73 @@ fn add_uniform<P: PRNG, R: ZnxViewMut>(
             carry = balanced >> base2k;
             padding = 0;
         }
-        for _ in read..words {
+        // The queue has read `ceil(offset / 64)` words.
+        for _ in offset.div_ceil(64)..words {
             source.next_u64();
         }
+    });
+}
+
+/// The bits read from a stream and not yet taken, least significant first.
+#[derive(Default)]
+struct BitQueue {
+    pending: u128,
+    available: usize,
+}
+
+impl BitQueue {
+    /// Takes the next `width <= 64` bits of `source`, the low `width` bits of the result, reading a word only when
+    /// fewer are pending.
+    #[inline(always)]
+    fn take<P: PRNG>(&mut self, source: &mut P, width: usize) -> u64 {
+        if self.available < width {
+            self.pending |= (source.next_u64() as u128) << self.available;
+            self.available += 64;
+        }
+        let bits = self.pending as u64;
+        self.pending >>= width;
+        self.available -= width;
+        bits
+    }
+
+    /// Takes the next `2 eta` bits as a centered binomial sample. A chunk of `len` coefficients reads
+    /// `ceil(2 eta len / 64)` words.
+    #[inline(always)]
+    fn binomial<P: PRNG>(&mut self, source: &mut P, eta: usize) -> i64 {
+        let bits = self.take(source, 2 * eta);
+        let mask = (1u64 << eta) - 1;
+        (bits & mask).count_ones() as i64 - ((bits >> eta) & mask).count_ones() as i64
+    }
+}
+
+fn add_binomial<P: PRNG, R: ZnxViewMut>(
+    res: &mut R,
+    col: usize,
+    base2k: usize,
+    size: usize,
+    shift: usize,
+    eta: usize,
+    seed: &PrivateSeed,
+) where
+    R::Scalar: NoiseWord,
+{
+    if (eta as u128) << shift < 1u128 << (base2k - 1) {
+        for (c, chunk) in res.at_mut(col, size - 1).chunks_mut(STREAM_CHUNK).enumerate() {
+            let mut source = P::stream(seed, c as u64);
+            let mut queue = BitQueue::default();
+            for dst in chunk {
+                dst.add_noise_digit(queue.binomial(&mut source, eta) << shift);
+            }
+        }
+        return;
+    }
+    let limbs = size - small_limbs(base2k, size, eta.ilog2() as usize + 1)..size;
+    let mut queue = BitQueue::default();
+    add_by_limb::<P, R>(res, col, limbs, seed, |r, source, digits| {
+        if r == 0 {
+            queue = BitQueue::default();
+        }
+        small_digits(queue.binomial(source, eta), base2k, shift, digits);
     });
 }
 
@@ -686,19 +712,14 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
     let shift = (base2k - k % base2k) % base2k;
     match noise {
         Noise::Uniform { bits } => add_uniform::<P, R>(res, col, base2k, size, shift, bits, seed),
+        Noise::CenteredBinomial { eta } => add_binomial::<P, R>(res, col, base2k, size, shift, eta, seed),
         Noise::Gaussian { sigma } => {
             let (_, _, bound) = Noise::gaussian_parts(sigma);
             let limbs = size - small_limbs(base2k, size, bound.bit_len())..size;
             if bound <= UBig::from(64u8) {
-                let dynamic;
-                let table = if noise == Noise::ENCRYPTION {
-                    &ENCRYPTION_CDT[..]
-                } else {
-                    dynamic = gaussian_table(sigma);
-                    &dynamic
-                };
+                let table = gaussian_table(sigma);
                 if (table.len() as u128) << shift < 1u128 << (base2k - 1) {
-                    add_table::<P, _>(res.at_mut(col, size - 1), shift, table, seed);
+                    add_table::<P, _>(res.at_mut(col, size - 1), shift, &table, seed);
                 } else {
                     // The same batches as `add_table`, spread over the limbs a sample needs.
                     let mut high = [0i64; TABLE_BATCH];
@@ -710,7 +731,7 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
                             signs = table_entropy(source, &mut high, &mut low);
                         }
                         let u = ((high[e] ^ i64::MIN) as u64 as u128) << 64 | (low[e] ^ i64::MIN) as u64 as u128;
-                        small_digits(scan_table(table, u, (signs >> e) & 1), base2k, shift, digits);
+                        small_digits(scan_table(&table, u, (signs >> e) & 1), base2k, shift, digits);
                     });
                 }
             } else if let Some(gaussian) = RejectionGaussian::<u128>::new(sigma) {
@@ -773,7 +794,6 @@ mod tests {
 
     #[test]
     fn cumulative_tables_match_independent_derivation() {
-        assert_eq!(cumulative_table(3.2), ENCRYPTION_CDT);
         for sigma in [1.0, 1.5, 3.2, 5.2, 10.0, 10.75] {
             assert_eq!(cumulative_table(sigma), gaussian_thresholds(sigma), "sigma = {sigma}");
         }
@@ -784,15 +804,13 @@ mod tests {
     #[test]
     fn table_probability_mass_function() {
         let mut source = ChaCha8::stream(&PrivateSeed::from([31; 32]), 0);
-        assert_pmf(3.2, 19, || {
-            let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
-            scan_table(&ENCRYPTION_CDT, u, source.next_u64() & 1)
-        });
-        let table = cumulative_table(1.0);
-        assert_pmf(1.0, 6, || {
-            let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
-            scan_table(&table, u, source.next_u64() & 1)
-        });
+        for (sigma, bound) in [(3.2, 19), (1.0, 6)] {
+            let table = cumulative_table(sigma);
+            assert_pmf(sigma, bound, || {
+                let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
+                scan_table(&table, u, source.next_u64() & 1)
+            });
+        }
     }
 
     #[test]
@@ -812,7 +830,7 @@ mod tests {
 
     #[test]
     fn batched_scan_matches_all_threshold_boundaries() {
-        for table in [ENCRYPTION_CDT.to_vec(), vec![u128::MAX], cumulative_table(10.75)] {
+        for table in [cumulative_table(3.2), vec![u128::MAX], cumulative_table(10.75)] {
             let mut points = vec![0u128, u128::MAX];
             for &threshold in &table {
                 points.push(threshold - 1);
@@ -838,11 +856,12 @@ mod tests {
 
     #[test]
     fn scalar_and_vector_tables_have_identical_seeded_output() {
+        let table = cumulative_table(3.2);
         for len in [1, 7, 64, 193, 600] {
             let mut scalar = vec![7i64; len];
             let mut vector = scalar.clone();
-            add_table_scalar::<ChaCha8, _>(&mut scalar, 3, &ENCRYPTION_CDT, &PrivateSeed::from([51; 32]));
-            add_table::<ChaCha8, _>(&mut vector, 3, &ENCRYPTION_CDT, &PrivateSeed::from([51; 32]));
+            add_table_scalar::<ChaCha8, _>(&mut scalar, 3, &table, &PrivateSeed::from([51; 32]));
+            add_table::<ChaCha8, _>(&mut vector, 3, &table, &PrivateSeed::from([51; 32]));
             assert_eq!(scalar, vector);
         }
     }
@@ -865,13 +884,14 @@ mod tests {
     }
 
     #[test]
-    fn narrow_radix_gaussian_carries_and_wide_backend_match() {
+    fn narrow_radix_noise_carries_and_wide_backend_match() {
         let fft = Module::<FFT64Portable>::new(64);
         let ntt = Module::<NTT4x30Portable>::new(64);
         for (base2k, k) in [(3usize, 20usize), (17, 43)] {
             for noise in [
                 Noise::ENCRYPTION,
                 Noise::Uniform { bits: 17 },
+                Noise::Gaussian { sigma: 3.2 },
                 Noise::Gaussian { sigma: 15.25 },
             ] {
                 let size = k.div_ceil(base2k);

@@ -8,7 +8,7 @@ use poulpy_hal::{
     test_suite::convolution::bivariate_convolution_naive,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
 };
-use std::f64::consts::SQRT_2;
+use std::f64::consts::{LN_2, SQRT_2};
 
 use crate::api::{GLWESecretSampling, TransferInto};
 use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_decrypt_checked};
@@ -510,15 +510,19 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                     module.glwe_encrypt_sk(ct, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
                 }
                 // The largest error, in units of the result's last bit, and log2 of its standard deviation.
-                let mut error = |res: &GLWE<BE::OwnedBuf, BE::ZnxWord, Rg>, scratch: &mut ScratchOwned<BE>| -> (u128, f64) {
+                // The largest error, the log2 of its deviation, and the standard error of that log2 by the error's own
+                // fourth moment, since a product's error has heavier tails than a Gaussian.
+                let mut error = |res: &GLWE<BE::OwnedBuf, BE::ZnxWord, Rg>, scratch: &mut ScratchOwned<BE>| -> (u128, f64, f64) {
                     glwe_decrypt_checked(module, res, &mut pt_have, &sk_dft, &mut scratch.borrow());
                     let mut have = vec![0i128; n];
                     pt_have.decode_vec_i128(&mut have, TorusPrecision(res_k as u32));
                     let diff: Vec<i128> = have.iter().zip(&want).map(|(h, w)| h - w).collect();
                     let var = diff.iter().map(|d| (*d as f64).powi(2)).sum::<f64>() / n as f64;
+                    let kurtosis = diff.iter().map(|d| ((*d as f64).powi(2) / var).powi(2)).sum::<f64>() / n as f64;
                     (
                         diff.iter().map(|d| d.unsigned_abs()).max().unwrap_or(0),
                         0.5 * var.log2() - res_k as f64,
+                        ((kurtosis - 1.0) / (4.0 * n as f64)).sqrt() / LN_2,
                     )
                 };
                 // The model, with the operands' errors met by the messages, `e_a * m_b + e_b * m_a` lifted by `2^k`,
@@ -554,7 +558,7 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                     }
                     let bytes = module.glwe_tensor_relinearize_tmp_bytes(&res, &tensor, &tsk_infos);
                     module.glwe_tensor_relinearize(&mut res, &tensor, &tsk_prep, &mut poisoned_scratch::<BE>(bytes).borrow());
-                    let (two_step_max, two_step) = error(&res, &mut scratch);
+                    let (two_step_max, two_step, two_step_error) = error(&res, &mut scratch);
                     assert!(
                         two_step_max < 1 << (20 + res_k.saturating_sub(k))
                             && two_step <= 0.5 * var_two_step.log2() + TENSOR_NOISE_MARGIN,
@@ -588,14 +592,17 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                     );
                     one_pass_with(&tsk_prep, &mut have);
                     if one_pass_kept {
-                        let (_, one_pass) = error(&have, &mut scratch);
+                        let (_, one_pass, one_pass_error) = error(&have, &mut scratch);
                         assert!(
                             one_pass <= 0.5 * var_one_pass.log2() + TENSOR_NOISE_MARGIN,
                             "one-pass {role}, dsize {dsize}, k {k}, res_k {res_k}: log2 std {one_pass} against {}",
                             0.5 * var_one_pass.log2()
                         );
+                        // The gate's slack, and four standard errors of the difference of the two measured deviations,
+                        // taken as independent: the two paths round apart.
+                        let slack = 0.5 * (1.0 + ONE_PASS_VARIANCE_SLACK).log2() + 4.0 * one_pass_error.hypot(two_step_error);
                         assert!(
-                            one_pass <= two_step + 0.25,
+                            one_pass <= two_step + slack,
                             "one-pass {role}, dsize {dsize}, k {k}, res_k {res_k}: log2 std {one_pass} against the \
                              two-step {two_step}"
                         );

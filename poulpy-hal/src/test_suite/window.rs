@@ -206,7 +206,11 @@ where
                     }
                     _ => {
                         let k = shape.size() * base2k - 1;
-                        for noise in [Noise::ENCRYPTION, Noise::Uniform { bits: k - 1 }] {
+                        for noise in [
+                            Noise::ENCRYPTION,
+                            Noise::Gaussian { sigma: 3.2 },
+                            Noise::Uniform { bits: k - 1 },
+                        ] {
                             let seed = source.new_private_seed();
                             module.vec_znx_add_noise(
                                 base2k,
@@ -457,7 +461,11 @@ where
             // A noise draw is defined at a power-of-two degree only.
             if shape.n().is_power_of_two() {
                 let k = shape.size() * base2k - 1;
-                for noise in [Noise::ENCRYPTION, Noise::Uniform { bits: k - 1 }] {
+                for noise in [
+                    Noise::ENCRYPTION,
+                    Noise::Gaussian { sigma: 3.2 },
+                    Noise::Uniform { bits: k - 1 },
+                ] {
                     let seed = source.new_private_seed();
                     module.vec_znx_big_add_noise(base2k, k, &mut big_r.to_backend_mut().with_shape(shape), col, noise, &seed);
                     module.vec_znx_big_add_noise(base2k, k, &mut big_rm.to_backend_mut(), col, noise, &seed);

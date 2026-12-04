@@ -217,6 +217,18 @@ fn uniform<P: PRNG>(bits: usize, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
     z
 }
 
+fn centered_binomial<P: PRNG>(eta: usize, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
+    let mut z = vec![IBig::ZERO; n];
+    for (c, chunk) in z.chunks_mut(STREAM_CHUNK).enumerate() {
+        let q = chunk_words::<P>(seed, c, (2 * eta * chunk.len()).div_ceil(64));
+        let ones = |from: usize| (from..from + eta).filter(|t| (q[t / 64] >> (t % 64)) & 1 == 1).count() as i64;
+        for (r, x) in chunk.iter_mut().enumerate() {
+            *x = IBig::from(ones(2 * eta * r) - ones(2 * eta * r + eta));
+        }
+    }
+    z
+}
+
 fn table_gaussian<P: PRNG>(sigma: f64, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
     let thresholds = cached_thresholds(sigma);
     let mut z = vec![IBig::ZERO; n];
@@ -283,6 +295,7 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig>
     noise.validate();
     match noise {
         Noise::Uniform { bits } => uniform::<P>(bits, seed, n),
+        Noise::CenteredBinomial { eta } => centered_binomial::<P>(eta, seed, n),
         Noise::Gaussian { sigma } => {
             let (num, den, bound) = Noise::gaussian_parts(sigma);
             if bound <= UBig::from(64u8) {
