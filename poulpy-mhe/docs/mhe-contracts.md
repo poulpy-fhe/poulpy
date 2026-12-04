@@ -158,10 +158,10 @@ crate.
 ## Smudging
 
 A protocol whose share is a function of the parties' secrets adds a flood to
-every share: a `Noise`, either a discrete Gaussian with `sigma >= 1`
-truncated at six `sigma` (`Noise::CUTOFF_FACTOR`) or a uniform distribution on
-consecutive integers. A centered binomial is accepted, but its deviation is at
-most 4, so it hides nothing. The flood is sampled on the precision grid of the value it hides,
+every share: a `Noise`, a discrete Gaussian with `sigma >= 1` truncated at
+six `sigma` (`Noise::CUTOFF_FACTOR`), a uniform distribution on consecutive
+integers or a centered binomial, which hides nothing at a deviation of at
+most 4. The flood is sampled on the precision grid of the value it hides,
 which each protocol trait names, so that it reaches its bottom bit; on a
 coarser grid the low bits would be exact linear equations in the secrets.
 

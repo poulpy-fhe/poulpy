@@ -605,23 +605,14 @@ fn add_uniform<P: PRNG, R: ZnxViewMut>(
     add_by_limb::<P, R>(res, col, 0..size, seed, |_, source, digits| {
         // The sample's bits, least significant first, are read word by word as the digits need them, then the words
         // left unread, so that a coefficient reads its `words` whatever the radix and the precision.
-        let mut pending = 0u128;
-        let mut available = 0;
-        let mut read = 0;
+        let mut queue = BitQueue::default();
         let mut offset = 0;
         let mut padding = shift;
         let mut sign = 0u64;
         let mut carry = 0u64;
         for digit in digits.iter_mut().rev() {
             let width = (bits - offset).min(base2k - padding);
-            if available < width {
-                pending |= (source.next_u64() as u128) << available;
-                available += 64;
-                read += 1;
-            }
-            let word = pending as u64 & ((1u64 << width) - 1);
-            pending >>= width;
-            available -= width;
+            let word = queue.take(source, width) & ((1u64 << width) - 1);
             offset += width;
             if width != 0 {
                 sign = word >> (width - 1);
@@ -633,13 +624,14 @@ fn add_uniform<P: PRNG, R: ZnxViewMut>(
             carry = balanced >> base2k;
             padding = 0;
         }
-        for _ in read..words {
+        // The queue has read `ceil(offset / 64)` words.
+        for _ in offset.div_ceil(64)..words {
             source.next_u64();
         }
     });
 }
 
-/// The unread bits of a chunk's stream, least significant first.
+/// The bits read from a stream and not yet taken, least significant first.
 #[derive(Default)]
 struct BitQueue {
     pending: u128,
@@ -647,17 +639,25 @@ struct BitQueue {
 }
 
 impl BitQueue {
-    /// Takes the next `2 eta` bits as a centered binomial sample. A chunk of `len` coefficients reads
-    /// `ceil(2 eta len / 64)` words.
+    /// Takes the next `width <= 64` bits of `source`, the low `width` bits of the result, reading a word only when
+    /// fewer are pending.
     #[inline(always)]
-    fn binomial<P: PRNG>(&mut self, source: &mut P, eta: usize) -> i64 {
-        if self.available < 2 * eta {
+    fn take<P: PRNG>(&mut self, source: &mut P, width: usize) -> u64 {
+        if self.available < width {
             self.pending |= (source.next_u64() as u128) << self.available;
             self.available += 64;
         }
         let bits = self.pending as u64;
-        self.pending >>= 2 * eta;
-        self.available -= 2 * eta;
+        self.pending >>= width;
+        self.available -= width;
+        bits
+    }
+
+    /// Takes the next `2 eta` bits as a centered binomial sample. A chunk of `len` coefficients reads
+    /// `ceil(2 eta len / 64)` words.
+    #[inline(always)]
+    fn binomial<P: PRNG>(&mut self, source: &mut P, eta: usize) -> i64 {
+        let bits = self.take(source, 2 * eta);
         let mask = (1u64 << eta) - 1;
         (bits & mask).count_ones() as i64 - ((bits >> eta) & mask).count_ones() as i64
     }

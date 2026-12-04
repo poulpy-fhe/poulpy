@@ -204,7 +204,7 @@ pub enum Noise {
         bits: usize,
     },
     /// Centered binomial: the ones among `eta` uniform bits minus the ones among `eta` others, with
-    /// `1 <= eta <= 32` ([`Noise::MAX_ETA`]). Its variance is `eta / 2`.
+    /// `1 <= eta <= 32`. Its variance is `eta / 2`.
     CenteredBinomial {
         eta: usize,
     },
@@ -215,7 +215,7 @@ impl Noise {
     pub const CUTOFF_FACTOR: usize = 6;
 
     /// Largest `eta` of a centered binomial: its `2 eta` bits fit one 64-bit word.
-    pub const MAX_ETA: usize = 32;
+    const MAX_ETA: usize = 32;
 
     /// The centered binomial a caller draws encryption noise from. With `eta = 21`, its deviation is
     /// `sqrt(10.5)`, about 3.24, and samples satisfy `|z| <= 21`.
