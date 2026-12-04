@@ -8,7 +8,7 @@ use poulpy_hal::{
     test_suite::convolution::bivariate_convolution_naive,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
 };
-use std::f64::consts::SQRT_2;
+use std::f64::consts::{LN_2, SQRT_2};
 
 use crate::api::{GLWESecretSampling, TransferInto};
 use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_decrypt_checked};
@@ -594,8 +594,11 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                             "one-pass {role}, dsize {dsize}, k {k}, res_k {res_k}: log2 std {one_pass} against {}",
                             0.5 * var_one_pass.log2()
                         );
+                        // The gate's slack, and four standard errors of the difference of two independent deviations
+                        // measured over `n` coefficients each: the two paths round apart.
+                        let slack = 0.5 * (1.0 + ONE_PASS_VARIANCE_SLACK).log2() + 4.0 / (LN_2 * (n as f64).sqrt());
                         assert!(
-                            one_pass <= two_step + 0.25,
+                            one_pass <= two_step + slack,
                             "one-pass {role}, dsize {dsize}, k {k}, res_k {res_k}: log2 std {one_pass} against the \
                              two-step {two_step}"
                         );

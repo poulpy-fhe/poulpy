@@ -11,8 +11,8 @@
 //! reading the words before it.
 //!
 //! The mask runs one thread per ChaCha8 block of its one stream. The laws of
-//! fixed size (uniform noise, a Gaussian of bound up to 64, the probability
-//! secrets) run one thread per coefficient, the laws of variable size (a
+//! fixed size (uniform noise, a centered binomial, a Gaussian of bound up to
+//! 64, the probability secrets) run one thread per coefficient, the laws of variable size (a
 //! Gaussian of bound above 64, the block secret) one thread per chunk of
 //! `STREAM_CHUNK` coefficients. A fixed-weight secret draws its positions into
 //! two bitmaps block by block, a block being the steps `j` of one bitmap word
@@ -531,6 +531,59 @@ fn uniform_kernel(
                 add_digit(res, res_base + limb * res_stride + words * i, words, digit);
             }
         }
+    }
+}
+
+/// `Noise::CenteredBinomial { eta }`, one thread per coefficient: at position
+/// `r` of its chunk, the `2 eta` bits from bit `2 eta r` of the stream of its
+/// chunk, the ones among the first `eta` minus the ones among the next `eta`.
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn binomial_kernel(
+    res: &mut [u64],
+    n: u32,
+    res_base: u32,
+    res_stride: u32,
+    words: u32,
+    size: u32,
+    first: u32,
+    base2k: u32,
+    shift: u32,
+    eta: u32,
+    k0: u32,
+    k1: u32,
+    k2: u32,
+    k3: u32,
+    k4: u32,
+    k5: u32,
+    k6: u32,
+    k7: u32,
+) {
+    let i = ABSOLUTE_POS as u32;
+    if i < n {
+        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+        let chunk = i / CHUNK;
+        let offset = 2u32 * eta * (i % CHUNK);
+        let mut rng = rng_at(&key, chunk, 2u32 * (offset / 64u32));
+        let low = next_u64(&mut rng, &key, chunk);
+        let high = next_u64(&mut rng, &key, chunk);
+        // The 64 bits from bit `start` of the two words, `start < 64`: the high word moves up in two steps, so
+        // that no shift is by 64.
+        let start = u64::cast_from(offset % 64u32);
+        let bits = (low >> start) | ((high << 1u64) << (63u64 - start));
+        let mask = (1u64 << u64::cast_from(eta)) - 1u64;
+        let ones = u32::cast_from(bits & mask).count_ones();
+        let others = u32::cast_from((bits >> u64::cast_from(eta)) & mask).count_ones();
+        let signed = ones - others;
+        let extension = 0u32 - (signed >> 31u32);
+        let mut value = Array::<u32>::new(4usize);
+        value[0] = signed;
+        value[1] = extension;
+        value[2] = extension;
+        value[3] = extension;
+        add_wide_digits(
+            res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
+        );
     }
 }
 
@@ -1062,6 +1115,30 @@ pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Column, place: &Placement, bits:
             place.base2k as u32,
             place.shift as u32,
             bits as u32,
+            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
+        ];
+        []
+    );
+    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
+}
+
+/// Adds a centered binomial of parameter `eta` to limbs `first..place.size` of `res`.
+pub(crate) fn add_binomial<RT: GpuRuntime>(res: &Column, place: &Placement, first: usize, eta: usize, seed: &[u8; 32]) {
+    let mut k = key(seed);
+    let units = res.n;
+    launch!(
+        RT, Label::SampleBinomial, units * ((place.size - first) * 16 * res.words as usize + 16), binomial_kernel, (units, RT::GROUP, RT::GROUP);
+        [res.binding => u64];
+        [
+            res.n as u32,
+            res.base,
+            res.stride,
+            res.words,
+            place.size as u32,
+            first as u32,
+            place.base2k as u32,
+            place.shift as u32,
+            eta as u32,
             k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
         []

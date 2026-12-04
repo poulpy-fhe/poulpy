@@ -92,7 +92,8 @@ Private key-switch and encryption-to-shares transcripts record their selected
 flood, rather than ordinary encryption noise. A Gaussian uses its sigma-squared
 parameter, which bounds the conditioned discrete draw's variance. A `bits`-wide
 uniform flood has variance `(2^(2*bits)-1)/12`; its mean is `-1/2`, and that bias
-is not included in the centered variance. Public key-switching replaces the
+is not included in the centered variance. A centered binomial has variance
+`eta / 2`. Public key-switching replaces the
 ordinary body error with the flood. These transcripts describe newly generated
 share-construction error at its original grid. Key-switch finalization clears
 the resulting ciphertext's `noise()` to `None`: the output also
@@ -159,7 +160,8 @@ crate.
 A protocol whose share is a function of the parties' secrets adds a flood to
 every share: a `Noise`, either a discrete Gaussian with `sigma >= 1`
 truncated at six `sigma` (`Noise::CUTOFF_FACTOR`) or a uniform distribution on
-consecutive integers. The flood is sampled on the precision grid of the value it hides,
+consecutive integers. A centered binomial is accepted, but its deviation is at
+most 4, so it hides nothing. The flood is sampled on the precision grid of the value it hides,
 which each protocol trait names, so that it reaches its bottom bit; on a
 coarser grid the low bits would be exact linear equations in the secrets.
 
@@ -181,8 +183,8 @@ flood must dominate the input encryption, evaluation and rounding errors by
 - Random input-error tails and repeated or adaptive calls need their own
   bounds.
 
-Correctness needs the sum of every party's flood bound, `floor(6 sigma)` or
-`2^(bits-1)`, the input and conversion errors and any fresh encryption noise
+Correctness needs the sum of every party's flood bound, `floor(6 sigma)`,
+`2^(bits-1)` or `eta`, the input and conversion errors and any fresh encryption noise
 to fit the decoding margin. The protocols check the flood against the sampling
 precision before drawing randomness. They cannot infer the input error or
 certify a security level, and neither can statistical tests.

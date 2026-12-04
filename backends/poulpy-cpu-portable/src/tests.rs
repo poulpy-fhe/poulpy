@@ -961,8 +961,8 @@ fn test_glwe_public_key_rank1_golden() {
     use poulpy_cpu_oracle::test_suite::{ControlledSamplingFFT64Oracle, ControlledSamplingNTT4x30Oracle};
     // Pins the sampling laws and the PNM3 component-noise wire format.
     // Digests cover the public key, encryption of a message, and encryption of zero.
-    const FFT64: [u64; 3] = [18130075420525033960, 15217094135631367529, 12507534388962931150];
-    const NTT4X30: [u64; 3] = [4446630691424306922, 6044187650749404339, 10730610874496680393];
+    const FFT64: [u64; 3] = [15095707724385889987, 12624599486200214339, 5783121546205935766];
+    const NTT4X30: [u64; 3] = [6862683602067479271, 13766240016038378233, 756526588796295813];
     assert_eq!(
         (
             glwe_public_key_rank1_digests::<_, Standard>(&Module::<FFT64Portable>::new(256), 17),

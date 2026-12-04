@@ -193,6 +193,7 @@ labels! {
     BigColWeightedSum => "big.col_weighted_sum",
     BigInnerSum => "big.inner_sum",
     SampleUniform => "sample.uniform",
+    SampleBinomial => "sample.binomial",
     SampleTable => "sample.table",
     SampleRejection => "sample.rejection",
     SampleSecret => "sample.secret",

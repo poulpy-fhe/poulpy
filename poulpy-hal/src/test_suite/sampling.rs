@@ -3,13 +3,10 @@
 //! On one backend: the supports, weights and moments of the secret laws, the supports, moments and placement of the
 //! noise laws, the columns and limbs left untouched, the dependence of a draw on its seed alone, and every refusal of
 //! each operation and of the uniform fill, with its message. Against a comparison backend: every law digit for digit,
-//! over several degrees, powers of two and others, radixes and precisions, with one secret law and one noise law
+//! over several degrees, powers of two and others, radixes and precisions, with one secret law and two noise laws
 //! recomputed from the stream of the module's PRNG.
 
-use std::{
-    f64::consts::SQRT_2,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use dashu_int::{IBig, UBig, ops::BitTest};
 
@@ -37,8 +34,9 @@ const COLS: usize = 2;
 const SENTINEL: i64 = 7;
 
 /// Noises whose draws the per-backend checks compare across seeds and destinations.
-const SEED_CHECKED_NOISES: [Noise; 3] = [
+const SEED_CHECKED_NOISES: [Noise; 4] = [
     Noise::ENCRYPTION,
+    Noise::Gaussian { sigma: 3.2 },
     Noise::Uniform { bits: 24 },
     Noise::Gaussian { sigma: 16.75 },
 ];
@@ -400,6 +398,7 @@ fn noise_refusals(n: usize) -> Vec<NoiseRefusal> {
     let (k, small_sigma) = (2 * BASE2K, Noise::Gaussian { sigma: 0.5 });
     let degree = "noise degree outside module";
     let gaussian = "invalid noise: Gaussian sigma must be finite and at least 1";
+    let binomial = "invalid noise: binomial eta must be in 1..=32";
     let radix = "noise radix must be in 1..=63";
     vec![
         case(2 * n, 2 * n, 0, 0, COLS, small_sigma, degree),
@@ -417,6 +416,8 @@ fn noise_refusals(n: usize) -> Vec<NoiseRefusal> {
             Noise::Uniform { bits: 0 },
             "invalid noise: uniform width must be positive",
         ),
+        case(n, n, BASE2K, k, 1, Noise::CenteredBinomial { eta: 0 }, binomial),
+        case(n, n, BASE2K, k, 1, Noise::CenteredBinomial { eta: 33 }, binomial),
         case(n, n, 0, k, 1, Noise::ENCRYPTION, radix),
         case(n, n, 64, k, 1, Noise::ENCRYPTION, radix),
         case(n, n, BASE2K, 0, 1, Noise::ENCRYPTION, "noise precision must be positive"),
@@ -556,7 +557,7 @@ fn assert_two_additions<Rg: Ring>(a: &VecZnxOwned<i64, Rg>, col_i: usize, k: usi
             continue;
         }
         let std: f64 = a.stats(BASE2K, col_i).std() * k_f64;
-        let want: f64 = 3.2 * SQRT_2;
+        let want: f64 = (2.0 * Noise::ENCRYPTION.variance()).sqrt();
         assert!((std - want).abs() < std_tolerance(a.n(), want), "std={std} ~!= {want}");
         let mean = a.stats(BASE2K, col_i).mean() * k_f64;
         assert!(mean.abs() < 6.0 * want / (a.n() as f64).sqrt(), "mean={mean}");
@@ -644,8 +645,8 @@ where
 }
 
 /// Full-width noise at radix 17 and two precisions: supports, the excluded upper endpoint of a uniform law, signs,
-/// the mass function of the Gaussians of small support, the spread of samples past 128 bits, balanced digits, and the
-/// column and limb left untouched.
+/// the mass function of the binomials and of the Gaussians of small support, the spread of samples past 128 bits,
+/// balanced digits, and the column and limb left untouched.
 fn full_width_noise<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
@@ -670,21 +671,44 @@ where
             Noise::Gaussian { sigma: 1.0 },
             Noise::Gaussian { sigma: 1.5 },
             Noise::Gaussian { sigma: 16.75 },
+            Noise::CenteredBinomial { eta: 1 },
+            Noise::CenteredBinomial { eta: 21 },
+            Noise::CenteredBinomial { eta: 32 },
         ] {
             let bound = match noise {
                 Noise::Uniform { bits } => UBig::ONE << (bits - 1),
                 Noise::Gaussian { sigma } => Noise::gaussian_parts(sigma).2,
+                Noise::CenteredBinomial { eta } => UBig::from(eta),
             };
-            let pmf = match noise {
-                Noise::Gaussian { sigma } if bound <= UBig::from(100u8) => Some((sigma, usize::try_from(&bound).unwrap())),
+            // The weights of the samples `-bound..=bound`, up to one factor.
+            let weights: Option<Vec<f64>> = match noise {
+                Noise::Gaussian { sigma } if bound <= UBig::from(100u8) => {
+                    let b = i64::try_from(&bound).unwrap();
+                    Some(
+                        (-b..=b)
+                            .map(|z| (-(z as f64).powi(2) / (2.0 * sigma * sigma)).exp())
+                            .collect(),
+                    )
+                }
+                // `z` has as many ways as there are choices of `eta + z` ones among `2 eta` bits.
+                Noise::CenteredBinomial { eta } => Some(
+                    (0..=2 * eta)
+                        .scan(1.0, |ways, j| {
+                            let weight = *ways;
+                            *ways *= (2 * eta - j) as f64 / (j + 1) as f64;
+                            Some(weight)
+                        })
+                        .collect(),
+                ),
                 _ => None,
             };
-            let rounds = if pmf.is_some() {
+            let rounds = if weights.is_some() {
                 (1usize << 14).div_ceil(n)
             } else {
                 256usize.div_ceil(n)
             };
-            let mut histogram = vec![0usize; pmf.map_or(0, |(_, b)| 2 * b + 1)];
+            let mut histogram = vec![0usize; weights.as_ref().map_or(0, Vec::len)];
+            let center = (histogram.len() / 2) as i64;
             let (mut negative, mut positive, mut wide) = (0usize, 0usize, 0usize);
             let mut low_bits = [0usize; 8];
             for _ in 0..rounds {
@@ -702,8 +726,8 @@ where
                     }
                     negative += usize::from(sample < IBig::ZERO);
                     positive += usize::from(sample > IBig::ZERO);
-                    if let Some((_, b)) = pmf {
-                        histogram[(i64::try_from(&sample).unwrap() + b as i64) as usize] += 1;
+                    if !histogram.is_empty() {
+                        histogram[(i64::try_from(&sample).unwrap() + center) as usize] += 1;
                     }
                     let (_, magnitude) = sample.into_parts();
                     assert!(magnitude <= bound, "{noise:?}: sample outside the support");
@@ -719,10 +743,7 @@ where
                 );
             }
             let count = (rounds * n) as f64;
-            if let Some((sigma, b)) = pmf {
-                let weights: Vec<f64> = (-(b as i64)..=b as i64)
-                    .map(|z| (-(z as f64).powi(2) / (2.0 * sigma * sigma)).exp())
-                    .collect();
+            if let Some(weights) = weights {
                 let total: f64 = weights.iter().sum();
                 for (actual, weight) in histogram.into_iter().zip(weights) {
                     let p = weight / total;
@@ -887,9 +908,10 @@ fn compared_secrets(n: usize, blocks: &[usize]) -> Vec<Distribution> {
 }
 
 /// Gaussians drawn by table (`sigma` 1, 3.2, 10 and 10.75, the largest table) and by rejection (`sigma` 11, `2^20`,
-/// `2^70` and `2^132`, the last one past 128 bits), and uniform laws of 1, 17, 64, 65 and 130 bits, which read one,
-/// two and three 64-bit words a coefficient.
-fn compared_noises() -> [Noise; 13] {
+/// `2^70` and `2^132`, the last one past 128 bits), uniform laws of 1, 17, 64, 65 and 130 bits, which read one, two
+/// and three 64-bit words a coefficient, and binomials of `eta` 1, 21, whose coefficients straddle the 64-bit words,
+/// and 32, the largest.
+fn compared_noises() -> [Noise; 16] {
     [
         Noise::Gaussian { sigma: 1.0 },
         Noise::Gaussian { sigma: 3.2 },
@@ -904,6 +926,9 @@ fn compared_noises() -> [Noise; 13] {
         Noise::Uniform { bits: 64 },
         Noise::Uniform { bits: 65 },
         Noise::Uniform { bits: 130 },
+        Noise::CenteredBinomial { eta: 1 },
+        Noise::CenteredBinomial { eta: 21 },
+        Noise::CenteredBinomial { eta: 32 },
     ]
 }
 
@@ -912,6 +937,7 @@ fn fits(noise: Noise, k: usize) -> bool {
     match noise {
         Noise::Gaussian { sigma } => Noise::gaussian_parts(sigma).2.bit_len() < k,
         Noise::Uniform { bits } => bits < k,
+        Noise::CenteredBinomial { eta } => eta.ilog2() as usize + 1 < k,
     }
 }
 
@@ -1055,6 +1081,38 @@ where
     );
 }
 
+/// Asserts that `CenteredBinomial { eta: 21 }` at degree `n` under `seed` adds to the coefficient at position `r` of
+/// its chunk the ones among the bits `42r..42r + 21` of the stream `S` of `P` for its chunk, minus the ones among the
+/// bits `42r + 21..42r + 42`, bit `t` being bit `t mod 64` of the 64-bit word `floor(t / 64)`.
+fn assert_binomial_21_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
+where
+    Module<BE>: VecZnxAddNoise<BE, Rg>,
+{
+    const ETA: usize = 21;
+    let (base2k, k): (usize, usize) = (17, 173);
+    let zero = VecZnxOwned::<i64, Rg>::alloc(n, COLS, k.div_ceil(base2k));
+    let drawn = add_noise(module, &zero, base2k, k, Noise::CenteredBinomial { eta: ETA }, seed);
+    let mut want = Vec::with_capacity(n);
+    for c in 0..n.div_ceil(STREAM_CHUNK) {
+        let len = STREAM_CHUNK.min(n - STREAM_CHUNK * c);
+        let mut stream = P::stream(seed, c as u64);
+        let bits: Vec<bool> = (0..(2 * ETA * len).div_ceil(64))
+            .flat_map(|_| {
+                let word = stream.next_u64();
+                (0..64).map(move |t| (word >> t) & 1 == 1)
+            })
+            .collect();
+        want.extend(bits.chunks_exact(2 * ETA).take(len).map(|coefficient| {
+            let ones = |half: &[bool]| half.iter().filter(|&&bit| bit).count() as i64;
+            IBig::from(ones(&coefficient[..ETA]) - ones(&coefficient[ETA..]))
+        }));
+    }
+    assert!(
+        (0..n).all(|i| rebuild(&drawn, 1, i, base2k, k) == want[i]),
+        "CenteredBinomial {{ eta: 21 }} at degree {n} breaks its law"
+    );
+}
+
 pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module_ref: &Module<BR>,
@@ -1081,7 +1139,10 @@ pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBac
     }
 
     match module_ref.prng() {
-        PRNGId::ChaCha8 => assert_uniform_64_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed()),
+        PRNGId::ChaCha8 => {
+            assert_uniform_64_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed());
+            assert_binomial_21_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed());
+        }
     }
 }
 

@@ -8,7 +8,7 @@ use std::{
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
-use crate::{Distribution, layouts::TorusPrecision};
+use crate::{Distribution, Noise, layouts::TorusPrecision};
 
 /// Effective fresh error variance at the precision where it was generated.
 ///
@@ -144,7 +144,7 @@ pub struct ComponentNoise {
 }
 
 impl ComponentNoise {
-    /// Records a body-only base Gaussian on the unit coefficient grid.
+    /// Records a body-only fresh encryption error on the unit coefficient grid.
     pub fn from_secret(base: Distribution, rank: usize) -> Self {
         Self::from_secret_at(base, TorusPrecision(0), rank)
     }
@@ -160,7 +160,7 @@ impl ComponentNoise {
         };
         Self {
             secret: SecretDistribution { base, parties: 1 },
-            stored: [FreshNoiseEstimate::new(crate::DEFAULT_SIGMA_XE.powi(2), precision)].into(),
+            stored: [FreshNoiseEstimate::new(Noise::ENCRYPTION.variance(), precision)].into(),
             count: rank.checked_add(1).expect("noise component count overflow"),
         }
     }
@@ -431,12 +431,13 @@ pub(crate) fn fresh_sk_noise(base: Distribution, infos: &impl crate::layouts::GL
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_SIGMA_XE;
 
     #[test]
     fn component_roundtrip_and_phase_model() {
         let fresh = ComponentNoise::from_secret_at(Distribution::TernaryProb(0.5), TorusPrecision(60), 2);
         assert_eq!(fresh.components().len(), 3);
-        assert_eq!(fresh.body().std_dev(), 3.2);
+        assert_eq!(fresh.body().std_dev(), DEFAULT_SIGMA_XE);
         assert!(fresh.masks().iter().all(|term| term.variance() == 0.0));
         let pk = fresh.with_components(
             [4.0, 9.0, 16.0]

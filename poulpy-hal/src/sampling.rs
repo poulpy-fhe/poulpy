@@ -192,7 +192,8 @@ impl Eq for Distribution {}
 /// Gaussian parameters are exact dyadic rationals encoded by `f64`. Every
 /// Gaussian is discrete, conditioned on `|z| <= floor(6 sigma)`
 /// ([`Noise::CUTOFF_FACTOR`]). Uniform noise covers
-/// `[-2^(bits - 1), 2^(bits - 1) - 1]` exactly.
+/// `[-2^(bits - 1), 2^(bits - 1) - 1]` exactly. A centered binomial covers
+/// `[-eta, eta]` exactly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Noise {
     /// Discrete Gaussian conditioned on `|z| <= floor(6 sigma)`, with `sigma >= 1`.
@@ -202,15 +203,23 @@ pub enum Noise {
     Uniform {
         bits: usize,
     },
+    /// Centered binomial: the ones among `eta` uniform bits minus the ones among `eta` others, with
+    /// `1 <= eta <= 32` ([`Noise::MAX_ETA`]). Its variance is `eta / 2`.
+    CenteredBinomial {
+        eta: usize,
+    },
 }
 
 impl Noise {
     /// Truncation of every Gaussian, in multiples of `sigma`.
     pub const CUTOFF_FACTOR: usize = 6;
 
-    /// The discrete Gaussian a caller draws encryption noise from. With
-    /// `sigma = 3.2`, integer samples satisfy `|z| <= 19`.
-    pub const ENCRYPTION: Self = Self::Gaussian { sigma: 3.2 };
+    /// Largest `eta` of a centered binomial: its `2 eta` bits fit one 64-bit word.
+    pub const MAX_ETA: usize = 32;
+
+    /// The centered binomial a caller draws encryption noise from. With `eta = 21`, its deviation is
+    /// `sqrt(10.5)`, about 3.24, and samples satisfy `|z| <= 21`.
+    pub const ENCRYPTION: Self = Self::CenteredBinomial { eta: 21 };
 
     /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff.
     pub fn variance(self) -> f64 {
@@ -219,6 +228,7 @@ impl Noise {
             // Divide before the last power of two so widths such as 512 bits
             // keep a finite variance whenever the final f64 fits.
             Self::Uniform { bits } => (2.0 * bits as f64 - 4.0).exp2() * (16.0 / 12.0) - 1.0 / 12.0,
+            Self::CenteredBinomial { eta } => eta as f64 / 2.0,
         }
     }
 
@@ -231,6 +241,10 @@ impl Noise {
                 "invalid noise: Gaussian sigma must be finite and at least 1"
             ),
             Self::Uniform { bits } => assert!(bits > 0, "invalid noise: uniform width must be positive"),
+            Self::CenteredBinomial { eta } => assert!(
+                (1..=Self::MAX_ETA).contains(&eta),
+                "invalid noise: binomial eta must be in 1..=32"
+            ),
         }
     }
 
@@ -297,6 +311,12 @@ impl Noise {
             Self::Uniform { bits } => {
                 assert!(bits < k, "invalid noise: uniform width outside the precision");
             }
+            Self::CenteredBinomial { eta } => {
+                assert!(
+                    eta.ilog2() as usize + 1 < k,
+                    "invalid noise: binomial bound outside the precision"
+                );
+            }
         }
     }
 }
@@ -361,6 +381,7 @@ mod noise_tests {
         Noise::Gaussian { sigma: 1.0 }.assert_valid_for(17, 4);
         // 6 * (4/3 as f64) rounds to 8.0 in binary64, but its exact floor is 7.
         Noise::Gaussian { sigma: 4.0 / 3.0 }.assert_valid_for(17, 4);
+        Noise::CenteredBinomial { eta: 21 }.assert_valid_for(17, 6);
         for (noise, base2k, k) in [
             (Noise::Gaussian { sigma: 1.5 }, 17, 4),
             (Noise::Gaussian { sigma: 2f64.powi(130) }, 17, 133),
@@ -378,8 +399,15 @@ mod noise_tests {
             (Noise::Uniform { bits: 0 }, 17, 160),
             (Noise::Uniform { bits: 160 }, 17, 160),
             (Noise::Uniform { bits: 80 }, 63, 160),
+            (Noise::CenteredBinomial { eta: 0 }, 17, 160),
+            (Noise::CenteredBinomial { eta: 33 }, 17, 160),
         ] {
             assert!(std::panic::catch_unwind(|| noise.assert_valid_for(base2k, k)).is_err());
         }
+        let refusal = std::panic::catch_unwind(|| Noise::CenteredBinomial { eta: 21 }.assert_valid_for(17, 5)).unwrap_err();
+        assert_eq!(
+            refusal.downcast_ref::<&str>(),
+            Some(&"invalid noise: binomial bound outside the precision")
+        );
     }
 }
