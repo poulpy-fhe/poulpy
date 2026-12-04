@@ -565,12 +565,12 @@ fn binomial_kernel(
         let chunk = i / CHUNK;
         let offset = 2u32 * eta * (i % CHUNK);
         let mut rng = rng_at(&key, chunk, 2u32 * (offset / 64u32));
-        let low = next_u64(&mut rng, &key, chunk);
-        let high = next_u64(&mut rng, &key, chunk);
-        // The 64 bits from bit `start` of the two words, `start < 64`: the high word moves up in two steps, so
-        // that no shift is by 64.
         let start = u64::cast_from(offset % 64u32);
-        let bits = (low >> start) | ((high << 1u64) << (63u64 - start));
+        let mut bits = next_u64(&mut rng, &key, chunk) >> start;
+        // The `2 eta <= 64` bits cross into the next word only when `start >= 1`, so no shift is by 64.
+        if start + u64::cast_from(2u32 * eta) > 64u64 {
+            bits |= next_u64(&mut rng, &key, chunk) << (64u64 - start);
+        }
         let mask = (1u64 << u64::cast_from(eta)) - 1u64;
         let ones = u32::cast_from(bits & mask).count_ones();
         let others = u32::cast_from((bits >> u64::cast_from(eta)) & mask).count_ones();
