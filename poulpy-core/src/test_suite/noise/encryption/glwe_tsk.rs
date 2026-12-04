@@ -158,7 +158,7 @@ pub fn test_gglwe_tensor_key_compressed_encrypt_sk<BE: crate::test_suite::noise:
         module.glwe_tensor_key_compressed_encrypt_sk(
             &mut tensor_key_compressed,
             &sk,
-            seed_xa,
+            seed_xa.into(),
             &mut source_xe,
             &mut poisoned_scratch::<BE>(module.glwe_tensor_key_compressed_encrypt_sk_tmp_bytes(&tensor_key_infos)).borrow(),
         );

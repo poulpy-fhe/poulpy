@@ -6,7 +6,7 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{VecZnxAddAssign, VecZnxAddNoise, VecZnxFillUniformSource},
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::{MHEGLWEEncToShareShareOwned, MHEGLWEShareToEncShareOwned};
@@ -124,7 +124,7 @@ where
                 GLWEToBackendMut::<BE>::to_backend_mut(public).data_mut(),
                 0,
                 flood,
-                source_smudge.new_seed(),
+                &source_smudge.new_private_seed(),
             );
             self.glwe_normalize_assign(public, &mut scratch_1);
         }
@@ -199,7 +199,7 @@ pub trait MHEGLWEShareToEncProtocolReference<BE: Backend> {
         res: &mut MHEGLWEShareToEncShareOwned<BE>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -227,7 +227,7 @@ where
         res: &mut MHEGLWEShareToEncShareOwned<BE>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

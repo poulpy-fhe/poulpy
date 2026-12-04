@@ -1,6 +1,6 @@
 use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, ZnxInfos},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{
@@ -50,7 +50,7 @@ impl_encryption_delegate!(
     {
         BE::glwe_fill_mask_from_source(self, res, source_xa)
     },
-    fn glwe_fill_mask_from_seed<R>(&self, res: &mut R, seed_xa: [u8; 32])
+    fn glwe_fill_mask_from_seed<R>(&self, res: &mut R, seed_xa: PublicSeed)
     where
         R: GLWEToBackendMut<BE, Rg>,
     {
@@ -72,7 +72,7 @@ impl_encryption_delegate!(
     {
         BE::lwe_fill_mask_from_source(self, base2k, res, source_xa)
     },
-    fn lwe_fill_mask_from_seed<R>(&self, base2k: usize, res: &mut R, seed_xa: [u8; 32])
+    fn lwe_fill_mask_from_seed<R>(&self, base2k: usize, res: &mut R, seed_xa: PublicSeed)
     where
         R: LWEToBackendMut<BE, Rg>,
     {
@@ -275,7 +275,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -522,7 +522,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
     ) where
@@ -536,7 +536,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
     ) where
@@ -560,7 +560,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
     ) where
@@ -585,7 +585,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
     ) where
@@ -610,7 +610,7 @@ impl_encryption_delegate!(
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -634,7 +634,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -658,7 +658,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

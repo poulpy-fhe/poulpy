@@ -46,7 +46,7 @@ use poulpy_core::{
 use poulpy_hal::{
     AlignedBuf,
     layouts::{Backend, CopyFromHost, CopyToHost, DataView, DataViewMut, Module},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use super::fixtures::{PARTIES, secret_from_seed_at};
@@ -67,7 +67,7 @@ enum Meta {
     Ggsw(GGSWLayout),
     Canonical(bool),
     Plaintext(Option<GLWEPlaintextMeta>),
-    Seeds(Vec<[u8; 32]>),
+    Seeds(Vec<PublicSeed>),
     Dist(Distribution),
     Degrees(Degree, Degree),
     GaloisElement(i64),
@@ -229,7 +229,7 @@ fn snapshot_source(label: &'static str, source: &mut Source) -> Snapshot {
     Snapshot {
         label,
         meta: Vec::new(),
-        bytes: source.new_seed().to_vec(),
+        bytes: source.new_public_seed().as_bytes().to_vec(),
     }
 }
 

@@ -9,6 +9,7 @@ use poulpy_hal::{
     layouts::{HostDataMut, Ring, ScalarZnx, ZnxViewMut, ZnxWord},
     prng::{PRNG, STREAM_CHUNK},
     sampling::Distribution,
+    source::PrivateSeed,
 };
 
 /// `(p == 1, floor(p * 2^64))`: a 64-bit word passes when the flag is set or the word is below the threshold.
@@ -36,7 +37,7 @@ fn below<P: PRNG>(limit: u64, source: &mut P) -> u64 {
     }
 }
 
-fn fill_binary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: [u8; 32]) {
+fn fill_binary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: &PrivateSeed) {
     let (always, tau) = threshold(prob);
     for (c, chunk) in column.chunks_mut(STREAM_CHUNK).enumerate() {
         let mut source = P::stream(seed, c as u64);
@@ -46,7 +47,7 @@ fn fill_binary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: [u8;
     }
 }
 
-fn fill_ternary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: [u8; 32]) {
+fn fill_ternary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: &PrivateSeed) {
     let (always, tau) = threshold(prob);
     let mut words = [0u64; 64];
     for (c, chunk) in column.chunks_mut(STREAM_CHUNK).enumerate() {
@@ -67,7 +68,7 @@ fn fill_ternary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: [u8
 /// Floyd's algorithm: `hw` distinct positions, each uniform given the earlier ones. Step `j` draws `r <= j` and takes
 /// `r`, or `j` when `r` is taken. A step scans the whole column, testing and writing every position through a mask,
 /// so that neither the branches nor the memory accesses depend on the positions drawn.
-fn fill_fixed_weight<P: PRNG, W: ZnxWord>(column: &mut [W], hw: usize, ternary: bool, seed: [u8; 32]) {
+fn fill_fixed_weight<P: PRNG, W: ZnxWord>(column: &mut [W], hw: usize, ternary: bool, seed: &PrivateSeed) {
     let n = column.len();
     column.fill(W::zero());
     let mut source = P::stream(seed, 0);
@@ -89,7 +90,7 @@ fn fill_fixed_weight<P: PRNG, W: ZnxWord>(column: &mut [W], hw: usize, ternary: 
 
 /// Each block is written through a mask over its positions, so that the memory accesses do not depend on the position
 /// drawn.
-fn fill_binary_block<P: PRNG, W: ZnxWord>(column: &mut [W], block_size: usize, seed: [u8; 32]) {
+fn fill_binary_block<P: PRNG, W: ZnxWord>(column: &mut [W], block_size: usize, seed: &PrivateSeed) {
     // A block reads the stream of the chunk holding its first coefficient, so a stream opens at the first block that
     // starts in its chunk, and block 0 starts in chunk 0.
     let mut chunk = 0;
@@ -117,7 +118,7 @@ pub fn scalar_znx_fill_distribution_portable<P: PRNG, D: HostDataMut, W: ZnxWord
     res: &mut ScalarZnx<D, W, Rg>,
     res_col: usize,
     dist: Distribution,
-    seed: [u8; 32],
+    seed: &PrivateSeed,
 ) {
     dist.check_fill(res, res_col);
     let column = res.at_mut(res_col, 0);

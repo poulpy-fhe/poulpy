@@ -190,7 +190,7 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
             res: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>,
             res_col: usize,
             noise: ::poulpy_hal::sampling::Noise,
-            seed: [u8; 32],
+            seed: &::poulpy_hal::source::PrivateSeed,
         ) {
             match module.prng() {
                 ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<
@@ -211,7 +211,7 @@ macro_rules! hal_impl_scalar_znx {
             res: &mut ::poulpy_hal::layouts::ScalarZnxBackendMut<'_, Self, $ring>,
             res_col: usize,
             dist: ::poulpy_hal::sampling::Distribution,
-            seed: [u8; 32],
+            seed: &::poulpy_hal::source::PrivateSeed,
         ) {
             match module.prng() {
                 ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<

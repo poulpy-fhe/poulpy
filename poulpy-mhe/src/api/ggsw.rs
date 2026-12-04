@@ -4,7 +4,7 @@ use poulpy_core::layouts::{
 };
 use poulpy_hal::{
     layouts::{Backend, ScalarZnxToBackendRef, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::MHEGGSWShareOwned;
@@ -63,7 +63,7 @@ pub trait MHEGGSWProtocol<BE: Backend> {
         pt: &P,
         sk: &S,
         u: &U,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

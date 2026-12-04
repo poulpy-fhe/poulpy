@@ -115,7 +115,7 @@ where
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([60 + i as u8; 32]);
         with_scratch::<BR, _>(module_ref.mhe_glwe_switching_key_share_gen_tmp_bytes(layout), |scratch| {
-            module_ref.mhe_glwe_switching_key_share_gen(dst, u, sk, SEEDS[1], &mut source_xe, scratch)
+            module_ref.mhe_glwe_switching_key_share_gen(dst, u, sk, SEEDS[1].into(), &mut source_xe, scratch)
         });
         if i > 0 {
             module_ref.mhe_glwe_switching_key_share_aggregate(&mut acc, &share);
@@ -154,7 +154,7 @@ where
         dst.parts_mut().for_each(poison_gglwe_compressed::<BE, _>);
         let mut source_xe = Source::new([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(layout), |scratch| {
-            module.mhe_ggsw_share_gen(dst, m, sk, u, SEEDS[0], &mut source_xe, scratch)
+            module.mhe_ggsw_share_gen(dst, m, sk, u, SEEDS[0].into(), &mut source_xe, scratch)
         });
         out.extend(snapshot_share::<BE>("share", dst));
         out.push(snapshot_source("share source_xe", &mut source_xe));

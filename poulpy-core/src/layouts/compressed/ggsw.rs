@@ -4,6 +4,7 @@ use poulpy_hal::layouts::{
     WriterTo, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref, mat_znx_backend_mut_from_mut,
     mat_znx_backend_ref_from_mut,
 };
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, Dnum, GGSWInfos, GLWEInfos, LWEInfos, Rank, TorusPrecision,
@@ -31,7 +32,7 @@ pub struct GGSWCompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) base2k: Base2K,
     pub(crate) k_digit: TorusPrecision,
     pub(crate) rank: Rank,
-    pub(crate) seed: Vec<[u8; 32]>,
+    pub(crate) seed: Vec<PublicSeed>,
 }
 
 pub struct GGSWCompressedBackendRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
@@ -177,7 +178,7 @@ impl<BE: Backend, Rg: Ring> GGSWInfos for GGSWCompressedBackendMut<'_, BE, Rg> {
 }
 
 impl<BE: Backend, Rg: Ring> GGSWCompressedSeedMut for GGSWCompressedBackendMut<'_, BE, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.inner.seed
     }
 }
@@ -185,11 +186,11 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedSeedMut for GGSWCompressedBackendMut<'
 /// Provides mutable access to the PRNG seeds of a compressed GGSW.
 pub trait GGSWCompressedSeedMut {
     /// Returns a mutable reference to the vector of 32-byte PRNG seeds.
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]>;
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed>;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressedSeedMut for GGSWCompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.seed
     }
 }
@@ -197,11 +198,11 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressedSeedMut for GGSWCompressed<D, 
 /// Provides read access to the PRNG seeds of a compressed GGSW.
 pub trait GGSWCompressedSeed {
     /// Returns a reference to the vector of 32-byte PRNG seeds.
-    fn seed(&self) -> &Vec<[u8; 32]>;
+    fn seed(&self) -> &Vec<PublicSeed>;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressedSeed for GGSWCompressed<D, W, Rg> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         &self.seed
     }
 }
@@ -307,7 +308,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
             base2k,
             k_digit,
             rank,
-            seed: vec![[0u8; 32]; dnum.as_usize() * (rank.as_usize() + 1)],
+            seed: vec![PublicSeed::from([0u8; 32]); dnum.as_usize() * (rank.as_usize() + 1)],
         }
     }
 
@@ -394,7 +395,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGSWCompressed<D, W, R
         self.k_aux = k_aux;
         self.base2k = base2k;
         self.k_digit = k_digit;
-        self.seed = seed;
+        self.seed = seed.into_iter().map(PublicSeed::from).collect();
         self.noise = noise;
         Ok(())
     }
@@ -410,7 +411,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GGSWCompressed<D, W, Rg>
         writer.write_u32::<LittleEndian>(self.rank.into())?;
         writer.write_u32::<LittleEndian>(self.seed.len() as u32)?;
         for s in &self.seed {
-            writer.write_all(s)?;
+            writer.write_all(s.as_bytes())?;
         }
         self.data.write_to(writer)
     }

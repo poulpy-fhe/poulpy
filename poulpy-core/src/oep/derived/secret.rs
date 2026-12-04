@@ -158,7 +158,7 @@ where
     {
         let mut sk_backend = sk.to_backend_mut();
         for i in 0..rank {
-            BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, i, dist, source.new_seed());
+            BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, i, dist, &source.new_private_seed());
         }
     }
     *sk.dist_mut() = dist;
@@ -172,7 +172,7 @@ where
 {
     {
         let mut sk_backend = sk.to_backend_mut();
-        BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, 0, dist, source.new_seed());
+        BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, 0, dist, &source.new_private_seed());
     }
     *sk.dist_mut() = dist;
 }

@@ -62,7 +62,14 @@ where
         );
         let mut pat = module_ref.mhe_glwe_pat_compressed_alloc_from_infos(&layout);
         with_scratch::<BR, _>(module_ref.glwe_compressed_encrypt_sk_tmp_bytes(&layout), |scratch| {
-            module_ref.glwe_compressed_encrypt_sk(&mut pat, &pt, sk, SEEDS[0], &mut Source::new([10 + i as u8; 32]), scratch)
+            module_ref.glwe_compressed_encrypt_sk(
+                &mut pat,
+                &pt,
+                sk,
+                SEEDS[0].into(),
+                &mut Source::new([10 + i as u8; 32]),
+                scratch,
+            )
         });
         glwe_ref.push(pat);
     }
@@ -88,7 +95,7 @@ where
                 &mut pat,
                 m.data(),
                 sk,
-                SEEDS[0],
+                SEEDS[0].into(),
                 &mut Source::new([10 + i as u8; 32]),
                 scratch,
             )

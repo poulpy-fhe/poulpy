@@ -100,7 +100,7 @@ where
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([10 + i as u8; 32]);
-        module.glwe_compressed_encrypt_sk(dst, &pts[i], sk, SEEDS[0], &mut source_xe, &mut scratch.borrow());
+        module.glwe_compressed_encrypt_sk(dst, &pts[i], sk, SEEDS[0].into(), &mut source_xe, &mut scratch.borrow());
         if i > 0 {
             module.mhe_glwe_pat_compressed_aggregate_assign(&mut acc, &share);
         }
@@ -170,7 +170,14 @@ where
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([10 + i as u8; 32]);
-        module.gglwe_compressed_encrypt_sk(dst, messages[i].0.data(), sk, SEEDS[0], &mut source_xe, &mut scratch.borrow());
+        module.gglwe_compressed_encrypt_sk(
+            dst,
+            messages[i].0.data(),
+            sk,
+            SEEDS[0].into(),
+            &mut source_xe,
+            &mut scratch.borrow(),
+        );
         if i > 0 {
             module.mhe_gglwe_pat_compressed_aggregate_assign(&mut acc, &share);
         }
@@ -318,8 +325,8 @@ where
 {
     let mut a = module.mhe_glwe_pat_compressed_alloc(BASE2K, K, RANK);
     let mut b = module.mhe_glwe_pat_compressed_alloc(BASE2K, K, RANK);
-    *a.seed_mut() = SEEDS[0];
-    *b.seed_mut() = SEEDS[1];
+    *a.seed_mut() = SEEDS[0].into();
+    *b.seed_mut() = SEEDS[1].into();
     let before = a.clone();
     assert_panics_with("invalid aggregation: seeds differ", || {
         module.mhe_glwe_pat_compressed_aggregate_assign(&mut a, &b);
@@ -336,7 +343,7 @@ where
     let layout = gglwe_layout(module);
     let mut a = module.mhe_gglwe_pat_compressed_alloc_from_infos(&layout);
     let mut b = module.mhe_gglwe_pat_compressed_alloc_from_infos(&layout);
-    b.seed_mut()[0] = SEEDS[1];
+    b.seed_mut()[0] = SEEDS[1].into();
     let before = a.clone();
     assert_panics_with("invalid aggregation: seeds differ", || {
         module.mhe_gglwe_pat_compressed_aggregate_assign(&mut a, &b);

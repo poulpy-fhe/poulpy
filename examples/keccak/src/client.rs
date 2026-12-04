@@ -81,16 +81,20 @@ impl Client {
         let module = Module::<Host>::new(1 << LOG_N);
         let sk_layout = params.bootstrapping.raised_layout().glwe_layout;
         let mut sk_raw = module.glwe_secret_alloc_from_infos(&sk_layout);
-        module.glwe_secret_fill_ternary_hw(&mut sk_raw, DENSE_HAMMING_WEIGHT, &mut Source::new(root.new_seed()));
+        module.glwe_secret_fill_ternary_hw(
+            &mut sk_raw,
+            DENSE_HAMMING_WEIGHT,
+            &mut Source::new(*root.new_private_seed().as_bytes()),
+        );
         let mut sk = module.glwe_secret_prepared_alloc_from_infos(&sk_layout);
         module.glwe_secret_prepare(&mut sk, &sk_raw);
         Self {
             module,
             sk_raw,
             sk,
-            source_xs: Source::new(root.new_seed()),
-            source_xe: Source::new(root.new_seed()),
-            source_xa: Source::new(root.new_seed()),
+            source_xs: Source::new(*root.new_private_seed().as_bytes()),
+            source_xe: Source::new(*root.new_private_seed().as_bytes()),
+            source_xa: Source::new(*root.new_public_seed().as_bytes()),
         }
     }
 

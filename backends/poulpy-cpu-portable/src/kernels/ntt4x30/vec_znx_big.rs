@@ -31,6 +31,7 @@ use poulpy_hal::{
     layouts::{HostBytesBackend, Ring},
     prng::PRNG,
     sampling::Noise,
+    source::PrivateSeed,
 };
 
 use crate::{
@@ -683,7 +684,7 @@ pub fn ntt4x30_vec_znx_big_add_noise_portable<P: PRNG, R, BE, Rg: Ring>(
     res: &mut R,
     res_col: usize,
     noise: Noise,
-    seed: [u8; 32],
+    seed: &PrivateSeed,
 ) where
     BE: Backend<BigWord = i128, ZnxWord = i64>,
     for<'a> BE::BufMut<'a>: HostDataMut,

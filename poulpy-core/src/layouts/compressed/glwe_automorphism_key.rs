@@ -1,5 +1,6 @@
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, WriterTo};
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, Dnum, GGLWECompressed, GGLWECompressedSeedMut, GGLWEInfos, GLWEInfos, GetGaloisElement, LWEInfos, Rank,
@@ -167,13 +168,13 @@ impl_gglwe_compressed_to_backend_for_field!(
 );
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeedMut for GLWEAutomorphismKeyCompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.key.seed
     }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> crate::layouts::GGLWECompressedSeed for GLWEAutomorphismKeyCompressed<D, W, Rg> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         &self.key.seed
     }
 }

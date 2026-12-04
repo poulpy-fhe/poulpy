@@ -4,6 +4,7 @@ use crate::{
         VecZnxBigBackendRef, VecZnxBigOwned,
     },
     sampling::Noise,
+    source::PrivateSeed,
 };
 
 /// Conversion of a coefficient-domain vector column into a big-word vector column.
@@ -566,6 +567,6 @@ pub trait VecZnxBigAddNoise<B: Backend, Rg: Ring = Standard> {
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &PrivateSeed,
     );
 }

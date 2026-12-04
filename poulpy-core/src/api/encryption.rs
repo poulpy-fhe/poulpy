@@ -2,7 +2,7 @@
 
 use poulpy_hal::{
     layouts::{Backend, Ring, ScalarZnxToBackendRef, ScratchArena, Standard, ZnxInfos},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{
@@ -27,8 +27,8 @@ pub trait GLWEFill<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg>;
 
-    /// Fills the mask of `res` as [`Self::glwe_fill_mask_from_source`] does from `Source::new(seed_xa)`.
-    fn glwe_fill_mask_from_seed<R>(&self, res: &mut R, seed_xa: [u8; 32])
+    /// Fills the mask of `res` as [`Self::glwe_fill_mask_from_source`] does from `Source::new(*seed_xa.as_bytes())`.
+    fn glwe_fill_mask_from_seed<R>(&self, res: &mut R, seed_xa: PublicSeed)
     where
         R: GLWEToBackendMut<BE, Rg>;
 
@@ -47,7 +47,7 @@ pub trait LWEFillMask<BE: Backend, Rg: Ring = Standard> {
 
     /// Clears the previous noise metadata.
     /// Fill the LWE mask from a deterministic seed.
-    fn lwe_fill_mask_from_seed<R>(&self, base2k: usize, res: &mut R, seed_xa: [u8; 32])
+    fn lwe_fill_mask_from_seed<R>(&self, base2k: usize, res: &mut R, seed_xa: PublicSeed)
     where
         R: LWEToBackendMut<BE, Rg>;
 }
@@ -233,7 +233,7 @@ pub trait GLWEPublicKeyCompressedGenerate<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -498,7 +498,7 @@ pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -513,7 +513,7 @@ pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -534,7 +534,7 @@ pub trait GGLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -556,7 +556,7 @@ pub trait GGSWCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -578,7 +578,7 @@ pub trait GLWESwitchingKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> 
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -600,7 +600,7 @@ pub trait GLWEAutomorphismKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standar
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -620,7 +620,7 @@ pub trait GLWETensorKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

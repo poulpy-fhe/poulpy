@@ -90,7 +90,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                source_xs.new_seed(),
+                &source_xs.new_private_seed(),
             );
 
             let k: usize = 1;
@@ -241,7 +241,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                source_xs.new_seed(),
+                &source_xs.new_private_seed(),
             );
 
             let k: usize = 1;

@@ -239,7 +239,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
             res: &mut ::poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, $ring>,
             res_col: usize,
             noise: ::poulpy_hal::sampling::Noise,
-            seed: [u8; 32],
+            seed: &::poulpy_hal::source::PrivateSeed,
         ) {
             match module.prng() {
                 ::poulpy_hal::prng::PRNGId::ChaCha8 => {

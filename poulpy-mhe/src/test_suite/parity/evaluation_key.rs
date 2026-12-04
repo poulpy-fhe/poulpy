@@ -75,7 +75,7 @@ where
         poison_gglwe_compressed::<BE, _>(&mut dst.key);
         let mut source_xe = Source::new([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(layout), |scratch| {
-            module.mhe_glwe_switching_key_share_gen(dst, sk_in, sk_out, SEEDS[0], &mut source_xe, scratch)
+            module.mhe_glwe_switching_key_share_gen(dst, sk_in, sk_out, SEEDS[0].into(), &mut source_xe, scratch)
         });
         out.push(snapshot_gglwe_compressed::<BE, _>("share", &dst.key).with(Meta::Degrees(dst.input_degree, dst.output_degree)));
         out.push(snapshot_source("share source_xe", &mut source_xe));
@@ -129,7 +129,7 @@ where
         poison_gglwe_compressed::<BE, _>(&mut dst.key);
         let mut source_xe = Source::new([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(layout), |scratch| {
-            module.mhe_glwe_automorphism_key_share_gen(dst, P, sk, SEEDS[0], &mut source_xe, scratch)
+            module.mhe_glwe_automorphism_key_share_gen(dst, P, sk, SEEDS[0].into(), &mut source_xe, scratch)
         });
         out.push(snapshot_gglwe_compressed::<BE, _>("share", &dst.key).with(Meta::GaloisElement(dst.p)));
         out.push(snapshot_source("share source_xe", &mut source_xe));

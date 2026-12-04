@@ -299,6 +299,7 @@ backend_test_suite! {
     params = TestParams { size: 1<<12, base2k: 12, n: 8 },
     tests = {
         test_vec_znx_fill_uniform => poulpy_hal::test_suite::vec_znx::test_vec_znx_fill_uniform,
+        test_vec_znx_fill_uniform_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_fill_uniform_refusals,
     }
 }
 

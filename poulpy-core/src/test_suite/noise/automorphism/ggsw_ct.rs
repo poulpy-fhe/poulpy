@@ -156,7 +156,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                source_xs.new_seed(),
+                &source_xs.new_private_seed(),
             );
             let mut pt_scalar_backend = upload_scalar_znx::<BE, Standard>(&pt_scalar);
             let mut ct_in = upload_ggsw(module, &ct_in_template);
@@ -349,7 +349,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                source_xs.new_seed(),
+                &source_xs.new_private_seed(),
             );
             let mut pt_scalar_backend = upload_scalar_znx::<BE, Standard>(&pt_scalar);
             let mut ct = upload_ggsw(module, &ct_template);

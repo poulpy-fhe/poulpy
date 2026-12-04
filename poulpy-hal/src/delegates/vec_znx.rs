@@ -15,7 +15,7 @@ use crate::{
     },
     oep::{HalVecZnxCIImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
     sampling::Noise,
-    source::Source,
+    source::{PrivateSeed, Source},
 };
 
 // Every arm fences `ZnxWord = i64`: the coefficient-domain ops delegated here are i64-only.
@@ -542,7 +542,7 @@ impl_vec_znx_delegate!(
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: [u8; 32],
+        seed: &PrivateSeed,
     ) {
         B::vec_znx_add_noise(self, base2k, k, res, res_col, noise, seed);
     }

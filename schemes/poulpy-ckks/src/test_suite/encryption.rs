@@ -247,8 +247,8 @@ where
         },
     );
     assert_eq!(ct_before, snapshot::<BE, _, Rg>(&ct));
-    assert_eq!(xe.new_seed(), Source::new([1; 32]).new_seed());
-    assert_eq!(xa.new_seed(), Source::new([2; 32]).new_seed());
+    assert_eq!(xe.new_public_seed(), Source::new([1; 32]).new_public_seed());
+    assert_eq!(xa.new_public_seed(), Source::new([2; 32]).new_public_seed());
 }
 
 pub fn test_decrypt_extract_same_meta<BE, F, E>(
@@ -727,13 +727,13 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
             "a refused encryption wrote the ciphertext"
         );
         assert_eq!(
-            source_xe.new_seed(),
-            Source::new([5u8; 32]).new_seed(),
+            source_xe.new_public_seed(),
+            Source::new([5u8; 32]).new_public_seed(),
             "a refused encryption drew from source_xe"
         );
         assert_eq!(
-            source_xa.new_seed(),
-            Source::new([6u8; 32]).new_seed(),
+            source_xa.new_public_seed(),
+            Source::new([6u8; 32]).new_public_seed(),
             "a refused encryption drew from source_xa"
         );
     }
@@ -782,8 +782,16 @@ pub fn test_encrypt_sk_refuses_before_scratch<BE, F, E>(
             "a refused encryption wrote the ciphertext"
         );
         let (mut fresh_xe, mut fresh_xa) = sources();
-        assert_eq!(xe.new_seed(), fresh_xe.new_seed(), "a refused encryption drew from source_xe");
-        assert_eq!(xa.new_seed(), fresh_xa.new_seed(), "a refused encryption drew from source_xa");
+        assert_eq!(
+            xe.new_public_seed(),
+            fresh_xe.new_public_seed(),
+            "a refused encryption drew from source_xe"
+        );
+        assert_eq!(
+            xa.new_public_seed(),
+            fresh_xa.new_public_seed(),
+            "a refused encryption drew from source_xa"
+        );
     };
 
     let before = snapshot::<BE, _, Standard>(&ct_half);

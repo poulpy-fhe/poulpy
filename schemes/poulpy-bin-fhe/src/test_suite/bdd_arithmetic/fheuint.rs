@@ -493,8 +493,8 @@ pub fn test_fhe_uint_encrypt_sk_rejects_degree<
                 a.encrypt_sk(module, 1, sk, &mut source_xe, &mut source_xa, s)
             });
             assert!(
-                source_xa.new_seed() == Source::new([2u8; 32]).new_seed()
-                    && source_xe.new_seed() == Source::new([3u8; 32]).new_seed(),
+                source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed()
+                    && source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed(),
                 "a refused encryption drew from its sources"
             );
         };
@@ -669,8 +669,8 @@ pub fn test_fhe_uint_prepared_encrypt_sk_rejects_degree<
         });
         assert!(bytes(&res) == before, "a refused encryption changed its destination");
         assert!(
-            source_xe.new_seed() == Source::new([3u8; 32]).new_seed()
-                && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
             "a refused encryption drew from its sources"
         );
     }

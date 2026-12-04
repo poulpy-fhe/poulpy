@@ -72,7 +72,7 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
     /// Runs `f` on an uninitialized device temporary of `len` bytes, the one of
     /// the in-place permutations, of the inverse transform that keeps its
     /// source and of the wide-radix normalization of an inverse transform, whose
-    /// queries cover the kernel paths. Each call takes its own from the
+    /// queries cover the kernel paths, and the bitmaps of a fixed-weight secret. Each call takes its own from the
     /// allocator, which recycles freed memory, so that threads sharing the
     /// module never share a temporary.
     ///

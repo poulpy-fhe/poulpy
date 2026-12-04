@@ -35,6 +35,7 @@ Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU c
 - **One generic backend.** The backend is one type generic over a sealed runtime; no code is written per runtime outside its marker and registrations.
 - **Calls queue.** A backend call returns once its launches are queued, in submission order. Only `synchronize` and a transfer to the host wait, and library code never synchronizes or reads back inside an operation.
 - **Bounds checked on the host.** Kernels launch unchecked, so every bound is checked on the host before the launch. Views that may overlap are passed as aliases of one buffer.
+- **Launches are short.** Work that grows on one thread is cut into launches of bounded work: a launch that runs for seconds does not return on every runtime.
 - **Host stages are exceptions.** An operation runs on the host only where no device kernel can serve it, through the portable implementation on host copies, which live on the heap, and a new host stage states its reason. Secrets and noise are drawn on the device, and a host copy a secret reaches is wiped.
 - **Composites stay recordable.** A composite operation issues no host read, write, synchronization or allocation when its data is on the device; a change adding one states that cost.
 - **Captures are exclusive.** A recording holds exclusive access to the device for the whole capture and ends the capture on drop, so a panicking body leaves nothing recording.

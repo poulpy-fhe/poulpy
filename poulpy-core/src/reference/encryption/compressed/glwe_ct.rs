@@ -3,7 +3,7 @@
 use poulpy_hal::{
     api::{VecZnxCopy, VecZnxNormalize},
     layouts::{Backend, Module, Ring, ScratchArena, Standard},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::operand_degree;
@@ -29,7 +29,7 @@ pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -41,7 +41,7 @@ pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -68,7 +68,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -108,7 +108,7 @@ where
             }
             scratch.wipe(self.glwe_compressed_encrypt_sk_tmp_bytes_reference(&res.to_backend_mut()));
         }
-        res.seed_mut().copy_from_slice(&seed_xa);
+        *res.seed_mut() = seed_xa;
         res.set_noise(metadata);
     }
 
@@ -116,7 +116,7 @@ where
         &self,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -168,7 +168,7 @@ where
             }
             scratch.wipe(tmp_bytes);
         }
-        res.seed_mut().copy_from_slice(&seed_xa);
+        *res.seed_mut() = seed_xa;
         res.set_noise(metadata);
     }
 }

@@ -60,9 +60,9 @@ impl Client {
             sk_raw,
             sk,
             scratch,
-            source_xs: Source::new(root.new_seed()),
-            source_xe: Source::new(root.new_seed()),
-            source_xa: Source::new(root.new_seed()),
+            source_xs: Source::new(*root.new_private_seed().as_bytes()),
+            source_xe: Source::new(*root.new_private_seed().as_bytes()),
+            source_xa: Source::new(*root.new_public_seed().as_bytes()),
         }
     }
 

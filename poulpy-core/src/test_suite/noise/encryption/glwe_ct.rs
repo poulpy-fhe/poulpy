@@ -11,7 +11,7 @@ use poulpy_hal::{
         VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, WriterTo, ZnxView,
         ZnxViewMut,
     },
-    source::Source,
+    source::{PublicSeed, Source},
     test_suite::{TestParams, scalar_znx_backend_mut, scalar_znx_backend_ref, vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
@@ -269,7 +269,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             &mut source_xa,
         );
 
-        let seed_xa: [u8; 32] = [1u8; 32];
+        let seed_xa: PublicSeed = [1u8; 32].into();
 
         module.glwe_compressed_encrypt_sk(
             &mut ct_compressed,
@@ -321,7 +321,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             ct_zero == ct_compressed,
             "zero encryption differs from encrypting a zero plaintext"
         );
-        assert_eq!(source_xe_have.new_seed(), source_xe_want.new_seed());
+        assert_eq!(source_xe_have.new_public_seed(), source_xe_want.new_public_seed());
     }
 }
 
@@ -395,7 +395,7 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            Source::new([1u8; 32]).new_seed(),
+            &Source::new([1u8; 32]).new_private_seed(),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -572,12 +572,12 @@ where
                     let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_plaintext_alloc_from_infos(&glwe_infos);
 
-                    let mut role_source = || Source::new(trial_seeds.new_seed());
+                    let mut role_source = || Source::new(*trial_seeds.new_public_seed().as_bytes());
                     let mut source_xs = role_source();
                     let mut source_xe = role_source();
                     let mut source_xa = role_source();
                     let mut source_xu = role_source();
-                    let mask_seed = trial_seeds.new_seed();
+                    let mask_seed = trial_seeds.new_public_seed();
 
                     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                         module
@@ -935,7 +935,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
                     l,
                     *pk.dist(),
-                    source_xu.new_seed(),
+                    &source_xu.new_private_seed(),
                 );
                 module.svp_ppol_prepare(&mut u_prepared.to_backend_mut(), l, &scalar_znx_backend_ref::<BE, Rg>(&u), l);
             }
@@ -972,7 +972,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut big.to_backend_mut(),
                     0,
                     Noise::ENCRYPTION,
-                    source_xe.new_seed(),
+                    &source_xe.new_private_seed(),
                 );
                 if col == 0 {
                     if size < pk.size() {

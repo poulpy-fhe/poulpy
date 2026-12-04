@@ -8,6 +8,7 @@ use poulpy_hal::{
     layouts::ZnxViewMut,
     prng::PRNG,
     sampling::{Distribution, Noise},
+    source::PrivateSeed,
 };
 
 use crate::{DFTFamily, Fft64, Ntt4x30, Oracle, family::Int};
@@ -60,11 +61,11 @@ impl<F: DFTFamily> DFTFamily for ControlledSampling<F> {
         F::ci_mul_assign(res, a)
     }
 
-    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: [u8; 32]) {
+    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: &PrivateSeed) {
         res.copy_from_slice(&scalar_samples(res.len(), dist, seed));
     }
 
-    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: [u8; 32])
+    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
     where
         R::Scalar: Int,
     {
@@ -73,8 +74,14 @@ impl<F: DFTFamily> DFTFamily for ControlledSampling<F> {
         });
     }
 
-    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: [u8; 32])
-    where
+    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(
+        base2k: usize,
+        k: usize,
+        res: &mut R,
+        col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
+    ) where
         R::Scalar: Int,
     {
         add_noise_samples(res, base2k, k, col, noise, seed, true, |dst, digit| {

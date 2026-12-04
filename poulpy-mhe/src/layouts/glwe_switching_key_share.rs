@@ -8,7 +8,10 @@ use poulpy_core::layouts::{
         GGLWECompressedToBackendMut, GGLWECompressedToBackendRef,
     },
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord};
+use poulpy_hal::{
+    layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord},
+    source::PublicSeed,
+};
 
 use crate::layouts::MHEGGLWEPatCompressed;
 
@@ -100,13 +103,13 @@ impl<D: Data, W: ZnxWord> GGLWEInfos for MHEGLWESwitchingKeyShare<D, W> {
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeed for MHEGLWESwitchingKeyShare<D, W> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         self.key.seed()
     }
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeedMut for MHEGLWESwitchingKeyShare<D, W> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         self.key.seed_mut()
     }
 }

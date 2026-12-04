@@ -196,6 +196,7 @@ labels! {
     SampleTable => "sample.table",
     SampleRejection => "sample.rejection",
     SampleSecret => "sample.secret",
+    SampleMask => "sample.mask",
 }
 
 impl Label {

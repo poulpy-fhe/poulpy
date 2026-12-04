@@ -146,7 +146,7 @@ where
                     &mut tmp_scalar,
                     0,
                     Noise::ENCRYPTION,
-                    source_xe.new_seed(),
+                    &source_xe.new_private_seed(),
                 );
 
                 // Normalize into res.body.

@@ -3,7 +3,7 @@
 use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, Standard, ZnxInfos},
     oep::HalVecZnxImpl,
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{
@@ -42,7 +42,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
 
     /// Default body: `glwe_fill_mask_from_seed_derived`, [`Self::glwe_fill_mask_from_source`] on a `Source` built
     /// from the seed.
-    fn glwe_fill_mask_from_seed<R>(module: &Module<Self>, res: &mut R, seed_xa: [u8; 32])
+    fn glwe_fill_mask_from_seed<R>(module: &Module<Self>, res: &mut R, seed_xa: PublicSeed)
     where
         R: GLWEToBackendMut<Self, Rg>,
     {
@@ -65,7 +65,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
 
     /// Default body: `lwe_fill_mask_from_seed_derived`, [`Self::lwe_fill_mask_from_source`] on a `Source` built from
     /// the seed.
-    fn lwe_fill_mask_from_seed<R>(module: &Module<Self>, base2k: usize, res: &mut R, seed_xa: [u8; 32])
+    fn lwe_fill_mask_from_seed<R>(module: &Module<Self>, base2k: usize, res: &mut R, seed_xa: PublicSeed)
     where
         R: LWEToBackendMut<Self, Rg>,
     {
@@ -336,7 +336,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         module: &Module<Self>,
         res: &mut R,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -508,7 +508,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -524,7 +524,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         module: &Module<Self>,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -546,7 +546,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -569,7 +569,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -592,7 +592,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -614,7 +614,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -640,7 +640,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         module: &Module<Self>,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -969,7 +969,7 @@ macro_rules! impl_encryption_reference_full {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where
@@ -983,7 +983,7 @@ macro_rules! impl_encryption_reference_full {
         module: &::poulpy_hal::layouts::Module<$be>,
         res: &mut R,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where
@@ -1003,7 +1003,7 @@ macro_rules! impl_encryption_reference_full {
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where
@@ -1024,7 +1024,7 @@ macro_rules! impl_encryption_reference_full {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where
@@ -1047,7 +1047,7 @@ macro_rules! impl_encryption_reference_full {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where
@@ -1068,7 +1068,7 @@ macro_rules! impl_encryption_reference_full {
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: ::poulpy_hal::source::PublicSeed,
         source_xe: &mut ::poulpy_hal::source::Source,
         scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
     ) where

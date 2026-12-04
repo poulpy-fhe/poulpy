@@ -8,9 +8,9 @@ use crate::{
     api::{
         CnvOps, CnvPVecAlloc, VecZnxAdd, VecZnxAddNoise, VecZnxAutomorphism, VecZnxBigAdd, VecZnxBigAddNoise, VecZnxBigFromSmall,
         VecZnxBigNegate, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigSub, VecZnxCopy, VecZnxDftAlloc,
-        VecZnxDftApply, VecZnxFillUniformSourceAll, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes,
-        VecZnxNegate, VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd,
-        VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxZero,
+        VecZnxDftApply, VecZnxFillUniformSource, VecZnxFillUniformSourceAll, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign,
+        VecZnxLshSub, VecZnxLshTmpBytes, VecZnxNegate, VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
+        VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxZero,
     },
     layouts::{
         Backend, CnvPVecLToBackendMut, DataView, HostDataRef, Module, PrepareHint, Ring, Standard, VecZnx, VecZnxBig,
@@ -90,9 +90,9 @@ where
 
     for w in windows(n, size) {
         let shape = shape_of(base, w);
-        for op in 0..6 {
+        for op in 0..7 {
             // A noise draw is defined at a power-of-two degree only.
-            if op == 5 && !shape.n().is_power_of_two() {
+            if op == 6 && !shape.n().is_power_of_two() {
                 continue;
             }
             let mut a_be = module.vec_znx_alloc(n, cols, size);
@@ -186,19 +186,44 @@ where
                             col,
                         );
                     }
+                    5 => {
+                        let k = shape.size() * base2k - 1;
+                        let seed = source.new_public_seed();
+                        module.vec_znx_fill_uniform_source(
+                            base2k,
+                            k,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
+                            col,
+                            &mut Source::new(*seed.as_bytes()),
+                        );
+                        module.vec_znx_fill_uniform_source(
+                            base2k,
+                            k,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
+                            col,
+                            &mut Source::new(*seed.as_bytes()),
+                        );
+                    }
                     _ => {
                         let k = shape.size() * base2k - 1;
                         for noise in [Noise::ENCRYPTION, Noise::Uniform { bits: k - 1 }] {
-                            let seed = source.new_seed();
+                            let seed = source.new_private_seed();
                             module.vec_znx_add_noise(
                                 base2k,
                                 k,
                                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                                 col,
                                 noise,
-                                seed,
+                                &seed,
                             );
-                            module.vec_znx_add_noise(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be), col, noise, seed);
+                            module.vec_znx_add_noise(
+                                base2k,
+                                k,
+                                &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
+                                col,
+                                noise,
+                                &seed,
+                            );
                         }
                     }
                 }
@@ -433,9 +458,9 @@ where
             if shape.n().is_power_of_two() {
                 let k = shape.size() * base2k - 1;
                 for noise in [Noise::ENCRYPTION, Noise::Uniform { bits: k - 1 }] {
-                    let seed = source.new_seed();
-                    module.vec_znx_big_add_noise(base2k, k, &mut big_r.to_backend_mut().with_shape(shape), col, noise, seed);
-                    module.vec_znx_big_add_noise(base2k, k, &mut big_rm.to_backend_mut(), col, noise, seed);
+                    let seed = source.new_private_seed();
+                    module.vec_znx_big_add_noise(base2k, k, &mut big_r.to_backend_mut().with_shape(shape), col, noise, &seed);
+                    module.vec_znx_big_add_noise(base2k, k, &mut big_rm.to_backend_mut(), col, noise, &seed);
                 }
             }
         }

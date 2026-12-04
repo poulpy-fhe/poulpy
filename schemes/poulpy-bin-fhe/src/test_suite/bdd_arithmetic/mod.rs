@@ -431,8 +431,8 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
         });
         assert!(bytes(&res) == before, "a refused key encryption changed its destination");
         assert!(
-            source_xe.new_seed() == Source::new([3u8; 32]).new_seed()
-                && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
             "a refused key encryption drew from its sources"
         );
     }

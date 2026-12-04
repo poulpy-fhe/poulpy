@@ -1,6 +1,7 @@
 use crate::{
     layouts::{Backend, ConjugateInvariant, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, Standard},
     sampling::Distribution,
+    source::PrivateSeed,
 };
 
 /// Substitution `X -> X^k` on a column of a scalar vector.
@@ -70,6 +71,6 @@ pub trait ScalarZnxFillDistribution<B: Backend, Rg: Ring = Standard> {
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: [u8; 32],
+        seed: &PrivateSeed,
     );
 }

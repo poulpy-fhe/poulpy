@@ -187,7 +187,7 @@ where
             &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
             0,
             Distribution::TernaryFixed(n),
-            source_xs.new_seed(),
+            &source_xs.new_private_seed(),
         );
 
         let mut ggsw: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&layout);
