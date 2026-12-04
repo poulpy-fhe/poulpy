@@ -292,8 +292,7 @@
 - Add `ComplexDiagonals::smallest_k`, the `k` a transform of the diagonals is allocated at for its limbs to follow their entries at a scale: `Diagonals::smallest_k` of the wider part, one bit above the scale, the coefficients of a plaintext being bounded by the moduli of its slots.
 - **Behaviour:** an encoding refuses a quantized coefficient that the limbs of its plaintext do not hold with the new `CKKSCompositionError::PlaintextCoefficientOverflow` (`op`, `encoded_k`), before any write, where it wrapped it: `ckks_quantize_coeffs_into_reference`, which every backend's encoder forwards to, and the host codec of `encode_host_floats` and `ckks_encode_host_constants`, on the full layout. A plaintext holds integers whatever its scale: one of small coefficients may be allocated at a `k` below its `log_delta`.
 - `ckks_backend_test_suite!` registers `test_encode_host_constants_fewest_limbs` and `test_encode_host_constants_rejects_narrow_k`.
-- **Breaking:** `ckks_encryption_parity_test_suite!` builds both modules and compares them on the same seeds, in no controlled-sampling scope.
-  Migration: name a backend that draws by the sampling laws as `backend_ref`.
+- `ckks_encryption_parity_test_suite!` builds both modules and compares them on the same seeds, in no controlled-sampling scope.
 
 ### `poulpy-bin-fhe`
 
@@ -313,8 +312,7 @@
 - **Breaking:** the common seed of a share generation is a `PublicSeed` in place of a `[u8; 32]`: `mhe_glwe_public_key_share_gen`, `mhe_glwe_switching_key_share_gen`, `mhe_glwe_automorphism_key_share_gen`, `mhe_ggsw_share_gen` and `mhe_glwe_share_to_enc_share_gen`, with their OEP methods and the seeds the share layouts return. Serialized bytes do not change.
   Migration: pass `PublicSeed::from(bytes)` or `source.new_public_seed()`.
 - A flood may be a centered binomial `Noise`: it records a variance of `eta / 2` and a bound of `eta`, and hides nothing at a deviation of at most 4.
-- **Breaking:** `mhe_parity_test_suite!` builds both modules and compares them on the same seeds, in no controlled-sampling scope.
-  Migration: name a backend that draws by the sampling laws as `backend_ref`.
+- `mhe_parity_test_suite!` builds both modules and compares them on the same seeds, in no controlled-sampling scope.
 
 ### `poulpy-blas`
 

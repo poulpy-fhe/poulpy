@@ -520,6 +520,29 @@ mod ckks {
     }
 
     poulpy_ckks::ckks_encryption_parity_test_suite! {
+        mod parity_fft64_encryption_rank2,
+        backend_ref = poulpy_cpu_portable::FFT64Portable,
+        backend_test = crate::FFT64PortableRayon,
+        params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
+    }
+
+    poulpy_ckks::ckks_encryption_parity_test_suite! {
+        mod parity_ci_fft64_encryption,
+        backend_ref = poulpy_cpu_portable::FFT64Portable,
+        backend_test = crate::FFT64PortableRayon,
+        ring = ::poulpy_hal::layouts::ConjugateInvariant,
+        params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
+    }
+
+    poulpy_ckks::ckks_encryption_parity_test_suite! {
+        mod parity_ci_fft64_encryption_rank2,
+        backend_ref = poulpy_cpu_portable::FFT64Portable,
+        backend_test = crate::FFT64PortableRayon,
+        ring = ::poulpy_hal::layouts::ConjugateInvariant,
+        params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
+    }
+
+    poulpy_ckks::ckks_encryption_parity_test_suite! {
         mod parity_ntt4x30_encryption,
         backend_ref = poulpy_cpu_portable::NTT4x30Portable,
         backend_test = crate::NTT4x30PortableRayon,
