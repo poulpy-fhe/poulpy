@@ -26,9 +26,9 @@ use crate::{
     },
 };
 
-// The two fixtures reuse the same independently implemented HAL surface. Core
-// tests specialize the first marker; randomized parity injects samples into the
-// second without modifying a production backend or sharing prepared storage.
+// The fixtures reuse the same independently implemented HAL surface under their
+// own marker types, so a test specializes one without modifying a production
+// backend or sharing prepared storage.
 macro_rules! impl_fft64_delegating_backend {
     ($be:ident, $from:ty) => {
         #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -251,17 +251,9 @@ macro_rules! impl_fft64_delegating_rotate {
     };
 }
 
-#[cfg(test)]
 impl_fft64_delegating_backend!(DelegatingFFT64Portable, FFT64Portable);
-#[cfg(test)]
 impl_fft64_delegating_rotate!(DelegatingFFT64Portable);
-#[cfg(test)]
 unsafe impl HalVecZnxMonomialImpl for DelegatingFFT64Portable {
-    crate::hal_impl_vec_znx_monomial!();
-}
-impl_fft64_delegating_backend!(ControlledSamplingFFT64Portable, FFT64Portable);
-impl_fft64_delegating_rotate!(ControlledSamplingFFT64Portable);
-unsafe impl HalVecZnxMonomialImpl for ControlledSamplingFFT64Portable {
     crate::hal_impl_vec_znx_monomial!();
 }
 
@@ -270,60 +262,45 @@ fn test_znx_normalize_delegating_fft64_portable() {
     crate::test_suite::znx_normalize::test_znx_normalize::<DelegatingFFT64Portable>();
 }
 
-poulpy_core::impl_core_reference_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_conversion_reference_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_lwe_keyswitch_reference_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_lwe_key_encryption_reference_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_lwe_key_preparation_derived_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_lwe_key_decompression_derived_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_glwe_pack_derived_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_glwe_rotate_reference_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_ggsw_rotate_derived_full!(ControlledSamplingFFT64Portable);
-poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(ControlledSamplingFFT64Portable);
-
-#[cfg(test)]
 impl_fft64_delegating_backend!(BatchedGiantStepsFFT64Portable, FFT64Portable);
 
-#[cfg(test)]
 impl_fft64_delegating_backend!(ProductStepsFFT64Portable, FFT64Portable);
 
-#[cfg(test)]
-impl_fft64_delegating_backend!(DifferentSamplingFFT64Portable, FFT64Portable);
-#[cfg(test)]
-impl_fft64_delegating_rotate!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-unsafe impl HalVecZnxMonomialImpl for DifferentSamplingFFT64Portable {
+#[cfg(feature = "enable-ckks")]
+impl_fft64_delegating_backend!(CKKSOverrideFFT64, FFT64Portable);
+#[cfg(feature = "enable-ckks")]
+impl_fft64_delegating_rotate!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+unsafe impl HalVecZnxMonomialImpl for CKKSOverrideFFT64 {
     crate::hal_impl_vec_znx_monomial!();
 }
-#[cfg(test)]
-poulpy_core::impl_core_reference_full!(DifferentSamplingFFT64Portable, ConjugateInvariant);
-// With CKKS, `tests::ckks_overrides::counted_trace` registers this ring around its counting trace.
-#[cfg(all(test, not(feature = "enable-ckks")))]
-poulpy_core::impl_core_reference_full!(DifferentSamplingFFT64Portable, Standard);
-#[cfg(test)]
-poulpy_core::impl_conversion_reference_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_lwe_keyswitch_reference_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_lwe_key_encryption_reference_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_lwe_key_preparation_derived_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_lwe_key_decompression_derived_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_glwe_pack_derived_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_glwe_rotate_reference_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_ggsw_rotate_derived_full!(DifferentSamplingFFT64Portable);
-#[cfg(test)]
-poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(DifferentSamplingFFT64Portable);
+// `tests::ckks_overrides::counted_trace` registers the standard ring around its counting trace.
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_core_reference_full!(CKKSOverrideFFT64, ConjugateInvariant);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_conversion_reference_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_lwe_keyswitch_reference_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_lwe_key_encryption_reference_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_lwe_key_preparation_derived_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_lwe_key_decompression_derived_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_glwe_pack_derived_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_glwe_rotate_reference_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_ggsw_rotate_derived_full!(CKKSOverrideFFT64);
+#[cfg(feature = "enable-ckks")]
+poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(CKKSOverrideFFT64);
 
-#[cfg(all(test, feature = "enable-bin-fhe"))]
+#[cfg(feature = "enable-bin-fhe")]
 impl_fft64_delegating_backend!(BinFheOverrideFFT64, FFT64Portable);
-#[cfg(all(test, feature = "enable-bin-fhe"))]
+#[cfg(feature = "enable-bin-fhe")]
 impl_fft64_delegating_rotate!(BinFheOverrideFFT64);
-#[cfg(all(test, feature = "enable-bin-fhe"))]
+#[cfg(feature = "enable-bin-fhe")]
 unsafe impl HalVecZnxMonomialImpl for BinFheOverrideFFT64 {
     crate::hal_impl_vec_znx_monomial!();
 }

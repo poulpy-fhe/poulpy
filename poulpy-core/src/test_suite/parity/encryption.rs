@@ -1,7 +1,6 @@
-//! Encryption parity between caller-selected backends receiving identical draws.
-//! Backends that follow the sampling laws draw the same values from a seed and
-//! are compared directly. Otherwise, the caller supplies a sampling adapter
-//! using [`super::controlled_sampling`].
+//! Encryption parity between caller-selected backends on the same seeds. By the
+//! sampling laws of [`poulpy_hal::api`], modules of the same PRNG draw the same
+//! values from a seed, so the pair is compared directly.
 use super::{ParityBackend, ParityShapes, poisoned_scratch, unnormalized_twin};
 use crate::{
     ComponentNoise, Distribution, GetDistribution, GetDistributionMut,
@@ -652,4 +651,154 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             assert_eq!(run(reference, n, b, k), run(tested, n, b, k), "LWE encryption n={n} k={k}");
         }
     }
+}
+
+/// Registers encryption parity for a caller-selected comparison and tested backend.
+///
+/// The pair is compared on the same seeds. No comparison backend is fixed by
+/// this suite. Sampling distributions are validated separately.
+///
+/// `params` is optional and defaults to degree 256 with radix 12. Callers may
+/// select another supported degree. The comparison module has the size of
+/// `params`, and the tested module that of the optional `test_size`, the size of
+/// `params` by default.
+/// The ring-generic entries run on `ring`, optional and `::poulpy_hal::layouts::Standard` by default; the form
+/// without `ring` also runs the LWE-matrix decryption case, which needs standard-ring operands for
+/// `glwe_expand_lwe_matrix`, so that a pair registered on both rings runs it once.
+#[macro_export]
+macro_rules! core_encryption_parity_test_suite {
+    (mod $name:ident, backend_ref = $backend_ref:ty, backend_test = $backend_test:ty $(,)?) => {
+        $crate::core_encryption_parity_test_suite!(
+            mod $name,
+            backend_ref = $backend_ref,
+            backend_test = $backend_test,
+            params = ::poulpy_hal::test_suite::TestParams { size: 256, n: 256, base2k: 12 },
+        );
+    };
+    (
+        mod $name:ident,
+        backend_ref = $backend_ref:ty,
+        backend_test = $backend_test:ty,
+        params = $params:expr
+        $(, test_size = $test_size:expr)? $(,)?
+    ) => {
+        mod $name {
+            $crate::core_encryption_parity_test_suite!(
+                @ring_tests backend_ref = $backend_ref,
+                backend_test = $backend_test,
+                ring = ::poulpy_hal::layouts::Standard,
+                params = $params
+                $(, test_size = $test_size)?
+            );
+
+            #[test]
+            fn lwe_key_encryption() {
+                use ::poulpy_hal::{layouts::Module, test_suite::TestParams};
+                use $crate::test_suite::parity::{ParityShapes, test_lwe_key_encryption_parity};
+                let params: TestParams = $params;
+                let reference = Module::<$backend_ref>::new(params.size as u64);
+                let tested = Module::<$backend_test>::new({
+                    #[allow(unused_mut)]
+                    let mut size = params.size;
+                    $( size = $test_size; )?
+                    size
+                } as u64);
+                test_lwe_key_encryption_parity(&params, &ParityShapes::default(), &reference, &tested);
+            }
+            #[test]
+            fn lwe_matrix_decrypt() {
+                use ::poulpy_hal::{layouts::Module, test_suite::TestParams};
+                use $crate::test_suite::parity::{ParityShapes, test_lwe_matrix_decrypt_parity};
+                let params: TestParams = $params;
+                let reference = Module::<$backend_ref>::new(params.size as u64);
+                let tested = Module::<$backend_test>::new({
+                    #[allow(unused_mut)]
+                    let mut size = params.size;
+                    $( size = $test_size; )?
+                    size
+                } as u64);
+                test_lwe_matrix_decrypt_parity(&params, &ParityShapes::default(), &reference, &tested);
+            }
+        }
+    };
+    (
+        mod $name:ident,
+        backend_ref = $backend_ref:ty,
+        backend_test = $backend_test:ty,
+        ring = $ring:ty,
+        params = $params:expr
+        $(, test_size = $test_size:expr)? $(,)?
+    ) => {
+        mod $name {
+            $crate::core_encryption_parity_test_suite!(
+                @ring_tests backend_ref = $backend_ref,
+                backend_test = $backend_test,
+                ring = $ring,
+                params = $params
+                $(, test_size = $test_size)?
+            );
+        }
+    };
+    (
+        @ring_tests backend_ref = $backend_ref:ty,
+        backend_test = $backend_test:ty,
+        ring = $ring:ty,
+        params = $params:expr
+        $(, test_size = $test_size:expr)?
+    ) => {
+        #[test]
+        fn glwe_encrypt_degree_mismatch() {
+            $crate::test_suite::encryption::test_glwe_encrypt_degree_mismatch::<$backend_test, $ring>();
+        }
+
+        #[test]
+        fn glwe_decrypt_degree_mismatch() {
+            $crate::test_suite::decryption::test_glwe_decrypt_degree_mismatch::<$backend_test, $ring>();
+        }
+
+        #[test]
+        fn glwe_encryption() {
+            use ::poulpy_hal::{layouts::Module, test_suite::TestParams};
+            use $crate::test_suite::parity::{ParityShapes, test_glwe_encryption_parity};
+            let params: TestParams = $params;
+            let reference = Module::<$backend_ref>::new(params.size as u64);
+            let tested = Module::<$backend_test>::new({
+                #[allow(unused_mut)]
+                let mut size = params.size;
+                $( size = $test_size; )?
+                size
+            } as u64);
+            test_glwe_encryption_parity::<_, _, $ring>(&params, &ParityShapes::default(), &reference, &tested);
+        }
+
+        #[test]
+        fn key_encryption() {
+            use ::poulpy_hal::{layouts::Module, test_suite::TestParams};
+            use $crate::test_suite::parity::{ParityShapes, test_key_encryption_parity};
+            let params: TestParams = $params;
+            let reference = Module::<$backend_ref>::new(params.size as u64);
+            let tested = Module::<$backend_test>::new({
+                #[allow(unused_mut)]
+                let mut size = params.size;
+                $( size = $test_size; )?
+                size
+            } as u64);
+            test_key_encryption_parity::<_, _, $ring>(&params, &ParityShapes::default(), &reference, &tested);
+        }
+
+        #[test]
+        fn lwe_encryption() {
+            use ::poulpy_hal::{layouts::Module, test_suite::TestParams};
+            use $crate::test_suite::parity::{ParityShapes, test_lwe_encryption_parity};
+            let params: TestParams = $params;
+            let reference = Module::<$backend_ref>::new(params.size as u64);
+            let tested = Module::<$backend_test>::new({
+                #[allow(unused_mut)]
+                let mut size = params.size;
+                $( size = $test_size; )?
+                size
+            } as u64);
+            test_lwe_encryption_parity::<_, _, $ring>(&params, &ParityShapes::default(), &reference, &tested);
+        }
+    };
 }

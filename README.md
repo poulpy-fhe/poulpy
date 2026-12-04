@@ -131,7 +131,7 @@ A family macro and a handwritten implementation of the same trait are mutually
 exclusive. Use individual family macros when customizing a core backend, and
 validate its implementations with the shared conformance tests. The
 [core backend guide](poulpy-core/docs/core-contracts.md) explains reference
-forwarding, derived defaults, scratch requirements and controlled sampling.
+forwarding, derived defaults, scratch requirements and the sampling laws.
 
 See `poulpy-cpu-portable` for a complete implementation of all five steps. Its
 [compiled override example](backends/poulpy-cpu-portable/src/tests/delegating_backend.rs)
@@ -148,7 +148,7 @@ A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` sh
 
 * `core_backend_test_suite!` checks scheme correctness by encrypting, operating, decrypting and comparing residual noise against the analytic bound. Verification reads coefficients, so it is host-only.
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
-* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair with identical sampled inputs. Backends that follow the sampling laws of `poulpy-hal` draw them from the same seeds; optional controlled-sampling support handles a backend whose draws differ.
+* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 
@@ -198,8 +198,7 @@ also registers `ckks_determinism_test_suite!` on the standard ring, which checks
 setup constants in `f64`, `f32` and `Quad` against frozen fixtures, and every CPU backend type
 `conjugate_invariant_determinism_test_suite!`, which checks its conjugate-invariant encodings. Portable encoding
 and DFT matrix/evaluation parity also exercise `f32`. Native CI and optional
-QEMU runs include the `ckks_parity` groups, including controlled-sampling
-encryption. See
+QEMU runs include the `ckks_parity` groups, including encryption. See
 [implementing a CKKS backend](schemes/poulpy-ckks/docs/ckks-contracts.md).
 
 Run portable CKKS parity, the full conformance suite, or the
@@ -265,7 +264,7 @@ poulpy-cpu-oracle = {git = "https://github.com/poulpy-fhe/poulpy", rev = "<rev>"
 MHE runs its functional suite (`mhe_backend_test_suite!`) on the oracle and the
 portable serial types, and every type selecting MHE registers bit-exact parity
 through `mhe_parity_test_suite!`: the portable types against
-`ControlledSamplingFFT64Oracle`, the portable Rayon types against their serial
+`FFT64Oracle`, the portable Rayon types against their serial
 base, and the two oracle families against each other, both ways. See
 [implementing multiparty operations](poulpy-mhe/docs/mhe-contracts.md).
 

@@ -42,9 +42,6 @@ mod ring;
 mod sampling;
 mod zq;
 
-#[cfg(feature = "enable-core")]
-pub mod test_suite;
-
 #[cfg(test)]
 mod tests;
 

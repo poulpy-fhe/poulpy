@@ -7,10 +7,9 @@
 //!
 //! Arithmetic fixtures use arbitrary canonical coefficients to stress carries,
 //! widths and poisoned outputs. Mutation variants and each backend's advertised
-//! scratch are checked independently. Encryption tests require identical realized
-//! draws: backends that follow the sampling laws of [`poulpy_hal::api`] draw them
-//! from the same seeds, and a backend whose draws differ runs under the optional
-//! controlled-sampling adapter.
+//! scratch are checked independently. Encryption tests compare the pair on the
+//! same seeds, as [`core_encryption_parity_test_suite!`](crate::core_encryption_parity_test_suite)
+//! arranges.
 //!
 //! The [`super::noise`] suite additionally checks scheme noise bounds. Backend
 //! crates register these contract suites for their supported implementations.
@@ -36,7 +35,6 @@ macro_rules! assert_glwe_eq {
 
 mod automorphism;
 mod coarsened;
-pub mod controlled_sampling;
 mod conversion;
 mod digits;
 mod encryption;

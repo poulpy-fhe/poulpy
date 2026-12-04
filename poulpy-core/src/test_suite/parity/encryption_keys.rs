@@ -1,4 +1,4 @@
-//! Evaluation-key and gadget encryption compositions with controlled sampling.
+//! Evaluation-key and gadget encryption compositions on the same seeds.
 use super::encryption::{EncryptionParityBackend, Snapshot, assert_fresh_noise, secret, source_snapshot};
 use super::{ParityShapes, poisoned_scratch};
 use crate::oep::{LWEKeyDecompressionImpl, LWEKeyEncryptionImpl};

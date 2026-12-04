@@ -411,9 +411,8 @@ where
     }
 }
 
-/// Checks randomized lifecycle overrides against the callable algorithm using
-/// the *same* backend's selected samplers, so this probe makes no assumption that
-/// unrelated backends draw identical ciphertexts from equal seeds.
+/// Checks randomized lifecycle overrides against the callable algorithm on the
+/// same backend, from the same seeds.
 pub fn test_lifecycle_reference<BE: ParityBackend>(module: &Module<BE>)
 where
     Module<BE>: BDDKeyEncryptSk<CGGI, BE>

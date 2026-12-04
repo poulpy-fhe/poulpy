@@ -1,6 +1,6 @@
 //! Downstream specialization probes: reference families remain available while
 //! polynomial kernels and EvalMod independently select execution and scratch.
-use crate::hal_impl::delegating_backend::DifferentSamplingFFT64Portable as OverrideBackend;
+use crate::hal_impl::delegating_backend::CKKSOverrideFFT64 as OverrideBackend;
 use poulpy_ckks::api::{BSGSPolynomialInfos, CKKSCopyOps, CKKSEvalModOps, CKKSPolynomialEvaluationOps, PowerBasisHelper};
 use poulpy_ckks::layouts::eval_mod::EvalMod;
 use poulpy_ckks::layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc, CKKSPlaintextOwned};
@@ -36,6 +36,8 @@ use poulpy_hal::api::ModuleN;
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, HostBytesBackend, Module, ScratchArena, Standard};
 use poulpy_hal::source::Source;
 use std::cell::{Cell, RefCell};
+crate::impl_sampling_host!(OverrideBackend, fft64);
+
 thread_local! {
  static FACTORED_CALLS: Cell<usize> = const { Cell::new(0) };
  static FACTORED_EXTRA: Cell<usize> = const { Cell::new(FACTORED_EXTRA_DEFAULT) };

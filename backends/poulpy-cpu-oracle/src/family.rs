@@ -1,17 +1,9 @@
-//! What distinguishes the two oracles: the transform, its word types, the
-//! arithmetic on transformed words and the sampler of the secret and noise laws.
-//! Everything else is shared.
+//! What distinguishes the two oracles: the transform, its word types and the
+//! arithmetic on transformed words. Everything else is shared.
 
 use std::{fmt::Debug, hash::Hash};
 
-use poulpy_hal::{
-    layouts::{BigWord, DftWord, ZnxViewMut},
-    prng::PRNG,
-    sampling::{Distribution, Noise},
-    source::PrivateSeed,
-};
-
-use crate::sampling::{add_noise, secret_model};
+use poulpy_hal::layouts::{BigWord, DftWord};
 
 /// Integer word of the coefficient and big layouts, with wrapping arithmetic.
 pub trait Int: Copy + Default + Eq + Debug + Send + Sync + 'static + From<i64> + Into<i128> {
@@ -91,35 +83,6 @@ pub trait DFTFamily: Copy + Eq + Hash + Debug + Send + Sync + 'static {
 
     /// `res *= a` on conjugate-invariant spectra, slot by slot.
     fn ci_mul_assign(res: &mut [Self::Dft], a: &[Self::Dft]);
-
-    /// Writes into `res` the secret that `dist` and `seed` fix under `P` at degree `res.len()`. The default draws
-    /// with the model of the sampling laws.
-    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: &PrivateSeed) {
-        res.copy_from_slice(&secret_model::<P>(dist, seed, res.len()));
-    }
-
-    /// Adds to column `col` of the coefficient layout `res` the noise that `noise` and `seed` fix under `P`, as
-    /// digits at radix `base2k` down to precision `k`. The default draws with the model of the sampling laws.
-    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
-    where
-        R::Scalar: Int,
-    {
-        add_noise::<P, R>(base2k, k, res, col, noise, seed);
-    }
-
-    /// [`Self::sample_noise`] on the big coefficient layout.
-    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(
-        base2k: usize,
-        k: usize,
-        res: &mut R,
-        col: usize,
-        noise: Noise,
-        seed: &PrivateSeed,
-    ) where
-        R::Scalar: Int,
-    {
-        add_noise::<P, R>(base2k, k, res, col, noise, seed);
-    }
 }
 
 /// `bitrev(i)` over `bits` bits.

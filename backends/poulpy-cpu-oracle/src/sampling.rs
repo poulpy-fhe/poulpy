@@ -64,7 +64,7 @@ fn threshold(p: f64) -> Option<u64> {
 
 /// The coefficients the law of `dist` gives a column of degree `n` under `seed`, the seed a backend receives, for a
 /// `dist` that [`Distribution::check_fill`] accepts at degree `n`.
-pub(crate) fn secret_model<P: PRNG>(dist: Distribution, seed: &PrivateSeed, n: usize) -> Vec<i64> {
+fn secret_model<P: PRNG>(dist: Distribution, seed: &PrivateSeed, n: usize) -> Vec<i64> {
     let mut s = vec![0i64; n];
     match dist {
         Distribution::TernaryProb(p) => {
@@ -316,14 +316,8 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig>
 
 // The oracle draws with the model of the sampling laws, on big integers, and places each integer as balanced
 // digits. It shares no sampling code with the production kernels. Its arguments have passed `Noise::check_add`.
-pub(crate) fn add_noise<P: PRNG, R: ZnxViewMut>(
-    base2k: usize,
-    k: usize,
-    res: &mut R,
-    col: usize,
-    noise: Noise,
-    seed: &PrivateSeed,
-) where
+fn add_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
+where
     R::Scalar: Int,
 {
     let active = k.div_ceil(base2k);
@@ -342,8 +336,8 @@ pub(crate) fn add_noise<P: PRNG, R: ZnxViewMut>(
     }
 }
 
-// Safety: each family draws by the sampling laws, or copies the draws of a backend that does, and writes only the
-// selected column and the limbs below the precision, after the checks every sampler makes.
+// Safety: the oracle draws by the sampling laws and writes only the selected column and the limbs below the
+// precision, after the checks every sampler makes.
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {
     fn scalar_znx_fill_distribution(
         _module: &Module<Self>,
@@ -353,7 +347,8 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         seed: &PrivateSeed,
     ) {
         dist.check_fill(res, res_col);
-        F::sample_secret::<P>(res.at_mut(res_col, 0), dist, seed);
+        let n = res.n();
+        res.at_mut(res_col, 0).copy_from_slice(&secret_model::<P>(dist, seed, n));
     }
 
     fn vec_znx_add_noise(
@@ -366,7 +361,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
-        F::sample_noise::<P, _>(base2k, k, res, res_col, noise, seed);
+        add_noise::<P, _>(base2k, k, res, res_col, noise, seed);
     }
 
     fn vec_znx_big_add_noise(
@@ -379,6 +374,6 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
-        F::sample_big_noise::<P, _>(base2k, k, res, res_col, noise, seed);
+        add_noise::<P, _>(base2k, k, res, res_col, noise, seed);
     }
 }

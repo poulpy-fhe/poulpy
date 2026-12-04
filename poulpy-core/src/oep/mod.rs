@@ -88,8 +88,8 @@
 //! and metadata with a caller-selected validated backend, allowing one backend
 //! to bootstrap another through transitive validation.
 //! Each backend prepares its own objects and uses its own advertised scratch
-//! budget. A backend whose draws are not those the sampling laws fix is
-//! compared on controlled sampled values.
+//! budget. Encryption is compared on the same seeds, from which the sampling
+//! laws of [`poulpy_hal::api`] give modules of the same PRNG the same draws.
 
 mod automorphism;
 mod ci_conversion;

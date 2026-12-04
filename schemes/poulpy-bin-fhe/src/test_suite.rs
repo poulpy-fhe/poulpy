@@ -357,7 +357,7 @@ macro_rules! bin_fhe_parity_test_suite {
 }
 
 /// Checks selected randomized key operations against the callable references on
-/// one backend, using the same sampler on both paths. This suite additionally
+/// one backend, from the same seeds. This suite additionally
 /// requires the reference bodies' lower-layer capabilities; the paired suite
 /// does not impose them on replacements.
 #[macro_export]
