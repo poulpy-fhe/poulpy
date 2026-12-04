@@ -152,9 +152,8 @@ appropriate. Diagonals sit at the degree of their period on every backend, below
 a backend's minimum degree too, so their storage compares as is. The tested buffers remain opaque; the harness uses explicit
 transfers instead of `HostDataRef`/`HostDataMut` bounds.
 
-Encryption parity needs identical realized random draws. Backends that follow
-the sampling laws of `poulpy-hal` draw them from the same seeds; a backend whose
-draws differ is compared through a controlled-sampling comparison adapter. The
+Encryption parity compares the pair on the same seeds: by the sampling laws of
+`poulpy-hal`, modules of the same PRNG draw the same values from a seed. The
 sampling tests of `poulpy-hal` and the independent mathematical conformance
 suite run separately.
 

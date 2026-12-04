@@ -178,9 +178,6 @@ poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     poulpy_ckks::test_suite::BASE52_PARAMS_F64
 );
 
-#[cfg(feature = "enable-ckks")]
-mod ckks_comparison;
-
 /// The names of this crate's backends before it was renamed from `poulpy-cpu-ref`.
 #[deprecated(note = "renamed to `FFT64Portable`")]
 pub type FFT64Ref = FFT64Portable;

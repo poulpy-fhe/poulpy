@@ -59,8 +59,8 @@ Each backend prepares its own keys and allocates its own
 advertised scratch budget; tests compare integer results and metadata, never
 opaque prepared bytes. Secrets and noise are drawn by the sampling operations of
 `poulpy-hal`, whose laws fix the values a seed gives, and its sampling suite
-tests them. Encryption composition parity compares backends that follow the laws
-directly, and uses controlled sampled inputs for a backend whose draws differ.
+tests them. Encryption composition parity compares the pair directly, on the
+same seeds.
 
 ## Layouts
 
@@ -181,15 +181,12 @@ module.ggsw_automorphism(...);
 ## Tests
 
 Shared backend conformance suites are available in [`src/test_suite`](./src/test_suite).
-Concrete backend crates instantiate the noise/sampling suite through
+Concrete backend crates instantiate the noise suite through
 `core_backend_test_suite!` and deterministic parity through
 `core_parity_test_suite!`. Encryption parity uses
 `core_encryption_parity_test_suite!`. Both parity macros accept explicit
 `backend_ref` and `backend_test` types, and `core_parity_test_suite!` runs on
 the conjugate-invariant ring with `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
-Core also supplies optional [controlled-sampling support](src/test_suite/parity/controlled_sampling.rs) for
-comparisons with a backend whose draws are not those the sampling laws fix. Callers supply any
-sampling adapters needed by their selected pair.
 The [backend guide](docs/core-contracts.md) describes the implementation and
 testing requirements.
 

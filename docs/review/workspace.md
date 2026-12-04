@@ -131,7 +131,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 ## Tests
 
 - **Suites live in the owning crate.** A test of a library operation is a backend-generic `pub fn test_*` in its crate's `test_suite`, which backends instantiate through registration macros, never a per-backend copy. A new suite test joins every registration list; an unregistered one is dead.
-- **Model and parity.** A new operation has a functional test against its mathematical or noise model, not against the reference, and a parity registration on every backend type implementing it. Parity prepares independently on each backend and compares canonical coefficients, metadata and flag after transfer, the tested backend staying opaque.
+- **Model and parity.** A new operation has a functional test against its mathematical or noise model, not against the reference, and a parity registration on every backend type implementing it. Parity prepares independently on each backend, runs a randomized operation under test from the same seeds on both, and compares canonical coefficients, metadata and flag after transfer, the tested backend staying opaque.
 - **Exact scratch budgets.** Each implementation runs on exactly its own query's bytes, poisoned, and is refused at entry one byte below.
 - **Refusals are tested.** Each rejection, one a fix adds included, has a firing test that pins its message, or its typed variant and `op`, never `Display` text, and checks that outputs, `&mut` inputs and sources are unchanged.
 - **Variants against their definition.** A variant defined through another form (`_assign`, prepared, fused, summed) is checked bit for bit against it, and tests reach every algorithm path and runtime branch.

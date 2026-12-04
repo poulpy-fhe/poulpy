@@ -281,6 +281,18 @@ mod core {
         crate::NTT4x30PortableRayon,
         reference = poulpy_cpu_portable::NTT4x30Portable
     );
+
+    poulpy_core::core_encryption_parity_test_suite!(
+        mod encryption_fft64,
+        backend_ref = poulpy_cpu_portable::FFT64Portable,
+        backend_test = crate::FFT64PortableRayon,
+    );
+
+    poulpy_core::core_encryption_parity_test_suite!(
+        mod encryption_ntt4x30,
+        backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+        backend_test = crate::NTT4x30PortableRayon,
+    );
 }
 
 #[cfg(feature = "enable-ckks")]
@@ -498,6 +510,13 @@ mod ckks {
             factored_polynomial => poulpy_ckks::test_suite::parity::test_eval_poly_factored_parity,
             replicated => poulpy_ckks::test_suite::parity::test_replicated_parity,
         }
+    }
+
+    poulpy_ckks::ckks_encryption_parity_test_suite! {
+        mod parity_fft64_encryption,
+        backend_ref = poulpy_cpu_portable::FFT64Portable,
+        backend_test = crate::FFT64PortableRayon,
+        params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
     }
 
     poulpy_ckks::ckks_encryption_parity_test_suite! {

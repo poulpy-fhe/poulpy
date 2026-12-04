@@ -175,10 +175,9 @@ reference-body/override regressions are separate tests.
 comparisons and requires the lower-layer capabilities of those reference bodies.
 
 Fixtures upload identical coefficients and raw key material and prepare each
-side independently. Equal random seeds do not imply equal draws across
-samplers: encryption reference checks use one backend's sampler on both paths,
-and cross-backend execution shares realized key material. The independent
-correctness suite remains necessary alongside differential checks.
+side independently. Encryption reference checks run both paths on one backend,
+from the same seeds. The independent correctness suite remains necessary
+alongside differential checks.
 
 Register the entire shared suite beside every supported backend opt-in, so new
 suite cases automatically run for every registered backend. Runtime selection

@@ -12,8 +12,7 @@ mod vec_znx_big;
 mod svp;
 #[macro_use]
 mod vec_znx_dft;
-#[macro_use]
-#[cfg(any(all(test, feature = "enable-core"), feature = "enable-test-suite"))]
+#[cfg(all(test, feature = "enable-core"))]
 pub(crate) mod delegating_backend;
 
 include!("hal_impl/bindings.rs");

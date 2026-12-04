@@ -312,10 +312,9 @@ that of a test of standard-only or cross-ring operations, or of one fixing the
 standard ring, which takes no ring:
 `test_glwe_rotate_parity::<BR, BT>`.
 
-Encryption parity requires identical sampled inputs. Backends that follow the
-[sampling laws](#sampling-laws) draw the same values from a seed and are
-compared directly; a backend whose draws differ uses the optional
-[controlled-sampling support](../src/test_suite/parity/controlled_sampling.rs).
+Encryption parity compares the pair on the same seeds: by the
+[sampling laws](#sampling-laws), modules of the same PRNG draw the same values
+from a seed.
 
 ## Running the tests
 

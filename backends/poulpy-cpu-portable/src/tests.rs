@@ -957,8 +957,6 @@ fn test_hal_serialization_fft64_portable() {
 #[test]
 fn test_glwe_public_key_rank1_golden() {
     use poulpy_core::test_suite::noise::encryption::glwe_public_key_rank1_digests;
-    use poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples;
-    use poulpy_cpu_oracle::test_suite::{ControlledSamplingFFT64Oracle, ControlledSamplingNTT4x30Oracle};
     // Pins the sampling laws and the PNM3 component-noise wire format.
     // Digests cover the public key, encryption of a message, and encryption of zero.
     const FFT64: [u64; 3] = [15095707724385889987, 12624599486200214339, 5783121546205935766];
@@ -970,13 +968,6 @@ fn test_glwe_public_key_rank1_golden() {
         ),
         (FFT64, NTT4X30)
     );
-    let fft_oracle = with_backend_samples(Module::<FFT64Portable>::new(256), |_| {
-        glwe_public_key_rank1_digests::<_, Standard>(&Module::<ControlledSamplingFFT64Oracle>::new(256), 17)
-    });
-    let ntt_oracle = with_backend_samples(Module::<NTT4x30Portable>::new(256), |_| {
-        glwe_public_key_rank1_digests::<_, Standard>(&Module::<ControlledSamplingNTT4x30Oracle>::new(256), 52)
-    });
-    assert_eq!((fft_oracle, ntt_oracle), (FFT64, NTT4X30));
 }
 
 #[cfg(feature = "enable-core")]
@@ -1719,14 +1710,14 @@ mod canonical_precision_tests {
 #[cfg(feature = "enable-core")]
 poulpy_core::core_encryption_parity_test_suite!(
     mod core_encryption_fft64portable,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
     backend_test = crate::FFT64Portable,
 );
 
 #[cfg(feature = "enable-core")]
 poulpy_core::core_encryption_parity_test_suite!(
     mod core_encryption_ntt4x30portable,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
     backend_test = crate::NTT4x30Portable,
 );
 
@@ -1735,7 +1726,7 @@ poulpy_core::core_encryption_parity_test_suite!(
 #[cfg(feature = "enable-core")]
 poulpy_core::core_encryption_parity_test_suite!(
     mod core_encryption_sub_degree_fft64portable,
-    backend_ref = poulpy_cpu_oracle::test_suite::ControlledSamplingFFT64Oracle,
+    backend_ref = poulpy_cpu_oracle::FFT64Oracle,
     backend_test = crate::FFT64Portable,
     params = TestParams { size: 1<<7, n: 1<<7, base2k: 12 },
     test_size = 1<<8,
