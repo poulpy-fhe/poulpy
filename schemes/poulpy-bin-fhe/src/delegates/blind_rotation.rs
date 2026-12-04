@@ -6,7 +6,10 @@ use crate::blind_rotation::{
 };
 use crate::oep::*;
 use poulpy_core::{GetDistribution, layouts::*};
-use poulpy_hal::{layouts::*, source::Source};
+use poulpy_hal::{
+    layouts::*,
+    source::{PublicSeed, Source},
+};
 
 impl<BRA: BlindRotationAlgo, BE: BlindRotationExecuteImpl<BRA>> BlindRotationExecute<BRA, BE> for Module<BE> {
     fn blind_rotation_execute_tmp_bytes<G, B>(
@@ -74,7 +77,7 @@ impl<BRA: BlindRotationAlgo, BE: BlindRotationKeyCompressedEncryptSkImpl<BRA>> B
         res: &mut BlindRotationKeyCompressed<BE::OwnedBuf, BRA, BE::ZnxWord>,
         sk_lwe: &S0,
         sk_glwe: &S1,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

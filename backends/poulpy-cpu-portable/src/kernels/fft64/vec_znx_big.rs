@@ -1,6 +1,6 @@
 use crate::layouts::VecZnxBigBackendMut;
 use crate::layouts::VecZnxBigBackendRef;
-use poulpy_hal::{prng::PRNG, sampling::Noise, source::SecretSeed};
+use poulpy_hal::{prng::PRNG, sampling::Noise, source::PrivateSeed};
 
 use crate::{
     kernels::{
@@ -155,7 +155,7 @@ pub fn vec_znx_big_add_noise_portable<P: PRNG, R, BE, Rg: Ring>(
     res: &mut R,
     res_col: usize,
     noise: Noise,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
 ) where
     BE: Backend<BigWord = i64, ZnxWord = i64>,
     for<'a> BE::BufMut<'a>: HostDataMut,

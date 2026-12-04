@@ -67,16 +67,18 @@ where
             assert_short_scratch_panics::<BE>(
                 gen_bytes,
                 "insufficient scratch for compressed GLWE public key generation",
-                |s| module.mhe_glwe_public_key_share_gen(dst, &parties[0].1, SEEDS[0], &mut source_xe, s),
+                |s| module.mhe_glwe_public_key_share_gen(dst, &parties[0].1, SEEDS[0].into(), &mut source_xe, s),
             );
             assert!(*dst == before);
             assert_eq!(source_xe.next_i64(), Source::new([70u8; 32]).next_i64());
         }
         with_scratch::<BE, _>(gen_bytes, |s| {
-            module.mhe_glwe_public_key_share_gen(dst, &parties[i].1, SEEDS[0], &mut Source::new([70 + i as u8; 32]), s)
+            module.mhe_glwe_public_key_share_gen(dst, &parties[i].1, SEEDS[0].into(), &mut Source::new([70 + i as u8; 32]), s)
         });
     }
-    share.seed_mut()[RANK.as_usize() - 1][0] ^= 1;
+    let mut flipped = *share.seed_mut()[RANK.as_usize() - 1].as_bytes();
+    flipped[0] ^= 1;
+    share.seed_mut()[RANK.as_usize() - 1] = flipped.into();
     let unchanged = acc.clone();
     super::fixtures::assert_panics_with("invalid aggregation: seeds differ", || {
         module.mhe_glwe_public_key_share_aggregate(&mut acc, &share);
@@ -179,7 +181,7 @@ where
             module.glwe_secret_prepare(&mut prepared, &sk);
             let dst = if i == 0 { &mut aggregate } else { &mut share };
             with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&key_layout), |s| {
-                module.mhe_glwe_public_key_share_gen(dst, &prepared, SEEDS[0], &mut Source::new([110 + i as u8; 32]), s)
+                module.mhe_glwe_public_key_share_gen(dst, &prepared, SEEDS[0].into(), &mut Source::new([110 + i as u8; 32]), s)
             });
             if i > 0 {
                 module.mhe_glwe_public_key_share_aggregate(&mut aggregate, &share);
@@ -294,7 +296,11 @@ where
                         let trial: Vec<Secret<BE>> = (0..parties)
                             .map(|_| {
                                 let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(RANK);
-                                module.glwe_secret_fill_ternary_prob(&mut sk, second, &mut Source::new(trial_seeds.new_seed()));
+                                module.glwe_secret_fill_ternary_prob(
+                                    &mut sk,
+                                    second,
+                                    &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
+                                );
                                 let mut prepared: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
                                 module.glwe_secret_prepare(&mut prepared, &sk);
                                 (sk, prepared)
@@ -305,17 +311,17 @@ where
                             module.glwe_public_key_generate(
                                 &mut trial_pk,
                                 &trial[0].1,
-                                &mut Source::new(trial_seeds.new_seed()),
-                                &mut Source::new(trial_seeds.new_seed()),
+                                &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
+                                &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
                                 &mut scratch.borrow(),
                             );
                         } else {
-                            let common = trial_seeds.new_seed();
+                            let common = trial_seeds.new_public_seed();
                             let mut acc = module.mhe_glwe_public_key_share_alloc_from_infos(&key_layout);
                             let mut share = module.mhe_glwe_public_key_share_alloc_from_infos(&key_layout);
                             for (i, (_, sk)) in trial.iter().enumerate() {
                                 let dst = if i == 0 { &mut acc } else { &mut share };
-                                let mut source_share = Source::new(trial_seeds.new_seed());
+                                let mut source_share = Source::new(*trial_seeds.new_public_seed().as_bytes());
                                 with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&key_layout), |s| {
                                     module.mhe_glwe_public_key_share_gen(dst, sk, common, &mut source_share, s)
                                 });
@@ -547,7 +553,7 @@ where
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
         "invalid secret: a public key share needs a samplable distribution",
-        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0], &mut source_xe, s),
+        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
     assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
@@ -584,7 +590,7 @@ where
         let before = res.clone();
         let mut source_xe = Source::new([10u8; 32]);
         assert_refuses_with::<BE>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout), expected, |s| {
-            module.mhe_glwe_public_key_share_gen(&mut res, sk, SEEDS[0], &mut source_xe, s)
+            module.mhe_glwe_public_key_share_gen(&mut res, sk, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(res == before);
         assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
@@ -599,7 +605,7 @@ where
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
         "invalid share: degree differs from the module's",
-        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0], &mut source_xe, s),
+        |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
     assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());

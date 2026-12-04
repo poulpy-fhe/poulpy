@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{
@@ -26,7 +26,7 @@ impl<BE: Backend + MHEGLWESwitchingKeyProtocolImpl> MHEGLWESwitchingKeyProtocol<
         res: &mut MHEGLWESwitchingKeyShareOwned<BE>,
         sk_in: &S1,
         sk_out: &S2,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -73,7 +73,7 @@ impl<BE: Backend + MHEGLWEAutomorphismKeyProtocolImpl> MHEGLWEAutomorphismKeyPro
         res: &mut MHEGLWEAutomorphismKeyShareOwned<BE>,
         p: i64,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

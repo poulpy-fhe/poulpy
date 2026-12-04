@@ -11,7 +11,7 @@ use poulpy_hal::{
     layouts::ZnxViewMut,
     prng::{PRNG, STREAM_CHUNK},
     sampling::Noise,
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 // floor(2^128 P(|z| <= i)), for the exact binary64 value 3.2, truncated at
@@ -452,7 +452,7 @@ fn scan_table_batch(table: &[u128], high: &[i64; TABLE_BATCH], low: &[i64; TABLE
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64", test))]
 #[inline(always)]
-fn add_table_vectorizable<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &SecretSeed) {
+fn add_table_vectorizable<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &PrivateSeed) {
     for (c, chunk) in res.chunks_mut(STREAM_CHUNK).enumerate() {
         let mut source = P::stream(seed, c as u64);
         for batch in chunk.chunks_mut(TABLE_BATCH) {
@@ -473,12 +473,12 @@ fn add_table_vectorizable<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, ta
 // table, so CPU feature selection cannot change a backend's seeded output.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-unsafe fn add_table_avx2<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &SecretSeed) {
+unsafe fn add_table_avx2<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &PrivateSeed) {
     add_table_vectorizable::<P, W>(res, shift, table, seed);
 }
 
 #[cfg(any(not(target_arch = "aarch64"), test))]
-fn add_table_scalar<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &SecretSeed) {
+fn add_table_scalar<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &PrivateSeed) {
     for (c, chunk) in res.chunks_mut(STREAM_CHUNK).enumerate() {
         let mut source = P::stream(seed, c as u64);
         for batch in chunk.chunks_mut(TABLE_BATCH) {
@@ -495,7 +495,7 @@ fn add_table_scalar<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &
     }
 }
 
-fn add_table<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &SecretSeed) {
+fn add_table<P: PRNG, W: NoiseWord>(res: &mut [W], shift: usize, table: &[u128], seed: &PrivateSeed) {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("avx2") {
         // Safety: the complete function is guarded by runtime ISA detection.
@@ -540,7 +540,7 @@ fn add_by_limb<P: PRNG, R: ZnxViewMut>(
     res: &mut R,
     col: usize,
     limbs: Range<usize>,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
     mut digits: impl FnMut(usize, &mut P, &mut [i64]),
 ) where
     R::Scalar: NoiseWord,
@@ -611,7 +611,7 @@ fn add_uniform<P: PRNG, R: ZnxViewMut>(
     size: usize,
     shift: usize,
     bits: usize,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
 ) where
     R::Scalar: NoiseWord,
 {
@@ -678,7 +678,7 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
     res: &mut R,
     col: usize,
     noise: Noise,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
 ) where
     R::Scalar: NoiseWord,
 {
@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn table_probability_mass_function() {
-        let mut source = ChaCha8::stream(&SecretSeed::from([31; 32]), 0);
+        let mut source = ChaCha8::stream(&PrivateSeed::from([31; 32]), 0);
         assert_pmf(3.2, 19, || {
             let u = u128::from(source.next_u64()) << 64 | u128::from(source.next_u64());
             scan_table(&ENCRYPTION_CDT, u, source.next_u64() & 1)
@@ -799,14 +799,14 @@ mod tests {
     fn rejection_probability_mass_functions() {
         for (sigma, bound) in [(4.0, 24), (3.2, 19)] {
             let gaussian = RejectionGaussian::<UBig>::new(sigma).unwrap();
-            let mut source = ChaCha8::stream(&SecretSeed::from([43; 32]), 0);
+            let mut source = ChaCha8::stream(&PrivateSeed::from([43; 32]), 0);
             assert_pmf(sigma, bound, || i64::try_from(signed(gaussian.sample(&mut source))).unwrap());
         }
         assert!(RejectionGaussian::<u128>::new(3.2).is_none());
         assert!(RejectionGaussian::<u128>::new(2f64.powi(29)).is_some());
         assert!(RejectionGaussian::<u128>::new(2f64.powi(31)).is_none());
         let gaussian = RejectionGaussian::<u128>::new(4.0).unwrap();
-        let mut source = ChaCha8::stream(&SecretSeed::from([43; 32]), 0);
+        let mut source = ChaCha8::stream(&PrivateSeed::from([43; 32]), 0);
         assert_pmf(4.0, 24, || i64::try_from(signed(gaussian.sample(&mut source))).unwrap());
     }
 
@@ -841,8 +841,8 @@ mod tests {
         for len in [1, 7, 64, 193, 600] {
             let mut scalar = vec![7i64; len];
             let mut vector = scalar.clone();
-            add_table_scalar::<ChaCha8, _>(&mut scalar, 3, &ENCRYPTION_CDT, &SecretSeed::from([51; 32]));
-            add_table::<ChaCha8, _>(&mut vector, 3, &ENCRYPTION_CDT, &SecretSeed::from([51; 32]));
+            add_table_scalar::<ChaCha8, _>(&mut scalar, 3, &ENCRYPTION_CDT, &PrivateSeed::from([51; 32]));
+            add_table::<ChaCha8, _>(&mut vector, 3, &ENCRYPTION_CDT, &PrivateSeed::from([51; 32]));
             assert_eq!(scalar, vector);
         }
     }
@@ -852,8 +852,8 @@ mod tests {
         // `den * 2` overflows `u128`, and the first series test passes with
         // probability `num / den`.
         for (num, den) in [(u128::MAX, u128::MAX), (1 << 127, (1 << 127) + 1), (3 << 125, u128::MAX - 1)] {
-            let mut source = ChaCha8::stream(&SecretSeed::from([83; 32]), 0);
-            let mut replay = ChaCha8::stream(&SecretSeed::from([83; 32]), 0);
+            let mut source = ChaCha8::stream(&PrivateSeed::from([83; 32]), 0);
+            let mut replay = ChaCha8::stream(&PrivateSeed::from([83; 32]), 0);
             for _ in 0..10_000 {
                 assert_eq!(
                     bernoulli_exp_unit(&num, &den, &mut source),
@@ -883,7 +883,7 @@ mod tests {
                     &mut poulpy_hal::test_suite::vec_znx_backend_mut::<FFT64Portable, Standard>(&mut small),
                     0,
                     noise,
-                    &Source::new([17; 32]).new_secret_seed(),
+                    &Source::new([17; 32]).new_private_seed(),
                 );
                 ntt.vec_znx_big_add_noise(
                     base2k,
@@ -891,7 +891,7 @@ mod tests {
                     &mut wide.to_backend_mut(),
                     0,
                     noise,
-                    &Source::new([17; 32]).new_secret_seed(),
+                    &Source::new([17; 32]).new_private_seed(),
                 );
                 for limb in 0..size {
                     for index in 0..64 {

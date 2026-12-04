@@ -6,7 +6,7 @@ use crate::layouts::{
 };
 use crate::prng::PRNG;
 use crate::sampling::{Distribution, Noise};
-use crate::source::{SecretSeed, Source};
+use crate::source::{PrivateSeed, Source};
 
 /// Module construction extension point.
 ///
@@ -336,8 +336,8 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
     );
 
-    /// Fills `res[res_col]` from a stream seeded by one `source.new_seed()`, so every backend advances the caller's
-    /// source alike.
+    /// Fills `res[res_col]` from a stream seeded by the 32 bytes of one seed drawn from `source`, so every backend
+    /// advances the caller's source alike.
     fn vec_znx_fill_uniform_source(
         module: &Module<Self>,
         base2k: usize,
@@ -365,7 +365,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 }
 
@@ -382,7 +382,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 
     /// `vec_znx_add_noise` under `P`.
@@ -393,7 +393,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 
     /// `vec_znx_big_add_noise` under `P`.
@@ -404,7 +404,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 }
 
@@ -420,7 +420,7 @@ pub unsafe trait HalScalarZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 
     /// `res[res_col] = a[a_col](X^k)`. Default body: `scalar_znx_automorphism_derived`,
@@ -818,7 +818,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 }
 

@@ -229,7 +229,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
                         &mut ksk_compressed,
                         &sk_in,
                         &sk_out,
-                        seed_xa,
+                        seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&gglwe_infos))
                             .borrow(),
@@ -305,7 +305,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
             &mut ksk_compressed,
             &sk_in,
             &sk_out,
-            seed_xa,
+            seed_xa.into(),
             &mut source_xe,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
         );
@@ -377,7 +377,7 @@ pub fn test_gglwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBacken
                         &mut ksk_compressed,
                         &sk_in.data,
                         &sk_out_prepared,
-                        seed_xa,
+                        seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.gglwe_compressed_encrypt_sk_tmp_bytes(&gglwe_infos)).borrow(),
                     );

@@ -53,7 +53,7 @@ where
         poison_public_key_share::<BE>(dst);
         let mut source_xe = Source::new([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(layout), |scratch| {
-            module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0], &mut source_xe, scratch)
+            module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0].into(), &mut source_xe, scratch)
         });
         out.push(snapshot_public_key_share::<BE>("share", dst));
         out.push(snapshot_source("share source_xe", &mut source_xe));
@@ -97,7 +97,7 @@ where
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([40 + i as u8; 32]);
         with_scratch::<BR, _>(module_ref.mhe_glwe_public_key_share_gen_tmp_bytes(layout), |scratch| {
-            module_ref.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[1], &mut source_xe, scratch)
+            module_ref.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[1].into(), &mut source_xe, scratch)
         });
         if i > 0 {
             module_ref.mhe_glwe_public_key_share_aggregate(&mut acc, &share);

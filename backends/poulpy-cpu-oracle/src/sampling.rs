@@ -8,7 +8,7 @@ use poulpy_hal::{
     oep::HalSamplingImpl,
     prng::{PRNG, STREAM_CHUNK},
     sampling::{Distribution, Noise},
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 
 /// The 64-bit words `w64(S, 0), .., w64(S, count - 1)` of the stream `S` of chunk `c`, each from two 32-bit words,
 /// low word first.
-fn chunk_words<P: PRNG>(seed: &SecretSeed, c: usize, count: usize) -> Vec<u64> {
+fn chunk_words<P: PRNG>(seed: &PrivateSeed, c: usize, count: usize) -> Vec<u64> {
     let mut source = P::stream(seed, c as u64);
     (0..count)
         .map(|_| {
@@ -64,7 +64,7 @@ fn threshold(p: f64) -> Option<u64> {
 
 /// The coefficients the law of `dist` gives a column of degree `n` under `seed`, the seed a backend receives, for a
 /// `dist` that [`Distribution::check_fill`] accepts at degree `n`.
-pub(crate) fn secret_model<P: PRNG>(dist: Distribution, seed: &SecretSeed, n: usize) -> Vec<i64> {
+pub(crate) fn secret_model<P: PRNG>(dist: Distribution, seed: &PrivateSeed, n: usize) -> Vec<i64> {
     let mut s = vec![0i64; n];
     match dist {
         Distribution::TernaryProb(p) => {
@@ -199,7 +199,7 @@ fn cached_thresholds(sigma: f64) -> Rc<[u128]> {
     })
 }
 
-fn uniform<P: PRNG>(bits: usize, seed: &SecretSeed, n: usize) -> Vec<IBig> {
+fn uniform<P: PRNG>(bits: usize, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
     let m = bits.div_ceil(64);
     let mask = (UBig::ONE << bits) - UBig::ONE;
     let mut z = vec![IBig::ZERO; n];
@@ -217,7 +217,7 @@ fn uniform<P: PRNG>(bits: usize, seed: &SecretSeed, n: usize) -> Vec<IBig> {
     z
 }
 
-fn table_gaussian<P: PRNG>(sigma: f64, seed: &SecretSeed, n: usize) -> Vec<IBig> {
+fn table_gaussian<P: PRNG>(sigma: f64, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
     let thresholds = cached_thresholds(sigma);
     let mut z = vec![IBig::ZERO; n];
     for (c, chunk) in z.chunks_mut(STREAM_CHUNK).enumerate() {
@@ -279,7 +279,7 @@ fn large_gaussian<P: PRNG>(num: &UBig, den: &UBig, bound: &UBig, source: &mut P)
 /// # Panics
 ///
 /// Panics on an invalid `noise`.
-fn noise_model<P: PRNG>(noise: Noise, seed: &SecretSeed, n: usize) -> Vec<IBig> {
+fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig> {
     noise.validate();
     match noise {
         Noise::Uniform { bits } => uniform::<P>(bits, seed, n),
@@ -303,8 +303,14 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &SecretSeed, n: usize) -> Vec<IBig> 
 
 // The oracle draws with the model of the sampling laws, on big integers, and places each integer as balanced
 // digits. It shares no sampling code with the production kernels. Its arguments have passed `Noise::check_add`.
-pub(crate) fn add_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &SecretSeed)
-where
+pub(crate) fn add_noise<P: PRNG, R: ZnxViewMut>(
+    base2k: usize,
+    k: usize,
+    res: &mut R,
+    col: usize,
+    noise: Noise,
+    seed: &PrivateSeed,
+) where
     R::Scalar: Int,
 {
     let active = k.div_ceil(base2k);
@@ -331,7 +337,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         dist.check_fill(res, res_col);
         F::sample_secret::<P>(res.at_mut(res_col, 0), dist, seed);
@@ -344,7 +350,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         F::sample_noise::<P, _>(base2k, k, res, res_col, noise, seed);
@@ -357,7 +363,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         F::sample_big_noise::<P, _>(base2k, k, res, res_col, noise, seed);

@@ -519,7 +519,7 @@ where
             let (mut u, scratch_1) = scratch.take_scalar_znx_scratch(n, rank);
             let (mut u_dft, scratch_1) = scratch_1.take_vec_znx_dft_scratch(n, rank, 1);
             for l in 0..rank {
-                self.scalar_znx_fill_distribution(&mut u.to_backend_mut(), l, dist, &source_xu.new_secret_seed());
+                self.scalar_znx_fill_distribution(&mut u.to_backend_mut(), l, dist, &source_xu.new_private_seed());
                 self.vec_znx_dft_apply(
                     1,
                     0,
@@ -552,7 +552,7 @@ where
                             &mut ci_big,
                             0,
                             Noise::ENCRYPTION,
-                            &source_xe.new_secret_seed(),
+                            &source_xe.new_private_seed(),
                         );
                     }
 
@@ -697,7 +697,7 @@ where
             &mut c0.to_backend_mut(),
             0,
             Noise::ENCRYPTION,
-            &source_xe.new_secret_seed(),
+            &source_xe.new_private_seed(),
         );
 
         // c[0] += m if col = 0

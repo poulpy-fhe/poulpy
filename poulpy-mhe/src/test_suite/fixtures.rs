@@ -166,7 +166,7 @@ where
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([40 + i as u8; 32]);
-        module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0], &mut source_xe, &mut scratch.borrow());
+        module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0].into(), &mut source_xe, &mut scratch.borrow());
         assert_collective_metadata(dst, 1);
         if i > 0 {
             module.mhe_glwe_public_key_share_aggregate(&mut acc, &share);

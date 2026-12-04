@@ -4,7 +4,7 @@ use poulpy_hal::{
         Backend, Module, Ring, ScratchArena, Standard, scalar_znx_as_vec_znx_backend_mut_from_mut,
         scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::operand_degree;
@@ -30,7 +30,7 @@ pub trait GLWESwitchingKeyCompressedEncryptSkReference<BE: Backend, Rg: Ring = S
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -62,7 +62,7 @@ where
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

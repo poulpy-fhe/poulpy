@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::{MHEGLWEEncToShareShareOwned, MHEGLWEShareToEncShareOwned};
@@ -106,7 +106,7 @@ pub trait MHEGLWEShareToEncProtocol<BE: Backend> {
         res: &mut MHEGLWEShareToEncShareOwned<BE>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

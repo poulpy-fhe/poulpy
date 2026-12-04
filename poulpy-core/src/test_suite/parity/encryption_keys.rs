@@ -5,7 +5,7 @@ use crate::oep::{LWEKeyDecompressionImpl, LWEKeyEncryptionImpl};
 use crate::{ComponentNoise, Distribution, GetDistributionMut, api::*, layouts::*};
 use poulpy_hal::{
     layouts::{Backend, DataView, DataViewMut, Module, Ring, ScalarZnx, Standard},
-    source::Source,
+    source::{PublicSeed, Source},
     test_suite::TestParams,
 };
 
@@ -58,11 +58,11 @@ fn ggsw_snapshot<B: Backend, G: GGSWToBackendRef<B, Rg> + GGSWInfos, Rg: Ring>(l
         bytes,
     }
 }
-fn seeds_snapshot(label: &'static str, seeds: &[[u8; 32]]) -> Snapshot {
+fn seeds_snapshot(label: &'static str, seeds: &[PublicSeed]) -> Snapshot {
     Snapshot {
         label,
         metadata: vec![seeds.len()],
-        bytes: seeds.concat(),
+        bytes: seeds.iter().flat_map(|seed| *seed.as_bytes()).collect(),
     }
 }
 fn scalar<B: EncryptionParityBackend<Rg>, Rg: Ring>(
@@ -136,7 +136,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.glwe_secret_prepare(&mut skp, &sk);
         let mut e = Source::new([149; 32]);
         let mut a = Source::new([151; 32]);
-        let seed = [157; 32];
+        let seed: PublicSeed = [157; 32].into();
         let mut result = Vec::new();
         let pt = scalar(module, n, rank);
         let mut out = module.gglwe_alloc_from_infos(&key);
@@ -432,7 +432,7 @@ where
                     B::copy_host_to_view(data, bytemuck::cast_slice(&words));
                 }
                 for (i, seed) in compact.0.key.seed.iter_mut().enumerate() {
-                    *seed = [(i + 17) as u8; 32];
+                    *seed = [(i + 17) as u8; 32].into();
                 }
                 let seeds = compact.0.key.seed.clone();
                 let mut out = module.$plain(&$infos);

@@ -6,7 +6,7 @@ use poulpy_hal::{
     },
     prng::{ChaCha8, PRNGId},
     sampling::{Distribution, Noise, check_fill_uniform},
-    source::{SecretSeed, Source},
+    source::{PrivateSeed, Source},
 };
 
 use super::operand::{automorphism_map, column_mut, column_ref, empty_like, permute_assign};
@@ -242,7 +242,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
             live,
             base2k,
             (base2k - k % base2k) % base2k,
-            source.new_secret_seed().as_bytes(),
+            source.new_private_seed().as_bytes(),
         );
         if live < res.size {
             let tail = Column {
@@ -261,7 +261,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         res: &mut VecZnxBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {
@@ -350,7 +350,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {
         res: &mut ScalarZnxBackendMut<'_, Self, R>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {

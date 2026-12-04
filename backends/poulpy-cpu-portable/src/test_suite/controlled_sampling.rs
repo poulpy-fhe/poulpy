@@ -11,7 +11,7 @@ use poulpy_hal::{
     oep::HalSamplingImpl,
     prng::PRNG,
     sampling::{Distribution, Noise},
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 // Safety: these test comparison backends copy distribution-correct draws from
@@ -24,7 +24,7 @@ macro_rules! impl_controlled_sampling {
                 res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
                 col: usize,
                 dist: Distribution,
-                seed: &SecretSeed,
+                seed: &PrivateSeed,
             ) {
                 let samples = scalar_samples(res.n(), dist, seed);
                 res.at_mut(col, 0).copy_from_slice(&samples);
@@ -36,7 +36,7 @@ macro_rules! impl_controlled_sampling {
                 res: &mut VecZnxBackendMut<'_, Self, Rg>,
                 col: usize,
                 noise: Noise,
-                seed: &SecretSeed,
+                seed: &PrivateSeed,
             ) {
                 add_noise_samples(res, base2k, k, col, noise, seed, false, |dst, digit| *dst = dst.wrapping_add(digit));
             }
@@ -47,7 +47,7 @@ macro_rules! impl_controlled_sampling {
                 res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
                 col: usize,
                 noise: Noise,
-                seed: &SecretSeed,
+                seed: &PrivateSeed,
             ) {
                 add_noise_samples(res, base2k, k, col, noise, seed, true, |dst, digit| *dst = dst.wrapping_add(digit));
             }
@@ -63,10 +63,10 @@ mod tests {
     use crate::{FFT64Portable, hal_impl::delegating_backend::DifferentSamplingFFT64Portable};
     use poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples;
 
-    fn changed_seed(seed: &SecretSeed) -> SecretSeed {
+    fn changed_seed(seed: &PrivateSeed) -> PrivateSeed {
         let mut bytes = *seed.as_bytes();
         bytes[0] ^= 0x5A;
-        SecretSeed::from(bytes)
+        PrivateSeed::from(bytes)
     }
     // Safety: forwarding to the same correct samplers with a bijection on seeds
     // preserves their distribution, buffer bounds, and per-backend determinism.
@@ -79,7 +79,7 @@ mod tests {
             res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
             col: usize,
             dist: Distribution,
-            seed: &SecretSeed,
+            seed: &PrivateSeed,
         ) {
             <FFT64Portable as HalSamplingImpl<P, Rg>>::scalar_znx_fill_distribution(
                 module.reinterpret(),
@@ -96,7 +96,7 @@ mod tests {
             res: &mut VecZnxBackendMut<'_, Self, Rg>,
             col: usize,
             noise: Noise,
-            seed: &SecretSeed,
+            seed: &PrivateSeed,
         ) {
             <FFT64Portable as HalSamplingImpl<P, Rg>>::vec_znx_add_noise(
                 module.reinterpret(),
@@ -115,7 +115,7 @@ mod tests {
             res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
             col: usize,
             noise: Noise,
-            seed: &SecretSeed,
+            seed: &PrivateSeed,
         ) {
             <FFT64Portable as HalSamplingImpl<P, Rg>>::vec_znx_big_add_noise(
                 module.reinterpret(),
@@ -131,10 +131,10 @@ mod tests {
     #[test]
     fn encryption_parity_accepts_different_backend_random_streams() {
         let original = with_backend_samples(Module::<FFT64Portable>::new(64), |_| {
-            scalar_samples(64, Distribution::TernaryProb(0.5), &SecretSeed::from([7; 32]))
+            scalar_samples(64, Distribution::TernaryProb(0.5), &PrivateSeed::from([7; 32]))
         });
         let different = with_backend_samples(Module::<DifferentSamplingFFT64Portable>::new(64), |_| {
-            scalar_samples(64, Distribution::TernaryProb(0.5), &SecretSeed::from([7; 32]))
+            scalar_samples(64, Distribution::TernaryProb(0.5), &PrivateSeed::from([7; 32]))
         });
         assert_ne!(original, different);
         with_backend_samples(Module::<DifferentSamplingFFT64Portable>::new(64), |tested| {

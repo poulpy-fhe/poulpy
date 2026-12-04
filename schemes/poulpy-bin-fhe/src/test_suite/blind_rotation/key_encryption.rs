@@ -113,7 +113,8 @@ where
 
 fn assert_sources_untouched(source_xe: &mut Source, source_xa: &mut Source) {
     assert!(
-        source_xe.new_seed() == Source::new([3u8; 32]).new_seed() && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+        source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
+            && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
         "a refused key encryption drew from its sources"
     );
 }
@@ -168,7 +169,7 @@ pub fn test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape<
         let mut source_xe = Source::new([3u8; 32]);
         let mut source_xa = Source::new([2u8; 32]);
         assert_refuses_before_scratch::<BE>(bytes, message, |s| {
-            module.blind_rotation_key_compressed_encrypt_sk(&mut res, &sk_lwe, &sk_glwe, [5u8; 32], &mut source_xe, s)
+            module.blind_rotation_key_compressed_encrypt_sk(&mut res, &sk_lwe, &sk_glwe, [5u8; 32].into(), &mut source_xe, s)
         });
         assert!(res == before, "a refused key encryption changed its destination");
         assert_sources_untouched(&mut source_xe, &mut source_xa);

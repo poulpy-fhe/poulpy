@@ -5,7 +5,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 /// Encrypts coefficient-domain key bodies with deterministic per-element mask seeds.
@@ -34,7 +34,7 @@ pub trait BlindRotationKeyCompressedEncryptSk<BRA: BlindRotationAlgo, BE: Backen
         res: &mut BlindRotationKeyCompressed<BE::OwnedBuf, BRA, BE::ZnxWord>,
         sk_lwe: &S0,
         sk_glwe: &S1,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

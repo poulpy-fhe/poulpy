@@ -8,7 +8,7 @@ use poulpy_hal::{
     layouts::{BigWord, DftWord, ZnxViewMut},
     prng::PRNG,
     sampling::{Distribution, Noise},
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 use crate::sampling::{add_noise, secret_model};
@@ -94,13 +94,13 @@ pub trait DFTFamily: Copy + Eq + Hash + Debug + Send + Sync + 'static {
 
     /// Writes into `res` the secret that `dist` and `seed` fix under `P` at degree `res.len()`. The default draws
     /// with the model of the sampling laws.
-    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: &SecretSeed) {
+    fn sample_secret<P: PRNG>(res: &mut [i64], dist: Distribution, seed: &PrivateSeed) {
         res.copy_from_slice(&secret_model::<P>(dist, seed, res.len()));
     }
 
     /// Adds to column `col` of the coefficient layout `res` the noise that `noise` and `seed` fix under `P`, as
     /// digits at radix `base2k` down to precision `k`. The default draws with the model of the sampling laws.
-    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &SecretSeed)
+    fn sample_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
     where
         R::Scalar: Int,
     {
@@ -108,8 +108,14 @@ pub trait DFTFamily: Copy + Eq + Hash + Debug + Send + Sync + 'static {
     }
 
     /// [`Self::sample_noise`] on the big coefficient layout.
-    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &SecretSeed)
-    where
+    fn sample_big_noise<P: PRNG, R: ZnxViewMut>(
+        base2k: usize,
+        k: usize,
+        res: &mut R,
+        col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
+    ) where
         R::Scalar: Int,
     {
         add_noise::<P, R>(base2k, k, res, col, noise, seed);

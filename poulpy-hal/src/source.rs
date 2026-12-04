@@ -18,30 +18,50 @@ pub(crate) fn wipe_chacha8(rng: &mut ChaCha8Rng) {
     compiler_fence(Ordering::SeqCst);
 }
 
-/// The 32-byte seed of a secret: a secret key, encryption randomness or noise.
+/// The 32-byte seed of a private value: a secret key, encryption randomness or noise.
 ///
 /// Its bytes are erased with [`wipe_bytes`] when it is dropped. It is neither `Copy` nor `Clone`, and the
 /// sampling operations borrow it: a value that moves leaves its bytes at the place it left, so a seed is
 /// kept where it is created and passed by reference.
-pub struct SecretSeed([u8; 32]);
+pub struct PrivateSeed([u8; 32]);
 
-impl SecretSeed {
+impl PrivateSeed {
     /// The 32 bytes of the seed.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 }
 
-impl From<[u8; 32]> for SecretSeed {
-    /// Takes `bytes` as a secret seed. The array the caller passed stays the caller's to erase.
+impl From<[u8; 32]> for PrivateSeed {
+    /// Takes `bytes` as a private seed. The array the caller passed stays the caller's to erase.
     fn from(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 }
 
-impl Drop for SecretSeed {
+impl Drop for PrivateSeed {
     fn drop(&mut self) {
         wipe_bytes(&mut self.0);
+    }
+}
+
+/// The 32-byte seed of a public value: the mask of a ciphertext or of a key.
+///
+/// It is stored and sent with the object it expands into, so it is `Copy`, comparable and printable, and it
+/// is never erased. No conversion takes a [`PrivateSeed`] to a `PublicSeed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicSeed([u8; 32]);
+
+impl PublicSeed {
+    /// The 32 bytes of the seed.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl From<[u8; 32]> for PublicSeed {
+    fn from(bytes: [u8; 32]) -> Self {
+        Self(bytes)
     }
 }
 
@@ -69,24 +89,24 @@ impl Source {
 
     /// Derives an independent child `Source` for sub-stream splitting.
     ///
-    /// Draws a fresh 32-byte seed from `self` and returns both the seed and
+    /// Draws a fresh public seed from `self` and returns both the seed and
     /// a new `Source` seeded with it. The parent and child streams are
     /// statistically independent.
-    pub fn branch(&mut self) -> ([u8; 32], Self) {
-        let seed: [u8; 32] = self.new_seed();
-        (seed, Source::new(seed))
+    pub fn branch(&mut self) -> (PublicSeed, Self) {
+        let seed: PublicSeed = self.new_public_seed();
+        (seed, Source::new(seed.0))
     }
 
-    /// Draws 32 random bytes suitable for use as a derived seed.
-    pub fn new_seed(&mut self) -> [u8; 32] {
-        let mut seed: [u8; 32] = [0u8; 32];
-        self.fill_bytes(&mut seed);
+    /// Draws 32 bytes as the seed of a public value.
+    pub fn new_public_seed(&mut self) -> PublicSeed {
+        let mut seed = PublicSeed([0u8; 32]);
+        self.fill_bytes(&mut seed.0);
         seed
     }
 
-    /// Draws 32 bytes as the seed of a secret, erased when it is dropped.
-    pub fn new_secret_seed(&mut self) -> SecretSeed {
-        let mut seed = SecretSeed([0u8; 32]);
+    /// Draws 32 bytes as the seed of a private value, erased when it is dropped.
+    pub fn new_private_seed(&mut self) -> PrivateSeed {
+        let mut seed = PrivateSeed([0u8; 32]);
         self.fill_bytes(&mut seed.0);
         seed
     }
@@ -176,8 +196,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dropped_secret_seed_holds_zeroes() {
-        let mut seed = ManuallyDrop::new(SecretSeed::from([7u8; 32]));
+    fn a_dropped_private_seed_holds_zeroes() {
+        let mut seed = ManuallyDrop::new(PrivateSeed::from([7u8; 32]));
         // SAFETY: the seed is dropped once, and its destructor leaves a valid value and frees nothing, so the read
         // below is defined.
         unsafe { ManuallyDrop::drop(&mut seed) };

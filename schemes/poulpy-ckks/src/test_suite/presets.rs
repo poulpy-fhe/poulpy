@@ -1249,8 +1249,12 @@ fn assert_refused_rotation_keys(err: &anyhow::Error, [xs, xa, xe]: [Source; 3], 
     let (mut fresh_xs, mut fresh_xa, mut fresh_xe) = fresh;
     let (mut xs, mut xa, mut xe) = (xs, xa, xe);
     assert_eq!(
-        [xs.new_seed(), xa.new_seed(), xe.new_seed()],
-        [fresh_xs.new_seed(), fresh_xa.new_seed(), fresh_xe.new_seed()],
+        [xs.new_public_seed(), xa.new_public_seed(), xe.new_public_seed()],
+        [
+            fresh_xs.new_public_seed(),
+            fresh_xa.new_public_seed(),
+            fresh_xe.new_public_seed()
+        ],
         "a refused generation drew from its sources"
     );
 }
@@ -1376,11 +1380,15 @@ where
             plan.generate_keys(module, sk, layout, &mut source_xs, &mut source_xe, &mut source_xa, s)
         });
         assert_eq!(
-            [source_xs.new_seed(), source_xa.new_seed(), source_xe.new_seed()],
             [
-                Source::new([7; 32]).new_seed(),
-                Source::new([1; 32]).new_seed(),
-                Source::new([2; 32]).new_seed()
+                source_xs.new_public_seed(),
+                source_xa.new_public_seed(),
+                source_xe.new_public_seed()
+            ],
+            [
+                Source::new([7; 32]).new_public_seed(),
+                Source::new([1; 32]).new_public_seed(),
+                Source::new([2; 32]).new_public_seed()
             ],
             "a refused generation drew from its sources"
         );

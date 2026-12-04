@@ -5,6 +5,7 @@ use poulpy_hal::layouts::{
     WriterTo, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref, mat_znx_backend_mut_from_mut,
     mat_znx_backend_ref_from_mut,
 };
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, Dnum, GGLWE, GGLWEInfos, GLWEInfos, LWEInfos, Rank, TorusPrecision,
@@ -30,7 +31,7 @@ pub struct GGLWECompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) rank_out: Rank,
     pub(crate) k_digit: TorusPrecision,
     pub(crate) k_offset: TorusPrecision,
-    pub(crate) seed: Vec<[u8; 32]>,
+    pub(crate) seed: Vec<PublicSeed>,
 }
 
 pub struct GGLWECompressedBackendRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
@@ -115,7 +116,7 @@ impl_gglwe_infos_for_inner!(GGLWECompressedBackendRef<'a, BE, Rg>, ['a, BE: Back
 impl_gglwe_infos_for_inner!(GGLWECompressedBackendMut<'a, BE, Rg>, ['a, BE: Backend + 'a, Rg: Ring]; inner);
 
 impl<BE: Backend, Rg: Ring> GGLWECompressedSeedMut for GGLWECompressedBackendMut<'_, BE, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.inner.seed
     }
 }
@@ -173,17 +174,17 @@ impl<BE: Backend, Rg: Ring> GGLWECompressedToBackendMut<BE, Rg> for GGLWECompres
 /// Provides mutable access to the PRNG seeds of a compressed GGLWE.
 pub trait GGLWECompressedSeedMut {
     /// Returns a mutable reference to the vector of 32-byte PRNG seeds.
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]>;
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed>;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeedMut for GGLWECompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.seed
     }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeedMut for &mut GGLWECompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.seed
     }
 }
@@ -191,11 +192,11 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeedMut for &mut GGLWECompres
 /// Provides read access to the PRNG seeds of a compressed GGLWE.
 pub trait GGLWECompressedSeed {
     /// Returns a reference to the vector of 32-byte PRNG seeds.
-    fn seed(&self) -> &Vec<[u8; 32]>;
+    fn seed(&self) -> &Vec<PublicSeed>;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeed for GGLWECompressed<D, W, Rg> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         &self.seed
     }
 }
@@ -350,7 +351,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressed<D, W, Rg> {
             base2k,
             k_digit,
             rank_out,
-            seed: vec![[0u8; 32]; (dnum.0 * rank_in.0) as usize],
+            seed: vec![PublicSeed::from([0u8; 32]); (dnum.0 * rank_in.0) as usize],
         }
     }
 
@@ -406,7 +407,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGLWECompressed<D, W, 
         self.k_offset = k_offset;
         self.base2k = base2k;
         self.k_digit = k_digit;
-        self.seed = seed;
+        self.seed = seed.into_iter().map(PublicSeed::from).collect();
         self.noise = noise;
         Ok(())
     }
@@ -423,7 +424,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GGLWECompressed<D, W, Rg
         writer.write_u32::<LittleEndian>(self.rank_out.into())?;
         writer.write_u32::<LittleEndian>(self.seed.len() as u32)?;
         for s in &self.seed {
-            writer.write_all(s)?;
+            writer.write_all(s.as_bytes())?;
         }
         self.data.write_to(writer)
     }

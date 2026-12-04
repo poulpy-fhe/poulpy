@@ -10,6 +10,7 @@ use poulpy_hal::layouts::{
     WriterTo, ZnxWord, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_mut, mat_znx_at_backend_ref_from_ref,
     mat_znx_backend_mut_from_mut, mat_znx_backend_ref_from_mut, mat_znx_backend_ref_from_ref,
 };
+use poulpy_hal::source::PublicSeed;
 
 use crate::{
     GetDistribution, GetDistributionMut,
@@ -28,7 +29,7 @@ pub struct GLWEPublicKeyCompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) data: MatZnx<D, W, Rg>,
     pub(crate) base2k: Base2K,
     pub(crate) k: TorusPrecision,
-    pub(crate) seed: Vec<[u8; 32]>,
+    pub(crate) seed: Vec<PublicSeed>,
     pub(crate) dist: Distribution,
 }
 
@@ -74,22 +75,22 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPublicKeyCompressed<D, W, Rg> {
 
 /// Read access to the entry seeds of a compressed public key, one per entry.
 pub trait GLWEPublicKeyCompressedSeed {
-    fn seed(&self) -> &[[u8; 32]];
+    fn seed(&self) -> &[PublicSeed];
 }
 
 /// Mutable access to the entry seeds of a compressed public key, one per entry.
 pub trait GLWEPublicKeyCompressedSeedMut {
-    fn seed_mut(&mut self) -> &mut [[u8; 32]];
+    fn seed_mut(&mut self) -> &mut [PublicSeed];
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPublicKeyCompressedSeed for GLWEPublicKeyCompressed<D, W, Rg> {
-    fn seed(&self) -> &[[u8; 32]] {
+    fn seed(&self) -> &[PublicSeed] {
         &self.seed
     }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPublicKeyCompressedSeedMut for GLWEPublicKeyCompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut [[u8; 32]] {
+    fn seed_mut(&mut self) -> &mut [PublicSeed] {
         &mut self.seed
     }
 }
@@ -157,7 +158,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPublicKeyCompressed<D, W, Rg> {
             ),
             base2k,
             k,
-            seed: vec![[0u8; 32]; rank],
+            seed: vec![PublicSeed::from([0u8; 32]); rank],
             dist: Distribution::NONE,
         }
     }
@@ -236,7 +237,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWEPublicKeyCompresse
         self.dist = dist;
         self.base2k = base2k;
         self.k = k;
-        self.seed = seed;
+        self.seed = seed.into_iter().map(PublicSeed::from).collect();
         Ok(())
     }
 }
@@ -251,7 +252,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GLWEPublicKeyCompressed<
         writer.write_u32::<LittleEndian>(self.k.0)?;
         writer.write_u32::<LittleEndian>(self.seed.len() as u32)?;
         self.data.write_to(writer)?;
-        self.seed.iter().try_for_each(|s| writer.write_all(s))
+        self.seed.iter().try_for_each(|s| writer.write_all(s.as_bytes()))
     }
 }
 
@@ -386,7 +387,7 @@ macro_rules! impl_compressed_public_key_infos_for_inner {
         }
 
         impl<BE: Backend, Rg: Ring> GLWEPublicKeyCompressedSeed for $ty<'_, BE, Rg> {
-            fn seed(&self) -> &[[u8; 32]] {
+            fn seed(&self) -> &[PublicSeed] {
                 self.inner.seed()
             }
         }
@@ -403,7 +404,7 @@ impl<BE: Backend, Rg: Ring> GetDistributionMut for GLWEPublicKeyCompressedBacken
 }
 
 impl<BE: Backend, Rg: Ring> GLWEPublicKeyCompressedSeedMut for GLWEPublicKeyCompressedBackendMut<'_, BE, Rg> {
-    fn seed_mut(&mut self) -> &mut [[u8; 32]] {
+    fn seed_mut(&mut self) -> &mut [PublicSeed] {
         self.inner.seed_mut()
     }
 }
@@ -541,7 +542,7 @@ mod tests {
     #[test]
     fn read_round_trips_and_rejects_another_rank() {
         let mut want = key(2);
-        want.seed_mut()[1] = [7u8; 32];
+        want.seed_mut()[1] = [7u8; 32].into();
         want.dist = Distribution::TernaryProb(0.5);
         let mut bytes = Vec::new();
         want.write_to(&mut bytes).unwrap();

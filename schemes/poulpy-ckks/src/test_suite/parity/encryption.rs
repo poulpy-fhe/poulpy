@@ -41,7 +41,7 @@ where
                 .unwrap();
                 assert_eq!(before, snapshot::<BE, _, Rg>(&pt), "encryption changed plaintext");
                 results.push(snapshot::<BE, _, Rg>(&ct));
-                sources.extend([e.new_seed(), a.new_seed()]);
+                sources.extend([*e.new_public_seed().as_bytes(), *a.new_public_seed().as_bytes()]);
                 let before_ct = snapshot::<BE, _, Rg>(&ct);
                 for delta in [params.base2k - 2, params.base2k, params.base2k + 2] {
                     let out_layout = layout(params, 0, delta + 1, delta, sparse, slots);
@@ -95,7 +95,7 @@ where
         .unwrap();
         assert_eq!(ct.meta().slot_layout, pt_layout.meta.slot_layout);
         results.push(snapshot::<BE, _, Rg>(&ct));
-        sources.extend([e.new_seed(), a.new_seed()]);
+        sources.extend([*e.new_public_seed().as_bytes(), *a.new_public_seed().as_bytes()]);
     }
     (results, sources)
 }

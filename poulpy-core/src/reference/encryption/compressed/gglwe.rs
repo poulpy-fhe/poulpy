@@ -4,7 +4,7 @@ use poulpy_hal::{
     api::{ModuleN, VecZnxCopy, VecZnxDftBytesOf, VecZnxNormalizeTmpBytes},
     layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, Standard},
     oep::HalVecZnxImpl,
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::api::GLWEPlaintextBytesOf;
@@ -31,7 +31,7 @@ pub trait GGLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -69,7 +69,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -79,7 +79,7 @@ where
     {
         let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
-            let mut seeds: Vec<[u8; 32]> = vec![[0u8; 32]; res.seed_mut().len()];
+            let mut seeds: Vec<PublicSeed> = vec![PublicSeed::from([0u8; 32]); res.seed_mut().len()];
 
             {
                 let mut res = res.to_backend_mut();
@@ -111,7 +111,7 @@ where
                 let base2k: usize = res.base2k().into();
                 let rank_in: usize = res.rank_in().into();
 
-                let mut source_xa = Source::new(seed);
+                let mut source_xa = Source::new(*seed.as_bytes());
 
                 let scratch = scratch.borrow();
                 let (mut tmp_pt, mut scratch_1) = scratch.take_glwe_plaintext_scratch(&res);

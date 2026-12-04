@@ -4,7 +4,7 @@ use poulpy_core::layouts::{
 };
 use poulpy_hal::{
     layouts::{Module, ScalarZnxToBackendRef, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use super::derived::ggsw as derived;
@@ -38,7 +38,7 @@ pub unsafe trait MHEGGSWProtocolImpl: MHEGGLWEPatCompressedImpl {
         pt: &P,
         sk: &S,
         u: &U,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -100,7 +100,7 @@ macro_rules! impl_mhe_ggsw_protocol_reference_full {
                 pt: &P,
                 sk: &S,
                 u: &U,
-                seed: [u8; 32],
+                seed: ::poulpy_hal::source::PublicSeed,
                 source_xe: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where

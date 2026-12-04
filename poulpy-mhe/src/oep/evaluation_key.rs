@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use super::derived::evaluation_key as derived;
@@ -40,7 +40,7 @@ pub unsafe trait MHEGLWESwitchingKeyProtocolImpl: MHEGGLWEPatCompressedImpl {
         res: &mut MHEGLWESwitchingKeyShareOwned<Self>,
         sk_in: &S1,
         sk_out: &S2,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -103,7 +103,7 @@ pub unsafe trait MHEGLWEAutomorphismKeyProtocolImpl: MHEGGLWEPatCompressedImpl {
         res: &mut MHEGLWEAutomorphismKeyShareOwned<Self>,
         p: i64,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -157,7 +157,7 @@ macro_rules! impl_mhe_glwe_switching_key_protocol_reference_full {
                 res: &mut $crate::layouts::MHEGLWESwitchingKeyShareOwned<$be>,
                 sk_in: &S1,
                 sk_out: &S2,
-                seed: [u8; 32],
+                seed: ::poulpy_hal::source::PublicSeed,
                 source_xe: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where
@@ -190,7 +190,7 @@ macro_rules! impl_mhe_glwe_automorphism_key_protocol_reference_full {
                 res: &mut $crate::layouts::MHEGLWEAutomorphismKeyShareOwned<$be>,
                 p: i64,
                 sk: &S,
-                seed: [u8; 32],
+                seed: ::poulpy_hal::source::PublicSeed,
                 source_xe: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where

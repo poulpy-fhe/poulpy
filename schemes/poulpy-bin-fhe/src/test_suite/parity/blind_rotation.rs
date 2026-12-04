@@ -337,7 +337,7 @@ where
                     &mut compressed_expected,
                     &lwe_secret,
                     &secret_prepared,
-                    [33; 32],
+                    [33; 32].into(),
                     &mut Source::new([34; 32]),
                     s,
                 );
@@ -348,7 +348,7 @@ where
                 &mut compressed_actual,
                 &lwe_secret,
                 &secret_prepared,
-                [33; 32],
+                [33; 32].into(),
                 &mut Source::new([34; 32]),
                 s,
             );

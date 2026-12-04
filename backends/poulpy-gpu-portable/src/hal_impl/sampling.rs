@@ -14,7 +14,7 @@ use poulpy_hal::{
     oep::HalSamplingImpl,
     prng::ChaCha8,
     sampling::{Distribution, Noise},
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 use super::operand::{big_column_mut, column_mut, scalar_column};
@@ -118,7 +118,7 @@ fn noise_placement(base2k: usize, k: usize) -> Placement {
 }
 
 /// Adds a draw of `noise` to `res`, an `i64` or `i128` column.
-fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &SecretSeed) {
+fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
     match noise {
         Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
@@ -152,7 +152,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         res: &mut ScalarZnxBackendMut<'_, Self, R>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         dist.check_fill(res, res_col);
         // `floor(prob * 2^64)`, the product being exact: one is the only probability it does not fit.
@@ -186,7 +186,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         res: &mut VecZnxBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
@@ -202,7 +202,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);

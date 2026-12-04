@@ -501,7 +501,7 @@ mod tests {
         let dst_module: Module<DstBackend> = Module::new(64);
         let mut src = src_module.glwe_compressed_alloc::<Standard>(Base2K(12), TorusPrecision(33), Rank(2));
         fill_bytes(src.data.data_mut());
-        src.seed = [7; 32];
+        src.seed = [7; 32].into();
         src.noise = noise(1250.0, 2);
         src.plaintext_meta = Some(GLWEPlaintextMeta {
             scale: Scale::Log(17),
@@ -510,12 +510,12 @@ mod tests {
 
         let mut uploaded = dst_module.glwe_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed = [9; 32];
+        uploaded.seed = [9; 32].into();
         uploaded.noise = noise(3.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.glwe_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed = [9; 32];
+        downloaded.seed = [9; 32].into();
         downloaded.noise = noise(3.0, 2);
         uploaded.transfer_into(&mut downloaded);
 
@@ -542,17 +542,17 @@ mod tests {
         src.seed
             .iter_mut()
             .enumerate()
-            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32]);
+            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32].into());
         src.noise = noise(2300.0, 2);
 
         let mut uploaded = dst_module.gglwe_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed.fill([9; 32]);
+        uploaded.seed.fill([9; 32].into());
         uploaded.noise = noise(5.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.gglwe_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed.fill([9; 32]);
+        downloaded.seed.fill([9; 32].into());
         downloaded.noise = noise(5.0, 2);
         uploaded.transfer_into(&mut downloaded);
 
@@ -591,19 +591,19 @@ mod tests {
         src.seed
             .iter_mut()
             .enumerate()
-            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32]);
+            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32].into());
         src.dist = Distribution::TernaryProb(0.3);
         src.noise = noise(1250.0, 2);
 
         let mut uploaded = dst_module.glwe_public_key_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed.fill([9; 32]);
+        uploaded.seed.fill([9; 32].into());
         uploaded.dist = Distribution::BinaryProb(0.5);
         uploaded.noise = noise(3.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.glwe_public_key_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed.fill([9; 32]);
+        downloaded.seed.fill([9; 32].into());
         downloaded.dist = Distribution::BinaryProb(0.5);
         downloaded.noise = noise(3.0, 2);
         uploaded.transfer_into(&mut downloaded);

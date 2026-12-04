@@ -172,14 +172,14 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32], xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32].into(), xe, s),
         );
         assert_refused_untouched(
             message,
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), [1u8; 32], xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), [1u8; 32].into(), xe, s),
         );
     }
     if let Some(half) = half {
@@ -189,7 +189,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
                 bytes,
                 &mut ct,
                 |r| r.clone(),
-                |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(pt_n), &sk(sk_n, 1), [1u8; 32], xe, s),
+                |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(pt_n), &sk(sk_n, 1), [1u8; 32].into(), xe, s),
             );
         }
         assert_refused_untouched(
@@ -197,7 +197,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(half, 1), [1u8; 32], xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(half, 1), [1u8; 32].into(), xe, s),
         );
     }
 
@@ -236,7 +236,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut key_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(pt_n, pt_cols), &sk(n, rank), [1u8; 32], xe, s),
+            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(pt_n, pt_cols), &sk(n, rank), [1u8; 32].into(), xe, s),
         );
     }
     if let Some(half) = half {
@@ -252,7 +252,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut key_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), [1u8; 32], xe, s),
+            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), [1u8; 32].into(), xe, s),
         );
     }
 
@@ -291,7 +291,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut ggsw_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.ggsw_compressed_encrypt_sk(r, &scalar(pt_n, 1), &sk(sk_n, rank), [1u8; 32], xe, s),
+            |r, xe, _, s| module.ggsw_compressed_encrypt_sk(r, &scalar(pt_n, 1), &sk(sk_n, rank), [1u8; 32].into(), xe, s),
         );
     }
 
@@ -348,7 +348,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut pk_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_public_key_compressed_generate(r, &secret(), [1u8; 32], xe, s),
+            |r, xe, _, s| module.glwe_public_key_compressed_generate(r, &secret(), [1u8; 32].into(), xe, s),
         );
     }
 }
@@ -422,7 +422,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
                     r,
                     &secret(in_n, in_rank),
                     &secret(out_n, out_rank),
-                    [1u8; 32],
+                    [1u8; 32].into(),
                     xe,
                     s,
                 )
@@ -466,7 +466,9 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_automorphism_key_compressed_encrypt_sk(r, p, &secret(sk_n, sk_rank), [1u8; 32], xe, s),
+            |r, xe, _, s| {
+                module.glwe_automorphism_key_compressed_encrypt_sk(r, p, &secret(sk_n, sk_rank), [1u8; 32].into(), xe, s)
+            },
         );
     }
 
@@ -515,7 +517,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_tensor_key_compressed_encrypt_sk(r, &secret(sk_n, sk_rank), [1u8; 32], xe, s),
+            |r, xe, _, s| module.glwe_tensor_key_compressed_encrypt_sk(r, &secret(sk_n, sk_rank), [1u8; 32].into(), xe, s),
         );
     }
 }

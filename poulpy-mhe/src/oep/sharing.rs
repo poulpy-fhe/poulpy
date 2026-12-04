@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{
@@ -109,7 +109,7 @@ pub unsafe trait MHEGLWEShareToEncProtocolImpl: MHEGLWEPatCompressedImpl {
         res: &mut MHEGLWEShareToEncShareOwned<Self>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -221,7 +221,7 @@ macro_rules! impl_mhe_glwe_share_to_enc_protocol_reference_full {
                 res: &mut $crate::layouts::MHEGLWEShareToEncShareOwned<$be>,
                 secret: &P,
                 sk: &S,
-                seed: [u8; 32],
+                seed: ::poulpy_hal::source::PublicSeed,
                 source_xe: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where

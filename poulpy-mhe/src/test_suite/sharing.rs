@@ -153,7 +153,7 @@ where
             if i == 0 {
                 let before = dst.clone();
                 assert_short_scratch_panics::<BE>(gen_bytes, "invalid share: insufficient scratch", |s| {
-                    module.mhe_glwe_share_to_enc_share_gen(dst, &secret, sk, SEEDS[0], &mut source_xe, s)
+                    module.mhe_glwe_share_to_enc_share_gen(dst, &secret, sk, SEEDS[0].into(), &mut source_xe, s)
                 });
                 assert!(*dst == before);
                 assert_eq!(source_xe.next_i64(), Source::new([80u8; 32]).next_i64());
@@ -161,7 +161,7 @@ where
             }
             // The party's raised share would be left in the scratch.
             poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
-                module.mhe_glwe_share_to_enc_share_gen(dst, &secret, sk, SEEDS[0], &mut source_xe, scratch)
+                module.mhe_glwe_share_to_enc_share_gen(dst, &secret, sk, SEEDS[0].into(), &mut source_xe, scratch)
             });
             if i > 0 {
                 module.mhe_glwe_share_to_enc_share_aggregate(&mut acc, &share);
@@ -211,7 +211,7 @@ where
     assert_refuses_with::<BE>(
         module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &secret_layout),
         "invalid share: secret share more precise than the output",
-        |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0], &mut source_xe, s),
+        |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
     assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
@@ -349,7 +349,7 @@ where
     assert_refuses_with::<BE>(
         module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &layout),
         "invalid share: additive share must have rank zero",
-        |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &share, &sk, SEEDS[0], &mut source_xe, s),
+        |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &share, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
     assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
@@ -419,7 +419,7 @@ where
         assert_refuses_with::<BE>(
             module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &layout),
             expected,
-            |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0], &mut source_xe, s),
+            |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0].into(), &mut source_xe, s),
         );
         assert!(res == before);
         assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());

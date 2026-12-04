@@ -4,7 +4,7 @@ use crate::{
         VecZnxToBackendMut,
     },
     sampling::Noise,
-    source::{SecretSeed, Source},
+    source::{PrivateSeed, Source},
 };
 
 /// Scratch requirement of the normalization operations.
@@ -922,6 +922,6 @@ pub trait VecZnxAddNoise<B: Backend, Rg: Ring = Standard> {
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     );
 }

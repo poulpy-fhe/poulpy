@@ -3,7 +3,7 @@ use crate::{
     layouts::{Backend, HostDataMut, Module, Ring, VecZnxBackendMut, ZnxViewMut},
     source::Source,
 };
-use poulpy_hal::{prng::PRNG, sampling::Noise, source::SecretSeed};
+use poulpy_hal::{prng::PRNG, sampling::Noise, source::PrivateSeed};
 
 /// Overwrites column `res_col` of `res` with digits of precision `k` at radix `base2k` drawn from `source`, and zeroes
 /// its limbs past `k`.
@@ -44,7 +44,7 @@ pub fn vec_znx_add_noise_portable<'r, P: PRNG, BE, Rg: Ring>(
     res: &mut VecZnxBackendMut<'r, BE, Rg>,
     res_col: usize,
     noise: Noise,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
 ) where
     BE: Backend<ZnxWord = i64>,
     BE::BufMut<'r>: HostDataMut,

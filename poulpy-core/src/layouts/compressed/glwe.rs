@@ -3,6 +3,7 @@ use poulpy_hal::layouts::{
     Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, VecZnx, VecZnxToBackendMut, VecZnxToBackendRef,
     WriterTo, vec_znx_alloc_zeroed,
 };
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, LWEInfos, Rank, SetGLWEPlaintextInfos, TorusPrecision,
@@ -25,7 +26,7 @@ pub struct GLWECompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) rank: Rank,
-    pub(crate) seed: [u8; 32],
+    pub(crate) seed: PublicSeed,
     pub(crate) plaintext_meta: Option<GLWEPlaintextMeta>,
 }
 
@@ -143,18 +144,18 @@ impl<BE: Backend, Rg: Ring> GLWEInfos for GLWECompressedViewMut<'_, BE, Rg> {
 /// Provides mutable access to the PRNG seed of a compressed GLWE.
 pub trait GLWECompressedSeedMut {
     /// Returns a mutable reference to the 32-byte PRNG seed.
-    fn seed_mut(&mut self) -> &mut [u8; 32];
+    fn seed_mut(&mut self) -> &mut PublicSeed;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressedSeedMut for GLWECompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut [u8; 32] {
+    fn seed_mut(&mut self) -> &mut PublicSeed {
         &mut self.seed
     }
 }
 
 /// Writes the view's copy: the seed of the entry it views is written on its owner.
 impl<BE: Backend, Rg: Ring> GLWECompressedSeedMut for GLWECompressedViewMut<'_, BE, Rg> {
-    fn seed_mut(&mut self) -> &mut [u8; 32] {
+    fn seed_mut(&mut self) -> &mut PublicSeed {
         &mut self.inner.seed
     }
 }
@@ -162,23 +163,23 @@ impl<BE: Backend, Rg: Ring> GLWECompressedSeedMut for GLWECompressedViewMut<'_, 
 /// Provides read access to the PRNG seed of a compressed GLWE.
 pub trait GLWECompressedSeed {
     /// Returns a reference to the 32-byte PRNG seed.
-    fn seed(&self) -> &[u8; 32];
+    fn seed(&self) -> &PublicSeed;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressedSeed for GLWECompressed<D, W, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.seed
     }
 }
 
 impl<BE: Backend, Rg: Ring> GLWECompressedSeed for GLWECompressedViewRef<'_, BE, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.inner.seed
     }
 }
 
 impl<BE: Backend, Rg: Ring> GLWECompressedSeed for GLWECompressedViewMut<'_, BE, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.inner.seed
     }
 }
@@ -249,7 +250,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> fmt::Display for GLWECompressed<D, W,
             self.base2k(),
             self.k(),
             self.rank(),
-            self.seed,
+            self.seed.as_bytes(),
             self.data
         )
     }
@@ -276,7 +277,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressed<D, W, Rg> {
             base2k,
             k,
             rank,
-            seed: [0u8; 32],
+            seed: PublicSeed::from([0u8; 32]),
             plaintext_meta: None,
         }
     }
@@ -314,7 +315,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWECompressed<D, W, R
         }
         crate::layouts::validate_noise_components(noise.as_ref(), self.rank.as_usize() + 1)?;
         self.base2k = base2k;
-        self.seed = seed;
+        self.seed = seed.into();
         self.noise = noise;
         self.plaintext_meta = plaintext_meta;
         Ok(())
@@ -328,7 +329,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GLWECompressed<D, W, Rg>
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
         writer.write_u32::<LittleEndian>(self.rank.into())?;
-        writer.write_all(&self.seed)?;
+        writer.write_all(self.seed.as_bytes())?;
         GLWEPlaintextMeta::write_to(&self.plaintext_meta, writer)?;
         self.data.write_to(writer)
     }

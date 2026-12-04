@@ -10,14 +10,14 @@ use poulpy_hal::{
     api::*,
     layouts::*,
     oep::{HalScalarZnxImpl, HalVecZnxBigImpl, HalVecZnxImpl},
-    source::SecretSeed,
+    source::PrivateSeed,
     test_suite::{download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, vec_znx_backend_mut},
 };
 use std::sync::{Arc, Mutex, RwLock};
 
 trait SampleProvider: Send + Sync {
-    fn scalar(&self, n: usize, dist: Distribution, seed: &SecretSeed) -> Vec<i64>;
-    fn noise(&self, n: usize, base2k: usize, k: usize, noise: Noise, seed: &SecretSeed, big: bool) -> Vec<i64>;
+    fn scalar(&self, n: usize, dist: Distribution, seed: &PrivateSeed) -> Vec<i64>;
+    fn noise(&self, n: usize, base2k: usize, k: usize, noise: Noise, seed: &PrivateSeed, big: bool) -> Vec<i64>;
 }
 // The sampling laws guarantee that selected columns and spare allocation do not
 // change a seeded draw, so the provider can use minimal single-column buffers.
@@ -26,12 +26,12 @@ impl<B> SampleProvider for BackendSamples<B>
 where
     B: Backend<ZnxWord = i64> + HalVecZnxImpl + HalVecZnxBigImpl + HalScalarZnxImpl,
 {
-    fn scalar(&self, n: usize, dist: Distribution, seed: &SecretSeed) -> Vec<i64> {
+    fn scalar(&self, n: usize, dist: Distribution, seed: &PrivateSeed) -> Vec<i64> {
         let mut out = self.0.scalar_znx_alloc(n, 1);
         B::scalar_znx_fill_distribution(&self.0, &mut scalar_znx_backend_mut::<B, Standard>(&mut out), 0, dist, seed);
         download_scalar_znx::<B, Standard>(&out).at(0, 0).to_vec()
     }
-    fn noise(&self, n: usize, base2k: usize, k: usize, noise: Noise, seed: &SecretSeed, big: bool) -> Vec<i64> {
+    fn noise(&self, n: usize, base2k: usize, k: usize, noise: Noise, seed: &PrivateSeed, big: bool) -> Vec<i64> {
         let size = k.div_ceil(base2k);
         let mut out = self.0.vec_znx_alloc(n, 1, size);
         self.0.vec_znx_zero(&mut vec_znx_backend_mut::<B, Standard>(&mut out), 0);
@@ -118,7 +118,7 @@ fn provider() -> Arc<dyn SampleProvider> {
 /// # Panics
 ///
 /// Outside a [`with_backend_samples`] scope.
-pub fn scalar_samples(n: usize, dist: Distribution, seed: &SecretSeed) -> Vec<i64> {
+pub fn scalar_samples(n: usize, dist: Distribution, seed: &PrivateSeed) -> Vec<i64> {
     provider().scalar(n, dist, seed)
 }
 
@@ -128,7 +128,7 @@ pub fn scalar_samples(n: usize, dist: Distribution, seed: &SecretSeed) -> Vec<i6
 /// # Panics
 ///
 /// Outside a [`with_backend_samples`] scope.
-pub fn noise_samples(n: usize, base2k: usize, k: usize, noise: Noise, seed: &SecretSeed, big: bool) -> Vec<i64> {
+pub fn noise_samples(n: usize, base2k: usize, k: usize, noise: Noise, seed: &PrivateSeed, big: bool) -> Vec<i64> {
     provider().noise(n, base2k, k, noise, seed, big)
 }
 
@@ -145,7 +145,7 @@ pub fn add_noise_samples<R: ZnxViewMut>(
     k: usize,
     col: usize,
     noise: Noise,
-    seed: &SecretSeed,
+    seed: &PrivateSeed,
     big: bool,
     add: impl Fn(&mut R::Scalar, i64),
 ) {

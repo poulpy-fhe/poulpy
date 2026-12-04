@@ -19,7 +19,7 @@ use poulpy_hal::{
         VmpPMatToBackendRef, ZnxView,
     },
     sampling::Noise,
-    source::{SecretSeed, Source},
+    source::{PrivateSeed, Source},
     test_suite::{
         TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, upload_vec_znx, vec_znx_backend_mut,
         vec_znx_backend_ref,
@@ -1323,7 +1323,7 @@ where
     let mut res = upload_vec_znx::<B, Standard>(before);
     let mut source = Source::new(seed);
     module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<B, Standard>(&mut res), col, &mut source);
-    (download_vec_znx::<B, Standard>(&res), source.new_seed())
+    (download_vec_znx::<B, Standard>(&res), *source.new_public_seed().as_bytes())
 }
 
 /// The device mask equals the portable backend's, destination and caller
@@ -1376,7 +1376,7 @@ fn uniform_noise_beyond_the_keystream_word_range_is_refused() {
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                 0,
                 Noise::Uniform { bits },
-                &SecretSeed::from([0; 32]),
+                &PrivateSeed::from([0; 32]),
             )
         }))
         .expect_err("vec_znx_add_noise accepted uniform noise beyond the keystream word range");

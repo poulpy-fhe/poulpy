@@ -10,7 +10,10 @@ use poulpy_core::{
         },
     },
 };
-use poulpy_hal::layouts::{Backend, CopyFromHost, CopyToHost, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord};
+use poulpy_hal::{
+    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord},
+    source::PublicSeed,
+};
 
 pub type MHEGGLWEPatCompressedOwned<BE> = MHEGGLWEPatCompressed<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
 
@@ -90,13 +93,13 @@ impl<D: Data, W: ZnxWord> GGLWEInfos for MHEGGLWEPatCompressed<D, W> {
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeed for MHEGGLWEPatCompressed<D, W> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         self.inner.seed()
     }
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeedMut for MHEGGLWEPatCompressed<D, W> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         self.inner.seed_mut()
     }
 }

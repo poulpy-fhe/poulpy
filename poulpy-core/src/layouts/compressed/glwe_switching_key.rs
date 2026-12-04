@@ -1,5 +1,6 @@
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, WriterTo};
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, Dnum, GGLWECompressed, GGLWECompressedSeedMut, GGLWEInfos, GLWEInfos, GLWESwitchingKeyDegrees,
@@ -24,13 +25,13 @@ pub struct GLWESwitchingKeyCompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> 
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> crate::layouts::GGLWECompressedSeed for GLWESwitchingKeyCompressed<D, W, Rg> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         &self.key.seed
     }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGLWECompressedSeedMut for GLWESwitchingKeyCompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         &mut self.key.seed
     }
 }

@@ -311,7 +311,7 @@ where
         for<'x> Self::BufMut<'x>: HostDataMut,
     {
         check_fill_uniform(base2k, k, res, res_col);
-        let mut source = Source::new(*source.new_secret_seed().as_bytes());
+        let mut source = Source::new(*source.new_private_seed().as_bytes());
         vec_znx_fill_uniform_portable::<Self, Rg>(base2k, k, res, res_col, &mut source);
     }
 }

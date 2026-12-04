@@ -12,7 +12,7 @@ use crate::{
     },
     oep::HalVecZnxBigImpl,
     sampling::Noise,
-    source::SecretSeed,
+    source::PrivateSeed,
 };
 
 macro_rules! impl_vec_znx_big_delegate {
@@ -345,7 +345,7 @@ impl_vec_znx_big_delegate!(
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         B::vec_znx_big_add_noise(self, base2k, k, res, res_col, noise, seed);
     }

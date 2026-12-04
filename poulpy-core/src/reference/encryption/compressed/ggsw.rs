@@ -4,7 +4,7 @@ use poulpy_hal::{
     api::{ModuleN, VecZnxCopy},
     layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, Standard},
     oep::HalVecZnxImpl,
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::operand_degree;
@@ -30,7 +30,7 @@ pub trait GGSWCompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -57,7 +57,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -86,7 +86,8 @@ where
                 "scratch.available() < GGSWCompressedEncryptSk::ggsw_compressed_encrypt_sk_tmp_bytes"
             );
 
-            let mut seeds: Vec<[u8; 32]> = vec![[0u8; 32]; res.dnum().as_usize() * (res.rank().as_usize() + 1)];
+            let mut seeds: Vec<PublicSeed> =
+                vec![PublicSeed::from([0u8; 32]); res.dnum().as_usize() * (res.rank().as_usize() + 1)];
 
             {
                 let mut res = res.to_backend_mut();
@@ -95,7 +96,7 @@ where
                 let (mut tmp_pt, mut scratch_1) = scratch.take_glwe_plaintext_scratch(&res);
                 let tmp_pt_k = tmp_pt.k().as_usize();
 
-                let mut source = Source::new(seed_xa);
+                let mut source = Source::new(*seed_xa.as_bytes());
 
                 for row_i in 0..res.dnum().into() {
                     scratch_1 = scratch_1.apply_mut(|scratch| {

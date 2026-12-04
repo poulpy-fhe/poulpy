@@ -4200,7 +4200,7 @@ where
         reason: "a replicated layout takes the degree it states".into(),
     };
     assert_eq!(err.downcast_ref::<E>(), Some(&off_degree));
-    assert!([xs, xe, xa].map(|s| s.new_seed()) == fresh().map(|mut s| s.new_seed()));
+    assert!([xs, xe, xa].map(|s| s.new_public_seed()) == fresh().map(|mut s| s.new_public_seed()));
     // An arena a byte below the query, then EvalMod on an input off the layout CoeffsToSlots writes.
     let bytes = module.ckks_bootstrap_tmp_bytes(&out(), input, ctx, key_layouts);
     let mut res = out();

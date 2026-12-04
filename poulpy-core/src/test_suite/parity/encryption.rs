@@ -134,7 +134,11 @@ pub(crate) fn source_snapshot(label: &'static str, e: &mut Source, a: &mut Sourc
     Snapshot {
         label,
         metadata: vec![],
-        bytes: [e.new_seed().as_slice(), a.new_seed().as_slice()].concat(),
+        bytes: [
+            e.new_public_seed().as_bytes().as_slice(),
+            a.new_public_seed().as_bytes().as_slice(),
+        ]
+        .concat(),
     }
 }
 pub(crate) fn secret<B: EncryptionParityBackend<Rg>, Rg: Ring>(
@@ -207,7 +211,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         results.push(source_snapshot("encrypt_sk_sources", &mut e, &mut a));
         let mut with_mask = module.glwe_alloc_from_infos(&infos);
         poison_glwe::<B, _, Rg>(&mut with_mask);
-        module.glwe_fill_mask_from_seed(&mut with_mask, [73; 32]);
+        module.glwe_fill_mask_from_seed(&mut with_mask, [73; 32].into());
         module.glwe_encrypt_sk_with_mask(
             &mut with_mask,
             &pt,
@@ -325,7 +329,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                     module.glwe_public_key_compressed_generate(
                         &mut pk_compressed,
                         &skp,
-                        [89; 32],
+                        [89; 32].into(),
                         &mut e,
                         &mut poisoned_scratch::<B>(module.glwe_public_key_compressed_generate_tmp_bytes(&pk_infos)).arena(),
                     );
@@ -390,7 +394,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut compressed,
             &pt,
             &skp,
-            [79; 32],
+            [79; 32].into(),
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_compressed_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
@@ -402,7 +406,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         module.glwe_compressed_encrypt_zero_sk(
             &mut compressed,
             &skp,
-            [79; 32],
+            [79; 32].into(),
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_compressed_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
@@ -413,7 +417,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         results.push(source_snapshot("compressed_zero_sources", &mut e, &mut a));
         assert!(out.noise().is_some());
         let previous_metadata = out.noise();
-        module.glwe_fill_mask_from_seed(&mut out, [83; 32]);
+        module.glwe_fill_mask_from_seed(&mut out, [83; 32].into());
         assert!(out.noise().is_none());
         results.push(snapshot_glwe::<B, _, Rg>("mask_seed", &out));
         GLWEToBackendMut::<B, Rg>::set_noise(&mut out, previous_metadata);
@@ -616,7 +620,7 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         });
         assert!(out.noise().is_some());
         let previous_metadata = out.noise();
-        module.lwe_fill_mask_from_seed(base2k, &mut out, [103; 32]);
+        module.lwe_fill_mask_from_seed(base2k, &mut out, [103; 32].into());
         assert!(out.noise().is_none());
         results.push(snapshot_lwe::<B, _, Rg>("lwe_mask_seed", &out));
         LWEToBackendMut::<B, Rg>::set_noise(&mut out, previous_metadata);
@@ -627,7 +631,7 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         // LWECompressed has a public decompressor but no compressed encrypt
         // operation. Stage its canonical body and seed explicitly on each backend.
         let mut compact = module.lwe_compressed_alloc_from_infos(&infos);
-        compact.seed = [107; 32];
+        compact.seed = [107; 32].into();
         let mut body: Vec<i64> = (0..infos.size()).map(|i| i as i64 + 1).collect();
         let pad = (base2k - k % base2k) % base2k;
         *body.last_mut().unwrap() &= !0i64 << pad;
@@ -639,7 +643,7 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         let mut after = vec![0; B::len_bytes(compact.data.data())];
         B::copy_to_host(compact.data.data(), &mut after);
         assert!(after == before, "lwe_decompress changed its source");
-        assert_eq!(compact.seed, [107; 32]);
+        assert_eq!(compact.seed, [107; 32].into());
         results
     }
     let b = params.base2k.min(12);

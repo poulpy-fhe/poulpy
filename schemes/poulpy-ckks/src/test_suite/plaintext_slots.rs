@@ -189,8 +189,11 @@ pub fn test_plaintext_slots_add_sub_mul<BE, F, E>(
                 "a short encryption wrote the ciphertext"
             );
             assert_eq!(
-                (xe.new_seed(), xa.new_seed()),
-                (Source::new([11; 32]).new_seed(), Source::new([12; 32]).new_seed()),
+                (xe.new_public_seed(), xa.new_public_seed()),
+                (
+                    Source::new([11; 32]).new_public_seed(),
+                    Source::new([12; 32]).new_public_seed()
+                ),
                 "a short encryption drew from its sources"
             );
             let (mut xe, mut xa) = (Source::new([11; 32]), Source::new([12; 32]));

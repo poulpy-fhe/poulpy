@@ -1,5 +1,6 @@
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::ZnxWord;
+use poulpy_hal::source::PublicSeed;
 use std::fmt;
 
 use poulpy_hal::layouts::{
@@ -20,7 +21,7 @@ pub struct LWECompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) data: VecZnx<D, W, Rg>,
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
-    pub(crate) seed: [u8; 32],
+    pub(crate) seed: PublicSeed,
 }
 
 pub type LWECompressedBackendRef<'a, BE, Rg = Standard> =
@@ -62,7 +63,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> fmt::Display for LWECompressed<D, W, 
             "LWECompressed: base2k={} k={} seed={:?}: {}",
             self.base2k(),
             self.k(),
-            self.seed,
+            self.seed.as_bytes(),
             self.data
         )
     }
@@ -87,7 +88,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWECompressed<D, W, Rg> {
             data: vec_znx_alloc_zeroed::<B, Rg>(1, 1, size),
             k,
             base2k,
-            seed: [0u8; 32],
+            seed: PublicSeed::from([0u8; 32]),
         }
     }
 
@@ -115,7 +116,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for LWECompressed<D, W, Rg
         crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, Some(1), 1, None)?;
         self.k = k;
         self.base2k = base2k;
-        self.seed = seed;
+        self.seed = seed.into();
         Ok(())
     }
 }
@@ -125,7 +126,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for LWECompressed<D, W, Rg> 
         crate::ComponentNoise::write_optional(None, writer)?;
         writer.write_u32::<LittleEndian>(self.k.into())?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
-        writer.write_all(&self.seed)?;
+        writer.write_all(self.seed.as_bytes())?;
         self.data.write_to(writer)
     }
 }

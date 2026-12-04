@@ -219,12 +219,12 @@ where
             // The flood is the body's only error: one encryption error per mask column, one flood.
             let mut want_xe = Source::new([10 + i as u8; 32]);
             (0..rank_out.as_usize()).for_each(|_| {
-                want_xe.new_seed();
+                want_xe.new_public_seed();
             });
-            assert_eq!(source_xe.new_seed(), want_xe.new_seed());
+            assert_eq!(source_xe.new_public_seed(), want_xe.new_public_seed());
             let mut want_smudge = Source::new([30 + i as u8; 32]);
-            want_smudge.new_seed();
-            assert_eq!(source_smudge.new_seed(), want_smudge.new_seed());
+            want_smudge.new_public_seed();
+            assert_eq!(source_smudge.new_public_seed(), want_smudge.new_public_seed());
             assert!(dst.inner.is_canonical());
             if i > 0 {
                 module.mhe_glwe_public_keyswitch_share_aggregate(&mut acc, &share);

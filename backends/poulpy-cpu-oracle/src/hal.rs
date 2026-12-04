@@ -18,7 +18,7 @@ use poulpy_hal::{
     },
     prng::{ChaCha8, PRNGId},
     sampling::{Distribution, Noise, check_fill_uniform},
-    source::{SecretSeed, Source},
+    source::{PrivateSeed, Source},
 };
 
 use crate::{
@@ -61,7 +61,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {
@@ -263,7 +263,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
     ) {
         check_fill_uniform(base2k, k, res, res_col);
         let size = k.div_ceil(base2k);
-        let mut source = Source::new(*source.new_secret_seed().as_bytes());
+        let mut source = Source::new(*source.new_private_seed().as_bytes());
         let (range, half) = (1u64 << base2k, 1i64 << (base2k - 1));
         for j in 0..res.size() {
             let limb = res.at_mut(res_col, j);
@@ -287,7 +287,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {
@@ -582,7 +582,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &SecretSeed,
+        seed: &PrivateSeed,
     ) {
         match module.prng() {
             PRNGId::ChaCha8 => {
