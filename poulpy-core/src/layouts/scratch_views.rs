@@ -303,6 +303,7 @@ impl<BE: Backend, Rg: Ring> LWEToBackendRef<BE, Rg> for LWEViewMut<'_, BE, Rg> {
     fn to_backend_ref(&self) -> LWEBackendRef<'_, BE, Rg> {
         LWE {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             base2k: self.inner.base2k,
             k: self.inner.k,
             body: vec_znx_backend_ref_from_mut::<BE, Rg>(&self.inner.body),
@@ -316,14 +317,20 @@ impl<BE: Backend, Rg: Ring> LWEToBackendMut<BE, Rg> for LWEViewMut<'_, BE, Rg> {
         self.inner.noise = crate::layouts::checked_noise(metadata, self.inner.mask.n() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
         let base2k = self.inner.base2k;
         let k = self.inner.k;
         let body = vec_znx_backend_mut_from_mut::<BE, Rg>(&mut self.inner.body);
         let mask = vec_znx_backend_mut_from_mut::<BE, Rg>(&mut self.inner.mask);
         self.inner.noise = None;
+        self.inner.statement = None;
         LWE {
             noise: None,
+            statement: None,
             base2k,
             k,
             body,
@@ -359,6 +366,7 @@ macro_rules! impl_glwe_to_backend {
                 let $this = self;
                 GLWE {
                     noise: crate::layouts::LWEInfos::noise(&self.inner),
+                    statement: self.inner.recorded_statement(),
                     base2k: self.inner.base2k,
                     k: self.inner.k,
                     canonical: $canonical,
@@ -373,12 +381,18 @@ macro_rules! impl_glwe_to_backend {
                 self.inner.record_noise(metadata);
             }
 
+            fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+                self.inner.record_statement(statement);
+            }
+
             fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
                 let $this = &*self;
                 let (canonical, plaintext_meta) = ($canonical, $plaintext_meta);
                 self.inner.record_noise(None);
+                self.inner.record_statement(None);
                 GLWE {
                     noise: None,
+                    statement: None,
                     base2k: self.inner.base2k,
                     k: self.inner.k,
                     canonical,
@@ -435,6 +449,7 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendRef<BE, Rg> for GLWEViewRef<'_, BE, Rg>
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             base2k: self.inner.base2k,
             k: self.inner.k,
             canonical: self.inner.canonical,
@@ -582,6 +597,7 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for GGSWViewMut<'_, BE, Rg>
     fn to_backend_ref(&self) -> GGSWBackendRef<'_, BE, Rg> {
         GGSWBackendRef::from_inner(GGSW {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             base2k: self.inner.base2k,
             k_aux: self.inner.k_aux,
             k_digit: self.inner.k_digit,
@@ -595,10 +611,16 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWViewMut<'_, BE, Rg>
         self.inner.noise = crate::layouts::checked_noise(metadata, self.inner.data.cols_out());
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
         self.inner.noise = None;
+        self.inner.statement = None;
         GGSWBackendMut::from_inner(GGSW {
             noise: None,
+            statement: None,
             base2k: self.inner.base2k,
             k_aux: self.inner.k_aux,
             k_digit: self.inner.k_digit,

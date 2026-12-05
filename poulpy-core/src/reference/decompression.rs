@@ -39,6 +39,7 @@ where
         let noise = other.to_backend_ref().noise();
         let other = other.to_backend_ref();
         let plaintext_meta = other.plaintext_meta;
+        let statement = other.statement.clone();
         {
             let res = &mut res.to_backend_mut();
             operand_degree(self.ring_degree().as_usize(), &[res.n(), other.n()]);
@@ -50,6 +51,7 @@ where
         res.set_base2k(other.base2k());
         self.glwe_fill_mask_from_seed(res, other.seed);
         res.set_noise(noise);
+        res.set_statement(statement);
         res.set_canonical(true);
         res.set_plaintext_meta(plaintext_meta);
     }
@@ -70,5 +72,6 @@ where
         self.lwe_fill_mask_from_seed(other.base2k().into(), res, other.seed);
         res.set_base2k(other.base2k());
         res.set_noise(None);
+        res.set_statement(other.statement.clone());
     }
 }

@@ -578,6 +578,10 @@ where
     fn set_noise(&mut self, metadata: Option<poulpy_core::ComponentNoise>) {
         GLWEToBackendMut::<BE>::set_noise(&mut self.bits, metadata);
     }
+
+    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+        GLWEToBackendMut::<BE>::set_statement(&mut self.bits, statement);
+    }
 }
 
 #[doc(hidden)]

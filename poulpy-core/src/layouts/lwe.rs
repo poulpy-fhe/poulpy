@@ -163,10 +163,24 @@ impl LWEInfos for LWELayout {
 #[derive(PartialEq, Eq, Clone)]
 pub struct LWE<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) noise: Option<crate::ComponentNoise>,
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) body: VecZnx<D, W, Rg>,
     pub(crate) mask: VecZnx<D, W, Rg>,
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> LWE<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 pub type LWEBackendRef<'a, BE, Rg = Standard> = LWE<<BE as Backend>::BufRef<'a>, <BE as Backend>::ZnxWord, Rg>;
@@ -209,6 +223,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWE<D, W, Rg> {
     /// Returns a mutable reference to the body [`VecZnx`] (n = 1).
     pub fn body_mut(&mut self) -> &mut VecZnx<D, W, Rg> {
         self.noise = None;
+        self.statement = None;
         &mut self.body
     }
 
@@ -220,6 +235,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWE<D, W, Rg> {
     /// Returns a mutable reference to the mask [`VecZnx`] (n = lwe_dim).
     pub fn mask_mut(&mut self) -> &mut VecZnx<D, W, Rg> {
         self.noise = None;
+        self.statement = None;
         &mut self.mask
     }
 
@@ -274,6 +290,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWE<D, W, Rg> {
         let mask_data = self.mask.into_data();
         LWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             body: VecZnx::from_shape(body_data, body_shape),
             mask: VecZnx::from_shape(mask_data, mask_shape),
             base2k: self.base2k,
@@ -319,6 +336,7 @@ impl<W: ZnxWord, Rg: Ring> LWE<AlignedBuf, W, Rg> {
         let size: usize = k.0.div_ceil(base2k.0) as usize;
         LWE {
             noise: None,
+            statement: None,
             body: VecZnx::from_data(
                 alloc_aligned::<u8>(VecZnx::<AlignedBuf, W, Rg>::bytes_of(1, 1, size)),
                 1,
@@ -366,6 +384,7 @@ where
     fn to_backend_ref(&self) -> LWEBackendRef<'_, BE, Rg> {
         LWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             base2k: self.base2k,
             k: self.k,
             body: self.body.to_backend_ref(),
@@ -378,7 +397,11 @@ pub trait LWEToBackendMut<BE: Backend, Rg: Ring = Standard>: LWEToBackendRef<BE,
     /// Backend hook for recording or propagating component noise metadata.
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>);
 
-    /// Borrows coefficients mutably and clears the owner's component noise metadata.
+    /// Sets the owner's statement, stored as `None` when empty; a statement set on the view returned by
+    /// [`Self::to_backend_mut`] is lost. Types that carry none ignore it.
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>);
+
+    /// Borrows coefficients mutably and clears the owner's component noise metadata and statement.
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg>;
 }
 
@@ -390,10 +413,16 @@ where
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::LWEInfos::n(self).as_usize() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         LWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             body: self.body.to_backend_mut(),
@@ -406,6 +435,7 @@ impl<BE: Backend, Rg: Ring> LWEToBackendRef<BE, Rg> for &mut LWE<BE::BufMut<'_>,
     fn to_backend_ref(&self) -> LWEBackendRef<'_, BE, Rg> {
         LWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             base2k: self.base2k,
             k: self.k,
             body: poulpy_hal::layouts::vec_znx_backend_ref_from_mut::<BE, Rg>(&self.body),
@@ -419,10 +449,16 @@ impl<BE: Backend, Rg: Ring> LWEToBackendMut<BE, Rg> for &mut LWE<BE::BufMut<'_>,
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::LWEInfos::n(self).as_usize() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         LWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             body: poulpy_hal::layouts::vec_znx_backend_mut_from_mut::<BE, Rg>(&mut self.body),
@@ -432,32 +468,79 @@ impl<BE: Backend, Rg: Ring> LWEToBackendMut<BE, Rg> for &mut LWE<BE::BufMut<'_>,
 }
 
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for LWE<D, W, Rg> {
-    /// Deserialises an [`LWE`] in little-endian binary format.
+    /// Deserialises an [`LWE`] in little-endian binary format, which takes the stream's statement, `base2k` and `k`.
+    /// A stream of fewer limbs than its `k` needs is [`std::io::ErrorKind::InvalidData`], refused before its limbs.
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.noise = None;
+        self.statement = None;
         let degree = self.mask.n();
         let noise = crate::ComponentNoise::read_optional(reader, degree + 1)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
-        if base2k.0 == 0 {
-            return Err(crate::layouts::invalid_serialized_shape());
-        }
-        crate::layouts::read_vec_znx_with_shape(&mut self.body, reader, Some(1), 1, None)?;
-        crate::layouts::read_vec_znx_with_shape(&mut self.mask, reader, Some(degree), 1, None)?;
+        let k = TorusPrecision(reader.read_u32::<LittleEndian>()?);
+        let live = crate::layouts::serialized_live_limbs(base2k, k)?;
+        crate::layouts::read_vec_znx_with_shape(&mut self.body, reader, Some(1), 1, None, live)?;
+        crate::layouts::read_vec_znx_with_shape(&mut self.mask, reader, Some(degree), 1, None, live)?;
         self.set_base2k(base2k);
+        self.k = k;
         self.validate_shape()?;
         crate::layouts::validate_noise_components(noise.as_ref(), self.mask.n() + 1)?;
         self.noise = noise;
+        self.statement = statement;
         Ok(())
     }
 }
 
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for LWE<D, W, Rg> {
-    /// Serialises the [`LWE`] in little-endian binary format.
+    /// Serialises the [`LWE`] in little-endian binary format. A `k` past the limbs is
+    /// [`std::io::ErrorKind::InvalidInput`], refused before any write.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.body.size().min(self.mask.size()))?;
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.mask.n() + 1)?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
+        writer.write_u32::<LittleEndian>(self.k.into())?;
         self.body.write_to(writer)?;
         self.mask.write_to(writer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poulpy_hal::layouts::Standard;
+
+    #[test]
+    fn read_from_takes_the_precision_of_the_stream() {
+        let mut source = LWE::<AlignedBuf, i64, Standard>::alloc(Degree(4), Base2K(12), TorusPrecision(36));
+        source.k = TorusPrecision(30);
+        let mut bytes = Vec::new();
+        source.write_to(&mut bytes).unwrap();
+        let mut receiver = LWE::<AlignedBuf, i64, Standard>::alloc(Degree(4), Base2K(12), TorusPrecision(36));
+        receiver.read_from(&mut bytes.as_slice()).unwrap();
+        assert_eq!(receiver.k(), TorusPrecision(30));
+        assert!(receiver == source);
+
+        // Three limbs at radix 12 hold at most `k = 36`: the statement, eight bytes for none, then `base2k`, then `k`.
+        let mut noise = Vec::new();
+        crate::ComponentNoise::write_optional(None, &mut noise).unwrap();
+        let k = noise.len() + 12..noise.len() + 16;
+        assert_eq!(bytes[k.clone()], 30u32.to_le_bytes());
+        bytes[k].copy_from_slice(&37u32.to_le_bytes());
+        assert_eq!(
+            receiver.read_from(&mut bytes.as_slice()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(receiver.k(), TorusPrecision(30));
+
+        // The writer refuses that precision too, before any write.
+        source.k = TorusPrecision(37);
+        let mut bytes = Vec::new();
+        assert_eq!(
+            source.write_to(&mut bytes).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(bytes.is_empty());
     }
 }

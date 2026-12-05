@@ -183,6 +183,8 @@ impl<P: SetK, R: Ring> SetK for Staged<&mut P, R> {
 impl<P, R: Ring> GLWEToBackendMut<Host, R> for Staged<&mut P, R> {
     fn set_noise(&mut self, _: Option<ComponentNoise>) {}
 
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
+
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, Host, R> {
         GLWEToBackendMut::<Host, R>::to_backend_mut(&mut self.host)
     }

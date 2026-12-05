@@ -359,8 +359,12 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
 
             let noise_f = |_col_i: usize| -(ggsw_infos.k().as_usize() as f64) + DEFAULT_SIGMA_XE.log2() + 0.5;
 
+            let statement = crate::layouts::Statement::from(&b"statement"[..]);
+            ct_compressed.set_statement(Some(statement.clone()));
             let mut ct: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&ggsw_infos);
+            ct.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
             module.ggsw_decompress(&mut ct, &ct_compressed);
+            assert_eq!(ct.statement(), Some(&statement));
 
             for row in 0..ct.dnum().as_usize() {
                 for col in 0..ct.rank().as_usize() + 1 {

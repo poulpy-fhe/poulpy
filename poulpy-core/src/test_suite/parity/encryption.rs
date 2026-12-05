@@ -637,7 +637,11 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         B::copy_from_host(compact.data.data_mut(), bytemuck::cast_slice(&body));
         let mut before = vec![0; B::len_bytes(compact.data.data())];
         B::copy_to_host(compact.data.data(), &mut before);
+        let statement = crate::layouts::Statement::from(&b"statement"[..]);
+        compact.set_statement(Some(statement.clone()));
+        out.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
         module.lwe_decompress(&mut out, &compact);
+        assert_eq!(out.statement(), Some(&statement));
         results.push(snapshot_lwe::<B, _, Rg>("lwe_decompress", &out));
         let mut after = vec![0; B::len_bytes(compact.data.data())];
         B::copy_to_host(compact.data.data(), &mut after);

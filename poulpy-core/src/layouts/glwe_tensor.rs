@@ -124,6 +124,7 @@ where
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -140,6 +141,7 @@ where
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -155,9 +157,12 @@ where
 {
     fn set_noise(&mut self, _: Option<crate::ComponentNoise>) {}
 
+    fn set_statement(&mut self, _: Option<crate::layouts::Statement>) {}
+
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -173,6 +178,7 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendRef<BE, Rg> for &mut GLWETensor<BE::Buf
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -185,9 +191,12 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendRef<BE, Rg> for &mut GLWETensor<BE::Buf
 impl<BE: Backend, Rg: Ring> GLWEToBackendMut<BE, Rg> for &mut GLWETensor<BE::BufMut<'_>, BE::ZnxWord, Rg> {
     fn set_noise(&mut self, _: Option<crate::ComponentNoise>) {}
 
+    fn set_statement(&mut self, _: Option<crate::layouts::Statement>) {}
+
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -201,4 +210,10 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendMut<BE, Rg> for &mut GLWETensor<BE::Buf
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWETensor<D, W, Rg> {
     pub(crate) fn record_noise(&mut self, _: Option<crate::ComponentNoise>) {}
+
+    pub(crate) fn record_statement(&mut self, _: Option<crate::layouts::Statement>) {}
+
+    pub(crate) fn recorded_statement(&self) -> Option<crate::layouts::Statement> {
+        None
+    }
 }

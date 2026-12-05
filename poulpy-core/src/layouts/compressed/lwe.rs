@@ -18,10 +18,24 @@ use crate::layouts::{Base2K, Degree, LWEInfos, TorusPrecision};
 /// carries no component-noise metadata.
 #[derive(PartialEq, Eq, Clone)]
 pub struct LWECompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) data: VecZnx<D, W, Rg>,
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) seed: PublicSeed,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> LWECompressed<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 pub type LWECompressedBackendRef<'a, BE, Rg = Standard> =
@@ -85,6 +99,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> LWECompressed<D, W, Rg> {
     pub(crate) fn alloc<B: Backend<OwnedBuf = D, ZnxWord = W>>(base2k: Base2K, k: TorusPrecision) -> Self {
         let size: usize = k.0.div_ceil(base2k.0) as usize;
         LWECompressed {
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(1, 1, size),
             k,
             base2k,
@@ -108,22 +123,29 @@ use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for LWECompressed<D, W, Rg> {
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
+        self.statement = None;
         crate::ComponentNoise::read_optional(reader, 0)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let k = TorusPrecision(reader.read_u32::<LittleEndian>()?);
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
+        let live = crate::layouts::serialized_live_limbs(base2k, k)?;
         let mut seed = [0u8; 32];
         reader.read_exact(&mut seed)?;
-        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, Some(1), 1, None)?;
+        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, Some(1), 1, None, live)?;
         self.k = k;
         self.base2k = base2k;
         self.seed = seed.into();
+        self.statement = statement;
         Ok(())
     }
 }
 
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for LWECompressed<D, W, Rg> {
+    /// A `k` past the limbs is [`std::io::ErrorKind::InvalidInput`], refused before any write.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.data.size())?;
         crate::ComponentNoise::write_optional(None, writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.k.into())?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
         writer.write_all(self.seed.as_bytes())?;
@@ -138,6 +160,7 @@ pub trait LWECompressedToBackendRef<BE: Backend, Rg: Ring = Standard> {
 impl<BE: Backend, Rg: Ring> LWECompressedToBackendRef<BE, Rg> for LWECompressed<BE::OwnedBuf, BE::ZnxWord, Rg> {
     fn to_backend_ref(&self) -> LWECompressedBackendRef<'_, BE, Rg> {
         LWECompressed {
+            statement: self.statement.clone(),
             k: self.k,
             base2k: self.base2k,
             seed: self.seed,
@@ -149,6 +172,7 @@ impl<BE: Backend, Rg: Ring> LWECompressedToBackendRef<BE, Rg> for LWECompressed<
 impl<BE: Backend, Rg: Ring> LWECompressedToBackendRef<BE, Rg> for &LWECompressed<BE::BufRef<'_>, BE::ZnxWord, Rg> {
     fn to_backend_ref(&self) -> LWECompressedBackendRef<'_, BE, Rg> {
         LWECompressed {
+            statement: self.statement.clone(),
             k: self.k,
             base2k: self.base2k,
             seed: self.seed,
@@ -160,6 +184,7 @@ impl<BE: Backend, Rg: Ring> LWECompressedToBackendRef<BE, Rg> for &LWECompressed
 impl<BE: Backend, Rg: Ring> LWECompressedToBackendRef<BE, Rg> for &mut LWECompressed<BE::BufMut<'_>, BE::ZnxWord, Rg> {
     fn to_backend_ref(&self) -> LWECompressedBackendRef<'_, BE, Rg> {
         LWECompressed {
+            statement: self.statement.clone(),
             k: self.k,
             base2k: self.base2k,
             seed: self.seed,
@@ -182,7 +207,9 @@ impl<BE: Backend, Rg: Ring> LWECompressedToBackendMut<BE, Rg> for LWECompressed<
     }
 
     fn to_backend_mut(&mut self) -> LWECompressedBackendMut<'_, BE, Rg> {
+        self.statement = None;
         LWECompressed {
+            statement: None,
             k: self.k,
             base2k: self.base2k,
             seed: self.seed,
@@ -197,7 +224,9 @@ impl<BE: Backend, Rg: Ring> LWECompressedToBackendMut<BE, Rg> for &mut LWECompre
     }
 
     fn to_backend_mut(&mut self) -> LWECompressedBackendMut<'_, BE, Rg> {
+        self.statement = None;
         LWECompressed {
+            statement: None,
             k: self.k,
             base2k: self.base2k,
             seed: self.seed,

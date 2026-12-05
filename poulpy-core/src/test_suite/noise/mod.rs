@@ -248,6 +248,7 @@ pub fn download_glwe<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>, Rg: 
     let shape = src.data.shape();
     GLWE {
         noise: src.noise.clone(),
+        statement: src.statement.clone(),
         data: poulpy_hal::layouts::VecZnx::from_shape(AlignedBuf::from(BE::to_host_bytes(src.data.data())), shape),
         k: src.k,
         base2k: src.base2k,
@@ -311,6 +312,7 @@ pub fn download_ggsw<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>, Rg: 
 ) -> GGSW<AlignedBuf, BE::ZnxWord, Rg> {
     GGSW {
         noise: src.noise.clone(),
+        statement: src.statement.clone(),
         data: poulpy_hal::layouts::MatZnx::from_data(
             AlignedBuf::from(BE::to_host_bytes(src.data.data())),
             src.data.n(),
