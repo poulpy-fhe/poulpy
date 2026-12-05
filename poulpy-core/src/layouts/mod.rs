@@ -2072,6 +2072,18 @@ pub(crate) fn invalid_serialized_shape() -> Error {
     )
 }
 
+/// Refuses with `InvalidInput`, before any write, a ciphertext a reader would refuse: a zero radix, or a precision
+/// `k` that its `size` limbs of radix `base2k` do not hold.
+pub(crate) fn validate_writable_precision(base2k: Base2K, k: TorusPrecision, size: usize) -> IoResult<()> {
+    if base2k.0 == 0 || k.0.div_ceil(base2k.0) as usize > size {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the precision k is past the limbs: narrow k before serializing",
+        ));
+    }
+    Ok(())
+}
+
 /// Limbs a stream of radix `base2k` holds for the precision `k` it carries, refusing a zero radix with `InvalidData`.
 pub(crate) fn serialized_live_limbs(base2k: Base2K, k: TorusPrecision) -> IoResult<usize> {
     if base2k.0 == 0 {

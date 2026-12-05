@@ -46,6 +46,7 @@ where
     O: GGSWCompressedToBackendRef<BE, Rg> + GGSWInfos,
 {
     let noise = other.to_backend_ref().noise();
+    let statement = other.to_backend_ref().statement.clone();
     {
         let mut res = res.to_backend_mut();
         let other = other.to_backend_ref();
@@ -63,6 +64,7 @@ where
         }
     }
     res.set_noise(noise);
+    res.set_statement(statement);
 }
 
 pub(crate) fn glwe_public_key_decompress_derived<BE, R, O, Rg: Ring>(module: &Module<BE>, res: &mut R, other: &O)

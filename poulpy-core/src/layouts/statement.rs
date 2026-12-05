@@ -13,7 +13,9 @@ use poulpy_hal::layouts::{ReaderFrom, WriterTo};
 /// for an empty one, and clears it wherever it clears its noise estimate, so a statement never outlives a write to
 /// the value it was set on.
 ///
-/// A stream holds the byte count as a little-endian `u64`, zero for `None`, then the bytes.
+/// A stream holds the byte count as a little-endian `u64`, zero for `None`, then the bytes. The count has no bound of
+/// its own: a read holds as many bytes as the stream supplies, so the receiver's buffers do not bound the read of a
+/// ciphertext, and a caller reading from an untrusted peer bounds the stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Statement(Arc<[u8]>);
 
@@ -70,7 +72,8 @@ impl WriterTo for Statement {
 
 impl ReaderFrom for Statement {
     /// Reads a statement, which `self` holds only once every byte is read. The bytes are stored as they arrive, so a
-    /// count past the end of the stream is [`ErrorKind::UnexpectedEof`] without an allocation of that count.
+    /// count past the end of the stream is [`ErrorKind::UnexpectedEof`] without an allocation of that count: a read
+    /// never holds more than the stream supplies.
     fn read_from<R: Read>(&mut self, reader: &mut R) -> Result<()> {
         let len = reader.read_u64::<LittleEndian>()?;
         let mut bytes = Vec::new();

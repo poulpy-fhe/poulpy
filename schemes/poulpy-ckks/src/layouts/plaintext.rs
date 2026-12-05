@@ -98,6 +98,8 @@ where
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 /// Backend-owned CKKS plaintext: the backend's buffer type and its coefficient word.
@@ -148,6 +150,8 @@ impl<'a, BE: Backend + 'a, Rg: Ring> GLWEToBackendMut<BE, Rg> for CKKSPlaintextV
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> Deref for CKKSPlaintext<D, W, Rg> {

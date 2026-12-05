@@ -312,6 +312,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWBackendMut<'_, BE, 
         self.inner.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
         self.inner.noise = None;
         self.inner.statement = None;
@@ -705,7 +709,11 @@ pub trait GGSWToBackendMut<BE: Backend, Rg: Ring = Standard>: GGSWToBackendRef<B
     /// Backend hook for recording or propagating component noise metadata.
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>);
 
-    /// Borrows coefficients mutably and clears the owner's component noise metadata.
+    /// Sets the owner's statement, stored as `None` when empty; a statement set on the view returned by
+    /// [`Self::to_backend_mut`] is lost. Types that carry none ignore it.
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>);
+
+    /// Borrows coefficients mutably and clears the owner's component noise metadata and statement.
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg>;
 }
 
@@ -715,6 +723,10 @@ where
 {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
@@ -747,6 +759,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for &mut GGSW<BE::BufMut<'_
 impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for &mut GGSW<BE::BufMut<'_>, BE::ZnxWord, Rg> {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
@@ -828,6 +844,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for GGSWBackendRowViewMut<'
 impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWBackendRowViewMut<'_, BE, Rg> {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.inner.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {

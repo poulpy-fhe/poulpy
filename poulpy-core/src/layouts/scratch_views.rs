@@ -317,6 +317,10 @@ impl<BE: Backend, Rg: Ring> LWEToBackendMut<BE, Rg> for LWEViewMut<'_, BE, Rg> {
         self.inner.noise = crate::layouts::checked_noise(metadata, self.inner.mask.n() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
         let base2k = self.inner.base2k;
         let k = self.inner.k;
@@ -362,7 +366,7 @@ macro_rules! impl_glwe_to_backend {
                 let $this = self;
                 GLWE {
                     noise: crate::layouts::LWEInfos::noise(&self.inner),
-                    statement: None,
+                    statement: self.inner.recorded_statement(),
                     base2k: self.inner.base2k,
                     k: self.inner.k,
                     canonical: $canonical,
@@ -377,10 +381,15 @@ macro_rules! impl_glwe_to_backend {
                 self.inner.record_noise(metadata);
             }
 
+            fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+                self.inner.record_statement(statement);
+            }
+
             fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
                 let $this = &*self;
                 let (canonical, plaintext_meta) = ($canonical, $plaintext_meta);
                 self.inner.record_noise(None);
+                self.inner.record_statement(None);
                 GLWE {
                     noise: None,
                     statement: None,
@@ -600,6 +609,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for GGSWViewMut<'_, BE, Rg>
 impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWViewMut<'_, BE, Rg> {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.inner.noise = crate::layouts::checked_noise(metadata, self.inner.data.cols_out());
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.inner.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {

@@ -89,17 +89,26 @@ cyclotomic order `Rg::CYCLOTOMIC_ORDER_FACTOR * n` at the key's degree.
 A ciphertext stream (`GLWE`, `LWE`, `GGSW` and their compressed forms) describes
 its ciphertext without the receiver: it carries `base2k` and the precision, `k`
 or the `k_digit` and `k_aux` of a GGSW, and a read takes them. A `k` that the
-limbs of the stream do not hold is `InvalidData`, refused before the limbs.
+limbs do not hold is refused on both sides, before any write with `InvalidInput`
+and before the limbs with `InvalidData`: narrow `k` before serializing.
 
 Each of those ciphertexts carries an `Option<Statement>`, opaque bytes
 (`statement`, `set_statement`), `None` for no statement and for an empty one.
 Core stores them and serializes them after the noise metadata, as a `u64` byte
-count, zero for `None`, and the bytes, and never reads them:
-what they state and how it is checked belongs to whoever sets them. A ciphertext
-clears its statement wherever it clears its noise estimate (mutable access to its
-limbs, narrowing `set_k`, the start of a read), so an operation that writes an
-output leaves it without one. Immutable views and clones carry it, the GLWE rows
-of a GGSW and scratch views do not, and equality includes it. Keys carry none.
+count, zero for `None`, and the bytes, and never reads them: what they state and
+how it is checked belongs to whoever sets them. The count has no bound of its
+own. A read stores the bytes as they arrive, so it never holds more than the
+stream supplies, but the receiver's buffers no longer bound the read of a
+ciphertext: a caller reading from an untrusted peer bounds the stream.
+
+A ciphertext clears its statement wherever it clears its noise estimate (mutable
+access to its limbs, narrowing `set_k`, the start of a read), so an operation
+that writes an output leaves it without one. A statement is metadata of its
+ciphertext: transfers and decompression give the destination the statement of
+the source, `None` included, immutable views and clones carry it, and equality
+includes it. The GLWE rows of a GGSW carry none, and neither do keys. An output
+takes one through `set_statement` of `GLWEToBackendMut`, `LWEToBackendMut` or
+`GGSWToBackendMut`, which a type without a statement implements empty.
 
 ## Matching the result
 

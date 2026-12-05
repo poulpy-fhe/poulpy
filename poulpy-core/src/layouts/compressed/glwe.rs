@@ -345,9 +345,11 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWECompressed<D, W, R
     }
 }
 
-/// Serializes the metadata (statement, base2k, k, rank, seed, plaintext) followed by the stored data.
+/// Serializes the metadata (statement, base2k, k, rank, seed, plaintext) followed by the stored data. A `k` past the
+/// limbs is [`std::io::ErrorKind::InvalidInput`], refused before any write.
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GLWECompressed<D, W, Rg> {
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.data.size())?;
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.rank.as_usize() + 1)?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
         crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
@@ -495,6 +497,15 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
         assert_eq!(receiver.k(), TorusPrecision(16));
+
+        // The writer refuses that precision too, before any write.
+        receiver.k = TorusPrecision(17);
+        let mut bytes = Vec::new();
+        assert_eq!(
+            receiver.write_to(&mut bytes).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(bytes.is_empty());
     }
 
     #[test]

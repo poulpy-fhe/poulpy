@@ -397,7 +397,11 @@ pub trait LWEToBackendMut<BE: Backend, Rg: Ring = Standard>: LWEToBackendRef<BE,
     /// Backend hook for recording or propagating component noise metadata.
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>);
 
-    /// Borrows coefficients mutably and clears the owner's component noise metadata.
+    /// Sets the owner's statement, stored as `None` when empty; a statement set on the view returned by
+    /// [`Self::to_backend_mut`] is lost. Types that carry none ignore it.
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>);
+
+    /// Borrows coefficients mutably and clears the owner's component noise metadata and statement.
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg>;
 }
 
@@ -407,6 +411,10 @@ where
 {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::LWEInfos::n(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
@@ -439,6 +447,10 @@ impl<BE: Backend, Rg: Ring> LWEToBackendRef<BE, Rg> for &mut LWE<BE::BufMut<'_>,
 impl<BE: Backend, Rg: Ring> LWEToBackendMut<BE, Rg> for &mut LWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::LWEInfos::n(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> LWEBackendMut<'_, BE, Rg> {
@@ -480,8 +492,10 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for LWE<D, W, Rg> {
 }
 
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for LWE<D, W, Rg> {
-    /// Serialises the [`LWE`] in little-endian binary format.
+    /// Serialises the [`LWE`] in little-endian binary format. A `k` past the limbs is
+    /// [`std::io::ErrorKind::InvalidInput`], refused before any write.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.body.size().min(self.mask.size()))?;
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.mask.n() + 1)?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
         crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
@@ -519,5 +533,14 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
         assert_eq!(receiver.k(), TorusPrecision(30));
+
+        // The writer refuses that precision too, before any write.
+        source.k = TorusPrecision(37);
+        let mut bytes = Vec::new();
+        assert_eq!(
+            source.write_to(&mut bytes).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(bytes.is_empty());
     }
 }

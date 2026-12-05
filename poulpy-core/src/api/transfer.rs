@@ -89,6 +89,7 @@ where
         move_vec_znx(&self.data, &mut dst.data);
         dst.canonical = self.canonical;
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
         dst.plaintext_meta = self.plaintext_meta;
     }
 }
@@ -132,6 +133,7 @@ where
         move_vec_znx(&self.body, &mut dst.body);
         move_vec_znx(&self.mask, &mut dst.mask);
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
     }
 }
 
@@ -230,6 +232,7 @@ where
         assert_eq!(self.k_digit, dst.k_digit, "transfer_into: GGSW k_digit");
         move_mat_znx(&self.data, &mut dst.data);
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
     }
 }
 
@@ -246,6 +249,7 @@ where
         move_vec_znx(&self.data, &mut dst.data);
         dst.seed = self.seed;
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
         dst.plaintext_meta = self.plaintext_meta;
     }
 }
@@ -443,6 +447,39 @@ mod tests {
         uploaded.transfer_into(&mut downloaded);
 
         assert_eq!(downloaded, src);
+    }
+
+    #[test]
+    fn transfer_gives_the_destination_the_statement_of_the_source() {
+        use crate::layouts::{Degree, Dnum, GGSW, GLWECompressed, LWE, Statement};
+        use poulpy_hal::AlignedBuf;
+
+        fn check<T: TransferInto<T>>(
+            mut src: T,
+            mut dst: T,
+            get: impl Fn(&T) -> Option<Statement>,
+            set: impl Fn(&mut T, Option<Statement>),
+        ) {
+            let stale = Some(Statement::from(&b"stale"[..]));
+            set(&mut dst, stale.clone());
+            src.transfer_into(&mut dst);
+            assert_eq!(get(&dst), None);
+            let ours = Some(Statement::from(&b"source"[..]));
+            set(&mut src, ours.clone());
+            set(&mut dst, stale);
+            src.transfer_into(&mut dst);
+            assert_eq!(get(&dst), ours);
+        }
+
+        let (n, base2k, k, rank) = (Degree(16), Base2K(12), TorusPrecision(33), Rank(1));
+        let glwe = || GLWE::<AlignedBuf, i64>::alloc(n, base2k, k, rank);
+        check(glwe(), glwe(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let lwe = || LWE::<AlignedBuf, i64>::alloc(n, base2k, k);
+        check(lwe(), lwe(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let ggsw = || GGSW::<AlignedBuf, i64>::alloc(n, base2k, Dnum(2), TorusPrecision(12), TorusPrecision(18), rank);
+        check(ggsw(), ggsw(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let glwe_c = || GLWECompressed::<AlignedBuf, i64>::alloc::<poulpy_hal::layouts::HostBytesBackend>(n, base2k, k, rank);
+        check(glwe_c(), glwe_c(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
     }
 
     #[test]

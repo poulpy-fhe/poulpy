@@ -280,8 +280,13 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             &mut poisoned_scratch::<BE>(module.glwe_compressed_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
         );
 
+        // Decompression restores every metadata field, the statement included, over the destination's.
+        let statement = crate::layouts::Statement::from(&b"statement"[..]);
+        ct_compressed.set_statement(Some(statement.clone()));
         let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
+        ct.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
         module.glwe_decompress(&mut ct, &ct_compressed);
+        assert_eq!(ct.statement(), Some(&statement));
         assert_eq!(ct.noise(), ct_compressed.noise());
         assert_canonical(&ct);
         assert_eq!(

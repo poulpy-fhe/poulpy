@@ -141,7 +141,9 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for LWECompressed<D, W, Rg
 }
 
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for LWECompressed<D, W, Rg> {
+    /// A `k` past the limbs is [`std::io::ErrorKind::InvalidInput`], refused before any write.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.data.size())?;
         crate::ComponentNoise::write_optional(None, writer)?;
         crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.k.into())?;

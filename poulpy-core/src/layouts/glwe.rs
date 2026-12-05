@@ -448,7 +448,8 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GLWE<D, W, Rg> {
     /// Serialises the [`GLWE`] in little-endian binary format.
     ///
     /// Fails with [`std::io::ErrorKind::InvalidInput`], writing nothing, when the
-    /// canonical flag is clear: normalize first.
+    /// canonical flag is clear (normalize first) or when `k` is past the limbs
+    /// (narrow it first): a reader would refuse that stream.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
         self.write_metadata_to(writer)?;
         self.data.write_to(writer)
@@ -464,14 +465,11 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
     pub fn write_live_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
         poulpy_hal::layouts::assert_dense(&self.data, "GLWE::write_live_to");
         self.write_metadata_to(writer)?;
-        let (data, live) = (
-            &self.data,
-            self.k.as_usize().div_ceil(self.base2k.as_usize()).min(self.data.size()),
-        );
+        let (data, live) = (&self.data, self.k.as_usize().div_ceil(self.base2k.as_usize()));
         VecZnx::<&[u8], W, Rg>::from_data(data.data().as_ref(), data.n(), data.cols(), live).write_to(writer)
     }
 
-    /// Everything [`WriterTo::write_to`] writes before the limbs, after refusing a flag-clear [`GLWE`].
+    /// Everything [`WriterTo::write_to`] writes before the limbs, after refusing a [`GLWE`] that a reader would refuse.
     fn write_metadata_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
         if !self.canonical {
             return Err(std::io::Error::new(
@@ -479,6 +477,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
                 "GLWE is not canonical: normalize it before serializing",
             ));
         }
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.data.size())?;
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.data.cols())?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
         crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
@@ -558,7 +557,11 @@ pub trait GLWEToBackendMut<BE: Backend, Rg: Ring = Standard>: GLWEToBackendRef<B
     /// Backend hook for recording or propagating component noise metadata.
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>);
 
-    /// Borrows coefficients mutably and clears the owner's component noise metadata.
+    /// Sets the owner's statement, stored as `None` when empty; a statement set on the view returned by
+    /// [`Self::to_backend_mut`] is lost. Types that carry none ignore it.
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>);
+
+    /// Borrows coefficients mutably and clears the owner's component noise metadata and statement.
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg>;
 
     /// Sets the owner's canonical flag; a flag set on the view returned by
@@ -572,6 +575,10 @@ where
 {
     fn set_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
+    }
+
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
     }
 
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
@@ -604,6 +611,10 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendMut<BE, Rg> for &mut GLWE<BE::BufMut<'_
         self.noise = crate::layouts::checked_noise(metadata, crate::layouts::GLWEInfos::rank(self).as_usize() + 1);
     }
 
+    fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
+    }
+
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         glwe_backend_mut_from_mut::<BE, Rg>(self)
     }
@@ -632,6 +643,14 @@ pub fn glwe_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
     pub(crate) fn record_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         self.noise = crate::layouts::checked_noise(metadata, self.data.cols());
+    }
+
+    pub(crate) fn record_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement);
+    }
+
+    pub(crate) fn recorded_statement(&self) -> Option<crate::layouts::Statement> {
+        self.statement.clone()
     }
 }
 
@@ -827,6 +846,21 @@ pub(in crate::layouts) mod tests {
         let mut zero = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(0), Rank(1));
         zero.read_live_from(&mut live(8, 12, 0).as_slice()).unwrap();
         assert_eq!(zero.data().size(), 0);
+    }
+
+    #[test]
+    fn write_to_refuses_what_a_reader_refuses() {
+        // Three limbs at radix 12 hold at most `k = 36`.
+        let mut glwe = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(33), Rank(1));
+        glwe.set_k(TorusPrecision(37));
+        for write in [GLWE::write_to::<Vec<u8>>, GLWE::write_live_to::<Vec<u8>>] {
+            let mut bytes = Vec::new();
+            assert_eq!(write(&glwe, &mut bytes).unwrap_err().kind(), ErrorKind::InvalidInput);
+            assert!(bytes.is_empty());
+        }
+        glwe.set_k(TorusPrecision(36));
+        glwe.set_canonical(true);
+        glwe.write_to(&mut Vec::new()).unwrap();
     }
 
     #[test]
