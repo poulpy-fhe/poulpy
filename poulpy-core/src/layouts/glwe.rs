@@ -108,6 +108,18 @@ impl GLWEInfos for GLWELayout {
 /// API asserts a documented canonical precondition. Serialization
 /// rejects a flag-clear GLWE, so a loaded GLWE is flagged canonical; equality
 /// ignores the flag.
+///
+/// # Serialized form
+///
+/// A stream holds the noise metadata, the [`Statement`](crate::layouts::Statement),
+/// `base2k`, `k`, the plaintext metadata and the limbs. A read takes the statement,
+/// `base2k` and `k` from the stream.
+///
+/// # Statement
+///
+/// The statement is `None` for none, and for an empty one. It is cleared wherever
+/// the noise estimate is: by mutable access to the limbs and by narrowing `k`.
+/// Equality includes it.
 /// Only a `GLWE` stores it: the GLWE views of GGLWE and GGSW rows, tensors and
 /// plaintexts report it set and drop a clear, so their data must stay canonical;
 /// normalize after writing a flag-clearing result into one.
@@ -119,11 +131,25 @@ impl GLWEInfos for GLWELayout {
 #[derive(Clone)]
 pub struct GLWE<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) noise: Option<crate::ComponentNoise>,
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) data: VecZnx<D, W, Rg>,
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) canonical: bool,
     pub(crate) plaintext_meta: Option<GLWEPlaintextMeta>,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> PartialEq for GLWE<D, W, Rg>
@@ -132,6 +158,7 @@ where
 {
     fn eq(&self, other: &Self) -> bool {
         self.noise == other.noise
+            && self.statement == other.statement
             && self.data == other.data
             && self.k == other.k
             && self.base2k == other.base2k
@@ -162,6 +189,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> SetK for GLWE<D, W, Rg> {
         if k < self.k {
             self.canonical = false;
             self.noise = None;
+            self.statement = None;
         }
         self.k = k
     }
@@ -194,6 +222,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
     /// Returns a mutable reference to the underlying [`VecZnx`].
     pub fn data_mut(&mut self) -> &mut VecZnx<D, W, Rg> {
         self.noise = None;
+        self.statement = None;
         &mut self.data
     }
 }
@@ -243,6 +272,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> ToOwnedDeep for GLWE<D, W, Rg> {
     fn to_owned_deep(&self) -> Self::Owned {
         GLWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             data: self.data.to_owned_deep(),
             base2k: self.base2k,
             k: self.k,
@@ -260,6 +290,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
     {
         GLWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             data: self.data.to_host_owned::<BE>(),
             base2k: self.base2k,
             k: self.k,
@@ -287,6 +318,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
         let data = self.data.into_data();
         GLWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             data: VecZnx::from_shape(data, shape),
             base2k: self.base2k,
             k: self.k,
@@ -327,6 +359,7 @@ impl<W: ZnxWord, Rg: Ring> GLWE<AlignedBuf, W, Rg> {
         let size: usize = k.0.div_ceil(base2k.0) as usize;
         GLWE {
             noise: None,
+            statement: None,
             data: VecZnx::from_data(
                 alloc_aligned::<u8>(VecZnx::<AlignedBuf, W, Rg>::bytes_of(n.into(), (rank + 1).into(), size)),
                 n.into(),
@@ -360,8 +393,9 @@ impl<W: ZnxWord, Rg: Ring> GLWE<AlignedBuf, W, Rg> {
 }
 
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWE<D, W, Rg> {
-    /// Deserialises a [`GLWE`] in little-endian binary format, refusing a stream of another ring with
-    /// [`std::io::ErrorKind::InvalidData`] before its limbs.
+    /// Deserialises a [`GLWE`] in little-endian binary format, which takes the stream's statement, `base2k` and `k`.
+    /// A stream of another ring or of fewer limbs than its `k` needs is [`std::io::ErrorKind::InvalidData`], refused
+    /// before its limbs.
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.read_expecting(reader, None)
     }
@@ -369,35 +403,41 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWE<D, W, Rg> {
 
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
     /// Deserialises a stream of [`Self::write_live_to`] as [`ReaderFrom::read_from`] does, at this [`GLWE`]'s `base2k`,
-    /// degree, column count and `ceil(k / base2k)` limbs, which it then holds: a stream of others, or of another ring, is
-    /// [`std::io::ErrorKind::InvalidData`] before its limbs are read.
+    /// `k`, degree, column count and `ceil(k / base2k)` limbs, which it then holds: a stream of others, or of another
+    /// ring, is [`std::io::ErrorKind::InvalidData`] before its limbs are read.
     pub fn read_live_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         let live = self.k.as_usize().div_ceil(self.base2k.as_usize());
-        self.read_expecting(reader, Some((self.base2k, self.data.n(), live)))
+        self.read_expecting(reader, Some((self.base2k, self.k, self.data.n(), live)))
     }
 
-    /// [`ReaderFrom::read_from`], refusing a stream not of `expected` `(base2k, degree, limbs)` before its limbs.
+    /// [`ReaderFrom::read_from`], refusing a stream not of `expected` `(base2k, k, degree, limbs)` before its limbs.
     fn read_expecting<R: std::io::Read>(
         &mut self,
         reader: &mut R,
-        expected: Option<(Base2K, usize, usize)>,
+        expected: Option<(Base2K, TorusPrecision, usize, usize)>,
     ) -> std::io::Result<()> {
         self.noise = None;
+        self.statement = None;
         let components = self.data.cols();
         let noise = crate::ComponentNoise::read_optional(reader, components)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
-        if expected.is_some_and(|(want, ..)| want != base2k) {
+        let k = TorusPrecision(reader.read_u32::<LittleEndian>()?);
+        if expected.is_some_and(|(want_base2k, want_k, ..)| want_base2k != base2k || want_k != k) {
             return Err(crate::layouts::invalid_serialized_shape());
         }
+        let live = crate::layouts::serialized_live_limbs(base2k, k)?;
         let plaintext_meta = GLWEPlaintextMeta::read_from(reader)?;
-        let (degree, size) = (expected.map(|(_, n, _)| n), expected.map(|(.., size)| size));
-        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, degree, components, size)?;
+        let (degree, size) = (expected.map(|(_, _, n, _)| n), expected.map(|(.., size)| size));
+        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, degree, components, size, live)?;
         if let Some(meta) = plaintext_meta {
             meta.validate_degree::<Rg>(self.data.n())?;
         }
         crate::layouts::validate_noise_components(noise.as_ref(), self.data.cols())?;
         self.set_base2k(base2k);
+        self.k = k;
         self.noise = noise;
+        self.statement = statement;
         self.canonical = true;
         self.plaintext_meta = plaintext_meta;
         Ok(())
@@ -441,7 +481,9 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GLWE<D, W, Rg> {
         }
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.data.cols())?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.base2k.0)?;
+        writer.write_u32::<LittleEndian>(self.k.0)?;
         GLWEPlaintextMeta::write_to(&self.plaintext_meta, writer)
     }
 }
@@ -468,6 +510,7 @@ where
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: self.noise.clone(),
+            statement: self.statement.clone(),
             base2k: self.base2k,
             k: self.k,
             canonical: self.canonical,
@@ -482,6 +525,7 @@ pub fn glwe_backend_ref_from_ref<'a, 'b, BE: Backend, Rg: Ring>(
 ) -> GLWEBackendRef<'a, BE, Rg> {
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&glwe),
+        statement: glwe.statement.clone(),
         base2k: glwe.base2k,
         k: glwe.k,
         canonical: glwe.canonical,
@@ -501,6 +545,7 @@ pub fn glwe_backend_ref_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
 ) -> GLWEBackendRef<'a, BE, Rg> {
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&glwe),
+        statement: glwe.statement.clone(),
         base2k: glwe.base2k,
         k: glwe.k,
         canonical: glwe.canonical,
@@ -531,8 +576,10 @@ where
 
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: self.canonical,
@@ -570,8 +617,10 @@ pub fn glwe_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     glwe: &'a mut GLWE<BE::BufMut<'b>, BE::ZnxWord, Rg>,
 ) -> GLWEBackendMut<'a, BE, Rg> {
     glwe.noise = None;
+    glwe.statement = None;
     GLWE {
         noise: None,
+        statement: None,
         base2k: glwe.base2k,
         k: glwe.k,
         canonical: glwe.canonical,
@@ -612,6 +661,30 @@ pub(in crate::layouts) mod tests {
         assert_eq!(glwe.noise(), fresh);
         glwe.set_k(TorusPrecision(30));
         assert_eq!(glwe.noise(), None);
+
+        // The statement is cleared where the noise estimate is.
+        let statement = crate::layouts::Statement::from(&b"statement"[..]);
+        glwe.set_statement(Some(statement.clone()));
+        assert_eq!(
+            GLWEToBackendRef::<HostBytesBackend>::to_backend_ref(&glwe).statement(),
+            Some(&statement)
+        );
+        assert_eq!(
+            GLWEToBackendMut::<HostBytesBackend>::to_backend_mut(&mut glwe).statement(),
+            None
+        );
+        assert_eq!(glwe.statement(), None);
+        glwe.set_statement(Some(statement.clone()));
+        glwe.data_mut();
+        assert_eq!(glwe.statement(), None);
+        glwe.set_statement(Some(statement.clone()));
+        glwe.set_k(TorusPrecision(40));
+        assert_eq!(glwe.statement(), Some(&statement));
+        glwe.set_k(TorusPrecision(20));
+        assert_eq!(glwe.statement(), None);
+        // An empty statement is none.
+        glwe.set_statement(Some(crate::layouts::Statement::default()));
+        assert_eq!(glwe.statement(), None);
     }
 
     #[test]
@@ -690,10 +763,12 @@ pub(in crate::layouts) mod tests {
         let (mut live, mut full) = (Vec::new(), Vec::new());
         glwe.write_live_to(&mut live).unwrap();
         glwe.write_to(&mut full).unwrap();
-        let mut back = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(20), Rank(1));
+        // The receiver takes the precision of the stream, not the one it was allocated at.
+        let mut back = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(24), Rank(1));
         back.data_mut().at_mut(0, 0)[0] = 9;
         back.read_from(&mut live.as_slice()).unwrap();
         assert_eq!(back.data().size(), 2);
+        assert_eq!(back.k(), TorusPrecision(20));
         for col in 0..2 {
             for limb in 0..2 {
                 assert_eq!(back.data().at(col, limb), glwe.data().at(col, limb), "col {col} limb {limb}");
@@ -736,6 +811,7 @@ pub(in crate::layouts) mod tests {
             ("degree", live(8, 12, 24)),
             ("radix", live(16, 11, 24)),
             ("limbs", live(16, 12, 36)),
+            ("precision", live(16, 12, 20)),
             ("ring", other_ring),
         ] {
             let err = receiver.read_live_from(&mut bytes.as_slice()).unwrap_err();
@@ -751,6 +827,40 @@ pub(in crate::layouts) mod tests {
         let mut zero = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(0), Rank(1));
         zero.read_live_from(&mut live(8, 12, 0).as_slice()).unwrap();
         assert_eq!(zero.data().size(), 0);
+    }
+
+    #[test]
+    fn read_from_refuses_a_precision_past_the_limbs() {
+        let mut glwe = GLWE::<AlignedBuf, i64>::alloc(Degree(8), Base2K(12), TorusPrecision(33), Rank(1));
+        let mut noise = Vec::new();
+        crate::ComponentNoise::write_optional(None, &mut noise).unwrap();
+        // The statement, eight bytes for none, follows the noise metadata, then `base2k` and `k`.
+        let (base2k, k) = (noise.len() + 8..noise.len() + 12, noise.len() + 12..noise.len() + 16);
+        let mut valid = Vec::new();
+        glwe.write_to(&mut valid).unwrap();
+        assert_eq!(valid[k.clone()], 33u32.to_le_bytes());
+        let limbs = 8 * 2 * 3 * size_of::<i64>();
+
+        // Three limbs at radix 12 hold at most `k = 36`.
+        let mut wide = valid.clone();
+        wide[k.clone()].copy_from_slice(&37u32.to_le_bytes());
+        let mut reader = wide.as_slice();
+        assert_eq!(glwe.read_from(&mut reader).unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(reader.len(), limbs, "the precision must be refused before the limbs");
+        assert_eq!(glwe.k(), TorusPrecision(33));
+
+        let mut zero_radix = valid.clone();
+        zero_radix[base2k].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            glwe.read_from(&mut zero_radix.as_slice()).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+
+        let mut narrow = valid;
+        narrow[k].copy_from_slice(&30u32.to_le_bytes());
+        glwe.read_from(&mut narrow.as_slice()).unwrap();
+        assert_eq!(glwe.k(), TorusPrecision(30));
+        assert_eq!(glwe.data().size(), 3);
     }
 
     pub(in crate::layouts) fn layout(n: u32, k: u32) -> GLWELayout {

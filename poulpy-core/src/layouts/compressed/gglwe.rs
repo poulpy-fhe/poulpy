@@ -536,6 +536,7 @@ fn gglwe_compressed_at_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     gglwe.noise = None;
     GLWECompressed {
         noise: None,
+        statement: None,
         base2k: gglwe.base2k,
         k: gglwe.k(),
         rank: gglwe.rank_out,
@@ -553,6 +554,7 @@ fn gglwe_compressed_at_backend_ref_from_ref<'a, 'b, BE: Backend, Rg: Ring>(
     let rank_in: usize = gglwe.rank_in().into();
     GLWECompressed {
         noise: crate::layouts::LWEInfos::noise(&gglwe),
+        statement: None,
         base2k: gglwe.base2k,
         k: gglwe.k(),
         rank: gglwe.rank_out,

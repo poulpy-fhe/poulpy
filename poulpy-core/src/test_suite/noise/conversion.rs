@@ -58,6 +58,9 @@ pub fn test_lwe_read_from_rejects_malformed_shape<BE: crate::test_suite::noise::
     let mut bytes = Vec::new();
 
     crate::ComponentNoise::write_optional(None, &mut bytes).unwrap();
+    // No statement, then `base2k` and a `k` that the one limb of the body holds.
+    bytes.write_u64::<LittleEndian>(0).unwrap();
+    bytes.write_u32::<LittleEndian>(32).unwrap();
     bytes.write_u32::<LittleEndian>(32).unwrap();
     write_vec_znx_bytes::<Rg>(&mut bytes, 1, 1, 1, &[123]);
     write_vec_znx_bytes::<Rg>(&mut bytes, 2, 1, 2, &[1, 2, 3, 4]);

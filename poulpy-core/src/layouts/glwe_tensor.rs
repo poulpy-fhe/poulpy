@@ -124,6 +124,7 @@ where
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -140,6 +141,7 @@ where
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -158,6 +160,7 @@ where
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -173,6 +176,7 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendRef<BE, Rg> for &mut GLWETensor<BE::Buf
     fn to_backend_ref(&self) -> GLWEBackendRef<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -188,6 +192,7 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendMut<BE, Rg> for &mut GLWETensor<BE::Buf
     fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,

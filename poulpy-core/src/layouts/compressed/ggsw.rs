@@ -27,12 +27,26 @@ use std::{
 #[derive(PartialEq, Eq, Clone)]
 pub struct GGSWCompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) noise: Option<crate::ComponentNoise>,
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) data: MatZnx<D, W, Rg>,
     pub(crate) k_aux: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) k_digit: TorusPrecision,
     pub(crate) rank: Rank,
     pub(crate) seed: Vec<PublicSeed>,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 pub struct GGSWCompressedBackendRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
@@ -296,6 +310,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
 
         GGSWCompressed {
             noise: None,
+            statement: None,
             data: MatZnx::from_data(
                 B::alloc_zeroed_bytes(B::mat_znx_bytes_of(n.into(), dnum.into(), (rank + 1).into(), 1, size)),
                 n.into(),
@@ -341,6 +356,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
         let rank: usize = self.rank().into();
         GLWECompressed {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: None,
             data: self.data.at(row, col),
             k: self.k(),
             base2k: self.base2k,
@@ -358,8 +374,10 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
         let k = self.k();
         let seed = self.seed[row * (rank + 1) + col];
         self.noise = None;
+        self.statement = None;
         GLWECompressed {
             noise: None,
+            statement: None,
             data: self.data.at_mut(row, col),
             k,
             base2k: self.base2k,
@@ -373,7 +391,9 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GGSWCompressed<D, W, Rg> {
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGSWCompressed<D, W, Rg> {
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.noise = None;
+        self.statement = None;
         let noise = crate::ComponentNoise::read_optional(reader, self.rank.as_usize() + 1)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let k_aux = TorusPrecision(reader.read_u32::<LittleEndian>()?);
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
         let k_digit = TorusPrecision(reader.read_u32::<LittleEndian>()?);
@@ -397,6 +417,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGSWCompressed<D, W, R
         self.k_digit = k_digit;
         self.seed = seed.into_iter().map(PublicSeed::from).collect();
         self.noise = noise;
+        self.statement = statement;
         Ok(())
     }
 }
@@ -405,6 +426,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GGSWCompressed<D, W, Rg>
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.rank.as_usize() + 1)?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.k_aux.into())?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
         writer.write_u32::<LittleEndian>(self.k_digit.into())?;
@@ -425,6 +447,7 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedToBackendRef<BE, Rg> for GGSWCompresse
     fn to_backend_ref(&self) -> GGSWCompressedBackendRef<'_, BE, Rg> {
         GGSWCompressedBackendRef::from_inner(GGSWCompressed {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             k_aux: self.k_aux(),
             base2k: self.base2k(),
             k_digit: self.k_digit(),
@@ -439,6 +462,7 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedToBackendRef<BE, Rg> for &GGSWCompress
     fn to_backend_ref(&self) -> GGSWCompressedBackendRef<'_, BE, Rg> {
         GGSWCompressedBackendRef::from_inner(GGSWCompressed {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             k_aux: self.k_aux(),
             base2k: self.base2k(),
             k_digit: self.k_digit(),
@@ -453,6 +477,7 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedToBackendRef<BE, Rg> for &mut GGSWComp
     fn to_backend_ref(&self) -> GGSWCompressedBackendRef<'_, BE, Rg> {
         GGSWCompressedBackendRef::from_inner(GGSWCompressed {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             k_aux: self.k_aux(),
             base2k: self.base2k(),
             k_digit: self.k_digit(),
@@ -478,8 +503,10 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedToBackendMut<BE, Rg> for GGSWCompresse
 
     fn to_backend_mut(&mut self) -> GGSWCompressedBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         GGSWCompressedBackendMut::from_inner(GGSWCompressed {
             noise: None,
+            statement: None,
             k_aux: self.k_aux(),
             base2k: self.base2k(),
             k_digit: self.k_digit(),
@@ -497,8 +524,10 @@ impl<BE: Backend, Rg: Ring> GGSWCompressedToBackendMut<BE, Rg> for &mut GGSWComp
 
     fn to_backend_mut(&mut self) -> GGSWCompressedBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         GGSWCompressedBackendMut::from_inner(GGSWCompressed {
             noise: None,
+            statement: None,
             k_aux: self.k_aux(),
             base2k: self.base2k(),
             k_digit: self.k_digit(),
@@ -520,8 +549,10 @@ fn ggsw_compressed_at_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     let base2k = ggsw.base2k;
     let rank_field = ggsw.rank;
     ggsw.noise = None;
+    ggsw.statement = None;
     GLWECompressed {
         noise: None,
+        statement: None,
         data: mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut ggsw.data, row, col),
         k,
         base2k,
@@ -539,6 +570,7 @@ fn ggsw_compressed_at_backend_ref_from_ref<'a, 'b, BE: Backend, Rg: Ring>(
     let rank: usize = ggsw.rank().into();
     GLWECompressed {
         noise: crate::layouts::LWEInfos::noise(&ggsw),
+        statement: None,
         data: mat_znx_at_backend_ref_from_ref::<BE, Rg>(&ggsw.data, row, col),
         k: ggsw.k(),
         base2k: ggsw.base2k,

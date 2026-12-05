@@ -77,6 +77,7 @@ mod plaintext_meta;
 mod polynomial_evaluation;
 mod scalar_ring;
 mod scratch_views;
+mod statement;
 mod validation;
 
 pub mod compressed;
@@ -126,6 +127,7 @@ pub use polynomial_evaluation::*;
 pub use prepared::*;
 pub use scalar_ring::*;
 pub use scratch_views::*;
+pub use statement::Statement;
 pub use validation::*;
 
 use std::{
@@ -242,6 +244,7 @@ impl<B: Backend> GLWEAlloc for Module<B> {
         let size = infos.k().as_usize().div_ceil(infos.base2k().as_usize());
         GLWE {
             noise: None,
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(infos.n().as_usize(), (infos.rank() + 1).as_usize(), size),
             k: infos.k(),
             base2k: infos.base2k(),
@@ -264,6 +267,7 @@ impl<B: Backend> GLWEAlloc for Module<B> {
         let cols = (rank + 1).as_usize();
         GLWE {
             noise: None,
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(n, cols, size),
             k: TorusPrecision((size * base2k.as_usize()) as u32),
             base2k,
@@ -360,6 +364,7 @@ impl<B: Backend> GGSWAlloc for Module<B> {
 
         GGSW {
             noise: None,
+            statement: None,
             data: MatZnx::from_data(
                 B::alloc_zeroed_bytes(B::mat_znx_bytes_of(
                     infos.n().as_usize(),
@@ -847,6 +852,7 @@ impl<B: Backend> LWEAlloc for Module<B> {
         let n = infos.n().as_usize();
         LWE {
             noise: None,
+            statement: None,
             body: vec_znx_alloc_zeroed::<B, Rg>(1, 1, size),
             mask: vec_znx_alloc_zeroed::<B, Rg>(n, 1, size),
             base2k: infos.base2k(),
@@ -1982,18 +1988,25 @@ pub(crate) fn common_noise(mut keys: impl Iterator<Item = Option<crate::Componen
 /// the HAL reader commits its shape. The payload may change on a failed read,
 /// but the destination's component count remains trusted across retries.
 ///
-/// The header opens with the ring tag, which the HAL reader checks.
+/// The header opens with the ring tag, which the HAL reader checks. A stream of fewer than `live` limbs, the limbs
+/// its precision needs, is refused before its coefficients.
 pub(crate) fn read_vec_znx_with_shape<D: HostDataMut, W: ZnxWord, R: Read, Rg: Ring>(
     data: &mut VecZnx<D, W, Rg>,
     reader: &mut R,
     degree: Option<usize>,
     cols: usize,
     size: Option<usize>,
+    live: usize,
 ) -> IoResult<()> {
     let mut header = [0u8; 33];
     reader.read_exact(&mut header)?;
     let fields = read_shape_fields::<4>(&header[1..])?;
-    if fields[0] == 0 || degree.is_some_and(|n| n != fields[0]) || fields[1] != cols || size.is_some_and(|s| s != fields[2]) {
+    if fields[0] == 0
+        || degree.is_some_and(|n| n != fields[0])
+        || fields[1] != cols
+        || size.is_some_and(|s| s != fields[2])
+        || fields[2] < live
+    {
         return Err(invalid_serialized_shape());
     }
     validate_serialized_size::<W>(&fields[..3], fields[3])?;
@@ -2057,6 +2070,14 @@ pub(crate) fn invalid_serialized_shape() -> Error {
         ErrorKind::InvalidData,
         "serialized shape does not match the destination component shape",
     )
+}
+
+/// Limbs a stream of radix `base2k` holds for the precision `k` it carries, refusing a zero radix with `InvalidData`.
+pub(crate) fn serialized_live_limbs(base2k: Base2K, k: TorusPrecision) -> IoResult<usize> {
+    if base2k.0 == 0 {
+        return Err(invalid_serialized_shape());
+    }
+    Ok(k.0.div_ceil(base2k.0) as usize)
 }
 
 #[cfg(test)]

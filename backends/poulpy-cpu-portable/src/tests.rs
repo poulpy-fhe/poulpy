@@ -957,10 +957,10 @@ fn test_hal_serialization_fft64_portable() {
 #[test]
 fn test_glwe_public_key_rank1_golden() {
     use poulpy_core::test_suite::noise::encryption::glwe_public_key_rank1_digests;
-    // Pins the sampling laws and the PNM3 component-noise wire format.
+    // Pins the sampling laws and the GLWE wire format, its PNM3 component-noise prefix included.
     // Digests cover the public key, encryption of a message, and encryption of zero.
-    const FFT64: [u64; 3] = [15095707724385889987, 12624599486200214339, 5783121546205935766];
-    const NTT4X30: [u64; 3] = [6862683602067479271, 13766240016038378233, 756526588796295813];
+    const FFT64: [u64; 3] = [5693691926812900495, 2095378443450005815, 2622575100004223626];
+    const NTT4X30: [u64; 3] = [16868800551913771850, 1682256456772216380, 7442587779977680456];
     assert_eq!(
         (
             glwe_public_key_rank1_digests::<_, Standard>(&Module::<FFT64Portable>::new(256), 17),

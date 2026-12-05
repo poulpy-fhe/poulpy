@@ -284,6 +284,7 @@ where
     fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -302,6 +303,7 @@ where
     fn to_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -322,6 +324,7 @@ impl<'b, BE: Backend + 'b, Rg: Ring> GLWEPlaintextReborrowBackendRef<BE, Rg> for
     fn reborrow_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -340,6 +343,7 @@ impl<'b, BE: Backend + 'b, Rg: Ring> GLWEPlaintextReborrowBackendMut<BE, Rg> for
     fn reborrow_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,

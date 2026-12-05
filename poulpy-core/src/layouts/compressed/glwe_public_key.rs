@@ -310,6 +310,7 @@ impl<'a, BE: Backend + 'a, Rg: Ring> GLWEPublicKeyCompressedBackendMut<'a, BE, R
         self.inner.noise = None;
         GLWECompressedViewMut::from_inner(GLWECompressed {
             noise: None,
+            statement: None,
             data: mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut self.inner.data, 0, l),
             base2k,
             k,
@@ -341,6 +342,7 @@ fn entry<D: Data, E: Data, W: ZnxWord, Rg: Ring>(
 ) -> GLWECompressed<D, W, Rg> {
     GLWECompressed {
         noise: pk.noise.clone(),
+        statement: None,
         data,
         base2k: pk.base2k,
         k: pk.k,

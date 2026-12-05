@@ -114,10 +114,24 @@ impl GGSWInfos for GGSWLayout {
 #[derive(PartialEq, Eq, Clone)]
 pub struct GGSW<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) noise: Option<crate::ComponentNoise>,
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) data: MatZnx<D, W, Rg>,
     pub(crate) k_aux: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) k_digit: TorusPrecision,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> GGSW<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 pub struct GGSWBackendRef<'a, BE: Backend + 'a, Rg: Ring = Standard> {
@@ -271,6 +285,7 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for GGSWBackendRef<'_, BE, 
     fn to_backend_ref(&self) -> GGSWBackendRef<'_, BE, Rg> {
         GGSWBackendRef::from_inner(GGSW {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             k_digit: self.inner.k_digit(),
             base2k: self.inner.base2k(),
             k_aux: self.inner.k_aux(),
@@ -283,6 +298,7 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for GGSWBackendMut<'_, BE, 
     fn to_backend_ref(&self) -> GGSWBackendRef<'_, BE, Rg> {
         GGSWBackendRef::from_inner(GGSW {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             k_digit: self.inner.k_digit,
             base2k: self.inner.base2k,
             k_aux: self.inner.k_aux,
@@ -298,8 +314,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWBackendMut<'_, BE, 
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
         self.inner.noise = None;
+        self.inner.statement = None;
         GGSWBackendMut::from_inner(GGSW {
             noise: None,
+            statement: None,
             k_digit: self.inner.k_digit,
             base2k: self.inner.base2k,
             k_aux: self.inner.k_aux,
@@ -392,6 +410,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GGSW<D, W, Rg> {
         let data = self.data.at(row, col);
         GLWE {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: None,
             base2k: self.base2k,
             k: self.k(),
             canonical: true,
@@ -411,6 +430,7 @@ impl<BE: Backend, Rg: Ring> GGSWAtBackendRef<BE, Rg> for GGSW<BE::OwnedBuf, BE::
         let data = <MatZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as MatZnxAtBackendRef<BE, Rg>>::at_backend(&self.data, row, col);
         GLWE {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: None,
             base2k: self.base2k,
             k: self.k(),
             canonical: true,
@@ -428,6 +448,7 @@ pub(crate) fn ggsw_at_backend_ref_from_ref<'a, 'b, BE: Backend, Rg: Ring>(
     let data = poulpy_hal::layouts::mat_znx_at_backend_ref_from_ref::<BE, Rg>(&ggsw.data, row, col);
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&ggsw),
+        statement: None,
         base2k: ggsw.base2k,
         k: ggsw.k(),
         canonical: true,
@@ -456,6 +477,7 @@ pub(crate) fn ggsw_at_backend_ref_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     let data = poulpy_hal::layouts::mat_znx_at_backend_ref_from_mut::<BE, Rg>(&ggsw.data, row, col);
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&ggsw),
+        statement: None,
         base2k: ggsw.base2k,
         k: ggsw.k(),
         canonical: true,
@@ -470,8 +492,10 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GGSW<D, W, Rg> {
         let k = self.k();
         let data = self.data.at_mut(row, col);
         self.noise = None;
+        self.statement = None;
         GLWE {
             noise: None,
+            statement: None,
             base2k,
             k,
             canonical: true,
@@ -495,8 +519,10 @@ impl<BE: Backend, Rg: Ring> GGSWAtBackendMut<BE, Rg> for GGSW<BE::OwnedBuf, BE::
         let data =
             <MatZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as MatZnxAtBackendMut<BE, Rg>>::at_backend_mut(&mut self.data, row, col);
         self.noise = None;
+        self.statement = None;
         GLWE {
             noise: None,
+            statement: None,
             base2k,
             k,
             canonical: true,
@@ -515,8 +541,10 @@ pub(crate) fn ggsw_at_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     let k = ggsw.k();
     let data = poulpy_hal::layouts::mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut ggsw.data, row, col);
     ggsw.noise = None;
+    ggsw.statement = None;
     GLWE {
         noise: None,
+        statement: None,
         base2k,
         k,
         canonical: true,
@@ -556,6 +584,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GGSW<D, W, Rg> {
         );
         GGSW {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             data: MatZnx::from_data(self.data.into_data(), n, rows, cols_in, cols_out, size),
             k_aux: self.k_aux,
             base2k: self.base2k,
@@ -595,6 +624,7 @@ impl<W: ZnxWord, Rg: Ring> GGSW<AlignedBuf, W, Rg> {
 
         GGSW {
             noise: None,
+            statement: None,
             data: MatZnx::from_data(
                 alloc_aligned::<u8>(MatZnx::<AlignedBuf, W, Rg>::bytes_of(
                     n.into(),
@@ -641,8 +671,10 @@ use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGSW<D, W, Rg> {
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.noise = None;
+        self.statement = None;
         let components = self.data.cols_out();
         let noise = crate::ComponentNoise::read_optional(reader, components)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
         let k_digit = TorusPrecision(reader.read_u32::<LittleEndian>()?);
         let k_aux = TorusPrecision(reader.read_u32::<LittleEndian>()?);
@@ -652,6 +684,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GGSW<D, W, Rg> {
         self.k_digit = k_digit;
         self.k_aux = k_aux;
         self.noise = noise;
+        self.statement = statement;
         Ok(())
     }
 }
@@ -660,6 +693,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GGSW<D, W, Rg> {
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.data.cols_out())?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
         writer.write_u32::<LittleEndian>(self.k_digit.into())?;
         writer.write_u32::<LittleEndian>(self.k_aux.into())?;
@@ -685,8 +719,10 @@ where
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         GGSWBackendMut::from_inner(GGSW {
             noise: None,
+            statement: None,
             k_digit: self.k_digit,
             base2k: self.base2k,
             k_aux: self.k_aux,
@@ -699,6 +735,7 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendRef<BE, Rg> for &mut GGSW<BE::BufMut<'_
     fn to_backend_ref(&self) -> GGSWBackendRef<'_, BE, Rg> {
         GGSWBackendRef::from_inner(GGSW {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             k_digit: self.k_digit,
             base2k: self.base2k,
             k_aux: self.k_aux,
@@ -721,8 +758,10 @@ pub fn ggsw_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     ggsw: &'a mut GGSW<BE::BufMut<'b>, BE::ZnxWord, Rg>,
 ) -> GGSWBackendMut<'a, BE, Rg> {
     ggsw.noise = None;
+    ggsw.statement = None;
     GGSWBackendMut::from_inner(GGSW {
         noise: None,
+        statement: None,
         k_digit: ggsw.k_digit,
         base2k: ggsw.base2k,
         k_aux: ggsw.k_aux,
@@ -793,8 +832,10 @@ impl<BE: Backend, Rg: Ring> GGSWToBackendMut<BE, Rg> for GGSWBackendRowViewMut<'
 
     fn to_backend_mut(&mut self) -> GGSWBackendMut<'_, BE, Rg> {
         self.inner.noise = None;
+        self.inner.statement = None;
         GGSWBackendMut::from_inner(GGSW {
             noise: None,
+            statement: None,
             k_digit: self.inner.inner.k_digit,
             base2k: self.inner.inner.base2k,
             k_aux: self.inner.inner.k_aux,
@@ -826,6 +867,7 @@ where
     fn to_backend_ref(&self) -> GGSWBackendRef<'_, BE, Rg> {
         GGSWBackendRef::from_inner(GGSW {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             k_digit: self.k_digit,
             base2k: self.base2k,
             k_aux: self.k_aux,
