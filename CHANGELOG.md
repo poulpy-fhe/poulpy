@@ -2,9 +2,9 @@
 
 ## [Unreleased]
 
-## [0.11.0] - 2026-12-03
+## [0.11.0] - 2026-12-05
 
-The ring moves from the backend to the operand ([#537](https://github.com/poulpy-fhe/poulpy/issues/537)): one module and one backend type serve both rings, and serialized data carries its ring, so 0.10.0 streams do not read. CKKS gains the replicated slot layout of [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), with shaped arithmetic, conversions, bootstrapping and presets. Polynomials run on a factored-program evaluator, constants are plaintexts of their natural degree, and each bootstrap step runs alone. Linear transformations name automorphisms by Galois element. `poulpy-core` adds opt-in 128-bit security validation and refuses secret operations before any scratch write, `poulpy-hal` adds `Z/q` arithmetic, and `poulpy-libm` serves both rings. New unpublished examples: `poulpy-resnet20` and `poulpy-keccak`.
+The ring moves from the backend to the operand ([#537](https://github.com/poulpy-fhe/poulpy/issues/537)): one module and one backend type serve both rings, and serialized data carries its ring, so 0.10.0 streams do not read. Ciphertexts carry an opaque `Statement`, and their streams carry their `k`. CKKS gains the replicated slot layout of [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), with shaped arithmetic, conversions, bootstrapping and presets. Polynomials run on a factored-program evaluator, constants are plaintexts of their natural degree, and each bootstrap step runs alone. Linear transformations name automorphisms by Galois element. Secrets and noise are drawn from a seed by sampling laws that `poulpy-hal` fixes, so a seed gives the same values on every backend, the GPU included, and the encryption error becomes a centered binomial of `eta = 21` ([#578](https://github.com/poulpy-fhe/poulpy/issues/578)). CKKS bootstrapping keys serialize. `poulpy-core` adds opt-in 128-bit security validation and refuses secret operations before any scratch write, `poulpy-hal` adds `Z/q` arithmetic, and `poulpy-libm` serves both rings. New unpublished examples: `poulpy-resnet20` and `poulpy-keccak`.
 
 ### Workspace
 
@@ -14,6 +14,9 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - **Breaking:** the macros of a family serving both rings implement both rings from `($be)` and one from `($be, $ring)`; an override writes its `unsafe impl` for both rings.
 - **Breaking:** the hal, core, ckks and blas parity and backend suites take an optional `ring = ..` (`::poulpy_hal::layouts::ConjugateInvariant`) and pass the ring as the last generic of each `tests` entry. The hal and core suites and `ckks_parity_test_suite!` also take `ring_free_tests`, called without a ring.
 - **Breaking, format:** serialized data carries its ring, and a reader of the other ring refuses it with `InvalidData`. Automorphism keys and shares refuse an even Galois element or one past the cyclotomic order.
+- **Breaking, behaviour:** secrets and noise are drawn from a 32-byte seed by the sampling laws of `poulpy-hal`, so a seed gives the same values on the CPU backends, the oracle and the GPU. Every secret and noise value drawn from a seed changes, unless its law makes it constant. Stored keys and ciphertexts keep working.
+- **Breaking, behaviour:** the encryption error is the centered binomial `Noise::ENCRYPTION` of `eta = 21`, deviation about 3.24, in place of the Gaussian of 3.2 ([#578](https://github.com/poulpy-fhe/poulpy/issues/578)): fresh ciphertexts and keys of core, ckks, bin-fhe and mhe change in their noise and their noise estimates. No serialized format changes.
+- **Breaking:** secrets and noise are drawn from a `PrivateSeed`, erased on drop, in place of a `Source`, and masks from a `PublicSeed` in place of a `[u8; 32]`; serialized seeds keep their bytes. The controlled-sampling comparison backends are removed: the encryption parity suites of core, ckks and mhe build both modules and compare them on the same seeds.
 - **Behaviour:** operations handling a secret in core, bin-fhe and mhe run every refusal before their first scratch write.
 - **Behaviour:** plaintexts and plaintext diagonals of any power-of-two degree dividing the ciphertext's are accepted below `MIN_DEGREE`, embedded at `MIN_DEGREE` by `cnv_pvec_right_prepare`, and queries size at the plaintext's degree. Ciphertext operands below `MIN_DEGREE` are refused.
 
@@ -30,6 +33,13 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - **Breaking:** `GALOISGENERATOR` becomes `GALOIS_GENERATOR_ROTATION`; add `GALOIS_GENERATOR_CONJUGATION`.
 - **Breaking:** `Backend::wipe_view` is required, and `ScratchArena::wipe` uses it.
   Migration: a host backend calls `poulpy_hal::wipe_bytes(buf)`; a device backend orders a device fill.
+- **Breaking:** secrets and noise are drawn by `scalar_znx_fill_distribution`, `vec_znx_add_noise` and `vec_znx_big_add_noise` (`ScalarZnxFillDistribution`, `VecZnxAddNoise`, `VecZnxBigAddNoise`, moved from `poulpy-core`), which borrow a `&PrivateSeed` and are required methods of `HalScalarZnxImpl`, `HalVecZnxImpl` and `HalVecZnxBigImpl`. The section "Sampling laws" of `api` fixes the integers a PRNG, a seed, a law and a degree give.
+  Migration: an out-of-tree backend implements `oep::HalSamplingImpl<P, Rg>` for `ChaCha8` at least, and writes each family method as an exhaustive `match module.prng()`.
+- Add `prng` (`PRNG`, `ChaCha8`, `PRNGId`, `STREAM_CHUNK`), `Module::with_prng::<P>(n)` and `Module::prng()`, and `sampling` (`Distribution` and `Noise`, moved from `poulpy-core`, with the refusals `check_fill`, `check_add` and `check_fill_uniform`). `Noise` gains `CenteredBinomial { eta }`, and `Noise::ENCRYPTION` is `CenteredBinomial { eta: 21 }`.
+- **Breaking:** add `source::PrivateSeed`, erased on drop and neither `Copy` nor `Clone`, and `source::PublicSeed`: `Source::new_private_seed` and `Source::new_public_seed` replace `Source::new_seed`, and `Source::branch` returns a `PublicSeed`. `Source` and `ChaCha8` erase their state when dropped.
+  Migration: call `new_public_seed()` for a mask and `new_private_seed()` for a secret or noise, and seed a `Source` with `Source::new(*seed.as_bytes())`.
+- **Behaviour:** `vec_znx_fill_uniform_source[_all]` take a window of a `VecZnx`, refuse before reading `source` (a radix outside `1..=62` included) and erase the seed they draw.
+- Add `test_suite::sampling`: per-backend and refusal tests of the three draws and the uniform fill, and digit-for-digit comparisons with a reference backend (`test_scalar_znx_fill_distribution_matches_reference` and its siblings).
 - Add `api::zq`, a negacyclic NTT and residue arithmetic over `Z/q` for any odd modulus (`ZqNTT`, `ZqINTT`, `ZqAdd`, `ZqMul` and the others), implemented by `poulpy-cpu-portable` (`kernels::zq`) and `poulpy-cpu-oracle` (`ZqOracle`, `ZqModulusOracle`). `poulpy-hal` depends on `dashu-int`.
 - Add `encode_i128_by_limb`, an allocation-free `VecZnx::encode_vec_i128`.
 
@@ -39,10 +49,19 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - **Breaking:** kernel and `hal_defaults` traits take the ring (`Fft64RingArith<Rg>`, `NttModuleHandle<Rg>`, `HalVecZnxDefault<Rg>`), and free kernels take it last. The `q120` metadata moves to `NttMetaHandle` and `NttMetaProvider`.
 - **Breaking:** a conjugate-invariant NTT table shares the standard twiddles and one `BasisChangeTable<P>`: `BasisChange` is removed, `basis_changes` becomes `basis_change`, and `Ntt3x42IfmaTable[Inv]` lose their public twiddle fields. Add `NttPlan::from_standard`. Outputs are unchanged.
 - **Breaking:** DFT automorphism plans take the ring (`NttAutomorphismPlan<Rg>`, `Fft64AutomorphismPlan<Rg>`, `DftAutomorphismPlan<Rg>`), so a plan of the other ring no longer compiles. `NttDFTExecute` and `Ntt3x42IfmaDFTExecute` require `ntt_automorphism_plan`.
-- **Breaking:** `hal_impl_*!` take the ring of their `unsafe impl` last (`hal_impl_vmp!(FFT64VmpDefault, Rg)`), and the registration macros take it after the backend for one ring (`impl_cpu_core_defaults!(BE, Rg, fft64)`). `impl_fft64_rayon_backend!` and `impl_ntt4x30_rayon_backend!` build both rings beside a per-ring `Fft64RingArith` or `impl_packed_ntt4x30_base!`.
+- **Breaking:** `hal_impl_*!` take the ring of their `unsafe impl` last (`hal_impl_vmp!(FFT64VmpDefault, Rg)`), and the registration macros take it after the backend for one ring (`impl_cpu_core_defaults!(BE, Rg)`). `impl_fft64_rayon_backend!` and `impl_ntt4x30_rayon_backend!` build both rings beside a per-ring `Fft64RingArith` or `impl_packed_ntt4x30_base!`.
 - **Breaking:** the rotate and `mul_xp_minus_one` kernels lose the ring, and their defaults move to `HalVecZnxMonomialDefault`.
 - **Breaking:** every type registers `impl_lwe_keyswitch_reference_full!`, `impl_lwe_key_encryption_reference_full!` and `impl_lwe_key_{preparation,decompression}_derived_full!`.
 - **Breaking:** `conjugate_invariant_test_suite!` and `conjugate_invariant_core_test_suite!` take `(name, backend, reference = ..)`.
+- **Breaking:** `impl_cpu_core_defaults!` takes no word family and registers no sampling: `impl_sampling_host!(BE, fft64 | ntt4x30)` does, for every PRNG and both rings, and the new `hal_impl_scalar_znx!(Rg)` and `hal_impl_vec_znx_big_add_noise!(Rg)` write the draws.
+  Migration: drop the word family, call `impl_sampling_host!` beside the HAL families, and put the two macros in the `HalScalarZnxImpl` impl and a hand-written `HalVecZnxBigImpl`.
+- **Breaking:** `add_noise_portable`, `vec_znx_add_noise_portable`, `vec_znx_big_add_noise_portable` and `ntt4x30_vec_znx_big_add_noise_portable` take the PRNG first and a `&PrivateSeed` in place of a `Source`. Add `scalar_znx_fill_distribution_portable`.
+  Migration: pass `&source.new_private_seed()`, and the module to the three kernels that take it.
+- **Breaking:** `ScalarZnxFill` (`fill_ternary_prob`, `fill_ternary_hw`, `fill_binary_prob`, `fill_binary_hw`, `fill_binary_block`) is removed.
+  Migration: call `scalar_znx_fill_distribution` with `&source.new_private_seed()` and `TernaryProb(p)`, `TernaryFixed(hw)`, `BinaryProb(p)`, `BinaryFixed(hw)` or `BinaryBlock(block_size)`.
+- **Breaking:** the controlled-sampling comparison backends are removed (`ControlledSamplingFFT64Portable`, `poulpy_cpu_portable::test_suite::controlled_sampling`, `poulpy_cpu_oracle::test_suite`), with the `enable-test-suite` feature of `poulpy-cpu-portable`.
+  Migration: name the backend itself as `backend_ref`, with `ring = ::poulpy_hal::layouts::ConjugateInvariant` in place of a `CI` alias.
+- Fixed-weight and block secrets are drawn with masked writes, so neither branches nor memory accesses depend on the positions drawn. The built-in table of the Gaussian of 3.2 is removed: `gaussian_cumulative_table_portable(3.2)` computes it. The bench ids `noise/encryption` and `noise/encryption_carried_k273` time the binomial, so their earlier baselines do not compare.
 - Right preparations embed a smaller operand while loading it (`kernels::spread_embedded_portable`), and the AVX2 `vec_znx_switch_ring` serves degrees below 4.
 
 ### `poulpy-core`
@@ -51,7 +70,7 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - **Breaking:** LWE key encryption, preparation and decompression move to `LWEKeyEncryptionImpl`, `LWEKeyPreparationImpl` and `LWEKeyDecompressionImpl`, and `impl_lwe_keyswitch_reference_full!` leaves `impl_core_reference_full!`. `glwe_ci_key_prepare` moves to `GLWECIConversionImpl`.
 - **Breaking:** core ring-free tests: `test_glwe_rotate_parity`, `test_glwe_mul_xp_minus_one_parity`, `test_ggsw_rotate_parity`, `test_lwe_conversion_parity`, `test_trace_packing_parity`, `test_glwe_copy`, `test_ggsw_keyswitch[_assign, _own_layout]`, `test_ggsw_automorphism[_assign]`, `test_glwe_tensoring` and the external-product, LWE, rotate and packing tests. Add `test_lwe_key_encryption_parity`. The `test_glwe_public_key_rank1_golden` digests change.
 - **Breaking:** linear transformations key automorphisms by Galois element, `(-1)^c 5^j`, so a step may conjugate: names for rotations become Galois names (`baby_steps` to `baby_galois`, `rot` to `galois`, `giant_key_rotations` to `giant_key_galois`), and `Diagonals` keys by Galois element. `period_lcm` is removed. Convert with `galois_of_rotation`, from the new `layouts::galois`.
-- Add `LinearTransformationStrategy::Hypercube`, `SlotPermutation` (`Diagonals<T, L>`), `Diagonals::compose`, `Diagonals::scale` and `LinearTransformationLayout::build_transform`.
+- Add `LinearTransformationStrategy::Hypercube`, `SlotPermutation` (`Diagonals<T, L>`), `Diagonals::compose`, `Diagonals::scale`, `Diagonals::smallest_k` and `LinearTransformationLayout::build_transform`.
 - **Breaking:** `DiagonalArithmetic` is replaced by `ScalarRing<T>` (`PlainRing`, `ZqRing<M>`), and `from_slot_map` and `evaluate` take a ring.
   Migration: bound `PlainScalar`, use `T::zero()` and the operators, and pass `&PlainRing`.
 - **Breaking:** the BSGS engine (`GLWEBSGSOps`, `GLWEPolynomialEvaluation[Impl]`, `impl_glwe_polynomial_evaluation_derived_full!`, `BabyStep`, `GiantStepTensorBounds`) is replaced by `glwe_eval_factored` over compiled programs (`GLWEFactoredOps`, `GLWEFactoredPrepare`, `GLWEFactoredEvaluationImpl`, `impl_glwe_factored_evaluation_derived_full!`). `BSGSPolynomial` compiles at decomposition (`program(folded)`) and holds one constant per coefficient.
@@ -62,6 +81,8 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - **Behaviour:** prepared linear transformations size plaintext-diagonal slots at `MIN_DEGREE` and refuse mixed prepared degrees; queries size at the operand degree, and scratch panics carry no byte counts.
 - **Fix:** `glwe_mul_plain` past the product's limbs gives zero, and `glwe_automorphism_key_automorphism` reduces the composed element at the key's order.
 - **Breaking, format:** `GLWEPlaintextMeta` gains `slot_layout` (`SlotLayout::Full` or `Replicated(ReplicatedLayout)`), serialized last. `CoreError` is `#[non_exhaustive]`.
+- **Breaking, format:** `GLWE`, `LWE`, `GGSW` and their compressed forms carry an `Option<Statement>` (`statement`, `set_statement`), opaque bytes that core stores, serializes after the noise metadata and never reads. It is cleared with the noise estimate and counts in equality; keys carry none. Add `Statement`, built from bytes and read back with `as_bytes`. The streams that hold these ciphertexts change with them: `CKKSCiphertext`, `BlindRotationKey` and its compressed form, and `MHEGLWEPatCompressed`.
+- **Breaking, format, behaviour:** `GLWE`, `LWE` and `GLWECompressed` streams carry `k`, which a read takes in place of the receiver's. A `k` past the stream's limbs or a zero `base2k` is `InvalidData`, and `GLWE::read_live_from` refuses a stream of another `k`.
 - **Breaking, behaviour:** a product into a result wider than its operands keeps the result's precision, and narrower results keep their bits. `gglwe_product_accumulation_output_size` takes `extra_live_limbs` (pass `0`), and it and `gglwe_product_output_size` drop the backend generic.
 - **Breaking, behaviour:** the one-pass relinearization gate weighs products by `Rg::product_moments(n).weight`, so conjugate-invariant products may change route and bits.
 - **Breaking:** `glwe_keyswitch_dft_add[_tmp_bytes]` have no default body: `impl_glwe_keyswitch_reference_full!` forwards them to `GLWEKeyswitchReference`, which runs `gglwe_product_fused`. Add `test_glwe_keyswitch_dft_add_parity`.
@@ -72,7 +93,15 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - Add the opt-in `security` module: `ValidateSecurity::validate_security_128` checks GLWE and key layouts against the 128-bit table of [rlwe-params](https://github.com/jdumezy/rlwe-params) v0.3.0 (`RlweParams`), with `SecurityUnsupported` or `SecurityBoundExceeded`.
 - **Breaking, behaviour:** `GLWESecret::fill_binary_coeffs` tags `BinaryFixed(h)` only when every column has weight `h`.
 - **Behaviour:** noise measurements wipe their scratch, and the `gglwe_noise` and `ggsw_noise` queries grow. Add `public_key_ephemeral_law` and `test_suite::refuse_before_scratch`.
-- Add `GGLWELayout::covering`, `GLWEToBackendRef::holds_limbs` and `LinearTransformationPrepared::bytes_of_prepared_from_index`.
+- Add `GGLWELayout::covering`, `GLWEToBackendRef::holds_limbs`, `LinearTransformationPrepared::bytes_of_prepared_from_index` and `Base2K::fewest_limbs` ([#429](https://github.com/poulpy-fhe/poulpy/issues/429)).
+- **Breaking:** `ScalarZnxFillDistribution`, `VecZnxAddNoise`, `VecZnxBigAddNoise`, the OEP family `SamplingImpl` and their delegates move to `poulpy-hal`, which draws from a seed. `EncryptionImpl` drops `SamplingImpl`, and `SecretImpl` takes `HalScalarZnxImpl`. `Distribution` and `Noise` keep their paths.
+  Migration: import the traits from `poulpy_hal::api`, pass `&source.new_private_seed()` in place of `source`, implement `poulpy_hal::oep::HalSamplingImpl` in place of `SamplingImpl`, and add the `CenteredBinomial` arm to an exhaustive `match` on `Noise`.
+- **Breaking:** mask seeds are a `PublicSeed`: the seed of the compressed encryptions (`glwe_compressed_encrypt_sk`, `gglwe_compressed_encrypt_sk`, `ggsw_compressed_encrypt_sk` and the others), of `glwe_public_key_compressed_generate`, `glwe_fill_mask_from_seed` and `lwe_fill_mask_from_seed`, and the seeds the compressed layouts return (`GLWECompressedSeed` and the others).
+  Migration: pass `source.new_public_seed()` or `PublicSeed::from(bytes)`, and read a stored seed with `as_bytes()`.
+- **Breaking:** `test_suite::sampling` and `test_suite::parity::controlled_sampling` are removed: `core_encryption_parity_test_suite!` builds both modules and compares them on the same seeds.
+  Migration: drop `test_sampling_contract` and the `with_backend_samples` scope, name a backend that draws by the sampling laws as `backend_ref`, and register `poulpy_hal::test_suite::sampling`.
+- **Breaking, behaviour:** `DEFAULT_SIGMA_XE` is `sqrt(10.5)`, about 3.24, and `DEFAULT_BOUND_XE` 21, those of `Noise::ENCRYPTION`, and `ComponentNoise::from_secret_at` records a variance of 10.5. The `security` table, computed for a Gaussian of 3.2, still bounds the parameters, the binomial's deviation being larger.
+- `test_glwe_tensoring` allows four standard errors between the one-pass and two-step deviations, 0.40 bits at degree 256, in place of 0.25 bits.
 
 ### `poulpy-ckks`
 
@@ -116,17 +145,25 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 - Add `ckks_to_replicated` and `ckks_from_replicated` (`CKKSReplicatedOps`, `ReplicatedConversionPrepared`), replicated EvalMod and bootstrapping (`with_slot_layout`, `with_packed`), and the presets `n14_d20_k109_p22_s2c`, `n15_d20_k389_p21_s2c` and `n16_d20_k763_p22_s2c_ffr_factored`, which restore 2, 16 and 30 levels with 21 to 22 bits for batches of up to `2^10` values.
 - **Breaking:** `EvalMod::range_extension_consts` holds one plaintext per step, and `EvalModPlan` gains `packed`.
 - **Breaking, behaviour:** the presets take their secret bounds from `RlweParams` and validate at construction (`CKKSCompositionError::SecurityLevelNotMet`); some bounds drop, and no key layout moves.
+- Add the serialization of bootstrapping keys: `BootstrappingKeySet` implements `WriterTo`, and `ReaderFrom` into the unfilled set of `BootstrappingPlan::alloc_keys(module, layout)`. Key maps are written in ascending Galois element, and a stream of other keys is refused with `InvalidData`. Add `test_suite::presets::test_bootstrapping_key_set_serialization`.
+- **Breaking:** `CoeffsMeta` gains `fewest_limbs` ([#429](https://github.com/poulpy-fhe/poulpy/issues/429)): on the full layout, operands encoded from the meta take only the limbs their values need. Add `CoeffsMeta::with_fewest_limbs` and `ComplexDiagonals::smallest_k`. The bootstrapping presets set it on their DFT plans, so the CoeffsToSlots diagonals of `n16_d35_k636_p20_c2s` and `n16_d35_k733_p20_s2c` take 1 limb in place of 2 at radix 52.
+  Migration: add `fewest_limbs: false` to a `CoeffsMeta` literal; under the flag read a diagonal's limbs from the encoded transform (`lt.first_diagonal_plaintext()`).
+- **Behaviour:** an encoding refuses a quantized coefficient that its plaintext's limbs do not hold with the new `CKKSCompositionError::PlaintextCoefficientOverflow`, before any write, where it wrapped it. `ckks_backend_test_suite!` registers `test_encode_host_constants_fewest_limbs` and `test_encode_host_constants_rejects_narrow_k`.
+- **Fix:** `ckks_to_replicated` stamps the sparsity `L - log2(R)` of its period, as documented.
 
 ### `poulpy-bin-fhe`
 
 - **Breaking:** the OEP families drop their `Backend<Ring = Standard>` bound.
-- **Breaking:** the circuit-bootstrapping key stores a `GLWETensorKey` (`tsk_layout: GLWETensorKeyLayout`), so serialized keys change, and allocation requires `GLWETensorKeyAlloc`. Its automorphism keys must carry their entry's Galois element.
+- **Breaking:** the circuit-bootstrapping key stores a `GLWETensorKey` (`tsk_layout: GLWETensorKeyLayout`), so serialized keys change, and allocation requires `GLWETensorKeyAlloc`. Its automorphism keys must carry their entry's Galois element and serialize in its ascending order, a stream of other elements being refused with `InvalidData`.
+- **Breaking:** `blind_rotation_key_compressed_encrypt_sk` takes its mask seed as `seed_xa: PublicSeed`.
 - **Behaviour:** the encryptions and `FheUint::decrypt` refuse a short arena at entry.
 
 ### `poulpy-mhe`
 
 - **Breaking:** protocols and PAT operations take standard-ring operands and no ring parameter.
 - **Behaviour:** share generations refuse unset secrets and unusable public-key laws at entry.
+- **Breaking:** the common seed of a share generation is a `PublicSeed` (`mhe_glwe_public_key_share_gen`, `mhe_glwe_switching_key_share_gen`, `mhe_glwe_automorphism_key_share_gen`, `mhe_ggsw_share_gen`, `mhe_glwe_share_to_enc_share_gen`, and the seeds the share layouts return). Serialized bytes do not change.
+- A flood may be a centered binomial `Noise`, recorded at variance `eta / 2` and bound `eta`; at a deviation of at most 4 it is too small to hide a share.
 
 ### `poulpy-blas`
 
@@ -148,6 +185,10 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 
 - **Breaking:** `NTT4x30Gpu<RT>` and its aliases lose the ring, `handle::<RT, R>` becomes `handle::<RT>`, and `AutomorphismPlan<R>` takes it.
 - Shaped rounding runs in device kernels, and the unit plaintexts and shaping tables are cached.
+- **Breaking, behaviour:** the device draws secrets, noise (`Noise::CenteredBinomial` included) and the mask of `vec_znx_fill_uniform_source` by the sampling laws of `poulpy_hal::api`, so a seed gives the values of the CPU backends. Uniform noise wider than `2^29 - 64` bits is refused.
+- Fixed-weight secrets are drawn with masked reads and writes, so neither branches nor memory accesses depend on the positions or signs drawn, and the sampling launches wipe their host copy of the seed's key words.
+- `glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 on the standard ring, sums a column in one launch.
+- **Fix:** the normalization kernel compiles under overflow checks, where its launch was dropped and the destination left unwritten.
 
 ### `poulpy-bench`
 
@@ -158,13 +199,13 @@ The ring moves from the backend to the operand ([#537](https://github.com/poulpy
 
 ### Examples
 
-- Add `examples/resnet20` (unpublished): encrypted ResNet-20 on CIFAR-10 at degree `2^15`, built from the public bootstrap steps, on CPU or GPU.
+- Add `examples/resnet20` (unpublished): encrypted ResNet-20 on CIFAR-10 at degree `2^15`, built from the public bootstrap steps, the image encrypted in the coefficients at `2^49`, on the portable CPU backend, AVX-512 IFMA (`enable-ifma`) or GPU (`enable-cuda`).
 - Add `examples/keccak` (unpublished): Keccak-f[1600] on eight encrypted states, one binary bootstrap per round, at 128-bit security.
 
 ### Dependencies
 
 - **Behaviour:** `cubecl` builds without its default features: its on-disk cache and `turso` are gone.
-- Drop unused dependencies (`paste`, `once_cell`, `anyhow`, `serde_json`, `byteorder`, `itertools`, `rand_core`, `rand_chacha`, `rand_distr`, and `rayon` in `poulpy-cpu-arm`); test-only crates become dev-dependencies.
+- Drop unused dependencies (`paste`, `once_cell`, `anyhow`, `serde_json`, `byteorder`, `itertools`, `rand_core`, `rand_chacha`, `rand_distr`, `rayon` in `poulpy-cpu-arm` and `rand` in `poulpy-cpu-oracle`); test-only crates become dev-dependencies.
 
 ## [0.10.0] - 2026-11-01
 
