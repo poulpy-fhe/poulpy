@@ -228,6 +228,53 @@ where
     }
 }
 
+/// The tensor of a giant step's product into a result of the layout `res`, from babies of `a_size` limbs and diagonals
+/// of `b_size` limbs of widths up to `tensor_k`, with the widest digits of `d2` and tensor columns in DFT, at any offset.
+fn ciphertext_products_shape<R, K, Rg: Ring>(
+    res: &R,
+    a_size: usize,
+    b_size: usize,
+    tensor_k: TorusPrecision,
+    tsk: &K,
+) -> (GLWELayout, usize, usize)
+where
+    R: GLWEInfos,
+    K: GGLWEInfos,
+{
+    let (n, base2k) = (res.n().as_usize(), res.base2k().as_usize());
+    let tensor = GLWELayout {
+        k: product_tensor_k(tensor_k, res.k(), tsk),
+        ..res.glwe_layout()
+    };
+    let d2_size = normalize_input_limb_bound_with_offset(a_size + b_size, tensor.size(), base2k, base2k, base2k as i64 - 1);
+    let dft_size = normalize_input_limb_bound_guarded(
+        a_size + b_size,
+        tensor.size(),
+        base2k,
+        base2k,
+        base2k as i64 - 1,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
+    );
+    (tensor, d2_size, dft_size)
+}
+
+/// Limbs of the product of a giant step of [`CiphertextProducts`] in DFT, at any offset, with the arguments of
+/// [`ciphertext_products_tmp_bytes`]: at most those of `tsk` or of the tensor columns, or those of `res`.
+pub(super) fn ciphertext_products_size<R, K, Rg: Ring>(
+    res: &R,
+    a_size: usize,
+    b_size: usize,
+    tensor_k: TorusPrecision,
+    tsk: &K,
+) -> usize
+where
+    R: GLWEInfos,
+    K: GGLWEInfos,
+{
+    let (_, _, dft_size) = ciphertext_products_shape::<R, K, Rg>(res, a_size, b_size, tensor_k, tsk);
+    tsk.size().max(dft_size).max(res.size())
+}
+
 /// Bytes the product of a giant step of [`CiphertextProducts`] takes beside it, into a result of the layout `res`
 /// from babies of `a_size` limbs and diagonals of `b_size` limbs of widths up to `tensor_k`: the result, the tensor
 /// columns in DFT and the larger of the baby-step kernel and the relinearization of either route.
@@ -245,21 +292,8 @@ where
     R: GLWEInfos,
     K: GGLWEInfos,
 {
-    let (n, cols, base2k) = (res.n().as_usize(), res.rank().as_usize() + 1, res.base2k().as_usize());
-    let tensor = GLWELayout {
-        k: product_tensor_k(tensor_k, res.k(), tsk),
-        ..res.glwe_layout()
-    };
-    // The widest columns and digits of d2, at any offset.
-    let d2_size = normalize_input_limb_bound_with_offset(a_size + b_size, tensor.size(), base2k, base2k, base2k as i64 - 1);
-    let dft_size = normalize_input_limb_bound_guarded(
-        a_size + b_size,
-        tensor.size(),
-        base2k,
-        base2k,
-        base2k as i64 - 1,
-        cnv_product_terms::<Rg>(n, a_size, b_size),
-    );
+    let (n, cols) = (res.n().as_usize(), res.rank().as_usize() + 1);
+    let (tensor, d2_size, dft_size) = ciphertext_products_shape::<R, K, Rg>(res, a_size, b_size, tensor_k, tsk);
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(res))
         + BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, cols, dft_size))
         + BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, cols * (cols - 1) / 2, dft_size))

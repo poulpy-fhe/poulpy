@@ -1,9 +1,12 @@
+use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_hal::{
     api::{
         CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxFillUniformSource, VecZnxNormalize,
         VecZnxNormalizeAssign, VecZnxSwitchRing,
     },
-    layouts::{Backend, HostDataMut, HostDataRef, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx, ZnxView},
+    layouts::{
+        Backend, HostDataMut, HostDataRef, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx, ZnxView, ZnxViewMut,
+    },
     source::Source,
     test_suite::convolution::bivariate_convolution_naive,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
@@ -11,7 +14,7 @@ use poulpy_hal::{
 use std::f64::consts::{LN_2, SQRT_2};
 
 use crate::api::{GLWESecretSampling, TransferInto};
-use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_decrypt_checked};
+use crate::test_suite::noise::{TestBackend, assert_refuses_uncovered_input, glwe_decrypt_checked, scratch_host_arena};
 use crate::test_suite::poisoned_scratch;
 use crate::test_suite::refusal::{assert_refusal, cnv_pvec_left_state, glwe_state, glwe_tensor_state};
 use crate::{
@@ -26,12 +29,17 @@ use crate::{
         Base2K, Degree, Dnum, Dsize, GGLWEInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintext,
         GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret, GLWESecretAlloc, GLWESecretTensor, GLWESecretTensorAlloc,
         GLWESecretTensorPrepared, GLWETensor, GLWETensorAlloc, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
-        GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision, prepared::GLWESecretPrepared,
+        GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision, k_digit_of,
+        prepared::GLWESecretPrepared,
     },
     log2_std_noise_glwe_tensor, log2_std_noise_glwe_tensor_relinearized,
 };
 
-use crate::reference::{noise::TENSOR_NOISE_MARGIN, operations::ONE_PASS_VARIANCE_SLACK};
+use crate::gadget::{cnv_offset_to_limb_offset, normalize_input_limb_bound_with_offset, prod_dft_size};
+use crate::reference::{
+    noise::{TENSOR_NOISE_MARGIN, var_noise_glwe_mul_relinearize},
+    operations::ONE_PASS_VARIANCE_SLACK,
+};
 
 pub(crate) fn assert_canonical<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, base2k: usize, k: usize) {
     let active_size = k.div_ceil(base2k);
@@ -2139,12 +2147,15 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
 /// `k`, and the three products a cross column adds, each rounded at the tensor's limbs before the sum is.
 const TENSOR_COLUMN_ULPS: f64 = 2.0;
 
+/// A digit of no canonical tensor, which every product into `narrow` overwrites.
+const TENSOR_POISON: i64 = 0x5A5A_5A5A_5A5A_5A5A;
+
 /// The coefficients of column `col` of `a`, each read as one integer of `a.size() * base2k` bits.
-fn column_integers<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, base2k: usize) -> Vec<dashu_int::IBig> {
-    let mut coeffs = vec![dashu_int::IBig::ZERO; a.n()];
+fn column_integers<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, base2k: usize) -> Vec<IBig> {
+    let mut coeffs = vec![IBig::ZERO; a.n()];
     for limb in 0..a.size() {
         for (c, &digit) in coeffs.iter_mut().zip(a.at(col, limb)) {
-            *c = (std::mem::take(c) << base2k) + dashu_int::IBig::from(digit);
+            *c = (std::mem::take(c) << base2k) + IBig::from(digit);
         }
     }
     coeffs
@@ -2152,16 +2163,15 @@ fn column_integers<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, 
 
 /// The errors of the torus values `have`, integers of `have_bits` bits, against `want`, integers of `want_bits` bits,
 /// at least as many, in units of `2^-k`.
-fn torus_errors(have: &[dashu_int::IBig], have_bits: usize, want: &[dashu_int::IBig], want_bits: usize, k: usize) -> Vec<f64> {
-    use dashu_int::ops::RemEuclid;
-    let modulus = dashu_int::IBig::ONE << want_bits;
-    let half = dashu_int::IBig::ONE << (want_bits - 1);
+fn torus_errors(have: &[IBig], have_bits: usize, want: &[IBig], want_bits: usize, k: usize) -> Vec<f64> {
+    let modulus = IBig::ONE << want_bits;
+    let half = IBig::ONE << (want_bits - 1);
     let unit = (k as f64 - want_bits as f64).exp2();
     have.iter()
         .zip(want)
         .map(|(h, w)| {
             let d = ((h.clone() << (want_bits - have_bits)) - w + &half).rem_euclid(&modulus);
-            (dashu_int::IBig::from(d) - &half).to_f64().value() * unit
+            (IBig::from(d) - &half).to_f64().value() * unit
         })
         .collect()
 }
@@ -2173,10 +2183,8 @@ fn torus_errors(have: &[dashu_int::IBig], have_bits: usize, want: &[dashu_int::I
 /// at ranks 1 and 2. The products relinearized at rank 1 and offsets of a limb or more, one-pass where it keeps the
 /// two-step noise and through the tensor otherwise, decrypt to the whole product's phase within the model of the
 /// relinearized product without operand error.
-pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
-    params: &TestParams,
-    module: &Module<BE>,
-) where
+pub fn test_glwe_tensor_window_rounding<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
     BE::OwnedBuf: HostDataMut,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -2194,7 +2202,6 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
         + GLWETensorKeyPreparedFactory<BE, Rg>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    use crate::gadget::{cnv_offset_to_limb_offset, normalize_input_limb_bound_with_offset, prod_dft_size};
     let n: usize = module.n();
     let base2k: usize = params.base2k;
     for (ab_base2k, res_base2k) in [(base2k, base2k), (base2k - 5, base2k - 5), (base2k - 1, base2k - 2)] {
@@ -2222,7 +2229,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                     dnum: k.div_ceil(res_base2k).into(),
                     k_aux: (res_base2k + module.log_n()).into(),
                     rank: rank.into(),
-                    k_digit: crate::layouts::k_digit_of(res_base2k, Dsize(1)),
+                    k_digit: k_digit_of(res_base2k, Dsize(1)),
                 };
                 let relinearized = rank == 1 && ab_base2k == res_base2k;
 
@@ -2244,11 +2251,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                 let mut sk_dft: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc_from_infos(&sk);
                 module.glwe_secret_prepare(&mut sk_dft, &sk);
                 let mut sk_tensor: GLWESecretTensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_tensor_alloc(rank.into());
-                module.glwe_secret_tensor_from_glwe_secret(
-                    &mut sk_tensor,
-                    &sk,
-                    &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
-                );
+                module.glwe_secret_tensor_from_glwe_secret(&mut sk_tensor, &sk, &mut scratch_host_arena(&mut scratch));
                 let mut sk_tensor_prep: GLWESecretTensorPrepared<BE::OwnedBuf, BE, Rg> =
                     module.glwe_secret_tensor_prepared_alloc(rank.into());
                 module.glwe_secret_tensor_prepare(&mut sk_tensor_prep, &sk_tensor);
@@ -2258,7 +2261,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                     &sk,
                     &mut source_xe,
                     &mut source_xa,
-                    &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
+                    &mut scratch_host_arena(&mut scratch),
                 );
                 let mut tsk_prep: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg> =
                     module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_infos);
@@ -2339,6 +2342,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                         }
                     };
 
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
                     module.glwe_tensor_apply(
                         cnv_offset,
                         &mut narrow,
@@ -2347,6 +2351,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                         &mut poisoned_scratch::<BE>(apply_bytes).borrow(),
                     );
                     check_columns(&narrow, &wide, "tensor product");
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
                     module.glwe_tensor_apply_prepared(
                         cnv_offset,
                         &mut narrow,
@@ -2358,6 +2363,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                         &mut poisoned_scratch::<BE>(prepared_bytes).borrow(),
                     );
                     check_columns(&narrow, &wide, "prepared tensor product");
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
                     module.glwe_tensor_square_apply(
                         cnv_offset,
                         &mut narrow,
@@ -2382,7 +2388,7 @@ pub fn test_glwe_tensor_window_rounding<BE: crate::test_suite::noise::TestBacken
                         res_base2k,
                         cnv_offset_lo,
                     );
-                    let (one_pass, two_step) = crate::reference::noise::var_noise_glwe_mul_relinearize::<_, Rg>(
+                    let (one_pass, two_step) = var_noise_glwe_mul_relinearize::<_, Rg>(
                         &tsk,
                         var_xs,
                         var_key_err_body,

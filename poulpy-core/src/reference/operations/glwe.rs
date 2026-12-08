@@ -1977,13 +1977,13 @@ pub(crate) fn one_pass_shape<BE: Backend, Rg: Ring>(
     let output_size = gglwe_product_output_size(res_infos, tensor_infos, tsk);
     // d2 is switched `cnv_offset mod base2k` bits under the result: one more output limb than the two-step path when
     // the alignment adds a limb to d2, or when the result is wider than the operands. The key switch also holds every
-    // limb of d0 and d1, guard limbs included.
+    // limb of d0 and d1, guard limbs included, past the key's limbs too, where the product of d2 is zero.
     let wider = cnv_offset_lo > 0 && res_infos.k > left_k.max(right_k);
     let extra = d2_size.saturating_sub(tensor_size).max(usize::from(wider));
     OnePassShape {
         dft_size,
         d2_size,
-        ks_size: (output_size + extra).max(dft_size).min(tsk.size()),
+        ks_size: (output_size + extra).min(tsk.size()).max(dft_size),
         one_pass: res_infos.rank.as_usize() == 1
             && cnv_offset >= base2k
             && tsk.base2k() == res_infos.base2k
@@ -2155,8 +2155,8 @@ where
     let n: usize = operand_degree(module.n(), &[res.n(), tsk.n()]);
     let base2k = res.base2k().as_usize();
     let ks_size = (gglwe_product_output_size(res, tensor_infos, tsk) + 1)
-        .max(dft_size)
-        .min(tsk.size());
+        .min(tsk.size())
+        .max(dft_size);
     let digits = module.vec_znx_idft_normalize_tmp_bytes(d2_size, dft_size);
     // d2 is the gadget operand, at most `d2_size` full limbs.
     let d2_k = TorusPrecision((d2_size * base2k) as u32);

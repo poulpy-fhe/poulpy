@@ -249,12 +249,22 @@ pub fn normalize_input_limb_bound_with_offset(
     normalize_input_limb_bound(full_size, res_size, res_base2k, in_base2k, offset_bits as usize)
 }
 
-/// Coefficient products a coefficient of one column of the product of an `a_size`-limb operand by a `b_size`-limb
-/// operand of degree `n` in the ring `Rg` sums in a limb: `min(a_size, b_size)` limb pairs, two of them for a cross
-/// column `a[i] * b[j] + a[j] * b[i]`, each a ring product of weight `Rg::product_moments(n).weight`.
+/// Pairs of operands a sum of ciphertext products may accumulate in the transform domain within the failure target
+/// of its guard limbs ([`cnv_product_terms`]). The guard is sized for this count whatever the number of pairs, so that
+/// a sum's scratch does not depend on it and a sum of one pair equals the single product.
+const CNV_GUARD_PAIRS: usize = 1 << 16;
+
+/// Coefficient products a coefficient of one column of a sum of products of `a_size`-limb operands by `b_size`-limb
+/// operands of degree `n` in the ring `Rg` sums in a limb: `min(a_size, b_size)` limb pairs per product, two of them for
+/// a cross column `a[i] * b[j] + a[j] * b[i]`, each a ring product of weight `Rg::product_moments(n).weight`, over up
+/// to `2^16` products. A single product counts as such a sum, and a longer sum exceeds the `2^-128` failure target of
+/// its guard limbs, as a caller obligation.
 pub fn cnv_product_terms<Rg: Ring>(n: usize, a_size: usize, b_size: usize) -> usize {
     let weight = Rg::product_moments(n).weight.ceil() as usize;
-    weight.saturating_mul(2).saturating_mul(a_size.min(b_size).max(1))
+    weight
+        .saturating_mul(2)
+        .saturating_mul(a_size.min(b_size).max(1))
+        .saturating_mul(CNV_GUARD_PAIRS)
 }
 
 /// Limbs of a product of `full_size` limbs a normalization into `res_size` limbs reads: those

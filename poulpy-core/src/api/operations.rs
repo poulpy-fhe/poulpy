@@ -583,7 +583,9 @@ pub trait GLWEMulRelinearizeSum<BE: Backend, Rg: Ring = Standard> {
     ///
     /// Every pair's products accumulate in the transform domain before one inverse transform: pick `base2k` for
     /// `a.len()` times the products of one pair (`Module::max_base2k`), up to `2 * min(a_size, b_size)` per
-    /// output limb in the cross column `a0 * b1 + a1 * b0`.
+    /// output limb in the cross column `a0 * b1 + a1 * b0`. The guard limbs the sum keeps below the tensor are
+    /// sized for the pairs [`crate::cnv_product_terms`] counts, whatever `a.len()`: a longer sum exceeds their
+    /// failure target.
     ///
     /// # Panics
     ///
