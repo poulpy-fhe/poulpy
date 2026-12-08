@@ -414,6 +414,7 @@ pub fn test_glwe_rotate_parity<BR, BT>(
 }
 
 /// Checks tensor apply and square across ranks against the selected comparison backend,
+/// into a result holding the whole product and one as wide as the operands,
 /// including specializations selected by rank and ring degree.
 pub fn test_glwe_tensor_parity<BR, BT, Rg: Ring>(
     params: &TestParams,
@@ -455,14 +456,18 @@ pub fn test_glwe_tensor_parity<BR, BT, Rg: Ring>(
             },
         ]
     }) {
-        test_glwe_tensor_parity_case(
-            &a_infos,
-            &[0, base2k - 1, base2k, a_infos.k.0 as usize],
-            true,
-            module_ref,
-            module_test,
-            &mut source,
-        );
+        // A result holding the whole product, and one as wide as the operands, whose convolution window drops limbs.
+        for res_k in [2 * a_infos.k.0, a_infos.k.0] {
+            test_glwe_tensor_parity_case(
+                &a_infos,
+                TorusPrecision(res_k),
+                &[0, base2k - 1, base2k, a_infos.k.0 as usize],
+                true,
+                module_ref,
+                module_test,
+                &mut source,
+            );
+        }
     }
 }
 
@@ -500,11 +505,20 @@ pub fn test_glwe_tensor_parity_for_layout<BR, BT, Rg: Ring>(
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     assert!(!offsets.is_empty(), "tensor parity requires at least one offset");
-    test_glwe_tensor_parity_case(layout, offsets, false, module_ref, module_test, &mut Source::new([29u8; 32]));
+    test_glwe_tensor_parity_case(
+        layout,
+        TorusPrecision(2 * layout.k.0),
+        offsets,
+        false,
+        module_ref,
+        module_test,
+        &mut Source::new([29u8; 32]),
+    );
 }
 
 fn test_glwe_tensor_parity_case<BR, BT, Rg: Ring>(
     a_infos: &GLWELayout,
+    res_k: TorusPrecision,
     offsets: &[usize],
     with_twins: bool,
     module_ref: &Module<BR>,
@@ -535,7 +549,7 @@ fn test_glwe_tensor_parity_case<BR, BT, Rg: Ring>(
     let res_infos = GLWELayout {
         n: a_infos.n,
         base2k: a_infos.base2k,
-        k: TorusPrecision(2 * a_infos.k.0),
+        k: res_k,
         rank: a_infos.rank,
     };
 

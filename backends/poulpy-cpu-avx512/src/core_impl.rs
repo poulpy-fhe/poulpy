@@ -13,12 +13,13 @@ use crate::ntt3x42_ifma::{
     traits::Ntt3x42IfmaDFTExecute,
 };
 use poulpy_core::{
-    GLWEBytesOf, GLWENormalize, ScratchArenaTakeGLWE, cnv_offset_to_limb_offset, gglwe_gadget_dft_apply,
+    GLWEBytesOf, GLWENormalize, ScratchArenaTakeGLWE, cnv_offset_to_limb_offset, cnv_product_terms, gglwe_gadget_dft_apply,
     gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, gglwe_product_output_size,
     impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full,
     layouts::{Degree, GGLWEInfos, GGLWEPreparedToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
-    normalize_input_limb_bound_with_offset,
+    normalize_input_limb_bound_guarded,
     oep::GLWETensoringImpl,
+    prod_dft_size,
     reference::keyswitching::glwe::GGLWEProductReference,
     reference::operations::GLWETensoringReference,
 };
@@ -473,8 +474,16 @@ where
         VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes + VecZnxNormalizeTmpBytes,
     R: GLWEInfos,
 {
-    let dft_size = (a_size + b_size).min((res.size() * res.base2k().as_usize() + in_base2k - 1).div_ceil(in_base2k));
-    rank_one_tensor_work_bytes::<BE, Rg>(module, res.n().as_usize(), res.size(), dft_size, a_size, b_size)
+    let n = res.n().as_usize();
+    let dft_size = normalize_input_limb_bound_guarded(
+        a_size + b_size,
+        res.size(),
+        res.base2k().as_usize(),
+        in_base2k,
+        in_base2k as i64 - 1,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
+    );
+    rank_one_tensor_work_bytes::<BE, Rg>(module, n, res.size(), dft_size, a_size, b_size)
 }
 
 /// Scratch the rank-one kernel of `glwe_mul_columns` adds to the reference one-pass products.
@@ -504,7 +513,14 @@ where
     let n = assert_degrees(module, [res.n(), a.n(), a.n()]);
     let base2k = a.base2k().as_usize();
     let a_size = a.k().as_usize().div_ceil(base2k);
-    let dft_size = (2 * a_size).min((res.size() * res.base2k().as_usize() + base2k - 1).div_ceil(base2k));
+    let dft_size = normalize_input_limb_bound_guarded(
+        2 * a_size,
+        res.size(),
+        res.base2k().as_usize(),
+        base2k,
+        base2k as i64 - 1,
+        cnv_product_terms::<Rg>(n, a_size, a_size),
+    );
     let prepared = module.cnv_pvec_left_bytes_of(n, 2, a_size, PrepareHint::Reuse)
         + module.cnv_pvec_right_bytes_of(n, 2, a_size, PrepareHint::Reuse);
     let prepare = module.cnv_pvec_self_prepare_tmp_bytes(a_size, a_size);
@@ -552,14 +568,15 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
     let res_base2k = res.base2k().as_usize();
     let full_k = res.size() * res_base2k;
     let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, in_base2k);
-    let dft_size = normalize_input_limb_bound_with_offset(
-        a_size + b_size - cnv_offset_hi,
+    let n: usize = res.n().as_usize();
+    let dft_size = normalize_input_limb_bound_guarded(
+        prod_dft_size(a_size, b_size, cnv_offset_hi),
         res.size(),
         res_base2k,
         in_base2k,
         cnv_offset_lo,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
     );
-    let n: usize = res.n().as_usize();
     poulpy_hal::layouts::check_degree::<BE>(module.n(), n);
     let (mut tensor_dft, mut work) = scratch.borrow().take_vec_znx_dft_scratch(n, 3, dft_size);
     BE::rank_one_tensor_dft(
@@ -1689,7 +1706,14 @@ fn ifma_prepared_tensor<R, A, BP>(
     let (mut left, mut work) = work.take_cnv_pvec_left_scratch(n, 2, a_size, PrepareHint::Reuse);
     module.cnv_pvec_left_prepare(&mut left, a.data(), &mut work);
     let (high, low) = cnv_offset_to_limb_offset(offset, base);
-    let size = normalize_input_limb_bound_with_offset(a_size + b_size - high, res.size(), result_base, base, low);
+    let size = normalize_input_limb_bound_guarded(
+        prod_dft_size(a_size, b_size, high),
+        res.size(),
+        result_base,
+        base,
+        low,
+        cnv_product_terms::<Standard>(n, a_size, b_size),
+    );
     let (mut dft, mut work) = work.take_vec_znx_dft_scratch(n, 1, size);
     for (input, output) in [(0, 0), (1, 2)] {
         module.cnv_apply_dft(

@@ -19,8 +19,9 @@ use poulpy_hal::{
 };
 
 use crate::gadget::{
-    cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply, gglwe_gadget_dft_apply_tmp_bytes,
-    gglwe_gadget_input_size, normalize_input_limb_bound, normalize_input_limb_bound_with_offset, prod_dft_size,
+    cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, cnv_product_terms, gglwe_gadget_dft_apply,
+    gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, normalize_input_limb_bound, normalize_input_limb_bound_guarded,
+    normalize_input_limb_bound_with_offset, prod_dft_size,
 };
 use crate::layouts::{assert_glwe_mul_plain_sum, glwe_mul_plain_sum_layouts, operand_degree};
 use crate::oep::GLWETensoringImpl;
@@ -981,13 +982,13 @@ where
         let lvl_0: usize = self.cnv_pvec_left_bytes_of(n, cols, a_size, PrepareHint::Reuse)
             + self.cnv_pvec_right_bytes_of(n, cols, a_size, PrepareHint::Reuse);
         let lvl_1: usize = self.cnv_pvec_self_prepare_tmp_bytes(a_size, a_size);
+        let terms = cnv_product_terms::<Rg>(n, a_size, a_size);
         let diag_dft_size =
-            normalize_input_limb_bound_worst_case(2 * a_size, res_size, res.base2k().as_usize(), a.base2k().as_usize());
+            normalize_input_limb_bound_worst_case(2 * a_size, res_size, res.base2k().as_usize(), a.base2k().as_usize(), terms);
         let lvl_2_apply: usize = self.cnv_apply_dft_tmp_bytes(cnv_offset, diag_dft_size, a_size, a_size);
 
         let lvl_diag_cache: usize = BE::vec_znx_bytes_of(n, cols, res_size);
-        let pairwise_dft_size =
-            normalize_input_limb_bound_worst_case(2 * a_size, res_size, res.base2k().as_usize(), a.base2k().as_usize());
+        let pairwise_dft_size = diag_dft_size;
         let lvl_2_pairwise: usize = self.cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, pairwise_dft_size, a_size, a_size);
 
         let lvl_2a: usize = self.vec_znx_dft_bytes_of(n, 1, diag_dft_size)
@@ -1255,10 +1256,15 @@ where
 
         let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, a_base2k);
 
-        let diag_dft_size =
-            normalize_input_limb_bound_with_offset(2 * a_size - cnv_offset_hi, res.size(), res_base2k, a_base2k, cnv_offset_lo);
-        let pairwise_dft_size =
-            normalize_input_limb_bound_with_offset(2 * a_size - cnv_offset_hi, res.size(), res_base2k, a_base2k, cnv_offset_lo);
+        let diag_dft_size = normalize_input_limb_bound_guarded(
+            prod_dft_size(a_size, a_size, cnv_offset_hi),
+            res.size(),
+            res_base2k,
+            a_base2k,
+            cnv_offset_lo,
+            cnv_product_terms::<Rg>(res.n().as_usize(), a_size, a_size),
+        );
+        let pairwise_dft_size = diag_dft_size;
 
         glwe_tensor_square_apply_symmetric(
             self,
@@ -1714,7 +1720,13 @@ where
         R: GLWEInfos,
     {
         let (n, cols, base2k) = (res.n().as_usize(), res.rank().as_usize() + 1, res.base2k().as_usize());
-        let dft_size = normalize_input_limb_bound_worst_case(a_size + b_size, res.size(), base2k, base2k);
+        let dft_size = normalize_input_limb_bound_worst_case(
+            a_size + b_size,
+            res.size(),
+            base2k,
+            base2k,
+            cnv_product_terms::<Rg>(n, a_size, b_size),
+        );
         let cnv_offset = a_size.min(b_size);
         let right = GLWELayout {
             k: TorusPrecision((b_size * base2k) as u32),
@@ -1916,8 +1928,11 @@ pub(crate) fn product_tensor_k(operands_k: TorusPrecision, res_k: TorusPrecision
 /// The limbs and route of a one-pass product, from [`one_pass_shape`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnePassShape {
-    /// Limbs of the product columns.
+    /// Limbs of the product columns: those the tensor covers and their guard limbs.
     pub dft_size: usize,
+    /// Limbs of the digits of `d2`, those of the product columns the tensor covers, without the guard limbs, which
+    /// carry into them.
+    pub d2_size: usize,
     /// Limbs of the key switch of `d2` with the other columns added.
     pub ks_size: usize,
     /// Whether `d2` is relinearized as the convolution leaves it, which keeps the two-step product's noise, else as
@@ -1949,21 +1964,26 @@ pub(crate) fn one_pass_shape<BE: Backend, Rg: Ring>(
     let (n, base2k) = (res_infos.n.as_usize(), res_infos.base2k.as_usize());
     let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
     let tensor_size = tensor_infos.k.as_usize().div_ceil(base2k);
-    let dft_size = normalize_input_limb_bound_with_offset(
-        prod_dft_size(a_size, b_size, cnv_offset_hi),
+    let full_size = prod_dft_size(a_size, b_size, cnv_offset_hi);
+    let d2_size = normalize_input_limb_bound_with_offset(full_size, tensor_size, base2k, base2k, cnv_offset_lo);
+    let dft_size = normalize_input_limb_bound_guarded(
+        full_size,
         tensor_size,
         base2k,
         base2k,
         cnv_offset_lo,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
     );
     let output_size = gglwe_product_output_size(res_infos, tensor_infos, tsk);
     // d2 is switched `cnv_offset mod base2k` bits under the result: one more output limb than the two-step path when
-    // the alignment adds a limb to d2, or when the result is wider than the operands.
+    // the alignment adds a limb to d2, or when the result is wider than the operands. The key switch also holds every
+    // limb of d0 and d1, guard limbs included.
     let wider = cnv_offset_lo > 0 && res_infos.k > left_k.max(right_k);
-    let extra = dft_size.saturating_sub(tensor_size).max(usize::from(wider));
+    let extra = d2_size.saturating_sub(tensor_size).max(usize::from(wider));
     OnePassShape {
         dft_size,
-        ks_size: (output_size + extra).min(tsk.size()),
+        d2_size,
+        ks_size: (output_size + extra).max(dft_size).min(tsk.size()),
         one_pass: res_infos.rank.as_usize() == 1
             && cnv_offset >= base2k
             && tsk.base2k() == res_infos.base2k
@@ -1971,7 +1991,7 @@ pub(crate) fn one_pass_shape<BE: Backend, Rg: Ring>(
                 tsk,
                 n,
                 base2k,
-                dft_size,
+                d2_size,
                 cnv_offset,
                 left_k,
                 right_k,
@@ -2058,7 +2078,14 @@ where
         rank: res.rank(),
     };
     let tensor_size = tensor_k.as_usize().div_ceil(base2k);
-    let dft_size = normalize_input_limb_bound_worst_case(a_size + b_size, tensor_size, base2k, base2k);
+    let d2_size = normalize_input_limb_bound(a_size + b_size, tensor_size, base2k, base2k, base2k - 1);
+    let dft_size = normalize_input_limb_bound_worst_case(
+        a_size + b_size,
+        tensor_size,
+        base2k,
+        base2k,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
+    );
 
     let slots = module.cnv_pvec_left_bytes_of(n, 2, a_size, PrepareHint::Reuse)
         + module.cnv_pvec_right_bytes_of(n, 2, b_size, PrepareHint::Reuse);
@@ -2081,6 +2108,7 @@ where
             res,
             &tensor_infos,
             dft_size,
+            d2_size,
             tsk,
             false,
             tensor_route,
@@ -2099,14 +2127,16 @@ where
 }
 
 /// Scratch of [`glwe_relinearize_columns`] beside the columns, of `dft_size` limbs, into a result of the layout `res`
-/// through a tensor of the layout `tensor_infos`: the digits of `d2` and their key switch, normalized or left in DFT
-/// (`dft_output`), or the tensor route where the gadget does not cover the digits or where `tensor_route` claims it.
+/// through a tensor of the layout `tensor_infos`: the `d2_size` limbs of digits of `d2` and their key switch,
+/// normalized or left in DFT (`dft_output`), or the tensor route where the gadget does not cover the digits or where
+/// `tensor_route` claims it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn glwe_relinearize_columns_tmp_bytes<BE, R, B, Rg: Ring>(
     module: &Module<BE>,
     res: &R,
     tensor_infos: &GLWELayout,
     dft_size: usize,
+    d2_size: usize,
     tsk: &B,
     dft_output: bool,
     tensor_route: bool,
@@ -2124,13 +2154,15 @@ where
 {
     let n: usize = operand_degree(module.n(), &[res.n(), tsk.n()]);
     let base2k = res.base2k().as_usize();
-    let ks_size = (gglwe_product_output_size(res, tensor_infos, tsk) + 1).min(tsk.size());
-    let digits = module.vec_znx_idft_normalize_tmp_bytes(dft_size, dft_size);
-    // d2 is the gadget operand, at most `dft_size` full limbs.
-    let d2_k = TorusPrecision((dft_size * base2k) as u32);
+    let ks_size = (gglwe_product_output_size(res, tensor_infos, tsk) + 1)
+        .max(dft_size)
+        .min(tsk.size());
+    let digits = module.vec_znx_idft_normalize_tmp_bytes(d2_size, dft_size);
+    // d2 is the gadget operand, at most `d2_size` full limbs.
+    let d2_k = TorusPrecision((d2_size * base2k) as u32);
     let (gadget_base2k, k_digit, dnum) = (tsk.base2k(), tsk.k_digit(), tsk.dnum());
-    let gadget_size: usize = gglwe_gadget_input_size(gadget_base2k, k_digit, dnum, d2_k, dft_size);
-    let gadget_bytes: usize = gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, gadget_base2k, k_digit, dnum, d2_k, dft_size);
+    let gadget_size: usize = gglwe_gadget_input_size(gadget_base2k, k_digit, dnum, d2_k, d2_size);
+    let gadget_bytes: usize = gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, gadget_base2k, k_digit, dnum, d2_k, d2_size);
     let product = module.vec_znx_dft_bytes_of(n, 1, gadget_size)
         + gadget_bytes.max(if dft_output {
             BE::gglwe_product_fused_tmp_bytes(module, ks_size, ks_size, gadget_size, tsk)
@@ -2138,7 +2170,7 @@ where
             module.vec_znx_dft_bytes_of(n, 2, ks_size)
                 + BE::gglwe_product_idft_normalize_tmp_bytes(module, res.size(), ks_size, gadget_size, tsk)
         });
-    let tensor = if tensor_route || dft_size * base2k > dnum.as_usize() * k_digit.as_usize() {
+    let tensor = if tensor_route || d2_size * base2k > dnum.as_usize() * k_digit.as_usize() {
         module.glwe_tensor_bytes_of_from_infos(tensor_infos)
             + module
                 .vec_znx_idft_normalize_tmp_bytes(tensor_infos.size(), dft_size)
@@ -2146,7 +2178,7 @@ where
     } else {
         0
     };
-    (BE::vec_znx_bytes_of(n, 1, dft_size) + digits.max(product)).max(tensor)
+    (BE::vec_znx_bytes_of(n, 1, d2_size) + digits.max(product)).max(tensor)
 }
 
 /// Left operand of [`glwe_mul_relinearize_one_pass`].
@@ -2483,9 +2515,10 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
     let (_, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
     let tensor_size = tensor_infos.size();
     let OnePassShape {
-        dft_size,
+        d2_size,
         ks_size,
         one_pass,
+        ..
     } = *shape;
     let tsk_source = tsk;
     let scratch = scratch.borrow();
@@ -2538,11 +2571,11 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
 
     // The inverse clobbers column 1 of `diag` and leaves d0 in column 0.
     let tsk = &tsk.get_tensor_key(tensor_infos.k).unwrap_or_else(|e| panic!("{e}"));
-    let (mut d2_digits, mut scratch) = scratch.take_vec_znx_scratch(n, 1, dft_size);
+    let (mut d2_digits, mut scratch) = scratch.take_vec_znx_scratch(n, 1, d2_size);
     module.vec_znx_idft_normalize(
         &mut d2_digits,
         base2k,
-        dft_size * base2k,
+        d2_size * base2k,
         0,
         0,
         diag,
@@ -2552,9 +2585,9 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         &mut scratch.borrow(),
     );
 
-    let d2_k = TorusPrecision((dft_size * base2k) as u32);
+    let d2_k = TorusPrecision((d2_size * base2k) as u32);
     let (gadget_base2k, k_digit, dnum) = (tsk.base2k(), tsk.k_digit(), tsk.dnum());
-    let gadget_size: usize = gglwe_gadget_input_size(gadget_base2k, k_digit, dnum, d2_k, dft_size);
+    let gadget_size: usize = gglwe_gadget_input_size(gadget_base2k, k_digit, dnum, d2_k, d2_size);
     let (mut d2_dft, mut scratch) = scratch.take_vec_znx_dft_scratch(n, 1, gadget_size);
     gglwe_gadget_dft_apply(
         module,
@@ -2791,20 +2824,16 @@ pub(crate) fn glwe_tensor_apply_loop<BE, M, R, AP, BP, Rg: Ring>(
     // since the convolution doesn't support negative offset (yet).
     let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, ab_base2k);
 
-    let diag_dft_size = normalize_input_limb_bound_with_offset(
-        a_size + b_size - cnv_offset_hi,
+    let terms = cnv_product_terms::<Rg>(res.n().as_usize(), a_size, b_size);
+    let diag_dft_size = normalize_input_limb_bound_guarded(
+        prod_dft_size(a_size, b_size, cnv_offset_hi),
         res.size(),
         res_base2k,
         ab_base2k,
         cnv_offset_lo,
+        terms,
     );
-    let pairwise_dft_size = normalize_input_limb_bound_with_offset(
-        a_size + b_size - cnv_offset_hi,
-        res.size(),
-        res_base2k,
-        ab_base2k,
-        cnv_offset_lo,
-    );
+    let pairwise_dft_size = diag_dft_size;
 
     for i in 0..cols {
         let col_i: usize = i * cols - (i * (i + 1) / 2);
@@ -2939,7 +2968,13 @@ where
     let n: usize = res.n().as_usize();
     let res_size: usize = res.size();
     let cnv_offset = a_size.min(b_size);
-    let dft_size = normalize_input_limb_bound_worst_case(a_size + b_size, res_size, res.base2k().as_usize(), ab_base2k);
+    let dft_size = normalize_input_limb_bound_worst_case(
+        a_size + b_size,
+        res_size,
+        res.base2k().as_usize(),
+        ab_base2k,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
+    );
     let convolve: usize = module
         .cnv_apply_dft_tmp_bytes(cnv_offset, dft_size, a_size, b_size)
         .max(module.cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, dft_size, a_size, b_size));
@@ -2986,9 +3021,11 @@ where
 
     let lvl_0: usize = module.cnv_pvec_left_bytes_of(module.n(), cols, a_size, PrepareHint::Reuse);
     let lvl_1: usize = module.cnv_pvec_left_prepare_tmp_bytes(a_size, a_size);
-    let diag_dft_size = normalize_input_limb_bound_worst_case(a_size + b_size, res_size, res.base2k().as_usize(), ab_base2k);
+    let terms = cnv_product_terms::<Rg>(module.n(), a_size, b_size);
+    let diag_dft_size =
+        normalize_input_limb_bound_worst_case(a_size + b_size, res_size, res.base2k().as_usize(), ab_base2k, terms);
     let lvl_2_apply: usize = module.cnv_apply_dft_tmp_bytes(cnv_offset, diag_dft_size, a_size, b_size);
-    let pairwise_dft_size = normalize_input_limb_bound_worst_case(a_size + b_size, res_size, res.base2k().as_usize(), ab_base2k);
+    let pairwise_dft_size = diag_dft_size;
     let lvl_2_pairwise: usize = module.cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, pairwise_dft_size, a_size, b_size);
 
     let lvl_2a: usize = module.vec_znx_dft_bytes_of(module.n(), 1, diag_dft_size)
@@ -3213,8 +3250,21 @@ fn glwe_prepare_canonical<BE, M, A, Rg: Ring>(
 }
 
 #[inline]
-fn normalize_input_limb_bound_worst_case(full_size: usize, res_size: usize, res_base2k: usize, in_base2k: usize) -> usize {
-    normalize_input_limb_bound(full_size, res_size, res_base2k, in_base2k, in_base2k - 1)
+fn normalize_input_limb_bound_worst_case(
+    full_size: usize,
+    res_size: usize,
+    res_base2k: usize,
+    in_base2k: usize,
+    product_terms: usize,
+) -> usize {
+    normalize_input_limb_bound_guarded(
+        full_size,
+        res_size,
+        res_base2k,
+        in_base2k,
+        in_base2k as i64 - 1,
+        product_terms,
+    )
 }
 
 /// HAL-based reference implementation, independently callable from backend overrides.

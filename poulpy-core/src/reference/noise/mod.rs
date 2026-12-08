@@ -351,7 +351,9 @@ pub(crate) fn var_tensor_key(n: f64, rank: f64, var_xs: f64) -> f64 {
 /// below it by `2^{cnv_offset}`.
 ///
 /// The tensor-output canonical round is folded against `s (x) s` and vanishes
-/// when the output precision is limb-aligned.
+/// when the output precision is limb-aligned. The rounding of the product at
+/// the tensor's last limb, which the guard limbs of its convolution window keep
+/// within an ulp, is left out: under the operands' term at any `cnv_offset`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn var_noise_glwe_tensor(
     n: f64,

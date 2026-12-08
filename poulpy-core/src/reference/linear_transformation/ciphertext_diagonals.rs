@@ -19,7 +19,9 @@ use poulpy_hal::{
 use crate::{
     ScratchArenaTakeGLWE,
     api::GLWEBytesOf,
-    gadget::{cnv_offset_to_limb_offset, normalize_input_limb_bound_with_offset},
+    gadget::{
+        cnv_offset_to_limb_offset, cnv_product_terms, normalize_input_limb_bound_guarded, normalize_input_limb_bound_with_offset,
+    },
     layouts::{
         GGLWEInfos, GLWEDiagonalProd, GLWEInfos, GLWELayout, GetTensorKey, LWEInfos, LinearTransformation, TorusPrecision,
         prepared::{GLWETensorKeyPreparedBackendRef, LinearTransformationBabySteps},
@@ -248,12 +250,20 @@ where
         k: product_tensor_k(tensor_k, res.k(), tsk),
         ..res.glwe_layout()
     };
-    // The widest columns, at any offset.
-    let dft_size = normalize_input_limb_bound_with_offset(a_size + b_size, tensor.size(), base2k, base2k, base2k as i64 - 1);
+    // The widest columns and digits of d2, at any offset.
+    let d2_size = normalize_input_limb_bound_with_offset(a_size + b_size, tensor.size(), base2k, base2k, base2k as i64 - 1);
+    let dft_size = normalize_input_limb_bound_guarded(
+        a_size + b_size,
+        tensor.size(),
+        base2k,
+        base2k,
+        base2k as i64 - 1,
+        cnv_product_terms::<Rg>(n, a_size, b_size),
+    );
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(res))
         + BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, cols, dft_size))
         + BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, cols * (cols - 1) / 2, dft_size))
         + BE::glwe_tensor_apply_prepared_sum_dft_tmp_bytes(module, &tensor, a_size, b_size).max(
-            glwe_relinearize_columns_tmp_bytes(module, res, &tensor, dft_size, tsk, true, true),
+            glwe_relinearize_columns_tmp_bytes(module, res, &tensor, dft_size, d2_size, tsk, true, true),
         )
 }

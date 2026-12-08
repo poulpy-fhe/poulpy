@@ -99,6 +99,8 @@ $$
 
 The threshold is **$1/2$**, the rounding threshold of the last live limb. `gadget_product_guard_limbs` returns the smallest $g$ whose union bound over the product meets $\lambda=128$, with the Mills-ratio bound below. For $N=2^{16}$, 28 gadget limbs and $K=52$ this gives $g=2$, where making the last live limb exact in the worst case takes 3.
 
+The convolution of a product of ciphertexts is normalized the same way. A product whose limbs outnumber those the result covers, such as one at an offset below the operands' precision, is computed on the covered limbs plus $g$ guard limbs, from `normalize_input_limb_bound_guarded`. A limb of one column sums $2\,w\min(\ell_a,\ell_b)$ coefficient products (`cnv_product_terms`), $w$ the ring's product weight and $\ell_a,\ell_b$ the operands' limbs. Without the guard, the dropped carry has a deviation of about $2^K\sqrt{2w\min(\ell_a,\ell_b)}/12$ units of the last covered limb, before decryption against $s\otimes s$ amplifies it. A product holding every limb in the window reads the same limbs as before. A sum of products sizes the guard for one pair, so its scratch does not depend on the number of pairs. The margin covers that: at $K=52$, $N=2^{16}$ and 30 limbs, $g=2$ leaves the dropped limbs a deviation near $2^{-44}$ units of the last covered limb, against the threshold of $1/2$.
+
 ## Leave room for coefficient-domain additions
 
 The word-size cap is not a budget for repeated additions. A sum or difference of $a$ normalized digits can reach magnitude $a\,2^{K-1}$ in the worst case; that intermediate must fit the coefficient word and the normalization contract, whose input range is $[-2^{62},2^{62}]$ for `i64`. With independent centered uniform digits the sum is again close to Gaussian, with
