@@ -11,6 +11,7 @@ pub(crate) mod inner_product;
 pub(crate) mod linear_transformation;
 pub(crate) mod mod_switch;
 pub(crate) mod mul;
+pub(crate) mod noise_model;
 pub(crate) mod polynomial_evaluation;
 pub(crate) mod scaled_trace;
 

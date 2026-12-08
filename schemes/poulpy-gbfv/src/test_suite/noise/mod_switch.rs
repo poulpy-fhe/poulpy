@@ -1,44 +1,33 @@
 //! The modulus switch to another torus precision.
 
-use dashu_int::{IBig, ops::UnsignedAbs};
+use dashu_int::IBig;
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVModSwitchOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared},
     oep::{GBFVEncryptionImpl, GBFVModSwitchImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
         encoding::binomial_modulus,
         encryption::{
-            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT,
-            RANK_RADIX, assert_decrypts_to_at, decrypt, noise_budget,
+            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, RANK_RADIX,
+            assert_decrypts_to_at, decrypt, noise_budget,
         },
         mod_switch::ModSwitchTestOps,
         mul::MulTestOps,
+        noise_model::{ModelNoise, NoiseModel, assert_within_model, fresh_secret},
     },
 };
-
-/// The worst-case bound on `|t e|_inf`, `e` the noise, of a ciphertext of noise bound `bound`
-/// rounded to the layout `layout`: each column rounded to its precision `k`, at most `2^-(k + 1)`
-/// per coefficient, adds at most `2^-(k + 1) (1 + rank h)` to the phase against `1` and the secret
-/// of `h` non-zero ternary coefficients of [`EncryptionTestOps::secret`], so `|t|_1` times that to
-/// `t e`.
-fn rounded_noise(ptxt_mod: &GBFVPlaintextModulus, layout: &GLWELayout, bound: f64) -> f64 {
-    let n: usize = layout.n.as_usize();
-    let t_1: f64 = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs().to_f64().value()).sum();
-    let secret_1: f64 = (layout.rank.as_usize() * HAMMING_WEIGHT.min(n)) as f64;
-    bound + t_1 * (1.0 + secret_1) * (-(layout.k.as_usize() as f64 + 1.0)).exp2()
-}
 
 /// The modulus switch keeps the message: a ciphertext of 8 limbs switched down to 5 limbs, to a
 /// precision of a partial limb, and up to 10 limbs, decrypts to its message, for an integer and a
 /// polynomial `t`, at rank 1 on 17-bit and 13-bit digits and at rank 2 on 13-bit digits; the result
 /// records the ciphertext's `t` and no noise estimate. Switching to the same precision copies the
-/// ciphertext; a switch to its precision or above keeps its noise budget, one below keeps the
-/// budget of the worst-case model of the rounding (`rounded_noise`) and at most the budget before
-/// it. The in-place form gives the same bits, metadata and precision as the switch into a
+/// ciphertext; a switch to its precision or above keeps its noise budget, and every switch keeps
+/// the budget of the average-case model of its rounding (`NoiseModel::switch`) within one bit, and
+/// at most the budget before it. The in-place form gives the same bits, metadata and precision as the switch into a
 /// destination. The switch of an encrypted ciphertext refuses, leaving the destination, dirtied
 /// first, unchanged, a destination of another rank and an arena below its query, and refuses a
 /// ciphertext that records no plaintext modulus; the in-place form refuses the same, and a
@@ -60,14 +49,11 @@ where
         {
             let (pt, flat) = module.flattened_plaintext_at(t, &Host::pseudo_random(n, 0xA0 + index as u64, 52), base2k);
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            module.encrypt(
-                &mut ct,
-                &pt,
-                &module.prepare_ptxt_mod(t, &layout, pt.encoded_k()),
-                sk,
-                &mut sources,
-            );
+            let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(t, &layout, pt.encoded_k());
+            module.encrypt(&mut ct, &pt, &prepared, sk, &mut sources);
             let fresh: f64 = noise_budget(module, &ct, sk);
+            let model: NoiseModel = NoiseModel::new(&prepared, &layout, fresh_secret(&ct));
+            let noise: ModelNoise = model.fresh(&ct);
             for k in [5 * CT_BASE2K, 5 * CT_BASE2K - 7, 8 * CT_BASE2K, 10 * CT_BASE2K] {
                 let context: String = format!("rank={rank}, base2k={base2k}, t={:?}, k={k}", t.ptxt_mod());
                 let out_layout: GLWELayout = TestLayouts::ct_in(n, base2k, rank, k);
@@ -101,16 +87,23 @@ where
                     );
                 }
                 let budget: f64 = noise_budget(module, &dst, sk);
+                assert_within_model(
+                    &model,
+                    &model.switch(&noise, layout.k.as_usize(), k),
+                    k,
+                    budget,
+                    0.0,
+                    &context,
+                );
                 if k >= 8 * CT_BASE2K {
                     assert!(
                         (budget - fresh).abs() < 0.5,
                         "{context}: budget {budget} after the switch, {fresh} before"
                     );
                 } else {
-                    let want: f64 = Host::guaranteed_budget(rounded_noise(t, &out_layout, Host::noise_bound(fresh)), t, k);
                     assert!(
-                        budget >= want - 1e-9 && budget <= fresh + 0.5,
-                        "{context}: budget {budget} after the switch, {fresh} before, {want} by the model"
+                        budget <= fresh + 0.5,
+                        "{context}: budget {budget} after the switch, {fresh} before"
                     );
                 }
             }

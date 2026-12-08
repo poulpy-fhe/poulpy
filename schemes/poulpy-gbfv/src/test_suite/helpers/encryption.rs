@@ -965,26 +965,6 @@ where
     budget
 }
 
-impl Host {
-    /// The bound `2^-(budget + 1)` that the noise budget `budget` of a ciphertext puts on `|t e|_inf`,
-    /// `e` its noise: [`GBFVPlaintextModulus::noise_budget`] is `-log2(2 |t e|_inf)` or below.
-    pub(crate) fn noise_bound(budget: f64) -> f64 {
-        (-(budget + 1.0)).exp2()
-    }
-
-    /// The noise budget at the precision `k` under `ptxt_mod` of a ciphertext whose noise `e` has
-    /// `|t e|_inf <= bound`: `-log2(2 bound)`, or the budget `k - log2(max_j |t_j|)` of a noiseless
-    /// phase if lower.
-    pub(crate) fn guaranteed_budget(bound: f64, ptxt_mod: &GBFVPlaintextModulus, k: usize) -> f64 {
-        let t_max: f64 = ptxt_mod
-            .ptxt_mod()
-            .iter()
-            .map(|c| c.unsigned_abs().to_f64().value())
-            .fold(0.0, f64::max);
-        (-(2.0 * bound).log2()).min(k as f64 - t_max.log2())
-    }
-}
-
 /// A backend's unprepared secret.
 pub(crate) type RawSecret<BE> = GLWESecret<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
 

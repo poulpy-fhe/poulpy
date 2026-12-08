@@ -36,6 +36,7 @@ use crate::{
             assert_decrypts_to, assert_decrypts_to_at, decrypt, noise_budget,
         },
         mul::{MUL_K, MulTestOps, assert_product_within_model},
+        noise_model::{ModelNoise, NoiseModel, fresh_secret},
     },
 };
 
@@ -503,8 +504,8 @@ where
 /// operands unchanged, `gbfv_mul_assign`, bit for bit that product, `gbfv_mul` from an unnormalized
 /// first operand, and into a destination of a lower precision from an unnormalized second operand.
 /// Every product is canonical, records `t` and no noise estimate, and keeps the noise budget of the
-/// worst-case model `ProductNoiseModel` of
-/// its operands. Every case runs at rank 1 on 17-bit and 13-bit digits, the only rank the product
+/// average-case model of the product of its operands (`NoiseModel::product`) within one bit. Every
+/// case runs at rank 1 on 17-bit and 13-bit digits, the only rank the product
 /// supports.
 pub fn test_gbfv_mul<BE>(module: &Module<BE>)
 where
@@ -535,11 +536,14 @@ where
                 ct
             };
             let (ct_a, ct_b) = (encrypted(&pt_a, &mut sources), encrypted(&pt_b, &mut sources));
+            let model: NoiseModel = NoiseModel::new(&prepared, &layout, fresh_secret(&ct_a));
+            let (noise_a, noise_b): (ModelNoise, ModelNoise) = (model.fresh(&ct_a), model.fresh(&ct_b));
+            let noise_twice: ModelNoise = noise_a.times(2);
             let m_ab: Vec<IBig> = Host::negacyclic_product(&m_a, &m_b);
             let context = |form: &str| format!("rank={rank}, base2k={base2k}, t={:?}, {form}", ptxt_mod.ptxt_mod());
             let check = |ct: &GBFVCiphertextOwned<BE>,
-                         operands: (&GBFVCiphertextOwned<BE>, &GBFVCiphertextOwned<BE>),
-                         prepared: &GBFVPlaintextModulusPrepared<BE>,
+                         operands: (&ModelNoise, Option<&ModelNoise>),
+                         decrypt_with: &GBFVPlaintextModulusPrepared<BE>,
                          message: &[IBig],
                          form: &str| {
                 let context: String = context(form);
@@ -553,10 +557,10 @@ where
                     GLWEToBackendRef::<BE>::is_canonical(ct),
                     "{context}: the product is normalized"
                 );
-                assert_product_within_model(module, ct, operands, &sk, &context);
+                assert_product_within_model(module, ct, &model, operands, MUL_K, &prepared, &tsk, &sk, &context);
                 assert_decrypts_to_at(
                     ptxt_mod,
-                    &decrypt(module, ct, prepared, &sk, base2k),
+                    &decrypt(module, ct, decrypt_with, &sk, base2k),
                     &ptxt_mod.flatten(message).unwrap(),
                     base2k,
                     &context,
@@ -572,7 +576,7 @@ where
                 "{}: the product wrote an operand",
                 context("into")
             );
-            check(&res, (&ct_a, &ct_b), &prepared, &m_ab, "into");
+            check(&res, (&noise_a, Some(&noise_b)), &prepared, &m_ab, "into");
 
             let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct_a);
             module.mul_assign(&mut acc, &ct_b, &prepared, &tsk).unwrap();
@@ -592,7 +596,7 @@ where
                 .unwrap();
             check(
                 &res_unnormalized,
-                (&twice, &ct_b),
+                (&noise_twice, Some(&noise_b)),
                 &prepared,
                 &m_2ab,
                 "into from an unnormalized operand",
@@ -603,7 +607,7 @@ where
             module.mul_into(&mut res_narrow, &ct_b, &twice, &prepared, &tsk).unwrap();
             check(
                 &res_narrow,
-                (&ct_b, &twice),
+                (&noise_b, Some(&noise_twice)),
                 &prepared_narrow,
                 &m_2ab,
                 "into a narrower destination",
@@ -730,7 +734,8 @@ where
 /// for every test modulus: `gbfv_mul_prepared` into a dirtied destination, reusing the
 /// prepared ciphertext for a second product, `gbfv_mul_prepared_assign`, and into a narrower
 /// destination from an unnormalized operand. Every product decrypts to the product of the
-/// messages modulo `t` and keeps the noise budget of the worst-case model of its operands.
+/// messages modulo `t` and keeps the noise budget of the average-case model of the product of
+/// its operands within one bit.
 pub fn test_gbfv_mul_prepared<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
@@ -757,10 +762,12 @@ where
             })
             .collect();
         let (ct_a, ct_b, ct_c) = (&cts[0], &cts[1], &cts[2]);
+        let model: NoiseModel = NoiseModel::new(&prepared, &layout, fresh_secret(ct_a));
+        let noise_b: ModelNoise = model.fresh(ct_b);
         let b: GBFVLeftOperandPrepared<BE> = module.prepare_ciphertext(ct_b, &prepared);
         let check = |got: &GBFVCiphertextOwned<BE>,
-                     (want, a): (&GBFVCiphertextOwned<BE>, &GBFVCiphertextOwned<BE>),
-                     prepared: &GBFVPlaintextModulusPrepared<BE>,
+                     (want, a): (&GBFVCiphertextOwned<BE>, &ModelNoise),
+                     decrypt_with: &GBFVPlaintextModulusPrepared<BE>,
                      message: &[IBig],
                      form: &str| {
             let context: String = format!("t={:?}, {form}", ptxt_mod.ptxt_mod());
@@ -768,10 +775,20 @@ where
                 CiphertextState::of::<BE>(got) == CiphertextState::of::<BE>(want),
                 "{context}: not the unprepared product"
             );
-            assert_product_within_model(module, got, (ct_b, a), &sk, &context);
+            assert_product_within_model(
+                module,
+                got,
+                &model,
+                (&noise_b, Some(a)),
+                MUL_K,
+                &prepared,
+                &tsk,
+                &sk,
+                &context,
+            );
             assert_decrypts_to(
                 ptxt_mod,
-                &decrypt(module, got, prepared, &sk, CT_BASE2K),
+                &decrypt(module, got, decrypt_with, &sk, CT_BASE2K),
                 &ptxt_mod.flatten(message).unwrap(),
                 &context,
             );
@@ -796,7 +813,7 @@ where
             );
             check(
                 &res,
-                (&unprepared(&layout, a), a),
+                (&unprepared(&layout, a), &model.fresh(a)),
                 &prepared,
                 &Host::negacyclic_product(m, &messages[1]),
                 form,
@@ -806,7 +823,13 @@ where
         let m_ab: Vec<IBig> = Host::negacyclic_product(&messages[0], &messages[1]);
         let mut acc: GBFVCiphertextOwned<BE> = module.copy_ciphertext(ct_a);
         module.mul_prepared_assign(&mut acc, &b, &prepared, &tsk).unwrap();
-        check(&acc, (&unprepared(&layout, ct_a), ct_a), &prepared, &m_ab, "assign");
+        check(
+            &acc,
+            (&unprepared(&layout, ct_a), &model.fresh(ct_a)),
+            &prepared,
+            &m_ab,
+            "assign",
+        );
 
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         module.add_into(&mut twice, ct_a, ct_a).unwrap();
@@ -818,7 +841,7 @@ where
             .unwrap();
         check(
             &res_narrow,
-            (&unprepared(&narrow, &twice), &twice),
+            (&unprepared(&narrow, &twice), &model.fresh(ct_a).times(2)),
             &prepared_narrow,
             &Host::sum(&m_ab, &m_ab),
             "into a narrower destination from an unnormalized operand",
@@ -830,7 +853,7 @@ where
 /// [`GBFVMulOps::gbfv_mul`] of the ciphertext by itself, for every test modulus:
 /// `gbfv_square` into a dirtied destination and `gbfv_square_assign`, of a fresh and of an
 /// unnormalized ciphertext. Every square decrypts to the square of the message modulo `t` and
-/// keeps the noise budget of the worst-case model of its operand.
+/// keeps the noise budget of the average-case model of the square of its operand within one bit.
 pub fn test_gbfv_square<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
@@ -850,16 +873,18 @@ where
         let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         module.add_into(&mut twice, &ct, &ct).unwrap();
         assert!(!GLWEToBackendRef::<BE>::is_canonical(&twice));
+        let model: NoiseModel = NoiseModel::new(&prepared, &layout, fresh_secret(&ct));
+        let noise: ModelNoise = model.fresh(&ct);
         let m_sq: Vec<IBig> = Host::negacyclic_product(&m, &m);
         let m_2sq: Vec<IBig> = Host::sum(&m_sq, &m_sq);
-        for (a, message, form) in [
-            (&ct, m_sq.clone(), "fresh"),
-            (&twice, Host::sum(&m_2sq, &m_2sq), "unnormalized"),
+        for (a, a_noise, message, form) in [
+            (&ct, noise.clone(), m_sq.clone(), "fresh"),
+            (&twice, noise.times(2), Host::sum(&m_2sq, &m_2sq), "unnormalized"),
         ] {
             let context: String = format!("t={:?}, {form}", ptxt_mod.ptxt_mod());
             let mut want: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             module.mul_into(&mut want, a, a, &prepared, &tsk).unwrap();
-            assert_product_within_model(module, &want, (a, a), &sk, &context);
+            assert_product_within_model(module, &want, &model, (&a_noise, None), MUL_K, &prepared, &tsk, &sk, &context);
             assert_decrypts_to(
                 ptxt_mod,
                 &decrypt(module, &want, &prepared, &sk, CT_BASE2K),

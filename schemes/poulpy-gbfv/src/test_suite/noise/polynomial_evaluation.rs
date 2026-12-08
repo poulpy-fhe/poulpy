@@ -1,10 +1,12 @@
 //! Polynomial evaluation: digit removal, the precision drop and its refusals.
 
-use dashu_int::{IBig, UBig, ops::UnsignedAbs};
+use std::collections::BTreeMap;
+
+use dashu_int::{IBig, UBig};
 use poulpy_core::{
     layouts::{
-        BSGSProgram, Factor, FactorUpdate, GLWEInfos, GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, GLWEToBackendRef,
-        LWEInfos, Parity, TorusPrecision,
+        BSGSProgram, Factor, FactorUpdate, GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, GLWEToBackendRef, LWEInfos,
+        Parity, TorusPrecision,
     },
     test_suite::with_scratch,
 };
@@ -20,12 +22,12 @@ use crate::{
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
-        BASE2K, Host, HostCiphertext, TestLayouts, TestModuli,
+        BASE2K, Host, HostCiphertext, HostPlaintext, TestLayouts, TestModuli,
         encoding::EncodingTestOps,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, decrypt, noise_budget,
         },
-        mul::ProductNoiseModel,
+        noise_model::{ModelNoise, NoiseModel, assert_within_model, fresh_secret},
         polynomial_evaluation::{DigitRemovalPlain, POLY_K, PolynomialEvaluationTestOps},
     },
 };
@@ -90,59 +92,137 @@ impl<BE: GBFVEncodingImpl> DigitRemovalCase<BE> {
     }
 }
 
-/// The worst-case bound on `|t e|_inf`, `e` the noise, of `poly` evaluated without a drop at a
-/// ciphertext of noise bound and lift `x`, at the precision `k`, its coefficients at most
-/// `coeff_max` in absolute value: the [`ProductNoiseModel`] of each product composed through the
-/// BSGS program of `poly`. A power of `x` is a product of depth `ceil(log2(power))`, bounded as a
-/// product of two values of the depth below. A plaintext multiplier, the representative `r` of
-/// its coefficient times `el`, has `|r|_1 <= n (|t|_1 (1/2 + 2^-base2k) + 1/2)` and multiplies the
-/// bound by that; a scaled constant term adds at most `|t|_1 coeff_max (2^-(k + 1) + 2^-(k + 10))`
-/// to `t e`; a sum adds the bounds and the lifts of its terms; products and weighted sums leave
-/// their output canonical.
+/// The two powers `a^power` is the product of in the evaluation, `power / 2` twice for a power of
+/// two, else the top power of two below `power` and the rest: the factors of the reference's
+/// power generator, which core's `power_basis_gen_count` replays.
+fn power_factors(power: usize) -> (usize, usize) {
+    if power.is_power_of_two() {
+        (power / 2, power / 2)
+    } else {
+        let top: usize = 1 << (usize::BITS - 1 - power.leading_zeros());
+        (top, power - top)
+    }
+}
+
+/// Bits of noise budget an evaluation may fall below its model beyond the one bit of
+/// [`NOISE_SLACK_BITS`](crate::test_suite::helpers::noise_model::NOISE_SLACK_BITS), for the draw of
+/// the secret. The model weighs a power `s^j` of the secret by its mean `|s^j|_2^2 = j! h^j`, and
+/// the noise of a digit removal polynomial of degree 9 carries `s^4` and `s^5`, whose norms for
+/// one ternary secret of weight 128 at `n = 512` deviate from their means by 0.25 and 0.39 bit
+/// of standard deviation, 1.1 bits at most over 300 draws. Over 8 encryption seeds the test's
+/// secret keeps every evaluation within -0.50 and +1.41 bits of the model; three other secrets
+/// moved one evaluation to -1.22.
+const SECRET_DRAW_SLACK_BITS: f64 = 1.0;
+
+/// Why [`polynomial_noise`] refuses a block of a constant alone: `gbfv_add_pt_assign` adds the
+/// scaled constant to a zero value, whose columns, the scaled message, are not canonical under a
+/// polynomial `t`. The test polynomials have none.
+const UNMODELED: &str = "the model covers no block of a constant alone, which no test polynomial has";
+
+/// The modeled noise of `poly` evaluated without a drop at a fresh ciphertext of modeled noise `x`
+/// at the precision `k`, `errors` the variance of [`NoiseModel::product_errors`] of each
+/// product and `multipliers[b][i]` the integer polynomial the coefficient `i` of the baby step `b`
+/// multiplies its power by, at the ciphertext degree. It interprets the BSGS program of `poly` as
+/// the evaluation runs it: each power the product or square of its [`power_factors`], computed
+/// once; a weighted sum of baby powers by their multipliers, exact, the very columns of its power
+/// for a single multiplier `1`; a product by a prepared giant power, the giant power its first
+/// operand, as `gbfv_mul_prepared` scales it by `t`; and the unnormalized sum of the giant steps.
+/// The model tracks which ciphertext's columns and which errors each noise term carries, so the
+/// powers of one lift and of the secret along a chain of powers weigh their moments, not the
+/// products of their variances. The constant term of a weighted sum adds the rounding of its
+/// scaled message, of variance `2^-2k / 12` times its square, far below the products' noise,
+/// which the model leaves out. A block of a constant alone is refused ([`UNMODELED`]).
 fn polynomial_noise<BE: Backend>(
     poly: &GBFVPolynomialPrepared<BE>,
-    model: &ProductNoiseModel,
-    x: (f64, f64),
+    model: &NoiseModel,
+    x: &ModelNoise,
     k: usize,
-    coeff_max: f64,
-) -> f64 {
+    errors: f64,
+    multipliers: &[Vec<Vec<f64>>],
+) -> ModelNoise {
     let program: &BSGSProgram = poly.program().expect("a polynomial of degree at least 1 has a program");
-    let canonical: f64 = model.canonical_lift;
-    let multiplier: f64 = model.n * (model.t_1 * canonical + 0.5);
-    let constant: f64 = model.t_1 * coeff_max * ((-(k as f64 + 1.0)).exp2() + (-(k as f64 + 10.0)).exp2());
-    let depth = |power: usize| power.next_power_of_two().trailing_zeros() as usize;
-    let mut by_depth: Vec<(f64, f64)> = vec![x];
-    for _ in 0..program.powers().iter().map(|&power| depth(power)).max().unwrap_or(0) {
-        let below: (f64, f64) = *by_depth.last().unwrap();
-        by_depth.push((model.product(below, below, k), canonical));
+    let mut powers: BTreeMap<usize, ModelNoise> = BTreeMap::from([(1, x.clone())]);
+    fn power(model: &NoiseModel, powers: &mut BTreeMap<usize, ModelNoise>, p: usize, k: usize, errors: f64) -> ModelNoise {
+        if let Some(noise) = powers.get(&p) {
+            return noise.clone();
+        }
+        let (top, rest): (usize, usize) = power_factors(p);
+        let top_noise: ModelNoise = power(model, powers, top, k, errors);
+        let noise: ModelNoise = if top == rest {
+            model.product(&top_noise, None, k, errors)
+        } else {
+            let rest_noise: ModelNoise = power(model, powers, rest, k, errors);
+            model.product(&top_noise, Some(&rest_noise), k, errors)
+        };
+        powers.insert(p, noise.clone());
+        noise
     }
-    let mut values: Vec<(f64, f64)> = program.powers().iter().map(|&power| by_depth[depth(power)]).collect();
+    let mut values: Vec<ModelNoise> = program
+        .powers()
+        .iter()
+        .map(|&p| power(model, &mut powers, p, k, errors))
+        .collect();
     for step in program.program().steps() {
-        let mut value: (f64, f64) = match &step.factor {
-            Factor::Value(v) | Factor::PrepareRight(v) => values[*v],
-            Factor::Zero(_) => (0.0, 0.0),
-            Factor::Square(v) => (model.product(values[*v], values[*v], k), canonical),
-            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => (model.product(values[*a], values[*b], k), canonical),
+        let mut value: ModelNoise = match &step.factor {
+            Factor::Value(v) | Factor::PrepareRight(v) => values[*v].clone(),
+            Factor::Zero(_) => panic!("{UNMODELED}"),
+            Factor::Square(v) => model.product(&values[*v], None, k, errors),
+            Factor::Product(a, b) => model.product(&values[*a], Some(&values[*b]), k, errors),
+            Factor::PreparedProduct(a, b) => model.product(&values[*b], Some(&values[*a]), k, errors),
             Factor::WeightedSum {
+                table,
                 values: terms,
-                constant: added,
+                coefficients,
                 ..
-            } => (
-                terms.iter().map(|&v| multiplier * values[v].0).sum::<f64>() + if added.is_some() { constant } else { 0.0 },
-                canonical,
+            } => model.weighted_sum(
+                &terms
+                    .iter()
+                    .zip(coefficients)
+                    .map(|(&v, &c)| (&values[v], multipliers[*table][c].as_slice()))
+                    .collect::<Vec<_>>(),
             ),
         };
         for update in &step.updates {
             match *update {
-                FactorUpdate::Add(v) | FactorUpdate::Sub(v) => value = (value.0 + values[v].0, value.1 + values[v].1),
-                FactorUpdate::AddPlaintext(_) => value = (value.0 + constant, value.1 + canonical),
-                FactorUpdate::MulAddPlaintext(v, _) => value = (value.0 + multiplier * values[v].0, value.1 + canonical),
-                FactorUpdate::MulPow2(bits) => value = (value.0 * f64::from(bits).exp2(), value.1 * f64::from(bits).exp2()),
+                FactorUpdate::Add(v) => value = model.sum(&[&value, &values[v]]),
+                FactorUpdate::AddPlaintext(_) => panic!("{UNMODELED}"),
+                _ => panic!("a monomial BSGS program of GBFV subtracts, scales and multiplies-adds no value"),
             }
         }
         values.push(value);
     }
-    values.last().expect("a program has a step").0
+    values.pop().expect("a program has a step")
+}
+
+/// The integer polynomials the coefficients of `poly`, of the coefficients `coeffs`, multiply
+/// their powers by, per baby step and coefficient: the representative modulo `t` of the
+/// coefficient times `el`, `1` when absent, at the degree `n`, as the preparation computes it.
+fn multipliers<BE: Backend>(
+    poly: &GBFVPolynomialPrepared<BE>,
+    coeffs: &[IBig],
+    el: &[IBig],
+    t: &GBFVPlaintextModulus,
+    n: usize,
+) -> Vec<Vec<Vec<f64>>> {
+    let mut start: usize = 0;
+    poly.baby_steps()
+        .iter()
+        .map(|block| {
+            let block_start: usize = start;
+            start += block.len();
+            (0..block.len())
+                .map(|i| {
+                    let c: IBig = coeffs.get(block_start + i).cloned().unwrap_or(IBig::ZERO);
+                    let scaled: Vec<IBig> = el.iter().map(|x| x * &c).collect();
+                    t.flatten(&Host::embedded(&scaled, n))
+                        .unwrap()
+                        .iter()
+                        .map(|x| x.to_f64().value())
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// Evaluating the lowest digit removal polynomial modulo `p^2`, `p = 2^16 + 1`, `B = 2`, removes
@@ -154,8 +234,9 @@ fn polynomial_noise<BE: Backend>(
 /// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
 /// slots `s p m` and `s (p m + 7)`, also for an `el` of degree 4, below the backend's minimum
 /// degree, and one of degree 128, a quarter of the ciphertext degree. Every result records `t`,
-/// has no noise estimate and keeps the noise budget of the worst-case model of the evaluation
-/// (`polynomial_noise`), and the input is left unchanged.
+/// has no noise estimate and keeps the noise budget of the average-case model of the evaluation
+/// (`polynomial_noise`) within one bit and the measured spread of the secret's draw
+/// (`SECRET_DRAW_SLACK_BITS`), and the input is left unchanged.
 pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -226,26 +307,24 @@ where
             assert!(CiphertextState::of::<BE>(&case.ct) == x_before, "{context}: wrote its input");
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
-            let budget: f64 = noise_budget(module, &res, &case.sk);
-            let coeff_max: f64 = coeffs.iter().map(|c| c.unsigned_abs().to_f64().value()).fold(0.0, f64::max);
-            let x: (f64, f64) = (
-                Host::noise_bound(noise_budget(module, &case.ct, &case.sk)),
-                HostCiphertext::lift::<BE>(&case.ct),
-            );
-            let want: f64 = Host::guaranteed_budget(
-                polynomial_noise(
-                    &poly,
-                    &ProductNoiseModel::new(t, &case.ct.glwe_layout()),
-                    x,
-                    POLY_K,
-                    coeff_max,
-                ),
-                t,
+            let model: NoiseModel = NoiseModel::new(&case.prepared, &case.ct, fresh_secret(&case.ct));
+            let el_host: Vec<IBig> = el.map_or(vec![IBig::ONE], |(el, _)| HostPlaintext::download::<BE>(el));
+            let t_k: usize = case.prepared.t_k().as_usize();
+            let noise: ModelNoise = polynomial_noise(
+                &poly,
+                &model,
+                &model.fresh(&case.ct),
                 POLY_K,
+                model.product_errors(&case.tsk, t_k, POLY_K),
+                &multipliers(&poly, coeffs, &el_host, t, 512),
             );
-            assert!(
-                budget >= want - 1e-9,
-                "{context}: a noise budget of {budget} bits, below the {want} of the model"
+            assert_within_model(
+                &model,
+                &noise,
+                POLY_K,
+                noise_budget(module, &res, &case.sk),
+                SECRET_DRAW_SLACK_BITS,
+                &context,
             );
             let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let want: Vec<UBig> = case
