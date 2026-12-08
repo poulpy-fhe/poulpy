@@ -546,6 +546,7 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                         tensor_k,
                         res_k > k && tensor_k >= k,
                         d2_k,
+                        cnv_offset - lo + d2_k >= 2 * k,
                         res_k,
                     )
                 };
@@ -2398,6 +2399,7 @@ where
                         k,
                         false,
                         d2_size * res_base2k,
+                        cnv_offset - cnv_offset % res_base2k + d2_size * res_base2k >= 2 * k,
                         k,
                     );
                     let noise_bound = 0.5 * one_pass.max(two_step).log2() + TENSOR_NOISE_MARGIN;

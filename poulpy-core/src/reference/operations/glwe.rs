@@ -1862,7 +1862,8 @@ pub(crate) const ONE_PASS_VARIANCE_SLACK: f64 = 1.0 / 16.0;
 /// their width, which vanishes once the product is lifted past it. A tensor resolved at a result wider than the
 /// operands is not rounded where it holds the product whole, from `left_k + right_k - cnv_offset` bits on; the model of
 /// a narrower result keeps its tensor's rounding, even at `cnv_offset >= min(left_k, right_k)` where that tensor is
-/// exact too, so the routes and bits of the narrow products are those of the two-step model.
+/// exact too, so the routes and bits of the narrow products are those of the two-step model. The one-pass `d2` is
+/// not rounded where it holds the product whole, from `left_k + right_k - cnv_offset + lo` bits on.
 #[allow(clippy::too_many_arguments)]
 fn one_pass_keeps_two_step_noise<Rg: Ring>(
     tsk: &crate::layouts::GLWETensorKeyPreparedBackendRef<'_, impl Backend, Rg>,
@@ -1914,6 +1915,7 @@ fn one_pass_keeps_two_step_noise<Rg: Ring>(
         tensor_k.as_usize(),
         res_k > left_k.max(right_k) && tensor_k.as_usize() + cnv_offset >= left_k.as_usize() + right_k.as_usize(),
         dft_size * base2k,
+        cnv_offset - lo + dft_size * base2k >= left_k.as_usize() + right_k.as_usize(),
         res_k.as_usize(),
     );
     one_pass <= two_step * (1.0 + ONE_PASS_VARIANCE_SLACK)
