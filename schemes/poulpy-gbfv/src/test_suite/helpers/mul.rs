@@ -68,7 +68,7 @@ where
     let t_k: usize = ptxt_mod.t_k().as_usize();
     let k: usize = res.k().as_usize();
     let noise: ModelNoise = model.product(a, b, k, model.product_errors(tsk, t_k, operands_k));
-    assert_within_model(model, &noise, k, noise_budget(module, res, sk), 0.0, context)
+    assert_within_model(model, &noise, k, noise_budget(module, res, sk), context)
 }
 
 /// Multiplications, squares and their preparations of the tests, each on exactly its query, and

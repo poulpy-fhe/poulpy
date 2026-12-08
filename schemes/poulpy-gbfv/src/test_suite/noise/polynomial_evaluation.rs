@@ -41,6 +41,8 @@ struct DigitRemovalCase<BE: GBFVEncodingImpl> {
     messages: Vec<u64>,
     prepared: GBFVPlaintextModulusPrepared<BE>,
     sk: GLWESecretPrepared<BE::OwnedBuf, BE>,
+    /// The coefficients of the secret, as drawn.
+    secret: Vec<Vec<i64>>,
     tsk: GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
     ct: GBFVCiphertextOwned<BE>,
     f: Vec<IBig>,
@@ -64,7 +66,7 @@ impl<BE: GBFVEncodingImpl> DigitRemovalCase<BE> {
     {
         let (plain, pt) = DigitRemovalPlain::new(module, t0, t, seed);
         let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
-        let sk = module.secret(&layout, 1);
+        let (raw, sk) = module.secret_pair(&layout, 1);
         let tsk = module.tensor_key(&layout, 1, POLY_K + plain.prepared.t_k().as_usize());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         module.encrypt(&mut ct, &pt, &plain.prepared, &sk, sources);
@@ -83,6 +85,7 @@ impl<BE: GBFVEncodingImpl> DigitRemovalCase<BE> {
             messages,
             prepared,
             sk,
+            secret: Host::secret_coefficients::<BE>(&raw),
             tsk,
             ct,
             f,
@@ -103,16 +106,6 @@ fn power_factors(power: usize) -> (usize, usize) {
         (top, power - top)
     }
 }
-
-/// Bits of noise budget an evaluation may fall below its model beyond the one bit of
-/// [`NOISE_SLACK_BITS`](crate::test_suite::helpers::noise_model::NOISE_SLACK_BITS), for the draw of
-/// the secret. The model weighs a power `s^j` of the secret by its mean `|s^j|_2^2 = j! h^j`, and
-/// the noise of a digit removal polynomial of degree 9 carries `s^4` and `s^5`, whose norms for
-/// one ternary secret of weight 128 at `n = 512` deviate from their means by 0.25 and 0.39 bit
-/// of standard deviation, 1.1 bits at most over 300 draws. Over 8 encryption seeds the test's
-/// secret keeps every evaluation within -0.50 and +1.41 bits of the model; three other secrets
-/// moved one evaluation to -1.22.
-const SECRET_DRAW_SLACK_BITS: f64 = 1.0;
 
 /// Why [`polynomial_noise`] refuses a block of a constant alone: `gbfv_add_pt_assign` adds the
 /// scaled constant to a zero value, whose columns, the scaled message, are not canonical under a
@@ -235,8 +228,8 @@ fn multipliers<BE: Backend>(
 /// slots `s p m` and `s (p m + 7)`, also for an `el` of degree 4, below the backend's minimum
 /// degree, and one of degree 128, a quarter of the ciphertext degree. Every result records `t`,
 /// has no noise estimate and keeps the noise budget of the average-case model of the evaluation
-/// (`polynomial_noise`) within one bit and the measured spread of the secret's draw
-/// (`SECRET_DRAW_SLACK_BITS`), and the input is left unchanged.
+/// (`polynomial_noise`), at the secret the test drew, within one bit, and the input is left
+/// unchanged.
 pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -307,7 +300,7 @@ where
             assert!(CiphertextState::of::<BE>(&case.ct) == x_before, "{context}: wrote its input");
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
-            let model: NoiseModel = NoiseModel::new(&case.prepared, &case.ct, fresh_secret(&case.ct));
+            let model: NoiseModel = NoiseModel::new(&case.prepared, &case.ct, fresh_secret(&case.ct)).with_secret(&case.secret);
             let el_host: Vec<IBig> = el.map_or(vec![IBig::ONE], |(el, _)| HostPlaintext::download::<BE>(el));
             let t_k: usize = case.prepared.t_k().as_usize();
             let noise: ModelNoise = polynomial_noise(
@@ -318,14 +311,7 @@ where
                 model.product_errors(&case.tsk, t_k, POLY_K),
                 &multipliers(&poly, coeffs, &el_host, t, 512),
             );
-            assert_within_model(
-                &model,
-                &noise,
-                POLY_K,
-                noise_budget(module, &res, &case.sk),
-                SECRET_DRAW_SLACK_BITS,
-                &context,
-            );
+            assert_within_model(&model, &noise, POLY_K, noise_budget(module, &res, &case.sk), &context);
             let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let want: Vec<UBig> = case
                 .messages

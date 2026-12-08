@@ -87,14 +87,7 @@ where
                     );
                 }
                 let budget: f64 = noise_budget(module, &dst, sk);
-                assert_within_model(
-                    &model,
-                    &model.switch(&noise, layout.k.as_usize(), k),
-                    k,
-                    budget,
-                    0.0,
-                    &context,
-                );
+                assert_within_model(&model, &model.switch(&noise, layout.k.as_usize(), k), k, budget, &context);
                 if k >= 8 * CT_BASE2K {
                     assert!(
                         (budget - fresh).abs() < 0.5,

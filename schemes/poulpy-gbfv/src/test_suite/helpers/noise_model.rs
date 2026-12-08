@@ -18,10 +18,15 @@
 //! at `k` bits from a wider one carries a uniform error of variance `2^-2k / 12` per column,
 //! folded by `1 + r w E[s^2]` against the secret, and the key error of a relinearization is
 //! core's `var_noise_relinearize_d2`. Beyond core, a monomial repeating a factor `m` times weighs
-//! its `m!` orderings, `|x^m|_2^2 = m! (|x|_2^2)^m`, and so does a secret, `|s^m|_2^2 = m! (w
-//! E[s^2])^m`: a power's noise carries the lifts of the powers below it and the secret through
-//! them, and a product by one of those powers meets them again. Treating these as independent,
-//! as products of variances, puts the noise of the digit removal polynomials 2 to 3 bits low.
+//! its `m!` orderings, `|x^m|_2^2 = m! (|x|_2^2)^m`: a power's noise carries the lifts of the
+//! powers below it and the secret through them, and a product by one of those powers meets them
+//! again. Treating these as independent, as products of variances, puts the noise of the digit
+//! removal polynomials 2 to 3 bits low. A power `s^j` of the secret weighs its mean norm
+//! `j! (w E[s^2])^j`, or, for a model given the secret the test drew
+//! ([`NoiseModel::with_secret`]), the very polynomial `s^j`: the norms of `s^4` and `s^5` of one
+//! ternary secret of weight 128 at `n = 512` stray from their means by 0.25 and 0.39 bit of
+//! standard deviation, which polynomial evaluation would feel. The products and the modulus
+//! switch carry `s` alone, of norm `h` for a secret of fixed weight, and keep the mean.
 //! A product reads each operand canonical, as core's operand preparations normalize one whose
 //! canonical flag is clear. One error the model does not derive is measured instead,
 //! [`ALIGNED_OPERANDS_FLOOR`].
@@ -34,6 +39,7 @@
 //! noise at `n = 512`.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -44,7 +50,12 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Ring, Standard};
 
-use crate::layouts::{GBFVPlaintextModulus, GBFVPlaintextModulusPrepared};
+use dashu_int::IBig;
+
+use crate::{
+    layouts::{GBFVPlaintextModulus, GBFVPlaintextModulusPrepared},
+    test_suite::helpers::Host,
+};
 
 /// Bits of noise budget a measurement may fall below its model: the one bit of
 /// `docs/review/core.md` **Noise against the model**.
@@ -187,6 +198,9 @@ pub(crate) struct NoiseModel {
     t: Vec<f64>,
     /// `max_j |t_j|`, which caps the budget of a noiseless phase.
     t_max: f64,
+    /// The secrets `s_i` the test drew, with their powers `s_i^j` computed so far, or `None` to
+    /// weigh a power by its mean norm.
+    secret: Option<RefCell<Vec<Vec<Vec<IBig>>>>>,
 }
 
 impl NoiseModel {
@@ -215,7 +229,34 @@ impl NoiseModel {
                 .expect("the test secrets have a known law"),
             t_max: coeffs.iter().fold(0.0, |m, c| f64::max(m, c.abs())),
             t: embedded,
+            secret: None,
         }
+    }
+
+    /// This model for the secrets `secret`, `secret[i]` the coefficients of `s_i` as the test drew
+    /// them: a monomial meets the very powers `prod_i s_i^j_i`, not their mean norm.
+    pub(crate) fn with_secret(self, secret: &[Vec<i64>]) -> Self {
+        assert_eq!(secret.len(), self.rank, "one polynomial per secret");
+        let one: Vec<IBig> = (0..self.n).map(|i| IBig::from(u8::from(i == 0))).collect();
+        Self {
+            secret: Some(RefCell::new(
+                secret
+                    .iter()
+                    .map(|s| vec![one.clone(), s.iter().map(|&x| IBig::from(x)).collect()])
+                    .collect(),
+            )),
+            ..self
+        }
+    }
+
+    /// `s_i^j` of the drawn secret `s_i`, computed once.
+    fn secret_power(&self, secret: &RefCell<Vec<Vec<Vec<IBig>>>>, i: usize, j: usize) -> Vec<f64> {
+        let mut powers = secret.borrow_mut();
+        while powers[i].len() <= j {
+            let next: Vec<IBig> = Host::negacyclic_product(powers[i].last().expect("s^0 is present"), &powers[i][1]);
+            powers[i].push(next);
+        }
+        powers[i][j].iter().map(|x| x.to_f64().value()).collect()
     }
 
     /// `1 + r w E[s^2]`, what a column error weighs in the phase against `1` and the secret.
@@ -230,17 +271,18 @@ impl NoiseModel {
         one
     }
 
-    /// `|s^j|_2^2` of a secret polynomial: `j! (w E[s^2])^j`, the `j!` orderings of `j` distinct
-    /// coefficients giving one product.
+    /// The mean `|s^j|_2^2` of a secret polynomial: `j! (w E[s^2])^j`, the `j!` orderings of `j`
+    /// distinct coefficients giving one product.
     fn secret_power_norm(&self, j: u32) -> f64 {
         (1..=j).map(f64::from).product::<f64>() * (self.weight * self.var_xs).powi(j as i32)
     }
 
-    /// The variance of a coefficient of the monomial of `term` under the error variances
-    /// `errors`: the product of independent polynomials of uncorrelated coefficients, a factor of
-    /// multiplicity `m` and second moment `v`, `1/12` for a column, weighing `m! (w v)^m`, and
-    /// `s_i^j_i`, `j_i` the multiplicity of the columns meeting `s_i`, `|s^j_i|_2^2`, over `w`.
-    fn monomial_variance(&self, term: &Term, errors: &BTreeMap<Factor, f64>) -> f64 {
+    /// The variance of a coefficient of the random part `W` of the monomial `W prod_i s_i^j_i` of
+    /// `term` under the error variances `errors`, and the powers `j_i`, the multiplicities of the
+    /// columns meeting each `s_i`: `W` is a product of independent polynomials of uncorrelated
+    /// coefficients, a factor of multiplicity `m` and second moment `v`, `1/12` for a column,
+    /// weighing `m! (w v)^m`, over `w`.
+    fn monomial_variance(&self, term: &Term, errors: &BTreeMap<Factor, f64>) -> (f64, Vec<u32>) {
         let mut powers: Vec<u32> = vec![0; self.rank + 1];
         let mut variance: f64 = 1.0 / self.weight;
         for (factor, &m) in &term.factors {
@@ -253,20 +295,33 @@ impl NoiseModel {
             };
             variance *= (1..=m).map(f64::from).product::<f64>() * (self.weight * moment).powi(m as i32);
         }
-        variance * powers[1..].iter().map(|&j| self.secret_power_norm(j)).product::<f64>()
+        (variance, powers)
     }
 
-    /// The variance of a coefficient of `t e`, `e` the noise `noise`, or of `e` without `scale`.
+    /// The variance of a coefficient of `t e`, `e` the noise `noise`, or of `e` without `scale`: of
+    /// each term `P W prod_i s_i^j_i`, `|t P prod_i s_i^j_i|_2^2 Var(W)` for the drawn secret, or
+    /// `|t P|_2^2 prod_i |s^j_i|_2^2 Var(W)` with the mean norms.
     fn variance(&self, noise: &ModelNoise, scale: bool) -> f64 {
         noise
             .terms
             .iter()
             .map(|term| {
-                let poly: Vec<f64> = match scale {
+                let (variance, powers): (f64, Vec<u32>) = self.monomial_variance(term, &noise.errors);
+                let mut poly: Vec<f64> = match scale {
                     true => negacyclic(&self.t, &term.poly),
                     false => term.poly.clone(),
                 };
-                norm_2_squared(&poly) * self.monomial_variance(term, &noise.errors)
+                match &self.secret {
+                    Some(secret) => {
+                        for (i, &j) in powers[1..].iter().enumerate().filter(|(_, j)| **j > 0) {
+                            poly = negacyclic(&self.secret_power(secret, i, j as usize), &poly);
+                        }
+                        norm_2_squared(&poly) * variance
+                    }
+                    None => {
+                        norm_2_squared(&poly) * variance * powers[1..].iter().map(|&j| self.secret_power_norm(j)).product::<f64>()
+                    }
+                }
             })
             .sum()
     }
@@ -469,22 +524,13 @@ pub(crate) fn fresh_secret<A: LWEInfos>(ct: &A) -> SecretDistribution {
 }
 
 /// Asserts the measured noise budget `budget` of a ciphertext at the precision `k` at least the
-/// [`NoiseModel::budget`] of its modeled noise `noise` less [`NOISE_SLACK_BITS`] and `extra`
-/// bits, a named slack of its caller, and returns the margin, the measured budget less the
-/// model's.
-pub(crate) fn assert_within_model(
-    model: &NoiseModel,
-    noise: &ModelNoise,
-    k: usize,
-    budget: f64,
-    extra: f64,
-    context: &str,
-) -> f64 {
+/// [`NoiseModel::budget`] of its modeled noise `noise` less [`NOISE_SLACK_BITS`], and returns the
+/// margin, the measured budget less the model's.
+pub(crate) fn assert_within_model(model: &NoiseModel, noise: &ModelNoise, k: usize, budget: f64, context: &str) -> f64 {
     let want: f64 = model.budget(noise, k);
-    let slack: f64 = NOISE_SLACK_BITS + extra;
     assert!(
-        budget >= want - slack,
-        "{context}: a noise budget of {budget} bits, more than {slack} below the {want} of the model"
+        budget >= want - NOISE_SLACK_BITS,
+        "{context}: a noise budget of {budget} bits, more than {NOISE_SLACK_BITS} below the {want} of the model"
     );
     budget - want
 }

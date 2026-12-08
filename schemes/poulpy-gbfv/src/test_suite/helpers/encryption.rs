@@ -23,7 +23,8 @@ use poulpy_core::{
     test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::{
-    layouts::{Backend, CopyFromHost, CopyToHost, Module, VecZnx, ZnxView},
+    AlignedBuf,
+    layouts::{Backend, CopyFromHost, CopyToHost, Module, ScalarZnx, VecZnx, ZnxView},
     source::Source,
 };
 
@@ -967,6 +968,15 @@ where
 
 /// A backend's unprepared secret.
 pub(crate) type RawSecret<BE> = GLWESecret<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
+
+impl Host {
+    /// The coefficients of each secret `s_i` of `sk`, read on the host.
+    pub(crate) fn secret_coefficients<BE: Backend<ZnxWord = i64>>(sk: &RawSecret<BE>) -> Vec<Vec<i64>> {
+        let (n, cols): (usize, usize) = (sk.data().n(), sk.data().cols());
+        let host: ScalarZnx<AlignedBuf, i64> = ScalarZnx::from_bytes(n, cols, BE::to_host_bytes(&sk.data().data));
+        (0..cols).map(|col| host.at(col, 0).to_vec()).collect()
+    }
+}
 
 /// A backend's prepared secret.
 pub(crate) type PreparedSecret<BE> = GLWESecretPrepared<<BE as Backend>::OwnedBuf, BE>;
