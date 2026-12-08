@@ -20,14 +20,14 @@ use super::GBFVPlaintextModulus;
 /// `e = (-1)^i 5^j` with `i = c_1 - r_1` modulo 2 and `j = c_2 - r_2` modulo `dim / 2`, so
 /// `M v = sum_e diag_e * sigma_e(v)`, slot by slot.
 ///
-/// The automorphisms, `j` modulo `dim / 2`, are scheduled by Magma's baby-step giant-step
+/// The automorphisms, `j` modulo `dim / 2`, are scheduled by a baby-step giant-step
 /// split, core's
 /// [`LinearTransformationStrategy::Hypercube`](poulpy_core::layouts::LinearTransformationStrategy::Hypercube),
 /// and named by their Galois elements as core holds them
 /// ([`galois_from_parts`](poulpy_core::layouts::galois_from_parts)). See [`Self::transform`].
 ///
-/// The constant of the diagonal `e`, for baby `b` and giant `g`, is Magma's
-/// `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, computed as
+/// The constant of the diagonal `e`, for baby `b` and giant `g`, is
+/// `sigma_g^-1(flatten(c_e, sigma_e(dm)))`, computed as
 /// `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`: `c_e` the diagonal encoded at degree `n` and
 /// multiplied by the folding constant, `dm` the defining modulus, or the centered residue
 /// modulo `p^e` without one. Its coefficients are the integer polynomial a giant step

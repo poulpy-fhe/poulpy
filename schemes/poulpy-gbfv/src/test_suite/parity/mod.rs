@@ -10,6 +10,7 @@
 mod add;
 mod automorphism;
 mod bootstrapping;
+mod bootstrapping_setup;
 mod encoding;
 mod encryption;
 mod grid;
@@ -23,6 +24,7 @@ mod scaled_trace;
 pub use add::*;
 pub use automorphism::*;
 pub use bootstrapping::*;
+pub use bootstrapping_setup::*;
 pub use encoding::*;
 pub use encryption::*;
 pub use grid::*;

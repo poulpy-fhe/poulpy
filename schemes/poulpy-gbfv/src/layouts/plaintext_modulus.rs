@@ -9,6 +9,7 @@ use dashu_int::{
 };
 use poulpy_core::layouts::TorusPrecision;
 
+use super::coeffs::balanced_width;
 use crate::numerics::{centered_rem, log2, negacyclic_mul, norm_and_adjugate};
 
 /// GBFV plaintext modulus: a non-zero, non-unit element `t(X)` of a power-of-two
@@ -67,8 +68,10 @@ impl GBFVPlaintextModulus {
         Self::from_coeffs(ptxt_mod.iter().map(|&c| IBig::from(c)).collect())
     }
 
-    /// [`Self::new`] on coefficients of any size.
-    pub(crate) fn from_coeffs(ptxt_mod: Vec<IBig>) -> Result<Self> {
+    /// [`Self::new`] on coefficients of any size, for a `t` with a coefficient beyond 64 bits.
+    ///
+    /// Errors as [`Self::new`].
+    pub fn from_coeffs(ptxt_mod: Vec<IBig>) -> Result<Self> {
         ensure!(
             ptxt_mod.len().is_power_of_two(),
             "plaintext modulus: degree must be a power of two"
@@ -157,17 +160,18 @@ impl GBFVPlaintextModulus {
     }
 
     /// An encoded width that holds every coefficient [`Self::flatten`] returns and every
-    /// coefficient decryption writes: `bits(|t|_1) + 1`. Those coefficients are at most
+    /// coefficient decryption writes: `bits(|t|_1) + 2`. Those coefficients are at most
     /// `|t|_1 / 2`, as every coefficient of `r / t` lies in `[-1/2, 1/2)`, and
     /// `|t|_1 (1/2 + 2^-base2k) + 1/2` for `round(t y)` with `y` in centered digits, both
-    /// below `2^bits(|t|_1)` in absolute value, the range balanced digits of that width hold.
+    /// below `2^bits(|t|_1)` in absolute value, which balanced digits of that width hold at
+    /// any `base2k >= 2`, as do those of the multiples of `base2k` above it.
     pub fn plaintext_min_k(&self) -> TorusPrecision {
         let norm: UBig = self.ptxt_mod.iter().map(|c| c.unsigned_abs()).sum();
-        TorusPrecision((norm.bit_len() + 1) as u32)
+        TorusPrecision(balanced_width(norm.bit_len()) as u32)
     }
 
     /// Remaining noise budget, in bits, of a ciphertext of precision `k` under `t`, from its
-    /// phase `y / 2^width`, `y` given by its integer coefficients: Magma's `NoiseBudget` with
+    /// phase `y / 2^width`, `y` given by its integer coefficients, with
     /// the ciphertext modulus `q = 2^k`,
     ///
     /// ```text
@@ -243,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn magma_reference_modulus() {
+    fn binomial_modulus_lives_in_its_subring() {
         // `X^32 - 2` at degree 512 lives in degree 16 as `X - 2`, of norm `2^16 + 1`.
         let mut coeffs: Vec<i64> = vec![0; 512];
         coeffs[0] = -2;
@@ -303,9 +307,9 @@ mod tests {
     }
 
     #[test]
-    fn square_of_magma_modulus() {
+    fn square_of_binomial_modulus() {
         // `(X - 2)^2 = X^2 - 4X + 4` stays at degree 16, of characteristic `p^2`.
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let square: GBFVPlaintextModulus = t.square().unwrap();
         assert_eq!(square.n(), 16);
         let mut expected: Vec<i64> = vec![0; 16];
@@ -392,11 +396,22 @@ mod tests {
 
     #[test]
     fn noise_budget_rejects_invalid_shapes() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         assert!(t.noise_budget(&ints(&[1; 8]), 20, 20).is_err());
         assert!(t.noise_budget(&ints(&[1; 16]), 20, 21).is_err());
         assert!(t.noise_budget(&ints(&[1; 16]), 20, 0).is_err());
         assert!(t.noise_budget(&ints(&[1; 16]), 20, 20).is_ok());
+    }
+
+    #[test]
+    fn from_coeffs_builds_a_t_beyond_a_word() {
+        // `2^64 + 13` at degree 2, of norm `(2^64 + 13)^2 + 1`.
+        let wide: IBig = (IBig::ONE << 64) + IBig::from(13);
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::from_coeffs(vec![wide.clone(), IBig::ONE]).unwrap();
+        assert_eq!(t.ptxt_mod(), &[wide.clone(), IBig::ONE]);
+        assert_eq!(*t.characteristic(), (&wide * &wide + IBig::ONE).unsigned_abs());
+        assert_inverse(&t);
+        assert!(GBFVPlaintextModulus::from_coeffs(vec![IBig::ZERO; 4]).is_err());
     }
 
     #[test]
@@ -405,8 +420,8 @@ mod tests {
         assert!(GBFVPlaintextModulus::new(&[]).is_err());
     }
 
-    /// `X^32 - 2` at degree 512, as in the Magma reference parameters.
-    fn magma_modulus() -> GBFVPlaintextModulus {
+    /// `X^32 - 2` at degree 512.
+    fn binomial_modulus() -> GBFVPlaintextModulus {
         let mut coeffs: Vec<i64> = vec![0; 512];
         coeffs[0] = -2;
         coeffs[32] = 1;
@@ -424,8 +439,8 @@ mod tests {
             .collect()
     }
 
-    /// Magma's `Flatten`, on the unsimplified inverse `adj(t) / N(t)`.
-    fn magma_flatten(t: &GBFVPlaintextModulus, a: &[IBig]) -> Vec<IBig> {
+    /// The flattening on the unsimplified inverse `adj(t) / N(t)`.
+    fn unsimplified_flatten(t: &GBFVPlaintextModulus, a: &[IBig]) -> Vec<IBig> {
         let (norm, adjugate): (IBig, Vec<IBig>) = norm_and_adjugate(t.ptxt_mod());
         let reduced: Vec<IBig> = negacyclic_mul(a, &adjugate)
             .into_iter()
@@ -443,29 +458,29 @@ mod tests {
         let a: Vec<IBig> = ints(&[10, -4, 3, 7, 0, -10, 13, 4]);
         assert_eq!(t.flatten(&a).unwrap(), ints(&[3, 3, 3, 0, 0, -3, -1, -3]));
 
-        // Ties go to the lower end, as in Magma's `CenteredReduction`.
+        // Ties go to the lower end of the centered reduction.
         let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4]).unwrap();
         assert_eq!(t.flatten(&ints(&[2, -2, 6, 5])).unwrap(), ints(&[-2, -2, -2, 1]));
     }
 
     #[test]
-    fn flatten_matches_magma() {
+    fn flatten_matches_the_unsimplified_inverse() {
         // `2 + 2i` and `6 + 4X^2 - 2X^4 + 8X^6` have a common factor between
-        // `adj(t)` and `N(t)`, so Magma's denominator differs from the characteristic.
+        // `adj(t)` and `N(t)`, so the unsimplified denominator differs from the characteristic.
         let moduli: [&[i64]; 4] = [&[2, 2], &[3, -2], &[6, 0, 4, 0, -2, 0, 8, 0], &[3, 1, -4, 1, 5, -9, 2, 6]];
         for (seed, coeffs) in moduli.into_iter().enumerate() {
             let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(coeffs).unwrap();
             let a: Vec<IBig> = pseudo_random(16, seed as u64, 1 << 20);
-            assert_eq!(t.flatten(&a).unwrap(), magma_flatten(&t, &a));
+            assert_eq!(t.flatten(&a).unwrap(), unsimplified_flatten(&t, &a));
         }
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let a: Vec<IBig> = pseudo_random(512, 7, 1 << 40);
-        assert_eq!(t.flatten(&a).unwrap(), magma_flatten(&t, &a));
+        assert_eq!(t.flatten(&a).unwrap(), unsimplified_flatten(&t, &a));
     }
 
     #[test]
     fn flatten_is_canonical_representative() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let characteristic: IBig = IBig::from(t.characteristic().clone());
         let a: Vec<IBig> = pseudo_random(512, 1, 1 << 40);
         let r: Vec<IBig> = t.flatten(&a).unwrap();
@@ -488,7 +503,7 @@ mod tests {
     #[test]
     fn flatten_embeds_smaller_operand() {
         // An input of degree 4 under a modulus of degree 16 stands for its embedding.
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let a: Vec<IBig> = ints(&[123_456, -98_765, 4_321, 77_777]);
         let mut embedded: Vec<IBig> = vec![IBig::ZERO; 16];
         for (i, c) in a.iter().enumerate() {
@@ -501,7 +516,7 @@ mod tests {
 
     #[test]
     fn flatten_rejects_non_power_of_two_degree() {
-        assert!(magma_modulus().flatten(&ints(&[1, 2, 3])).is_err());
-        assert!(magma_modulus().flatten(&[]).is_err());
+        assert!(binomial_modulus().flatten(&ints(&[1, 2, 3])).is_err());
+        assert!(binomial_modulus().flatten(&[]).is_err());
     }
 }

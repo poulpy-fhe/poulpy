@@ -33,6 +33,13 @@ pub trait GBFVEncodingOps<BE: GBFVEncodingImpl> {
     /// [`GBFVBatchEncoder`]. The result is not reduced modulo the plaintext modulus.
     ///
     /// `a` lying in `[0, q)` is a precondition: generic code cannot read device bytes.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, when the degree of `a` is not a power of
+    /// two at most the encoder's degree or exceeds the module degree, `res` has another degree
+    /// than `a` or is narrower than [`GBFVBatchEncoder::plaintext_min_k`], `a` has another width
+    /// than the encoder's residues, or `scratch` is below [`Self::gbfv_encoding_tmp_bytes`].
     fn gbfv_encode_slots<R, A>(
         &self,
         res: &mut R,
@@ -46,6 +53,13 @@ pub trait GBFVEncodingOps<BE: GBFVEncodingImpl> {
 
     /// Decodes the plaintext `a`, its coefficients read as signed integers and reduced
     /// modulo `q`, into its slot values `res`.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, when the degree of `res` is not a power
+    /// of two at most the encoder's degree or exceeds the module degree, `a` has another degree
+    /// than `res`, `res` has another width than the encoder's residues, or `scratch` is below
+    /// [`Self::gbfv_encoding_tmp_bytes`].
     fn gbfv_decode_slots<R, A>(
         &self,
         res: &mut R,
@@ -77,9 +91,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
     /// are zero. The plaintext modulus plays no part: the result is not reduced modulo
     /// `t`. Its coefficients lie in `[0, p^e)`.
     ///
-    /// Errors when `sparsity` is zero, `n'` is not a power of two at most `n` or does not
-    /// equal the degree of `res`, `res` is narrower than
-    /// [`GBFVBatchEncoder::plaintext_min_k`], or `scratch` is below
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, when `sparsity` is zero, `n'` is not a
+    /// power of two at most `n`, exceeds the module degree or does not equal the degree of
+    /// `res`, `res` is narrower than [`GBFVBatchEncoder::plaintext_min_k`], or `scratch` is below
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
     fn gbfv_encode_slots_host<R>(
         &self,
@@ -118,8 +134,11 @@ pub trait GBFVEncodingHostOps<BE: GBFVEncodingImpl>: GBFVEncodingOps<BE> {
     /// [`Self::gbfv_encode_slots_host`], in `[0, p^e)`. The plaintext modulus plays no
     /// part, and the coefficients of `a` may be signed and unreduced.
     ///
-    /// Errors when `n'` is not a power of two at most `n`, `sparsity` is zero or does not
-    /// divide `n'`, `res` does not hold `n' / sparsity` values, or `scratch` is below
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, when `n'` is not a power of two at most
+    /// `n` or exceeds the module degree, `sparsity` is zero or does not divide `n'`, `res` does
+    /// not hold `n' / sparsity` values, or `scratch` is below
     /// [`Self::gbfv_encoding_host_tmp_bytes`].
     fn gbfv_decode_slots_host<A>(
         &self,

@@ -23,8 +23,8 @@ use crate::layouts::{
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
 /// block. So a constant `el` folds into the evaluation at no online cost.
-/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext by core's factored
-/// evaluation of its BSGS program: the powers of `x` it reads, each of depth
+/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext `a` by core's factored
+/// evaluation of its BSGS program: the powers of `a` it reads, each of depth
 /// `ceil(log2(power))`; each baby step a sum of powers times their precomputed coefficients;
 /// and the giant steps as a binary tree that prepares each giant power once with `t` in it. Its depth is
 /// `ceil(log2(deg + 1))`. A polynomial of parity [`Parity::Odd`] or [`Parity::Even`] reads
@@ -44,22 +44,24 @@ use crate::layouts::{
 /// the plaintexts the plaintext modulus is prepared for (`|c| > 2^(pt_k - 2)`), an `el` it
 /// is not prepared for (wider than its `pt_k`, of another `base2k`, or of a degree that does not
 /// divide the ciphertext degree), and an arena
-/// below its query. The evaluation refuses, before writing, a ciphertext without a plaintext
-/// modulus, a destination of another degree, `base2k` or rank, a plaintext modulus not
-/// prepared, prepared for another layout than the ciphertext's or another modulus than it
-/// records, a polynomial precomputed for another plaintext modulus, and an arena below its
-/// query, and returns the errors of the operations it runs, such as a tensor key that does not
-/// cover a product.
+/// below its query. The evaluation refuses a ciphertext without a plaintext modulus, a
+/// destination of another degree, `base2k` or rank, a plaintext modulus not prepared, prepared
+/// for another layout than the ciphertext's or another modulus than it records, a polynomial
+/// precomputed for another plaintext modulus or prepared for another degree, `base2k` or width
+/// than that plaintext modulus, and an arena below its query, before any operation, then
+/// returns the errors of the operations it runs, such as a tensor key that does not cover a
+/// product. On every error `res` is left untouched: the evaluation writes it only by copying
+/// the result into it, after every operation that can refuse.
 pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_polynomial_eval`] for a destination of the layout of
-    /// `res_infos`, a ciphertext of the layout of `x_infos`, the polynomial `poly`, a plaintext
+    /// `res_infos`, a ciphertext of the layout of `a_infos`, the polynomial `poly`, a plaintext
     /// modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus or its
-    /// layout) and the tensor key of `tsk`: the powers of `x` the evaluation of `poly` stores
+    /// layout) and the tensor key of `tsk`: the powers of `a` the evaluation of `poly` stores
     /// come from the arena.
     fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
-        x_infos: &A,
+        a_infos: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod_infos: &M,
         tsk: &T,
@@ -70,13 +72,13 @@ pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
-    /// Computes `res = f(x)`, `f` precomputed for the plaintext modulus of `x` and `ptxt_mod`,
-    /// prepared for the layout of `x`, relinearized with `tsk`.
+    /// Computes `res = f(a)`, `f` precomputed for the plaintext modulus of `a` and `ptxt_mod`,
+    /// prepared for the layout of `a`, relinearized with `tsk`.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_polynomial_eval<D, A, H>(
         &self,
         res: &mut D,
-        x: &A,
+        a: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -129,10 +131,10 @@ where
         GBFVPolynomialPrepared::<BE>::bytes_of_from_infos(self, coeffs, parity, infos)
     }
 
-    /// Scratch of [`Self::gbfv_polynomial_prepare_host`] through a plaintext modulus prepared at
-    /// the layout of `ptxt_mod_infos` (a prepared plaintext modulus or its layout), for an `el`
-    /// of any degree it serves.
-    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
+    /// Scratch of [`Self::gbfv_polynomial_prepare_host`] of the coefficients `coeffs` through a
+    /// plaintext modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus
+    /// or its layout), for an `el` of any degree it serves.
+    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, coeffs: &[IBig], ptxt_mod_infos: &M) -> usize
     where
         M: GBFVPlaintextModulusPreparedInfos;
 

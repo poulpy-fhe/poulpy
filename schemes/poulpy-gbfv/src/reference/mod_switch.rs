@@ -1,7 +1,7 @@
 //! Reference GBFV modulus switch, composed of core operations.
 //!
 //! GBFV ciphertexts live on the torus at a precision `k` rather than modulo a ciphertext modulus
-//! `q = 2^k`, so Magma's `ModSwitch(Q -> Q')` is a change of precision: the ciphertext is
+//! `q = 2^k`, so a modulus switch `Q -> Q'` is a change of precision: the ciphertext is
 //! rounded to the precision of the destination, its phase, and so the message `m / t`, kept up
 //! to that rounding. Switching to a lower precision makes the ciphertext cheaper to compute with
 //! while its noise stays above the rounding. The narrowing is the normalization at the

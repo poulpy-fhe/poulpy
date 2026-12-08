@@ -32,9 +32,13 @@ if [[ "$stage" == build ]]; then
 fi
 
 filters=()
-# Native AVX retains its full unit suite but the GBFV backend suite, whose compositions the
-# portable and oracle lanes run and the AVX types' GBFV parity attests. AVX-512 retains all
-# existing contracts.
+# Full names of the tests deselected with `--exact`, each asserted to exist before the run.
+skipped=()
+# Native AVX retains its full unit suite. The GBFV backend suite of each type runs without its
+# multi-second compositions, about 200 of its 240 test-seconds over the four types, which would push
+# the lane past its budget on a slow runner; their models run on the portable and oracle lanes and
+# their bits against portable in the AVX GBFV parity. The refusals, the queries and every other model
+# test run here. AVX-512 retains all existing contracts.
 if [[ "$group" == blas ]]; then
   # Each serial AVX-512/IFMA type once, through its f64 parity; native runs every BLAS test with the contracts.
   # The Rayon twins run the same kernels, which the contracts step covers, and would exceed the emulated budget.
@@ -59,7 +63,16 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
   fi
 fi
 if [[ "$backend" == avx && "$mode" == native && -z "$group" ]]; then
-  filters=(--skip gbfv_fft64avx --skip gbfv_ntt4x30avx)
+  for suite in gbfv_fft64avx gbfv_ntt4x30avx gbfv_fft64avxrayon gbfv_ntt4x30avxrayon; do
+    for test in gbfv_linear_transformation_eval gbfv_linear_transformation_eval_slot_to_coeff \
+      gbfv_linear_transformation_encode_host_slot_to_coeff gbfv_bootstrap_steps gbfv_bootstrap_levels \
+      gbfv_bootstrap_one_slot gbfv_bootstrap_field_lut_symmetry gbfv_bootstrapping_calibration_one_seed \
+      gbfv_polynomial_eval_level_drop; do
+      skipped+=("tests::gbfv_tests::$suite::$test")
+    done
+  done
+  filters=(--exact)
+  for test in "${skipped[@]}"; do filters+=(--skip "$test"); done
 fi
 
 # One libtest argument per line, for runners of prebuilt test binaries.
@@ -75,6 +88,15 @@ execution_seconds=480
 # The `blas` group keeps its own budget.
 if [[ -z "$group" ]]; then
   execution_seconds=720
+fi
+
+if [[ ${#skipped[@]} -gt 0 ]]; then
+  listed=$("${command[@]}" -- --list --format terse | sed -n 's/: test$//p')
+  matched=$(grep -cxFf <(printf '%s\n' "${skipped[@]}") <<< "$listed" || true)
+  if [[ "$matched" != "${#skipped[@]}" ]]; then
+    echo "::error::$matched of the ${#skipped[@]} deselected tests exist: update the names." >&2
+    exit 1
+  fi
 fi
 
 echo "Running $backend $mode ${group:+$group }tests ($execution_seconds-second execution budget; compilation is separate)."

@@ -6,7 +6,7 @@ use poulpy_core::{
     ComponentNoise, GLWEPlaintextBytesOf, ScratchArenaTakeGLWEPlaintext,
     layouts::{
         Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextViewMut, GLWEToBackendMut,
-        GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+        GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, Rank, Statement, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
@@ -177,7 +177,7 @@ macro_rules! impl_plaintext_scaled {
                 GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata)
             }
 
-            fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+            fn set_statement(&mut self, statement: Option<Statement>) {
                 GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement)
             }
         }

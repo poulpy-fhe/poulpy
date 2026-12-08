@@ -15,7 +15,7 @@ use crate::{
     oep::GBFVEncodingImpl,
     test_suite::helpers::{
         BASE2K, Host, HostPlaintext, HostResidues,
-        encoding::{EncodingTestOps, magma_modulus},
+        encoding::{EncodingTestOps, binomial_modulus},
     },
 };
 
@@ -91,9 +91,9 @@ fn host_budgets_refused<BE: GBFVEncodingImpl>(module: &Module<BE>, encoder: &GBF
 }
 
 /// Encoding then decoding returns the slots modulo `p^e`, for every degree up to the
-/// maximum and every sparsity, at 49 and 186 bits, as Magma's "SIMD batching" test.
+/// maximum and every sparsity, at 49 and 186 bits.
 pub fn test_gbfv_encode_decode_slots_host_round_trip<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [module.magma_encoder(), module.wide_encoder()] {
+    for encoder in [module.binomial_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for log_n in 0..=encoder.log_n() {
             for log_sparsity in 0..=log_n {
@@ -117,7 +117,7 @@ pub fn test_gbfv_encode_decode_slots_host_round_trip<BE: GBFVEncodingImpl<ZnxWor
 /// The encoding of degree 16 at sparsity 2 takes slot `k` at the root of position `2k`,
 /// `w'^(5^k mod 32)`, and zero at the roots `w'^(-5^i)` of the odd positions.
 pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
+    let encoder: GBFVBatchEncoder<BE> = module.binomial_encoder();
     let q: UBig = encoder.modulus().clone();
     let slots: Vec<IBig> = Host::pseudo_random(8, 3, q.bit_len());
     let poly: Vec<UBig> = module.embed(&encoder, &slots, 2, BASE2K[0]).unwrap();
@@ -129,12 +129,12 @@ pub fn test_gbfv_encode_slots_host_takes_slot_values<BE: GBFVEncodingImpl<ZnxWor
     }
 }
 
-/// Magma's automorphism tests at every degree the encoder serves, from 1: at sparsity 1,
+/// The automorphisms act on the slots at every degree the encoder serves, from 1: at sparsity 1,
 /// `X -> X^(-1)` swaps the slot pairs, and is the identity on the one slot of degree 1, and
 /// `X -> X^(5^(-1))` rotates by one pair; at sparsity 4, from degree 4, `X -> X^(25^(-1))`
 /// rotates by one slot.
 pub fn test_gbfv_encode_decode_slots_host_automorphisms<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
+    let encoder: GBFVBatchEncoder<BE> = module.binomial_encoder();
     let q: UBig = encoder.modulus().clone();
     for log_n in 0..=encoder.log_n() {
         let (n, conductor): (usize, usize) = (1 << log_n, 2 << log_n);
@@ -198,7 +198,7 @@ pub fn test_gbfv_encode_decode_slots_host_pointwise_product<BE: GBFVEncodingImpl
 /// Encoding and decoding refuse a zero sparsity, a sparsity that does not divide the
 /// degree, and a degree that is not a power of two at most `n`.
 pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    let encoder: GBFVBatchEncoder<BE> = module.magma_encoder();
+    let encoder: GBFVBatchEncoder<BE> = module.binomial_encoder();
     let one: Vec<IBig> = vec![IBig::ONE];
     let ones = |len: usize| vec![IBig::ONE; len];
     let (positive, power_of_two, divide): (&str, &str, &str) = (
@@ -252,7 +252,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
 pub fn test_gbfv_batch_encoder_new_rejects_degree_above_module<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let log_n: usize = module.log_n() + 1;
     for log_n in [log_n, 1000] {
-        let Err(err) = GBFVBatchEncoder::new(module, &magma_modulus(), 1, log_n) else {
+        let Err(err) = GBFVBatchEncoder::new(module, &binomial_modulus(), 1, log_n) else {
             panic!("log_n={log_n}: an encoder above the module degree was accepted");
         };
         assert_eq!(err.to_string(), ABOVE_MODULE, "log_n={log_n}");
@@ -262,7 +262,7 @@ pub fn test_gbfv_batch_encoder_new_rejects_degree_above_module<BE: GBFVEncodingI
 /// `gbfv_encode_slots` takes the slot values at the roots of `X^n + 1`, at both widths and
 /// every degree, overwriting a receiver that held other content and preserving its input.
 pub fn test_gbfv_encode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [module.magma_encoder(), module.wide_encoder()] {
+    for encoder in [module.binomial_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         assert_eq!(encoder.plaintext_min_k().as_usize(), q.bit_len() + 2);
         for log_n in 0..=encoder.log_n() {
@@ -304,7 +304,7 @@ pub fn test_gbfv_encode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Modu
 /// `gbfv_encode_slots` keeps digits canonical on coefficients with a digit exactly at the
 /// balance point, `2^(base2k - 1)` on some limb, which random values do not reach.
 pub fn test_gbfv_encode_slots_balance_point<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [module.magma_encoder(), module.wide_encoder()] {
+    for encoder in [module.binomial_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for base2k in BASE2K {
             let poly: Vec<UBig> = (0..4)
@@ -339,7 +339,7 @@ pub fn test_gbfv_encode_slots_balance_point<BE: GBFVEncodingImpl<ZnxWord = i64>>
 /// roots of `X^n + 1`, at both widths and every degree, overwriting a receiver that held
 /// other content and preserving its input.
 pub fn test_gbfv_decode_slots<BE: GBFVEncodingImpl<ZnxWord = i64>>(module: &Module<BE>) {
-    for encoder in [module.magma_encoder(), module.wide_encoder()] {
+    for encoder in [module.binomial_encoder(), module.wide_encoder()] {
         let q: UBig = encoder.modulus().clone();
         for log_n in 0..=encoder.log_n() {
             let n: usize = 1 << log_n;

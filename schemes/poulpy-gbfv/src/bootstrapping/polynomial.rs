@@ -14,8 +14,7 @@ use crate::numerics::{is_prime, poly_div_monic, poly_interpolate, poly_mul, poly
 /// `e` in `[-B, B]`, of degree at most `4B + 1`. Its coefficients, lowest degree first, lie in
 /// `[0, p^2)`, without trailing zeros.
 ///
-/// This is the algorithm of the appendix of eprint 2024/153, as in Magma's
-/// `GetLowestDigitRemovalPolynomialOverRing`. With `b(x) = prod_{i = -B}^{B} (x - i)`, the
+/// This is the algorithm of the appendix of eprint 2024/153. With `b(x) = prod_{i = -B}^{B} (x - i)`, the
 /// lowest digit `e` of `x = p m + e` is `sum_{i = -B}^{B} i (1 - (x - i)^(p (p - 1)))` modulo
 /// `p^2` and `b(x)^2`, which vanishes on every such input modulo `p^2`, as `b(x)` is a multiple
 /// of `p` there. The polynomial removes it: `h(x) = x - sum_i i (1 - (x - i)^(p (p - 1)))`,
@@ -86,8 +85,7 @@ pub(crate) fn lowest_digit_removal_polynomial(p: &UBig, b: usize) -> Result<Vec<
     Ok(trimmed(f))
 }
 
-/// Symmetry of a lookup table that `lut_polynomial` also imposes on the negated inputs,
-/// Magma's `is_structured_lut`.
+/// Symmetry of a lookup table that `lut_polynomial` also imposes on the negated inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LutSymmetry {
     /// No structure (`0`): only the inputs around the scaled messages are interpolated.
@@ -100,12 +98,11 @@ pub enum LutSymmetry {
 
 /// The noise removal polynomial modulo `p` with a folded lookup table, for inputs with noise in
 /// `[-B, B]`: an integer polynomial `f` with `f(scale m + e) = lut[m]` modulo `p` for every
-/// message `m` in `[0, lut.len())` and every `e` in `[-B, B]`, Magma's
-/// `GetLutPolynomialOverField`. Its coefficients, lowest degree first, lie in `[0, p)`, without
+/// message `m` in `[0, lut.len())` and every `e` in `[-B, B]`. Its coefficients, lowest degree first, lie in `[0, p)`, without
 /// trailing zeros: none for a table of zeros modulo `p`.
 ///
-/// The auxiliary modulus is `lut.len()`. Magma's defaults are `scale = floor(p / lut.len())` and
-/// the identity table `lut[m] = m`, which removes the noise only; the table entries are taken
+/// The auxiliary modulus is `lut.len()`. Field bootstrapping takes `scale = floor(p / lut.len())`,
+/// and the identity table `lut[m] = m`, which removes the noise only; the table entries are taken
 /// modulo `p`.
 ///
 /// With [`LutSymmetry::Odd`] or [`LutSymmetry::Even`], every input `x` also fixes
@@ -118,8 +115,7 @@ pub enum LutSymmetry {
 /// # Errors
 ///
 /// When `p` is not an odd prime, `B` is zero, the table has fewer than two entries, `scale` is
-/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap (Magma's
-/// field bootstrapping asks for `2B + 1 <= scale`), all before any computation, or, under a
+/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap, all before any computation, or, under a
 /// symmetry, two inputs are congruent modulo `p` with different outputs: an input is its own
 /// negation with a non-zero odd output or meets the negation of another message's interval.
 pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
@@ -262,7 +258,7 @@ mod tests {
 
     #[test]
     fn lut_polynomial_evaluates_random_tables() {
-        // Magma's test: random tables of 2 to 5 entries, at Magma's default scale.
+        // Random tables of 2 to 5 entries, at the scale of field bootstrapping.
         let primes: [u64; 4] = [65_537, 1_000_003, 4_294_967_311, 4_179_340_454_199_820_289];
         for (seed, p) in primes.into_iter().enumerate() {
             let p: UBig = UBig::from(p);

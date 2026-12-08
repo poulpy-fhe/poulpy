@@ -3,9 +3,9 @@
 ## Structure and names
 
 - **Containers hold data, modules compute.** Computations are `Module<BE>` traits; container methods only manage data or are host-named codecs.
-- **Core through its public seams.** A CKKS reference reaches core through core's API and hooks, and a missing seam is added in core. CKKS code holds only scale, budget and offset accounting, encoding and the Galois-to-key map: scale-agnostic engines live in core.
+- **Scale accounting only.** CKKS code holds only scale, budget and offset accounting, encoding and the Galois-to-key map: scale-agnostic engines live in core.
 - **Scalar-generic seams.** Anything generic over the encoding scalar is its own OEP family, never a parameter of a scalar-independent one.
-- **Names.** The qualifier names the second operand: `_pt` a plaintext (a constant is a plaintext, never a "cleartext"), `_prepared` a prepared operand, `_host` a host adapter, none for a ciphertext. Operands are `a`, `b`, `pt`, `keys` and `ctx`, bounded by infos and backend-view traits, never a concrete container. No name carries a value kind.
+- **Names.** The qualifier names the second operand: `_pt` a plaintext (a constant is a plaintext, never a "cleartext"), `_prepared` a prepared operand, `_host` a host adapter, none for a ciphertext. Operands are `a`, `b`, `pt`, `keys` and `ctx`. No name carries a value kind.
 
 ## Errors and validation
 
@@ -43,7 +43,6 @@
 - **One API per step.** A bootstrap flavour is a plan setting, never a method. A step's doc says what it does according to the plan and links it; routes and parameters are documented once, on the plan's types.
 - **One generator, one model.** Every homomorphic DFT factor comes from one generator, and key layouts, entry checks and the `k` of each stage derive from one model, so a route change updates them together.
 - **`consumed_bits`.** Every compiled plan or approximation exposes the budget its evaluation consumes, which the evaluation checks before any write.
-- **Presets.** A public preset states its measured precision, derives its key shapes from their use, takes the modulus bound of each secret from core's security tables, and is pinned by a test.
 
 ## Serialization and secrets
 

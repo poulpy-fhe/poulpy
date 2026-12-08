@@ -5,15 +5,15 @@ use dashu_int::IBig;
 use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, LWEInfos};
 use poulpy_hal::{
     api::{CnvPVecAlloc, CnvPVecBytesOf},
-    layouts::{Backend, Module, PrepareHint, ScratchArena},
+    layouts::{Backend, PrepareHint, ScratchArena},
 };
 
 use crate::{
     api::GBFVEncodingHostOps,
-    encoding::{GBFVSparseMatrix, linear_transformation_from_matrix},
+    encoding::{GBFVSparseMatrix, linear_transformation_from_matrix, linear_transformation_from_matrix_tmp_bytes},
     layouts::{
         GBFVBatchEncoder, GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation,
-        GBFVLinearTransformationPrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVLinearTransformationPrepared, GBFVPlaintextBytesOf, GBFVPlaintextModulus,
         linear_transformation_prepared::constant_layout,
     },
     oep::GBFVEncodingImpl,
@@ -22,11 +22,12 @@ use crate::{
 /// Precomputation of [`GBFVLinearTransformation`]s on the host, encoding the diagonals with the batch
 /// encoder.
 pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
-    GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE> + Sized
+    GBFVEncodingHostOps<BE> + GBFVPlaintextBytesOf<BE> + Sized
 {
-    /// Standard-arena bytes of [`Self::gbfv_linear_transformation_encode_host`] at degree `n`.
+    /// Standard-arena bytes of [`Self::gbfv_linear_transformation_encode_host`] at degree `n`: a
+    /// staging plaintext and the host encoding beside it.
     fn gbfv_linear_transformation_encode_host_tmp_bytes(&self, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize {
-        self.gbfv_encoding_host_tmp_bytes(n, encoder)
+        linear_transformation_from_matrix_tmp_bytes(self, n, encoder)
     }
 
     /// Precomputes the linear transformation of `matrix`, over `Z / p^e` on `dim` slots in the natural
@@ -36,7 +37,7 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     /// multiplied slot by slot by the slots of `folding` when given (a ring element of a degree
     /// dividing `n`, which then multiplies the output of the map), encoded by the batch encoder,
     /// and flattened modulo `defining_modulus` when given, a ring element of a degree at most
-    /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is Magma's
+    /// `n`, or reduced to centered residues modulo `p^e` otherwise. The schedule is the
     /// baby-step giant-step split of the automorphisms `+-5^j` the diagonals use, core's
     /// [`LinearTransformationStrategy::Hypercube`](poulpy_core::layouts::LinearTransformationStrategy::Hypercube). See
     /// [`GBFVLinearTransformation`].
@@ -61,12 +62,6 @@ pub trait GBFVLinearTransformationHostOps<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     }
 }
 
-// A host adapter over the encoding hooks, with no extension point of its own.
-impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVLinearTransformationHostOps<BE> for Module<BE> where
-    Module<BE>: GBFVPlaintextAlloc<BE>
-{
-}
-
 /// Homomorphic evaluation of precomputed [`GBFVLinearTransformation`]s.
 ///
 /// [`GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host`] uploads the
@@ -81,7 +76,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVLinearTransformationHostOps<BE> fo
 /// `res = sum_g sigma_g(sum_b c_(b, g) sigma_b(a))`,
 ///
 /// with the integer constants `c` of the map and the automorphisms `+-5^j` and `X -> X^-1` of
-/// its schedule, Magma's. As in [`GBFVMulOps::gbfv_mul_pt`](crate::api::GBFVMulOps), an integer
+/// its schedule. As in [`GBFVMulOps::gbfv_mul_pt`](crate::api::GBFVMulOps), an integer
 /// multiplier needs no scaling, so `res` decrypts to that integer combination of the
 /// automorphic images of the message, modulo the plaintext modulus `t` of `a`, which it
 /// records; each automorphism must fix `t`, so `t` is an integer in practice, the BFV domain the
@@ -98,7 +93,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVLinearTransformationHostOps<BE> fo
 ///
 /// # Errors
 ///
-/// The evaluation refuses, before writing, a ciphertext without a plaintext modulus, a destination of another
+/// The evaluation refuses, before writing, so that `res` is left untouched, a ciphertext without a plaintext modulus, a destination of another
 /// degree, `base2k` or rank, a map of another `base2k` or of a degree that does not divide the
 /// ciphertext degree, an automorphism of the map that
 /// does not fix the plaintext modulus (see
@@ -151,8 +146,8 @@ where
     Self: Sized + CnvPVecAlloc<BE> + CnvPVecBytesOf,
 {
     /// The prepared map of `map` for the ciphertexts of `base2k`, on the schedule of `map`, every
-    /// constant at one width `k_c`, the smallest multiple of `base2k` above the bit length of the
-    /// widest constant plus its sign. Its constants are unspecified until
+    /// constant at one width `k_c`, the smallest multiple of `base2k` holding the widest constant in
+    /// balanced digits, two bits above its bit length. Its constants are unspecified until
     /// [`Self::gbfv_linear_transformation_prepare_host`] fills them.
     ///
     /// # Panics
@@ -189,7 +184,7 @@ where
     ///
     /// # Errors
     ///
-    /// Before writing, when `res` was allocated for another map or `scratch` is below
+    /// Before writing, so that `res` is left untouched, when `res` was allocated for another map or `scratch` is below
     /// [`Self::gbfv_linear_transformation_prepare_host_tmp_bytes`].
     fn gbfv_linear_transformation_prepare_host(
         &self,

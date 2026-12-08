@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use dashu_int::{
     IBig, UBig,
     fast_div::ConstDivisor,
@@ -11,7 +11,7 @@ use dashu_int::{
 use poulpy_core::layouts::TorusPrecision;
 use poulpy_hal::layouts::Module;
 
-use super::{GBFVPlaintextModulus, GBFVResidues, validation::check_module_degree};
+use super::{GBFVPlaintextModulus, GBFVResidues, coeffs::balanced_width, validation::check_module_degree};
 use crate::{numerics::is_prime, oep::GBFVEncodingImpl};
 
 /// GBFV batch encoder over a prime characteristic `p`, with the negacyclic transform over
@@ -145,7 +145,7 @@ impl<BE: GBFVEncodingImpl> GBFVBatchEncoder<BE> {
     /// An encoded width that holds every residue modulo `p^e`: `bits(p^e) + 2`, as
     /// balanced digits do not reach `2^(E-1)`.
     pub fn plaintext_min_k(&self) -> TorusPrecision {
-        TorusPrecision((self.modulus.bit_len() + 2) as u32)
+        TorusPrecision(balanced_width(self.modulus.bit_len()) as u32)
     }
 
     /// The power `p^k` of the characteristic as a plaintext modulus, of degree one: the
@@ -258,7 +258,7 @@ fn root_of_unity(p: &UBig, log_n: usize, t: &[IBig]) -> Result<UBig> {
         .take_while(|&a| UBig::from(a) < *p)
         .map(|a| ring.reduce(a).pow(&exponent))
         .find(|w| w.pow(&UBig::from(n)) == minus_one)
-        .ok_or_else(|| anyhow::anyhow!("batch encoder: no quadratic non-residue found"))?;
+        .ok_or_else(|| anyhow!("batch encoder: no quadratic non-residue found"))?;
 
     let modulus: IBig = IBig::from(p.clone());
     let zero = ring.reduce(0u8);
@@ -275,7 +275,7 @@ fn root_of_unity(p: &UBig, log_n: usize, t: &[IBig]) -> Result<UBig> {
         }
         candidate *= &zeta_squared;
     }
-    anyhow::bail!("batch encoder: plaintext modulus has no root of order 2n")
+    bail!("batch encoder: plaintext modulus has no root of order 2n")
 }
 
 #[cfg(test)]
@@ -283,7 +283,7 @@ mod tests {
     use dashu_int::IBig;
 
     use super::*;
-    use crate::test_suite::helpers::encoding::{magma_modulus, pow_mod};
+    use crate::test_suite::helpers::encoding::{binomial_modulus, pow_mod};
 
     /// Checks that `root` is a primitive `2n`-th root of unity modulo `p^e`, and a root of
     /// `t(X^(n/n_t))` modulo `p`.
@@ -308,9 +308,9 @@ mod tests {
     }
 
     #[test]
-    fn magma_reference_root() {
+    fn binomial_modulus_root() {
         let p: UBig = UBig::from(65537u32);
-        let w: UBig = root(&magma_modulus(), 2, 9);
+        let w: UBig = root(&binomial_modulus(), 2, 9);
 
         // 3 is the smallest non-residue modulo `2^16 + 1`, so `w_0 = 3^(2^16 / 1024)`, and
         // `k` is the smallest odd exponent with `w_0^(32 k) = 2`, the root of `X - 2`.
@@ -322,7 +322,7 @@ mod tests {
         let root_mod_p: UBig = pow_mod(&generator, &UBig::from(k), &p);
         assert_eq!(&w % &p, root_mod_p);
 
-        // Same lift as the Newton step of Magma's `FindRoot_ft`:
+        // The Newton step of Hensel lifting:
         // `w - p * ((w^n + 1) / p) * (n w^(n - 1))^(-1) mod p^2`.
         let n: UBig = UBig::from(512u32);
         let p2: UBig = &p * &p;
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn roots_are_compatible_across_degrees() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let modulus: UBig = UBig::from(65537u32).pow(3);
         let large: UBig = root(&t, 3, 9);
         for log_n in t.log_n()..9 {
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn roots_are_compatible_across_exponents() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let high: UBig = root(&t, 4, 9);
         for e in 1..4 {
             assert_eq!(&high % UBig::from(65537u32).pow(e), root(&t, e, 9));
@@ -387,9 +387,9 @@ mod tests {
 
     #[test]
     fn slots_at_the_sparsity_of_t_lie_at_roots_of_t() {
-        // Magma's GBFV encoding of `t = X^32 - 2` uses sparsity `n_t = 16`: the roots of its
+        // The GBFV encoding of `t = X^32 - 2` uses sparsity `n_t = 16`: the roots of its
         // slots are roots of `t(X^(n/n_t))` modulo `p`.
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let (p, w) = batch_root(&t, 2, 9).unwrap();
         // Slot position `k n_t` has the exponent `5^(k n_t / 2)` modulo `2n`.
         let step: usize = (0..t.n() / 2).fold(1, |power, _| power * 5 % 1024);
@@ -410,7 +410,7 @@ mod tests {
     fn supports_the_bootstrapping_moduli() {
         let bfv: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
         let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap();
-        for (t, log_n) in [(magma_modulus(), 9), (bfv, 16), (dense, 3)] {
+        for (t, log_n) in [(binomial_modulus(), 9), (bfv, 16), (dense, 3)] {
             let p: UBig = t.characteristic().clone();
             for e in 2..=3 {
                 let square: GBFVPlaintextModulus = t.square().unwrap();
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn supports_refuses_incompatible_moduli() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let p: UBig = UBig::from(65537u32);
         // Characteristic `p^2` above the exponent `e = 1`.
         assert!(!encoder_supports(&t, 1, 9, &t.square().unwrap()));
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_parameters() {
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         // `2^16 + 1` is not 1 modulo `2^18`.
         assert!(batch_root(&t, 2, 17).is_err());
         assert!(batch_root(&t, 0, 9).is_err());

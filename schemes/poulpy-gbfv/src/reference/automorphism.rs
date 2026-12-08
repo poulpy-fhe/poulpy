@@ -10,7 +10,7 @@
 use anyhow::Result;
 use poulpy_core::{
     GLWEAutomorphism, GLWEShift,
-    layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey, LWEInfos, TorusPrecision},
+    layouts::{GGLWEInfos, GLWEInfos, GetAutomorphismKey, LWEInfos, TorusPrecision, galois_at, galois_is_identity},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -92,8 +92,10 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
     }
 
     /// Applies `sigma: X -> X^galois` to `res` in place: the core `glwe_automorphism_assign`
-    /// with the key of `keys` for `galois`; the identity leaves the digits as they are. `res`
-    /// keeps no noise estimate. Refuses, before writing, the operands
+    /// with the key of `keys` for `galois`. The identity takes no key: `res` is normalized in
+    /// place by `glwe_lsh_assign` with a zero shift, as [`Self::gbfv_automorphism_reference`]
+    /// normalizes `a` into its destination. `res` keeps no noise estimate. Refuses, before
+    /// writing, the operands
     /// [`GBFVAutomorphismOps::gbfv_automorphism_assign`](crate::api::GBFVAutomorphismOps::gbfv_automorphism_assign)
     /// documents.
     fn gbfv_automorphism_assign_reference<D, H>(
@@ -111,6 +113,8 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         const OP: &str = "gbfv_automorphism_assign";
         check_automorphism_operands::<BE, _, _>(OP, self.n(), &*res, &*res, galois)?;
         if is_identity(galois, res.n().as_usize()) {
+            check_scratch(OP, self.glwe_shift_tmp_bytes(res.max_size()), scratch.available())?;
+            self.glwe_lsh_assign(res, 0, scratch);
             res.set_noise(None);
             return Ok(());
         }
@@ -128,8 +132,8 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
 
 impl<BE: Backend<ZnxWord = i64>> GBFVAutomorphismReference<BE> for Module<BE> {}
 
-/// Whether `X -> X^galois` is the identity of the ring of degree `n`: `galois = 1` modulo the
-/// order `2n` of the ring.
+/// Whether `X -> X^galois` is the identity of the ring of degree `n`: `galois` at the order of
+/// the ring is the identity element.
 fn is_identity(galois: i64, n: usize) -> bool {
-    galois.rem_euclid(Standard::CYCLOTOMIC_ORDER_FACTOR * n as i64) == 1
+    galois_is_identity(galois_at(galois, Standard::CYCLOTOMIC_ORDER_FACTOR * n as i64))
 }

@@ -5,21 +5,30 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVEncodingOps,
-    layouts::{GBFVBatchEncoder, GBFVPlaintextOwned},
+    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, GBFVPlaintextOwned},
     oep::GBFVEncodingImpl,
     test_suite::helpers::{BASE2K, Host, HostPlaintext, HostResidues, encoding::EncodingTestOps},
 };
 
-/// `gbfv_encode_slots` and `gbfv_decode_slots` agree on two backends, on values, at both
-/// widths and every degree.
+/// `gbfv_encode_slots` and `gbfv_decode_slots` agree on two backends, on values, at every
+/// degree, on moduli `p^e` of one to four 64-bit words: 49, 127, 186 and 254 bits.
 pub fn test_gbfv_encode_decode_slots_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncodingImpl<ZnxWord = i64>,
     BT: GBFVEncodingImpl<ZnxWord = i64>,
 {
-    let encoders: [(GBFVBatchEncoder<BR>, GBFVBatchEncoder<BT>); 2] = [
-        (module_ref.magma_encoder(), module_test.magma_encoder()),
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[17]).expect("valid plaintext modulus");
+    let encoders: [(GBFVBatchEncoder<BR>, GBFVBatchEncoder<BT>); 4] = [
+        (module_ref.binomial_encoder(), module_test.binomial_encoder()),
+        (
+            GBFVBatchEncoder::new(module_ref, &t, 31, 3).expect("valid encoder parameters"),
+            GBFVBatchEncoder::new(module_test, &t, 31, 3).expect("valid encoder parameters"),
+        ),
         (module_ref.wide_encoder(), module_test.wide_encoder()),
+        (
+            GBFVBatchEncoder::new(module_ref, &t, 62, 3).expect("valid encoder parameters"),
+            GBFVBatchEncoder::new(module_test, &t, 62, 3).expect("valid encoder parameters"),
+        ),
     ];
     for (encoder_ref, encoder_test) in encoders {
         let q: UBig = encoder_ref.modulus().clone();

@@ -4,20 +4,26 @@
 use std::{fmt, sync::Arc};
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, ops::BitTest};
+use dashu_int::{
+    IBig, UBig,
+    ops::{BitTest, PowerOfTwo},
+};
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos,
     TorusPrecision,
 };
 use poulpy_hal::layouts::{Backend, Module};
 
-use super::{GBFVPlaintextModulus, coeffs::upload_coeffs};
+use super::{
+    GBFVPlaintextModulus,
+    coeffs::{balanced_width, upload_coeffs_host},
+};
 
 /// The grid `(1 / M) Z` of an integer plaintext modulus `M`, such as the BFV modulus `p` or
 /// `p^2` of bootstrapping, for ciphertexts of one `base2k` rounded to a precision of at most
 /// `k`: the constants `M` and `C = round(2^K / M)`, `K = k + 2 bits(M) + 2`, as integer
-/// plaintexts of degree 1 on the backend, each on whole digits one bit wider than its value,
-/// uploaded once.
+/// plaintexts of degree 1 on the backend, each on the whole digits of the balanced width of its
+/// value, uploaded once.
 ///
 /// [`GBFVGridOps::gbfv_round_to_grid`](crate::api::GBFVGridOps::gbfv_round_to_grid) rounds
 /// every coefficient of a ciphertext to the grid with two products by them, and records `M` as
@@ -42,28 +48,35 @@ impl<BE: Backend> fmt::Debug for GBFVGrid<BE> {
 
 impl<BE: Backend<ZnxWord = i64>> GBFVGrid<BE> {
     /// The grid of the integer plaintext modulus `modulus`, `M` its characteristic, for
-    /// ciphertexts of `base2k` rounded to a precision of at most `k`.
+    /// ciphertexts of `base2k` rounded to a precision of at most `k`. Its two constants are
+    /// computed on the host and uploaded once.
     ///
-    /// Errors when `modulus` is not an integer, or `base2k` or `k` is zero.
-    pub fn new(module: &Module<BE>, modulus: &Arc<GBFVPlaintextModulus>, base2k: Base2K, k: TorusPrecision) -> Result<Self> {
+    /// Errors when `modulus` is not an integer, its characteristic `M` is even but not a power
+    /// of two, for which `round(2^K / M)` may tie and the rounding to the grid is not exact, or
+    /// `base2k` or `k` is zero.
+    pub fn new_host(module: &Module<BE>, modulus: &Arc<GBFVPlaintextModulus>, base2k: Base2K, k: TorusPrecision) -> Result<Self> {
         ensure!(modulus.n() == 1, "grid: the modulus must be an integer");
+        let m: &UBig = modulus.characteristic();
+        ensure!(
+            m.bit(0) || m.is_power_of_two(),
+            "grid: the modulus must be odd or a power of two"
+        );
         ensure!(
             base2k.as_usize() > 0 && k.as_usize() > 0,
             "grid: base2k and the precision must be positive"
         );
-        let m: &UBig = modulus.characteristic();
         let bits: usize = m.bit_len();
         let scale_k: usize = k.as_usize() + 2 * bits + 2;
-        // `round(2^K / M)`, no tie: `M` is odd, or a power of two that divides `2^K`.
+        // `round(2^K / M)` has no tie: `M` is odd, or a power of two that divides `2^K`.
         let c: UBig = ((UBig::ONE << scale_k) + (m >> 1)) / m;
         let constant = |value: &UBig| {
-            let width: usize = (value.bit_len() + 1).next_multiple_of(base2k.as_usize());
+            let width: usize = balanced_width(value.bit_len()).next_multiple_of(base2k.as_usize());
             let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout {
                 n: Degree(1),
                 base2k,
                 k: TorusPrecision(width as u32),
             });
-            upload_coeffs::<BE>(
+            upload_coeffs_host::<BE>(
                 &mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt),
                 &[IBig::from(value.clone())],
             );
@@ -119,5 +132,64 @@ impl<BE: Backend> GBFVGrid<BE> {
     /// `2^w_M` the switched ciphertext is held at.
     pub(crate) fn scale_offset(&self) -> usize {
         self.scale.max_k().as_usize() + self.switch.max_k().as_usize() - self.scale_k
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_core::layouts::GLWEToBackendRef;
+    use poulpy_hal::layouts::HostBytesBackend;
+
+    use super::*;
+    use crate::layouts::coeffs::download_coeffs_host;
+
+    type BE = HostBytesBackend;
+
+    fn integer(pt: &GLWEPlaintext<<BE as Backend>::OwnedBuf, i64>) -> IBig {
+        download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(pt)).0[0].clone()
+    }
+
+    /// At `base2k = 13` and `k = 44`, `C = round(2^80 / 65537)` is `2^64 - 2^48 + ...`: `bits(C) + 1`
+    /// is five whole digits, whose balanced form tops out below `C`. Both constants read back.
+    #[test]
+    fn constants_hold_their_values_in_balanced_digits() {
+        let module: Module<BE> = Module::new(8);
+        let modulus: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
+        for (base2k, k) in [(13usize, 44usize), (17, 60), (2, 30)] {
+            let grid: GBFVGrid<BE> = GBFVGrid::new_host(&module, &modulus, base2k.into(), k.into()).unwrap();
+            let m: UBig = UBig::from(65_537u32);
+            let c: UBig = ((UBig::ONE << grid.scale_k) + (&m >> 1)) / &m;
+            assert_eq!(integer(grid.switch()), IBig::from(m), "base2k={base2k}, k={k}: M wraps");
+            assert_eq!(integer(grid.scale()), IBig::from(c), "base2k={base2k}, k={k}: C wraps");
+        }
+    }
+
+    /// The grid takes an odd `M` and a power of two, and refuses an even `M` that is not one,
+    /// and a non-integer modulus.
+    #[test]
+    fn refuses_an_even_modulus_not_a_power_of_two() {
+        let module: Module<BE> = Module::new(8);
+        let grid = |coeffs: &[i64]| {
+            GBFVGrid::<BE>::new_host(
+                &module,
+                &Arc::new(GBFVPlaintextModulus::new(coeffs).unwrap()),
+                17usize.into(),
+                40usize.into(),
+            )
+        };
+        for m in [3, 65_537, 2, 1 << 20] {
+            assert!(grid(&[m]).is_ok(), "M={m}");
+        }
+        for m in [6, 12, 65_538] {
+            assert_eq!(
+                grid(&[m]).unwrap_err().to_string(),
+                "grid: the modulus must be odd or a power of two",
+                "M={m}"
+            );
+        }
+        assert_eq!(
+            grid(&[-2, 1]).unwrap_err().to_string(),
+            "grid: the modulus must be an integer"
+        );
     }
 }

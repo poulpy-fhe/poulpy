@@ -1,4 +1,4 @@
-//! Encoding fixtures: the test encoders and the Magma modulus, host plaintexts and residues, and slot embedding and
+//! Encoding fixtures: the test encoders and the binomial modulus, host plaintexts and residues, and slot embedding and
 //! retrieval on exactly their query.
 
 use anyhow::Result;
@@ -18,15 +18,15 @@ use crate::{
     layouts::{
         GBFVBatchEncoder, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned, GBFVResidues, GBFVResiduesInfos,
         GBFVResiduesToBackendMut, GBFVResiduesToBackendRef, GBFVResiduesViewMut, ScratchArenaTakeGBFVResidues,
-        coeffs::{download_coeffs, upload_coeffs},
+        coeffs::{download_coeffs_host, upload_coeffs_host},
     },
     numerics::reduce,
     oep::GBFVEncodingImpl,
     test_suite::helpers::{BASE2K, Host, HostPlaintext, HostResidues},
 };
 
-/// `X^32 - 2` at degree 512, as in the Magma reference parameters, of characteristic `2^16 + 1`.
-pub(crate) fn magma_modulus() -> GBFVPlaintextModulus {
+/// The binomial plaintext modulus `X^32 - 2` at degree 512, of characteristic `2^16 + 1`.
+pub(crate) fn binomial_modulus() -> GBFVPlaintextModulus {
     let mut coeffs: Vec<i64> = vec![0; 512];
     coeffs[0] = -2;
     coeffs[32] = 1;
@@ -41,8 +41,8 @@ pub(crate) fn pow_mod(w: &UBig, k: &UBig, m: &UBig) -> UBig {
 /// The encoders and plaintexts of the tests on the module of their backend, and slot embedding and
 /// retrieval on exactly their query.
 pub(crate) trait EncodingTestOps<BE: Backend> {
-    /// The encoder of the Magma modulus with `e = 3` and `n = 512`.
-    fn magma_encoder(&self) -> GBFVBatchEncoder<BE>
+    /// The encoder of [`binomial_modulus`] with `e = 3` and `n = 512`.
+    fn binomial_encoder(&self) -> GBFVBatchEncoder<BE>
     where
         BE: GBFVEncodingImpl;
 
@@ -73,11 +73,11 @@ pub(crate) trait EncodingTestOps<BE: Backend> {
 }
 
 impl<BE: Backend> EncodingTestOps<BE> for Module<BE> {
-    fn magma_encoder(&self) -> GBFVBatchEncoder<BE>
+    fn binomial_encoder(&self) -> GBFVBatchEncoder<BE>
     where
         BE: GBFVEncodingImpl,
     {
-        GBFVBatchEncoder::new(self, &magma_modulus(), 3, 9).expect("valid encoder parameters")
+        GBFVBatchEncoder::new(self, &binomial_modulus(), 3, 9).expect("valid encoder parameters")
     }
 
     fn wide_encoder(&self) -> GBFVBatchEncoder<BE>
@@ -177,12 +177,12 @@ impl HostPlaintext {
 
     /// The coefficients of `pt`, as signed integers.
     pub(crate) fn download<BE: Backend<ZnxWord = i64>>(pt: &GBFVPlaintextOwned<BE>) -> Vec<IBig> {
-        download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(pt)).0
+        download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(pt)).0
     }
 
     /// Overwrites the coefficients of `pt`.
     pub(crate) fn upload<BE: Backend<ZnxWord = i64>>(pt: &mut GBFVPlaintextOwned<BE>, values: &[IBig]) {
-        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(pt), values);
+        upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(pt), values);
     }
 }
 

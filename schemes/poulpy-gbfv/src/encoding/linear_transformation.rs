@@ -3,16 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Result, anyhow, ensure};
-use dashu_int::{
-    IBig, UBig,
-    ops::{BitTest, UnsignedAbs},
-};
+use anyhow::{Context, Result, ensure};
+use dashu_int::{IBig, UBig};
 use poulpy_core::{
     LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
     layouts::{
-        Base2K, GLWEToBackendMut, GLWEToBackendRef, LinearTransformationLayout, LinearTransformationPlan,
-        LinearTransformationStrategy, TorusPrecision, galois_compose, galois_from_parts, galois_parts,
+        Base2K, Degree, GLWEPlaintextLayout, GLWEToBackendMut, GLWEToBackendRef, LinearTransformationLayout,
+        LinearTransformationPlan, LinearTransformationStrategy, TorusPrecision, galois_compose, galois_from_parts, galois_parts,
     },
 };
 use poulpy_hal::layouts::ScratchArena;
@@ -21,16 +18,38 @@ use crate::{
     api::GBFVEncodingHostOps,
     encoding::GBFVSparseMatrix,
     layouts::{
-        GBFVBatchEncoder, GBFVLinearTransformation, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextOwned,
-        coeffs::{download_coeffs, upload_coeffs},
+        GBFVBatchEncoder, GBFVLinearTransformation, GBFVPlaintextBytesOf, GBFVPlaintextModulus, ScratchArenaTakeGBFVPlaintext,
+        coeffs::{download_coeffs_host, upload_coeffs_host},
         validation::check_scratch,
     },
-    numerics::giant_constant,
+    numerics::{giant_constant, reduce},
     oep::GBFVEncodingImpl,
 };
 
-/// The digit width of the staging plaintexts of the precomputation.
+/// The digit width of the staging plaintext of the precomputation.
 const STAGE_BASE2K: usize = 17;
+
+/// The staging plaintext of the precomputation at degree `n`: the encoder's plaintexts, on whole
+/// digits of [`STAGE_BASE2K`] bits, which hold the folding constant reduced modulo `p^e` too.
+fn stage_layout<BE: GBFVEncodingImpl>(n: usize, encoder: &GBFVBatchEncoder<BE>) -> GLWEPlaintextLayout {
+    GLWEPlaintextLayout {
+        n: Degree(n as u32),
+        base2k: Base2K(STAGE_BASE2K as u32),
+        k: TorusPrecision(encoder.plaintext_min_k().as_u32().next_multiple_of(STAGE_BASE2K as u32)),
+    }
+}
+
+/// The scratch of [`linear_transformation_from_matrix`] at degree `n`: the staging plaintext and
+/// the host encoding beside it.
+pub(crate) fn linear_transformation_from_matrix_tmp_bytes<BE, M>(module: &M, n: usize, encoder: &GBFVBatchEncoder<BE>) -> usize
+where
+    BE: GBFVEncodingImpl,
+    M: GBFVEncodingHostOps<BE> + GBFVPlaintextBytesOf<BE>,
+{
+    BE::scratch_aligned(module.gbfv_plaintext_bytes_of_from_infos(&stage_layout(n, encoder)))
+        .checked_add(module.gbfv_encoding_host_tmp_bytes(n, encoder))
+        .expect("gbfv linear transformation: scratch size overflows usize")
+}
 
 /// The linear transformation of `matrix`, as
 /// [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
@@ -46,7 +65,7 @@ pub(crate) fn linear_transformation_from_matrix<BE, M>(
 ) -> Result<GBFVLinearTransformation>
 where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
-    M: GBFVEncodingHostOps<BE> + GBFVPlaintextAlloc<BE>,
+    M: GBFVEncodingHostOps<BE> + GBFVPlaintextBytesOf<BE>,
 {
     const OP: &str = "gbfv linear transformation";
     let q: &UBig = encoder.modulus();
@@ -70,7 +89,11 @@ where
     if let Some(dm) = defining_modulus {
         ensure!(dm.n() <= n, "{OP}: the defining modulus must live in the ring of degree n");
     }
-    check_scratch(OP, module.gbfv_encoding_host_tmp_bytes(n, encoder), scratch.available())?;
+    check_scratch(
+        OP,
+        linear_transformation_from_matrix_tmp_bytes(module, n, encoder),
+        scratch.available(),
+    )?;
 
     let half: usize = dim / 2;
     // The diagonal of `X -> X^((-1)^i 5^j)`, `j` in `[0, half)`, under its Galois element.
@@ -89,31 +112,28 @@ where
     }
     .index();
 
-    let base2k: Base2K = Base2K(STAGE_BASE2K as u32);
-    let stage_k = |bits: usize| TorusPrecision(bits.next_multiple_of(STAGE_BASE2K) as u32);
-    let width: TorusPrecision = stage_k(encoder.plaintext_min_k().as_usize());
+    let stage: GLWEPlaintextLayout = stage_layout(n, encoder);
+    let (mut pt, mut rest) = scratch.borrow().take_gbfv_plaintext_scratch(stage.n, stage.base2k, stage.k);
 
+    // The slots of the folding constant are those of its coefficients modulo `p^e`, which the
+    // staging plaintext holds.
     let folding_slots: Option<Vec<UBig>> = match folding {
         None => None,
         Some(f) => {
             let stride: usize = n / f.len();
             let mut values: Vec<IBig> = vec![IBig::ZERO; n];
             for (index, c) in f.iter().enumerate() {
-                values[index * stride] = c.clone();
+                values[index * stride] = IBig::from(reduce(c, q));
             }
-            let bits: usize = values.iter().map(|c| c.unsigned_abs().bit_len()).max().unwrap_or(0) + 2;
-            let mut pt: GBFVPlaintextOwned<BE> =
-                module.gbfv_plaintext_alloc(n.into(), base2k, stage_k(bits.max(width.as_usize())));
-            upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
+            upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &values);
             let mut slots: Vec<UBig> = vec![UBig::ZERO; n];
             module
-                .gbfv_decode_slots_host(&mut slots, &pt, 1, encoder, scratch)
-                .map_err(|e| anyhow!("{OP}: {e}"))?;
+                .gbfv_decode_slots_host(&mut slots, &pt, 1, encoder, &mut rest)
+                .context(OP)?;
             Some(slots)
         }
     };
 
-    let mut pt: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), base2k, width);
     let mut giant_steps: Vec<LinearTransformationGiantStep<Vec<IBig>>> = Vec::with_capacity(plan.giant_galois.len());
     for (&giant, babies) in plan.giant_galois.iter().zip(&plan.index) {
         let mut diagonals_of_giant: Vec<LinearTransformationDiagonal<Vec<IBig>>> = Vec::with_capacity(babies.len());
@@ -132,12 +152,12 @@ where
                 })
                 .collect();
             module
-                .gbfv_encode_slots_host(&mut pt, &slots, 1, encoder, scratch)
-                .map_err(|e| anyhow!("{OP}: {e}"))?;
-            let (c_e, _) = download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
+                .gbfv_encode_slots_host(&mut pt, &slots, 1, encoder, &mut rest)
+                .context(OP)?;
+            let (c_e, _) = download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
             diagonals_of_giant.push(LinearTransformationDiagonal {
                 baby_galois: baby,
-                plaintext: giant_constant(&c_e, e, giant, defining_modulus, q).map_err(|e| anyhow!("{OP}: {e}"))?,
+                plaintext: giant_constant(&c_e, e, giant, defining_modulus, q).context(OP)?,
             });
         }
         giant_steps.push(LinearTransformationGiantStep {

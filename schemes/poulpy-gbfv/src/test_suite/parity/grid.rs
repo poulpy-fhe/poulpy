@@ -27,8 +27,8 @@ where
     for (index, modulus) in TestModuli::grid().iter().enumerate() {
         for base2k in GRID_BASE2K {
             let (base2k_, k) = (base2k.into(), (8 * base2k).into());
-            let grid_ref: GBFVGrid<BR> = GBFVGrid::new(module_ref, modulus, base2k_, k).unwrap();
-            let grid_test: GBFVGrid<BT> = GBFVGrid::new(module_test, modulus, base2k_, k).unwrap();
+            let grid_ref: GBFVGrid<BR> = GBFVGrid::new_host(module_ref, modulus, base2k_, k).unwrap();
+            let grid_test: GBFVGrid<BT> = GBFVGrid::new_host(module_test, modulus, base2k_, k).unwrap();
             let a_layout: GLWELayout = GLWELayout {
                 n: n.into(),
                 base2k: base2k.into(),

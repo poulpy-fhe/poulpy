@@ -22,18 +22,19 @@ use crate::{
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
         BASE2K, Host, HostCiphertext, HostPlaintext, TestLayouts, TestModuli,
-        encoding::{EncodingTestOps, magma_modulus},
+        encoding::{EncodingTestOps, binomial_modulus},
         encryption::{
-            CT_BASE2K, CT_K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
-            decrypt, noise_budget,
+            CT_BASE2K, CT_K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, RANK_RADIX,
+            assert_decrypts_to, decrypt, noise_budget,
         },
     },
 };
 
-/// Decryption returns the encrypted message modulo `t`, for an integer, a binomial, a dense
-/// and a simplified `t`, a plaintext at the ciphertext degree, one of a quarter of it and ones
-/// of degrees 4 and 1, below the backend's minimum degree, flattened or wider than `t` and
-/// unreduced, and both output widths; the ciphertext records `t`.
+/// Decryption returns the encrypted message modulo `t`, for an integer, a binomial, a dense and a
+/// simplified `t`, a plaintext at the ciphertext degree, one of a quarter of it and ones of degrees
+/// 4 and 1, below the backend's minimum degree, flattened or wider than `t` and unreduced, and both
+/// output widths, at rank 1 on 17-bit and 13-bit ciphertext digits and at rank 2 on 13-bit digits;
+/// the ciphertext records `t`.
 pub fn test_gbfv_encrypt_sk<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -41,25 +42,31 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x01);
     let n: usize = module.n();
-    let layout: GLWELayout = TestLayouts::ct(n, 1);
-    let sk = module.secret(&layout, 1);
-    for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
-        for pt_n in [n, n / 4, 4, 1] {
-            let message: Vec<IBig> = Host::pseudo_random(pt_n, index as u64, 52);
-            let (flattened, flat) = module.flattened_plaintext(ptxt_mod, &message);
-            let unreduced: GBFVPlaintextOwned<BE> = module.plaintext_holding(&message, CT_BASE2K);
-            let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, unreduced.encoded_k());
-            for (form, pt) in [("flattened", &flattened), ("unreduced", &unreduced)] {
-                let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                module.encrypt(&mut ct, pt, &prepared, &sk, &mut sources);
-                assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
-                for base2k in BASE2K {
-                    assert_decrypts_to(
-                        ptxt_mod,
-                        &decrypt(module, &ct, &prepared, &sk, base2k),
-                        &Host::embedded(&flat, n),
-                        &format!("t={:?}, pt_n={pt_n}, {form}, base2k={base2k}", ptxt_mod.ptxt_mod()),
-                    );
+    for (rank, ct_base2k) in RANK_RADIX {
+        let layout: GLWELayout = TestLayouts::ct_in(n, ct_base2k, rank, CT_K);
+        let sk = module.secret(&layout, 1);
+        for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
+            for pt_n in [n, n / 4, 4, 1] {
+                let message: Vec<IBig> = Host::pseudo_random(pt_n, index as u64, 52);
+                let (flattened, flat) = module.flattened_plaintext_at(ptxt_mod, &message, ct_base2k);
+                let unreduced: GBFVPlaintextOwned<BE> = module.plaintext_holding(&message, ct_base2k);
+                let prepared: GBFVPlaintextModulusPrepared<BE> =
+                    module.prepare_ptxt_mod(ptxt_mod, &layout, unreduced.encoded_k());
+                for (form, pt) in [("flattened", &flattened), ("unreduced", &unreduced)] {
+                    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+                    module.encrypt(&mut ct, pt, &prepared, &sk, &mut sources);
+                    assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
+                    for base2k in BASE2K {
+                        assert_decrypts_to(
+                            ptxt_mod,
+                            &decrypt(module, &ct, &prepared, &sk, base2k),
+                            &Host::embedded(&flat, n),
+                            &format!(
+                                "rank={rank}, ct_base2k={ct_base2k}, t={:?}, pt_n={pt_n}, {form}, base2k={base2k}",
+                                ptxt_mod.ptxt_mod()
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -104,6 +111,29 @@ where
     }
 }
 
+/// `t = 2^33 - 1` at the ciphertext `base2k = 17`: its width plus a sign bit is two whole digits,
+/// whose balanced form tops out below `t`, so `t` and its decryptions need a wider encoding.
+/// Its messages decrypt modulo `t` at both output widths.
+pub fn test_gbfv_encrypt_sk_full_digit_t<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let mut sources: EncryptionSources = EncryptionSources::new(0x07);
+    let n: usize = module.n();
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[(1 << 33) - 1]).unwrap();
+    let sk = module.secret(&layout, 6);
+    let (pt, flat) = module.flattened_plaintext(&ptxt_mod, &Host::pseudo_random(n, 13, 52));
+    let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &layout, pt.encoded_k());
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
+    for base2k in BASE2K {
+        let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, base2k);
+        assert_decrypts_to(&ptxt_mod, &decrypted, &flat, &format!("base2k={base2k}"));
+    }
+}
+
 /// The encoder's plaintext encrypts as is, unreduced modulo `t`, and its slots at the
 /// sparsity of `t` survive encryption and decryption: they lie at roots of `t`, so every
 /// representative modulo `t` holds them modulo `p`.
@@ -113,7 +143,7 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x03);
-    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &ptxt_mod, 1, 9).unwrap();
     let sparsity: usize = ptxt_mod.n();
     let slots: Vec<IBig> = Host::pseudo_random(512 / sparsity, 5, 17);
@@ -179,7 +209,7 @@ where
 {
     let layout: GLWELayout = TestLayouts::ct(module.n(), 1);
     let sk = module.secret(&layout, 4);
-    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let seven: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-7]).unwrap();
 
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).unwrap();
@@ -341,7 +371,7 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let (n, min_n): (usize, usize) = (module.n(), BE::MIN_DEGREE);
-    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let sk = module.secret(&layout, 1);
     let (pt, _) = module.flattened_plaintext(&ptxt_mod, &Host::pseudo_random(n, 1, 20));
@@ -474,7 +504,7 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x04);
     let n: usize = module.n();
-    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let sk = module.secret(&layout, 1);
     let (pt, _) = module.flattened_plaintext(&ptxt_mod, &Host::pseudo_random(n, 1, 20));
@@ -603,4 +633,40 @@ where
             "gbfv decryption: the ciphertext degree is below the backend's minimum degree",
         );
     }
+}
+
+/// A preparation refuses, leaving the context unchanged, a layout whose width of `t` is not whole
+/// digits: `t` is written in whole digits and read at that width, so `65537` on 20 bits of
+/// `base2k = 17` would decrypt and multiply off by a power of two.
+pub fn test_gbfv_plaintext_modulus_prepare_host_rejects_partial_digit_width<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64>,
+    Module<BE>: GBFVEncryptionTestModule<BE>,
+{
+    let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65537]).unwrap();
+    let mut infos = ptxt_mod.prepared_layout(&TestLayouts::ct(module.n(), 1), TorusPrecision(64));
+    infos.t_k = TorusPrecision(infos.base2k.as_u32() + 3);
+    assert!(ptxt_mod.plaintext_min_k() <= infos.t_k, "the width holds t");
+    let mut res: GBFVPlaintextModulusPrepared<BE> = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&infos);
+    let snapshot = |res: &GBFVPlaintextModulusPrepared<BE>| {
+        (
+            res.ptxt_mod().is_none(),
+            res.t_terms().to_vec(),
+            BE::to_host_bytes(res.tau().data()),
+            BE::to_host_bytes(res.t().data()),
+            res.t_term_coeffs()
+                .iter()
+                .map(|c| BE::to_host_bytes(c.data().data()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = snapshot(&res);
+    let refused = with_scratch::<BE, _>(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&res), |scratch| {
+        module.gbfv_plaintext_modulus_prepare_host(&mut res, &ptxt_mod, scratch)
+    });
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "gbfv plaintext modulus preparation: the width of t is not a multiple of base2k"
+    );
+    assert!(snapshot(&res) == before, "a refused preparation changed the context");
 }

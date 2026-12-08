@@ -1,7 +1,9 @@
 # poulpy-gbfv
 
 `poulpy-gbfv` is the Poulpy crate implementing the GBFV (generalized BFV)
-scheme, whose plaintext modulus is a ring element `t(X)` rather than an integer.
+scheme of Geelen and Vercauteren, "Fully Homomorphic Encryption for Cyclotomic
+Prime Moduli", whose plaintext modulus is a ring element `t(X)` rather than an
+integer, and its ring and field bootstrapping (eprint 2025/1104).
 
 The crate currently exposes:
 
@@ -21,8 +23,8 @@ The crate currently exposes:
   `GBFVBootstrappingSetup::generate_keys` and read through the key source
   `GBFVBootstrappingKeySource`, as CKKS splits its bootstrapping keys, and validated against
   core's security tables through `ValidateSecurity` with `GBFVBootstrappingSecrets`;
-- `GBFVBootstrappingOps`: ring and field bootstrapping, Magma's `RingBootstrapping` and
-  `FieldBootstrapping` step by step, as one operation whose setup decides the variant
+- `GBFVBootstrappingOps`: ring and field bootstrapping, step by step, as one operation whose
+  setup decides the variant
   (`gbfv_bootstrap`), through the extension point `GBFVBootstrappingImpl`, whose
   reference composes the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
   `GBFVBootstrappingSetup::prepare` takes the schedule, every step at the ciphertexts' precision
@@ -60,7 +62,7 @@ The crate currently exposes:
   `galois = 1` modulo the index of its cyclotomic field, with a core automorphism key, through
   the extension point `GBFVAutomorphismImpl` and its reference implementation in `reference`;
 - `GBFVNoiseHostOps`: the remaining noise budget of a ciphertext, a host
-  diagnostic computed as Magma's `NoiseBudget`;
+  diagnostic, `log2(q / max(|2 e|_inf, |t|_inf))` for `q = 2^k` and `e` the noise times `t`;
 - `GBFVPolynomialEvaluationOps`: homomorphic evaluation of polynomials with integer coefficients,
   precomputed offline with each coefficient flattened modulo `t` (`GBFVPolynomialPrepared`),
   through core's factored evaluation of its BSGS program with GBFV operations, through the extension point
@@ -68,7 +70,7 @@ The crate currently exposes:
 - `bootstrapping`: the calibration of the precision schedule (`GBFVBootstrappingCalibration`,
   `GBFVCalibratedLevels`), and, crate-visible, the host generators the setup builds its material
   with: the constants (`beta = p / t`, its square and the multipliers folded into the linear
-  transformations and polynomials), Magma's factorized SlotToCoeff and CoeffToSlot maps with
+  transformations and polynomials), the factorized SlotToCoeff and CoeffToSlot maps with
   the defining moduli of their stages, and the lowest digit removal and lookup table
   polynomials;
 - `encoding::GBFVSparseMatrix`: sparse matrices over `Z / p^e` on slot vectors, in the natural
@@ -76,10 +78,10 @@ The crate currently exposes:
 - `presets::GBFVBootstrappingPreset`: the `N = 2^14` parameter sets of bootstrapping, with their
   key layouts validated at 128 bits and their calibrated precision schedules;
 - `prelude`: one-stop imports for the encode, encrypt, evaluate, decrypt, decode loop, which
-  `backends/poulpy-cpu-portable/examples/gbfv_hello.rs` walks through;
+  the GBFV example of the [repository README](../../README.md) walks through;
 - `GBFVLinearTransformationHostOps`: precomputation of slot-matrix linear transformations
   (`GBFVLinearTransformation`), with an optional folding constant and defining modulus, on
-  Magma's baby-step giant-step schedule;
+  a baby-step giant-step schedule of the automorphisms `+-5^j`;
 - `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
@@ -90,11 +92,11 @@ The crate currently exposes:
   or `p^2` inside the sparse-secret encapsulation, through the extension point
   `GBFVInnerProductImpl`, whose reference in `reference` composes the core key switch, on the
   sparse-secret encapsulation keys, and the grid rounding;
-- `GBFVScaledTraceOps`: the scaled trace onto a subring, Magma's `RevScaledTrace`, the
-  division interleaved with the trace, through the extension point `GBFVScaledTraceImpl` and
+- `GBFVScaledTraceOps`: the scaled trace onto a subring, the trace divided by the degree of
+  the extension, the division interleaved with the trace, through the extension point `GBFVScaledTraceImpl` and
   its reference implementation in `reference`;
-- `GBFVModSwitchOps`: Magma's `ModSwitch`, the switch of a ciphertext to another torus
-  precision, into a destination or in place, through the extension point `GBFVModSwitchImpl` and its reference implementation
+- `GBFVModSwitchOps`: the modulus switch, which on the torus is the switch of a ciphertext to
+  another precision, into a destination or in place, through the extension point `GBFVModSwitchImpl` and its reference implementation
   in `reference`;
 - `GBFVBootstrappingModuli::switch_ptxt_mod`: the switch of a ciphertext between the
   bootstrapping moduli (`GBFVBootstrappingModulus`), which only changes the plaintext modulus
@@ -116,18 +118,10 @@ A backend implements the crate's extension points as
 [implementing GBFV operations](docs/gbfv-contracts.md) describes: the families, the plaintext
 modulus ciphertexts record, the residue format and the rules of the encoding hooks.
 
-## Multithreading
+## Backend selection
 
-`poulpy-cpu-rayon` registers GBFV on `FFT64PortableRayon` and `NTT4x30PortableRayon`, and
-`poulpy-cpu-avx`, `poulpy-cpu-avx512` and `poulpy-cpu-arm` on their backends and, with
-`enable-rayon`, their Rayon variants (feature `enable-gbfv`). Rayon's global pool takes one
-thread per logical CPU by default; cap it with `RAYON_NUM_THREADS` or `rayon::ThreadPoolBuilder`
-in the application, at the size the `gbfv_bootstrapping` benchmark of the backend's crate measures
-fastest on the machine, for instance through the ring and field bootstrapping ids
-`FFT64PortableRayon/gbfv/gbfv_bootstrap/(variant=ring,schedule=off)` and
-`FFT64PortableRayon/gbfv/gbfv_bootstrap/(variant=field,schedule=off)` under several
-`RAYON_NUM_THREADS`:
-
-```sh
-RAYON_NUM_THREADS=16 cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrapping -- 'FFT64PortableRayon/gbfv/gbfv_bootstrap/'
-```
+The `BE` parameter of `Module<BE>` selects execution. The crate contains no concrete backend
+dependency or hardware feature selection: backend crates wire their own types under their
+`enable-gbfv` feature. See the [repository README](../../README.md) for the available
+implementations, test commands and the GBFV example, and the
+[backends guide](../../docs/guides/backends.md) for choosing a backend and its thread pool.

@@ -228,21 +228,17 @@ impl Display for GbfvBootstrappingBenchParams {
         if let Some(step) = self.step {
             write!(f, ",step={step}")?;
         }
-        // The ids of the Magma set keep their form, and with them their baselines.
-        if self.set != GBFVBootstrappingPreset::N14_MAGMA {
-            write!(f, ",params={}", self.set.name())?;
-        }
-        write!(f, ")")
+        write!(f, ",params={})", self.set.name())
     }
 }
 
-/// Ring and field bootstrapping on each parameter set ([`GBFVBootstrappingPreset::N14_MAGMA`] and
-/// [`GBFVBootstrappingPreset::N14_NTT`]), each without and with the schedule, and each step of each. A target
+/// Ring and field bootstrapping on each parameter set ([`GBFVBootstrappingPreset::N14_BASE2K_17`] and
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`]), each without and with the schedule, and each step of each. A target
 /// runs the points of one set, which its marker names (`GBFVBenchSet`).
 pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
     // Public as every sweep: the GBFV bootstrapping targets filter it by parameter set.
     let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
-    for set in [GBFVBootstrappingPreset::N14_MAGMA, GBFVBootstrappingPreset::N14_NTT] {
+    for set in [GBFVBootstrappingPreset::N14_BASE2K_17, GBFVBootstrappingPreset::N14_BASE2K_47] {
         for ring in [true, false] {
             for scheduled in [false, true] {
                 sweep.push(GbfvBootstrappingBenchParams {

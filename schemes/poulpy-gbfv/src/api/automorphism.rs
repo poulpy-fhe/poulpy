@@ -23,7 +23,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext records no plaintext modulus, the destination and the
+/// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext modulus, the destination and the
 /// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
 /// backend's minimum degree, `galois` is even
 /// or not `1` modulo the index `m` of the plaintext modulus, `keys` has no key for `galois`

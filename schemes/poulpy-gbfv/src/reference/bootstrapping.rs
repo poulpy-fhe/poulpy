@@ -1,5 +1,5 @@
-//! Reference GBFV bootstrapping, composed of the GBFV operations of the selected backend: Magma's
-//! `RingBootstrapping` and `FieldBootstrapping`, step by step.
+//! Reference GBFV bootstrapping, composed of the GBFV operations of the selected backend: ring
+//! and field bootstrapping, step by step.
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
@@ -27,14 +27,14 @@ use crate::{
         layout_at,
         validation::{check_automorphism_key, check_keyswitch_key, check_scratch, check_tensor_key},
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::GBFVEncodingImpl,
 };
 
 /// Reference bodies of [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), which
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
 /// forwards to; an override reproduces them bit for bit. They reach every step through the
 /// selected implementations of the GBFV operations.
-pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
+pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_bootstrap_reference`]: two ciphertexts carved at the setup's
     /// layout beside the largest query of the steps, each at the layouts it reads and writes on
     /// the setup's precision schedule, the last one into the destination, with the automorphism
@@ -64,7 +64,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
             .expect("gbfv_bootstrap: scratch size overflows usize")
     }
 
-    /// Bootstraps `a` into `res`: Magma's `RingBootstrapping` or `FieldBootstrapping`, as the
+    /// Bootstraps `a` into `res`: ring or field bootstrapping, as the
     /// variant of `setup`, on its precision schedule ([`GBFVBootstrappingSetupPrepared::levels`]),
     /// the steps [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps) lists, each through
     /// the selected implementation of its operation: the modulus switch of `a` to `leading_k`
@@ -110,7 +110,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl + GBFVGridImpl> {
     }
 }
 
-impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingReference<BE> for Module<BE> {}
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingReference<BE> for Module<BE> {}
 
 /// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
 /// into a destination of the layout of `res_infos`, each step at the layouts it reads and writes on
@@ -128,7 +128,7 @@ fn steps_tmp_bytes<BE, M, R, A>(
     keys_layout: &GBFVBootstrappingKeysLayout,
 ) -> usize
 where
-    BE: GBFVEncodingImpl + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
@@ -304,7 +304,7 @@ fn check_bootstrap<'k, BE, D, A, K>(
     available: usize,
 ) -> Result<ResolvedKeys<'k, BE, K>>
 where
-    BE: GBFVEncodingImpl + GBFVGridImpl + 'k,
+    BE: GBFVEncodingImpl<ZnxWord = i64> + 'k,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeySource<BE>,
@@ -335,7 +335,7 @@ where
         check_automorphism_key(op, res, keys, galois, stages_k)?;
     }
     let poly_k: TorusPrecision = GBFVPlaintextModulusPreparedInfos::k(setup.polynomial_ptxt_mod());
-    let tensor_k: TorusPrecision = TorusPrecision(poly_k.as_u32() + setup.polynomial_ptxt_mod().t_k().as_u32());
+    let tensor_k: TorusPrecision = setup.polynomial_ptxt_mod().scaled_by_t_layout(&layout_at(res, poly_k)).k;
     let tensor_key = ResolvedTensorKey {
         keys,
         key: check_tensor_key(op, res, keys, tensor_k)?,
@@ -366,8 +366,8 @@ where
     })
 }
 
-/// Bootstrapping on the setup's precision schedule, Magma's `RingBootstrapping` (`ring`) or
-/// `FieldBootstrapping`, each step at its precision: a copy of `a` switched down to
+/// Bootstrapping on the setup's precision schedule, ring (`ring`) or field bootstrapping, each
+/// step at its precision: a copy of `a` switched down to
 /// `levels.leading_k`, which is switched to `p` (`a` is neither written nor relabeled), the
 /// SlotToCoeff stages before the inner product at that precision, the inner product and the
 /// trace at the setup's precision, each CoeffToSlot stage at its precision, the polynomial at
@@ -386,7 +386,7 @@ fn bootstrap_steps<BE, M, D, A, K>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: GBFVEncodingImpl + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>

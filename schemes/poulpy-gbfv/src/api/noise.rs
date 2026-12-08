@@ -14,7 +14,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     GBFVCiphertextToBackendRef,
-    coeffs::download_coeffs,
+    coeffs::download_coeffs_host,
     validation::{check_noise_budget_operands, check_scratch},
 };
 
@@ -31,10 +31,10 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
             .expect("gbfv noise budget: scratch size overflows usize")
     }
 
-    /// Remaining noise budget of `ct` under `sk`, in bits: Magma's `NoiseBudget`, with the
-    /// ciphertext modulus `q = 2^k` and the plaintext modulus `t` the ciphertext records,
-    /// `log2(q / max(|2 e|_inf, |t|_inf))` for `e` the coefficients of `t` times the phase
-    /// reduced centered modulo `q`, which is `t` times the noise. Decryption recovers the
+    /// Remaining noise budget of `ct` under `sk`, in bits, with the ciphertext modulus `q = 2^k`
+    /// and the plaintext modulus `t` the ciphertext records: `log2(q / max(|2 e|_inf, |t|_inf))`
+    /// for `e` the coefficients of `t` times the phase reduced centered modulo `q`, which is `t`
+    /// times the noise. Decryption recovers the
     /// message while it is positive; a fresh encryption has about `log2(q / |t|_1)` less a few
     /// bits of noise. The arena is wiped.
     ///
@@ -54,7 +54,7 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
         let (y, width): (Vec<IBig>, usize) = {
             let (mut phase, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(ct);
             self.glwe_decrypt(ct, &mut phase, sk, &mut rest);
-            download_coeffs::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&phase))
+            download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&phase))
         };
         scratch.wipe(tmp_bytes);
         ptxt_mod.noise_budget(&y, width, ct.k().as_usize())

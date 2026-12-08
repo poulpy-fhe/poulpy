@@ -13,12 +13,13 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{HostBytesBackend, Module, ScratchArena, Standard, VecZnx, ZnxViewMut, transfer_buf_into, vec_znx_alloc_zeroed},
+    layouts::{
+        HostBytesBackend, Module, ScratchArena, Standard, VecZnx, ZnxView, ZnxViewMut, transfer_buf_into, vec_znx_alloc_zeroed,
+    },
 };
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::upload_column,
     runtime::{GpuMut, GpuRef, GpuRuntime},
 };
 
@@ -45,22 +46,25 @@ fn download<RT: GpuRuntime>(a: &VecZnx<GpuRef<'_, RT>, i64>) -> VecZnx<AlignedBu
     host
 }
 
-/// Writes the columns `cols` of the dense host container `host` into the device view `res`, of
-/// the same degree and limb count: one transfer when the view is dense and every column is
-/// written, one per limb of a column otherwise.
-fn upload<RT: GpuRuntime>(res: &mut VecZnx<GpuMut<'_, RT>, i64>, host: &VecZnx<AlignedBuf, i64>, cols: std::ops::Range<usize>) {
+/// Writes column 0 of the dense host container `host` into the device view `res`, of the same
+/// shape: one transfer when the view is dense with one column, one per limb otherwise.
+fn upload<RT: GpuRuntime>(res: &mut VecZnx<GpuMut<'_, RT>, i64>, host: &VecZnx<AlignedBuf, i64>) {
     let shape = res.shape();
     assert!(
         shape.n() == host.n() && shape.size() == host.size() && shape.cols() == host.cols(),
         "staged container differs from the device view"
     );
-    if shape.is_dense() && cols == (0..shape.cols()) {
+    if shape.is_dense() && shape.cols() == 1 {
         let bytes = host.data().len().min(res.data().len());
         transfer_buf_into(&&host.data()[..bytes], &mut res.data_mut().region_mut(0, bytes));
         return;
     }
-    for col in cols {
-        upload_column(res, col, host, col);
+    let limb_bytes = shape.n() * size_of::<i64>();
+    for limb in 0..shape.size() {
+        let offset = shape.scalar_offset(0, limb) * size_of::<i64>();
+        res.data_mut()
+            .region_mut(offset, limb_bytes)
+            .write_prefix(bytemuck::cast_slice(host.at(0, limb)));
     }
 }
 
@@ -90,7 +94,7 @@ unsafe impl<RT: GpuRuntime> GBFVEncodingImpl for NTT4x30Gpu<RT> {
         // The encoder writes every limb of column 0: nothing is read back first.
         let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(data.n(), data.cols(), data.size());
         plans.encode_slots(&mut host, base2k, &residues, &mut vec![0; plans.tmp_words(data.n())]);
-        upload(data, &host, 0..1);
+        upload(data, &host);
     }
 
     fn gbfv_decode_slots_with_plan(

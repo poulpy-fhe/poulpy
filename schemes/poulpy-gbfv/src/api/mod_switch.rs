@@ -6,8 +6,8 @@ use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
-/// The modulus switch of GBFV, Magma's `ModSwitch`: with no ciphertext modulus to switch, a
-/// ciphertext is rounded to a lower torus precision, the destination's.
+/// The modulus switch of GBFV: with no ciphertext modulus to switch, a ciphertext is rounded to
+/// a lower torus precision, the destination's.
 ///
 /// [`Self::gbfv_mod_switch`] writes `a` at the precision `k` of `res`: rounded to it, ties
 /// to even, when `res` is narrower, which adds a rounding error of about `2^-k` times the norm of
@@ -26,7 +26,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext records no plaintext modulus, the destination and the
+/// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext modulus, the destination and the
 /// ciphertext differ in degree, `base2k` or rank or exceed the module degree, `k` is zero or
 /// above the ciphertext's precision (`_assign`), or `scratch` is below
 /// [`Self::gbfv_mod_switch_tmp_bytes`]. As a coefficient-domain operation it serves every degree

@@ -12,10 +12,10 @@ use dashu_int::{
     ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
-    ComponentNoise, ScratchArenaTakeGLWE, TransferInto,
+    ComponentNoise, GLWEBytesOf, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
         Base2K, Degree, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut,
-        GLWEViewRef, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision, glwe_backend_ref_from_ref,
+        GLWEViewRef, LWEInfos, ModuleCoreAlloc, Rank, SetK, Statement, TorusPrecision, glwe_backend_ref_from_ref,
     },
 };
 use poulpy_hal::layouts::{
@@ -35,19 +35,31 @@ use super::GBFVPlaintextModulus;
 /// [`WriterTo`] writes the recorded `t`, then the format of the inner [`GLWE`], every field
 /// little-endian: the `u32` count `n_t` of the coefficients of `t` in its smallest subring, the
 /// `u32` width `w` in bytes of each coefficient, then the `n_t` coefficients, lowest degree
-/// first, each in `w` bytes of two's complement. It refuses, writing nothing, a ciphertext that
-/// records no `t` or whose canonical flag is clear, with [`std::io::ErrorKind::InvalidInput`].
+/// first, each in `w` bytes of two's complement. The format holds a `t` of at most
+/// [`PTXT_MOD_MAX_DEGREE`] coefficients and [`PTXT_MOD_MAX_BYTES`] bytes of them. It refuses,
+/// writing nothing, a ciphertext that records no `t`, a `t` past those bounds, or a ciphertext
+/// whose canonical flag is clear, with [`std::io::ErrorKind::InvalidInput`].
 ///
 /// [`ReaderFrom`] reads `t` first and refuses with [`std::io::ErrorKind::InvalidData`], before
 /// the inner [`GLWE`] is read and the receiver changed, a count `n_t` that is not a power of two
-/// at most the receiver's degree, a zero width, or coefficients that are not a plaintext modulus
+/// at most the receiver's degree, a zero width, a `t` past the bounds of the format, checked on
+/// the header before its coefficients are read, or coefficients that are not a plaintext modulus
 /// (zero or a unit); it then reads the inner [`GLWE`] as core does, which refuses a stream of
-/// another shape or ring, and records `t` once that payload is read. Reading rebuilds the inverse of `t`, at a cost quadratic in
-/// `n_t`: a stream is trusted input, as for every reader.
+/// another shape or ring, and records `t` once that payload is read.
 pub struct GBFVCiphertext<D: Data, W: ZnxWord> {
     inner: GLWE<D, W>,
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
 }
+
+/// The most coefficients `n_t` of a `t` the [serialization format](GBFVCiphertext) holds. Reading
+/// rebuilds the inverse of `t`, at a cost growing with the cube of `n_t` times the width of its
+/// coefficients: this bound and [`PTXT_MOD_MAX_BYTES`] cap the work a stream can ask of a reader.
+/// It holds `X - 2` at degree 512, which already has a characteristic of 513 bits.
+pub const PTXT_MOD_MAX_DEGREE: usize = 512;
+
+/// The most bytes of coefficients, `n_t w`, of a `t` the [serialization format](GBFVCiphertext)
+/// holds, for the reason given on [`PTXT_MOD_MAX_DEGREE`]: 256 coefficients of 256 bits.
+pub const PTXT_MOD_MAX_BYTES: usize = 8192;
 
 /// Backend-owned GBFV ciphertext: the backend's buffer type and its coefficient word.
 pub type GBFVCiphertextOwned<BE> = GBFVCiphertext<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
@@ -132,10 +144,10 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for GBFVCiphertext<D, W> {
             .map(|c| (c.unsigned_abs().bit_len() + 1).div_ceil(8))
             .max()
             .unwrap_or(1);
-        let header: [u32; 2] = [
-            u32::try_from(ptxt_mod.n()).map_err(|_| refused("the plaintext modulus degree overflows u32"))?,
-            u32::try_from(width).map_err(|_| refused("a plaintext modulus coefficient overflows the format"))?,
-        ];
+        if !within_format(ptxt_mod.n(), width) {
+            return Err(refused(PTXT_MOD_PAST_FORMAT));
+        }
+        let header: [u32; 2] = [ptxt_mod.n() as u32, width as u32];
         for field in header {
             writer.write_all(&field.to_le_bytes())?;
         }
@@ -151,6 +163,15 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for GBFVCiphertext<D, W> {
         }
         self.inner.write_to(writer)
     }
+}
+
+/// The refusal of a `t` past the bounds of the format, by the writer and the reader alike.
+const PTXT_MOD_PAST_FORMAT: &str = "the plaintext modulus exceeds the degree or byte bound of the format";
+
+/// Whether `count` coefficients of `width` bytes are within [`PTXT_MOD_MAX_DEGREE`] and
+/// [`PTXT_MOD_MAX_BYTES`].
+fn within_format(count: usize, width: usize) -> bool {
+    count <= PTXT_MOD_MAX_DEGREE && count.checked_mul(width).is_some_and(|len| len <= PTXT_MOD_MAX_BYTES)
 }
 
 impl<D: HostDataMut, W: ZnxWord> ReaderFrom for GBFVCiphertext<D, W> {
@@ -175,9 +196,10 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for GBFVCiphertext<D, W> {
         if width == 0 {
             return Err(malformed("the coefficient width must be positive".into()));
         }
-        let len: usize = count
-            .checked_mul(width)
-            .ok_or_else(|| malformed("the plaintext modulus size overflows usize".into()))?;
+        if !within_format(count, width) {
+            return Err(malformed(PTXT_MOD_PAST_FORMAT.into()));
+        }
+        let len: usize = count * width;
         let mut bytes: Vec<u8> = Vec::new();
         reader.by_ref().take(len as u64).read_to_end(&mut bytes)?;
         if bytes.len() != len {
@@ -281,7 +303,7 @@ where
         GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
     }
 
-    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+    fn set_statement(&mut self, statement: Option<Statement>) {
         GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement);
     }
 }
@@ -295,12 +317,36 @@ pub trait GBFVCiphertextAlloc<BE: Backend>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf
             ptxt_mod: None,
         }
     }
+
+    /// Allocates the zero ciphertext of the module degree, `base2k`, precision `k` and `rank`,
+    /// without a plaintext modulus.
+    fn gbfv_ciphertext_alloc(&self, base2k: Base2K, k: TorusPrecision, rank: Rank) -> GBFVCiphertextOwned<BE> {
+        GBFVCiphertext {
+            inner: self.glwe_alloc(base2k, k, rank),
+            ptxt_mod: None,
+        }
+    }
 }
 
 impl<BE: Backend> GBFVCiphertextAlloc<BE> for Module<BE> where
     Module<BE>: GLWEAlloc + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
 {
 }
+
+/// Sizes [`GBFVCiphertext`]s on a [`Module`]: the bytes of their GLWE ciphertext.
+pub trait GBFVCiphertextBytesOf<BE: Backend>: GLWEBytesOf<BE> {
+    /// Bytes of a ciphertext of degree `n`, `base2k`, precision `k` and `rank`.
+    fn gbfv_ciphertext_bytes_of(&self, n: Degree, base2k: Base2K, k: TorusPrecision, rank: Rank) -> usize {
+        self.glwe_bytes_of(n, base2k, k, rank)
+    }
+
+    /// Bytes of a ciphertext of the layout of `infos`.
+    fn gbfv_ciphertext_bytes_of_from_infos<A: GLWEInfos>(&self, infos: &A) -> usize {
+        self.glwe_bytes_of_from_infos(infos)
+    }
+}
+
+impl<BE: Backend> GBFVCiphertextBytesOf<BE> for Module<BE> {}
 
 /// A GBFV ciphertext carved from a [`ScratchArena`]: core's scratch view of a GLWE ciphertext and
 /// the plaintext modulus it records.
@@ -356,18 +402,18 @@ impl<BE: Backend> LWEInfos for GBFVCiphertextViewMut<'_, BE> {
 }
 
 /// Narrows or widens the precision of the ciphertext within its allocation, as core's
-/// [`SetK`](poulpy_core::layouts::SetK) does: narrowing drops the canonical flag and the noise
+/// [`SetK`] does: narrowing drops the canonical flag and the noise
 /// estimate.
-impl<D: Data, W: ZnxWord> poulpy_core::layouts::SetK for GBFVCiphertext<D, W> {
+impl<D: Data, W: ZnxWord> SetK for GBFVCiphertext<D, W> {
     fn set_k(&mut self, k: TorusPrecision) {
         self.inner.set_k(k);
     }
 }
 
 /// Narrows or widens the precision of the carved ciphertext within its allocation, as core's
-/// [`SetK`](poulpy_core::layouts::SetK) does: narrowing drops the canonical flag and the noise
+/// [`SetK`] does: narrowing drops the canonical flag and the noise
 /// estimate.
-impl<BE: Backend> poulpy_core::layouts::SetK for GBFVCiphertextViewMut<'_, BE> {
+impl<BE: Backend> SetK for GBFVCiphertextViewMut<'_, BE> {
     fn set_k(&mut self, k: TorusPrecision) {
         self.inner.set_k(k);
     }
@@ -398,7 +444,7 @@ impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVCiphertextViewMut<'a, BE
         GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
     }
 
-    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+    fn set_statement(&mut self, statement: Option<Statement>) {
         GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement);
     }
 }
@@ -634,6 +680,70 @@ mod tests {
         }
     }
 
+    /// `X - 2` in the ring of degree `n`, which it needs whole: `n_t = n`.
+    fn binomial(n: usize) -> Arc<GBFVPlaintextModulus> {
+        let mut coeffs: Vec<i64> = vec![0; n];
+        coeffs[0] = -2;
+        coeffs[1] = 1;
+        Arc::new(GBFVPlaintextModulus::new(&coeffs).unwrap())
+    }
+
+    /// The format holds `t` up to its degree and byte bounds: `X - 2` at degree 512 round-trips,
+    /// and the writer refuses, writing nothing, `X - 2` at degree 1024 and a constant of 8193
+    /// bytes.
+    #[test]
+    fn writer_refuses_a_t_past_the_bounds_of_the_format() {
+        let module: Module<BE> = Module::new(1024);
+        let mut ct = ciphertext(&module, 1024, 3, None);
+        ct.set_ptxt_mod(binomial(PTXT_MOD_MAX_DEGREE));
+        let bytes: Vec<u8> = bytes_of(&ct);
+        let mut back = ciphertext(&module, 1024, 8, Some(&[65_537]));
+        back.read_from(&mut bytes.as_slice()).unwrap();
+        assert!(back == ct, "the widest t the format holds does not round-trip");
+
+        let wide: IBig = IBig::ONE << (8 * PTXT_MOD_MAX_BYTES);
+        for t in [
+            binomial(2 * PTXT_MOD_MAX_DEGREE),
+            Arc::new(GBFVPlaintextModulus::from_coeffs(vec![wide]).unwrap()),
+        ] {
+            ct.set_ptxt_mod(t);
+            let mut bytes: Vec<u8> = Vec::new();
+            let err = ct.write_to(&mut bytes).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                err.to_string(),
+                "GBFV ciphertext: the plaintext modulus exceeds the degree or byte bound of the format"
+            );
+            assert!(bytes.is_empty(), "a refused write wrote bytes");
+        }
+    }
+
+    /// The reader refuses, from the header alone, a `t` past the degree or byte bound of the
+    /// format, even under a receiver of a degree that holds it, so it never rebuilds the inverse
+    /// of a hostile `t`: the streams end at the header, and the receiver is unchanged.
+    #[test]
+    fn reader_refuses_a_t_past_the_bounds_of_the_format_from_its_header() {
+        let module: Module<BE> = Module::new(2048);
+        let header = |count: u32, width: u32| [count.to_le_bytes(), width.to_le_bytes()].concat();
+        let max_degree: u32 = PTXT_MOD_MAX_DEGREE as u32;
+        for stream in [
+            header(2 * max_degree, 1),
+            header(max_degree, (PTXT_MOD_MAX_BYTES / PTXT_MOD_MAX_DEGREE) as u32 + 1),
+            header(1, PTXT_MOD_MAX_BYTES as u32 + 1),
+            header(1, u32::MAX),
+        ] {
+            let mut receiver = ciphertext(&module, 2048, 8, Some(&[65_537]));
+            let before = receiver.clone();
+            let err = receiver.read_from(&mut stream.as_slice()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                err.to_string(),
+                "GBFV ciphertext: the plaintext modulus exceeds the degree or byte bound of the format"
+            );
+            assert!(receiver == before, "a refused read changed the receiver");
+        }
+    }
+
     #[test]
     fn reader_keeps_t_when_the_glwe_is_refused() {
         let module: Module<BE> = Module::new(32);
@@ -645,6 +755,21 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert!(receiver == before, "a stream of another degree changed the receiver");
+    }
+
+    /// Both allocators give the zero ciphertext of one layout, without `t`, holding the bytes the
+    /// queries give.
+    #[test]
+    fn allocators_and_byte_counts_agree() {
+        let module: Module<BE> = Module::new(16);
+        let layout: GLWELayout = layout(16);
+        let a = module.gbfv_ciphertext_alloc(layout.base2k, layout.k, layout.rank);
+        let b = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        assert!(a == b && b.ptxt_mod().is_none(), "the allocators differ");
+        assert_eq!(b.glwe_layout(), layout);
+        let bytes: usize = module.gbfv_ciphertext_bytes_of(layout.n, layout.base2k, layout.k, layout.rank);
+        assert_eq!(bytes, module.gbfv_ciphertext_bytes_of_from_infos(&layout));
+        assert!(b.data().data().len() >= bytes);
     }
 
     #[test]

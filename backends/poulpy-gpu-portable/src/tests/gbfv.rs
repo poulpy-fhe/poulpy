@@ -1,7 +1,7 @@
 //! The upstream `poulpy-gbfv` suites, with `NTT4x30Portable` as the comparison and encryption
 //! reference.
 
-poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv, backend = crate::tests::Gpu, ntt);
+poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv, backend = crate::tests::Gpu, base2k_47);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
 
@@ -32,7 +32,7 @@ fn gbfv_bootstrap_replay() {
     for ring in [true, false] {
         let module: Module<Gpu> = Module::<Gpu>::new(1 << 14);
         let client = Module::<poulpy_cpu_portable::NTT4x30Portable>::new(1 << 14);
-        let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVBootstrappingPreset::N14_NTT);
+        let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVBootstrappingPreset::N14_BASE2K_47);
         let out_layout: GLWELayout = run.output_layout();
         let dst: RefCell<GBFVCiphertextOwned<Gpu>> = RefCell::new(module.gbfv_ciphertext_alloc_from_infos(&out_layout));
         let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());

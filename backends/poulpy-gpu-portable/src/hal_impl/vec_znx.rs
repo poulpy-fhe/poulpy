@@ -271,25 +271,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
     }
 }
 
-/// Writes column `host_col` of the host container `host`, of the degree and limb count of `res`,
-/// into column `col` of `res`, one transfer per limb.
-#[cfg(feature = "enable-gbfv")]
-pub(crate) fn upload_column<RT: GpuRuntime, Rg: Ring, D: poulpy_hal::layouts::HostDataRef>(
-    res: &mut poulpy_hal::layouts::VecZnx<crate::runtime::GpuMut<'_, RT>, i64, Rg>,
-    col: usize,
-    host: &poulpy_hal::layouts::VecZnx<D, i64, Rg>,
-    host_col: usize,
-) {
-    let shape = res.shape();
-    let limb_bytes = shape.n() * size_of::<i64>();
-    for limb in 0..shape.size() {
-        let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
-        res.data_mut()
-            .region_mut(offset, limb_bytes)
-            .write_prefix(bytemuck::cast_slice(poulpy_hal::layouts::ZnxView::at(host, host_col, limb)));
-    }
-}
-
 unsafe impl<RT: GpuRuntime> HalVecZnxMonomialImpl for NTT4x30Gpu<RT> {
     fn vec_znx_rotate(
         _module: &Module<Self>,

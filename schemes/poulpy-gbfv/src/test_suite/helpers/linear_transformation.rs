@@ -24,7 +24,7 @@ use crate::{
 /// The characteristic of the linear transformation tests, the Fermat prime `2^16 + 1`, `1` modulo
 /// `2 * 512`, so the BFV-domain encoder of `t = p` with Hensel exponent 2 has all 512 slots
 /// modulo `p^2`.
-pub(crate) const LT_P: u64 = 65_537;
+const LT_P: u64 = 65_537;
 
 /// The ciphertext precision of the online linear transformation tests: room for the noise of
 /// several maps in a row.
@@ -51,6 +51,26 @@ impl Host {
                 (index / density, col, value.clone())
             }),
         )
+        .unwrap()
+    }
+
+    /// A random sparse matrix of size `dim` modulo `q` whose entries all lie on the diagonals of
+    /// `+5^j` or, when `negative`, all on those of `-5^j`: column and row of the same parity, or
+    /// not.
+    pub(crate) fn one_sign_sparse_matrix(dim: usize, q: &UBig, negative: bool, seed: u64) -> GBFVSparseMatrix {
+        let positions: Vec<IBig> = Host::pseudo_random(2 * dim, seed, 20);
+        let values: Vec<IBig> = Host::pseudo_random(2 * dim, seed + 1, 40);
+        GBFVSparseMatrix::from_entries(
+            dim,
+            q,
+            positions.iter().zip(&values).enumerate().map(|(index, (pos, value))| {
+                let row: usize = index / 2;
+                let col: usize = usize::try_from(pos.unsigned_abs() % UBig::from(dim)).unwrap();
+                let col: usize = if (col % 2 != row % 2) == negative { col } else { col ^ 1 };
+                (row, col, value.clone())
+            }),
+        )
+        .unwrap()
     }
 }
 
@@ -76,6 +96,15 @@ pub(crate) trait LinearTransformationTestOps<BE: Backend> {
 
     /// `map` prepared for the ciphertexts of the tests' `base2k`, in an arena of exactly its query.
     fn prepare_linear_transformation(&self, map: &GBFVLinearTransformation) -> GBFVLinearTransformationPrepared<BE>
+    where
+        BE: GBFVLinearTransformationImpl;
+
+    /// `map` prepared for ciphertexts of digit width `base2k`, in an arena of exactly its query.
+    fn prepare_linear_transformation_at(
+        &self,
+        map: &GBFVLinearTransformation,
+        base2k: usize,
+    ) -> GBFVLinearTransformationPrepared<BE>
     where
         BE: GBFVLinearTransformationImpl;
 
@@ -120,7 +149,18 @@ impl<BE: Backend> LinearTransformationTestOps<BE> for Module<BE> {
     where
         BE: GBFVLinearTransformationImpl,
     {
-        let base2k: Base2K = Base2K(CT_BASE2K as u32);
+        self.prepare_linear_transformation_at(map, CT_BASE2K)
+    }
+
+    fn prepare_linear_transformation_at(
+        &self,
+        map: &GBFVLinearTransformation,
+        base2k: usize,
+    ) -> GBFVLinearTransformationPrepared<BE>
+    where
+        BE: GBFVLinearTransformationImpl,
+    {
+        let base2k: Base2K = Base2K(base2k as u32);
         let mut prepared: GBFVLinearTransformationPrepared<BE> =
             self.gbfv_linear_transformation_prepared_alloc_from_infos(map, base2k);
         with_scratch::<BE, _>(

@@ -25,11 +25,11 @@ use crate::{
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextOwned, GBFVInfos,
         GBFVLinearTransformation, GBFVPlaintextModulus,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{BootstrappingTestOps, GBFVBootstrappingTestModule, MAGMA_LUT, TestBootstrapping, WORST_CASE_FLOOR_BITS},
+        bootstrapping::{BootstrappingTestOps, FIELD_LUT, GBFVBootstrappingTestModule, TestBootstrapping, WORST_CASE_FLOOR_BITS},
         encryption::noise_budget,
         linear_transformation::LinearTransformationTestOps,
     },
@@ -98,7 +98,7 @@ where
         .collect()
 }
 
-/// The bootstrapping setup of the Magma modulus `X^32 - 2` in the subring of degree 64, four
+/// The bootstrapping setup of the binomial modulus `X^32 - 2` in the subring of degree 64, four
 /// slots and four factors per direction, for both variants: the stages are the grouped factors,
 /// flattened modulo their defining moduli (from `t^2` and `p^2` for the CoeffToSlot stages of
 /// ring bootstrapping), with `beta^2` folded into the last CoeffToSlot stage (ring), or the field
@@ -111,7 +111,7 @@ where
 /// elements of the stages and of the scaled trace onto the subring of degree 4.
 pub fn test_gbfv_bootstrapping_setup<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS);
@@ -268,11 +268,11 @@ where
 /// left to the bootstrapping: `beta^2` after CoeffToSlot for ring bootstrapping, the field
 /// multiplier after SlotToCoeff and `beta` after CoeffToSlot for field bootstrapping. The
 /// preparation holds no stage, each constant prepared at its degree, and only the keys of the
-/// scaled trace onto the integers. It runs for the Magma modulus in the subring of degree 16 and
+/// scaled trace onto the integers. It runs for the binomial modulus `X^32 - 2` in the subring of degree 16 and
 /// for `X^128 - 2`, `X - 2` in the subring of degree 4, below the backend's minimum degree.
 pub fn test_gbfv_bootstrapping_setup_one_slot<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let mut below_floor: Vec<i64> = vec![0; module.n()];
@@ -292,7 +292,7 @@ where
 /// The checks of [`test_gbfv_bootstrapping_setup_one_slot`] for the moduli `moduli`.
 fn setup_one_slot<BE>(module: &Module<BE>, moduli: &Arc<GBFVBootstrappingModuli<BE>>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let t: &Arc<GBFVPlaintextModulus> = moduli.t();
@@ -372,7 +372,7 @@ where
 /// above the module degree, and an arena below its query.
 pub fn test_gbfv_bootstrapping_setup_rejects_invalid_parameters<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv bootstrapping setup";
@@ -545,10 +545,10 @@ where
         );
     }
     let other: TestBootstrapping<BE> =
-        TestBootstrapping::without_keys(module, preset, Host::field_variant(LutSymmetry::None, &MAGMA_LUT));
+        TestBootstrapping::without_keys(module, preset, Host::field_variant(LutSymmetry::None, &FIELD_LUT));
     refused(&other.prepared, &valid, 0, "the setup was prepared from another setup");
     let scheduled: GBFVBootstrappingSetupPrepared<BE> = module
-        .prepare_bootstrapping_setup(&boot.setup, &boot.layout, &preset.levels(true))
+        .prepare_bootstrapping_setup(&boot.setup, &boot.layout, &preset.levels(&boot.setup.params().variant))
         .unwrap();
     refused(
         &scheduled,
@@ -588,7 +588,8 @@ where
     boot.schedule(module, &levels);
     let vector: Vec<UBig> = boot.input(0x40);
     let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0x41);
-    let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, levels.deferred_k.last().copied().unwrap_or(levels.poly_k));
+    let out: GBFVCiphertextOwned<BE> =
+        boot.bootstrap_at(module, &ct, levels.deferred_k.last().copied().unwrap_or(levels.poly_k), 0xB5);
     assert_eq!(boot.slots(module, &out), boot.expected(&vector), "the schedule decrypts");
 }
 
@@ -621,7 +622,7 @@ where
         assert_eq!(boot.slots(module, &out), expected, "seed {seed:#x}: without a schedule");
         let plain: f64 = noise_budget(module, &out, boot.sk());
         boot.schedule(module, levels);
-        let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k);
+        let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, &ct, out_k, 0xB5);
         assert_eq!(boot.slots(module, &out), expected, "seed {seed:#x}: on the schedule");
         let leveled: f64 = noise_budget(module, &out, boot.sk());
         let passes: bool = Host::fresh_passes(leveled, plain, worst_case);
@@ -780,7 +781,7 @@ where
     for &preset in presets {
         for variant in [
             GBFVBootstrappingVariant::Ring { stc_first: false },
-            Host::field_variant(LutSymmetry::None, &MAGMA_LUT),
+            Host::field_variant(LutSymmetry::None, &FIELD_LUT),
         ] {
             let mut boot: TestBootstrapping<BE> = TestBootstrapping::new(module, preset, variant.clone(), 0x40);
             let calibrated: GBFVCalibratedLevels = calibrate_five(module, &boot);
@@ -790,11 +791,10 @@ where
                 levels_in_limbs(&calibrated.levels, preset.base2k()),
                 calibrated.worst_case_budget
             );
-            let ring: bool = boot.ring();
             let vector: Vec<UBig> = boot.input(0xB0);
             let pinned = GBFVCalibratedLevels {
-                levels: preset.levels(ring),
-                worst_case_budget: preset.worst_case_budget(ring),
+                levels: preset.levels(&variant),
+                worst_case_budget: preset.worst_case_budget(&variant),
             };
             failures.extend(check_calibration(
                 module,
@@ -828,11 +828,12 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVBootstrappingPreset::N14_MAGMA);
+    test_gbfv_bootstrapping_calibration_n14_with(module, &GBFVBootstrappingPreset::N14_BASE2K_17);
 }
 
 /// [`test_gbfv_bootstrapping_calibration_n14`] on the parameter set `params`, against its presets
-/// ([`GBFVBootstrappingPreset::levels`]). [`GBFVBootstrappingPreset::N14_NTT`] takes an NTT backend.
+/// ([`GBFVBootstrappingPreset::levels`]). The 47-bit digits of
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`] take a backend serving them at degree `2^14`.
 pub fn test_gbfv_bootstrapping_calibration_n14_with<BE>(module: &Module<BE>, params: &GBFVBootstrappingPreset)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,

@@ -1,11 +1,11 @@
-//! The constants of GBFV bootstrapping, computed on the host: Magma's `beta`, `beta_square`,
-//! `multiplier` and `post_mul` of `FieldBootstrappingSetup` and `RingBootstrappingSetup`.
+//! The constants of ring and field bootstrapping, computed on the host: `beta`, its square and
+//! the multipliers folded into the maps and the polynomials.
 //!
 //! For a plaintext modulus `t` that is a prime of degree one of characteristic `p`, `beta = p / t`
 //! is a ring element. The constants live in the smallest subring holding `t`, of degree `n_t`,
 //! and stand for their embedding `X -> X^(N / n_t)`: the embedding commutes with the reduction
-//! modulo `X^n_t + 1` and with the inversion modulo `t` over `F_p[X]`, so they are Magma's
-//! constants. Their use:
+//! modulo `X^n_t + 1` and with the inversion modulo `t` over `F_p[X]`, so they are the
+//! constants of the whole ring. Their use:
 //! - field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage and
 //!   [`beta`] into the last CoeffToSlot stage, and evaluates the lookup table polynomial at the
 //!   scale [`field_scale`];
@@ -34,7 +34,7 @@ pub(crate) fn beta(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
     Ok(t.numerator().iter().map(|c| p.clone() * c / &characteristic).collect())
 }
 
-/// `beta^2` modulo `X^n_t + 1`, in the subring of `t`, as Magma reduces it modulo `f`.
+/// `beta^2` modulo `X^n_t + 1`, in the subring of `t`.
 ///
 /// # Errors
 ///
@@ -121,9 +121,8 @@ fn trace_factor(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<U
     Ok(UBig::from(n / nb_slots))
 }
 
-/// The inverse of `a` modulo `t` over `F_p[X]`, `p` the characteristic of `t`, as Magma's
-/// `InverseMod(Fpz!a, Fpz!t)`, its coefficients in `[0, p)`; `[1]` for an integer `t`, as Magma
-/// takes it.
+/// The inverse of `a` modulo `t` over `F_p[X]`, `p` the characteristic of `t`, its coefficients
+/// in `[0, p)`; `[1]` for an integer `t`, whose multipliers are the factors alone.
 fn inverse_mod_t(t: &GBFVPlaintextModulus, a: &[IBig]) -> Result<Vec<UBig>> {
     if t.ptxt_mod()[1..].iter().all(|c| *c == IBig::ZERO) {
         return Ok(vec![UBig::ONE]);
@@ -146,25 +145,25 @@ mod tests {
     }
 
     /// `X^32 - 2` at degree 512, stored as `X - 2` at degree 16, of characteristic `2^16 + 1`.
-    fn magma_modulus() -> GBFVPlaintextModulus {
+    fn binomial_modulus() -> GBFVPlaintextModulus {
         let mut coeffs: Vec<i64> = vec![0; 512];
         coeffs[0] = -2;
         coeffs[32] = 1;
         GBFVPlaintextModulus::new(&coeffs).unwrap()
     }
 
-    /// The prime moduli of the tests: the Magma binomial, `-2 - X - X^2 + X^3` of norm 17 and the
-    /// integer `2^16 + 1`.
+    /// The prime moduli of the tests: the binomial `X^32 - 2`, `-2 - X - X^2 + X^3` of norm 17
+    /// and the integer `2^16 + 1`.
     fn moduli() -> [GBFVPlaintextModulus; 3] {
         [
-            magma_modulus(),
+            binomial_modulus(),
             GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(),
             GBFVPlaintextModulus::new(&[65_537]).unwrap(),
         ]
     }
 
-    /// `a b` modulo `t` over `F_p[X]`, the plain polynomial product as Magma's `InverseMod`
-    /// defines its inverse, `p` the characteristic of `t` (modulo `p` alone for an integer `t`).
+    /// `a b` modulo `t` over `F_p[X]`, the plain polynomial product of which `inverse_mod_t`
+    /// gives the inverse, `p` the characteristic of `t` (modulo `p` alone for an integer `t`).
     fn mul_mod_t(t: &GBFVPlaintextModulus, a: &[IBig], b: &[IBig]) -> Vec<UBig> {
         let p: &UBig = t.characteristic();
         let product: Vec<UBig> = poly_mul(&poly_reduced(a, p), &poly_reduced(b, p), p);
@@ -231,10 +230,10 @@ mod tests {
     }
 
     #[test]
-    fn magma_reference_constants() {
+    fn binomial_modulus_constants() {
         // `t = X - 2` at degree 16: modulo `t` over `F_p` a polynomial is its value at 2, so the
         // inverses are the constants `beta(2)^-1` and `beta(2)^-2` modulo `p`.
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let p: UBig = t.characteristic().clone();
         let at_two = |a: &[IBig]| -> UBig {
             let modulus: IBig = IBig::from(p.clone());
@@ -252,7 +251,7 @@ mod tests {
 
     #[test]
     fn integer_modulus_takes_unit_inverses() {
-        // BFV, `t = p`: Magma takes the inverses as 1, so the multipliers are the factors alone.
+        // BFV, `t = p`: the inverses are 1, so the multipliers are the factors alone.
         let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
         assert_eq!(ring_post_multiplier(&t, 64, 8).unwrap(), ints(&[8]));
         assert_eq!(
@@ -272,7 +271,7 @@ mod tests {
         // `1649 = 17 * 97` is an integer of norm 1649 but not prime.
         assert_eq!(error(beta(&GBFVPlaintextModulus::new(&[1649]).unwrap())), prime);
 
-        let t: GBFVPlaintextModulus = magma_modulus();
+        let t: GBFVPlaintextModulus = binomial_modulus();
         let shape: &str =
             "bootstrapping constants: the degree and the number of slots must be powers of two, the slots at most the degree";
         assert_eq!(error(ring_post_multiplier(&t, 48, 8)), shape);

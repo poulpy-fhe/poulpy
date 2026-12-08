@@ -98,7 +98,7 @@ Operations are queued; `Module::synchronize` returns once they have completed, a
 CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
-GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding runs on the device, exactly in 64-bit words, for a modulus below `2^62` and an output precision of at least 63 bits, which covers bootstrapping, and is staged otherwise.
+GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:
@@ -187,6 +187,7 @@ Within a chosen subfamily, prefer the most accelerated backend your CPU and buil
 Choose a `*Rayon` variant when one operation should use several CPU cores, especially for large dimensions or batches.
 Choose its serial counterpart when the application already parallelizes independent operations or when the workload is too small to repay scheduling overhead.
 Rayon variants fall back to serial execution when the active pool has one thread or the work is below their internal parallelization threshold.
+Rayon's global pool takes one thread per logical CPU by default; cap it with `RAYON_NUM_THREADS` or `rayon::ThreadPoolBuilder` in the application, at the size a benchmark of the workload measures fastest on the machine, for instance GBFV bootstrapping under several `RAYON_NUM_THREADS`: `RAYON_NUM_THREADS=16 cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrapping -- 'FFT64PortableRayon/gbfv/gbfv_bootstrap/'`.
 
 ## CKKS encoding
 

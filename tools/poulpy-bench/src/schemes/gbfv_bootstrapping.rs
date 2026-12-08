@@ -20,7 +20,7 @@ use criterion::{
 use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
 use poulpy_gbfv::{
     api::{
-        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVMulOps,
+        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
         GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
@@ -51,18 +51,19 @@ pub trait GBFVBenchSet: 'static {
     const SET: GBFVBootstrappingPreset;
 }
 
-/// [`GBFVBootstrappingPreset::N14_MAGMA`], which every backend takes.
-pub struct GBFVMagmaSet;
+/// [`GBFVBootstrappingPreset::N14_BASE2K_17`], of 17-bit digits, which every backend takes.
+pub struct GBFVN14Base2K17Set;
 
-impl GBFVBenchSet for GBFVMagmaSet {
-    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_MAGMA;
+impl GBFVBenchSet for GBFVN14Base2K17Set {
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_BASE2K_17;
 }
 
-/// [`GBFVBootstrappingPreset::N14_NTT`], for the NTT backends.
-pub struct GBFVNttSet;
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`], of 47-bit digits, for a backend serving them at
+/// degree `2^14`.
+pub struct GBFVN14Base2K47Set;
 
-impl GBFVBenchSet for GBFVNttSet {
-    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_NTT;
+impl GBFVBenchSet for GBFVN14Base2K47Set {
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_BASE2K_47;
 }
 
 /// The backend a GBFV bootstrapping runner asks for.
@@ -86,7 +87,6 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + GBFVLinearTransformationOps<BE>
     + GBFVPolynomialEvaluationOps<BE>
     + GBFVPolynomialPreparedFactory<BE>
-    + GBFVMulOps<BE>
     + GBFVBootstrappingOps<BE>
     + GBFVInnerProductOps<BE>
     + GBFVScaledTraceOps<BE>
@@ -103,7 +103,6 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + GBFVLinearTransformationOps<BE>
         + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
-        + GBFVMulOps<BE>
         + GBFVBootstrappingOps<BE>
         + GBFVInnerProductOps<BE>
         + GBFVScaledTraceOps<BE>
@@ -504,12 +503,12 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
         Some(InnerProduct) => "gbfv_inner_product",
         Some(ScaledTrace) => "gbfv_scaled_trace_assign",
         Some(Polynomial) => "gbfv_polynomial_eval",
-        Some(StcMultiplier | CtsMultiplier) => "gbfv_mul_pt_assign",
+        Some(step @ (StcMultiplier | CtsMultiplier)) => panic!("{step} is not a step of the swept sets"),
     }
 }
 
-/// The GBFV bootstrapping benchmarks on `BE`, on the parameter set `S` ([`GBFVMagmaSet`], or
-/// [`GBFVNttSet`] on an NTT backend): `gbfv_bootstrap` and the operation of each of its steps,
+/// The GBFV bootstrapping benchmarks on `BE`, on the parameter set `S` ([`GBFVN14Base2K17Set`], or
+/// [`GBFVN14Base2K47Set`] on a backend serving its digits): `gbfv_bootstrap` and the operation of each of its steps,
 /// each over the points of [`default_bench_params_gbfv_bootstrapping`] on `S` it times.
 pub fn bench_gbfv_bootstrapping<BE, S>(c: &mut Criterion<WallTime>)
 where

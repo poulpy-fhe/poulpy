@@ -15,7 +15,7 @@ enable-core = []
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-ckks = ["dep:poulpy-ckks", "enable-core"]
 enable-mhe = ["dep:poulpy-mhe", "enable-core"]
-# Registers the GBFV encoding and grid hooks and every reference family on the portable backend types.
+# Registers the GBFV encoding hooks and every reference family on the portable backend types.
 enable-gbfv = ["dep:poulpy-gbfv", "enable-core"]
 
 [dependencies]

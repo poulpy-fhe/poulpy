@@ -19,7 +19,7 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
     fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
-        x_infos: &A,
+        a_infos: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod_infos: &M,
         tsk: &T,
@@ -30,13 +30,13 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, x_infos, poly, ptxt_mod_infos, tsk)
+        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, a_infos, poly, ptxt_mod_infos, tsk)
     }
 
     fn gbfv_polynomial_eval<D, A, H>(
         &self,
         res: &mut D,
-        x: &A,
+        a: &A,
         poly: &GBFVPolynomialPrepared<BE>,
         ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
         tsk: &H,
@@ -47,7 +47,7 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval(self, res, x, poly, ptxt_mod, tsk, scratch)
+        BE::gbfv_polynomial_eval(self, res, a, poly, ptxt_mod, tsk, scratch)
     }
 }
 
@@ -59,11 +59,11 @@ where
         + GLWEPlaintextAlloc
         + GBFVPlaintextScaledBytesOf<BE>,
 {
-    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, ptxt_mod_infos: &M) -> usize
+    fn gbfv_polynomial_prepare_host_tmp_bytes<M>(&self, coeffs: &[IBig], ptxt_mod_infos: &M) -> usize
     where
         M: GBFVPlaintextModulusPreparedInfos,
     {
-        BE::gbfv_polynomial_prepare_host_tmp_bytes(self, ptxt_mod_infos)
+        BE::gbfv_polynomial_prepare_host_tmp_bytes(self, coeffs, ptxt_mod_infos)
     }
 
     fn gbfv_polynomial_prepare_host<P>(

@@ -353,8 +353,8 @@ pub(crate) fn log2(x: &UBig) -> f64 {
     (top as f64).log2() + shift as f64
 }
 
-/// Magma's constant of the diagonal `e` for the giant `g`, both Galois elements as core holds
-/// them, `sigma_g^-1(Flatten(c_e, sigma_e(dm)))`, `c_e` the encoded and folded diagonal at the
+/// The constant of the diagonal `e` for the giant `g`, both Galois elements as core holds
+/// them, `sigma_g^-1(flatten(c_e, sigma_e(dm)))`, `c_e` the encoded and folded diagonal at the
 /// degree `n = c_e.len()`, `dm` the defining modulus, or the centered residue modulo `q` without
 /// one. As `sigma(Flatten(x, dm)) = Flatten(sigma(x), sigma(dm))`, it is computed by flattening
 /// modulo `dm` itself: `sigma_(g^-1 e)(Flatten(sigma_e^-1(c_e), dm))`.

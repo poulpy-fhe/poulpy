@@ -19,7 +19,7 @@ use crate::{
     oep::GBFVEncryptionImpl,
     test_suite::helpers::{
         Host, TestLayouts, TestModuli,
-        encoding::{EncodingTestOps, magma_modulus},
+        encoding::{EncodingTestOps, binomial_modulus},
         encryption::{CT_BASE2K, CT_K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, noise_budget},
     },
 };
@@ -89,7 +89,7 @@ where
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x06);
     let n: usize = module.n();
-    let ptxt_mod: GBFVPlaintextModulus = magma_modulus();
+    let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let (pt, _) = module.flattened_plaintext(&ptxt_mod, &Host::pseudo_random(n, 1, 20));
     let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &layout, pt.encoded_k());

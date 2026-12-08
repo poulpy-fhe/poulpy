@@ -31,7 +31,7 @@ struct PolynomialCase {
 /// cases of the noise suite: the digit removal polynomial, odd, and it plus 7, of full parity,
 /// each alone and composed with a ring element, under the BFV modulus `t = p^2` and the GBFV
 /// modulus `t = (X^32 - 2)^2`, and the odd one composed with a ring element with a precision drop
-/// of 4 bits. Each backend builds the plaintext fixtures and precomputes the polynomial from the
+/// of 4 bits, whose digits differ from those of the same evaluation without a drop. Each backend builds the plaintext fixtures and precomputes the polynomial from the
 /// same host values; the ciphertext is encrypted and the tensor key generated once per modulus,
 /// on the reference, and transferred to the tested backend, which prepares its own: the test is
 /// independent of encryption, so it runs under
@@ -90,6 +90,8 @@ where
         let tsk_ref = module_ref.tensor_key_raw(&layout, 1, POLY_K + plain.prepared.t_k().as_usize());
         let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
         let tsk_test = module_test.transfer_tensor_key::<BR>(&tsk_ref);
+        // The reference's output of each case without a drop, which the same case with one must differ from.
+        let mut undropped: Vec<(PolynomialCase, CiphertextState)> = Vec::new();
         for (case, form) in [
             ((0, false, Parity::Odd, 0), "digit removal, odd"),
             ((7, false, Parity::Full, 0), "digit removal plus 7, full parity"),
@@ -109,11 +111,23 @@ where
                 got_ref.noise().is_none(),
                 "{label}, {form}: the reference output carries a noise estimate"
             );
+            let state_ref: CiphertextState = CiphertextState::of::<BR>(&got_ref);
             assert!(
-                CiphertextState::of::<BR>(&got_ref)
-                    == CiphertextState::of::<BT>(&evaluated(module_test, (t0, t, seed), case, &ct_test, &tsk_test, 0x77)),
+                state_ref == CiphertextState::of::<BT>(&evaluated(module_test, (t0, t, seed), case, &ct_test, &tsk_test, 0x77)),
                 "{label}, {form}: polynomial evaluation differs between the backends"
             );
+            if case.drop == 0 {
+                undropped.push((case, state_ref));
+            } else {
+                let (_, without) = undropped
+                    .iter()
+                    .find(|(other, _)| other.constant == case.constant && other.el == case.el && other.parity == case.parity)
+                    .expect("each case with a drop follows the same case without one");
+                assert!(
+                    state_ref != *without,
+                    "{label}, {form}: the reference ignores the drop, its digits are those without one"
+                );
+            }
         }
     }
 }

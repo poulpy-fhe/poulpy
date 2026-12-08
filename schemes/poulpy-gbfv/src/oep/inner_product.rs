@@ -1,11 +1,8 @@
 use anyhow::Result;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
-use poulpy_hal::layouts::{Module, ScratchArena};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::{
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
-    oep::GBFVGridImpl,
-};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid};
 
 /// Backend contract of [`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps).
 ///
@@ -18,7 +15,7 @@ use crate::{
 /// [`Self::gbfv_inner_product_tmp_bytes`] a bound that covers the body, and refuse as the
 /// reference does. The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GBFVInnerProductImpl: GBFVGridImpl {
+pub unsafe trait GBFVInnerProductImpl: Backend<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_inner_product`]; may report less than the reference, never
     /// less than the body takes.
     fn gbfv_inner_product_tmp_bytes<R, A, K1, K2>(

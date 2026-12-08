@@ -50,7 +50,8 @@ use crate::layouts::{
 ///
 /// # Errors
 ///
-/// The preparation refuses, before writing, a plaintext modulus not prepared, a plaintext it
+/// Every refusal comes before the first write, so that `res` is left untouched. The
+/// preparation refuses, before writing, a plaintext modulus not prepared, a plaintext it
 /// is not prepared for (wider than its `pt_k`, of another `base2k` than its ciphertext
 /// layout, or of a degree that does not divide its ciphertext degree), a prepared plaintext
 /// allocated for another layout than it
@@ -240,6 +241,8 @@ where
         GBFVRightOperandPrepared::alloc_from_infos(self, infos)
     }
 
+    /// Bytes of the right operand [`Self::gbfv_right_operand_prepared_alloc_from_infos`]
+    /// allocates for the layout of `infos`.
     fn gbfv_right_operand_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
     where
         A: GBFVPlaintextModulusPreparedInfos,
@@ -265,6 +268,11 @@ where
     /// `base2k` `ptxt_mod` serves and any precision. As in encryption, `pt` may be any
     /// representative at most `pt_k` bits wide, of a degree dividing the ciphertext degree,
     /// standing for its embedding `X -> X^(N/n)`. `res` records `t`.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, on the operands the preparation refuses
+    /// ([`GBFVMulOps`](GBFVMulOps#errors)).
     fn gbfv_right_operand_prepare<P>(
         &self,
         res: &mut GBFVRightOperandPrepared<BE>,
@@ -288,6 +296,11 @@ where
     /// plaintext. `pt` is a [`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled) or one
     /// carved from an arena ([`GBFVPlaintextScaledViewMut`](crate::layouts::GBFVPlaintextScaledViewMut)).
     /// `res` records `t`.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, on the operands the preparation of a
+    /// scaled plaintext refuses ([`GBFVMulOps`](GBFVMulOps#errors)).
     fn gbfv_right_operand_prepare_scaled<P>(
         &self,
         res: &mut GBFVRightOperandPrepared<BE>,
@@ -316,6 +329,9 @@ where
         GBFVLeftOperandPrepared::alloc_from_infos(self, ct_infos, ptxt_mod_infos)
     }
 
+    /// Bytes of the left operand [`Self::gbfv_left_operand_prepared_alloc_from_infos`] allocates
+    /// for a ciphertext of the layout of `ct_infos` and the plaintext modulus prepared as
+    /// `ptxt_mod_infos` (or its layout).
     fn gbfv_left_operand_prepared_bytes_of_from_infos<C, P>(&self, ct_infos: &C, ptxt_mod_infos: &P) -> usize
     where
         C: GLWEInfos,
@@ -342,6 +358,11 @@ where
     /// arena, as a factor of ciphertext multiplications: `t a 2^-t_k`, prepared once as a
     /// convolution operand, with `ptxt_mod` prepared for the degree and `base2k` of `a`. `res`
     /// records `t`.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, on the operands the preparation of a
+    /// ciphertext refuses ([`GBFVMulOps`](GBFVMulOps#errors)).
     fn gbfv_left_operand_prepare<R, A>(
         &self,
         res: &mut R,

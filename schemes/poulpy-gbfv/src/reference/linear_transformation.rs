@@ -1,6 +1,6 @@
 //! The evaluation of GBFV linear transformations, composed of core operations.
 //!
-//! A map is one core BSGS transform of integer constants, in Magma's schedule, whose steps
+//! A map is one core BSGS transform of integer constants, in a baby-step giant-step schedule, whose steps
 //! include the automorphisms `X -> X^(-5^j)` and `X -> X^-1`. Each constant `c` is stored as
 //! `c 2^-k_c` at the width `k_c` of the map, and every product is taken at the offset `k_c`,
 //! which multiplies the ciphertext by `c` exactly, as a GBFV plaintext multiplication does.
@@ -11,9 +11,8 @@ use poulpy_core::{
     GLWELinearTransformationOps, ScratchArenaTakeGLWELinearTransformationBabySteps,
     api::{GLWELinearTransformationBabyStepsBytesOf, GLWEPlaintextBytesOf},
     layouts::{
-        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWEPlaintextLayout, GLWEToBackendMut, GetAutomorphismKey, GetTensorKey,
-        LWEInfos, LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationPlan,
-        galois_is_identity, galois_of_rotation,
+        Base2K, GGLWEInfos, GGLWELayout, GLWEInfos, GLWEPlaintextLayout, GetAutomorphismKey, GetTensorKey, LWEInfos,
+        LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep, LinearTransformationPlan,
     },
 };
 use poulpy_hal::{
@@ -21,22 +20,30 @@ use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScratchArena, Standard},
 };
 
-use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
-    GBFVPlaintextViewMut, ScratchArenaTakeGBFVPlaintext,
-    coeffs::upload_coeffs,
-    linear_transformation_prepared::constant_layout,
-    validation::{
-        check_automorphism_key, check_linear_transformation_operands, check_linear_transformation_prepare_operands, check_scratch,
+use crate::{
+    layouts::{
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+        GBFVPlaintextViewMut, ScratchArenaTakeGBFVPlaintext,
+        linear_transformation_prepared::constant_layout,
+        validation::{
+            check_automorphism_key, check_linear_transformation_operands, check_linear_transformation_prepare_operands,
+            check_scratch,
+        },
     },
+    reference::host::{HostPlaintexts, staged_bytes},
 };
+
+/// The number of constants of `map`, one per diagonal of its schedule.
+fn constant_count(map: &GBFVLinearTransformation) -> usize {
+    map.transform().giant_steps.iter().map(|gs| gs.diagonals.len()).sum()
+}
 
 /// Reference bodies of [`GBFVLinearTransformationImpl`](crate::oep::GBFVLinearTransformationImpl), which
 /// [`impl_gbfv_linear_transformation_reference_full!`](crate::impl_gbfv_linear_transformation_reference_full)
 /// forwards to; an override reproduces them bit for bit.
 pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN + Sized {
-    /// Scratch of [`Self::gbfv_linear_transformation_prepare_host_reference`]: the staging
-    /// plaintext of a constant beside core's preparation of it.
+    /// Scratch of [`Self::gbfv_linear_transformation_prepare_host_reference`]: the staged
+    /// plaintexts of every constant of `map` beside core's preparation of one.
     fn gbfv_linear_transformation_prepare_host_tmp_bytes_reference(&self, map: &GBFVLinearTransformation, base2k: Base2K) -> usize
     where
         Self: GLWELinearTransformationOps<BE> + GLWEPlaintextBytesOf<BE>,
@@ -45,16 +52,15 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             return 0;
         }
         let constant: GLWEPlaintextLayout = constant_layout(map, base2k);
-        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(&constant))
-            .checked_add(self.glwe_linear_transformation_rhs_prepare_tmp_bytes(&constant))
+        staged_bytes::<BE>(std::iter::repeat_n(constant, constant_count(map)))
+            .and_then(|staged| staged.checked_add(self.glwe_linear_transformation_rhs_prepare_tmp_bytes(&constant)))
             .expect("gbfv linear transformation: scratch size overflows usize")
     }
 
-    /// Uploads every constant of `map` at the width of `res`, one at a time into one staging
-    /// plaintext from the arena, and prepares it into its slot of the transform of `res`,
-    /// allocated on the schedule of `map`, with core's `glwe_linear_transformation_rhs_prepare`
-    /// of a transformation of that one diagonal. Refuses, before writing, a `res` allocated for
-    /// another map.
+    /// Uploads every constant of `map` at the width of `res` in one transfer, staged into the
+    /// arena in the schedule of `map`, and prepares them into the transform of `res`, allocated
+    /// on that schedule, with one core `glwe_linear_transformation_rhs_prepare` of the staged
+    /// transformation. Refuses, before writing, a `res` allocated for another map.
     fn gbfv_linear_transformation_prepare_host_reference(
         &self,
         res: &mut GBFVLinearTransformationPrepared<BE>,
@@ -73,37 +79,41 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
             scratch.available(),
         )?;
         let lt: &LinearTransformation<Vec<IBig>> = map.transform();
-        let (staged, mut rest) = scratch
-            .borrow()
-            .take_gbfv_plaintext_scratch(map.n().into(), base2k, res.width());
-        let mut one: LinearTransformation<GBFVPlaintextViewMut<'_, BE>> = LinearTransformation {
-            baby_galois: Vec::with_capacity(2),
-            giant_steps: vec![LinearTransformationGiantStep {
-                galois: galois_of_rotation(0),
-                diagonals: vec![LinearTransformationDiagonal {
-                    baby_galois: galois_of_rotation(0),
-                    plaintext: staged,
-                }],
-            }],
+        let constant: GLWEPlaintextLayout = constant_layout(map, base2k);
+        let mut host: HostPlaintexts = HostPlaintexts::new(
+            staged_bytes::<BE>(std::iter::repeat_n(constant, constant_count(map)))
+                .expect("gbfv linear transformation: scratch size overflows usize"),
+        );
+        for d in lt.giant_steps.iter().flat_map(|gs| &gs.diagonals) {
+            host.push::<BE>(&constant, &d.plaintext);
+        }
+        host.upload(scratch);
+        // The staged constants, carved in the staging order, in the schedule of `map`.
+        let mut arena: ScratchArena<'_, BE> = scratch.borrow();
+        let mut giant_steps: Vec<LinearTransformationGiantStep<GBFVPlaintextViewMut<'_, BE>>> =
+            Vec::with_capacity(lt.giant_steps.len());
+        for gs in &lt.giant_steps {
+            let mut diagonals: Vec<LinearTransformationDiagonal<GBFVPlaintextViewMut<'_, BE>>> =
+                Vec::with_capacity(gs.diagonals.len());
+            for d in &gs.diagonals {
+                let (plaintext, rest) = arena.take_gbfv_plaintext_scratch(constant.n, constant.base2k, constant.k);
+                arena = rest;
+                diagonals.push(LinearTransformationDiagonal {
+                    baby_galois: d.baby_galois,
+                    plaintext,
+                });
+            }
+            giant_steps.push(LinearTransformationGiantStep {
+                galois: gs.galois,
+                diagonals,
+            });
+        }
+        let staged: LinearTransformation<GBFVPlaintextViewMut<'_, BE>> = LinearTransformation {
+            baby_galois: lt.baby_galois.clone(),
+            giant_steps,
             rotations: lt.rotations,
         };
-        for gs in &lt.giant_steps {
-            for d in &gs.diagonals {
-                one.baby_galois.clear();
-                one.baby_galois.push(galois_of_rotation(0));
-                if !galois_is_identity(d.baby_galois) {
-                    one.baby_galois.push(d.baby_galois);
-                }
-                let step: &mut LinearTransformationGiantStep<GBFVPlaintextViewMut<'_, BE>> = &mut one.giant_steps[0];
-                step.galois = gs.galois;
-                step.diagonals[0].baby_galois = d.baby_galois;
-                upload_coeffs::<BE>(
-                    &mut GLWEToBackendMut::<BE>::to_backend_mut(&mut step.diagonals[0].plaintext),
-                    &d.plaintext,
-                );
-                self.glwe_linear_transformation_rhs_prepare(&mut res.transform, &one, &mut rest.borrow());
-            }
-        }
+        self.glwe_linear_transformation_rhs_prepare(&mut res.transform, &staged, &mut arena);
         Ok(())
     }
 

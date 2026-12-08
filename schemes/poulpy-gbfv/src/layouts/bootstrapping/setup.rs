@@ -1,5 +1,5 @@
-//! The setup of GBFV bootstrapping: the material Magma's `RingBootstrappingSetup` and
-//! `FieldBootstrappingSetup` precompute, without the keys.
+//! The setup of GBFV bootstrapping: the material ring and field bootstrapping precompute,
+//! without the keys.
 
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
@@ -33,10 +33,10 @@ use crate::{
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
         GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
         GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, ScratchArenaTakeGBFVPlaintext,
-        coeffs::upload_coeffs, layout_at, validation::check_scratch,
+        coeffs::upload_coeffs_host, layout_at, validation::check_scratch,
     },
     numerics::poly_centered,
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::GBFVEncodingImpl,
 };
 
 /// The variant of GBFV bootstrapping, with the parameters only it takes.
@@ -45,7 +45,7 @@ pub enum GBFVBootstrappingVariant {
     /// Ring bootstrapping, eprint 2025/1104: digit extraction modulo `p^2` with the lowest digit
     /// removal polynomial, evaluated under `t^2`.
     Ring {
-        /// Whether every SlotToCoeff stage runs at the start, Magma's `stc_first`. Otherwise
+        /// Whether every SlotToCoeff stage runs at the start. Otherwise
         /// the leading stages that keep the information in place (their factors together at
         /// most `log2(nb_slots)`) run at the end, after the digit extraction.
         stc_first: bool,
@@ -55,9 +55,9 @@ pub enum GBFVBootstrappingVariant {
     /// `[0, lut.len())`, `lut.len()` the auxiliary modulus, and the bootstrapping maps `m` to
     /// `lut[m]`; the identity table removes the noise only.
     Field {
-        /// The lookup table, Magma's `lut`, its length the auxiliary modulus.
+        /// The lookup table, its length the auxiliary modulus.
         lut: Vec<UBig>,
-        /// The symmetry of the table, Magma's `is_structured_lut`.
+        /// The symmetry of the table.
         symmetry: LutSymmetry,
     },
 }
@@ -77,11 +77,10 @@ impl fmt::Debug for GBFVBootstrappingVariant {
     }
 }
 
-/// The parameters of [`GBFVBootstrappingSetup`], Magma's arguments of `RingBootstrappingSetup`
-/// and `FieldBootstrappingSetup` other than the secret and `t`.
+/// The parameters of [`GBFVBootstrappingSetup`] other than the secret and `t`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingParams {
-    /// The degree of the subring bootstrapping works in, Magma's `conductor / 2`: a power of two
+    /// The degree of the subring bootstrapping works in, half its conductor: a power of two
     /// at least the degree of `t` and at most the encoder's. It has `dim / t.n()` slots.
     pub dim: usize,
     /// The SlotToCoeff group sizes, in evaluation order (see
@@ -89,9 +88,9 @@ pub struct GBFVBootstrappingParams {
     pub stc_decomposition: Vec<usize>,
     /// The CoeffToSlot group sizes, in evaluation order.
     pub cts_decomposition: Vec<usize>,
-    /// The bound `B` of the noise the digit extraction removes, `[-B, B]`, Magma's `K`.
+    /// The bound `B` of the noise the digit extraction removes, `[-B, B]`.
     pub noise_bound: usize,
-    /// The Hamming weight of the sparse secret of the encapsulation keys, Magma's `sparse_h`:
+    /// The Hamming weight of the sparse secret of the encapsulation keys:
     /// [`generate_keys`](GBFVBootstrappingSetup::generate_keys) samples it at this weight.
     pub sparse_hamming_weight: usize,
     /// The variant and its own parameters.
@@ -112,12 +111,12 @@ pub struct GBFVBootstrappingParams {
 /// prepared on the full schedule, or any schedule of the caller's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
-    /// The precision of the sparse ciphertext of the inner product, Magma's `sparse_q =
-    /// 2^sparse_k`: it must exceed `log2(M)`, `M` the modulus the inner product rounds to, with
+    /// The precision of the sparse ciphertext of the inner product, of modulus `2^sparse_k`: it
+    /// must exceed `log2(M)`, `M` the modulus the inner product rounds to, with
     /// the margin of the error of the sparse ciphertext, and the `dense_to_sparse` key covers it.
     pub sparse_k: TorusPrecision,
     /// The precision the input is switched down to first, at which the SlotToCoeff stages
-    /// before the inner product run: Magma's switch to `sparse_q`, moved before them. The inner
+    /// before the inner product run: the switch to `2^sparse_k`, moved before them. The inner
     /// product reads only `sparse_k` bits of its input.
     pub leading_k: TorusPrecision,
     /// The precision of the output of each CoeffToSlot stage, in evaluation order.
@@ -196,8 +195,7 @@ impl GBFVBootstrappingPolynomial {
     }
 }
 
-/// The precomputed material of GBFV bootstrapping, on the host, without the keys: Magma's
-/// `RingBootstrappingSetup` and `FieldBootstrappingSetup` up to the key generation.
+/// The precomputed material of ring and field bootstrapping, on the host, without the keys.
 ///
 /// With `t` of degree `n_t` and the `nb_slots = dim / n_t` slots of the subring of degree
 /// `dim`, it holds:
@@ -368,7 +366,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
         )?;
 
         // Without `stc_first`, the leading SlotToCoeff stages whose factors together keep the
-        // information in place run at the end: Magma's `stc_first_index - 1`.
+        // information in place run at the end.
         let log_nb_slots: usize = nb_slots.trailing_zeros() as usize;
         let stc_deferred: usize = match params.variant {
             GBFVBootstrappingVariant::Ring { stc_first: false } => params
@@ -529,7 +527,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
 
 impl<BE> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVLinearTransformationOps<BE>
         + GBFVLinearTransformationPreparedFactory<BE>
         + GBFVPolynomialEvaluationOps<BE>
@@ -599,7 +597,7 @@ where
             .fold(module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(layout), usize::max)
             .max(
                 module
-                    .gbfv_polynomial_prepare_host_tmp_bytes(layout)
+                    .gbfv_polynomial_prepare_host_tmp_bytes(&self.polynomial.coeffs, layout)
                     .checked_add(el)
                     .expect("gbfv bootstrapping setup preparation: scratch size overflows usize"),
             )
@@ -669,7 +667,7 @@ where
                 let (mut pt, mut rest) = scratch
                     .borrow()
                     .take_gbfv_plaintext_scratch(layout.n, layout.base2k, layout.k);
-                upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), el);
+                upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), el);
                 module.gbfv_polynomial_prepare_host(&mut polynomial, &self.polynomial.coeffs, Some(&pt), &ptxt_mod, &mut rest)?;
             }
             _ => module.gbfv_polynomial_prepare_host(
@@ -707,7 +705,7 @@ where
                             scratch
                                 .borrow()
                                 .take_gbfv_plaintext_scratch(pt_layout.n, pt_layout.base2k, pt_layout.k);
-                        upload_coeffs::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), constant);
+                        upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), constant);
                         module.gbfv_right_operand_prepare(&mut prepared, &pt, &ptxt_mod, &mut rest)?;
                         Ok(prepared)
                     })
@@ -723,7 +721,7 @@ where
             moduli: self.moduli.clone(),
             params: self.params.clone(),
             nb_slots: self.nb_slots,
-            grid: GBFVGrid::new(module, grid_modulus, ct_infos.base2k(), ct_infos.k())?,
+            grid: GBFVGrid::new_host(module, grid_modulus, ct_infos.base2k(), ct_infos.k())?,
             stc_maps,
             cts_maps,
             stc_deferred: self.stc_deferred,
@@ -742,7 +740,7 @@ where
 /// polynomial and its plaintext modulus on the backend, and the grid of the inner product,
 /// with the moduli, shared with the setup, and the Galois elements of the automorphism keys
 /// the bootstrapping needs at that degree.
-pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
+pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl> {
     moduli: Arc<GBFVBootstrappingModuli<BE>>,
     params: GBFVBootstrappingParams,
     nb_slots: usize,
@@ -759,7 +757,7 @@ pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl + GBFVGridImpl> {
     levels: GBFVBootstrappingLevels,
 }
 
-impl<BE: GBFVEncodingImpl + GBFVGridImpl> fmt::Debug for GBFVBootstrappingSetupPrepared<BE> {
+impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingSetupPrepared<BE> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GBFVBootstrappingSetupPrepared")
             .field("moduli", &self.moduli)
@@ -776,7 +774,7 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> fmt::Debug for GBFVBootstrappingSetupP
     }
 }
 
-impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
+impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetupPrepared<BE> {
     /// The plaintext moduli and their batch encoder.
     pub fn moduli(&self) -> &Arc<GBFVBootstrappingModuli<BE>> {
         &self.moduli
@@ -826,13 +824,13 @@ impl<BE: GBFVEncodingImpl + GBFVGridImpl> GBFVBootstrappingSetupPrepared<BE> {
     }
 
     /// [`GBFVBootstrappingSetup::stc_multiplier`] prepared as the multiplier of the ciphertexts
-    /// under `p`, Magma's `MulConstant` after SlotToCoeff when there is no stage to fold it into.
+    /// under `p`, multiplied in after SlotToCoeff when there is no stage to fold it into.
     pub fn stc_multiplier(&self) -> Option<&GBFVRightOperandPrepared<BE>> {
         self.stc_multiplier.as_ref()
     }
 
     /// [`GBFVBootstrappingSetup::cts_multiplier`] prepared as the multiplier of the ciphertexts
-    /// under `p^2` (ring bootstrapping) or `p` (field bootstrapping), Magma's `MulConstant` after
+    /// under `p^2` (ring bootstrapping) or `p` (field bootstrapping), multiplied in after
     /// CoeffToSlot when there is no stage to fold it into.
     pub fn cts_multiplier(&self) -> Option<&GBFVRightOperandPrepared<BE>> {
         self.cts_multiplier.as_ref()

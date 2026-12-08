@@ -1,47 +1,16 @@
-//! Parameter sets of GBFV bootstrapping at `N = 2^14`, Magma's (`Crypto/Params.m`,
-//! `Bootstrapping/Ring_bootstrapping_test.m`): the whole ring of degree `2^14`, the plaintext
-//! modulus `t = X^2048 - 4`, SlotToCoeff and CoeffToSlot in the stages `[5, 5, 4]` and
-//! `[4, 5, 5]`, the noise bound `K = 15` of the digit extraction and secrets of Hamming weight
-//! 1024 and 32.
+//! Parameter sets of GBFV bootstrapping ([`GBFVBootstrappingPreset`]).
 //!
-//! Every set keeps 128 bits of security against core's table ([`RlweParams`](poulpy_core::security::RlweParams)):
-//! [`GBFVBootstrappingPreset::keys_layout`] checks the ciphertexts and every key under the dense
-//! secret, within 423 bits, and the dense-to-sparse key under the sparse one, within 62
-//! (rlwe-params v0.3.0).
-//!
-//! # Precision schedules
-//!
-//! [`GBFVBootstrappingPreset::levels`] is the schedule the library calibrated
-//! ([`GBFVBootstrappingSetup::calibrate_levels`], five seeds, 1 bit per point, 2026-12-02), and
-//! [`GBFVBootstrappingPreset::worst_case_budget`] the lowest noise budget of its seeds without a
-//! schedule. In limbs of the set's `base2k`, the drop in bits:
-//!
-//! | Set | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
-//! |---|---|---|---|---|---|---|
-//! | `N14_MAGMA`, 17 bits out of 19 limbs | ring | 3 | 17, 16, 16 | 16 (16) | 9, 9 | 129.1 |
-//! | | field | 3 | 18, 17, 17 | 17 (12) | | 170.1 |
-//! | `N14_NTT`, 47 bits out of 7 limbs | ring | 2 | 7, 6, 6 | 6 (16) | 4, 4 | 130.9 |
-//! | | field | 2 | 7, 7, 7 | 6 (12) | | 171.5 |
-//!
-//! The leading precision is the floor of the calibration: the 50 bits the inner product reads,
-//! or the whole limbs covering them.
-//!
-//! The test suite also reads two insecure sets at `N = 2^9`, `t = X^32 - 2` and ciphertexts of 19
-//! limbs of 17 bits, whose keys take digits of one limb: 4 slots in the subring of degree 64
-//! (stages `[1, 1, 2]` and `[2, 1, 1]`) and one slot in the subring of degree 16, calibrated the
-//! same way:
-//!
-//! | Set | Bootstrapping | Leading | CoeffToSlot | Polynomial (drop) | Deferred | Worst case |
-//! |---|---|---|---|---|---|---|
-//! | 4 slots | ring | 5 | 17, 17, 17 | 17 (8) | 13, 13 | 202.7 |
-//! | | field | 9 | 18, 19, 18 | 18 (8) | | 229.3 |
-//! | one slot | ring | 5 | | 18 (8) | | 222.3 |
-//! | | field | 5 | | 19 (8) | | 236.8 |
-//!
-//! Their leading precision is the floor, the 85 bits the inner product reads, but for field
-//! bootstrapping with 4 slots, whose leading precision moves the budget by about the tolerance.
+//! Every set validates its key layouts against core's security table
+//! ([`GBFVBootstrappingPreset::keys_layout`]) and carries the precision schedules the library
+//! calibrated for it ([`GBFVBootstrappingPreset::levels`]): those of
+//! [`GBFVBootstrappingSetup::calibrate_levels`] over five seeds at 1 bit per point, measured on
+//! 2026-12-02, with the lowest noise budget its seeds left without a schedule
+//! ([`GBFVBootstrappingPreset::worst_case_budget`]). The leading precision of each schedule is the
+//! floor of the calibration, the whole limbs covering the bits the inner product reads, but for
+//! field bootstrapping on the insecure test set of 4 slots, whose leading precision moves the
+//! budget by about the tolerance of the calibration.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result};
 use poulpy_core::{
     Distribution,
     layouts::{
@@ -59,10 +28,10 @@ use crate::{
         GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVPlaintextModulus,
         GBFVPlaintextModulusPreparedInfos,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::GBFVEncodingImpl,
 };
 
-/// The digit width of the ciphertexts and keys of [`GBFVBootstrappingPreset::N14_MAGMA`].
+/// The digit width of the ciphertexts and keys of [`GBFVBootstrappingPreset::N14_BASE2K_17`].
 const BOOT_BASE2K: usize = 17;
 
 /// The gadget digit width of the keys under the dense secret.
@@ -85,8 +54,8 @@ struct PresetSchedule {
 /// each key with a guard of one of its digits or of the width `*_aux`, and its calibrated
 /// precision schedules ([`Self::levels`]).
 ///
-/// [`Self::N14_MAGMA`] serves every backend; [`Self::N14_NTT`], of digits too wide for the FFT64
-/// backends, only the NTT backends.
+/// The `N = 2^14` sets differ by their digit width: [`Self::N14_BASE2K_17`] serves every backend,
+/// [`Self::N14_BASE2K_47`] a backend whose [`Module::max_base2k`] at that degree reaches 47 bits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GBFVBootstrappingPreset {
     name: &'static str,
@@ -116,17 +85,13 @@ pub struct GBFVBootstrappingPreset {
 }
 
 impl GBFVBootstrappingPreset {
-    /// Magma's parameters: 17-bit digits, which the FFT64 backends take at this degree (at most
-    /// 19 at a failure probability of `2^-128`), ciphertexts of 19 limbs (323 bits) in place of
-    /// Magma's `q = 2^420`, keys of 5 digits of 68 bits (Magma's `dnum = 5`) and a guard digit,
-    /// 408 bits within the 423 of the dense secret's 128-bit bound, the tensor key covering the
-    /// `k + t_k <= 340` bits of the products, a sparse ciphertext of 50 bits (Magma's
-    /// `sparse_q = 2^60`: the rounding to the grid of `p^2` multiplies its error, about `2^-42`,
-    /// by `p^2 ~ 2^32`) and its key of 5 digits of 10 bits and a 12-bit guard, the 62 bits of the
-    /// sparse secret's bound: digits narrower than the guard keep its key-switch noise below that
-    /// of digits as wide as it.
-    pub const N14_MAGMA: Self = Self {
-        name: "magma",
+    /// The whole ring of degree `2^14` under `t = X^2048 - 4`, on 17-bit digits, which every
+    /// backend takes at this degree at a failure probability of `2^-128`. The sparse ciphertext
+    /// of the inner product is 50 bits wide, as the rounding to the grid of `p^2 ~ 2^32`
+    /// multiplies its error, about `2^-42`, and its key takes digits narrower than its guard, so
+    /// that their key-switch noise stays below that of digits as wide as it.
+    pub const N14_BASE2K_17: Self = Self {
+        name: "n14_base2k_17",
         log_n: 14,
         t_exponent: 1 << 11,
         t_constant: 4,
@@ -165,15 +130,13 @@ impl GBFVBootstrappingPreset {
         secure: true,
     };
 
-    /// The parameters of the NTT backends: 47-bit digits (four 30-bit primes take up to 54 at
-    /// this degree and a failure probability of `2^-128`), ciphertexts of 329 bits in 7 limbs
-    /// instead of 19, keys of 7 digits of 47 bits and a tensor key of digits of 47 bits; the
-    /// sparse ciphertext and its key as [`Self::N14_MAGMA`]'s, the widest its 62-bit bound
-    /// allows. A bootstrapping leaves about the noise budget of [`Self::N14_MAGMA`], which
-    /// tracks the precision `k` (the worst cases of the schedules: 1 bit more for ring, 3 for
-    /// field).
-    pub const N14_NTT: Self = Self {
-        name: "ntt",
+    /// [`Self::N14_BASE2K_17`] on 47-bit digits, which a backend takes at this degree when its
+    /// [`Module::max_base2k`] reaches them: ciphertexts of 7 limbs instead of 19, keys of 7 digits
+    /// of one limb and a tensor key of digits of one limb, the sparse ciphertext and its key
+    /// unchanged, the widest the bound of the sparse secret allows. A bootstrapping leaves about
+    /// the noise budget of [`Self::N14_BASE2K_17`], which tracks the precision `k`.
+    pub const N14_BASE2K_47: Self = Self {
+        name: "n14_base2k_47",
         base2k: 47,
         k: 329,
         key_digit: 47,
@@ -197,7 +160,7 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 171.5,
         },
-        ..Self::N14_MAGMA
+        ..Self::N14_BASE2K_17
     };
 
     /// The insecure set of the test suite with 4 slots: `N = 2^9`, `t = X^32 - 2`, the subring of
@@ -307,8 +270,7 @@ impl GBFVBootstrappingPreset {
         TorusPrecision(self.sparse_k as u32)
     }
 
-    /// The plaintext modulus of the set, Magma's `t = X^2048 - 4` for the `N = 2^14` sets, in the
-    /// ring of degree `2^log_n`.
+    /// The plaintext modulus `t = X^e - c` of the set, in the ring of degree `2^log_n`.
     pub fn ptxt_mod(&self) -> GBFVPlaintextModulus {
         let mut coeffs: Vec<i64> = vec![0; 1 << self.log_n];
         coeffs[0] = -self.t_constant;
@@ -316,9 +278,8 @@ impl GBFVBootstrappingPreset {
         GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
     }
 
-    /// The parameters of the setup for `variant`: the set's subring and stages, every slot of the
-    /// ring and SlotToCoeff in the stages `[5, 5, 4]` and CoeffToSlot in `[4, 5, 5]` for the
-    /// `N = 2^14` sets.
+    /// The parameters of the setup for `variant`: the set's subring, stages, noise bound and
+    /// sparse Hamming weight.
     pub fn params(&self, variant: GBFVBootstrappingVariant) -> GBFVBootstrappingParams {
         GBFVBootstrappingParams {
             dim: self.dim,
@@ -366,7 +327,7 @@ impl GBFVBootstrappingPreset {
         prepared: &GBFVBootstrappingSetupPrepared<BE>,
     ) -> Result<GBFVBootstrappingKeysLayout>
     where
-        BE: GBFVEncodingImpl + GBFVGridImpl,
+        BE: GBFVEncodingImpl,
         Module<BE>: GBFVScaledTraceOps<BE>,
     {
         let galois: Vec<i64> = setup.galois_elements(module, self.layout().n);
@@ -421,18 +382,19 @@ impl GBFVBootstrappingPreset {
             let secrets: GBFVBootstrappingSecrets = self.secrets();
             layout
                 .validate_security_128(secrets.dense)
-                .map_err(|e| anyhow!("ciphertexts below 128 bits of security: {e}"))?;
+                .context("ciphertexts below 128 bits of security")?;
             keys_layout
                 .validate_security_128(secrets)
-                .map_err(|e| anyhow!("keys below 128 bits of security: {e}"))?;
+                .context("keys below 128 bits of security")?;
         }
         Ok(keys_layout)
     }
 
-    /// The calibrated precision schedule of ring (`ring`) or field bootstrapping on this set
-    /// (see the table of the [module](crate::presets::bootstrapping)).
-    pub fn levels(&self, ring: bool) -> GBFVBootstrappingLevels {
-        let schedule: &PresetSchedule = if ring { &self.ring } else { &self.field };
+    /// The calibrated precision schedule of `variant` on this set (see the table of the
+    /// [module](crate::presets::bootstrapping)). Ring bootstrapping is calibrated with its
+    /// deferred SlotToCoeff stages (`stc_first: false`), field bootstrapping whatever its table.
+    pub fn levels(&self, variant: &GBFVBootstrappingVariant) -> GBFVBootstrappingLevels {
+        let schedule: &PresetSchedule = self.schedule(variant);
         let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
         GBFVBootstrappingLevels {
             sparse_k: self.sparse_k(),
@@ -444,24 +406,35 @@ impl GBFVBootstrappingPreset {
         }
     }
 
-    /// The worst-case noise budget, in bits, the calibration of [`Self::levels`] measured without
-    /// a schedule: the lowest of its five seeds.
-    pub fn worst_case_budget(&self, ring: bool) -> f64 {
-        if ring { self.ring.worst_case } else { self.field.worst_case }
+    /// The worst-case noise budget, in bits, the calibration of [`Self::levels`] measured for
+    /// `variant` without a schedule: the lowest of its five seeds.
+    pub fn worst_case_budget(&self, variant: &GBFVBootstrappingVariant) -> f64 {
+        self.schedule(variant).worst_case
+    }
+
+    /// The calibrated schedule of `variant`.
+    fn schedule(&self, variant: &GBFVBootstrappingVariant) -> &PresetSchedule {
+        match variant {
+            GBFVBootstrappingVariant::Ring { .. } => &self.ring,
+            GBFVBootstrappingVariant::Field { .. } => &self.field,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use poulpy_core::CoreError;
+
     use super::*;
+    use crate::bootstrapping::LutSymmetry;
 
     /// Each set keeps 128 bits of security at its key shapes, and its schedules stay within the
     /// precision of its ciphertexts, above the bits the inner product reads.
     #[test]
     fn presets_are_secure_and_scheduled_within_their_precision() {
         for preset in [
-            GBFVBootstrappingPreset::N14_MAGMA,
-            GBFVBootstrappingPreset::N14_NTT,
+            GBFVBootstrappingPreset::N14_BASE2K_17,
+            GBFVBootstrappingPreset::N14_BASE2K_47,
             GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
             GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
         ] {
@@ -474,8 +447,16 @@ mod tests {
                 preset.name
             );
             assert!(preset.ptxt_mod().n() <= preset.dim, "{}: t lives in the subring", preset.name);
-            for ring in [true, false] {
-                let levels = preset.levels(ring);
+            let variants = [
+                GBFVBootstrappingVariant::Ring { stc_first: false },
+                GBFVBootstrappingVariant::Field {
+                    lut: Vec::new(),
+                    symmetry: LutSymmetry::None,
+                },
+            ];
+            for variant in &variants {
+                let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
+                let levels = preset.levels(variant);
                 assert_eq!(levels.sparse_k.as_usize(), preset.sparse_k);
                 let stages: usize = preset.cts_decomposition.len();
                 let deferred: usize = if ring { preset.ring.deferred.len() } else { 0 };
@@ -489,8 +470,37 @@ mod tests {
                     "{}: a precision of the schedule leaves [sparse_k, k]",
                     preset.name
                 );
-                assert!(preset.worst_case_budget(ring) > 100.0);
+                assert!(preset.worst_case_budget(variant) > 100.0);
             }
+        }
+    }
+
+    /// A set whose ciphertexts or keys exceed the bound of their secret is refused with core's
+    /// error intact beneath the context naming what fell below 128 bits, the ciphertexts first.
+    #[test]
+    fn keys_layout_refuses_shapes_above_the_security_bound() {
+        let base: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_BASE2K_17;
+        let cases = [
+            (
+                GBFVBootstrappingPreset { k: 1000, ..base },
+                "ciphertexts below 128 bits of security",
+            ),
+            (
+                GBFVBootstrappingPreset {
+                    key_digit: 100,
+                    key_aux: 100,
+                    ..base
+                },
+                "keys below 128 bits of security",
+            ),
+        ];
+        for (preset, message) in cases {
+            let err = preset.keys_layout_for(&[5, -1], TorusPrecision(17)).unwrap_err();
+            assert_eq!(err.to_string(), message);
+            assert!(
+                matches!(err.downcast_ref::<CoreError>(), Some(CoreError::SecurityBoundExceeded { .. })),
+                "{message}: core's error reaches the caller intact"
+            );
         }
     }
 }

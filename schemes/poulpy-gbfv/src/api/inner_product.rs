@@ -2,26 +2,23 @@
 
 use anyhow::Result;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
-use poulpy_hal::layouts::ScratchArena;
+use poulpy_hal::layouts::{Backend, ScratchArena};
 
-use crate::{
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
-    oep::GBFVGridImpl,
-};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid};
 
-/// The inner product of GBFV bootstrapping, Magma's `InnerProduct`: a ciphertext of `m` under the
+/// The inner product of GBFV bootstrapping: a ciphertext of `m` under the
 /// BFV modulus `p` becomes a nearly noiseless one of `p m + e'` under `M = p^2` (ring
 /// bootstrapping) or of `m + e'` under `M = p` (field bootstrapping), `M` the modulus of `grid`,
 /// with `e'` the small rounding error of a sparse secret.
 ///
-/// It runs Magma's steps with the sparse-secret encapsulation keys `dense_to_sparse` and
+/// It runs three steps with the sparse-secret encapsulation keys `dense_to_sparse` and
 /// `sparse_to_dense` of
 /// [`GBFVBootstrappingSetup::generate_keys`](crate::layouts::GBFVBootstrappingSetup::generate_keys):
 /// 1. the switch of `a` with `dense_to_sparse` into a sparse ciphertext of precision `sparse_k`,
-///    Magma's modulus switch to `sparse_q = 2^sparse_k` and key switch, the core key switch
-///    after the normalization of `a` at `sparse_k`;
-/// 2. its rounding to the grid of `M` into `res`, Magma's modulus switch to `M` and
-///    `ScaleAndRound`, which records `M` ([`GBFVGridOps`](crate::api::GBFVGridOps));
+///    a modulus switch to `2^sparse_k` and a key switch, the core key switch after the
+///    normalization of `a` at `sparse_k`;
+/// 2. its rounding to the grid of `M` into `res`, a modulus switch to `M` and a scaling back,
+///    which records `M` ([`GBFVGridOps`](crate::api::GBFVGridOps));
 /// 3. the switch of `res` back to the dense secret with `sparse_to_dense`.
 ///
 /// The rounding multiplies the error of the sparse ciphertext by `M`, so `sparse_k` must exceed
@@ -30,14 +27,15 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext records no plaintext modulus or one that is not an
+/// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext modulus or one that is not an
 /// integer `p` with `M = p` or `M = p^2`, the destination and the ciphertext differ in degree,
 /// `base2k` or rank, exceed the module degree or lie below the backend's minimum degree,
+/// the ciphertext's `base2k` is not the grid's, the destination is more precise than the grid,
 /// `sparse_k` is zero, a key does not cover its
 /// input (`dense_to_sparse` the ciphertext at the smaller of its precision and `sparse_k`,
 /// `sparse_to_dense` the destination) or has another degree, `base2k` or rank than the
 /// ciphertext, or `scratch` is below [`Self::gbfv_inner_product_tmp_bytes`].
-pub trait GBFVInnerProductOps<BE: GBFVGridImpl> {
+pub trait GBFVInnerProductOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_inner_product`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos`, the sparse precision `sparse_k` and keys of the
     /// layouts of `dense_to_sparse_infos` and `sparse_to_dense_infos`.

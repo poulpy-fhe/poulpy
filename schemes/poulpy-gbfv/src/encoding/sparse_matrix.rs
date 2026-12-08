@@ -5,6 +5,7 @@ use std::{
     fmt,
 };
 
+use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 
 use crate::numerics::reduce;
@@ -19,32 +20,46 @@ pub struct GBFVSparseMatrix {
 
 impl GBFVSparseMatrix {
     /// The zero matrix of size `dim` over `Z / modulus`.
-    pub fn new(dim: usize, modulus: &UBig) -> Self {
-        Self {
-            dim,
-            modulus: modulus.clone(),
-            entries: BTreeMap::new(),
-        }
+    ///
+    /// # Errors
+    ///
+    /// When `modulus` is zero.
+    pub fn new(dim: usize, modulus: &UBig) -> Result<Self> {
+        ensure!(*modulus != UBig::ZERO, "sparse matrix: the modulus must be positive");
+        Ok(Self::zero(dim, modulus))
     }
 
     /// The identity matrix of size `dim`.
-    pub fn identity(dim: usize, modulus: &UBig) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// When `modulus` is zero.
+    pub fn identity(dim: usize, modulus: &UBig) -> Result<Self> {
         Self::from_entries(dim, modulus, (0..dim).map(|i| (i, i, IBig::ONE)))
     }
 
     /// The matrix with the given entries, reduced modulo `modulus`; entries on one position
     /// add up.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When an entry lies outside the matrix.
-    pub fn from_entries(dim: usize, modulus: &UBig, entries: impl IntoIterator<Item = (usize, usize, IBig)>) -> Self {
-        let mut res: Self = Self::new(dim, modulus);
+    /// When `modulus` is zero or an entry lies outside the matrix.
+    pub fn from_entries(dim: usize, modulus: &UBig, entries: impl IntoIterator<Item = (usize, usize, IBig)>) -> Result<Self> {
+        let mut res: Self = Self::new(dim, modulus)?;
         for (row, col, value) in entries {
-            assert!(row < dim && col < dim, "sparse matrix entry outside the matrix");
+            ensure!(row < dim && col < dim, "sparse matrix: an entry lies outside the matrix");
             res.add_entry(row, col, reduce(&value, modulus));
         }
-        res
+        Ok(res)
+    }
+
+    /// The zero matrix of size `dim` over `Z / modulus`, `modulus` positive.
+    fn zero(dim: usize, modulus: &UBig) -> Self {
+        Self {
+            dim,
+            modulus: modulus.clone(),
+            entries: BTreeMap::new(),
+        }
     }
 
     pub(crate) fn add_entry(&mut self, row: usize, col: usize, value: UBig) {
@@ -73,25 +88,25 @@ impl GBFVSparseMatrix {
 
     /// The product `self rhs`.
     ///
-    /// # Panics
+    /// # Errors
     ///
     /// When the sizes or moduli differ.
-    pub fn mul(&self, rhs: &Self) -> Self {
-        assert!(
+    pub fn mul(&self, rhs: &Self) -> Result<Self> {
+        ensure!(
             self.dim == rhs.dim && self.modulus == rhs.modulus,
-            "sparse matrix product of different shapes"
+            "sparse matrix: the product's operands differ in size or modulus"
         );
         let mut rows: BTreeMap<usize, Vec<(usize, &UBig)>> = BTreeMap::new();
         for (&(row, col), value) in &rhs.entries {
             rows.entry(row).or_default().push((col, value));
         }
-        let mut res: Self = Self::new(self.dim, &self.modulus);
+        let mut res: Self = Self::zero(self.dim, &self.modulus);
         for (&(row, mid), a) in &self.entries {
             for &(col, b) in rows.get(&mid).map(Vec::as_slice).unwrap_or(&[]) {
                 res.add_entry(row, col, (a * b) % &self.modulus);
             }
         }
-        res
+        Ok(res)
     }
 
     /// The transpose.
@@ -109,7 +124,7 @@ impl GBFVSparseMatrix {
 
     /// `s self`.
     pub fn scale(&self, s: &UBig) -> Self {
-        let mut res: Self = Self::new(self.dim, &self.modulus);
+        let mut res: Self = Self::zero(self.dim, &self.modulus);
         for (&(row, col), value) in &self.entries {
             res.add_entry(row, col, (value * s) % &self.modulus);
         }
@@ -118,7 +133,7 @@ impl GBFVSparseMatrix {
 
     /// The block diagonal matrix `[a 0; 0 b]`.
     pub(crate) fn diagonal_join(a: &Self, b: &Self) -> Self {
-        let mut res: Self = Self::new(a.dim + b.dim, &a.modulus);
+        let mut res: Self = Self::zero(a.dim + b.dim, &a.modulus);
         for (&(row, col), value) in &a.entries {
             res.add_entry(row, col, value.clone());
         }
@@ -131,7 +146,7 @@ impl GBFVSparseMatrix {
     /// The block matrix `[a b; c d]` of four blocks of one size.
     pub(crate) fn blocks(a: &Self, b: &Self, c: &Self, d: &Self) -> Self {
         let h: usize = a.dim;
-        let mut res: Self = Self::new(2 * h, &a.modulus);
+        let mut res: Self = Self::zero(2 * h, &a.modulus);
         for (block, dr, dc) in [(a, 0, 0), (b, 0, h), (c, h, 0), (d, h, h)] {
             for (&(row, col), value) in &block.entries {
                 res.add_entry(row + dr, col + dc, value.clone());
@@ -141,9 +156,9 @@ impl GBFVSparseMatrix {
     }
 
     /// `self` repeated `repetition` times on the diagonal: the tensor product of the identity of
-    /// size `repetition` with `self`, Magma's `RepeatMatrix`.
+    /// size `repetition` with `self`.
     pub(crate) fn repeat(&self, repetition: usize) -> Self {
-        let mut res: Self = Self::new(self.dim * repetition, &self.modulus);
+        let mut res: Self = Self::zero(self.dim * repetition, &self.modulus);
         for k in 0..repetition {
             for (&(row, col), value) in &self.entries {
                 res.add_entry(row + k * self.dim, col + k * self.dim, value.clone());
@@ -153,9 +168,9 @@ impl GBFVSparseMatrix {
     }
 
     /// `self` interleaved with zeros: the tensor product of `self` with the matrix of size
-    /// `spacing` holding a single one at `(0, 0)`, Magma's `InterleaveMatrix`.
+    /// `spacing` holding a single one at `(0, 0)`.
     pub(crate) fn interleave(&self, spacing: usize) -> Self {
-        let mut res: Self = Self::new(self.dim * spacing, &self.modulus);
+        let mut res: Self = Self::zero(self.dim * spacing, &self.modulus);
         for (&(row, col), value) in &self.entries {
             res.add_entry(row * spacing, col * spacing, value.clone());
         }
@@ -164,7 +179,7 @@ impl GBFVSparseMatrix {
 
     /// `P self P^T` for the permutation matrix `P` with `P[perm(i)][i] = 1`.
     pub(crate) fn conjugate(&self, perm: impl Fn(usize) -> usize) -> Self {
-        let mut res: Self = Self::new(self.dim, &self.modulus);
+        let mut res: Self = Self::zero(self.dim, &self.modulus);
         for (&(row, col), value) in &self.entries {
             res.add_entry(perm(row), perm(col), value.clone());
         }
@@ -232,6 +247,7 @@ mod tests {
             &q(),
             [(0, 0, 1), (0, 1, 2), (1, 0, 3), (1, 1, 4)].map(|(r, c, v)| (r, c, IBig::from(v))),
         )
+        .unwrap()
     }
 
     #[test]
@@ -240,7 +256,8 @@ mod tests {
             3,
             &q(),
             [(0, 1, 20), (0, 1, -3), (2, 2, -1), (1, 0, 17)].map(|(r, c, v)| (r, c, IBig::from(v))),
-        );
+        )
+        .unwrap();
         // `20 - 3 = 17` and `17` vanish modulo 17: no entry is kept for them.
         assert_eq!(
             m.entries().map(|(r, c, v)| (r, c, v.clone())).collect::<Vec<_>>(),
@@ -251,18 +268,36 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "sparse matrix entry outside the matrix")]
-    fn entries_outside_the_matrix_panic() {
-        GBFVSparseMatrix::from_entries(2, &q(), [(2, 0, IBig::ONE)]);
+    fn refuses_a_zero_modulus_entries_outside_and_products_of_other_shapes() {
+        let message = |res: Result<GBFVSparseMatrix>| res.unwrap_err().to_string();
+        for res in [
+            GBFVSparseMatrix::new(2, &UBig::ZERO),
+            GBFVSparseMatrix::identity(2, &UBig::ZERO),
+            GBFVSparseMatrix::from_entries(2, &UBig::ZERO, []),
+        ] {
+            assert_eq!(message(res), "sparse matrix: the modulus must be positive");
+        }
+        for (row, col) in [(2, 0), (0, 2)] {
+            assert_eq!(
+                message(GBFVSparseMatrix::from_entries(2, &q(), [(row, col, IBig::ONE)])),
+                "sparse matrix: an entry lies outside the matrix"
+            );
+        }
+        let other = "sparse matrix: the product's operands differ in size or modulus";
+        assert_eq!(message(small().mul(&GBFVSparseMatrix::identity(3, &q()).unwrap())), other);
+        assert_eq!(
+            message(small().mul(&GBFVSparseMatrix::identity(2, &UBig::from(19u8)).unwrap())),
+            other
+        );
     }
 
     #[test]
     fn products_and_transposes_act_on_vectors() {
         let (a, b): (GBFVSparseMatrix, GBFVSparseMatrix) = (small(), small().transpose());
         let v: Vec<UBig> = vec![UBig::from(5u8), UBig::from(7u8)];
-        assert_eq!(a.mul(&b).apply(&v), a.apply(&b.apply(&v)));
+        assert_eq!(a.mul(&b).unwrap().apply(&v), a.apply(&b.apply(&v)));
         assert_eq!(b.at(0, 1), UBig::from(3u8));
-        assert_eq!(GBFVSparseMatrix::identity(2, &q()).apply(&v), v);
+        assert_eq!(GBFVSparseMatrix::identity(2, &q()).unwrap().apply(&v), v);
         assert_eq!(
             a.scale(&UBig::from(2u8)).apply(&v),
             a.apply(&v).iter().map(|x| x * 2u8 % q()).collect::<Vec<UBig>>()
@@ -271,7 +306,7 @@ mod tests {
 
     #[test]
     fn block_constructions_place_their_blocks() {
-        let (a, id): (GBFVSparseMatrix, GBFVSparseMatrix) = (small(), GBFVSparseMatrix::identity(2, &q()));
+        let (a, id): (GBFVSparseMatrix, GBFVSparseMatrix) = (small(), GBFVSparseMatrix::identity(2, &q()).unwrap());
         let joined: GBFVSparseMatrix = GBFVSparseMatrix::diagonal_join(&a, &id);
         assert_eq!(
             (joined.at(1, 0), joined.at(2, 2), joined.at(0, 2)),
@@ -299,7 +334,7 @@ mod tests {
 
     #[test]
     fn debug_prints_at_most_sixteen_entries() {
-        let m: GBFVSparseMatrix = GBFVSparseMatrix::identity(64, &q());
+        let m: GBFVSparseMatrix = GBFVSparseMatrix::identity(64, &q()).unwrap();
         let printed: String = format!("{m:?}");
         assert!(printed.contains("len: 64"), "{printed}");
         assert_eq!(printed.matches("((").count(), 16, "{printed}");

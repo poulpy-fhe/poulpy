@@ -3,14 +3,15 @@
 use std::collections::{BTreeSet, HashMap};
 
 use poulpy_core::{
-    GLWEKeyswitch,
+    GLWEKeyswitch, TransferInto,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
-        Degree, Dnum, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, GLWETensorKeyLayout, IntPolyInfos, TorusPrecision,
+        Degree, Dnum, GGLWEPreparedToBackendRef, GLWEAutomorphismKeyAlloc, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyAlloc,
+        GLWETensorKeyAlloc, GLWETensorKeyLayout, IntPolyInfos, LWEInfos, SetGaloisElement, TorusPrecision,
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_hal::layouts::{Backend, CopyToHost, HostBytesBackend, Module, ReaderFrom, WriterTo};
 
 use crate::{
     api::GBFVScaledTraceOps,
@@ -19,7 +20,7 @@ use crate::{
         GBFVBootstrappingParams, GBFVBootstrappingSetup, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
         GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, SetGBFVInfos,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl, GBFVMulImpl, GBFVScaledTraceImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVScaledTraceImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
@@ -71,11 +72,11 @@ fn keyswitch_into<BE>(
     dst.set_ptxt_mod(a.ptxt_mod().expect("the input records a plaintext modulus").clone());
 }
 
-/// The ring bootstrapping setup of the keys tests: the Magma modulus in the subring of degree
+/// The ring bootstrapping setup of the keys tests: the binomial modulus `X^32 - 2` in the subring of degree
 /// 64, two stages per direction.
 fn keys_test_setup<BE>(module: &Module<BE>, sparse_hamming_weight: usize) -> GBFVBootstrappingSetup<BE>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let params = GBFVBootstrappingParams {
@@ -312,4 +313,128 @@ where
         err.to_string(),
         format!("{OP}: a key has another degree or output rank than the tensor key")
     );
+}
+
+/// `keys` moved to host bytes, where they serialize whatever the backend's buffers.
+fn keys_on_host<BE>(
+    keys: &GBFVBootstrappingKeys<BE::OwnedBuf, i64>,
+) -> GBFVBootstrappingKeys<<HostBytesBackend as Backend>::OwnedBuf, i64>
+where
+    BE: Backend<ZnxWord = i64>,
+    BE::OwnedBuf: CopyToHost,
+{
+    let host: Module<HostBytesBackend> = Module::new(keys.tensor_key.n().as_usize() as u64);
+    let automorphism_keys = keys
+        .automorphism_keys
+        .iter()
+        .map(|(&p, key)| {
+            let mut moved = host.glwe_automorphism_key_alloc_from_infos(key);
+            key.transfer_into(&mut moved);
+            (p, moved)
+        })
+        .collect();
+    let mut tensor_key = host.glwe_tensor_key_alloc_from_infos(&keys.tensor_key);
+    keys.tensor_key.transfer_into(&mut tensor_key);
+    let mut dense_to_sparse = host.glwe_switching_key_alloc_from_infos(&keys.dense_to_sparse);
+    keys.dense_to_sparse.transfer_into(&mut dense_to_sparse);
+    let mut sparse_to_dense = host.glwe_switching_key_alloc_from_infos(&keys.sparse_to_dense);
+    keys.sparse_to_dense.transfer_into(&mut sparse_to_dense);
+    GBFVBootstrappingKeys {
+        automorphism_keys,
+        tensor_key,
+        dense_to_sparse,
+        sparse_to_dense,
+    }
+}
+
+/// The bootstrapping keys serialize, moved to host bytes: the stream opens with the Galois map
+/// of the automorphism keys, its count then its least element, and reads back into the keys
+/// [`GBFVBootstrappingSetup::alloc_keys`] gives for the same layouts, consumed in full and
+/// serializing to the same bytes. The reader refuses a receiver of other Galois elements and an
+/// automorphism key filed under another element than its own; the allocation refuses the
+/// layouts the generation refuses, of the degree and rank of the tensor key.
+pub fn test_gbfv_bootstrapping_keys_serialization<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BE::OwnedBuf: CopyToHost,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let n: usize = module.n();
+    let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
+    let layout: GLWELayout = TestLayouts::ct(n, 1);
+    let (raw, _) = module.secret_pair(&layout, 1);
+    let mut galois: Vec<i64> = setup.galois_elements(module, Degree(n as u32));
+    galois.sort_unstable();
+    let keys_layout: GBFVBootstrappingKeysLayout = bootstrapping_keys_layout(&galois, &layout, CT_K);
+    let set = keys_on_host::<BE>(&module.bootstrapping_keys(
+        &setup,
+        &raw,
+        &keys_layout,
+        setup.generate_keys_tmp_bytes(module, &keys_layout),
+        KEYS_TAG,
+    ));
+
+    let mut bytes: Vec<u8> = Vec::new();
+    set.write_to(&mut bytes).unwrap();
+    assert_eq!(
+        bytes[..8],
+        (galois.len() as u64).to_le_bytes(),
+        "the stream opens with the count"
+    );
+    assert_eq!(bytes[8..16], galois[0].to_le_bytes(), "then the least Galois element");
+
+    let mut read = keys_on_host::<BE>(&setup.alloc_keys(module, &keys_layout).unwrap());
+    let mut reader: &[u8] = &bytes;
+    read.read_from(&mut reader).unwrap();
+    assert!(reader.is_empty(), "the reader consumes the whole stream");
+    for (&g, key) in &read.automorphism_keys {
+        assert_eq!(key.p(), g, "the key read under {g} is for {g}");
+    }
+    let mut again: Vec<u8> = Vec::new();
+    read.write_to(&mut again).unwrap();
+    assert!(again == bytes, "the keys read serialize to the bytes they were read from");
+
+    // A receiver of other Galois elements.
+    let mut other = keys_on_host::<BE>(&setup.alloc_keys(module, &keys_layout).unwrap());
+    let mut moved = other.automorphism_keys.remove(&galois[0]).unwrap();
+    moved.set_p(3);
+    other.automorphism_keys.insert(3, moved);
+    let err = other.read_from(&mut bytes.as_slice()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        err.to_string(),
+        "the serialized Galois map holds other elements than its receiver's"
+    );
+
+    // A key filed under another element than its own: the key's stream opens with its element.
+    let mut misfiled: Vec<u8> = bytes.clone();
+    misfiled[16..24].copy_from_slice(&galois[1].to_le_bytes());
+    let mut receiver = keys_on_host::<BE>(&setup.alloc_keys(module, &keys_layout).unwrap());
+    let err = receiver.read_from(&mut misfiled.as_slice()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        err.to_string(),
+        "an automorphism key's Galois element differs from its entry's"
+    );
+
+    // The allocation refuses the layouts the generation refuses.
+    let refused = |keys_layout: &GBFVBootstrappingKeysLayout, message: &str| {
+        let Err(err) = setup.alloc_keys(module, keys_layout) else {
+            panic!("{message}: the allocation accepted invalid layouts");
+        };
+        assert_eq!(err.to_string(), format!("gbfv bootstrapping keys allocation: {message}"));
+    };
+    let mut small: GBFVBootstrappingKeysLayout = keys_layout.clone();
+    small.tensor_key.n = Degree(32);
+    refused(
+        &small,
+        "the tensor key's degree must be a power of two between the dimension and the module degree",
+    );
+    refused(
+        &bootstrapping_keys_layout(&galois[1..], &layout, CT_K),
+        "the automorphism key layouts must be exactly those of the Galois elements of the setup",
+    );
+    let mut other_degree: GBFVBootstrappingKeysLayout = keys_layout.clone();
+    other_degree.dense_to_sparse.n = Degree(n as u32 / 2);
+    refused(&other_degree, "a key layout's degree or ranks differ from the tensor key's");
 }

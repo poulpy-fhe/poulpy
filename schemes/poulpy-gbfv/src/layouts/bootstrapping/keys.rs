@@ -15,7 +15,9 @@
 //! [`GBFVBootstrappingKeysLayout`] gives the physical layout of every key.
 //! [`GBFVBootstrappingSetup::generate_keys`] returns the **unprepared**
 //! [`GBFVBootstrappingKeys`], the encrypted keys before preprocessing, the form to serialize or
-//! keep in device memory. [`GBFVBootstrappingKeys::prepare`] preprocesses all of them into a
+//! keep in device memory: it implements [`WriterTo`], and [`ReaderFrom`] into the keys
+//! [`GBFVBootstrappingSetup::alloc_keys`] allocates. [`GBFVBootstrappingKeys::prepare`]
+//! preprocesses all of them into a
 //! [`GBFVBootstrappingKeysPrepared`], which implements [`GBFVBootstrappingKeySource`], the key
 //! source the bootstrapping reads its keys through; a key manager that prepares keys lazily can
 //! implement that trait itself.
@@ -32,6 +34,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
+    io::{self, Read, Write},
 };
 
 use anyhow::{Result, ensure};
@@ -43,21 +46,22 @@ use poulpy_core::{
         GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        BackendGLWESecret, GGLWEInfos, GGLWEPreparedToBackendRef, GGLWEToBackendRef, GLWEAutomorphismKey,
+        BackendGLWESecret, Degree, GGLWEInfos, GGLWEPreparedToBackendRef, GGLWEToBackendRef, GLWEAutomorphismKey,
         GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWESwitchingKey,
         GLWESwitchingKeyAlloc, GLWESwitchingKeyDegrees, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey,
         GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared, GetAutomorphismKey, GetGaloisElement, GetTensorKey,
-        LWEInfos, ModuleCoreAlloc, TorusPrecision, ensure_key_covers,
+        LWEInfos, ModuleCoreAlloc, Rank, SetGaloisElement, TorusPrecision, ensure_key_covers,
         prepared::{
             GLWEAutomorphismKeyPreparedBackendRef, GLWEAutomorphismKeyPreparedToBackendRef, GLWETensorKeyPreparedBackendRef,
             GLWETensorKeyPreparedToBackendRef,
         },
+        read_automorphism_key_map, write_galois_map,
     },
     security::{Modulus, SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Data, Module, ScratchArena, ZnxWord},
+    layouts::{Backend, Data, HostDataMut, HostDataRef, Module, ReaderFrom, ScratchArena, WriterTo, ZnxWord},
     source::Source,
 };
 
@@ -211,6 +215,21 @@ impl GBFVBootstrappingKeysLayout {
 /// prepares individual keys on the fly from the parts. Every automorphism key is stored under
 /// its Galois element, and every key has the degree and output rank of the others, which
 /// [`Self::new`] checks.
+///
+/// # Serialization
+///
+/// [`WriterTo`] writes every key in core's format, little-endian: the automorphism keys as a
+/// Galois map, their count (`u64`) then the `(Galois element, key)` pairs (`i64`, key) in
+/// ascending order of the element, then the tensor key, the dense-to-sparse key and the
+/// sparse-to-dense key. A key its own writer refuses is refused as the stream reaches it, after
+/// the keys before it.
+///
+/// [`ReaderFrom`] reads that format into keys of the same layouts, which
+/// [`GBFVBootstrappingSetup::alloc_keys`] allocates. A stream of other automorphism keys than
+/// the receiver's, by count or by Galois element, is [`std::io::ErrorKind::InvalidData`], as is
+/// an automorphism key whose own Galois element differs from its entry's, before that key is
+/// read; each key's reader refuses a key of another layout. A refusal leaves the keys read
+/// before it in place.
 pub struct GBFVBootstrappingKeys<D: Data, W: ZnxWord> {
     pub(crate) automorphism_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
     pub(crate) tensor_key: GLWETensorKey<D, W>,
@@ -443,7 +462,95 @@ impl<D: Data, W: ZnxWord> GBFVBootstrappingKeys<D, W> {
     }
 }
 
+impl<D: HostDataRef, W: ZnxWord> WriterTo for GBFVBootstrappingKeys<D, W> {
+    /// The format documented on [`GBFVBootstrappingKeys`].
+    fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
+        write_galois_map(&self.automorphism_keys, writer)?;
+        self.tensor_key.write_to(writer)?;
+        self.dense_to_sparse.write_to(writer)?;
+        self.sparse_to_dense.write_to(writer)
+    }
+}
+
+impl<D: HostDataMut, W: ZnxWord> ReaderFrom for GBFVBootstrappingKeys<D, W> {
+    /// Reads the format documented on [`GBFVBootstrappingKeys`] into keys of the same layouts.
+    fn read_from<R: Read>(&mut self, reader: &mut R) -> io::Result<()> {
+        read_automorphism_key_map(&mut self.automorphism_keys, reader)?;
+        self.tensor_key.read_from(reader)?;
+        self.dense_to_sparse.read_from(reader)?;
+        self.sparse_to_dense.read_from(reader)
+    }
+}
+
 impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
+    /// Refuses key layouts `layout` that are not those of the keys of degree `n` and rank `rank`
+    /// of this setup: a degree that is not a power of two between the dimension and the module
+    /// degree, automorphism key layouts other than those of [`Self::galois_elements`] at `n`,
+    /// and a key layout of another degree or rank. `of` names the operand giving `n` and `rank`.
+    fn check_keys_layout(
+        &self,
+        op: &str,
+        of: &str,
+        module: &Module<BE>,
+        layout: &GBFVBootstrappingKeysLayout,
+        n: Degree,
+        rank: Rank,
+    ) -> Result<()>
+    where
+        Module<BE>: ModuleN + GBFVScaledTraceOps<BE>,
+    {
+        let degree: usize = n.as_usize();
+        ensure!(
+            degree.is_power_of_two() && self.params().dim <= degree && degree <= module.n(),
+            "{op}: {of} degree must be a power of two between the dimension and the module degree"
+        );
+        let galois: BTreeSet<i64> = self.galois_elements(module, n).into_iter().collect();
+        ensure!(
+            layout.automorphism_keys.keys().eq(&galois),
+            "{op}: the automorphism key layouts must be exactly those of the Galois elements of the setup"
+        );
+        let matches = |key: &dyn GGLWEInfos| key.n() == n && key.rank_out() == rank;
+        ensure!(
+            layout.automorphism_keys.values().all(|key| matches(key))
+                && matches(&layout.tensor_key)
+                && layout
+                    .switching_key_layouts()
+                    .all(|key| matches(key) && key.rank_in() == rank),
+            "{op}: a key layout's degree or ranks differ from {of}"
+        );
+        Ok(())
+    }
+
+    /// The keys of the layouts `layout`, zero and unprepared, each automorphism key under its
+    /// Galois element: the receiver of [`GBFVBootstrappingKeys`]'s [`ReaderFrom`]. The keys have
+    /// the degree and rank of the tensor key.
+    ///
+    /// # Errors
+    ///
+    /// When that degree is not a power of two between the dimension and the module degree; when
+    /// the automorphism key layouts are not exactly those of the Galois elements of
+    /// [`Self::galois_elements`] at that degree; and when a key layout has another degree or
+    /// rank than the tensor key.
+    pub fn alloc_keys(
+        &self,
+        module: &Module<BE>,
+        layout: &GBFVBootstrappingKeysLayout,
+    ) -> Result<GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>>
+    where
+        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + ModuleN + GBFVScaledTraceOps<BE>,
+    {
+        let (n, rank): (Degree, Rank) = (layout.tensor_key.n(), layout.tensor_key.rank_out());
+        self.check_keys_layout(
+            "gbfv bootstrapping keys allocation",
+            "the tensor key's",
+            module,
+            layout,
+            n,
+            rank,
+        )?;
+        Ok(alloc_keys(module, layout))
+    }
+
     /// Scratch of [`Self::generate_keys`] for the layouts `layout`: the largest of the encryption
     /// of each automorphism key, of the tensor key, and of each encapsulation key beside their
     /// sparse secret.
@@ -476,7 +583,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     /// - the tensor key;
     /// - the encapsulation keys, `denseToSparse` then `sparseToDense`, after a fresh sparse
     ///   ternary secret of the Hamming weight `params.sparse_hamming_weight` over the whole ring
-    ///   is sampled from `source_xs`, Magma's `SKGen(: h := sparse_h)`: each is one core
+    ///   is sampled from `source_xs`: each is one core
     ///   `glwe_switching_key_encrypt_sk`.
     ///
     /// The sparse secret lives only in `scratch`, never leaves this call and is tagged
@@ -517,24 +624,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         const OP: &str = "gbfv bootstrapping keys";
         ensure!(*sk.dist() != Distribution::NONE, "{OP}: the secret is not set");
         let n: usize = sk.n().as_usize();
-        ensure!(
-            n.is_power_of_two() && self.params().dim <= n && n <= module.n(),
-            "{OP}: the secret's degree must be a power of two between the dimension and the module degree"
-        );
-        let galois: BTreeSet<i64> = self.galois_elements(module, sk.n()).into_iter().collect();
-        ensure!(
-            layout.automorphism_keys.keys().eq(&galois),
-            "{OP}: the automorphism key layouts must be exactly those of the Galois elements of the setup"
-        );
-        let matches_secret = |key: &dyn GGLWEInfos| key.n() == sk.n() && key.rank_out() == sk.rank();
-        ensure!(
-            layout.automorphism_keys.values().all(|key| matches_secret(key))
-                && matches_secret(&layout.tensor_key)
-                && layout
-                    .switching_key_layouts()
-                    .all(|key| matches_secret(key) && key.rank_in() == sk.rank()),
-            "{OP}: a key layout's degree or ranks differ from the secret's"
-        );
+        self.check_keys_layout(OP, "the secret's", module, layout, sk.n(), sk.rank())?;
         let hamming_weight: usize = self.params().sparse_hamming_weight;
         ensure!(
             (1..=n).contains(&hamming_weight),
@@ -543,32 +633,47 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         let bytes: usize = self.generate_keys_tmp_bytes(module, layout);
         ensure!(scratch.available() >= bytes, "{OP}: scratch below its query");
 
-        let mut automorphism_keys = HashMap::with_capacity(layout.automorphism_keys.len());
-        for (&p, key_layout) in &layout.automorphism_keys {
-            let mut key = module.glwe_automorphism_key_alloc_from_infos(key_layout);
-            module.glwe_automorphism_key_encrypt_sk(&mut key, p, sk, source_xe, source_xa, scratch);
-            automorphism_keys.insert(p, key);
+        let mut keys: GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord> = alloc_keys(module, layout);
+        // By increasing Galois element, the order of the layouts.
+        for &p in layout.automorphism_keys.keys() {
+            let key = keys.automorphism_keys.get_mut(&p).expect("allocated for every layout");
+            module.glwe_automorphism_key_encrypt_sk(key, p, sk, source_xe, source_xa, scratch);
         }
-        let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key);
-        module.glwe_tensor_key_encrypt_sk(&mut tensor_key, sk, source_xe, source_xa, scratch);
+        module.glwe_tensor_key_encrypt_sk(&mut keys.tensor_key, sk, source_xe, source_xa, scratch);
         // The encapsulation keys, under a sparse secret that lives only in the arena.
-        let (dense_to_sparse, sparse_to_dense) = {
+        {
             let (mut sk_sparse, mut rest) = scratch.borrow().take_glwe_secret_scratch(sk.n(), sk.rank());
             module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
             *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
-            let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&layout.dense_to_sparse);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk, &sk_sparse, source_xe, source_xa, &mut rest);
-            let mut sparse_to_dense = module.glwe_switching_key_alloc_from_infos(&layout.sparse_to_dense);
-            module.glwe_switching_key_encrypt_sk(&mut sparse_to_dense, &sk_sparse, sk, source_xe, source_xa, &mut rest);
-            (dense_to_sparse, sparse_to_dense)
-        };
+            module.glwe_switching_key_encrypt_sk(&mut keys.dense_to_sparse, sk, &sk_sparse, source_xe, source_xa, &mut rest);
+            module.glwe_switching_key_encrypt_sk(&mut keys.sparse_to_dense, &sk_sparse, sk, source_xe, source_xa, &mut rest);
+        }
         scratch.wipe(bytes);
-        Ok(GBFVBootstrappingKeys {
-            automorphism_keys,
-            tensor_key,
-            dense_to_sparse,
-            sparse_to_dense,
-        })
+        Ok(keys)
+    }
+}
+
+/// The zero keys of the layouts `layout`, each automorphism key under its Galois element.
+fn alloc_keys<BE: Backend>(
+    module: &Module<BE>,
+    layout: &GBFVBootstrappingKeysLayout,
+) -> GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord>
+where
+    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
+{
+    GBFVBootstrappingKeys {
+        automorphism_keys: layout
+            .automorphism_keys
+            .iter()
+            .map(|(&p, key_layout)| {
+                let mut key = module.glwe_automorphism_key_alloc_from_infos(key_layout);
+                key.set_p(p);
+                (p, key)
+            })
+            .collect(),
+        tensor_key: module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key),
+        dense_to_sparse: module.glwe_switching_key_alloc_from_infos(&layout.dense_to_sparse),
+        sparse_to_dense: module.glwe_switching_key_alloc_from_infos(&layout.sparse_to_dense),
     }
 }
 
@@ -586,7 +691,7 @@ mod tests {
 
     use super::{GBFVBootstrappingKeysLayout, GBFVBootstrappingSecrets};
 
-    /// Keys of the Magma-parameter shape at `N = 2^14`: dense keys of 5 digits of 68 bits and a
+    /// Keys of the shape of the `N = 2^14` presets: dense keys of 5 digits of 68 bits and a
     /// guard digit (408 bits), the dense-to-sparse key of 5 digits of 10 bits and a 12-bit guard
     /// (62 bits), the dense keys of `dense_digits` digits and the dense-to-sparse key of
     /// `sparse_digits`.
@@ -626,7 +731,7 @@ mod tests {
         }
     }
 
-    /// The Magma-parameter keys validate at 128 bits under ternary secrets of weight 1024 and 32
+    /// The keys of the `N = 2^14` presets validate at 128 bits under ternary secrets of weight 1024 and 32
     /// (bounds of 423 and 62 bits), each key under its own secret; a dense key or a
     /// dense-to-sparse key one digit wider is refused, naming it.
     #[test]

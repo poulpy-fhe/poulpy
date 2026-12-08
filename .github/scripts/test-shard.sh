@@ -23,6 +23,21 @@ case "$stage" in
     filters=("${@:5}")
     read -ra runner <<< "${TEST_RUNNER:-}"
     pack=$(realpath "$pack")
+    # A filter matching no test of the pack, after a rename, would leave its tests silently unrun.
+    if [[ ${#filters[@]} -gt 0 ]]; then
+      listed=$(while read -r executable _; do
+        "${runner[@]}" "$pack/$executable" --list --format terse < /dev/null
+      done < "$pack/manifest")
+      skip_next=0
+      for filter in "${filters[@]}"; do
+        if [[ "$skip_next" == 1 ]]; then skip_next=0; continue; fi
+        case "$filter" in
+          --skip) skip_next=1 ;;
+          --*) ;;
+          *) grep -qF -- "$filter" <<< "$listed" || { echo "::error::Filter $filter matches no test." >&2; exit 1; } ;;
+        esac
+      done
+    fi
     while read -r executable package; do
       # Listed outside the process substitution so a binary that cannot start fails the shard.
       all=$("${runner[@]}" "$pack/$executable" --list --format terse < /dev/null)

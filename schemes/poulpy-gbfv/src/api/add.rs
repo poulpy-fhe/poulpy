@@ -31,7 +31,7 @@ use crate::layouts::{
 ///
 /// # Errors
 ///
-/// Before writing, when an operand records no plaintext modulus, the operands record
+/// Before writing, so that `res` is left untouched, when an operand records no plaintext modulus, the operands record
 /// different ones, the destination and an operand differ in degree, `base2k` or rank, the
 /// degree exceeds the module degree, or `scratch` is below the query. Additions act on
 /// coefficients and serve every degree from 1, below the backend's minimum degree included. The plaintext additions

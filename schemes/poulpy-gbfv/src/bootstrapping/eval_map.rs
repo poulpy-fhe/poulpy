@@ -1,10 +1,10 @@
 //! Sparse matrices over `Z / p^e` and the factorized SlotToCoeff and CoeffToSlot maps of
-//! GBFV bootstrapping, generated on the host: a port of Magma's `EvalMap.m`.
+//! GBFV bootstrapping, generated on the host.
 //!
 //! The matrices act on slot vectors in the natural order of the batch encoder: slot `k` of a
 //! ring of degree `d` is the value at `zeta^((-1)^(k mod 2) 5^(k div 2))`, `zeta` a primitive
-//! `2d`-th root of unity. Every matrix of a factorization is applied from right to left, as in
-//! Magma; [`group_factors`] multiplies consecutive factors into the matrices of the stages,
+//! `2d`-th root of unity. Every matrix of a factorization is applied from right to left;
+//! [`group_factors`] multiplies consecutive factors into the matrices of the stages,
 //! and [`defining_moduli`] gives the modulus each stage's input is defined modulo.
 //!
 //! The SlotToCoeff product of [`GBFVEvalMapRoots::gbfv_factors`] on `dim` slots, with
@@ -33,7 +33,7 @@ use crate::{
 
 /// Multiplies the factors of a decomposition, applied from right to left, into groups of the
 /// given sizes, in evaluation order: the first group is the product of the last
-/// `decomposition[0]` factors. Magma's `GroupFactors`.
+/// `decomposition[0]` factors.
 ///
 /// # Errors
 ///
@@ -47,7 +47,7 @@ pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize
     let mut end: usize = factors.len();
     for &size in decomposition {
         let group: &[GBFVSparseMatrix] = &factors[end - size..end];
-        groups.push(group[1..].iter().fold(group[0].clone(), |acc, factor| acc.mul(factor)));
+        groups.push(group[1..].iter().try_fold(group[0].clone(), |acc, factor| acc.mul(factor))?);
         end -= size;
     }
     Ok(groups)
@@ -55,7 +55,7 @@ pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize
 
 /// The defining modulus of each stage of a SlotToCoeff (`stc`) or CoeffToSlot map on `dim`
 /// slots, `nb_slots` of them used, grouped by `decomposition` in evaluation order as
-/// [`group_factors`] groups its factors: Magma's `ComputeDefiningModuli`. The input of a stage
+/// [`group_factors`] groups its factors. The input of a stage
 /// carries information only in the slots where its defining modulus vanishes and is defined
 /// only modulo it, so [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
 /// can flatten the constants of the stage modulo it, which keeps their coefficients, and the
@@ -191,8 +191,8 @@ impl GBFVEvalMapRoots {
             .residue()
     }
 
-    /// A primitive root of unity of order `order`, or its inverse when `conjugate`: Magma's
-    /// `BatchingRootOfUnity`, `root^(order(root) / order)`.
+    /// A primitive root of unity of order `order`, or its inverse when `conjugate`:
+    /// `root^(order(root) / order)`.
     fn root_of_order(&self, order: usize, conjugate: bool) -> Result<UBig> {
         ensure!(
             order.is_power_of_two() && self.order.is_multiple_of(order),
@@ -204,13 +204,13 @@ impl GBFVEvalMapRoots {
     }
 
     /// The diagonal matrix of size `dim` with entries `w^(5^i)`, `w` a primitive `8 dim`-th
-    /// root of unity: Magma's `ComputeWMatrix`.
+    /// root of unity.
     fn w_matrix(&self, dim: usize, conjugate: bool) -> Result<GBFVSparseMatrix> {
         let order: usize = 8 * dim;
         let w: UBig = self.root_of_order(order, conjugate)?;
         let ring: ConstDivisor = ConstDivisor::new(self.modulus.clone());
         let mut five: u64 = 1;
-        let mut res: GBFVSparseMatrix = GBFVSparseMatrix::new(dim, &self.modulus);
+        let mut res: GBFVSparseMatrix = GBFVSparseMatrix::new(dim, &self.modulus)?;
         for i in 0..dim {
             res.add_entry(i, i, ring.reduce(w.clone()).pow(&UBig::from(five)).residue());
             five = five * 5 % order as u64;
@@ -219,10 +219,10 @@ impl GBFVEvalMapRoots {
     }
 
     /// The butterfly `[I W; I -W]` of size `dim`, `W` of size `dim / 2`, or its inverse
-    /// `[I I; W^-1 -W^-1] / 2`: Magma's `ComputeButterflyMatrix`.
+    /// `[I I; W^-1 -W^-1] / 2`.
     fn butterfly(&self, dim: usize, conjugate: bool, inverse: bool) -> Result<GBFVSparseMatrix> {
         let w: GBFVSparseMatrix = self.w_matrix(dim / 2, conjugate)?;
-        let id: GBFVSparseMatrix = GBFVSparseMatrix::identity(dim / 2, &self.modulus);
+        let id: GBFVSparseMatrix = GBFVSparseMatrix::identity(dim / 2, &self.modulus)?;
         let minus_one: UBig = &self.modulus - UBig::ONE;
         if inverse {
             let w_inv: GBFVSparseMatrix = GBFVSparseMatrix {
@@ -237,8 +237,7 @@ impl GBFVEvalMapRoots {
         }
     }
 
-    /// The factors of the S-matrix of size `dim`, or of its inverse factor by factor: Magma's
-    /// `ComputeSFactors`.
+    /// The factors of the S-matrix of size `dim`, or of its inverse factor by factor.
     fn s_factors(&self, dim: usize, conjugate: bool, inverse: bool) -> Result<Vec<GBFVSparseMatrix>> {
         (0..dim.trailing_zeros() as usize)
             .map(|k| Ok(self.butterfly(dim >> k, conjugate, inverse)?.repeat(1 << k)))
@@ -246,14 +245,14 @@ impl GBFVEvalMapRoots {
     }
 
     /// The factors of the CRT matrix of size `dim` in the natural slot order, or the inverse of
-    /// each: Magma's `ComputeCRTFactors`, the inverses in closed form.
+    /// each, the inverses in closed form.
     fn crt_factors(&self, dim: usize, inverse: bool) -> Result<Vec<GBFVSparseMatrix>> {
         let half: usize = dim / 2;
         let r: UBig = self.root_of_order(2 * dim, false)?;
         let ring: ConstDivisor = ConstDivisor::new(self.modulus.clone());
         let r_half: UBig = ring.reduce(r.clone()).pow(&UBig::from(half)).residue();
         let r_minus_half: UBig = self.inv(&r_half);
-        let id: GBFVSparseMatrix = GBFVSparseMatrix::identity(half, &self.modulus);
+        let id: GBFVSparseMatrix = GBFVSparseMatrix::identity(half, &self.modulus)?;
         let standard: Vec<GBFVSparseMatrix> = self.s_factors(half, false, inverse)?;
         let conjugate: Vec<GBFVSparseMatrix> = self.s_factors(half, true, inverse)?;
         let mut factors: Vec<GBFVSparseMatrix> = standard
@@ -283,8 +282,8 @@ impl GBFVEvalMapRoots {
     }
 
     /// The permutation of size `dim` moving index `i` to its left circular bit shift by
-    /// `positions`: Magma's `ComputeBitShiftMatrix`.
-    fn bit_shift(&self, dim: usize, positions: usize) -> GBFVSparseMatrix {
+    /// `positions`.
+    fn bit_shift(&self, dim: usize, positions: usize) -> Result<GBFVSparseMatrix> {
         let bits: usize = dim.trailing_zeros() as usize;
         let shift: usize = if bits == 0 { 0 } else { positions % bits };
         let low: usize = 1 << (bits - shift);
@@ -296,7 +295,7 @@ impl GBFVEvalMapRoots {
     }
 
     /// The factors of the GBFV SlotToCoeff (`stc`) or CoeffToSlot map on `dim` slots, of
-    /// which `nb_slots` are used, applied from right to left: Magma's `ComputeGBFVFactors`.
+    /// which `nb_slots` are used, applied from right to left.
     /// CoeffToSlot inverts the CRT factors in closed form and transposes the permutation
     /// factors. Every factor keeps only the rows the next one reads, so the output of any group
     /// of consecutive factors is zero in the slots the rest does not read. Empty for one slot.
@@ -319,13 +318,13 @@ impl GBFVEvalMapRoots {
         } else {
             0
         };
-        let p: GBFVSparseMatrix = self.bit_shift(nb_slots, positions);
+        let p: GBFVSparseMatrix = self.bit_shift(nb_slots, positions)?;
         let p_t: GBFVSparseMatrix = p.transpose();
         let crt: Vec<GBFVSparseMatrix> = self
             .crt_factors(nb_slots, !stc)?
             .iter()
-            .map(|factor| p_t.mul(factor).mul(&p).interleave(sparsity))
-            .collect();
+            .map(|factor| Ok(p_t.mul(factor)?.mul(&p)?.interleave(sparsity)))
+            .collect::<Result<_>>()?;
 
         // The basic permutation keeps the first half and moves the second half one position
         // forward; it is singular, so CoeffToSlot takes its transpose.
@@ -340,7 +339,7 @@ impl GBFVEvalMapRoots {
                     (half_dim + 2 * k - 1, half_dim + 2 * k - 2, IBig::ONE),
                 ]
             }),
-        );
+        )?;
         if !stc {
             basic = basic.transpose();
         }
@@ -367,8 +366,7 @@ impl GBFVEvalMapRoots {
 }
 
 /// Precomputes the stages `groups` at degree `dim`, each flattened modulo its defining modulus,
-/// `first` folded into the first and `last` into the last (their product into a single one),
-/// as Magma's `AddLinearTransformations` folds `first_folding_const` and `last_folding_const`.
+/// `first` folded into the first and `last` into the last (their product into a single one).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn precompute_stages<BE>(
     module: &Module<BE>,
@@ -500,7 +498,7 @@ mod tests {
     }
 
     fn product(factors: &[GBFVSparseMatrix]) -> GBFVSparseMatrix {
-        factors[1..].iter().fold(factors[0].clone(), |acc, f| acc.mul(f))
+        factors[1..].iter().try_fold(factors[0].clone(), |acc, f| acc.mul(f)).unwrap()
     }
 
     const SHAPES: [(usize, usize); 7] = [(8, 8), (16, 16), (16, 2), (16, 4), (16, 8), (32, 8), (32, 16)];
@@ -515,13 +513,21 @@ mod tests {
             for conjugate in [false, true] {
                 let b = roots.butterfly(dim, conjugate, false).unwrap();
                 let b_inv = roots.butterfly(dim, conjugate, true).unwrap();
-                assert_eq!(b.mul(&b_inv), GBFVSparseMatrix::identity(dim, &q), "butterfly {dim}");
+                assert_eq!(
+                    b.mul(&b_inv).unwrap(),
+                    GBFVSparseMatrix::identity(dim, &q).unwrap(),
+                    "butterfly {dim}"
+                );
             }
         }
         for dim in [2usize, 4, 8, 16, 32] {
             let (f, f_inv) = (roots.crt_factors(dim, false).unwrap(), roots.crt_factors(dim, true).unwrap());
             for (a, a_inv) in f.iter().zip(&f_inv) {
-                assert_eq!(a.mul(a_inv), GBFVSparseMatrix::identity(dim, &q), "CRT factor {dim}");
+                assert_eq!(
+                    a.mul(a_inv).unwrap(),
+                    GBFVSparseMatrix::identity(dim, &q).unwrap(),
+                    "CRT factor {dim}"
+                );
             }
         }
     }
@@ -572,7 +578,7 @@ mod tests {
         let n: usize = factors.len();
         let groups: Vec<GBFVSparseMatrix> = group_factors(&factors, &[1, n - 1]).unwrap();
         assert_eq!(groups[0], factors[n - 1]);
-        assert_eq!(groups[1].mul(&groups[0]), product(&factors));
+        assert_eq!(groups[1].mul(&groups[0]).unwrap(), product(&factors));
         assert!(group_factors(&factors, &[n]).is_ok());
         assert!(group_factors(&factors, &[n - 1]).is_err());
         assert!(group_factors(&factors, &[0, n]).is_err());

@@ -1,15 +1,12 @@
 //! The GBFV plaintext: an integer polynomial in backend storage.
 
-use std::{
-    fmt,
-    ops::{Deref, DerefMut},
-};
+use std::{fmt, ops::Deref};
 
 use poulpy_core::{
-    ScratchArenaTakeGLWEPlaintext,
+    ComponentNoise, GLWEPlaintextBytesOf, ScratchArenaTakeGLWEPlaintext,
     layouts::{
         Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEPlaintextViewMut,
-        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+        GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, ModuleCoreAlloc, Rank, Statement, TorusPrecision,
     },
 };
 use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, VecZnx, ZnxWord};
@@ -35,12 +32,6 @@ impl<D: Data, W: ZnxWord> Deref for GBFVPlaintext<D, W> {
 
     fn deref(&self) -> &Self::Target {
         &self.inner
-    }
-}
-
-impl<D: Data, W: ZnxWord> DerefMut for GBFVPlaintext<D, W> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
     }
 }
 
@@ -115,9 +106,9 @@ where
 
     fn set_canonical(&mut self, _canonical: bool) {}
 
-    fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+    fn set_noise(&mut self, _metadata: Option<ComponentNoise>) {}
 
-    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
+    fn set_statement(&mut self, _: Option<Statement>) {}
 }
 
 /// Shared backend view of a [`GBFVPlaintext`]. Not implemented for a plain GLWE.
@@ -143,8 +134,13 @@ pub trait GBFVPlaintextAlloc<BE: Backend>:
     /// Allocates the zero polynomial of degree `n`, in `ceil(k / base2k)` limbs of
     /// `base2k` bits.
     fn gbfv_plaintext_alloc(&self, n: Degree, base2k: Base2K, k: TorusPrecision) -> GBFVPlaintextOwned<BE> {
+        self.gbfv_plaintext_alloc_from_infos(&GLWEPlaintextLayout { n, base2k, k })
+    }
+
+    /// Allocates the zero polynomial of the degree, `base2k` and precision of `infos`.
+    fn gbfv_plaintext_alloc_from_infos<A: GLWEInfos>(&self, infos: &A) -> GBFVPlaintextOwned<BE> {
         GBFVPlaintext {
-            inner: self.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout { n, base2k, k }),
+            inner: self.glwe_plaintext_alloc_from_infos(infos),
         }
     }
 }
@@ -153,6 +149,21 @@ impl<BE: Backend> GBFVPlaintextAlloc<BE> for Module<BE> where
     Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
 {
 }
+
+/// Sizes [`GBFVPlaintext`]s on a [`Module`]: the bytes of their GLWE plaintext.
+pub trait GBFVPlaintextBytesOf<BE: Backend>: GLWEPlaintextBytesOf<BE> {
+    /// Bytes of a polynomial of degree `n` in `ceil(k / base2k)` limbs of `base2k` bits.
+    fn gbfv_plaintext_bytes_of(&self, n: Degree, base2k: Base2K, k: TorusPrecision) -> usize {
+        self.gbfv_plaintext_bytes_of_from_infos(&GLWEPlaintextLayout { n, base2k, k })
+    }
+
+    /// Bytes of a polynomial of the degree, `base2k` and precision of `infos`.
+    fn gbfv_plaintext_bytes_of_from_infos<A: GLWEInfos>(&self, infos: &A) -> usize {
+        self.glwe_plaintext_bytes_of_from_infos(infos)
+    }
+}
+
+impl<BE: Backend> GBFVPlaintextBytesOf<BE> for Module<BE> {}
 
 /// A [`GBFVPlaintext`] carved from a [`ScratchArena`], over core's plaintext scratch view, for
 /// call-local plaintexts.
@@ -213,9 +224,9 @@ impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVPlaintextViewMut<'a, BE>
 
     fn set_canonical(&mut self, _canonical: bool) {}
 
-    fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+    fn set_noise(&mut self, _metadata: Option<ComponentNoise>) {}
 
-    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
+    fn set_statement(&mut self, _: Option<Statement>) {}
 }
 
 impl<'a, BE: Backend + 'a> GBFVPlaintextToBackendRef<BE> for GBFVPlaintextViewMut<'a, BE> {}
@@ -225,7 +236,7 @@ impl<'a, BE: Backend + 'a> GBFVPlaintextToBackendMut<BE> for GBFVPlaintextViewMu
 /// Carves [`GBFVPlaintextViewMut`] workspaces from a [`ScratchArena`].
 pub trait ScratchArenaTakeGBFVPlaintext<'a, BE: Backend>: Sized {
     /// Carves a plaintext of degree `n` in `ceil(k / base2k)` limbs of `base2k` bits, of arbitrary
-    /// digits, sized as [`GLWEPlaintextLayout`]'s byte count.
+    /// digits, sized as [`gbfv_plaintext_bytes_of`](GBFVPlaintextBytesOf::gbfv_plaintext_bytes_of).
     fn take_gbfv_plaintext_scratch(self, n: Degree, base2k: Base2K, k: TorusPrecision) -> (GBFVPlaintextViewMut<'a, BE>, Self)
     where
         BE: 'a;
@@ -235,5 +246,35 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVPlaintext<'a, BE> for ScratchAren
     fn take_gbfv_plaintext_scratch(self, n: Degree, base2k: Base2K, k: TorusPrecision) -> (GBFVPlaintextViewMut<'a, BE>, Self) {
         let (inner, scratch) = self.take_glwe_plaintext_scratch(&GLWEPlaintextLayout { n, base2k, k });
         (GBFVPlaintextViewMut { inner }, scratch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_hal::layouts::HostBytesBackend;
+
+    use super::*;
+
+    type BE = HostBytesBackend;
+
+    /// Both allocators give the zero polynomial of one layout, holding the bytes the queries give.
+    #[test]
+    fn allocators_and_byte_counts_agree() {
+        let module: Module<BE> = Module::new(16);
+        let layout: GLWEPlaintextLayout = GLWEPlaintextLayout {
+            n: Degree(8),
+            base2k: Base2K(13),
+            k: TorusPrecision(40),
+        };
+        let a: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(layout.n, layout.base2k, layout.k);
+        let b: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc_from_infos(&layout);
+        assert!(a == b, "the allocators differ");
+        assert_eq!(
+            (b.n(), b.base2k(), b.k(), b.max_size()),
+            (layout.n, layout.base2k, layout.k, 4)
+        );
+        let bytes: usize = module.gbfv_plaintext_bytes_of(layout.n, layout.base2k, layout.k);
+        assert_eq!(bytes, module.gbfv_plaintext_bytes_of_from_infos(&layout));
+        assert!(b.data().data().len() >= bytes);
     }
 }

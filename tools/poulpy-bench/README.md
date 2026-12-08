@@ -171,14 +171,14 @@ cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enabl
 
 `schemes::suites::bench_gbfv_bootstrapping::<BE, S>` benchmarks GBFV ring and field
 bootstrapping at an `N = 2^14` parameter set of `poulpy-gbfv`, named by the marker `S`
-(`GBFVMagmaSet`, or `GBFVNttSet` on an NTT backend, whose ids end in `,params=ntt`), each without
+(`GBFVN14Base2K17Set`, or `GBFVN14Base2K47Set` on an NTT backend; ids end in `,params=` and the set's name), each without
 a schedule and on the schedule preset of the set (`schedule=off`, `schedule=on`), and each step of each on the input the
 bootstrapping computes for it (`step=stc2`, `step=inner_product`, ...): `gbfv_bootstrap`
 (`variant=ring`, `variant=field`), `gbfv_linear_transformation_eval`, `gbfv_inner_product`,
 `gbfv_scaled_trace_assign` and `gbfv_polynomial_eval`. A bootstrapping checks its first call
 decrypts to the expected slots and prints its noise budget before timing. It runs under
 `gbfv_criterion_config` (ten samples) from the `gbfv_bootstrapping` binary of every backend crate
-(feature `enable-gbfv`), the NTT backends on `GBFVNttSet` and the FFT64 ones on `GBFVMagmaSet`;
+(feature `enable-gbfv`), the NTT backends on `GBFVN14Base2K47Set` and the FFT64 ones on `GBFVN14Base2K17Set`;
 `bench_gbfv_bootstrapping_with_client::<BE, BC, S>` keeps the secret on a client backend, and
 the GPU binary also times graph replays (`gbfv_bootstrap_replayed`):
 

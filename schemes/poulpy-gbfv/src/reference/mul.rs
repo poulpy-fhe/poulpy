@@ -15,25 +15,19 @@
 
 use anyhow::Result;
 use poulpy_core::{
-    GLWEAdd, GLWEMulPreparedPlainSum, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWETensoring, ScratchArenaTakeGLWE,
-    ScratchArenaTakeGLWEPlaintext,
+    GLWEAdd, GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWETensoring,
+    ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
-    gadget::cnv_offset_to_limb_offset,
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
     glwe_right_operand_prepare_tmp_bytes,
     layouts::{
-        Base2K, GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, LWEInfos, TorusPrecision,
+        Base2K, GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEToBackendMut, GLWEToBackendRef,
+        GetTensorKey, LWEInfos, TorusPrecision,
     },
 };
 use poulpy_hal::{
-    api::{
-        CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnxBig,
-        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
-    },
-    layouts::{
-        Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, PrepareHint, ScratchArena, Standard, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, vec_znx_backend_ref_from_ref,
-    },
+    api::{CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR},
+    layouts::{Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, PrepareHint, ScratchArena},
 };
 
 use crate::{
@@ -179,7 +173,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         P: GLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        mul_integer_tmp_bytes(self, res_infos, a_infos, pt_infos.size(), false)
+        mul_integer_tmp_bytes(self, res_infos, a_infos, pt_infos.size())
     }
 
     /// Writes `a pt` into `res`: `a`, prepared as a left operand at its precision, normalized
@@ -204,7 +198,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         let recorded = check_mul_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
         check_scratch(OP, self.gbfv_mul_pt_tmp_bytes_reference(&*res, a, pt), scratch.available())?;
         // The offset of an integer operand is its width: the product keeps the scale of the ciphertext.
-        mul_integer(self, pt.k().as_usize(), res, a, pt, pt.size(), pt.base2k(), false, scratch);
+        mul_integer(self, pt.k().as_usize(), res, a, pt, pt.size(), pt.base2k(), scratch);
         res.set_noise(None);
         res.set_ptxt_mod(recorded);
         Ok(())
@@ -249,7 +243,6 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             pt,
             pt.size(),
             pt.base2k(),
-            false,
             &mut rest,
         );
         res.set_noise(None);
@@ -276,8 +269,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -316,8 +308,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -359,8 +350,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -397,8 +387,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -437,8 +426,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -481,8 +469,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
@@ -517,8 +504,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         C: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + CnvOps<BE>
@@ -556,8 +542,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + VecZnxBigNormalize<BE>
-            + VecZnxBigNormalizeTmpBytes
+            + GLWEMulPlain<BE>
             + GLWERotate<BE>
             + GLWEAdd<BE>
             + CnvOps<BE>
@@ -725,11 +710,10 @@ where
         .expect("gbfv multiplication: scratch size overflows usize")
 }
 
-/// Writes into `res`, or adds to it with `accumulate`, the product of `a` by the prepared
-/// integer polynomial `b`, on `b_size` limbs, at `cnv_offset`: `a` prepared as a left operand
-/// at its precision, then [`product`].
+/// Writes into `res` the product of `a` by the prepared integer polynomial `b`, on `b_size`
+/// limbs, at `cnv_offset`: `a` prepared as a left operand at its precision, then [`product`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn mul_integer<BE, M, R, A, BP>(
+fn mul_integer<BE, M, R, A, BP>(
     module: &M,
     cnv_offset: usize,
     res: &mut R,
@@ -737,7 +721,6 @@ pub(crate) fn mul_integer<BE, M, R, A, BP>(
     b: &BP,
     b_size: usize,
     base2k: Base2K,
-    accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
@@ -752,23 +735,12 @@ pub(crate) fn mul_integer<BE, M, R, A, BP>(
             .borrow()
             .take_cnv_pvec_left_scratch(a.n().as_usize(), a.rank().as_usize() + 1, a_size, PrepareHint::OneShot);
     glwe_left_operand_prepare(module, &mut a_prepared, a, a.k().as_usize(), &mut rest.borrow());
-    product(
-        module,
-        cnv_offset,
-        res,
-        &a_prepared,
-        a_size,
-        b,
-        b_size,
-        base2k,
-        accumulate,
-        &mut rest,
-    );
+    product(module, cnv_offset, res, &a_prepared, a_size, b, b_size, base2k, &mut rest);
 }
 
 /// Scratch of [`mul_integer`] of a ciphertext of the layout of `a_infos` into one of the
 /// layout of `res_infos`, by an operand of `b_size` limbs.
-pub(crate) fn mul_integer_tmp_bytes<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A, b_size: usize, accumulate: bool) -> usize
+fn mul_integer_tmp_bytes<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A, b_size: usize) -> usize
 where
     BE: Backend,
     M: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
@@ -782,12 +754,8 @@ where
         a_size,
         PrepareHint::OneShot,
     );
-    let product: usize = if accumulate {
-        module.glwe_mul_prepared_plain_sum_add_tmp_bytes(res_infos, a_size, b_size)
-    } else {
-        module.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, b_size)
-    };
-    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, a_size, a_infos).max(product);
+    let product: usize = glwe_left_operand_prepare_tmp_bytes(module, a_size, a_infos)
+        .max(module.glwe_mul_prepared_plain_sum_tmp_bytes(res_infos, a_size, b_size));
     BE::scratch_aligned(a_prepared)
         .checked_add(product)
         .expect("gbfv multiplication: scratch size overflows usize")
@@ -795,8 +763,7 @@ where
 
 /// Writes into `res` the product of the prepared ciphertext `a_prepared`, on `a_size` limbs,
 /// by the prepared integer polynomial `b`, on `b_size` limbs, at `cnv_offset`: `a b`
-/// times `2^(cnv_offset - b_k)`, `b_k` the width `b` was prepared at, normalized into `res`,
-/// or, with `accumulate`, added to `res` before that one normalization.
+/// times `2^(cnv_offset - b_k)`, `b_k` the width `b` was prepared at, normalized into `res`.
 #[allow(clippy::too_many_arguments)]
 fn product<BE, M, R, AP, BP>(
     module: &M,
@@ -807,7 +774,6 @@ fn product<BE, M, R, AP, BP>(
     b: &BP,
     b_size: usize,
     base2k: Base2K,
-    accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
@@ -816,11 +782,7 @@ fn product<BE, M, R, AP, BP>(
     AP: CnvPVecLToBackendRef<BE>,
     BP: CnvPVecRToBackendRef<BE>,
 {
-    if accumulate {
-        module.glwe_mul_prepared_plain_sum_add(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
-    } else {
-        module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
-    }
+    module.glwe_mul_prepared_plain_sum(cnv_offset, res, &[a_prepared], a_size, &[b], b_size, &[1], base2k, scratch);
 }
 
 /// Scratch of [`scale_by_t`] for a ciphertext of the layout of `a_infos` through a plaintext
@@ -829,12 +791,7 @@ fn product<BE, M, R, AP, BP>(
 fn scale_by_t_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulPreparedPlainSum<BE>
-        + CnvOps<BE>
-        + CnvPVecBytesOf
-        + VecZnxBigNormalizeTmpBytes
-        + GLWENormalize<BE>
-        + GLWEBytesOf<BE>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWEMulPlain<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
     A: GLWEInfos,
     Q: GBFVPlaintextModulusPreparedInfos,
 {
@@ -855,7 +812,6 @@ where
         &ptxt_mod_infos.scaled_by_t_layout(a_infos),
         a_infos,
         ptxt_mod_infos.t_layout().size(),
-        false,
     )
 }
 
@@ -872,7 +828,7 @@ fn scale_by_t<BE, M, R, A>(
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulPreparedPlainSum<BE> + GLWERotate<BE> + CnvOps<BE> + VecZnxBigNormalize<BE> + GLWENormalize<BE>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWEMulPlain<BE> + GLWERotate<BE> + CnvOps<BE> + GLWENormalize<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
 {
@@ -905,50 +861,40 @@ pub(crate) fn scale_by_t_dense<BE, M, R, A>(
         ptxt_mod.t(),
         ptxt_mod.t_layout().size(),
         ptxt_mod.base2k(),
-        false,
         scratch,
     );
 }
 
 /// Scratch of [`scale_by_t_sparse`] for a ciphertext of the layout of `a_infos` through a
 /// plaintext modulus prepared at the layout of `ptxt_mod_infos`: `a` normalized and one
-/// rotation of it per term of a non-zero exponent, [`SPARSE_T_MAX_TERMS`] at most, beside the
-/// larger of a normalization and the accumulator with the larger of its products and its
-/// normalization.
+/// rotation of it per term, [`SPARSE_T_MAX_TERMS`] at most, beside the larger of a
+/// normalization and the core sum of their products by the coefficients of `t`.
 pub(crate) fn scale_by_t_sparse_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
-    M: CnvOps<BE> + VecZnxBigNormalizeTmpBytes + GLWENormalize<BE> + GLWEBytesOf<BE>,
+    M: GLWEMulPlain<BE> + GLWENormalize<BE> + GLWEBytesOf<BE>,
     A: GLWEInfos,
     Q: GBFVPlaintextModulusPreparedInfos,
 {
     let a_bytes: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos));
-    let (a_size, t_size): (usize, usize) = (a_infos.size(), ptxt_mod_infos.t_layout().size());
-    let acc_size: usize = a_size
-        .checked_add(t_size)
-        .expect("gbfv multiplication: limb count overflows usize");
-    let accumulate: Option<usize> = BE::scratch_aligned(BE::vec_znx_big_bytes_of(a_infos.n().as_usize(), 1, acc_size))
-        .checked_add(
-            module
-                .cnv_by_const_apply_tmp_bytes(0, acc_size, a_size, t_size)
-                .max(module.cnv_by_const_apply_add_tmp_bytes(0, acc_size, a_size, t_size))
-                .max(module.vec_znx_big_normalize_tmp_bytes()),
-        );
-    [
-        Some(a_bytes),
-        SPARSE_T_MAX_TERMS.checked_mul(a_bytes),
-        accumulate.map(|accumulate| module.glwe_normalize_tmp_bytes().max(accumulate)),
-    ]
-    .into_iter()
-    .try_fold(0usize, |sum, bytes| sum.checked_add(bytes?))
-    .expect("gbfv multiplication: scratch size overflows usize")
+    let sum: usize = module
+        .glwe_mul_plain_sum_tmp_bytes(
+            &ptxt_mod_infos.scaled_by_t_layout(a_infos),
+            a_infos,
+            &ptxt_mod_infos.t_term_layout(),
+        )
+        .max(module.glwe_normalize_tmp_bytes());
+    [Some(a_bytes), SPARSE_T_MAX_TERMS.checked_mul(a_bytes), Some(sum)]
+        .into_iter()
+        .try_fold(0usize, |total, bytes| total.checked_add(bytes?))
+        .expect("gbfv multiplication: scratch size overflows usize")
 }
 
-/// [`scale_by_t`] in the coefficient domain, for a sparse `t = sum_i c_i X^(e_i)`: per column,
-/// the terms `c_i X^(e_i) a 2^-t_k`, each the core `glwe_rotate` of `a` by `e_i` times the
-/// coefficient `c_i` of `t` at the offset 0 (as core's `glwe_mul_plain` by a constant places it), accumulated with `cnv_by_const_apply` and
-/// `cnv_by_const_apply_add`, then normalized once at the precision of `res`, exact. `a`, and a
-/// rotation that is not canonical, is normalized first, as core's `glwe_mul_plain` by a constant reads it.
+/// [`scale_by_t`] in the coefficient domain, for a sparse `t = sum_i c_i X^(e_i)`: the core
+/// `glwe_mul_plain_sum` of the terms `X^(e_i) a`, each the core `glwe_rotate` of `a` by `e_i`
+/// (`a` itself for `e_i = 0`), by the coefficients `c_i` of `t` as constants, at the offset 0,
+/// summed and normalized once at the precision of `res`, exact. A flag-clear `a` is normalized
+/// once first, so its rotations read canonical digits.
 pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     module: &M,
     res: &mut R,
@@ -957,87 +903,49 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
-    M: GLWERotate<BE> + GLWENormalize<BE> + CnvOps<BE> + VecZnxBigNormalize<BE>,
+    M: GLWEMulPlain<BE> + GLWERotate<BE> + GLWENormalize<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
 {
     let terms: &[usize] = ptxt_mod.t_terms();
-    let (mut normalized, mut rest) = scratch.borrow().take_glwe_scratch(a);
     let canonical: bool = a.is_canonical();
+    let (mut normalized, mut rest) = scratch.borrow().take_glwe_scratch(a);
     if !canonical {
         module.glwe_normalize(&mut normalized, a, &mut rest.borrow());
     }
-    let mut rotations = Vec::with_capacity(terms.len());
-    for &exponent in terms.iter().filter(|&&exponent| exponent != 0) {
-        let (mut rotated, mut next) = rest.take_glwe_scratch(a);
-        if canonical {
-            module.glwe_rotate(exponent as i64, &mut rotated, a);
-        } else {
-            module.glwe_rotate(exponent as i64, &mut rotated, &normalized);
+    let mut arena = Some(rest);
+    let mut rotations = [(); SPARSE_T_MAX_TERMS].map(|_| {
+        let (rotated, next) = arena
+            .take()
+            .expect("the arena is put back after each carve")
+            .take_glwe_scratch(a);
+        arena = Some(next);
+        rotated
+    });
+    let mut rest = arena.expect("the arena is put back after each carve");
+    for (rotated, &exponent) in rotations.iter_mut().zip(terms) {
+        match (exponent, canonical) {
+            (0, _) => {}
+            (_, true) => module.glwe_rotate(exponent as i64, rotated, a),
+            (_, false) => module.glwe_rotate(exponent as i64, rotated, &normalized),
         }
-        if !rotated.is_canonical() {
-            module.glwe_normalize_assign(&mut rotated, &mut next.borrow());
-        }
-        rotations.push(rotated);
-        rest = next;
     }
-
-    let base2k: usize = a.base2k().as_usize();
-    let res_k: usize = res.k().as_usize();
-    // The offset 0 of core's `glwe_mul_plain` by a constant: the product a limb up, normalized back down.
-    let (offset_hi, offset_lo) = cnv_offset_to_limb_offset(0, base2k);
-    let acc_size: usize = a.size() + ptxt_mod.t_layout().size() - offset_hi;
-    let (mut acc, mut rest) = rest.take_vec_znx_big_scratch(a.n().as_usize(), 1, acc_size);
-    let a_ref = if canonical {
-        a.to_backend_ref()
-    } else {
-        normalized.to_backend_ref()
-    };
-    let rotated: Vec<_> = rotations.iter().map(|rotated| rotated.to_backend_ref()).collect();
-    let mut rotated_iter = rotated.iter();
-    // `a` may be allocated past its precision: the products read its `size()` live limbs only.
-    let live: usize = a.size();
-    let operands: Vec<_> = terms
-        .iter()
-        .map(|&exponent| {
-            let operand = match exponent {
-                0 => a_ref.data(),
-                _ => rotated_iter.next().expect("one rotation per non-zero exponent").data(),
-            };
-            vec_znx_backend_ref_from_ref::<BE, Standard>(operand).window_limbs(0, 1, live)
-        })
-        .collect();
-    // The coefficient of each term, a constant.
-    let constants: Vec<_> = ptxt_mod.t_term_coeffs()[..terms.len()]
-        .iter()
-        .map(|constant| GLWEToBackendRef::<BE>::to_backend_ref(constant))
-        .collect();
-    let cols: usize = res.rank().as_usize() + 1;
-    let mut res_ref = res.to_backend_mut();
-    for col in 0..cols {
-        for (index, (constant, operand)) in constants.iter().zip(&operands).enumerate() {
-            let c = vec_znx_backend_ref_from_ref::<BE, Standard>(constant.data());
-            let mut acc = acc.to_backend_mut();
-            if index == 0 {
-                module.cnv_by_const_apply(offset_hi, &mut acc, 0, operand, col, &c, 0, &mut rest.borrow());
-            } else {
-                module.cnv_by_const_apply_add(offset_hi, &mut acc, 0, operand, col, &c, 0, &mut rest.borrow());
-            }
-        }
-        module.vec_znx_big_normalize(
-            res_ref.data_mut(),
-            base2k,
-            res_k,
-            offset_lo,
-            col,
-            &acc.to_backend_ref(),
-            base2k,
-            0,
-            &mut rest.borrow(),
-        );
-    }
-    drop(res_ref);
-    res.set_canonical(true);
+    let operands: [GLWEBackendRef<'_, BE>; SPARSE_T_MAX_TERMS] = std::array::from_fn(|index| match terms.get(index) {
+        Some(&exponent) if exponent != 0 => rotations[index].to_backend_ref(),
+        _ if canonical => a.to_backend_ref(),
+        _ => normalized.to_backend_ref(),
+    });
+    // The core sum takes `&[&A]`, and `GLWEToBackendRef` is implemented for a reference to a view.
+    let operands: [&GLWEBackendRef<'_, BE>; SPARSE_T_MAX_TERMS] = operands.each_ref();
+    let constants: &[GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>] = ptxt_mod.t_term_coeffs();
+    let len: usize = terms.len();
+    module.glwe_mul_plain_sum(
+        res,
+        &operands.each_ref()[..len],
+        &std::array::from_fn::<_, SPARSE_T_MAX_TERMS, _>(|index| &constants[index])[..len],
+        &[0; SPARSE_T_MAX_TERMS][..len],
+        &mut rest,
+    );
 }
 
 /// Scratch of [`mul`] for a destination of the layout of `res_infos`, ciphertexts of the layouts
@@ -1057,7 +965,7 @@ fn mul_tmp_bytes<BE, M, R, A, B, Q, T>(
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE>
-        + VecZnxBigNormalizeTmpBytes
+        + GLWEMulPlain<BE>
         + GLWETensoring<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf
@@ -1094,8 +1002,7 @@ fn mul<BE, M, D, A, B, H>(
 ) where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE>
-        + VecZnxBigNormalize<BE>
-        + VecZnxBigNormalizeTmpBytes
+        + GLWEMulPlain<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE>
         + GLWETensoring<BE>

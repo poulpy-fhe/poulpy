@@ -18,7 +18,7 @@ use crate::{
     oep::{GBFVEncryptionImpl, GBFVGridImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
-        encoding::magma_modulus,
+        encoding::binomial_modulus,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT, decrypt,
         },
@@ -88,7 +88,7 @@ where
     let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
     for (index, modulus) in TestModuli::grid().iter().enumerate() {
         for base2k in GRID_BASE2K {
-            let grid: GBFVGrid<BE> = GBFVGrid::new(module, modulus, base2k.into(), (8 * base2k).into()).unwrap();
+            let grid: GBFVGrid<BE> = GBFVGrid::new_host(module, modulus, base2k.into(), (8 * base2k).into()).unwrap();
             assert!(
                 Arc::ptr_eq(grid.modulus(), modulus),
                 "the grid keeps the instance of its modulus"
@@ -174,7 +174,7 @@ where
         for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
             let m: IBig = IBig::from(modulus.characteristic().clone());
             let context: String = format!("p={p}, M={m}");
-            let grid: GBFVGrid<BE> = GBFVGrid::new(module, &modulus, out_layout.base2k, out_layout.k).unwrap();
+            let grid: GBFVGrid<BE> = GBFVGrid::new_host(module, &modulus, out_layout.base2k, out_layout.k).unwrap();
             let mut raised: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
             module.round_to_grid(&grid, &mut raised, &ct).unwrap();
             let prepared = module.prepare_ptxt_mod(&modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
@@ -201,13 +201,13 @@ where
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, 2 * CT_BASE2K);
     assert_eq!(
-        GBFVGrid::<BE>::new(module, &Arc::new(magma_modulus()), layout.base2k, layout.k)
+        GBFVGrid::<BE>::new_host(module, &Arc::new(binomial_modulus()), layout.base2k, layout.k)
             .err()
             .unwrap()
             .to_string(),
         "grid: the modulus must be an integer"
     );
-    let grid: GBFVGrid<BE> = GBFVGrid::new(
+    let grid: GBFVGrid<BE> = GBFVGrid::new_host(
         module,
         &TestModuli::grid()[1],
         Base2K(CT_BASE2K as u32),

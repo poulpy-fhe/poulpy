@@ -754,7 +754,7 @@ mod zq {
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_tests {
     poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64oracle, backend = crate::FFT64Oracle);
-    poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30oracle, backend = crate::NTT4x30Oracle, ntt);
+    poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30oracle, backend = crate::NTT4x30Oracle, base2k_47);
     // The two families cross-check each other both ways, as for HAL, core, CKKS, mhe and BLAS.
     poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64oracle, backend_ref = crate::NTT4x30Oracle, backend_test = crate::FFT64Oracle);
     poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_ntt4x30oracle, backend_ref = crate::FFT64Oracle, backend_test = crate::NTT4x30Oracle);

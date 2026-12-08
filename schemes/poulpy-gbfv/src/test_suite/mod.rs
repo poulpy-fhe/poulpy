@@ -25,21 +25,21 @@ pub use helpers::{
     encryption::GBFVEncryptionTestModule,
 };
 
-/// Registers the functional suite for the backend `$backend` in a module `$name`. With `ntt`, for
-/// a backend taking the digits of
-/// [`GBFVBootstrappingPreset::N14_NTT`](crate::presets::GBFVBootstrappingPreset::N14_NTT) (an NTT
-/// backend), the module also gets
-/// the ignored `gbfv_bootstrapping_calibration_n14_ntt`, the calibration of that set's presets.
+/// Registers the functional suite for the backend `$backend` in a module `$name`. With
+/// `base2k_47`, for a backend taking the 47-bit digits of
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`](crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47)
+/// at degree `2^14`, the module also gets the ignored
+/// `gbfv_bootstrapping_calibration_n14_base2k_47`, the calibration of that set's presets.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
-    (mod $name:ident, backend = $backend:ty, ntt $(,)?) => {
+    (mod $name:ident, backend = $backend:ty, base2k_47 $(,)?) => {
         $crate::gbfv_backend_test_suite!(@suite $name, $backend, {
             #[test]
             #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
-            fn gbfv_bootstrapping_calibration_n14_ntt() {
+            fn gbfv_bootstrapping_calibration_n14_base2k_47() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_with(
                     &Module::<$backend>::new(1 << 14),
-                    &$crate::presets::GBFVBootstrappingPreset::N14_NTT,
+                    &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
             }
         });
@@ -117,6 +117,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_inner_product_rejects_off_grid_operands() {
+                noise::inner_product::test_gbfv_inner_product_rejects_off_grid_operands(&module());
+            }
+
+            #[test]
             fn gbfv_scaled_trace() {
                 noise::scaled_trace::test_gbfv_scaled_trace(&module());
             }
@@ -159,6 +164,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_keys_rejects_invalid_operands() {
                 noise::bootstrapping_keys::test_gbfv_bootstrapping_keys_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_keys_serialization() {
+                noise::bootstrapping_keys::test_gbfv_bootstrapping_keys_serialization(&module());
             }
 
             #[test]
@@ -212,13 +222,13 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
+            #[ignore = "the bootstrapping preset, a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrap_ring() {
                 noise::bootstrapping::test_gbfv_bootstrap_ring(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
-            #[ignore = "Magma's parameters, a ring of degree 2^14; run explicitly with --ignored --release"]
+            #[ignore = "the bootstrapping preset, a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrap_field() {
                 noise::bootstrapping::test_gbfv_bootstrap_field(&Module::<$backend>::new(1 << 14));
             }
@@ -307,6 +317,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_encrypt_sk_full_digit_t() {
+                noise::encryption::test_gbfv_encrypt_sk_full_digit_t(&module());
+            }
+
+            #[test]
             fn gbfv_encrypt_sk_slots() {
                 noise::encryption::test_gbfv_encrypt_sk_slots(&module());
             }
@@ -314,6 +329,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_plaintext_modulus_prepare_host() {
                 noise::encryption::test_gbfv_plaintext_modulus_prepare_host(&module());
+            }
+
+            #[test]
+            fn gbfv_plaintext_modulus_prepare_host_rejects_partial_digit_width() {
+                noise::encryption::test_gbfv_plaintext_modulus_prepare_host_rejects_partial_digit_width(&module());
             }
 
             #[test]
@@ -427,6 +447,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_automorphism_identity_normalizes() {
+                noise::automorphism::test_gbfv_automorphism_identity_normalizes(&module());
+            }
+
+            #[test]
             fn gbfv_automorphism_rejects_invalid_operands() {
                 noise::automorphism::test_gbfv_automorphism_rejects_invalid_operands(&module());
             }
@@ -469,6 +494,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_linear_transformation_eval() {
                 noise::linear_transformation::test_gbfv_linear_transformation_eval(&module());
+            }
+
+            #[test]
+            fn gbfv_linear_transformation_eval_rank_radix() {
+                noise::linear_transformation::test_gbfv_linear_transformation_eval_rank_radix(&module());
             }
 
             #[test]

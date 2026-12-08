@@ -6,11 +6,12 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::{GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory},
+    api::{GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory},
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+        GBFVPlaintextAlloc,
     },
-    oep::GBFVLinearTransformationImpl,
+    oep::{GBFVEncodingImpl, GBFVLinearTransformationImpl},
 };
 
 impl<BE: GBFVLinearTransformationImpl> GBFVLinearTransformationOps<BE> for Module<BE> {
@@ -62,4 +63,9 @@ where
     ) -> Result<()> {
         BE::gbfv_linear_transformation_prepare_host(self, res, map, scratch)
     }
+}
+
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVLinearTransformationHostOps<BE> for Module<BE> where
+    Module<BE>: GBFVPlaintextAlloc<BE>
+{
 }

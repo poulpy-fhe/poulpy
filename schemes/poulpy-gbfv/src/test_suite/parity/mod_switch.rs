@@ -8,19 +8,25 @@ use poulpy_hal::layouts::Module;
 use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVModSwitchImpl,
-    test_suite::helpers::{BASE2K, HostCiphertext, encryption::CiphertextState, grid::GridTestOps, mod_switch::ModSwitchTestOps},
+    test_suite::helpers::{
+        BASE2K, HostCiphertext, encoding::binomial_modulus, encryption::CiphertextState, grid::GridTestOps,
+        mod_switch::ModSwitchTestOps,
+    },
 };
 
 /// The modulus switch gives the same bits on two backends, from the same digits, to a lower
-/// precision, a partial limb and a higher one, and in place to the first two.
+/// precision, a partial limb and a higher one, and in place to the first two, under an integer
+/// and a polynomial `t`.
 pub fn test_gbfv_mod_switch_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVModSwitchImpl,
     BT: GBFVModSwitchImpl,
 {
     let n: usize = module_ref.n().min(module_test.n());
-    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    for base2k in BASE2K {
+    for (t, base2k) in [GBFVPlaintextModulus::new(&[65_537]).unwrap(), binomial_modulus()]
+        .into_iter()
+        .flat_map(|t| BASE2K.map(|base2k| (Arc::new(t.clone()), base2k)))
+    {
         let a_layout: GLWELayout = GLWELayout {
             n: n.into(),
             base2k: base2k.into(),
@@ -40,11 +46,13 @@ where
             module_test.mod_switch(&mut res_test, &a_test, None).unwrap();
             assert!(
                 res_ref.noise().is_none(),
-                "base2k={base2k}, k={k}: the reference output carries a noise estimate"
+                "t={:?}, base2k={base2k}, k={k}: the reference output carries a noise estimate",
+                t.ptxt_mod()
             );
             assert!(
                 CiphertextState::of::<BR>(&res_ref) == CiphertextState::of::<BT>(&res_test),
-                "base2k={base2k}, k={k}: the backends differ"
+                "t={:?}, base2k={base2k}, k={k}: the backends differ",
+                t.ptxt_mod()
             );
             if k <= 6 * base2k {
                 let mut in_place_ref: GBFVCiphertextOwned<BR> = module_ref.digits_ciphertext(&a_layout, &digits, &t);
@@ -53,11 +61,13 @@ where
                 module_test.mod_switch_assign(&mut in_place_test, k, None).unwrap();
                 assert!(
                     in_place_ref.noise().is_none(),
-                    "base2k={base2k}, k={k}: the reference output in place carries a noise estimate"
+                    "t={:?}, base2k={base2k}, k={k}: the reference output in place carries a noise estimate",
+                    t.ptxt_mod()
                 );
                 assert!(
                     CiphertextState::live::<BR>(&in_place_ref) == CiphertextState::live::<BT>(&in_place_test),
-                    "base2k={base2k}, k={k}: the backends differ in place"
+                    "t={:?}, base2k={base2k}, k={k}: the backends differ in place",
+                    t.ptxt_mod()
                 );
             }
         }

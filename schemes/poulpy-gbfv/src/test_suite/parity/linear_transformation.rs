@@ -25,7 +25,8 @@ use crate::{
 /// Linear transformation evaluation agrees on two backends, digit for digit and in its metadata:
 /// random maps on 16 slots, with diagonals of both signs, at the degree of the ciphertexts with a
 /// folding constant and at a quarter of it, and a map on 4 slots at the degree 4, below the
-/// backend's minimum degree. Each backend precomputes and prepares the map from the same matrix;
+/// backend's minimum degree, under the integer `t` of the encoder's modulus; and a map on 16
+/// slots without `X -> X^(-5^j)`, with a folding constant, under the non-constant `t = 5 + X^(N/2)`. Each backend precomputes and prepares the map from the same matrix;
 /// the ciphertext is encrypted and the automorphism keys are generated once, on the reference,
 /// and transferred to the tested backend, which prepares its own: the test is independent of
 /// encryption, so it runs under [`gbfv_parity_test_suite!`](crate::gbfv_parity_test_suite).
@@ -74,23 +75,40 @@ where
     let n: usize = module_ref.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let q: UBig = module_ref.lt_encoder(1).modulus().clone();
-    let t: GBFVPlaintextModulus = TestModuli::integer(&q);
+    // `t = q`, and the non-constant `t = 5 + X^(N/2)`, which every automorphism `X -> X^(5^j)`
+    // fixes, under which a map without `X -> X^(-5^j)` evaluates.
+    let (integer, polynomial): (GBFVPlaintextModulus, GBFVPlaintextModulus) =
+        (TestModuli::integer(&q), GBFVPlaintextModulus::new(&[5, 1]).unwrap());
     let sk = module_ref.secret(&layout, 1);
     let mut sources: EncryptionSources = EncryptionSources::new(0x74);
     let folding: Vec<IBig> = Host::pseudo_random(64, 8901, 8);
-    for (index, (dim, map_n, fold)) in [(16usize, n, Some(folding.as_slice())), (16, n / 4, None), (4, 4, None)]
-        .into_iter()
-        .enumerate()
+    for (index, (dim, map_n, fold, t)) in [
+        (16usize, n, Some(folding.as_slice()), &integer),
+        (16, n / 4, None, &integer),
+        (4, 4, None, &integer),
+        (16, n, Some(folding.as_slice()), &polynomial),
+    ]
+    .into_iter()
+    .enumerate()
     {
-        let context: String = format!("dim={dim}, map degree {map_n}, folding={}", fold.is_some());
-        let matrix: GBFVSparseMatrix = Host::random_sparse_matrix(dim, 3, &q, 8900 + 10 * index as u64);
+        let context: String = format!(
+            "t={:?}, dim={dim}, map degree {map_n}, folding={}",
+            t.ptxt_mod(),
+            fold.is_some()
+        );
+        let seed: u64 = 8900 + 10 * index as u64;
+        let matrix: GBFVSparseMatrix = if t.n() == 1 {
+            Host::random_sparse_matrix(dim, 3, &q, seed)
+        } else {
+            Host::one_sign_sparse_matrix(dim, &q, false, seed)
+        };
         let map_ref: GBFVLinearTransformation = map(module_ref, &matrix, map_n, fold);
         let map_test: GBFVLinearTransformation = map(module_test, &matrix, map_n, fold);
         let galois: Vec<i64> = map_ref.galois_elements(n.into());
         let keys_ref = module_ref.automorphism_keys_raw(&layout, 1, &galois);
         let pt: GBFVPlaintextOwned<BR> =
             module_ref.plaintext_holding(&Host::pseudo_random(n, 8950 + index as u64, 40), CT_BASE2K);
-        let ptxt_mod: GBFVPlaintextModulusPrepared<BR> = module_ref.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
+        let ptxt_mod: GBFVPlaintextModulusPrepared<BR> = module_ref.prepare_ptxt_mod(t, &layout, pt.encoded_k());
         let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&layout);
         module_ref.encrypt(&mut ct_ref, &pt, &ptxt_mod, &sk, &mut sources);
         let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);

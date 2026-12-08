@@ -1,6 +1,6 @@
 //! Reference inner product of GBFV bootstrapping, composed of the core key switch and the GBFV
 //! grid rounding: the sparse-secret encapsulation around the rounding to the grid of `p` or
-//! `p^2`, Magma's `InnerProduct`.
+//! `p^2`.
 //!
 //! A key switch rewrites the mask of a ciphertext from one secret to another and leaves its
 //! phase, so the message `m / t`, in place: both switches are the core key switch, on the
@@ -14,7 +14,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
 };
 
 use crate::{
@@ -24,16 +24,16 @@ use crate::{
         layout_at,
         validation::{check_inner_product_operands, check_keyswitch_key, check_scratch},
     },
-    oep::GBFVGridImpl,
 };
 
 /// Reference bodies of [`GBFVInnerProductImpl`](crate::oep::GBFVInnerProductImpl), which
 /// [`impl_gbfv_inner_product_reference_full!`](crate::impl_gbfv_inner_product_reference_full)
 /// forwards to; an override reproduces them bit for bit.
-pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
-    /// Scratch of [`Self::gbfv_inner_product_reference`]: the sparse ciphertext beside the
-    /// larger of its key switch, into it or in place, the shift that normalizes the input into
-    /// it and the rounding, or the switch of the destination back to the dense secret.
+pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
+    /// Scratch of [`Self::gbfv_inner_product_reference`]: the rounded ciphertext, at the layout
+    /// of the destination, beside the larger of the sparse ciphertext with the larger of its key
+    /// switch, into it or in place, the shift that normalizes the input into it and the rounding,
+    /// and the switch of the rounded ciphertext back to the dense secret into the destination.
     fn gbfv_inner_product_tmp_bytes_reference<R, A, K1, K2>(
         &self,
         sparse_k: TorusPrecision,
@@ -51,26 +51,27 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         Self: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
         let sparse: GLWELayout = layout_at(a_infos, sparse_k);
-        let carve: usize = BE::scratch_aligned(self.glwe_bytes_of_from_infos(&sparse));
         let encapsulated: usize = self
             .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse_infos)
             .max(self.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse_infos))
             .max(self.glwe_shift_tmp_bytes(sparse.max_size()))
             .max(self.gbfv_round_to_grid_tmp_bytes(res_infos, &sparse, grid));
-        carve
+        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&sparse))
             .checked_add(encapsulated)
+            .map(|rounding| rounding.max(self.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense_infos)))
+            .and_then(|steps| BE::scratch_aligned(self.glwe_bytes_of_from_infos(&res_infos.glwe_layout())).checked_add(steps))
             .expect("gbfv inner product: scratch size overflows usize")
-            .max(self.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense_infos))
     }
 
     /// Writes the inner product of `a` into `res`: the core `glwe_keyswitch` of `a` with
     /// `dense_to_sparse` into a sparse ciphertext of precision `sparse_k` carved from the arena
     /// (when it is narrower than `a`, `a` is first normalized into it by `glwe_lsh` with a zero
     /// shift and switched in place, so the key covers the narrower width), its rounding to the
-    /// grid into `res` with [`GBFVGridOps::gbfv_round_to_grid`], and the core
-    /// `glwe_keyswitch_assign` of `res` with `sparse_to_dense`. `res` records the modulus of
-    /// the grid and no noise estimate. Every step is checked first, so that none refuses after
-    /// the first write: it refuses, before writing, the operands
+    /// grid with [`GBFVGridOps::gbfv_round_to_grid`] into a ciphertext carved at the layout of
+    /// `res`, and the core `glwe_keyswitch` of it into `res` with `sparse_to_dense`. `res`
+    /// records, after that last write, the modulus of the grid and no noise estimate. Every step
+    /// is checked first, so that none refuses after the first write: it refuses, before writing,
+    /// the operands
     /// [`GBFVInnerProductOps::gbfv_inner_product`](crate::api::GBFVInnerProductOps::gbfv_inner_product)
     /// documents.
     #[allow(clippy::too_many_arguments)]
@@ -90,7 +91,7 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
         Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
         const OP: &str = "gbfv_inner_product";
-        let recorded = check_inner_product_operands::<BE, _, _>(OP, self.n(), &*res, a, grid.modulus(), sparse_k)?.clone();
+        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, grid, sparse_k)?.clone();
         let sparse: GLWELayout = layout_at(a, sparse_k);
         check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;
@@ -99,8 +100,9 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
             self.gbfv_inner_product_tmp_bytes_reference(sparse_k, &*res, a, grid, dense_to_sparse, sparse_to_dense),
             scratch.available(),
         )?;
+        let (mut rounded, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
         {
-            let (mut encapsulated, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&sparse);
+            let (mut encapsulated, mut rest) = rest.borrow().take_gbfv_ciphertext_scratch(&sparse);
             if sparse.k < a.k() {
                 self.glwe_lsh(&mut encapsulated, a, 0, &mut rest.borrow());
                 self.glwe_keyswitch_assign(&mut encapsulated, dense_to_sparse, &mut rest.borrow());
@@ -108,12 +110,13 @@ pub trait GBFVInnerProductReference<BE: GBFVGridImpl> {
                 self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest.borrow());
             }
             encapsulated.set_ptxt_mod(recorded);
-            self.gbfv_round_to_grid(res, &encapsulated, grid, &mut rest)?;
+            self.gbfv_round_to_grid(&mut rounded, &encapsulated, grid, &mut rest)?;
         }
-        self.glwe_keyswitch_assign(res, sparse_to_dense, scratch);
+        self.glwe_keyswitch(res, &rounded, sparse_to_dense, &mut rest);
         res.set_noise(None);
+        res.set_ptxt_mod(grid.modulus().clone());
         Ok(())
     }
 }
 
-impl<BE: GBFVGridImpl> GBFVInnerProductReference<BE> for Module<BE> {}
+impl<BE: Backend<ZnxWord = i64>> GBFVInnerProductReference<BE> for Module<BE> {}

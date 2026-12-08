@@ -23,9 +23,9 @@ use crate::layouts::{
 /// [`pt_k`](crate::layouts::GBFVPlaintextModulusPreparedInfos::pt_k) wide. The core
 /// secret-key encryption encrypts the message `pt / t` on the torus: `pt` times the
 /// precomputed inverse `tau = frac(numerator / characteristic)` of `t`, rounded once to the
-/// ciphertext precision `k`, as `ScaleAndRound` does with the ciphertext modulus `2^k`, up
-/// to an error below `2^-(k + 10)`. As `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`: every
-/// representative encrypts the same message. A plaintext of a smaller degree stands for its
+/// ciphertext precision `k`, the scaling and rounding of the message to the ciphertext modulus
+/// `2^k`, up to an error below `2^-(k + 10)`. As `(pt + t q) / t = pt / t + q`, `pt` needs no
+/// reduction modulo `t`: every representative encrypts the same message. A plaintext of a smaller degree stands for its
 /// embedding `X -> X^(N/n)`. The arena is left zeroed, as it holds the scaled message.
 ///
 /// # Metadata
@@ -57,6 +57,9 @@ pub trait GBFVEncryptOps<BE: Backend> {
         P: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos;
 
+    /// Encrypts `pt` under `sk` into `ct` modulo the plaintext modulus of `ptxt_mod`, which `ct`
+    /// records: the core secret-key encryption of the scaled message, drawing its noise from
+    /// `source_xe` and its mask from `source_xa` as core's `glwe_encrypt_sk` does.
     #[allow(clippy::too_many_arguments)]
     fn gbfv_encrypt_sk<C, P, S>(
         &self,
@@ -105,6 +108,8 @@ pub trait GBFVDecryptOps<BE: Backend> {
         C: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos;
 
+    /// Decrypts `ct` under `sk` into `pt`, the integer polynomial `round(t y)` of the phase `y`,
+    /// with the plaintext modulus `t` of `ptxt_mod`, which `ct` records.
     fn gbfv_decrypt<P, C, S>(
         &self,
         pt: &mut P,
@@ -143,6 +148,13 @@ where
         GBFVPlaintextModulusPrepared::alloc_from_infos(self, infos)
     }
 
+    /// Bytes of the context [`Self::gbfv_plaintext_modulus_prepared_alloc_from_infos`] allocates
+    /// for the layout of `infos`: the prepared inverse of `t` and `t`, and the terms of a sparse
+    /// `t`.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
     fn gbfv_plaintext_modulus_prepared_bytes_of_from_infos<A>(&self, infos: &A) -> usize
     where
         A: GBFVPlaintextModulusPreparedInfos,
@@ -174,8 +186,9 @@ where
     ///
     /// # Errors
     ///
-    /// Before changing `res`, when `t` does not live in the ring of the layout of `res`, is
-    /// wider than its [`t_k`](GBFVPlaintextModulusPreparedInfos::t_k), or `scratch` is below
+    /// Before changing `res`, when the [`t_k`](GBFVPlaintextModulusPreparedInfos::t_k) of its
+    /// layout is not a multiple of its `base2k`, `t` does not live in the ring of that layout or
+    /// is wider than its `t_k`, or `scratch` is below
     /// [`Self::gbfv_plaintext_modulus_prepare_host_tmp_bytes`].
     fn gbfv_plaintext_modulus_prepare_host(
         &self,

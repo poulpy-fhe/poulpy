@@ -132,7 +132,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
         }
     }
 
-    /// Switches `res` to the modulus `target`, Magma's `SetPlaintextModulus`.
+    /// Switches `res` to the modulus `target`.
     ///
     /// The switch reinterprets the ciphertext under another of the four moduli: its phase, data
     /// and canonical flag are unchanged, it records the instance of `target` held here and, as

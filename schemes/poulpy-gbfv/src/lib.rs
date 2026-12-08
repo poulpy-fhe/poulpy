@@ -2,7 +2,8 @@
 //! # poulpy-gbfv
 //!
 //! Backend-agnostic implementation of the GBFV (generalized BFV) homomorphic
-//! encryption scheme.
+//! encryption scheme of Geelen and Vercauteren, "Fully Homomorphic Encryption for
+//! Cyclotomic Prime Moduli", and of its ring and field bootstrapping (eprint 2025/1104).
 //!
 //! GBFV generalizes BFV by taking a plaintext modulus `t(X)` that is a non-zero
 //! element of the ring `Z[X]/(X^N + 1)` instead of an integer.
@@ -22,7 +23,7 @@
 //! | [`oep`] | The backend extension points |
 //! | [`prelude`] | One-stop imports for the encode, encrypt, evaluate, decrypt, decode loop |
 //! | [`presets`] | Ready-to-use parameter sets of bootstrapping |
-//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, inner product, scaled trace and linear transformation; and bootstrapping, composed of the GBFV operations |
+//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, grid rounding, inner product, scaled trace and linear transformation; and polynomial evaluation and bootstrapping, composed of the GBFV operations |
 //! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind
@@ -59,9 +60,10 @@ pub mod prelude {
             GBFVRightOperandPreparedFactory,
         },
         layouts::{
-            GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintext,
-            GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-            GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf, SetGBFVInfos,
+            GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextBytesOf, GBFVCiphertextOwned, GBFVInfos,
+            GBFVPlaintext, GBFVPlaintextAlloc, GBFVPlaintextBytesOf, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+            GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf,
+            GBFVResiduesAlloc, GBFVResiduesBytesOf, GBFVResiduesOwned, SetGBFVInfos,
         },
     };
 }

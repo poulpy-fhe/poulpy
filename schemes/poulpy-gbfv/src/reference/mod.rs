@@ -9,6 +9,7 @@ pub mod automorphism;
 pub mod bootstrapping;
 pub mod encryption;
 pub mod grid;
+mod host;
 pub mod inner_product;
 pub mod linear_transformation;
 pub mod mod_switch;

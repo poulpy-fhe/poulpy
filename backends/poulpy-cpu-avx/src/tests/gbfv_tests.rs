@@ -5,7 +5,7 @@ poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64avx, backend = crate::FFT64A
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64avx, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64Avx);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_fft64avx_encryption, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64Avx);
 
-poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30avx, backend = crate::NTT4x30Avx, ntt);
+poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30avx, backend = crate::NTT4x30Avx, base2k_47);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_ntt4x30avx, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30Avx);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_ntt4x30avx_encryption, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30Avx);
 
@@ -17,7 +17,7 @@ poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64avxrayon, backend_ref 
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_fft64avxrayon_encryption, backend_ref = crate::FFT64Avx, backend_test = crate::FFT64AvxRayon);
 
 #[cfg(feature = "enable-rayon")]
-poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30avxrayon, backend = crate::NTT4x30AvxRayon, ntt);
+poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30avxrayon, backend = crate::NTT4x30AvxRayon, base2k_47);
 #[cfg(feature = "enable-rayon")]
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_ntt4x30avxrayon, backend_ref = crate::NTT4x30Avx, backend_test = crate::NTT4x30AvxRayon);
 #[cfg(feature = "enable-rayon")]

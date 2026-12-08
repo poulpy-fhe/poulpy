@@ -1,14 +1,18 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
 //! automorphism, modulus switch, inner product and scaled trace operations.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
-use anyhow::{Result, ensure};
+use anyhow::{Error, Result, anyhow, bail, ensure};
+use dashu_int::{
+    IBig, UBig,
+    ops::{BitTest, PowerOfTwo, UnsignedAbs},
+};
 use poulpy_core::{
     Distribution, GetDistribution,
     layouts::{
         Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GetAutomorphismKey, GetTensorKey,
-        IntPolyInfos, LWEInfos, TorusPrecision,
+        IntPolyInfos, LWEInfos, Parity, TorusPrecision,
         prepared::{GLWEAutomorphismKeyPreparedBackendRef, GLWETensorKeyPreparedBackendRef},
     },
 };
@@ -18,6 +22,7 @@ use super::{
     GBFVBatchEncoder, GBFVGrid, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation,
     GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
     GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
+    linear_transformation_prepared::constant_width,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -85,7 +90,7 @@ pub(crate) fn embedded_degree(slots: usize, sparsity: usize) -> Result<usize> {
     ensure!(sparsity > 0, "batch encoder: sparsity must be positive");
     slots
         .checked_mul(sparsity)
-        .ok_or_else(|| anyhow::anyhow!("batch encoder: ring degree overflows usize"))
+        .ok_or_else(|| anyhow!("batch encoder: ring degree overflows usize"))
 }
 
 /// Refuses a destination that does not hold one value per slot of degree `n`, at a nonzero
@@ -168,7 +173,7 @@ where
 {
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.serves(ct),
         "{op}: plaintext modulus prepared for another ciphertext layout"
@@ -206,14 +211,14 @@ where
     check_ciphertext_and_secret::<BE, _, _>("gbfv decryption", module_n, ct, sk)?;
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("gbfv decryption: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow!("gbfv decryption: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.serves(ct),
         "gbfv decryption: plaintext modulus prepared for another ciphertext layout"
     );
     let recorded = ct
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("gbfv decryption: ciphertext records no plaintext modulus"))?;
     ensure!(
         Arc::ptr_eq(recorded, prepared) || recorded == prepared,
         "gbfv decryption: ciphertext records another plaintext modulus"
@@ -248,7 +253,7 @@ where
     check_ciphertext_and_secret::<BE, _, _>("gbfv noise budget", module_n, ct, sk)?;
     let recorded = ct
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("gbfv noise budget: ciphertext records no plaintext modulus"))?;
     ensure!(
         recorded.n() <= ct.n().as_usize(),
         "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring"
@@ -275,7 +280,7 @@ where
     check_add_shape(op, "first", module_n, res, a)?;
     check_add_shape(op, "second", module_n, res, b)?;
     let (Some(t_a), Some(t_b)) = (a.ptxt_mod(), b.ptxt_mod()) else {
-        anyhow::bail!("{op}: an operand records no plaintext modulus");
+        bail!("{op}: an operand records no plaintext modulus");
     };
     ensure!(t_a == t_b, "{op}: operands record different plaintext moduli");
     Ok(t_a)
@@ -327,8 +332,8 @@ where
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
-    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow!("{op}: plaintext not scaled"))?;
     ensure!(
         pt.lwe_layout() == res.lwe_layout(),
         "{op}: plaintext scaled for another ciphertext layout than the destination's"
@@ -382,8 +387,8 @@ where
 {
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
-    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not scaled"))?;
+        .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;
+    let scaled = pt.ptxt_mod().ok_or_else(|| anyhow!("{op}: plaintext not scaled"))?;
     let y = ptxt_mod.scaled_layout();
     ensure!(
         pt.lwe_layout() == y.lwe_layout(),
@@ -422,8 +427,8 @@ where
     check_transform_degree::<BE, _>(op, res)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
-    let reduced = pt.ptxt_mod().ok_or_else(|| anyhow::anyhow!("{op}: plaintext not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let reduced = pt.ptxt_mod().ok_or_else(|| anyhow!("{op}: plaintext not prepared"))?;
     ensure!(pt.n() == a.n(), "{op}: plaintext and ciphertext degrees differ");
     ensure!(pt.base2k() == a.base2k(), "{op}: plaintext and ciphertext base2k differ");
     ensure!(
@@ -457,7 +462,7 @@ where
     ensure!(res.rank().as_usize() == 1, "{op}: only rank 1 is supported");
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;
     ensure!(
         ptxt_mod.n() == res.n() && ptxt_mod.base2k() == res.base2k(),
         "{op}: plaintext modulus prepared for another degree or base2k than the ciphertexts"
@@ -484,7 +489,7 @@ where
 {
     let key = tsk
         .get_tensor_key(tensor_k)
-        .map_err(|e| anyhow::Error::new(e).context(format!("{op}: the tensor key does not cover the product")))?;
+        .map_err(|e| Error::new(e).context(format!("{op}: the tensor key does not cover the product")))?;
     ensure!(key.base2k() == res.base2k(), "{op}: tensor key and ciphertext base2k differ");
     ensure!(key.rank_out() == res.rank(), "{op}: tensor key and ciphertext ranks differ");
     Ok(key)
@@ -538,10 +543,10 @@ where
     ensure!(res.rank().as_usize() == 1, "{op}: only rank 1 is supported");
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     let prepared = b
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: prepared ciphertext not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: prepared ciphertext not prepared"))?;
     ensure!(
         b.n() == a.n() && b.base2k() == a.base2k() && b.rank() == a.rank(),
         "{op}: prepared ciphertext and ciphertext degrees, base2k or ranks differ"
@@ -576,7 +581,7 @@ where
     check_transform_degree::<BE, _>(op, res)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     check_galois_fixes(op, recorded, galois)?;
     Ok(recorded)
 }
@@ -615,7 +620,7 @@ where
     check_transform_degree::<BE, _>(op, res)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(
         map.base2k() == a.base2k(),
         "{op}: linear transformation and ciphertext base2k differ"
@@ -633,16 +638,17 @@ where
 }
 
 /// Refuses a prepared map `res` that was not allocated for `map` at its `base2k`: another
-/// degree, number of slots, schedule or width of constants.
+/// degree, slot modulus, number of slots, schedule or width of constants.
 pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
     op: &'static str,
     res: &GBFVLinearTransformationPrepared<BE>,
-    map: &crate::layouts::GBFVLinearTransformation,
+    map: &GBFVLinearTransformation,
 ) -> Result<()> {
     ensure!(
         res.n() == map.n()
             && res.dim() == map.dim()
-            && res.width() == crate::layouts::linear_transformation_prepared::constant_width(map, res.base2k())
+            && res.modulus() == map.modulus()
+            && res.width() == constant_width(map, res.base2k())
             && res.transform().index() == map.transform().index(),
         "{op}: the prepared linear transformation was allocated for another map"
     );
@@ -663,22 +669,34 @@ where
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     check_transform_degree::<BE, _>(op, res)?;
     ensure!(a.ptxt_mod().is_some(), "{op}: the ciphertext records no plaintext modulus");
+    check_grid_fits(op, res, a, grid)
+}
+
+/// Refuses a ciphertext `a` of another `base2k` than `grid` and a destination `res` more precise
+/// than the grid rounds to.
+fn check_grid_fits<BE, D, A>(op: &'static str, res: &D, a: &A, grid: &GBFVGrid<BE>) -> Result<()>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos,
+{
     ensure!(a.base2k() == grid.base2k(), "{op}: the ciphertext's base2k is not the grid's");
     ensure!(res.k() <= grid.k(), "{op}: the destination's precision exceeds the grid's");
     Ok(())
 }
 
-/// Refuses the operands of the inner product of the ciphertext `a` into `res` on the grid of
-/// `modulus`: a ciphertext and destination that do not match, as [`check_add_operands`] refuses
-/// them, a ciphertext without a plaintext modulus or with one that is not an integer `p` whose
-/// first or second power is the grid's modulus `M`, and a zero sparse precision. Returns the
+/// Refuses the operands of the inner product of the ciphertext `a` into `res` on `grid`: a
+/// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
+/// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
+/// second power is the grid's modulus `M`, a zero sparse precision, and a ciphertext and
+/// destination the grid does not round, as [`check_grid_operands`] refuses them. Returns the
 /// plaintext modulus of the ciphertext otherwise.
 pub(crate) fn check_inner_product_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &'a A,
-    modulus: &GBFVPlaintextModulus,
+    grid: &GBFVGrid<BE>,
     sparse_k: TorusPrecision,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
 where
@@ -690,21 +708,22 @@ where
     check_transform_degree::<BE, _>(op, res)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     let p = recorded.characteristic();
-    let m = modulus.characteristic();
+    let m = grid.modulus().characteristic();
     ensure!(
         recorded.n() == 1 && (m == p || *m == p * p),
         "{op}: the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
     );
     ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
+    check_grid_fits(op, res, a, grid)?;
     Ok(recorded)
 }
 
 /// The core trace levels of the scaled trace of a degree-`n` ciphertext onto the subring of
 /// degree `subring_n`: `log2(subring_n)..log2(n)`. Refuses a `subring_n` that is not a power of
 /// two at most `n`.
-pub(crate) fn scaled_trace_levels(n: usize, subring_n: usize) -> Result<std::ops::Range<usize>> {
+pub(crate) fn scaled_trace_levels(n: usize, subring_n: usize) -> Result<Range<usize>> {
     ensure!(
         subring_n.is_power_of_two() && subring_n <= n,
         "the subring degree must be a power of two at most the ciphertext degree"
@@ -724,7 +743,7 @@ pub(crate) fn check_scaled_trace_operands<'a, BE, D, A>(
     res: &D,
     a: &'a A,
     subring_n: Degree,
-) -> Result<(&'a Arc<GBFVPlaintextModulus>, std::ops::Range<usize>)>
+) -> Result<(&'a Arc<GBFVPlaintextModulus>, Range<usize>)>
 where
     BE: Backend,
     D: GLWEInfos,
@@ -734,8 +753,8 @@ where
     check_transform_degree::<BE, _>(op, res)?;
     let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
-    let levels = scaled_trace_levels(res.n().as_usize(), subring_n.as_usize()).map_err(|e| anyhow::anyhow!("{op}: {e}"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+    let levels = scaled_trace_levels(res.n().as_usize(), subring_n.as_usize()).map_err(|e| anyhow!("{op}: {e}"))?;
     ensure!(
         recorded.n() <= subring_n.as_usize(),
         "{op}: the subring must hold the plaintext modulus"
@@ -758,7 +777,7 @@ where
 {
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     a.ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))
 }
 
 /// Refuses a switching key that does not cover an input of width `k`, or of another degree,
@@ -799,9 +818,9 @@ where
     D: GLWEInfos,
     H: GetAutomorphismKey<BE>,
 {
-    let key = keys.get_automorphism_key(galois, k).map_err(|e| {
-        anyhow::Error::new(e).context(format!("{op}: no automorphism key for X -> X^{galois} covering the input"))
-    })?;
+    let key = keys
+        .get_automorphism_key(galois, k)
+        .map_err(|e| Error::new(e).context(format!("{op}: no automorphism key for X -> X^{galois} covering the input")))?;
     ensure!(key.n() == res.n(), "{op}: automorphism key and ciphertext degrees differ");
     ensure!(
         key.base2k() == res.base2k(),
@@ -820,37 +839,36 @@ where
 /// plaintext modulus and the degree otherwise.
 pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
     op: &'static str,
-    coeffs: &[dashu_int::IBig],
-    parity: poulpy_core::layouts::Parity,
+    coeffs: &[IBig],
+    parity: Parity,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<(&'a Arc<GBFVPlaintextModulus>, usize)> {
-    use poulpy_core::layouts::Parity;
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;
     let degree: usize = coeffs
         .iter()
-        .rposition(|c| *c != dashu_int::IBig::ZERO)
+        .rposition(|c| *c != IBig::ZERO)
         .filter(|&d| d >= 1)
-        .ok_or_else(|| anyhow::anyhow!("{op}: the polynomial must have degree at least 1"))?;
+        .ok_or_else(|| anyhow!("{op}: the polynomial must have degree at least 1"))?;
     let broken: Option<usize> = match parity {
         Parity::Full => None,
-        Parity::Odd => (0..=degree).step_by(2).find(|&i| coeffs[i] != dashu_int::IBig::ZERO),
-        Parity::Even => (1..=degree).step_by(2).find(|&i| coeffs[i] != dashu_int::IBig::ZERO),
+        Parity::Odd => (0..=degree).step_by(2).find(|&i| coeffs[i] != IBig::ZERO),
+        Parity::Even => (1..=degree).step_by(2).find(|&i| coeffs[i] != IBig::ZERO),
     };
     if let Some(i) = broken {
-        anyhow::bail!("{op}: the coefficient of x^{i} breaks the parity of the polynomial");
+        bail!("{op}: the coefficient of x^{i} breaks the parity of the polynomial");
     }
     // `|c| <= 2^b`, `b = pt_k - 2`, from the bit length, without building `2^b`; below 2 bits
     // only zero fits.
     let bound: Option<usize> = ptxt_mod.pt_k().as_usize().checked_sub(2);
     ensure!(
         coeffs.iter().all(|c| {
-            let magnitude: dashu_int::UBig = dashu_int::ops::UnsignedAbs::unsigned_abs(c);
-            let bits: usize = dashu_int::ops::BitTest::bit_len(&magnitude);
+            let magnitude: UBig = c.unsigned_abs();
+            let bits: usize = magnitude.bit_len();
             match bound {
                 None => bits == 0,
-                Some(b) => bits <= b || (bits == b + 1 && dashu_int::ops::PowerOfTwo::is_power_of_two(&magnitude)),
+                Some(b) => bits <= b || (bits == b + 1 && magnitude.is_power_of_two()),
             }
         }),
         "{op}: a coefficient is wider than the plaintext modulus is prepared for"
@@ -865,11 +883,11 @@ pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
 pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
     op: &'static str,
     res: &GBFVPolynomialPrepared<BE>,
-    coeffs: &[dashu_int::IBig],
+    coeffs: &[IBig],
     degree: usize,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<()> {
-    let non_zero = |index: usize| coeffs[index] != dashu_int::IBig::ZERO;
+    let non_zero = |index: usize| coeffs[index] != IBig::ZERO;
     let scaled = ptxt_mod.scaled_layout().lwe_layout();
     let multiplier = ptxt_mod.t_layout().lwe_layout();
     let matches: bool = res.degree() == degree
@@ -888,17 +906,18 @@ pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
     Ok(())
 }
 
-/// Refuses the operands of the evaluation of `poly` at the ciphertext `x` into `res` through
+/// Refuses the operands of the evaluation of `poly` at the ciphertext `a` into `res` through
 /// `ptxt_mod`: a ciphertext and destination that do not match, as [`check_add_operands`]
 /// refuses them, a ciphertext without a plaintext modulus, a plaintext modulus not prepared,
-/// prepared for another ciphertext layout than `x`'s or another modulus than `x` records, or a
-/// polynomial precomputed for another plaintext modulus. Returns the plaintext modulus
-/// otherwise.
+/// prepared for another ciphertext layout than `a`'s or another modulus than `a` records, or a
+/// polynomial precomputed for another plaintext modulus or with a scaled constant term or a
+/// multiplier of another degree, `base2k` or width than `ptxt_mod` prepares. Returns the
+/// plaintext modulus otherwise.
 pub(crate) fn check_polynomial_evaluation_operands<'a, BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
-    x: &'a A,
+    a: &'a A,
     poly: &GBFVPolynomialPrepared<BE>,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<&'a Arc<GBFVPlaintextModulus>>
@@ -907,16 +926,16 @@ where
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
 {
-    check_add_shape(op, "ciphertext", module_n, res, x)?;
+    check_add_shape(op, "ciphertext", module_n, res, a)?;
     check_transform_degree::<BE, _>(op, res)?;
-    let recorded = x
+    let recorded = a
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
+        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     let prepared = ptxt_mod
         .ptxt_mod()
-        .ok_or_else(|| anyhow::anyhow!("{op}: plaintext modulus not prepared"))?;
+        .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;
     ensure!(
-        ptxt_mod.serves(x),
+        ptxt_mod.serves(a),
         "{op}: plaintext modulus prepared for another ciphertext layout"
     );
     ensure!(
@@ -926,6 +945,14 @@ where
     ensure!(
         poly.ptxt_mod().is_some_and(|t| t == recorded),
         "{op}: the polynomial is precomputed for another plaintext modulus"
+    );
+    let (scaled, multiplier) = (ptxt_mod.scaled_layout().lwe_layout(), ptxt_mod.t_layout().lwe_layout());
+    ensure!(
+        poly.baby_steps().iter().all(|block| {
+            block.constant().is_none_or(|c| c.lwe_layout() == scaled)
+                && (1..block.len()).all(|i| block.term(i).is_none_or(|c| c.lwe_layout() == multiplier))
+        }),
+        "{op}: the polynomial is prepared for another degree, base2k or width than the plaintext modulus"
     );
     Ok(recorded)
 }

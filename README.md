@@ -213,6 +213,18 @@ cargo test -p poulpy-cpu-portable --profile ci --features enable-ckks
 cargo run -p poulpy-cpu-portable --example ckks_poly2 --features enable-ckks
 ```
 
+GBFV runs its functional suite (`gbfv_backend_test_suite!`) on every backend type
+and its parity suites (`gbfv_parity_test_suite!`, `gbfv_encryption_parity_test_suite!`)
+against the oracle or an attested backend. See
+[implementing GBFV operations](schemes/poulpy-gbfv/docs/gbfv-contracts.md). Run the
+portable GBFV suites, or the [GBFV example](backends/poulpy-cpu-portable/examples/gbfv_hello.rs),
+which walks the encode, encrypt, evaluate, decrypt, decode loop, with:
+
+```sh
+cargo test -p poulpy-cpu-portable --profile ci --features enable-gbfv gbfv
+cargo run -p poulpy-cpu-portable --features enable-gbfv --example gbfv_hello
+```
+
 BLAS runs its functional suite on `poulpy-cpu-oracle` and the portable serial
 types and registers bit-exact parity through `blas_parity_test_suite!`: every
 other backend type, Rayon and IFMA variants included, is compared against the

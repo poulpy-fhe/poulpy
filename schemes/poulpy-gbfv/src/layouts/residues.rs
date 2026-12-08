@@ -5,12 +5,10 @@
 //! shape and opaque backend storage, so a device backend can keep the values in device
 //! memory, and the format is what the transfer hooks move byte for byte.
 
-use std::fmt;
-
-use std::ops::Range;
+use std::{fmt, ops::Range};
 
 use dashu_int::{UBig, ops::BitTest};
-use poulpy_hal::layouts::{Backend, Data, HostDataRef, ScratchArena};
+use poulpy_hal::layouts::{Backend, Data, HostDataRef, Module, ScratchArena};
 
 /// Bytes of one 64-bit word of a residue.
 const WORD_BYTES: usize = 8;
@@ -24,11 +22,28 @@ pub trait GBFVResiduesInfos {
     fn limbs(&self) -> usize;
 }
 
+/// The shape of a [`GBFVResidues`]: `n` residues of `limbs` words.
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+pub struct GBFVResiduesLayout {
+    pub n: usize,
+    pub limbs: usize,
+}
+
+impl GBFVResiduesInfos for GBFVResiduesLayout {
+    fn n(&self) -> usize {
+        self.n
+    }
+
+    fn limbs(&self) -> usize {
+        self.limbs
+    }
+}
+
 /// `n` slot values modulo `q` in backend storage, `limbs` little-endian 64-bit words each.
 ///
-/// Carved from a [`ScratchArena`] with [`ScratchArenaTakeGBFVResidues`], and arbitrary
-/// until written. The associated functions [`Self::read_residue`] and [`Self::write_residue`]
-/// read and write the format in host bytes.
+/// Allocated by [`GBFVResiduesAlloc`], zero, or carved from a [`ScratchArena`] with
+/// [`ScratchArenaTakeGBFVResidues`], arbitrary until written. The associated functions
+/// [`Self::read_residue`] and [`Self::write_residue`] read and write the format in host bytes.
 #[repr(C)]
 pub struct GBFVResidues<D: Data> {
     data: D,
@@ -51,7 +66,12 @@ impl<D: Data> GBFVResidues<D> {
         &mut self.data
     }
 
-    /// Bytes of `n` residues of `limbs` words.
+    /// Bytes of `n` residues of `limbs` words: the size of the format, which
+    /// [`GBFVResiduesBytesOf`] reports on a module.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
     pub fn bytes_of(n: usize, limbs: usize) -> usize {
         n.checked_mul(limbs)
             .and_then(|words| words.checked_mul(WORD_BYTES))
@@ -121,8 +141,60 @@ impl<D: HostDataRef> PartialEq for GBFVResidues<D> {
 
 impl<D: HostDataRef> Eq for GBFVResidues<D> {}
 
+/// Backend-owned residues.
+pub type GBFVResiduesOwned<BE> = GBFVResidues<<BE as Backend>::OwnedBuf>;
 pub type GBFVResiduesBackendRef<'a, BE> = GBFVResidues<<BE as Backend>::BufRef<'a>>;
 pub type GBFVResiduesBackendMut<'a, BE> = GBFVResidues<<BE as Backend>::BufMut<'a>>;
+
+/// Allocates [`GBFVResidues`] on a [`Module`].
+pub trait GBFVResiduesAlloc<BE: Backend> {
+    /// Allocates `n` zero residues of `limbs` words.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
+    fn gbfv_residues_alloc(&self, n: usize, limbs: usize) -> GBFVResiduesOwned<BE> {
+        GBFVResidues::from_data(
+            BE::alloc_zeroed_bytes(GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)),
+            n,
+            limbs,
+        )
+    }
+
+    /// Allocates the zero residues of the shape of `infos`.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
+    fn gbfv_residues_alloc_from_infos<A: GBFVResiduesInfos>(&self, infos: &A) -> GBFVResiduesOwned<BE> {
+        self.gbfv_residues_alloc(infos.n(), infos.limbs())
+    }
+}
+
+impl<BE: Backend> GBFVResiduesAlloc<BE> for Module<BE> {}
+
+/// Sizes [`GBFVResidues`] on a [`Module`].
+pub trait GBFVResiduesBytesOf<BE: Backend> {
+    /// Bytes of `n` residues of `limbs` words.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
+    fn gbfv_residues_bytes_of(&self, n: usize, limbs: usize) -> usize {
+        GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)
+    }
+
+    /// Bytes of the residues of the shape of `infos`.
+    ///
+    /// # Panics
+    ///
+    /// When the size overflows `usize`.
+    fn gbfv_residues_bytes_of_from_infos<A: GBFVResiduesInfos>(&self, infos: &A) -> usize {
+        self.gbfv_residues_bytes_of(infos.n(), infos.limbs())
+    }
+}
+
+impl<BE: Backend> GBFVResiduesBytesOf<BE> for Module<BE> {}
 
 /// Mutable residues carved from a backend scratch arena.
 pub struct GBFVResiduesViewMut<'a, BE: Backend + 'a> {
@@ -154,14 +226,26 @@ impl<BE: Backend> GBFVResiduesInfos for GBFVResiduesViewMut<'_, BE> {
     }
 }
 
-/// Converts residues to a shared backend-native view.
+/// Converts owned or borrowed residues to a shared backend-native view.
 pub trait GBFVResiduesToBackendRef<BE: Backend>: GBFVResiduesInfos {
     fn to_backend_ref(&self) -> GBFVResiduesBackendRef<'_, BE>;
 }
 
-/// Converts residues to a mutable backend-native view.
+/// Converts owned or scratch-borrowed residues to a mutable backend-native view.
 pub trait GBFVResiduesToBackendMut<BE: Backend>: GBFVResiduesToBackendRef<BE> {
     fn to_backend_mut(&mut self) -> GBFVResiduesBackendMut<'_, BE>;
+}
+
+impl<BE: Backend> GBFVResiduesToBackendRef<BE> for GBFVResiduesOwned<BE> {
+    fn to_backend_ref(&self) -> GBFVResiduesBackendRef<'_, BE> {
+        GBFVResidues::from_data(BE::view(&self.data), self.n, self.limbs)
+    }
+}
+
+impl<BE: Backend> GBFVResiduesToBackendMut<BE> for GBFVResiduesOwned<BE> {
+    fn to_backend_mut(&mut self) -> GBFVResiduesBackendMut<'_, BE> {
+        GBFVResidues::from_data(BE::view_mut(&mut self.data), self.n, self.limbs)
+    }
 }
 
 impl<BE: Backend> GBFVResiduesToBackendRef<BE> for GBFVResiduesViewMut<'_, BE> {
@@ -178,7 +262,8 @@ impl<BE: Backend> GBFVResiduesToBackendMut<BE> for GBFVResiduesViewMut<'_, BE> {
 
 /// Carves [`GBFVResidues`] workspaces from a [`ScratchArena`].
 pub trait ScratchArenaTakeGBFVResidues<'a, BE: Backend>: Sized {
-    /// Carves `n` residues of `limbs` words.
+    /// Carves `n` residues of `limbs` words, sized as
+    /// [`gbfv_residues_bytes_of`](GBFVResiduesBytesOf::gbfv_residues_bytes_of).
     fn take_gbfv_residues_scratch(self, n: usize, limbs: usize) -> (GBFVResiduesViewMut<'a, BE>, Self)
     where
         BE: 'a;
@@ -199,6 +284,8 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVResidues<'a, BE> for ScratchArena
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use poulpy_hal::layouts::HostBytesBackend;
 
     type Residues = GBFVResidues<Vec<u8>>;
 
@@ -241,7 +328,29 @@ mod tests {
     #[test]
     #[should_panic(expected = "gbfv residues: size overflows usize")]
     fn byte_count_rejects_overflow() {
-        Residues::bytes_of(usize::MAX, 2);
+        Module::<HostBytesBackend>::new(8).gbfv_residues_bytes_of(usize::MAX, 2);
+    }
+
+    /// An allocation is zero and holds the bytes its query gives, padded by the allocator to its
+    /// alignment, and its views carry its shape and bytes.
+    #[test]
+    fn allocation_is_zero_and_its_views_carry_it() {
+        let module: Module<HostBytesBackend> = Module::new(8);
+        let layout: GBFVResiduesLayout = GBFVResiduesLayout { n: 4, limbs: 3 };
+        let mut residues: GBFVResiduesOwned<HostBytesBackend> = module.gbfv_residues_alloc_from_infos(&layout);
+        assert_eq!((residues.n(), residues.limbs()), (4, 3));
+        assert!(residues.data().len() >= module.gbfv_residues_bytes_of_from_infos(&layout));
+        assert!(residues.data().iter().all(|&b| b == 0), "a fresh allocation is not zero");
+        let top: UBig = (UBig::ONE << 192) - UBig::ONE;
+        GBFVResidues::<&mut [u8]>::write_residue(
+            GBFVResiduesToBackendMut::<HostBytesBackend>::to_backend_mut(&mut residues).data_mut(),
+            2,
+            3,
+            &top,
+        );
+        let view = GBFVResiduesToBackendRef::<HostBytesBackend>::to_backend_ref(&residues);
+        assert_eq!((view.n(), view.limbs()), (4, 3));
+        assert_eq!(Residues::read_residue(view.data(), 2, 3), top);
     }
 
     #[test]

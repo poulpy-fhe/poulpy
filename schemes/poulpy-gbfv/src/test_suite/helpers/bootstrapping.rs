@@ -27,7 +27,7 @@ use crate::{
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextAlloc,
         GBFVPlaintextModulusPrepared, SetGBFVInfos,
     },
-    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVGridImpl},
+    oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, HostCiphertext,
@@ -45,7 +45,7 @@ use crate::{
 /// evaluation and its preparation, the products, the scaled trace, the inner product, the
 /// modulus switch and bootstrapping. A bound of the bootstrapping suite functions,
 /// blanket-implemented for every module implementing those operations.
-pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl>:
+pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     GBFVEncryptionTestModule<BE>
     + GBFVLinearTransformationHostOps<BE>
     + GBFVLinearTransformationOps<BE>
@@ -61,7 +61,7 @@ pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFV
 {
 }
 
-impl<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl, M> GBFVBootstrappingTestModule<BE> for M where
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>, M> GBFVBootstrappingTestModule<BE> for M where
     M: GBFVEncryptionTestModule<BE>
         + GBFVLinearTransformationHostOps<BE>
         + GBFVLinearTransformationOps<BE>
@@ -79,7 +79,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl, M> GBFVBootstrappingTes
 
 /// Bootstrapping moduli, setups and keys of the tests on the module of their backend, each run on
 /// exactly its query.
-pub(crate) trait BootstrappingTestOps<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl> {
+pub(crate) trait BootstrappingTestOps<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// The bootstrapping moduli of the `t` of `preset`, the encoder at the degree of the set.
     fn bootstrapping_moduli(&self, preset: &GBFVBootstrappingPreset) -> Arc<GBFVBootstrappingModuli<BE>>;
 
@@ -126,7 +126,7 @@ pub(crate) trait BootstrappingTestOps<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFV
         BE::OwnedBuf: CopyFromHost;
 }
 
-impl<BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVGridImpl> BootstrappingTestOps<BE> for Module<BE>
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> BootstrappingTestOps<BE> for Module<BE>
 where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
@@ -239,8 +239,8 @@ impl Host {
         }
     }
 
-    /// Magma's lookup table of `Field_bootstrapping_test.m` and the like, as a field bootstrapping
-    /// variant.
+    /// The lookup table `lut` of a field bootstrapping, `m -> lut[m]` on the slots in
+    /// `[0, lut.len())`, as a field bootstrapping variant with the symmetry `symmetry`.
     pub(crate) fn field_variant(symmetry: LutSymmetry, lut: &[u64]) -> GBFVBootstrappingVariant {
         GBFVBootstrappingVariant::Field {
             lut: lut.iter().map(|&v| UBig::from(v)).collect(),
@@ -357,7 +357,7 @@ where
     /// The schedule of `preset` for the variant of the setup. A ring setup running every
     /// SlotToCoeff stage first has no deferred stage: they run at the ciphertexts' precision.
     pub(crate) fn levels(&self, preset: &GBFVBootstrappingPreset) -> GBFVBootstrappingLevels {
-        let mut levels: GBFVBootstrappingLevels = preset.levels(self.ring());
+        let mut levels: GBFVBootstrappingLevels = preset.levels(&self.setup.params().variant);
         if levels.deferred_k.len() != self.setup.stc_deferred() {
             levels.deferred_k.clear();
             levels.leading_k = self.layout.k;
@@ -444,20 +444,21 @@ where
 
     /// `ct` bootstrapped with the operation of the setup's variant, in an arena of its query.
     pub(crate) fn bootstrap(&self, module: &Module<BE>, ct: &GBFVCiphertextOwned<BE>) -> GBFVCiphertextOwned<BE> {
-        self.bootstrap_at(module, ct, self.layout.k)
+        self.bootstrap_at(module, ct, self.layout.k, 0xB5)
     }
 
-    /// [`Self::bootstrap`] into a dirty destination of the precision `k`.
+    /// [`Self::bootstrap`] into a destination of the precision `k` dirtied with `fill`.
     pub(crate) fn bootstrap_at(
         &self,
         module: &Module<BE>,
         ct: &GBFVCiphertextOwned<BE>,
         k: TorusPrecision,
+        fill: u8,
     ) -> GBFVCiphertextOwned<BE> {
         let layout: &GLWELayout = &self.layout;
         let dst_layout: GLWELayout = GLWELayout { k, ..*layout };
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&dst_layout);
-        HostCiphertext::dirty::<BE>(&mut dst, 0xB5);
+        HostCiphertext::dirty::<BE>(&mut dst, fill);
         let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&dst_layout, ct, &self.prepared, &self.keys_layout);
         with_scratch::<BE, _>(bytes, |s| module.gbfv_bootstrap(&mut dst, ct, &self.prepared, self.keys(), s)).unwrap();
         dst
@@ -749,9 +750,9 @@ impl GBFVBootstrappingStep {
     }
 }
 
-/// Magma's field bootstrapping test (`Field_bootstrapping_test.m`): the auxiliary modulus 4, so
-/// slots in `[0, 4)`, and the lookup table `[3, 0, 1, 2]`.
-pub(crate) const MAGMA_LUT: [u64; 4] = [3, 0, 1, 2];
+/// The lookup table of the field bootstrapping tests: the auxiliary modulus 4, so slots in
+/// `[0, 4)`, mapped by the cyclic shift `m -> m - 1 mod 4`.
+pub(crate) const FIELD_LUT: [u64; 4] = [3, 0, 1, 2];
 
 /// The ring or field bootstrapping of the `N = 2^14` tests
 /// ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]), built once for a benchmark: the
@@ -789,7 +790,7 @@ where
         if ring {
             GBFVBootstrappingVariant::Ring { stc_first: false }
         } else {
-            Host::field_variant(LutSymmetry::None, &MAGMA_LUT)
+            Host::field_variant(LutSymmetry::None, &FIELD_LUT)
         }
     }
 
@@ -797,16 +798,16 @@ where
     /// the parameters of the `N = 2^14` tests, on their schedule preset when `scheduled`, for a
     /// module of degree `2^14`.
     pub fn n14(module: &Module<BE>, ring: bool, scheduled: bool) -> Self {
-        Self::n14_with_params(module, ring, scheduled, &GBFVBootstrappingPreset::N14_MAGMA)
+        Self::n14_with_params(module, ring, scheduled, &GBFVBootstrappingPreset::N14_BASE2K_17)
     }
 
     /// [`Self::n14`] on the parameter set `params`, on its schedule preset when `scheduled`;
-    /// panics unless `params` keeps 128 bits of security. A set of
-    /// [`GBFVBootstrappingPreset::N14_NTT`]'s digits takes an NTT backend.
+    /// panics unless `params` keeps 128 bits of security. The 47-bit digits of
+    /// [`GBFVBootstrappingPreset::N14_BASE2K_47`] take a backend serving them at degree `2^14`.
     pub fn n14_with_params(module: &Module<BE>, ring: bool, scheduled: bool, params: &GBFVBootstrappingPreset) -> Self {
         let mut boot: TestBootstrapping<BE> = TestBootstrapping::new(module, params, Self::variant(ring), 0xBE);
         if scheduled {
-            boot.schedule(module, &params.levels(ring));
+            boot.schedule(module, &params.levels(&boot.setup.params().variant));
         }
         let vector: Vec<UBig> = boot.input(0xB1);
         let expected: Vec<UBig> = boot.expected(&vector);
@@ -846,7 +847,7 @@ where
         boot.receive(module, &module.transfer_bootstrapping_keys::<BC>(&set));
         drop(set);
         if scheduled {
-            boot.schedule(module, &params.levels(ring));
+            boot.schedule(module, &params.levels(&boot.setup.params().variant));
         }
         let vector: Vec<UBig> = boot.input(0xB1);
         let expected: Vec<UBig> = boot.expected(&vector);

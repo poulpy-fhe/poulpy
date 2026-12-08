@@ -4,7 +4,7 @@
 use anyhow::Result;
 use dashu_int::{IBig, UBig, ops::UnsignedAbs};
 use poulpy_core::{
-    layouts::{GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, IntPolyInfos, Parity},
+    layouts::{GLWELayout, GLWETensorKeyPrepared, IntPolyInfos, Parity},
     test_suite::with_scratch,
 };
 use poulpy_hal::layouts::{Backend, Module};
@@ -13,20 +13,20 @@ use crate::{
     api::{GBFVEncodingHostOps, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     bootstrapping::polynomial::lowest_digit_removal_polynomial,
     layouts::{
-        GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPolynomialPrepared,
+        GBFVBatchEncoder, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextOwned,
+        GBFVPolynomialPrepared,
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
         Host, TestLayouts, TestModuli,
-        encoding::{EncodingTestOps, magma_modulus},
-        encryption::{CT_BASE2K, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule},
+        encoding::{EncodingTestOps, binomial_modulus},
+        encryption::{CT_BASE2K, EncryptionTestOps, GBFVEncryptionTestModule},
     },
 };
 
 /// The characteristic `p = 2^16 + 1` of the digit removal tests, whose slots hold values
 /// modulo `p^2`.
-pub(crate) const DIGIT_P: u64 = 65_537;
+const DIGIT_P: u64 = 65_537;
 
 /// The noise bound of the digit removal tests: the polynomial has degree at most `4B + 1 = 9`.
 const DIGIT_B: usize = 2;
@@ -38,8 +38,8 @@ pub(crate) const POLY_K: usize = 24 * CT_BASE2K;
 impl TestModuli {
     /// The plaintext moduli of the digit removal tests: `(t0, t = t0^2, sparsity)`, `t0` of norm
     /// `p = 2^16 + 1` and `t` of characteristic `p^2`, whose slots the encoder of `t0` with Hensel
-    /// exponent 2 reaches modulo `p^2`. BFV: `t0 = p`, `t = p^2`. GBFV: `t0 = X^32 - 2`, the Magma
-    /// modulus, and `t = X^64 - 4 X^32 + 4`.
+    /// exponent 2 reaches modulo `p^2`. BFV: `t0 = p`, `t = p^2`. GBFV: `t0 = X^32 - 2`, the binomial
+    /// test modulus, and `t = X^64 - 4 X^32 + 4`.
     pub(crate) fn digit_removal() -> [(&'static str, GBFVPlaintextModulus, GBFVPlaintextModulus); 2] {
         let p: i64 = DIGIT_P as i64;
         let mut squared: Vec<i64> = vec![0; 512];
@@ -54,7 +54,7 @@ impl TestModuli {
             ),
             (
                 "GBFV, t = (X^32 - 2)^2",
-                magma_modulus(),
+                binomial_modulus(),
                 GBFVPlaintextModulus::new(&squared).unwrap(),
             ),
         ]
@@ -121,7 +121,7 @@ impl<BE: Backend> PolynomialEvaluationTestOps<BE> for Module<BE> {
         Module<BE>: GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
     {
         let mut prepared: GBFVPolynomialPrepared<BE> = self.gbfv_polynomial_prepared_alloc_from_infos(coeffs, parity, ptxt_mod);
-        with_scratch::<BE, _>(self.gbfv_polynomial_prepare_host_tmp_bytes(ptxt_mod), |scratch| {
+        with_scratch::<BE, _>(self.gbfv_polynomial_prepare_host_tmp_bytes(coeffs, ptxt_mod), |scratch| {
             self.gbfv_polynomial_prepare_host(&mut prepared, coeffs, el, ptxt_mod, scratch)
         })?;
         Ok(prepared)
@@ -147,67 +147,9 @@ impl<BE: Backend> PolynomialEvaluationTestOps<BE> for Module<BE> {
     }
 }
 
-/// A digit removal case: the encoder of `t0` with Hensel exponent 2, slots `p m + e` with
-/// `|e| <= B`, encrypted under `t`, the plaintext modulus prepared, a secret and a tensor key
-/// covering the products, and the digit removal polynomial precomputed odd.
-pub(crate) struct DigitRemovalCase<BE: GBFVEncodingImpl> {
-    pub(crate) encoder: GBFVBatchEncoder<BE>,
-    pub(crate) sparsity: usize,
-    pub(crate) messages: Vec<u64>,
-    pub(crate) prepared: GBFVPlaintextModulusPrepared<BE>,
-    pub(crate) sk: GLWESecretPrepared<BE::OwnedBuf, BE>,
-    pub(crate) tsk: GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
-    pub(crate) ct: GBFVCiphertextOwned<BE>,
-    pub(crate) f: Vec<IBig>,
-    /// A ring element of random slots modulo `p^2`, to compose with `f`.
-    pub(crate) el: GBFVPlaintextOwned<BE>,
-    pub(crate) el_slots: Vec<UBig>,
-}
-
-impl<BE: GBFVEncodingImpl> DigitRemovalCase<BE> {
-    /// The case of `seed` for `t0` and `t`, encrypted from `sources`.
-    pub(crate) fn new(
-        module: &Module<BE>,
-        t0: &GBFVPlaintextModulus,
-        t: &GBFVPlaintextModulus,
-        seed: u64,
-        sources: &mut EncryptionSources,
-    ) -> Self
-    where
-        BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
-        Module<BE>: GBFVEncryptionTestModule<BE>,
-    {
-        let (plain, pt) = DigitRemovalPlain::new(module, t0, t, seed);
-        let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
-        let sk = module.secret(&layout, 1);
-        let tsk = module.tensor_key(&layout, 1, POLY_K + plain.prepared.t_k().as_usize());
-        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        module.encrypt(&mut ct, &pt, &plain.prepared, &sk, sources);
-        let DigitRemovalPlain {
-            encoder,
-            sparsity,
-            messages,
-            prepared,
-            f,
-            el,
-            el_slots,
-        } = plain;
-        DigitRemovalCase {
-            encoder,
-            sparsity,
-            messages,
-            prepared,
-            sk,
-            tsk,
-            ct,
-            f,
-            el,
-            el_slots,
-        }
-    }
-}
-
-/// The part of a [`DigitRemovalCase`] that needs no secret, and the plaintext it encrypts.
+/// The part of a digit removal case that needs no secret, and the plaintext it encrypts: the encoder of
+/// `t0` with Hensel exponent 2, slots `p m + e` with `|e| <= B`, `t` prepared and the digit removal
+/// polynomial.
 pub(crate) struct DigitRemovalPlain<BE: GBFVEncodingImpl> {
     pub(crate) encoder: GBFVBatchEncoder<BE>,
     pub(crate) sparsity: usize,
@@ -219,8 +161,8 @@ pub(crate) struct DigitRemovalPlain<BE: GBFVEncodingImpl> {
 }
 
 impl<BE: GBFVEncodingImpl> DigitRemovalPlain<BE> {
-    /// The plaintexts, `t` prepared and the polynomial of a [`DigitRemovalCase`] of `seed`, built
-    /// on `module` from host values, with the plaintext its ciphertext encrypts.
+    /// The plaintexts, `t` prepared and the polynomial of the case of `seed`, built on `module` from
+    /// host values, with the plaintext its ciphertext encrypts.
     pub(crate) fn new(
         module: &Module<BE>,
         t0: &GBFVPlaintextModulus,

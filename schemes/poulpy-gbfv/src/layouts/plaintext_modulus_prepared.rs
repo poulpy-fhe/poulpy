@@ -292,3 +292,58 @@ impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
         ct_infos.lwe_layout() == self.scaled_layout().lwe_layout()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use dashu_int::IBig;
+    use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef, Rank};
+    use poulpy_hal::layouts::{HostBytesBackend, Module};
+
+    use super::*;
+    use crate::layouts::coeffs::{download_coeffs_host, upload_coeffs_host};
+
+    type BE = HostBytesBackend;
+
+    /// `values` written to and read back from balanced digits of the plaintext layout `layout`.
+    fn round_trip(module: &Module<BE>, layout: &GLWEPlaintextLayout, values: &[IBig]) -> Vec<IBig> {
+        let mut pt = module.glwe_plaintext_alloc_from_infos(layout);
+        upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), values);
+        let (coeffs, _) = download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
+        coeffs[..values.len()].to_vec()
+    }
+
+    /// `t = 2^33 - 1` at `base2k = 17`: `bits(t) + 1` is two whole digits, whose balanced form
+    /// tops out below `t`. The width `t_k` holds `t`, and the plaintext width, at every digit
+    /// width, holds the decrypted coefficients, up to `|t|_1` in magnitude.
+    #[test]
+    fn widths_hold_t_and_its_decryptions_in_balanced_digits() {
+        let module: Module<BE> = Module::new(8);
+        let value: i64 = (1 << 33) - 1;
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[value]).unwrap();
+        let extremes: Vec<IBig> = vec![IBig::from(value), IBig::from(-value)];
+        for base2k in [17usize, 11, 2] {
+            let ct: GLWELayout = GLWELayout {
+                n: 8usize.into(),
+                base2k: base2k.into(),
+                k: (4 * base2k).into(),
+                rank: Rank(1),
+            };
+            let layout: GBFVPlaintextModulusPreparedLayout = t.prepared_layout(&ct, TorusPrecision(64));
+            assert_eq!(
+                round_trip(&module, &layout.t_layout(), &extremes[..1]),
+                extremes[..1],
+                "base2k={base2k}: t wraps at t_k"
+            );
+            let pt: GLWEPlaintextLayout = GLWEPlaintextLayout {
+                n: 8usize.into(),
+                base2k: base2k.into(),
+                k: t.plaintext_min_k().as_usize().next_multiple_of(base2k).into(),
+            };
+            assert_eq!(
+                round_trip(&module, &pt, &extremes),
+                extremes,
+                "base2k={base2k}: a decrypted coefficient wraps at the plaintext width"
+            );
+        }
+    }
+}

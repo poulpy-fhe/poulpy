@@ -39,7 +39,7 @@ use crate::{
     oep::GBFVEncryptionImpl,
     test_suite::helpers::{
         Host, HostCiphertext, HostPlaintext, TestLayouts, TestModuli,
-        encoding::{EncodingTestOps, magma_modulus},
+        encoding::{EncodingTestOps, binomial_modulus},
     },
 };
 
@@ -100,6 +100,13 @@ pub(crate) const CT_BASE2K: usize = 17;
 
 pub(crate) const CT_K: usize = 136;
 
+/// Digit width of the off-limb sweeps: it divides none of the precisions of the tests.
+pub(crate) const OFF_BASE2K: usize = 13;
+
+/// Rank and ciphertext digit width of the rank and radix sweeps: the default, an off-limb digit
+/// width, and rank 2 at that width. Operations restricted to rank 1 run only the first two.
+pub(crate) const RANK_RADIX: [(u32, usize); 3] = [(1, CT_BASE2K), (1, OFF_BASE2K), (2, OFF_BASE2K)];
+
 /// Hamming weight of the ternary secrets of the encryption tests.
 pub(crate) const HAMMING_WEIGHT: usize = 128;
 
@@ -124,12 +131,12 @@ impl TestModuli {
         ptxt_mod
     }
 
-    /// Plaintext moduli of the encryption tests: the Magma binomial `X^32 - 2` in degree 16, an
+    /// Plaintext moduli of the encryption tests: the binomial `X^32 - 2` in degree 16, an
     /// integer of 62 bits, a dense element of degree 8, `2 + 2i` whose inverse simplifies to
     /// `(1 - i) / 4`, a negative integer, and `X - 2` of characteristic `2^512 + 1`.
     pub(crate) fn encryption() -> [GBFVPlaintextModulus; 6] {
         [
-            magma_modulus(),
+            binomial_modulus(),
             GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus"),
             GBFVPlaintextModulus::new(&[3, 1, -4, 1, 5, -9, 2, 6]).expect("valid plaintext modulus"),
             GBFVPlaintextModulus::new(&[2, 2]).expect("valid plaintext modulus"),
@@ -145,9 +152,13 @@ impl TestLayouts {
     }
 
     pub(crate) fn ct_at(n: usize, rank: u32, k: usize) -> GLWELayout {
+        TestLayouts::ct_in(n, CT_BASE2K, rank, k)
+    }
+
+    pub(crate) fn ct_in(n: usize, base2k: usize, rank: u32, k: usize) -> GLWELayout {
         GLWELayout {
             n: n.into(),
-            base2k: CT_BASE2K.into(),
+            base2k: base2k.into(),
             k: k.into(),
             rank: Rank(rank),
         }
@@ -159,10 +170,10 @@ impl TestLayouts {
         GLWEAutomorphismKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
-            dnum: Dnum(layout.k.as_usize().div_ceil(CT_BASE2K) as u32),
-            k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+            dnum: Dnum(layout.k.as_usize().div_ceil(layout.base2k.as_usize()) as u32),
+            k_aux: TorusPrecision((layout.base2k.as_usize() + layout.n.log2()) as u32),
             rank: layout.rank,
-            k_digit: TorusPrecision(CT_BASE2K as u32),
+            k_digit: TorusPrecision(layout.base2k.as_u32()),
         }
     }
 
@@ -539,10 +550,10 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         let tsk_layout = GLWETensorKeyLayout {
             n: layout.n,
             base2k: layout.base2k,
-            dnum: Dnum(k_in.div_ceil(CT_BASE2K) as u32),
-            k_aux: TorusPrecision((CT_BASE2K + layout.n.log2()) as u32),
+            dnum: Dnum(k_in.div_ceil(layout.base2k.as_usize()) as u32),
+            k_aux: TorusPrecision((layout.base2k.as_usize() + layout.n.log2()) as u32),
             rank: layout.rank,
-            k_digit: TorusPrecision(CT_BASE2K as u32),
+            k_digit: TorusPrecision(layout.base2k.as_u32()),
         };
         let mut tsk = self.glwe_tensor_key_alloc_from_infos(&tsk_layout);
         with_scratch::<BE, _>(self.glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_layout), |scratch| {
@@ -786,21 +797,30 @@ where
     HostPlaintext::download::<BE>(&pt)
 }
 
-/// Asserts that `decrypted` decrypts a message whose flattened form at the ciphertext degree
-/// is `flat`: congruent to it modulo `t`, with every coefficient within
-/// `|t|_1 (1/2 + 2^-CT_BASE2K) + 1/2`.
+/// [`assert_decrypts_to_at`] for a decryption at [`CT_BASE2K`].
 pub(crate) fn assert_decrypts_to(ptxt_mod: &GBFVPlaintextModulus, decrypted: &[IBig], flat: &[IBig], context: &str) {
+    assert_decrypts_to_at(ptxt_mod, decrypted, flat, CT_BASE2K, context)
+}
+
+/// Asserts that `decrypted`, decrypted at the digit width `base2k`, decrypts a message whose
+/// flattened form at the ciphertext degree is `flat`: congruent to it modulo `t`, with every
+/// coefficient within `|t|_1 (1/2 + 2^-base2k) + 1/2`.
+pub(crate) fn assert_decrypts_to_at(
+    ptxt_mod: &GBFVPlaintextModulus,
+    decrypted: &[IBig],
+    flat: &[IBig],
+    base2k: usize,
+    context: &str,
+) {
     assert_eq!(
         ptxt_mod.flatten(decrypted).unwrap(),
         flat,
         "{context}: not the message modulo t"
     );
     let norm_1: UBig = ptxt_mod.ptxt_mod().iter().map(|c| c.unsigned_abs()).sum();
-    let bound: UBig = &norm_1 * ((UBig::ONE << CT_BASE2K) + UBig::from(2u8)) + (UBig::ONE << CT_BASE2K);
+    let bound: UBig = &norm_1 * ((UBig::ONE << base2k) + UBig::from(2u8)) + (UBig::ONE << base2k);
     assert!(
-        decrypted
-            .iter()
-            .all(|x| (x.clone().unsigned_abs() << (CT_BASE2K + 1)) <= bound),
+        decrypted.iter().all(|x| (x.clone().unsigned_abs() << (base2k + 1)) <= bound),
         "{context}: a coefficient exceeds the decryption bound"
     );
 }
@@ -943,6 +963,26 @@ where
         })
     });
     budget
+}
+
+impl Host {
+    /// The bound `2^-(budget + 1)` that the noise budget `budget` of a ciphertext puts on `|t e|_inf`,
+    /// `e` its noise: [`GBFVPlaintextModulus::noise_budget`] is `-log2(2 |t e|_inf)` or below.
+    pub(crate) fn noise_bound(budget: f64) -> f64 {
+        (-(budget + 1.0)).exp2()
+    }
+
+    /// The noise budget at the precision `k` under `ptxt_mod` of a ciphertext whose noise `e` has
+    /// `|t e|_inf <= bound`: `-log2(2 bound)`, or the budget `k - log2(max_j |t_j|)` of a noiseless
+    /// phase if lower.
+    pub(crate) fn guaranteed_budget(bound: f64, ptxt_mod: &GBFVPlaintextModulus, k: usize) -> f64 {
+        let t_max: f64 = ptxt_mod
+            .ptxt_mod()
+            .iter()
+            .map(|c| c.unsigned_abs().to_f64().value())
+            .fold(0.0, f64::max);
+        (-(2.0 * bound).log2()).min(k as f64 - t_max.log2())
+    }
 }
 
 /// A backend's unprepared secret.

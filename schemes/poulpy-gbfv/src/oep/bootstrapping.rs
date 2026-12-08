@@ -7,7 +7,7 @@ use crate::{
         GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
         GBFVCiphertextToBackendRef,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::GBFVEncodingImpl,
 };
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
@@ -16,15 +16,15 @@ use crate::{
 /// the scaled trace, the product by a plaintext and the polynomial evaluation through the
 /// selected backend;
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
-/// selects it. The encoding hooks and the grid rounding are supertraits because the prepared
-/// setup holds an encoder and a grid.
+/// selects it. The encoding hooks are a supertrait because every method takes the prepared
+/// setup, which holds an encoder and so names the hooks' plans.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report in
 /// [`Self::gbfv_bootstrap_tmp_bytes`] a bound that covers the body, and refuse as the reference
 /// does. The memory, layout, synchrony and aliasing rules of
 /// `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl + GBFVGridImpl {
+pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl<ZnxWord = i64> {
     /// Scratch bound of [`Self::gbfv_bootstrap`]; may report less than the reference, never less
     /// than the body takes.
     fn gbfv_bootstrap_tmp_bytes<R, A>(

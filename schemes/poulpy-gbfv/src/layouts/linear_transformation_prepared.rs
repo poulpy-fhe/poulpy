@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use dashu_int::ops::{BitTest, UnsignedAbs};
+use dashu_int::{
+    UBig,
+    ops::{BitTest, UnsignedAbs},
+};
 use poulpy_core::{
     LinearTransformationPrepared,
     layouts::{
@@ -11,7 +14,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{api::CnvPVecAlloc, layouts::Backend};
 
-use crate::layouts::GBFVLinearTransformation;
+use crate::layouts::{GBFVLinearTransformation, coeffs::balanced_width};
 
 /// A [`GBFVLinearTransformation`](super::GBFVLinearTransformation) prepared on the backend for its evaluation at
 /// ciphertexts of one `base2k`, of a degree its own divides, by
@@ -22,10 +25,12 @@ use crate::layouts::GBFVLinearTransformation;
 /// widest of them, and prepared as a right operand of core's BSGS evaluation, in the schedule of
 /// the map ([`Self::transform`]). A product at the offset `k_c` multiplies a ciphertext by `c`
 /// exactly, so the evaluation computes the integer linear combination of automorphic images
-/// that the map stands for, with no scaling.
+/// that the map stands for, with no scaling. It records the modulus `p^e` of the slots of the
+/// map ([`Self::modulus`]): only a map of that modulus prepares into it.
 pub struct GBFVLinearTransformationPrepared<BE: Backend> {
     pub(crate) n: usize,
     pub(crate) dim: usize,
+    pub(crate) modulus: UBig,
     pub(crate) base2k: Base2K,
     pub(crate) width: TorusPrecision,
     pub(crate) transform: LinearTransformationPrepared<BE>,
@@ -33,8 +38,7 @@ pub struct GBFVLinearTransformationPrepared<BE: Backend> {
 }
 
 /// The width every constant of `map` is stored at for `base2k`: the smallest multiple of
-/// `base2k` above the bit length of the widest constant plus its sign, so `|c| < 2^(k_c - 1)`
-/// fits the balanced digits.
+/// `base2k` holding the widest constant in balanced digits, two bits above its bit length.
 pub(crate) fn constant_width(map: &GBFVLinearTransformation, base2k: Base2K) -> TorusPrecision {
     let bits: usize = map
         .transform()
@@ -44,7 +48,7 @@ pub(crate) fn constant_width(map: &GBFVLinearTransformation, base2k: Base2K) -> 
         .flat_map(|d| d.plaintext.iter().map(|c| c.unsigned_abs().bit_len()))
         .max()
         .unwrap_or(0);
-    TorusPrecision((bits + 1).next_multiple_of(base2k.as_usize()) as u32)
+    TorusPrecision(balanced_width(bits).next_multiple_of(base2k.as_usize()) as u32)
 }
 
 /// The layout of the constants of `map` at `base2k`.
@@ -74,6 +78,7 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
         Self {
             n: map.n(),
             dim: map.dim(),
+            modulus: map.modulus().clone(),
             base2k,
             width: layout.k,
             transform,
@@ -89,6 +94,11 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
     /// The number of slots the matrix acts on.
     pub fn dim(&self) -> usize {
         self.dim
+    }
+
+    /// The modulus `p^e` of the slots of the map, that of the encoder that built it.
+    pub fn modulus(&self) -> &UBig {
+        &self.modulus
     }
 
     /// The `base2k` of the constants, the ciphertexts' one.
@@ -126,17 +136,70 @@ impl<BE: Backend> GBFVLinearTransformationPrepared<BE> {
     }
 }
 
-/// The degrees, digit width, width of the constants and schedule sizes; the prepared constants
+/// The degrees, slot modulus, digit width, width of the constants and schedule sizes; the prepared constants
 /// are opaque.
 impl<BE: Backend> fmt::Debug for GBFVLinearTransformationPrepared<BE> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GBFVLinearTransformationPrepared")
             .field("n", &self.n)
             .field("dim", &self.dim)
+            .field("modulus", &self.modulus)
             .field("base2k", &self.base2k.as_usize())
             .field("width", &self.width.as_usize())
             .field("baby_steps", &self.plan.baby_galois.len())
             .field("giant_steps", &self.plan.giant_galois.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dashu_int::{IBig, UBig};
+    use poulpy_core::{
+        LinearTransformation, LinearTransformationDiagonal, LinearTransformationGiantStep,
+        layouts::{BsgsRotations, GLWEPlaintextAlloc, GLWEToBackendMut, GLWEToBackendRef},
+    };
+    use poulpy_hal::layouts::{HostBytesBackend, Module};
+
+    use super::*;
+    use crate::layouts::coeffs::{download_coeffs_host, upload_coeffs_host};
+
+    type BE = HostBytesBackend;
+
+    /// A map of one identity diagonal of constant `c`, at degree 2.
+    fn map_of(c: &[IBig]) -> GBFVLinearTransformation {
+        GBFVLinearTransformation {
+            n: c.len(),
+            dim: 2,
+            modulus: UBig::from(17u8),
+            defining_modulus: None,
+            transform: LinearTransformation {
+                baby_galois: vec![galois_of_rotation(0)],
+                giant_steps: vec![LinearTransformationGiantStep {
+                    galois: galois_of_rotation(0),
+                    diagonals: vec![LinearTransformationDiagonal {
+                        baby_galois: galois_of_rotation(0),
+                        plaintext: c.to_vec(),
+                    }],
+                }],
+                rotations: BsgsRotations::PerRotation,
+            },
+        }
+    }
+
+    /// `+-(2^33 - 1)` at `base2k = 17`: `bits + 1` is two whole digits, whose balanced form tops
+    /// out below the constant. The width of the constants holds them at every digit width.
+    #[test]
+    fn constant_width_holds_the_constants_in_balanced_digits() {
+        let module: Module<BE> = Module::new(8);
+        let value: i64 = (1 << 33) - 1;
+        let constants: Vec<IBig> = vec![IBig::from(value), IBig::from(-value)];
+        let map: GBFVLinearTransformation = map_of(&constants);
+        for base2k in [17usize, 11, 2] {
+            let mut pt = module.glwe_plaintext_alloc_from_infos(&constant_layout(&map, base2k.into()));
+            upload_coeffs_host::<BE>(&mut GLWEToBackendMut::<BE>::to_backend_mut(&mut pt), &constants);
+            let (coeffs, _) = download_coeffs_host::<BE>(&GLWEToBackendRef::<BE>::to_backend_ref(&pt));
+            assert_eq!(coeffs[..2], constants[..], "base2k={base2k}: a constant wraps");
+        }
     }
 }

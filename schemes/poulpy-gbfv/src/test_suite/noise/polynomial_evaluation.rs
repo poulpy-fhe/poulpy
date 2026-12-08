@@ -1,18 +1,22 @@
 //! Polynomial evaluation: digit removal, the precision drop and its refusals.
 
-use dashu_int::{IBig, UBig};
+use dashu_int::{IBig, UBig, ops::UnsignedAbs};
 use poulpy_core::{
-    layouts::{GLWELayout, GLWEToBackendRef, LWEInfos, Parity, TorusPrecision},
+    layouts::{
+        BSGSProgram, Factor, FactorUpdate, GLWEInfos, GLWELayout, GLWESecretPrepared, GLWETensorKeyPrepared, GLWEToBackendRef,
+        LWEInfos, Parity, TorusPrecision,
+    },
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{DataView, Module};
+use poulpy_hal::layouts::{Backend, DataView, Module};
 
 use crate::{
     api::{GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory},
     bootstrapping::polynomial::lowest_digit_removal_polynomial,
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
-        GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
+        GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned,
+        GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
     },
     oep::{GBFVAddImpl, GBFVEncodingImpl, GBFVEncryptionImpl, GBFVMulImpl, GBFVPolynomialEvaluationImpl},
     test_suite::helpers::{
@@ -21,9 +25,125 @@ use crate::{
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, decrypt, noise_budget,
         },
-        polynomial_evaluation::{DIGIT_P, DigitRemovalCase, DigitRemovalPlain, POLY_K, PolynomialEvaluationTestOps},
+        mul::ProductNoiseModel,
+        polynomial_evaluation::{DigitRemovalPlain, POLY_K, PolynomialEvaluationTestOps},
     },
 };
+
+/// A digit removal case: the encoder of `t0` with Hensel exponent 2, slots `p m + e` with
+/// `|e| <= B`, encrypted under `t`, the plaintext modulus prepared, a secret and a tensor key
+/// covering the products, and the digit removal polynomial precomputed odd.
+struct DigitRemovalCase<BE: GBFVEncodingImpl> {
+    encoder: GBFVBatchEncoder<BE>,
+    sparsity: usize,
+    messages: Vec<u64>,
+    prepared: GBFVPlaintextModulusPrepared<BE>,
+    sk: GLWESecretPrepared<BE::OwnedBuf, BE>,
+    tsk: GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
+    ct: GBFVCiphertextOwned<BE>,
+    f: Vec<IBig>,
+    /// A ring element of random slots modulo `p^2`, to compose with `f`.
+    el: GBFVPlaintextOwned<BE>,
+    el_slots: Vec<UBig>,
+}
+
+impl<BE: GBFVEncodingImpl> DigitRemovalCase<BE> {
+    /// The case of `seed` for `t0` and `t`, encrypted from `sources`.
+    fn new(
+        module: &Module<BE>,
+        t0: &GBFVPlaintextModulus,
+        t: &GBFVPlaintextModulus,
+        seed: u64,
+        sources: &mut EncryptionSources,
+    ) -> Self
+    where
+        BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
+        Module<BE>: GBFVEncryptionTestModule<BE>,
+    {
+        let (plain, pt) = DigitRemovalPlain::new(module, t0, t, seed);
+        let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
+        let sk = module.secret(&layout, 1);
+        let tsk = module.tensor_key(&layout, 1, POLY_K + plain.prepared.t_k().as_usize());
+        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        module.encrypt(&mut ct, &pt, &plain.prepared, &sk, sources);
+        let DigitRemovalPlain {
+            encoder,
+            sparsity,
+            messages,
+            prepared,
+            f,
+            el,
+            el_slots,
+        } = plain;
+        DigitRemovalCase {
+            encoder,
+            sparsity,
+            messages,
+            prepared,
+            sk,
+            tsk,
+            ct,
+            f,
+            el,
+            el_slots,
+        }
+    }
+}
+
+/// The worst-case bound on `|t e|_inf`, `e` the noise, of `poly` evaluated without a drop at a
+/// ciphertext of noise bound and lift `x`, at the precision `k`, its coefficients at most
+/// `coeff_max` in absolute value: the [`ProductNoiseModel`] of each product composed through the
+/// BSGS program of `poly`. A power of `x` is a product of depth `ceil(log2(power))`, bounded as a
+/// product of two values of the depth below. A plaintext multiplier, the representative `r` of
+/// its coefficient times `el`, has `|r|_1 <= n (|t|_1 (1/2 + 2^-base2k) + 1/2)` and multiplies the
+/// bound by that; a scaled constant term adds at most `|t|_1 coeff_max (2^-(k + 1) + 2^-(k + 10))`
+/// to `t e`; a sum adds the bounds and the lifts of its terms; products and weighted sums leave
+/// their output canonical.
+fn polynomial_noise<BE: Backend>(
+    poly: &GBFVPolynomialPrepared<BE>,
+    model: &ProductNoiseModel,
+    x: (f64, f64),
+    k: usize,
+    coeff_max: f64,
+) -> f64 {
+    let program: &BSGSProgram = poly.program().expect("a polynomial of degree at least 1 has a program");
+    let canonical: f64 = model.canonical_lift;
+    let multiplier: f64 = model.n * (model.t_1 * canonical + 0.5);
+    let constant: f64 = model.t_1 * coeff_max * ((-(k as f64 + 1.0)).exp2() + (-(k as f64 + 10.0)).exp2());
+    let depth = |power: usize| power.next_power_of_two().trailing_zeros() as usize;
+    let mut by_depth: Vec<(f64, f64)> = vec![x];
+    for _ in 0..program.powers().iter().map(|&power| depth(power)).max().unwrap_or(0) {
+        let below: (f64, f64) = *by_depth.last().unwrap();
+        by_depth.push((model.product(below, below, k), canonical));
+    }
+    let mut values: Vec<(f64, f64)> = program.powers().iter().map(|&power| by_depth[depth(power)]).collect();
+    for step in program.program().steps() {
+        let mut value: (f64, f64) = match &step.factor {
+            Factor::Value(v) | Factor::PrepareRight(v) => values[*v],
+            Factor::Zero(_) => (0.0, 0.0),
+            Factor::Square(v) => (model.product(values[*v], values[*v], k), canonical),
+            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => (model.product(values[*a], values[*b], k), canonical),
+            Factor::WeightedSum {
+                values: terms,
+                constant: added,
+                ..
+            } => (
+                terms.iter().map(|&v| multiplier * values[v].0).sum::<f64>() + if added.is_some() { constant } else { 0.0 },
+                canonical,
+            ),
+        };
+        for update in &step.updates {
+            match *update {
+                FactorUpdate::Add(v) | FactorUpdate::Sub(v) => value = (value.0 + values[v].0, value.1 + values[v].1),
+                FactorUpdate::AddPlaintext(_) => value = (value.0 + constant, value.1 + canonical),
+                FactorUpdate::MulAddPlaintext(v, _) => value = (value.0 + multiplier * values[v].0, value.1 + canonical),
+                FactorUpdate::MulPow2(bits) => value = (value.0 * f64::from(bits).exp2(), value.1 * f64::from(bits).exp2()),
+            }
+        }
+        values.push(value);
+    }
+    values.last().expect("a program has a step").0
+}
 
 /// Evaluating the lowest digit removal polynomial modulo `p^2`, `p = 2^16 + 1`, `B = 2`, removes
 /// the lowest digit of every slot `p m + e`, `|e| <= B`, of a BFV ciphertext under `t = p^2`
@@ -34,7 +154,8 @@ use crate::{
 /// element `el` of random slots `s` modulo `p^2`, folded into the precomputation, give the
 /// slots `s p m` and `s (p m + 7)`, also for an `el` of degree 4, below the backend's minimum
 /// degree, and one of degree 128, a quarter of the ciphertext degree. Every result records `t`,
-/// has no noise estimate and a positive noise budget, and the input is left unchanged.
+/// has no noise estimate and keeps the noise budget of the worst-case model of the evaluation
+/// (`polynomial_noise`), and the input is left unchanged.
 pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -42,8 +163,9 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x18);
-    let q: UBig = UBig::from(DIGIT_P) * UBig::from(DIGIT_P);
     for (index, (label, t0, t)) in TestModuli::digit_removal().iter().enumerate() {
+        let p: &UBig = t0.characteristic();
+        let q: UBig = p * p;
         let case: DigitRemovalCase<BE> = DigitRemovalCase::new(module, t0, t, 900 + 10 * index as u64, &mut sources);
         let mut g: Vec<IBig> = case.f.clone();
         g[0] += 7;
@@ -105,14 +227,33 @@ where
             assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
             let budget: f64 = noise_budget(module, &res, &case.sk);
-            assert!(budget > 0.0, "{context}: no noise budget left ({budget})");
+            let coeff_max: f64 = coeffs.iter().map(|c| c.unsigned_abs().to_f64().value()).fold(0.0, f64::max);
+            let x: (f64, f64) = (
+                Host::noise_bound(noise_budget(module, &case.ct, &case.sk)),
+                HostCiphertext::lift::<BE>(&case.ct),
+            );
+            let want: f64 = Host::guaranteed_budget(
+                polynomial_noise(
+                    &poly,
+                    &ProductNoiseModel::new(t, &case.ct.glwe_layout()),
+                    x,
+                    POLY_K,
+                    coeff_max,
+                ),
+                t,
+                POLY_K,
+            );
+            assert!(
+                budget >= want - 1e-9,
+                "{context}: a noise budget of {budget} bits, below the {want} of the model"
+            );
             let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let want: Vec<UBig> = case
                 .messages
                 .iter()
                 .enumerate()
                 .map(|(slot, &m)| {
-                    let removed: UBig = UBig::from(DIGIT_P) * UBig::from(m) + UBig::from(constant);
+                    let removed: UBig = p * UBig::from(m) + UBig::from(constant);
                     match el {
                         Some((_, slots)) => (&slots[slot] * removed) % &q,
                         None => removed % &q,
@@ -136,8 +277,10 @@ where
 /// below its query, each into a polynomial already prepared, which then evaluates as before.
 /// Evaluating refuses a ciphertext without a plaintext modulus, a destination of another rank, a
 /// plaintext modulus not prepared, prepared for another layout or another modulus than the
-/// ciphertext records, a polynomial precomputed for another plaintext modulus, and an arena
-/// below its query. Every check but the arena's runs on an empty arena.
+/// ciphertext records, a polynomial precomputed for another plaintext modulus or prepared for
+/// another layout than the plaintext modulus, with a multiplier and with a constant term at half
+/// the degree, and an arena below its query, each leaving the destination untouched. Every check
+/// but the arena's runs on an empty arena.
 pub fn test_gbfv_polynomial_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -248,7 +391,7 @@ where
         &case.f,
         None,
         &case.prepared,
-        module.gbfv_polynomial_prepare_host_tmp_bytes(&case.prepared) - 1,
+        module.gbfv_polynomial_prepare_host_tmp_bytes(&case.f, &case.prepared) - 1,
         &format!("{OP}: scratch below its query"),
     );
     assert!(evaluated(&res) == want, "a refused preparation wrote the polynomial");
@@ -308,6 +451,17 @@ where
         "gbfv_polynomial_eval: the polynomial is precomputed for another plaintext modulus",
         |dst| eval(dst, &case.ct, &poly_other, &case.prepared, 0),
     );
+    // Of the same `t`, prepared at half the degree: its multipliers, and for `g` its constant
+    // term, are of another layout than the plaintext modulus of the evaluation prepares.
+    for (coeffs, parity) in [(&case.f, Parity::Odd), (&g, Parity::Full)] {
+        let poly_half: GBFVPolynomialPrepared<BE> = module.prepare_polynomial(coeffs, None, parity, &half_degree).unwrap();
+        CiphertextState::assert_refused::<BE>(
+            &mut dst,
+            false,
+            "gbfv_polynomial_eval: the polynomial is prepared for another degree, base2k or width than the plaintext modulus",
+            |dst| eval(dst, &case.ct, &poly_half, &case.prepared, 0),
+        );
+    }
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_polynomial_eval: scratch below its query", |dst| {
         eval(dst, &case.ct, &poly, &case.prepared, eval_bytes - 1)
     });
@@ -315,7 +469,8 @@ where
 
 /// A polynomial evaluated with a precision drop per product, the powers and the giant-step
 /// products at the lower precision of their factors less the drop, gives the same slots as
-/// without one and keeps its noise budget: the digit removal polynomial, times `el`, for both
+/// without one, in other digits, as the products round at another precision, and keeps its noise
+/// budget: the digit removal polynomial, times `el`, for both
 /// moduli of the digit removal tests, with drops of 4 and 8 bits. The budget a drop costs,
 /// averaged over 8 independent draws (messages, secret, tensor key and encryption), is at most
 /// 1 bit: per draw the cost has a mean within 0.1 bit of zero and a standard deviation of about
@@ -345,7 +500,7 @@ where
                 .unwrap();
             assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
             let bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk);
-            let mut reference: Option<(Vec<UBig>, f64)> = None;
+            let mut reference: Option<(Vec<UBig>, f64, Vec<Vec<i64>>)> = None;
             for (step, drop) in [0u32, 4, 8].into_iter().enumerate() {
                 let context: String = format!("{label}, draw {draw}, drop {drop}");
                 poly.set_level_drop(TorusPrecision(drop));
@@ -362,10 +517,15 @@ where
                 let budget: f64 = noise_budget(module, &res, &sk);
                 let decrypted: Vec<IBig> = decrypt(module, &res, &plain.prepared, &sk, CT_BASE2K);
                 let slots: Vec<UBig> = module.retrieve(&plain.encoder, &decrypted, plain.sparsity).unwrap();
+                let digits: Vec<Vec<i64>> = HostCiphertext::digits::<BE>(&res);
                 match &reference {
-                    None => reference = Some((slots, budget)),
-                    Some((want, base)) => {
+                    None => reference = Some((slots, budget, digits)),
+                    Some((want, base, undropped)) => {
                         assert_eq!(&slots, want, "{context}: other slots than without a drop");
+                        assert!(
+                            digits != *undropped,
+                            "{context}: the drop is ignored, the digits are those without one"
+                        );
                         cost[step - 1] += (base - budget) / f64::from(DRAWS);
                     }
                 }
@@ -391,10 +551,8 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
     let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, POLY_K);
-    let f: Vec<IBig> = Host::centered(
-        &lowest_digit_removal_polynomial(&UBig::from(DIGIT_P), 2).unwrap(),
-        &(UBig::from(DIGIT_P) * UBig::from(DIGIT_P)),
-    );
+    let p: UBig = TestModuli::digit_removal()[0].1.characteristic().clone();
+    let f: Vec<IBig> = Host::centered(&lowest_digit_removal_polynomial(&p, 2).unwrap(), &(&p * &p));
     let mut g: Vec<IBig> = f.clone();
     g[0] += 7;
     let gaps: Vec<IBig> = [0, 3, 0, 0, 0, 0, 0, -5, 0, 0, 0, 0, 1].map(IBig::from).to_vec();

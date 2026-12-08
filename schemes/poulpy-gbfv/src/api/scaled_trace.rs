@@ -7,7 +7,7 @@ use poulpy_hal::layouts::{Backend, ScratchArena};
 use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 
 /// The scaled trace of a GBFV ciphertext onto the subring `Z[X^(N / d)]` of degree `d =
-/// subring_n`, Magma's `RevScaledTrace`: the trace divided by the degree `N / d` of the
+/// subring_n`: the trace divided by the degree `N / d` of the
 /// extension, so a ciphertext of `m` becomes one of the projection of `m` onto the subring, the
 /// coefficients of `m` at the multiples of `N / d`.
 ///
@@ -19,7 +19,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 /// the ring over a subring, whose trace is divisible by its order: the halves of the
 /// wrap-arounds each division leaves sum to integers and vanish. Level `i` applies
 /// `X -> X^(5^(2^(i - 1)))` and, for `d = 1`, level 0 the conjugation `X -> X^-1`; they generate
-/// the same subgroups as Magma's `X -> X^(1 + 2^j)`. This is the core normalized trace over the
+/// the same subgroups as the automorphisms `X -> X^(1 + 2^j)`. This is the core normalized trace over the
 /// levels `log2(d)..log2(N)`.
 ///
 /// Every automorphism must fix the plaintext modulus `t`, so `t` must live in the subring. The
@@ -28,7 +28,7 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef};
 ///
 /// # Errors
 ///
-/// Before writing, when the ciphertext records no plaintext modulus, the destination and the
+/// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext modulus, the destination and the
 /// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
 /// backend's minimum degree, `subring_n` is not
 /// a power of two at most the degree or does not hold `t`, `keys` lacks a key of

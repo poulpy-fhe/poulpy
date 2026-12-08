@@ -2,7 +2,7 @@
 //! enabled by a feature: the portable client samples the secret, generates the keys and encrypts
 //! on the host, the device backend prepares the keys and the setup and bootstraps. Only the device
 //! work is timed, and every iteration ends with a device synchronization. The parameter set is
-//! that of the NTT backends (`GBFVNttSet`). See
+//! that of 47-bit digits (`GBFVN14Base2K47Set`). See
 //! `poulpy_bench::schemes::gbfv_bootstrapping`.
 //!
 //! Besides the groups of `bench_gbfv_bootstrapping_with_client`, `gbfv_bootstrap_replayed` times
@@ -20,21 +20,24 @@ use criterion::{Criterion, criterion_group, criterion_main};
 macro_rules! bootstrapping {
     ($c:expr, $backend:ty, $runtime:ty) => {{
         use poulpy_bench::schemes::suites::{
-            GBFVNttSet, bench_gbfv_bootstrapping_replayed_with_client, bench_gbfv_bootstrapping_with_client,
+            GBFVN14Base2K47Set, bench_gbfv_bootstrapping_replayed_with_client, bench_gbfv_bootstrapping_with_client,
         };
         use poulpy_cpu_portable::NTT4x30Portable;
 
-        bench_gbfv_bootstrapping_with_client::<$backend, NTT4x30Portable, GBFVNttSet>($c);
-        bench_gbfv_bootstrapping_replayed_with_client::<$backend, NTT4x30Portable, GBFVNttSet>($c, |backend, id, body| {
-            let mut replay = poulpy_gpu_portable::Replay::<$runtime>::record(body);
-            println!(
-                "REPLAY backend={backend} params={id} graph={} launches={} retained_bytes={}",
-                replay.is_graph(),
-                replay.launches(),
-                replay.retained_bytes()
-            );
-            Box::new(move || replay.replay())
-        });
+        bench_gbfv_bootstrapping_with_client::<$backend, NTT4x30Portable, GBFVN14Base2K47Set>($c);
+        bench_gbfv_bootstrapping_replayed_with_client::<$backend, NTT4x30Portable, GBFVN14Base2K47Set>(
+            $c,
+            |backend, id, body| {
+                let mut replay = poulpy_gpu_portable::Replay::<$runtime>::record(body);
+                println!(
+                    "REPLAY backend={backend} params={id} graph={} launches={} retained_bytes={}",
+                    replay.is_graph(),
+                    replay.launches(),
+                    replay.retained_bytes()
+                );
+                Box::new(move || replay.replay())
+            },
+        );
     }};
 }
 

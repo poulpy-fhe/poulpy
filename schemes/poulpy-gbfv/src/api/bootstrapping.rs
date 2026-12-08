@@ -9,11 +9,10 @@ use crate::{
         GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
         GBFVCiphertextToBackendRef,
     },
-    oep::{GBFVEncodingImpl, GBFVGridImpl},
+    oep::GBFVEncodingImpl,
 };
 
-/// GBFV bootstrapping, eprint 2025/1104, as Magma's `RingBootstrapping` and `FieldBootstrapping`
-/// run it.
+/// GBFV bootstrapping, the ring and field bootstrapping of eprint 2025/1104.
 ///
 /// [`Self::gbfv_bootstrap`] is one operation: the setup decides the variant
 /// ([`GBFVBootstrappingVariant`](crate::layouts::GBFVBootstrappingVariant), of the
@@ -24,14 +23,15 @@ use crate::{
 /// # Ring bootstrapping
 ///
 /// A ciphertext of `m` under the GBFV modulus `t` of the setup is refreshed into a ciphertext of
-/// `m` under `t`. Its steps, Magma's in order:
-/// 1. the switch of the ciphertext to the BFV modulus `p` (Magma's `SetPlaintextModulus`);
+/// `m` under `t`. Its steps, in order:
+/// 1. the switch of the ciphertext to the BFV modulus `p`, which only changes the plaintext
+///    modulus it records ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod));
 /// 2. the SlotToCoeff stages from [`stc_deferred`](GBFVBootstrappingSetupPrepared::stc_deferred) on;
 /// 3. the inner product on the grid of `p^2` with the encapsulation keys, at the sparse precision
 ///    `sparse_k` of the schedule ([`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps)): the result encrypts
 ///    `p m + e` under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
-///    Magma's `RevScaledTrace`, whose factor `n / nb_slots` the post-multiplier compensates;
+///    whose factor `n / nb_slots` the post-multiplier compensates;
 /// 5. the CoeffToSlot stages, `beta^2` folded into the last, or without any the product by `beta^2`
 ///    ([`cts_multiplier`](GBFVBootstrappingSetupPrepared::cts_multiplier));
 /// 6. the switch to `t^2`;
@@ -42,7 +42,7 @@ use crate::{
 /// # Field bootstrapping
 ///
 /// A ciphertext of `m` under `t`, its slots in `[0, aux)`, `aux` the auxiliary modulus of the
-/// setup, becomes one of `lut[m]` under `t`. Its steps, Magma's in order:
+/// setup, becomes one of `lut[m]` under `t`. Its steps, in order:
 /// 1. the switch of the ciphertext to `p`;
 /// 2. the SlotToCoeff stages, the field multiplier folded into the first, or without any the
 ///    product by it ([`stc_multiplier`](GBFVBootstrappingSetupPrepared::stc_multiplier)),
@@ -89,7 +89,7 @@ use crate::{
 /// for the key back) or has another degree, `base2k` or ranks than `res`; a constant left
 /// unfolded (one slot) has no prepared multiplier; or `scratch` is below
 /// [`Self::gbfv_bootstrap_tmp_bytes`].
-pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl + GBFVGridImpl> {
+pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// Scratch of [`Self::gbfv_bootstrap`] for a destination of the layout of `res_infos`, a
     /// ciphertext of the layout of `a_infos` and keys of the layouts of `keys_layout`.
     fn gbfv_bootstrap_tmp_bytes<R, A>(

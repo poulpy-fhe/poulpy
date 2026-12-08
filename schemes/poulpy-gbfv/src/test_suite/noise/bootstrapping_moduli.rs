@@ -14,7 +14,7 @@ use crate::{
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
-        encoding::magma_modulus,
+        encoding::binomial_modulus,
         encryption::{
             CT_BASE2K, CT_K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, assert_decrypts_to,
             decrypt,
@@ -29,7 +29,12 @@ use crate::{
 pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
-    for (t, e, log_n) in [(magma_modulus(), 2, 9), (magma_modulus(), 3, 9), (wide, 3, 6), (dense, 2, 3)] {
+    for (t, e, log_n) in [
+        (binomial_modulus(), 2, 9),
+        (binomial_modulus(), 3, 9),
+        (wide, 3, 6),
+        (dense, 2, 3),
+    ] {
         let context: String = format!("t={:?}, e={e}, log_n={log_n}", t.ptxt_mod());
         let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
         let alone: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &t, e, log_n).unwrap();
@@ -61,7 +66,7 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
             .to_string()
     };
     assert_eq!(
-        refused(&magma_modulus(), 1, 9),
+        refused(&binomial_modulus(), 1, 9),
         "bootstrapping moduli: the hensel lifting exponent must be at least 2"
     );
     // `7` is not 1 modulo 4.
@@ -74,12 +79,12 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
         refused(&GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap(), 2, 2),
         "batch encoder: norm of the plaintext modulus must equal its characteristic"
     );
-    assert!(GBFVBootstrappingModuli::<BE>::new(module, &magma_modulus(), 2, module.log_n() + 1).is_err());
+    assert!(GBFVBootstrappingModuli::<BE>::new(module, &binomial_modulus(), 2, module.log_n() + 1).is_err());
 }
 
 /// `GBFVBootstrappingModuli::switch_ptxt_mod` reinterprets a ciphertext of `m` under `t` as one of
 /// `(M / t) m` under each target `M`: `beta m` under `p`, `beta = p / t` the numerator of
-/// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the Magma binomial, a dense `t`
+/// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the binomial `X^32 - 2`, a dense `t`
 /// and an integer `t` whose square exceeds a word. The data and the canonical flag are
 /// unchanged, the noise estimate of the encryption is cleared, the ciphertext records the
 /// instance of `moduli`, a chain of switches equals the direct one, and switching back to `t`
@@ -95,7 +100,7 @@ where
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
     let cases = [
-        (magma_modulus(), 2, 9, CT_K),
+        (binomial_modulus(), 2, 9, CT_K),
         (dense, 2, 3, CT_K),
         (wide, 3, 6, 12 * CT_BASE2K),
     ];
@@ -164,7 +169,7 @@ where
 {
     const OP: &str = "plaintext modulus switch";
     let n: usize = module.n();
-    let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &magma_modulus(), 2, 9).unwrap();
+    let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &binomial_modulus(), 2, 9).unwrap();
     let refused = |ct: &mut GBFVCiphertextOwned<BE>, message: &str| {
         let before = CiphertextState::of::<BE>(ct);
         let err = moduli.switch_ptxt_mod(ct, GBFVBootstrappingModulus::P).unwrap_err();
