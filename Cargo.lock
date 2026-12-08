@@ -3525,6 +3525,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "poulpy-gbfv-hello"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "dashu-int",
+ "poulpy-core",
+ "poulpy-cpu-arm",
+ "poulpy-cpu-avx",
+ "poulpy-cpu-avx512",
+ "poulpy-cpu-portable",
+ "poulpy-cpu-rayon",
+ "poulpy-gbfv",
+ "poulpy-gpu-portable",
+ "poulpy-hal",
+ "rand 0.10.3",
+]
+
+[[package]]
 name = "poulpy-gpu-portable"
 version = "0.11.0"
 dependencies = [

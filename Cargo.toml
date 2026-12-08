@@ -16,6 +16,7 @@ members = [
     "backends/poulpy-cpu-oracle",
     "backends/poulpy-gpu-portable",
     "tools/poulpy-bench",
+    "examples/gbfv-hello",
     "examples/keccak",
     "examples/resnet20",
 ]
