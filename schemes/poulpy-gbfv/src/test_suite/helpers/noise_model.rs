@@ -28,8 +28,8 @@
 //! standard deviation, which polynomial evaluation would feel. The products and the modulus
 //! switch carry `s` alone, of norm `h` for a secret of fixed weight, and keep the mean.
 //! A product reads each operand canonical, as core's operand preparations normalize one whose
-//! canonical flag is clear. One error the model does not derive is measured instead,
-//! [`ALIGNED_OPERANDS_FLOOR`].
+//! canonical flag is clear. A product also carries the carry core's one-pass tensor drops
+//! ([`NoiseModel::dropped_carry`]).
 //!
 //! The measured noise budget is `-log2(2 |t e|_inf)`, a maximum over the `n` coefficients. The
 //! model puts that maximum at [`tail_factor`] standard deviations, the level the union bound of
@@ -45,8 +45,9 @@ use std::{
 };
 
 use poulpy_core::{
-    SecretDistribution,
+    SecretDistribution, cnv_offset_to_limb_offset,
     layouts::{GGLWEInfos, GLWEInfos, LWEInfos, TorusPrecision},
+    normalize_input_limb_bound_with_offset, prod_dft_size,
 };
 use poulpy_hal::layouts::{Ring, Standard};
 
@@ -100,17 +101,6 @@ fn negacyclic(a: &[f64], b: &[f64]) -> Vec<f64> {
 fn norm_2_squared(a: &[f64]) -> f64 {
     a.iter().map(|x| x * x).sum()
 }
-
-/// The error of a product whose operands are `k` bits wide, `k` a multiple of `base2k`, in units
-/// of `w h^2 2^-2k / 12`, `h = w E[s^2]`: measured, not derived. At `base2k = 17` and `k = 170`,
-/// ten whole limbs, the products under `t = X^32 - 2`, `2 + 2 X^256` and `-7`, whose noise sits a
-/// few bits above the operands' last digit, measured 0.4 to 0.8 bit more noise than the model
-/// without it, on average over 8 encryption seeds and 5 secrets, 1.08 bits at worst, and the
-/// products of a wider `t` or at `base2k = 13`, whose 170 bits leave 12 bits of their last limb
-/// below the noise, nothing. One additive error of this variance, not scaled by `t`, brings all
-/// three within 0.2 bit on average; half of it leaves them 0.3 bit low. Its source in the one-pass
-/// tensor of core's product is not modeled here.
-pub(crate) const ALIGNED_OPERANDS_FLOOR: f64 = 1.0;
 
 /// The source of the next independent factor of the model: a fresh error or the columns of a new
 /// ciphertext.
@@ -352,7 +342,7 @@ impl NoiseModel {
 
     /// The variance a product of operands `operands_k` bits wide, the first scaled by `t` at
     /// `t_k` bits more, adds through `tsk` beside the rounding of its result: the relinearization
-    /// of its `d2` as core's `var_noise_relinearize_d2` models it, and [`ALIGNED_OPERANDS_FLOOR`].
+    /// of its `d2` as core's `var_noise_relinearize_d2` models it, and [`Self::dropped_carry`].
     ///
     /// The relinearization is the key error of `d` digits of `B = k_digit` bits, each meeting a key
     /// row through a ring product, `rank_in n d 2^2B / 12 (Var(e_body) + E[s^2] Var(e_mask))`
@@ -380,12 +370,43 @@ impl NoiseModel {
         };
         let relinearization: f64 = ((2 * lo) as f64).exp2()
             * (self.weight / n * key + self.weight * (2.0 * self.weight * self.var_xs * self.var_xs) * residue);
+        relinearization + self.dropped_carry(base2k, t_k, operands_k)
+    }
+
+    /// The variance of the carry core's one-pass product loses, for operands `operands_k` bits
+    /// wide, the first scaled by `t` at `t_k` bits more, `t_k` whole limbs of `B = base2k` bits.
+    ///
+    /// The convolution of the `a = ceil((operands_k + t_k) / B)` limbs of the scaled operand and
+    /// the `b = ceil(operands_k / B)` of the other, at the offset `t_k`, skips `hi = t_k / B - 1`
+    /// limbs and keeps a window of `D` limbs, core's `normalize_input_limb_bound_with_offset` of
+    /// the tensor, no guard limb past it. The tensor rounds the window, not the whole product: the
+    /// limb `hi + D` and those below it are dropped, their carry lost. That limb sums, in each
+    /// column, the `P` ring products `x_u y_v`, `u + v = hi + D`, of digits uniform over `B` bits,
+    /// `w 2^4B / 144` each, at the weight `2^-(D + 1) B`; the limbs below it add a fraction of
+    /// that, left out. The three columns of the rank-1 tensor meet `1`, the secret twice and its square,
+    /// `1 + 2 h + 2 h^2`, `h = w E[s^2]`. So `P w 2^(2B - 2DB) / 144 (1 + 2 h + 2 h^2)`, zero when
+    /// the window holds the whole product.
+    ///
+    /// It is core's error, not the scheme's: the tensor contract rounds at the tensor's precision,
+    /// which a guard limb in the window would keep, and this term goes once core's window carries
+    /// one. Against the measured noise of the products at `base2k = 17` and `13`, operands of 168
+    /// to 170 bits and `t = X^32 - 2`, `2 + 2 X^256` and `-7`, it brings the model within 0.02 bit
+    /// in all 18 cases.
+    fn dropped_carry(&self, base2k: usize, t_k: usize, operands_k: usize) -> f64 {
+        assert_eq!(t_k % base2k, 0, "a prepared plaintext modulus rounds t_k to whole limbs");
+        let (hi, lo) = cnv_offset_to_limb_offset(t_k, base2k);
+        let a: usize = (operands_k + t_k).div_ceil(base2k);
+        let b: usize = operands_k.div_ceil(base2k);
+        let full: usize = prod_dft_size(a, b, hi);
+        let window: usize = normalize_input_limb_bound_with_offset(full, a, base2k, base2k, lo);
+        if window >= full {
+            return 0.0;
+        }
+        let dropped: usize = hi + window;
+        let pairs: usize = (0..a).filter(|u| dropped >= *u && dropped - u < b).count();
         let h: f64 = self.weight * self.var_xs;
-        let floor: f64 = match operands_k % base2k {
-            0 => ALIGNED_OPERANDS_FLOOR * self.weight * h * h * (-2.0 * operands_k as f64).exp2() / 12.0,
-            _ => 0.0,
-        };
-        relinearization + floor
+        pairs as f64 * self.weight * ((2 * base2k) as f64 - (2 * window * base2k) as f64).exp2() / 144.0
+            * (1.0 + 2.0 * h + 2.0 * h * h)
     }
 
     /// The column factors of the lift of the ciphertext of source `id`, `sum_j c_j s_j`.
