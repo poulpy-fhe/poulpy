@@ -26,10 +26,33 @@
 
 use std::collections::BTreeSet;
 
+use num_traits::ToPrimitive;
 use poulpy_core::layouts::{
-    Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainScalar, ScalarRing,
-    galois_compose, galois_inverse, galois_of_rotation, galois_rotation,
+    Base2K, Diagonals, Evaluate, LinearTransformation, LinearTransformationLayout, LinearTransformationStrategy, PlainRing,
+    PlainScalar, ScalarRing, TorusPrecision, galois_inverse, galois_of_rotation, galois_rotation,
 };
+
+/// The arithmetic of complex values held as `(re, im)` pairs of a real scalar:
+/// `(ar + i·ai)(br + i·bi) = (ar·br − ai·bi) + i·(ar·bi + ai·br)`.
+struct ComplexRing;
+
+impl<T: PlainScalar> ScalarRing<(T, T)> for ComplexRing {
+    fn zero(&self) -> (T, T) {
+        (T::zero(), T::zero())
+    }
+
+    fn add_assign(&self, res: &mut (T, T), a: &(T, T)) {
+        *res = (res.0 + a.0, res.1 + a.1);
+    }
+
+    fn sub_assign(&self, res: &mut (T, T), a: &(T, T)) {
+        *res = (res.0 - a.0, res.1 - a.1);
+    }
+
+    fn mul(&self, a: &(T, T), b: &(T, T)) -> (T, T) {
+        (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+    }
+}
 
 /// A complex slot-matrix linear map for CKKS.
 ///
@@ -157,21 +180,13 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
 
     /// Multiplies every stored value by `s`.
     pub fn scale(&mut self, s: &T) {
-        for part in [&mut self.re, &mut self.im] {
-            for i in part.galois() {
-                let scaled: Vec<T> = part
-                    .get(i)
-                    .expect("indexed diagonal present")
-                    .iter()
-                    .map(|&x| x * *s)
-                    .collect();
-                part.set(i, scaled);
-            }
-        }
+        self.re.scale(s, &PlainRing);
+        self.im.scale(s, &PlainRing);
     }
 
     /// Composition `self ∘ rhs` (apply `rhs` first): the diagonal form of the
-    /// matrix product `Self · Rhs`.
+    /// matrix product `Self · Rhs`, core's [`Diagonals::compose`] of the maps of
+    /// `(re, im)` pairs under complex arithmetic.
     ///
     /// Both maps are read with the tiled convention (`out[j] = Σ_i
     /// diag_i[j mod slots] · v[j+i]`), so the two slot counts may differ as
@@ -184,39 +199,31 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
     /// diagonal is stored at the longest of its terms' periods, all powers of
     /// two.
     pub fn compose(&self, rhs: &Self) -> Self {
-        let (ta, tb) = (self.slots() as i64, rhs.slots() as i64);
-        assert!(
-            ta % tb == 0 || tb % ta == 0,
-            "compose requires nested tiles, got {ta} and {tb}"
-        );
-        let t = ta.max(tb);
-        let mut out = ComplexDiagonals::new(Diagonals::new(t as usize), Diagonals::new(t as usize));
-        let read = |d: &Diagonals<T>, idx: i64, j: i64| -> T {
-            d.get(idx).map_or_else(T::zero, |v| v[j.rem_euclid(v.len() as i64) as usize])
-        };
-        for ia in self.galois() {
-            let period_a = self.diagonal_period(ia).expect("indexed diagonal present");
-            let shift_a = galois_rotation(ia, ta as usize);
-            for ib in rhs.galois() {
-                let period_b = rhs.diagonal_period(ib).expect("indexed diagonal present");
-                let idx = galois_compose(ia, ib);
-                let len = out.diagonal_period(idx).unwrap_or(1).max(period_a).max(period_b) as i64;
-                let mut re: Vec<T> = (0..len).map(|j| read(&out.re, idx, j)).collect();
-                let mut im: Vec<T> = (0..len).map(|j| read(&out.im, idx, j)).collect();
-                for j in 0..len {
-                    let ar = read(&self.re, ia, j);
-                    let ai = read(&self.im, ia, j);
-                    let br = read(&rhs.re, ib, j + shift_a);
-                    let bi = read(&rhs.im, ib, j + shift_a);
-                    // (ar + i·ai)(br + i·bi)
-                    re[j as usize] = re[j as usize] + (ar * br - ai * bi);
-                    im[j as usize] = im[j as usize] + (ar * bi + ai * br);
-                }
-                out.re.set(idx, re);
-                out.im.set(idx, im);
-            }
+        Self::from_pairs(&self.pairs().compose(&rhs.pairs(), &ComplexRing))
+    }
+
+    /// The map of `(re, im)` pairs: every diagonal either part carries, over its
+    /// [`Self::diagonal_period`], an absent part zero.
+    fn pairs(&self) -> Diagonals<(T, T)> {
+        let mut pairs = Diagonals::new(self.slots());
+        for galois in self.galois() {
+            let period = self.diagonal_period(galois).expect("indexed diagonal present");
+            let (re, im) = (self.re.get(galois), self.im.get(galois));
+            let part = |d: Option<&Vec<T>>, j: usize| d.map_or_else(T::zero, |v| v[j % v.len()]);
+            pairs.set(galois, (0..period).map(|j| (part(re, j), part(im, j))).collect());
         }
-        out
+        pairs
+    }
+
+    /// The complex map of the `(re, im)` pairs of `pairs`, both parts carrying every diagonal.
+    fn from_pairs(pairs: &Diagonals<(T, T)>) -> Self {
+        let (mut re, mut im) = (Diagonals::new(pairs.slots()), Diagonals::new(pairs.slots()));
+        for galois in pairs.galois() {
+            let values = pairs.get(galois).expect("indexed diagonal present");
+            re.set(galois, values.iter().map(|value| value.0).collect());
+            im.set(galois, values.iter().map(|value| value.1).collect());
+        }
+        Self::new(re, im)
     }
 
     /// Builds the unprepared [`LinearTransformation`] for this complex map.
@@ -257,6 +264,21 @@ impl<T: PlainScalar> ComplexDiagonals<T> {
             Diagonals::rotate_slots_into(dim, inverse, &mut pre_im);
             encode(&pre_re, &pre_im)
         })
+    }
+}
+
+impl<T: PlainScalar + PartialOrd + ToPrimitive> ComplexDiagonals<T> {
+    /// The `k` of limbs of `2^base2k` that hold the coefficients these diagonals quantize to at scale `2^log_delta`,
+    /// on the full slot layout: [`Diagonals::smallest_k`] of the wider of the two parts, one bit above the scale. A
+    /// transform of these diagonals is allocated at it, whatever its scale and its schedule.
+    ///
+    /// It reads the entries alone. A coefficient of a plaintext is at most the largest modulus among its slots, itself
+    /// under twice the largest part, so entries below one take fewer limbs than their scale does; the coefficients of
+    /// slots spread over a large degree lie lower still, which the entries do not show.
+    pub fn smallest_k(&self, base2k: Base2K, log_delta: usize) -> TorusPrecision {
+        self.re
+            .smallest_k(base2k, log_delta + 1)
+            .max(self.im.smallest_k(base2k, log_delta + 1))
     }
 }
 

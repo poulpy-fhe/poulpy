@@ -94,6 +94,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![feature(trait_alias)]
 
+use std::sync::atomic::{Ordering, compiler_fence};
+
 /// Safe, user-facing trait definitions for polynomial arithmetic operations.
 ///
 /// Scheme authors program against these traits; the actual computation is
@@ -131,6 +133,12 @@ pub mod oep;
 
 /// Deterministic pseudorandom number generation based on ChaCha8.
 pub mod source;
+
+/// Families of byte streams that the sampling laws read.
+pub mod prng;
+
+/// Probability distributions of secrets and of added noise.
+pub mod sampling;
 
 /// Fully generic, backend-parametric test functions.
 ///
@@ -323,9 +331,28 @@ pub fn alloc_aligned<T: Copy + bytemuck::Zeroable>(size: usize) -> AlignedVec<T>
     )
 }
 
+/// Zeroes host bytes with volatile stores, which dead-store elimination keeps.
+///
+/// The fence keeps later memory accesses after the erasure. Other copies of
+/// the bytes, such as a transfer's staging buffer, are not erased.
+pub fn wipe_bytes(bytes: &mut [u8]) {
+    // Word stores: volatile byte stores run several times slower than a fill.
+    // SAFETY: every bit pattern is a valid `u64`.
+    let (head, words, tail) = unsafe { bytes.align_to_mut::<u64>() };
+    for byte in head.iter_mut().chain(tail.iter_mut()) {
+        // SAFETY: `byte` is an exclusive reference to a live byte.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    for word in words {
+        // SAFETY: `word` is an exclusive reference to a live, aligned word.
+        unsafe { std::ptr::write_volatile(word, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::bit_reverse;
+    use super::{bit_reverse, wipe_bytes};
 
     #[test]
     fn bit_reverse_reverses_the_low_bits() {
@@ -333,5 +360,16 @@ mod tests {
         assert_eq!(bit_reverse(1, 2), 1);
         assert_eq!(bit_reverse(0b001, 8), 0b100);
         assert_eq!(bit_reverse(0b0011, 16), 0b1100);
+    }
+
+    #[test]
+    fn wipe_bytes_zeroes_an_unaligned_slice() {
+        let mut bytes = [0xA5u8; 67];
+        wipe_bytes(&mut bytes[3..61]);
+        assert!(bytes[3..61].iter().all(|&b| b == 0), "a wiped byte is set");
+        assert!(
+            bytes[..3].iter().chain(&bytes[61..]).all(|&b| b == 0xA5),
+            "a byte outside the slice changed"
+        );
     }
 }

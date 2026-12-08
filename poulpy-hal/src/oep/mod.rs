@@ -59,6 +59,12 @@
 //! `HalVecZnxDftImpl`, then `HalSvpImpl` / `HalVmpImpl` / `HalCnvImpl` in any
 //! order. Every family but the standard-only and cross-ring ones takes the
 //! ring of its operands as a parameter and is implemented once per ring.
+//!
+//! The sampling methods of `HalScalarZnxImpl`, `HalVecZnxImpl` and
+//! `HalVecZnxBigImpl` dispatch on the PRNG the module names, by an
+//! exhaustive match on [`PRNGId`](crate::prng::PRNGId), to the
+//! backend's [`HalSamplingImpl`](crate::oep::HalSamplingImpl) for that
+//! PRNG.
 
 pub mod derived;
 mod hal_impl;

@@ -10,8 +10,8 @@ python3 tools/release_bench.py run --label ryzen-9950x
 # One or two suites only
 python3 tools/release_bench.py run --label ryzen-9950x --suites libm blas
 
-# Then on one of them
-python3 tools/release_bench.py merge release.json ryzen-9950x.json m5-pro.json
+# Then on one of them, with the records each run wrote (<commit> is the first 10 characters of the commit)
+python3 tools/release_bench.py merge release.json target/release-bench/ryzen-9950x-<commit>.json target/release-bench/m5-pro-<commit>.json
 ```
 
 ## What is measured

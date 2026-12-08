@@ -18,7 +18,7 @@ use poulpy_core::{
         LWESecretSampling,
     },
     layouts::{
-        GGLWEToGGSWKeyLayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWEInfos, GLWESecretAlloc, LWEAlloc, LWELayout,
+        GGSWLayout, GLWEAutomorphismKeyLayout, GLWEInfos, GLWESecretAlloc, GLWETensorKeyLayout, LWEAlloc, LWELayout,
         LWEPlaintextAlloc, LWESecretAlloc,
     },
 };
@@ -63,7 +63,7 @@ fn check_prepared_allocation<BE: ParityBackend>(
         ..*layout
     };
     let foreign_tsk = CircuitBootstrappingKeyLayout {
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: half,
             ..layout.tsk_layout
         },
@@ -128,7 +128,7 @@ where
                 rank: rank.into(),
             },
             // Covers the output GGSW, which the row expansion switches.
-            tsk_layout: GGLWEToGGSWKeyLayout {
+            tsk_layout: GLWETensorKeyLayout {
                 n: n.into(),
                 base2k: 12usize.into(),
                 dnum: 5usize.into(),

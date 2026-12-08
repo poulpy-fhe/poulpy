@@ -93,10 +93,10 @@ The plan lists the rotation keys each operation looks up, from the ring's cyclot
 `transpose_galois_elements`, `rotate_rows_galois_elements(k)`, `rotate_cols_galois_elements(k)`,
 `sum_rows_galois_elements`, `sum_cols_galois_elements`, `rotate_galois_elements(r)`, `matmul_galois_elements` (the
 products and both preparations) and `matmul_pt_right_galois_elements` and `matmul_pt_left_galois_elements` (any public
-matrices, on the right or on the left); `galois_elements` covers every map of a context and both sums, and
+matrices, on the right or on the left), and `matvec_diagonal_galois_elements` (the schedule of a matrix of encrypted diagonals, from its layout); `galois_elements` covers every map of a context and both sums, and
 `sum_galois_elements` lists `blas_sum`'s for a grid's batch. A client therefore plans its keys with no module, context
-or public matrix: it generates the union of its pipeline's sets, and a tensor key only if it calls `blas_matmul` or
-`blas_matmul_prepared`. The server checks each grid's batch, `mat_slots()`, against the one the summed keys were
+or public matrix: it generates the union of its pipeline's sets, and a tensor key only if it calls `blas_matmul`,
+`blas_matmul_prepared` or `blas_matvec_diagonal`. The server checks each grid's batch, `mat_slots()`, against the one the summed keys were
 planned for.
 
 Each operation also has a key-use query in `poulpy_blas::layouts` (`blas_matmul_key_uses`, ...), that lists each key it looks up and the width it looks it up at: `(Galois element,

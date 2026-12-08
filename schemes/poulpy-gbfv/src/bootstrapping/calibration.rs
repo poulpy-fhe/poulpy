@@ -351,7 +351,7 @@ where
         // Each seed: a throwaway secret, its keys and an encryption.
         let mut seeds: Vec<CalibrationSeed<BE>> = Vec::with_capacity(calibration.seeds);
         for _ in 0..calibration.seeds {
-            let mut seed: Source = Source::new(source.new_seed());
+            let mut seed: Source = Source::new(*source.new_private_seed().as_bytes());
             let mut raw = module.glwe_secret_alloc_from_infos(&layout);
             match calibration.dense {
                 Distribution::TernaryFixed(h) => module.glwe_secret_fill_ternary_hw(&mut raw, h, &mut seed),
@@ -366,9 +366,9 @@ where
             let mut sk = module.glwe_secret_prepared_alloc_from_infos(&layout);
             module.glwe_secret_prepare(&mut sk, &raw);
             let (mut xs, mut xe, mut xa) = (
-                Source::new(seed.new_seed()),
-                Source::new(seed.new_seed()),
-                Source::new(seed.new_seed()),
+                Source::new(*seed.new_private_seed().as_bytes()),
+                Source::new(*seed.new_private_seed().as_bytes()),
+                Source::new(*seed.new_private_seed().as_bytes()),
             );
             let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> = self
                 .generate_keys(module, &raw, keys_layout, &mut xs, &mut xe, &mut xa, scratch)?

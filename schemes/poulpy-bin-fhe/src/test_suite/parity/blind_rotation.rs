@@ -234,8 +234,7 @@ fn compressed_ggsw_bytes<BE: ParityBackend>(ggsw: &GGSWCompressed<BE::OwnedBuf, 
 }
 
 /// Checks key encryption and decompression against their independently callable
-/// compositions on the same backend, so both sides consume identical sampler
-/// outputs without requiring a seed-to-stream convention across backends.
+/// compositions on the same backend, from the same seeds.
 pub fn test_blind_rotation_key_lifecycle<BE>(module: &Module<BE>)
 where
     BE: ParityBackend,
@@ -337,7 +336,7 @@ where
                     &mut compressed_expected,
                     &lwe_secret,
                     &secret_prepared,
-                    [33; 32],
+                    [33; 32].into(),
                     &mut Source::new([34; 32]),
                     s,
                 );
@@ -348,7 +347,7 @@ where
                 &mut compressed_actual,
                 &lwe_secret,
                 &secret_prepared,
-                [33; 32],
+                [33; 32].into(),
                 &mut Source::new([34; 32]),
                 s,
             );

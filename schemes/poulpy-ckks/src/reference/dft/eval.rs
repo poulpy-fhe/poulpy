@@ -37,11 +37,12 @@ use poulpy_hal::{
 
 use crate::reference::linear_transformation::PlaintextDiagonalKeys;
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, SetCKKSInfos, SlotLayout,
+    CKKSCompositionError, CKKSCtBounds, CoeffsMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
         CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, LtDiagonalMeta,
     },
+    encoding::ckks_linear_transformation_encode_from_diagonals,
     layouts::{
         CKKSDFTFactors, CKKSPlaintextOwned, ComplexDiagonals, DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTPlan, DFTType,
         DftDirection, DftFormat, DftScalar,
@@ -102,10 +103,18 @@ where
                 // The last `Encode` factor is quantized with the shaping of the layout it writes.
                 SlotLayout::Replicated(layout) => {
                     let shaped = plan.kind == DFTType::Encode && i == last;
-                    factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
+                    CoeffsMeta {
+                        fewest_limbs: plan.coeffs_meta.fewest_limbs,
+                        ..factor_coeffs_meta(cd, log_delta, shaped.then_some(layout))
+                    }
                 }
             };
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(
+            // The keys of the raise are sized from the `k` of its factor, whose limbs it keeps.
+            let coeffs_meta = CoeffsMeta {
+                fewest_limbs: coeffs_meta.fewest_limbs && !(i == 0 && plan.first_factor_on_raise()),
+                ..coeffs_meta
+            };
+            ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(
                 module,
                 base2k,
                 coeffs_meta,

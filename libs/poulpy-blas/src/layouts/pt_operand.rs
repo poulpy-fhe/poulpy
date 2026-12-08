@@ -56,7 +56,8 @@ pub struct BlasPtOperandLayout<S = Right> {
     pub count: usize,
     /// Radix of the maps' diagonals.
     pub base2k: Base2K,
-    /// Torus width and metadata the maps are encoded at.
+    /// Torus width and metadata the maps are encoded at. The maps keep the limbs of its `k`, whatever its
+    /// [`CoeffsMeta::fewest_limbs`]: they are allocated before their values.
     pub coeffs_meta: CoeffsMeta,
     side: PhantomData<fn() -> S>,
 }

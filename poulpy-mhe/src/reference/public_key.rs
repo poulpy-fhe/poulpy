@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::MHEGLWEPublicKeyShareOwned;
@@ -19,7 +19,7 @@ pub trait MHEGLWEPublicKeyProtocolReference<BE: Backend> {
         &self,
         res: &mut MHEGLWEPublicKeyShareOwned<BE>,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -45,7 +45,7 @@ where
         &self,
         res: &mut MHEGLWEPublicKeyShareOwned<BE>,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

@@ -1,4 +1,4 @@
-//! Parity of secret-key encryption under controlled sampling between two backends.
+//! Parity of secret-key encryption between two backends on the same seeds.
 
 use dashu_int::IBig;
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos};
@@ -15,11 +15,9 @@ use crate::{
     },
 };
 
-/// Encryption and decryption agree on two backends, digit for digit, from the same seeds.
-///
-/// Backends map a seed to their own random stream, so the reference must sample through the
-/// tested backend: run it under
-/// [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
+/// Encryption and decryption agree on two backends, digit for digit, from the same seeds: their
+/// modules of the same PRNG draw the same values from a seed by the sampling laws of
+/// [`poulpy_hal::api`].
 pub fn test_gbfv_encrypt_sk_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -68,8 +66,8 @@ where
             "{context}: the ciphertexts differ"
         );
         assert_eq!(
-            (xe_ref.new_seed(), xa_ref.new_seed()),
-            (xe_test.new_seed(), xa_test.new_seed()),
+            (xe_ref.new_public_seed(), xa_ref.new_public_seed()),
+            (xe_test.new_public_seed(), xa_test.new_public_seed()),
             "{context}: sources after the call"
         );
         for base2k in BASE2K {

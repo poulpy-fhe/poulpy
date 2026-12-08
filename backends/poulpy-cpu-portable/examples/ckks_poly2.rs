@@ -88,6 +88,7 @@ const COEFF_META: CoeffsMeta = CoeffsMeta {
         log_sparsity: 0,
         slot_layout: SlotLayout::Full,
     },
+    fewest_limbs: false,
 };
 const ABS_ERROR_TOLERANCE: f64 = 5e-5;
 

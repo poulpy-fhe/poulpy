@@ -5,9 +5,9 @@ use poulpy_core::{
     layouts::GLWEPlaintextAlloc,
     layouts::{
         GGLWEPreparedToBackendRef, GGSWLayout, GLWELayout, GLWESecretPrepared, LWE, LWEAlloc, LWEInfos, LWEPlaintextAlloc,
-        ModuleCoreAlloc, TorusPrecision,
+        ModuleCoreAlloc, Rank, TorusPrecision,
     },
-    test_suite::{noise::assert_glwe_flag_honest, with_scratch},
+    test_suite::{assert_refuses_before_scratch, noise::assert_glwe_flag_honest, with_scratch},
 };
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::HostDataRef;
@@ -20,7 +20,7 @@ use poulpy_hal::{
 use rand::Rng;
 
 use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
-use crate::test_suite::parity::{assert_panics_with, assert_short_scratch_panics, snapshot_glwe};
+use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
 use crate::{
     bdd_arithmetic::{
         BDDKeyPrepared, FheUint, FheUintPrepared, FheUintPreparedEncryptSk, FheUintPreparedFactory, GLWECmux, ToBits,
@@ -406,8 +406,9 @@ pub fn test_fhe_uint_from_fhe_uint_prepared<
     assert_eq!(value, decrypt_checked(module, &c_enc, sk));
 }
 
-/// A ciphertext at another degree than the module's, and a module degree no multiple of the integer width.
-fn assert_rejects_degree<BE>(module: &Module<BE>, run: impl Fn(&Module<BE>, &mut Uint<BE>))
+/// A ciphertext at another degree than the module's, and a module degree no multiple of the integer width, each
+/// refused by `run` with the given message.
+fn assert_rejects_degree<BE>(module: &Module<BE>, run: impl Fn(&Module<BE>, &mut Uint<BE>, &str))
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend + HalModuleImpl,
     Module<BE>: ModuleNew<BE> + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
@@ -415,35 +416,58 @@ where
     let half: Module<BE> = Module::<BE>::new((module.n() / 2) as u64);
     let mut foreign: Uint<BE> = Uint::<BE>::alloc(&half, TEST_GLWE_INFOS.base2k, TEST_GLWE_INFOS.k, TEST_GLWE_INFOS.rank);
     let before = snapshot_glwe::<BE, _>(&foreign);
-    assert_panics_with("the ciphertext degree differs from the module degree", || {
-        run(module, &mut foreign)
-    });
+    run(module, &mut foreign, "the ciphertext degree differs from the module degree");
     assert_eq!(before, snapshot_glwe::<BE, _>(&foreign));
 
     if BE::MIN_DEGREE < u32::BITS as usize {
         let narrow: Module<BE> = Module::<BE>::new(BE::MIN_DEGREE as u64);
         let mut small: Uint<BE> = Uint::<BE>::alloc(&narrow, TEST_GLWE_INFOS.base2k, TEST_GLWE_INFOS.k, TEST_GLWE_INFOS.rank);
         let before = snapshot_glwe::<BE, _>(&small);
-        assert_panics_with("the module degree is not a multiple of the integer width", || {
-            run(&narrow, &mut small)
-        });
+        run(
+            &narrow,
+            &mut small,
+            "the module degree is not a multiple of the integer width",
+        );
         assert_eq!(before, snapshot_glwe::<BE, _>(&small));
     }
 }
 
-/// A secret at another degree than the module's.
-fn assert_rejects_secret_degree<BE>(module: &Module<BE>, run: impl Fn(&GLWESecretPrepared<BE::OwnedBuf, BE>, &mut Uint<BE>))
-where
+/// A secret at another degree than the module's, one of another rank than the ciphertext and, when `unset` names the
+/// refusal of an unset secret, an unset one, each refused by `run` with the given message on its full query; then
+/// `test_context`'s secret on an arena one byte short, refused with `short`.
+fn assert_rejects_secret<BRA, BE>(
+    test_context: &TestContext<BRA, BE>,
+    rank: &str,
+    unset: Option<&str>,
+    short: &str,
+    run: impl Fn(&GLWESecretPrepared<BE::OwnedBuf, BE>, &mut Uint<BE>, bool, &str),
+) where
+    BRA: BlindRotationAlgo,
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend + HalModuleImpl,
     Module<BE>: ModuleNew<BE> + GLWESecretPreparedFactory<BE> + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
 {
+    let module: &Module<BE> = &test_context.module;
     let half: Module<BE> = Module::<BE>::new((module.n() / 2) as u64);
-    let sk_half: GLWESecretPrepared<BE::OwnedBuf, BE> = half.glwe_secret_prepared_alloc(TEST_GLWE_INFOS.rank);
+    let other_rank = Rank(TEST_GLWE_INFOS.rank.as_u32() + 1);
+    let mut cases: Vec<(GLWESecretPrepared<BE::OwnedBuf, BE>, &str)> = vec![
+        (
+            half.glwe_secret_prepared_alloc(TEST_GLWE_INFOS.rank),
+            "the secret degree differs from the module degree",
+        ),
+        (module.glwe_secret_prepared_alloc(other_rank), rank),
+    ];
+    if let Some(unset) = unset {
+        cases.push((module.glwe_secret_prepared_alloc(TEST_GLWE_INFOS.rank), unset));
+    }
+    for (sk, message) in cases {
+        let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
+        let before = snapshot_glwe::<BE, _>(&a_enc);
+        run(&sk, &mut a_enc, false, message);
+        assert_eq!(before, snapshot_glwe::<BE, _>(&a_enc));
+    }
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let before = snapshot_glwe::<BE, _>(&a_enc);
-    assert_panics_with("the secret degree differs from the module degree", || {
-        run(&sk_half, &mut a_enc)
-    });
+    run(&test_context.sk_glwe, &mut a_enc, true, short);
     assert_eq!(before, snapshot_glwe::<BE, _>(&a_enc));
 }
 
@@ -460,23 +484,28 @@ pub fn test_fhe_uint_encrypt_sk_rejects_degree<
 {
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
-    let encrypt_refused = |module: &Module<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, a: &mut Uint<BE>| {
-        let mut source_xa: Source = Source::new([2u8; 32]);
-        let mut source_xe: Source = Source::new([3u8; 32]);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_scratch::<BE, _>(0, |s| a.encrypt_sk(module, 1, sk, &mut source_xe, &mut source_xa, s))
-        }));
-        assert!(
-            source_xa.new_seed() == Source::new([2u8; 32]).new_seed()
-                && source_xe.new_seed() == Source::new([3u8; 32]).new_seed(),
-            "a refused encryption drew from its sources"
-        );
-        if let Err(payload) = result {
-            std::panic::resume_unwind(payload);
-        }
-    };
-    assert_rejects_degree(module, |module, a| encrypt_refused(module, sk, a));
-    assert_rejects_secret_degree(module, |sk, a| encrypt_refused(module, sk, a));
+    let encrypt_refused =
+        |module: &Module<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, a: &mut Uint<BE>, short: bool, message: &str| {
+            let mut source_xa: Source = Source::new([2u8; 32]);
+            let mut source_xe: Source = Source::new([3u8; 32]);
+            let bytes = a.encrypt_sk_tmp_bytes(module) - usize::from(short);
+            assert_refuses_before_scratch::<BE>(bytes, message, |s| {
+                a.encrypt_sk(module, 1, sk, &mut source_xe, &mut source_xa, s)
+            });
+            assert!(
+                source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed()
+                    && source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed(),
+                "a refused encryption drew from its sources"
+            );
+        };
+    assert_rejects_degree(module, |module, a, message| encrypt_refused(module, sk, a, false, message));
+    assert_rejects_secret(
+        test_context,
+        "the ciphertext rank differs from the secret's rank",
+        Some("glwe secret distribution is NONE (have you prepared the key?)"),
+        "encrypt_sk: insufficient scratch",
+        |sk, a, short, message| encrypt_refused(module, sk, a, short, message),
+    );
 }
 
 pub fn test_fhe_uint_decrypt_rejects_degree<
@@ -490,12 +519,22 @@ pub fn test_fhe_uint_decrypt_rejects_degree<
 {
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
-    assert_rejects_degree(module, |module, a| {
-        with_scratch::<BE, _>(0, |s| a.decrypt(module, sk, s));
+    assert_rejects_degree(module, |module, a, message| {
+        assert_refuses_before_scratch::<BE>(a.decrypt_tmp_bytes(module), message, |s| {
+            a.decrypt(module, sk, s);
+        });
     });
-    assert_rejects_secret_degree(module, |sk, a| {
-        with_scratch::<BE, _>(0, |s| a.decrypt(module, sk, s));
-    });
+    assert_rejects_secret(
+        test_context,
+        "the ciphertext rank differs from the secret's rank",
+        None,
+        "decrypt: insufficient scratch",
+        |sk, a, short, message| {
+            assert_refuses_before_scratch::<BE>(a.decrypt_tmp_bytes(module) - usize::from(short), message, |s| {
+                a.decrypt(module, sk, s);
+            });
+        },
+    );
 }
 
 pub fn test_fhe_uint_noise_stats_rejects_degree<
@@ -514,15 +553,28 @@ pub fn test_fhe_uint_noise_stats_rejects_degree<
 {
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
-    assert_rejects_degree(module, |module, a| {
-        with_scratch::<BE, _>(0, |s| a.noise_stats(module, 1, sk, s));
+    // `noise_stats` has no query of its own: its single scratch user is the noise measurement.
+    assert_rejects_degree(module, |module, a, message| {
+        assert_refuses_before_scratch::<BE>(module.glwe_noise_tmp_bytes(a), message, |s| {
+            a.noise_stats(module, 1, sk, s);
+        });
     });
-    assert_rejects_secret_degree(module, |sk, a| {
-        with_scratch::<BE, _>(0, |s| a.noise_stats(module, 1, sk, s));
-    });
+    assert_rejects_secret(
+        test_context,
+        "the ciphertext rank differs from the secret's rank",
+        None,
+        "scratch.available() < GLWENoise::glwe_noise_tmp_bytes",
+        |sk, a, short, message| {
+            assert_refuses_before_scratch::<BE>(module.glwe_noise_tmp_bytes(a) - usize::from(short), message, |s| {
+                a.noise_stats(module, 1, sk, s);
+            });
+        },
+    );
 }
 
-/// A prepared integer, then a secret, at another degree than the module's, each refused before any write or draw.
+/// A prepared integer, then a secret, at another degree than the module's, a secret of another rank than the
+/// integer, an unset secret, an arena one byte short and a module degree no multiple of the integer width, each refused
+/// on the full query before any write or draw.
 pub fn test_fhe_uint_prepared_encrypt_sk_rejects_degree<
     BRA: BlindRotationAlgo,
     BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend + HalModuleImpl,
@@ -553,29 +605,72 @@ pub fn test_fhe_uint_prepared_encrypt_sk_rejects_degree<
         ..TEST_GGSW_INFOS
     };
     let sk_half: GLWESecretPrepared<AlignedBuf, BE> = half.glwe_secret_prepared_alloc(TEST_GGSW_INFOS.rank);
-    let cases = [
+    let sk_other_rank: GLWESecretPrepared<AlignedBuf, BE> =
+        module.glwe_secret_prepared_alloc(Rank(TEST_GGSW_INFOS.rank.as_u32() + 1));
+    let sk_unset: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(TEST_GGSW_INFOS.rank);
+    let narrow: Option<Module<BE>> = (BE::MIN_DEGREE < u32::BITS as usize).then(|| Module::<BE>::new(BE::MIN_DEGREE as u64));
+    let mut cases = vec![
         (
+            module,
             FheUintPrepared::alloc_from_infos(&half, &half_infos),
             &test_context.sk_glwe,
+            0,
             "the ciphertext degree differs from the module degree",
         ),
         (
+            module,
             FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS),
             &sk_half,
+            0,
             "the secret degree differs from the module degree",
         ),
+        (
+            module,
+            FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS),
+            &sk_other_rank,
+            0,
+            "the ciphertext rank differs from the secret's rank",
+        ),
+        (
+            module,
+            FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS),
+            &sk_unset,
+            0,
+            "glwe secret distribution is NONE (have you prepared the key?)",
+        ),
+        (
+            module,
+            FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS),
+            &test_context.sk_glwe,
+            1,
+            "fhe_uint_prepared_encrypt_sk: insufficient scratch",
+        ),
     ];
-    for (mut res, sk, message) in cases {
+    if let Some(narrow) = &narrow {
+        let narrow_infos = GGSWLayout {
+            n: narrow.n().into(),
+            ..TEST_GGSW_INFOS
+        };
+        cases.push((
+            narrow,
+            FheUintPrepared::alloc_from_infos(narrow, &narrow_infos),
+            &test_context.sk_glwe,
+            0,
+            "the module degree is not a multiple of the integer width",
+        ));
+    }
+    for (module, mut res, sk, short, message) in cases {
         let before = bytes(&res);
         let mut source_xe = Source::new([3u8; 32]);
         let mut source_xa = Source::new([2u8; 32]);
-        assert_panics_with(message, || {
-            with_scratch::<BE, _>(0, |s| res.encrypt_sk(module, 1u32, sk, &mut source_xe, &mut source_xa, s))
+        let query = FheUintPreparedEncryptSk::<u32, BE>::fhe_uint_prepared_encrypt_sk_tmp_bytes(module, &res) - short;
+        assert_refuses_before_scratch::<BE>(query, message, |s| {
+            res.encrypt_sk(module, 1u32, sk, &mut source_xe, &mut source_xa, s)
         });
         assert!(bytes(&res) == before, "a refused encryption changed its destination");
         assert!(
-            source_xe.new_seed() == Source::new([3u8; 32]).new_seed()
-                && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
             "a refused encryption drew from its sources"
         );
     }

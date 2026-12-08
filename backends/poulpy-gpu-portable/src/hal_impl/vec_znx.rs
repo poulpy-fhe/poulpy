@@ -1,19 +1,22 @@
-use poulpy_cpu_portable::kernels::vec_znx::vec_znx_fill_uniform_portable;
 use poulpy_hal::{
-    AlignedBuf,
-    layouts::{
-        ConjugateInvariant, HostBytesBackend, HostDataRef, Module, Ring, ScratchArena, VecZnx, VecZnxBackendMut,
-        VecZnxBackendRef, ZnxView,
+    layouts::{ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScratchArena, VecZnxBackendMut, VecZnxBackendRef},
+    oep::{
+        HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl,
+        HalVecZnxMonomialImpl,
     },
-    oep::{HalMatZnxImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
-    source::Source,
+    prng::{ChaCha8, PRNGId},
+    sampling::{Distribution, Noise, check_fill_uniform},
+    source::{PrivateSeed, Source},
 };
 
 use super::operand::{automorphism_map, column_mut, column_ref, empty_like, permute_assign};
 use crate::{
     NTT4x30Gpu,
-    runtime::{GpuMut, GpuRuntime},
-    znx::{Map, Term, ci_embed, ci_trace, gadget_decompose, lincomb, lincomb_decimating, normalize, permute},
+    runtime::GpuRuntime,
+    znx::{
+        Column, Map, Term, ci_embed, ci_trace, gadget_decompose, lincomb, lincomb_decimating, normalize, permute,
+        sample::fill_mask,
+    },
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
@@ -231,28 +234,50 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         res_col: usize,
         source: &mut Source,
     ) {
-        // The stream is part of the contract, so the draws come from the
-        // portable sampler and reach the device limb by limb.
-        assert!(res_col < res.cols(), "operand column out of range");
-        poulpy_hal::layouts::assert_dense(res, "vec_znx_fill_uniform_source");
-        let (n, size) = (res.n(), res.size());
-        let mut host =
-            VecZnx::<AlignedBuf, i64, R>::from_data(AlignedBuf::from(vec![0u8; n * size * size_of::<i64>()]), n, 1, size);
-        let mut source = Source::new(source.new_seed());
-        {
-            let mut host_mut: VecZnxBackendMut<'_, HostBytesBackend, R> = VecZnx::from_data(&mut host.data_mut()[..], n, 1, size);
-            vec_znx_fill_uniform_portable::<HostBytesBackend, R>(base2k, k, &mut host_mut, 0, &mut source);
+        check_fill_uniform(base2k, k, res, res_col);
+        let live = k.div_ceil(base2k);
+        let Some(res) = column_mut(res, res_col) else { return };
+        fill_mask::<RT>(
+            &res,
+            live,
+            base2k,
+            (base2k - k % base2k) % base2k,
+            source.new_private_seed().as_bytes(),
+        );
+        if live < res.size {
+            let tail = Column {
+                base: res.base + live as u32 * res.stride,
+                size: res.size - live,
+                ..res
+            };
+            lincomb::<RT>(&tail, tail.size, Term::zero(&tail), Term::zero(&tail));
         }
-        upload_column::<RT, R, _>(res, res_col, &host, 0);
+    }
+
+    fn vec_znx_add_noise(
+        module: &Module<Self>,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+        }
     }
 }
 
 /// Writes column `host_col` of the host container `host`, of the degree and limb count of `res`,
 /// into column `col` of `res`, one transfer per limb.
-pub(crate) fn upload_column<RT: GpuRuntime, Rg: Ring, D: HostDataRef>(
-    res: &mut VecZnx<GpuMut<'_, RT>, i64, Rg>,
+#[cfg(feature = "enable-gbfv")]
+pub(crate) fn upload_column<RT: GpuRuntime, Rg: Ring, D: poulpy_hal::layouts::HostDataRef>(
+    res: &mut poulpy_hal::layouts::VecZnx<crate::runtime::GpuMut<'_, RT>, i64, Rg>,
     col: usize,
-    host: &VecZnx<D, i64, Rg>,
+    host: &poulpy_hal::layouts::VecZnx<D, i64, Rg>,
     host_col: usize,
 ) {
     let shape = res.shape();
@@ -261,7 +286,7 @@ pub(crate) fn upload_column<RT: GpuRuntime, Rg: Ring, D: HostDataRef>(
         let offset = shape.scalar_offset(col, limb) * size_of::<i64>();
         res.data_mut()
             .region_mut(offset, limb_bytes)
-            .write_prefix(bytemuck::cast_slice(host.at(host_col, limb)));
+            .write_prefix(bytemuck::cast_slice(poulpy_hal::layouts::ZnxView::at(host, host_col, limb)));
     }
 }
 
@@ -335,7 +360,22 @@ unsafe impl<RT: GpuRuntime> HalVecZnxCIImpl for NTT4x30Gpu<RT> {
     }
 }
 
-// The scalar and matrix families compose the vector kernels: their derived bodies.
+// The matrix family and the derived methods of the scalar family compose the vector kernels; the scalar family
+// samples through the device samplers.
 unsafe impl<RT: GpuRuntime> HalScalarZnxCIImpl for NTT4x30Gpu<RT> {}
-unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {}
+unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {
+    fn scalar_znx_fill_distribution(
+        module: &Module<Self>,
+        res: &mut ScalarZnxBackendMut<'_, Self, R>,
+        res_col: usize,
+        dist: Distribution,
+        seed: &PrivateSeed,
+    ) {
+        match module.prng() {
+            PRNGId::ChaCha8 => {
+                <Self as HalSamplingImpl<ChaCha8, R>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+            }
+        }
+    }
+}
 unsafe impl<RT: GpuRuntime, R: Ring> HalMatZnxImpl<R> for NTT4x30Gpu<RT> {}

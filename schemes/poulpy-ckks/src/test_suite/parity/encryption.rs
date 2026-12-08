@@ -1,5 +1,6 @@
-//! Encryption parity given identical realized draws. The caller selects both
-//! backends and, when their streams differ, installs a controlled-sampling adapter.
+//! Encryption parity on the same seeds. The caller selects both backends, whose
+//! modules of the same PRNG draw the same values from a seed by the sampling laws
+//! of [`poulpy_hal::api`].
 use super::{arithmetic::layout, helpers::*};
 use crate::{CKKSInfos, SlotLayout, SlotsKind, oep::CKKSEncryptionImpl, shaping::ShapingUnit, test_suite::CKKSTestParams};
 use poulpy_core::{Distribution, GLWEFill, GLWESecretPreparedFactory, GetDistributionMut, layouts::*};
@@ -41,7 +42,7 @@ where
                 .unwrap();
                 assert_eq!(before, snapshot::<BE, _, Rg>(&pt), "encryption changed plaintext");
                 results.push(snapshot::<BE, _, Rg>(&ct));
-                sources.extend([e.new_seed(), a.new_seed()]);
+                sources.extend([*e.new_public_seed().as_bytes(), *a.new_public_seed().as_bytes()]);
                 let before_ct = snapshot::<BE, _, Rg>(&ct);
                 for delta in [params.base2k - 2, params.base2k, params.base2k + 2] {
                     let out_layout = layout(params, 0, delta + 1, delta, sparse, slots);
@@ -95,14 +96,13 @@ where
         .unwrap();
         assert_eq!(ct.meta().slot_layout, pt_layout.meta.slot_layout);
         results.push(snapshot::<BE, _, Rg>(&ct));
-        sources.extend([e.new_seed(), a.new_seed()]);
+        sources.extend([*e.new_public_seed().as_bytes(), *a.new_public_seed().as_bytes()]);
     }
     (results, sources)
 }
 
-/// Both backends must receive identical draws, either through matching streams
-/// or a caller-installed controlled-sampling scope. Equal seeds alone do not
-/// establish that condition. Each backend prepares the same secret independently.
+/// Both backends draw from equal seeds, and each prepares the same secret
+/// independently.
 pub fn test_encryption_parity<BR, BT, Rg: Ring>(params: CKKSTestParams, module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: Backend<ZnxWord = i64> + CKKSEncryptionImpl<Rg>,
@@ -113,8 +113,7 @@ where
     assert_eq!(exercise(params, module_ref), exercise(params, module_test));
 }
 
-/// Registers encryption parity for caller-selected backends, exposing the tested
-/// backend's draws to an optional comparison sampling adapter. The optional
+/// Registers encryption parity for caller-selected backends. The optional
 /// `ring = ..` argument is `::poulpy_hal::layouts::Standard` when absent, and the
 /// conjugate-invariant lists pass `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
 #[macro_export]
@@ -138,15 +137,9 @@ macro_rules! ckks_encryption_parity_test_suite {
             #[test]
             fn encryption() {
                 let params = $params;
-                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
-                    ::poulpy_hal::layouts::Module::<$tested>::new(params.n as u64),
-                    |tested| {
-                        let reference = ::poulpy_hal::layouts::Module::<$reference>::new(params.n as u64);
-                        $crate::test_suite::parity::test_encryption_parity::<$reference, $tested, $ring>(
-                            params, &reference, tested,
-                        );
-                    },
-                );
+                let reference = ::poulpy_hal::layouts::Module::<$reference>::new(params.n as u64);
+                let tested = ::poulpy_hal::layouts::Module::<$tested>::new(params.n as u64);
+                $crate::test_suite::parity::test_encryption_parity::<$reference, $tested, $ring>(params, &reference, &tested);
             }
         }
     };

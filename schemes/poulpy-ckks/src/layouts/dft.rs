@@ -1511,7 +1511,7 @@ fn check_factor_operands<BE: Backend, P: GLWEInfos + IntPolyInfos + crate::api::
                     diagonal.baby_galois
                 );
                 let encoding = match plan.slot_layout() {
-                    SlotLayout::Full => pt.k() == plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
+                    SlotLayout::Full => pt.k() <= plan.coeffs_meta().k && pt.lt_log_scale() == plan.coeffs_meta().log_delta(),
                     SlotLayout::Replicated(_) => scales.get(index).is_some_and(|&log_delta| {
                         pt.k() == first.k()
                             && pt.lt_log_scale() == log_delta
@@ -1661,7 +1661,10 @@ where
     );
     // A sign bit, the integer bits of the largest entry, and one bit for what its rounding carries.
     let budget = 2 + integer;
-    let coeffs_meta = crate::CoeffsMeta::from_delta_budget(log_delta, budget);
+    let coeffs_meta = CoeffsMeta {
+        fewest_limbs: plan.coeffs_meta.fewest_limbs,
+        ..CoeffsMeta::from_delta_budget(log_delta, budget)
+    };
     let factor = crate::encoding::ckks_linear_transformation_encode_from_diagonals::<BE, F, poulpy_hal::layouts::Standard>(
         module,
         base2k,
@@ -1691,11 +1694,12 @@ fn block_scaled<F: DftScalar>(
     let mut scaled = crate::layouts::ComplexDiagonals::new(Diagonals::new(slots), Diagonals::new(slots));
     for d in last.galois() {
         let shift = galois_rotation(d, slots) as usize;
-        let at = |part: &Diagonals<F>, j: usize| part.get(d).map_or(F::zero(), |v| v[j % v.len()]);
+        let (last_re, last_im) = (last.re.get(d), last.im.get(d));
+        let at = |part: Option<&Vec<F>>, j: usize| part.map_or(F::zero(), |v| v[j % v.len()]);
         let (mut re, mut im) = (Vec::with_capacity(slots), Vec::with_capacity(slots));
         for j in 0..slots {
             let (scale_re, scale_im) = &values[(j + shift) % slots / m];
-            let (a, b, c, e) = (at(&last.re, j), at(&last.im, j), scale_re[j], scale_im[j]);
+            let (a, b, c, e) = (at(last_re, j), at(last_im, j), scale_re[j], scale_im[j]);
             re.push(a * c - b * e);
             im.push(a * e + b * c);
         }

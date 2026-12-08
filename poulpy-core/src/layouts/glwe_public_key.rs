@@ -56,6 +56,7 @@ fn entry<D: Data, W: ZnxWord, Rg: Ring>(
 ) -> GLWE<D, W, Rg> {
     GLWE {
         noise: metadata,
+        statement: None,
         data,
         base2k,
         k,

@@ -497,14 +497,14 @@ where
                    bytes: usize,
                    message: &str| {
         let mut source = Source::new([0x5E; 32]);
-        let first: [u8; 32] = Source::new([0x5E; 32]).new_seed();
+        let first = Source::new([0x5E; 32]).new_public_seed();
         let err = with_scratch::<BE, _>(bytes, |scratch| {
             boot.setup
                 .calibrate_levels(module, prepared, &boot.keys_layout, calibration, &mut source, scratch)
         })
         .unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
-        assert_eq!(source.new_seed(), first, "{message}: drew from the source");
+        assert_eq!(source.new_public_seed(), first, "{message}: drew from the source");
     };
     let n: usize = boot.layout.n.as_usize();
     refused(

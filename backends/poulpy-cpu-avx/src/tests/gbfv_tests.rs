@@ -1,14 +1,13 @@
-//! The GBFV backend suite on the AVX2/FMA backends, with parity against their portable bases and
-//! encryption parity against the portable controlled-sampling backend, a Rayon variant's against
-//! its serial base.
+//! The GBFV backend suite on the AVX2/FMA backends, with parity and encryption parity against
+//! their portable bases, a Rayon variant's against its serial base.
 
 poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64avx, backend = crate::FFT64Avx);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64avx, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64Avx);
-poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_fft64avx_encryption, backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable, backend_test = crate::FFT64Avx);
+poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_fft64avx_encryption, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64Avx);
 
 poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30avx, backend = crate::NTT4x30Avx, ntt);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_ntt4x30avx, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30Avx);
-poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_ntt4x30avx_encryption, backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable, backend_test = crate::NTT4x30Avx);
+poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_ntt4x30avx_encryption, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30Avx);
 
 #[cfg(feature = "enable-rayon")]
 poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64avxrayon, backend = crate::FFT64AvxRayon);

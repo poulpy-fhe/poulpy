@@ -1,7 +1,7 @@
-//! The standard ring of [`DifferentSamplingFFT64Portable`]: the core families, its in-place trace counting its calls
+//! The standard ring of [`CKKSOverrideFFT64`]: the core families, its in-place trace counting its calls
 //! and adding an extra its query reports, and its factored evaluation counting its calls, which the CKKS probes read.
 use super::carry::with_marked_bytes;
-use crate::hal_impl::delegating_backend::DifferentSamplingFFT64Portable;
+use crate::hal_impl::delegating_backend::CKKSOverrideFFT64;
 use poulpy_core::layouts::{
     EncodedFactoredPolynomial, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey,
     LWEInfos,
@@ -17,26 +17,26 @@ thread_local! {
     pub(super) static CORE_FACTORED_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
-poulpy_core::impl_ggsw_conversion_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_decompression_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_decryption_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_encryption_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_operations_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_preparation_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_secret_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_gglwe_external_product_derived_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_gglwe_keyswitch_derived_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_ggsw_external_product_derived_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_ggsw_keyswitch_derived_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_automorphism_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_glwe_external_product_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_glwe_keyswitch_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_glwe_linear_transformation_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_glwe_tensoring_reference_full!(DifferentSamplingFFT64Portable, Standard);
-poulpy_core::impl_gglwe_product_digits_strided_reference_full!(DifferentSamplingFFT64Portable, Standard);
+poulpy_core::impl_ggsw_conversion_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_decompression_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_decryption_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_encryption_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_operations_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_preparation_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_secret_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_gglwe_external_product_derived_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_gglwe_keyswitch_derived_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_ggsw_external_product_derived_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_ggsw_keyswitch_derived_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_automorphism_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_glwe_external_product_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_glwe_keyswitch_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_glwe_linear_transformation_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_glwe_tensoring_reference_full!(CKKSOverrideFFT64, Standard);
+poulpy_core::impl_gglwe_product_digits_strided_reference_full!(CKKSOverrideFFT64, Standard);
 
 // The derived body is crate-private to core, so the override runs its same-radix steps, the only ones the probes take.
-unsafe impl poulpy_core::oep::GLWETraceImpl<Standard> for DifferentSamplingFFT64Portable {
+unsafe impl poulpy_core::oep::GLWETraceImpl<Standard> for CKKSOverrideFFT64 {
     fn glwe_trace_assign_tmp_bytes<A, K>(module: &Module<Self>, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
@@ -75,7 +75,7 @@ unsafe impl poulpy_core::oep::GLWETraceImpl<Standard> for DifferentSamplingFFT64
     }
 }
 
-unsafe impl poulpy_core::oep::GLWEFactoredEvaluationImpl<Standard> for DifferentSamplingFFT64Portable {
+unsafe impl poulpy_core::oep::GLWEFactoredEvaluationImpl<Standard> for CKKSOverrideFFT64 {
     fn glwe_eval_factored<Ops, R, A, V, P, H>(
         module: &Module<Self>,
         res: &mut R,

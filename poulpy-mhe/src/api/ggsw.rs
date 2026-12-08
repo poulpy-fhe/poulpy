@@ -4,7 +4,7 @@ use poulpy_core::layouts::{
 };
 use poulpy_hal::{
     layouts::{Backend, ScalarZnxToBackendRef, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::MHEGGSWShareOwned;
@@ -41,9 +41,10 @@ use crate::layouts::MHEGGSWShareOwned;
 /// instead build the GGSW from a collective GGLWE of `m` alone: every party
 /// shares the seeded encryption of `m_i` under `s_i` (column 0 of this share),
 /// and [`GGSWFromGGLWE`](poulpy_core::GGSWFromGGLWE) expands the finalized
-/// GGLWE with the tensor key, laid out as a
-/// [`GGLWEToGGSWKey`](poulpy_core::layouts::GGLWEToGGSWKey), whose key `i`
-/// column `j` is the tensor key entry of `s_i * s_j`.
+/// GGLWE with the tensor key, prepared by
+/// [`gglwe_to_ggsw_key_prepare`](poulpy_core::GGLWEToGGSWKeyPreparedFactory::gglwe_to_ggsw_key_prepare)
+/// into a [`GGLWEToGGSWKeyPrepared`](poulpy_core::layouts::GGLWEToGGSWKeyPrepared),
+/// whose key `i` column `j` is the tensor key entry of `s_i * s_j`.
 pub trait MHEGGSWProtocol<BE: Backend> {
     fn mhe_ggsw_share_gen_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -62,7 +63,7 @@ pub trait MHEGGSWProtocol<BE: Backend> {
         pt: &P,
         sk: &S,
         u: &U,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

@@ -93,7 +93,7 @@ module.ckks_polynomial_approximation_eval(
 ```
 
 Check `plan.consumed_bits(input_log_delta)` before evaluation.
-The input budget must be strictly larger than that value.
+The input budget must be at least that value.
 Use `plan.depth()` when composing the approximation with other circuits.
 
 ## Validate the result

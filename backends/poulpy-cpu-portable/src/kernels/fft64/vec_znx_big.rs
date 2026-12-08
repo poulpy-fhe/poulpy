@@ -1,5 +1,6 @@
 use crate::layouts::VecZnxBigBackendMut;
 use crate::layouts::VecZnxBigBackendRef;
+use poulpy_hal::{prng::PRNG, sampling::Noise, source::PrivateSeed};
 
 use crate::{
     kernels::{
@@ -15,11 +16,9 @@ use crate::{
         },
     },
     layouts::{
-        Backend, HostDataMut, HostDataRef, Ring, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendRef,
+        Backend, HostDataMut, HostDataRef, Module, Ring, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendRef,
     },
-    source::Source,
 };
-use poulpy_core::Noise;
 
 fn big_as_vec_znx_mut<'a, BE, Rg: Ring>(v: VecZnxBigBackendMut<'a, BE, Rg>) -> VecZnx<BE::BufMut<'a>, BE::ZnxWord, Rg>
 where
@@ -149,19 +148,22 @@ where
     vec_znx_negate_assign_portable::<BE, Rg>(&mut res_vznx, res_col);
 }
 
-pub fn vec_znx_big_add_noise_portable<R, BE, Rg: Ring>(
+pub fn vec_znx_big_add_noise_portable<P: PRNG, R, BE, Rg: Ring>(
+    module: &Module<BE>,
     base2k: usize,
     k: usize,
     res: &mut R,
     res_col: usize,
     noise: Noise,
-    source: &mut Source,
+    seed: &PrivateSeed,
 ) where
     BE: Backend<BigWord = i64, ZnxWord = i64>,
     for<'a> BE::BufMut<'a>: HostDataMut,
     R: VecZnxBigToBackendMut<BE, Rg>,
 {
-    add_noise_portable(base2k, k, &mut res.to_backend_mut(), res_col, noise, source);
+    let mut res = res.to_backend_mut();
+    noise.check_add(module.n(), base2k, k, &res, res_col);
+    add_noise_portable::<P, _>(base2k, k, &mut res, res_col, noise, seed);
 }
 
 /// R <- A - B

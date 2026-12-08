@@ -1,169 +1,134 @@
-//! Host kernels for the secret distributions of [`poulpy_core`].
+//! Host kernels for the secret distributions of [`poulpy_hal::sampling`].
 //!
-//! These are the primitives [`impl_sampling_host!`](crate::impl_sampling_host)
-//! dispatches to for each variant of
-//! [`Distribution`](poulpy_core::Distribution). They run on the CPU backend's
-//! own buffer, which is host memory; a backend whose buffers are not host
-//! memory implements
-//! [`SamplingImpl`](poulpy_core::oep::SamplingImpl) some other way.
+//! [`scalar_znx_fill_distribution_portable`] draws every sampleable variant of
+//! [`Distribution`] by the secret laws of [`poulpy_hal::api`], on the CPU backend's own buffer,
+//! which is host memory. A backend whose buffers are not host memory implements
+//! [`HalSamplingImpl`](poulpy_hal::oep::HalSamplingImpl) some other way.
 
 use poulpy_hal::{
     layouts::{HostDataMut, Ring, ScalarZnx, ZnxViewMut, ZnxWord},
-    source::Source,
+    prng::{PRNG, STREAM_CHUNK},
+    sampling::Distribution,
+    source::PrivateSeed,
 };
-use rand::{Rng, seq::SliceRandom};
-use rand_distr::{Distribution as _, weighted::WeightedIndex};
 
-/// Sampling of the secret-key distributions onto a host `ScalarZnx` column.
-///
-/// One method per sampleable variant of
-/// [`Distribution`](poulpy_core::Distribution).
-pub trait ScalarZnxFill {
-    /// Fills column `col` with ternary values `{-1, 0, 1}` where each
-    /// non-zero entry appears with total probability `prob` (split equally
-    /// between `-1` and `+1`).
-    fn fill_ternary_prob(&mut self, col: usize, prob: f64, source: &mut Source);
-
-    /// Fills column `col` with exactly `hw` non-zero ternary values `{-1, +1}`
-    /// at uniformly random positions; the remaining `N - hw` coefficients are zero.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `hw > N`.
-    fn fill_ternary_hw(&mut self, col: usize, hw: usize, source: &mut Source);
-
-    /// Fills column `col` with binary values `{0, 1}` where each entry is `1`
-    /// with probability `prob`.
-    fn fill_binary_prob(&mut self, col: usize, prob: f64, source: &mut Source);
-
-    /// Fills column `col` with exactly `hw` ones at uniformly random positions;
-    /// the remaining `N - hw` coefficients are zero.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `hw > N`.
-    fn fill_binary_hw(&mut self, col: usize, hw: usize, source: &mut Source);
-
-    /// Fills column `col` with a block-sparse binary pattern: the polynomial is
-    /// partitioned into blocks of `block_size` coefficients, and each block
-    /// independently receives at most one `1` at a uniformly random position
-    /// (or no `1` at all with probability `1 / (block_size + 1)`).
-    ///
-    /// # Panics
-    ///
-    /// Panics if `N` is not a multiple of `block_size`.
-    fn fill_binary_block(&mut self, col: usize, block_size: usize, source: &mut Source);
+/// `(p == 1, floor(p * 2^64))`: a 64-bit word passes when the flag is set or the word is below the threshold.
+fn threshold(prob: f64) -> (bool, u64) {
+    (prob == 1.0, (prob * 18446744073709551616.0) as u64)
 }
 
-impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ScalarZnxFill for ScalarZnx<D, W, Rg> {
-    fn fill_ternary_prob(&mut self, col: usize, prob: f64, source: &mut Source) {
-        let choices: [W; 3] = [W::from_i64(-1), W::zero(), W::from_i64(1)];
-        let weights: [f64; 3] = [prob / 2.0, 1.0 - prob, prob / 2.0];
-        let dist: WeightedIndex<f64> = WeightedIndex::new(weights).unwrap();
-        self.at_mut(col, 0)
-            .iter_mut()
-            .for_each(|x: &mut W| *x = choices[dist.sample(source)]);
+/// A uniform integer below `limit >= 1`: 32-bit words, least significant first, cut to the bit length of
+/// `limit - 1`, drawn again until below `limit`.
+fn below<P: PRNG>(limit: u64, source: &mut P) -> u64 {
+    if limit == 1 {
+        return 0;
     }
-
-    fn fill_ternary_hw(&mut self, col: usize, hw: usize, source: &mut Source) {
-        assert!(hw <= self.n());
-        // Zero-initialize before setting non-zero entries, since shuffle will
-        // mix positions and we need indices hw..n to be zero.
-        self.at_mut(col, 0).fill(W::zero());
-        self.at_mut(col, 0)[..hw]
-            .iter_mut()
-            .for_each(|x: &mut W| *x = W::from_i64((((source.next_u32() & 1) as i64) << 1) - 1));
-        self.at_mut(col, 0).shuffle(source);
+    let bits = u64::BITS - (limit - 1).leading_zeros();
+    let mask = u64::MAX >> (u64::BITS - bits);
+    loop {
+        let mut value = source.next_u32() as u64;
+        if bits > 32 {
+            value |= (source.next_u32() as u64) << 32;
+        }
+        value &= mask;
+        if value < limit {
+            return value;
+        }
     }
+}
 
-    fn fill_binary_prob(&mut self, col: usize, prob: f64, source: &mut Source) {
-        let choices: [W; 2] = [W::zero(), W::from_i64(1)];
-        let weights: [f64; 2] = [1.0 - prob, prob];
-        let dist: WeightedIndex<f64> = WeightedIndex::new(weights).unwrap();
-        self.at_mut(col, 0)
-            .iter_mut()
-            .for_each(|x: &mut W| *x = choices[dist.sample(source)]);
+fn fill_binary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: &PrivateSeed) {
+    let (always, tau) = threshold(prob);
+    for (c, chunk) in column.chunks_mut(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        for x in chunk.iter_mut() {
+            *x = W::from_i64((always | (source.next_u64() < tau)) as i64);
+        }
     }
+}
 
-    fn fill_binary_hw(&mut self, col: usize, hw: usize, source: &mut Source) {
-        assert!(hw <= self.n());
-        // Zero-initialize before setting non-zero entries, since shuffle will
-        // mix positions and we need indices hw..n to be zero.
-        self.at_mut(col, 0).fill(W::zero());
-        self.at_mut(col, 0)[..hw].fill(W::from_i64(1));
-        self.at_mut(col, 0).shuffle(source);
-    }
-
-    fn fill_binary_block(&mut self, col: usize, block_size: usize, source: &mut Source) {
-        assert!(self.n().is_multiple_of(block_size));
-        // Zero-initialize: each block gets at most one non-zero entry.
-        self.at_mut(col, 0).fill(W::zero());
-        let max_idx: u64 = (block_size + 1) as u64;
-        let mask_idx: u64 = (1 << ((u64::BITS - max_idx.leading_zeros()) as u64)) - 1;
-        for block in self.at_mut(col, 0).chunks_mut(block_size) {
-            let idx: usize = source.next_u64n(max_idx, mask_idx) as usize;
-            if idx != block_size {
-                block[idx] = W::from_i64(1);
+fn fill_ternary_prob<P: PRNG, W: ZnxWord>(column: &mut [W], prob: f64, seed: &PrivateSeed) {
+    let (always, tau) = threshold(prob);
+    let mut words = [0u64; 64];
+    for (c, chunk) in column.chunks_mut(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        for batch in chunk.chunks_mut(64) {
+            for word in words.iter_mut() {
+                *word = source.next_u64();
+            }
+            let signs = source.next_u64();
+            for (e, x) in batch.iter_mut().enumerate() {
+                let nonzero = (always | (words[e] < tau)) as i64;
+                *x = W::from_i64(nonzero * (1 - 2 * ((signs >> e) & 1) as i64));
             }
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use poulpy_hal::layouts::{Standard, ZnxView};
-    use poulpy_hal::{AlignedBuf, alloc_aligned};
-
-    fn fresh<Rg: Ring>(n: usize, cols: usize) -> ScalarZnx<AlignedBuf, i64, Rg> {
-        ScalarZnx::from_data(
-            alloc_aligned::<u8>(ScalarZnx::<AlignedBuf, i64, Rg>::bytes_of(n, cols)),
-            n,
-            cols,
-        )
+/// Floyd's algorithm: `hw` distinct positions, each uniform given the earlier ones. Step `j` draws `r <= j` and takes
+/// `r`, or `j` when `r` is taken. A step scans the whole column, testing and writing every position through a mask,
+/// so that neither the branches nor the memory accesses depend on the positions drawn.
+fn fill_fixed_weight<P: PRNG, W: ZnxWord>(column: &mut [W], hw: usize, ternary: bool, seed: &PrivateSeed) {
+    let n = column.len();
+    column.fill(W::zero());
+    let mut source = P::stream(seed, 0);
+    for j in n - hw..n {
+        let r = below(j as u64 + 1, &mut source) as usize;
+        // The binary law reads no sign word.
+        let value = if ternary { 1 - 2 * (source.next_u32() & 1) as i64 } else { 1 };
+        let mut taken = 0i64;
+        for (i, x) in column.iter_mut().enumerate() {
+            let at_r = (i == r) as i64;
+            let free = (*x == W::zero()) as i64;
+            taken |= at_r & (1 - free);
+            *x = *x + W::from_i64(at_r * free * value);
+        }
+        // Position `j` is free: every earlier step wrote below `j`.
+        column[j] = column[j] + W::from_i64(taken * value);
     }
+}
 
-    #[test]
-    fn host_fills_respect_value_sets_weights_and_columns() {
-        let (n, cols, col) = (1usize << 10, 2usize, 1usize);
-        let mut source = Source::new([3u8; 32]);
-
-        let mut s = fresh::<Standard>(n, cols);
-        s.fill_binary_hw(col, 37, &mut source);
-        assert!(s.at(col, 0).iter().all(|&x| x == 0 || x == 1));
-        assert_eq!(s.at(col, 0).iter().filter(|&&x| x == 1).count(), 37);
-        assert!(s.at(0, 0).iter().all(|&x| x == 0), "other column untouched");
-
-        let mut s = fresh::<Standard>(n, cols);
-        s.fill_ternary_hw(col, 41, &mut source);
-        assert!(s.at(col, 0).iter().all(|&x| (-1..=1).contains(&x)));
-        assert_eq!(s.at(col, 0).iter().filter(|&&x| x != 0).count(), 41);
-
-        let mut s = fresh::<Standard>(n, cols);
-        s.fill_ternary_prob(col, 0.5, &mut source);
-        assert!(s.at(col, 0).iter().all(|&x| (-1..=1).contains(&x)));
-        assert!(s.at(col, 0).iter().any(|&x| x != 0));
-
-        let mut s = fresh::<Standard>(n, cols);
-        s.fill_binary_prob(col, 0.5, &mut source);
-        assert!(s.at(col, 0).iter().all(|&x| x == 0 || x == 1));
-
-        let mut s = fresh::<Standard>(n, cols);
-        s.fill_binary_block(col, 8, &mut source);
-        assert!(s.at(col, 0).iter().all(|&x| x == 0 || x == 1));
-        assert!(
-            s.at(col, 0)
-                .chunks(8)
-                .all(|block| block.iter().filter(|&&x| x == 1).count() <= 1)
-        );
+/// Each block is written through a mask over its positions, so that the memory accesses do not depend on the position
+/// drawn.
+fn fill_binary_block<P: PRNG, W: ZnxWord>(column: &mut [W], block_size: usize, seed: &PrivateSeed) {
+    // A block reads the stream of the chunk holding its first coefficient, so a stream opens at the first block that
+    // starts in its chunk, and block 0 starts in chunk 0.
+    let mut chunk = 0;
+    let mut source = P::stream(seed, 0);
+    for (a, block) in column.chunks_mut(block_size).enumerate() {
+        let block_chunk = a * block_size / STREAM_CHUNK;
+        if block_chunk != chunk {
+            chunk = block_chunk;
+            source = P::stream(seed, chunk as u64);
+        }
+        let idx = below(block_size as u64 + 1, &mut source) as usize;
+        for (i, x) in block.iter_mut().enumerate() {
+            *x = W::from_i64((i == idx) as i64);
+        }
     }
+}
 
-    #[test]
-    fn host_fills_are_deterministic_in_the_source() {
-        let mut a = fresh::<Standard>(256, 1);
-        let mut b = fresh::<Standard>(256, 1);
-        a.fill_ternary_hw(0, 17, &mut Source::new([9u8; 32]));
-        b.fill_ternary_hw(0, 17, &mut Source::new([9u8; 32]));
-        assert_eq!(a.at(0, 0), b.at(0, 0));
+/// Overwrites column `res_col` of `res` with the draw of `dist` under `seed`, by the secret laws of
+/// [`poulpy_hal::api`].
+///
+/// # Panics
+///
+/// Refuses through [`Distribution::check_fill`] before any write.
+pub fn scalar_znx_fill_distribution_portable<P: PRNG, D: HostDataMut, W: ZnxWord, Rg: Ring>(
+    res: &mut ScalarZnx<D, W, Rg>,
+    res_col: usize,
+    dist: Distribution,
+    seed: &PrivateSeed,
+) {
+    dist.check_fill(res, res_col);
+    let column = res.at_mut(res_col, 0);
+    match dist {
+        Distribution::TernaryFixed(hw) => fill_fixed_weight::<P, W>(column, hw, true, seed),
+        Distribution::BinaryFixed(hw) => fill_fixed_weight::<P, W>(column, hw, false, seed),
+        Distribution::TernaryProb(prob) => fill_ternary_prob::<P, W>(column, prob, seed),
+        Distribution::BinaryProb(prob) => fill_binary_prob::<P, W>(column, prob, seed),
+        Distribution::BinaryBlock(block_size) => fill_binary_block::<P, W>(column, block_size, seed),
+        Distribution::ZERO => column.fill(W::zero()),
+        Distribution::NONE | Distribution::ENCAPSULATED(_) => unreachable!(),
     }
 }

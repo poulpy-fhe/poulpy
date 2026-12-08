@@ -1,4 +1,7 @@
-use crate::{bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, circuit_bootstrapping::*};
+use crate::{
+    bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, circuit_bootstrapping::*,
+    reference::circuit_bootstrapping::circuit_bootstrapping_key_encrypt_sk_checks,
+};
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{layouts::*, source::Source};
 #[allow(clippy::too_many_arguments)]
@@ -44,6 +47,44 @@ pub fn bdd_key_encrypt_sk_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord 
         + GLWESwitchingKeyEncryptSk<BE>
         + GLWESecretSampling<BE>,
 {
+    // The key-switching encryptions run first, so every later refusal is checked before the bridge secret's draw.
+    let ks_lwe = &res.ks_lwe;
+    match &res.ks_glwe {
+        Some(key) => {
+            assert!(
+                sk_glwe.n() <= key.n(),
+                "the GLWE secret degree exceeds the GLWE switching key's"
+            );
+            assert!(
+                sk_glwe.rank() == key.rank_in(),
+                "the GLWE secret rank differs from the GLWE switching key's input rank"
+            );
+            assert!(
+                key.n() == ks_lwe.n() && key.rank_out() == ks_lwe.rank_in(),
+                "the GLWE switching key's output differs from the GLWE-to-LWE key's input"
+            );
+        }
+        None => {
+            assert!(
+                sk_glwe.n() == ks_lwe.n(),
+                "the GLWE secret degree differs from the GLWE-to-LWE key's"
+            );
+            assert!(
+                sk_glwe.rank() == ks_lwe.rank_in(),
+                "the GLWE secret rank differs from the GLWE-to-LWE key's input rank"
+            );
+        }
+    }
+    assert!(
+        sk_lwe.n() <= ks_lwe.n(),
+        "the LWE secret dimension exceeds the GLWE-to-LWE key's degree"
+    );
+    circuit_bootstrapping_key_encrypt_sk_checks(&res.cbt, sk_lwe, sk_glwe);
+    assert!(
+        scratch.available() >= bdd_key_encrypt_sk_tmp_bytes_reference::<BRA, BE, _>(module, &*res),
+        "bdd_key_encrypt_sk: insufficient scratch"
+    );
+
     if let Some(key) = &mut res.ks_glwe {
         // On scratch, so that the wipe below erases it.
         let (mut sk_out, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(key.n(), key.rank_out());

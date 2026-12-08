@@ -69,7 +69,7 @@ cargo run --example <name> --features enable-ifma
 
 ```bash
 RUSTFLAGS="-C target-feature=+avx512f,+avx512ifma,+avx512vl" \
-cargo bench --features enable-ifma
+cargo bench -p poulpy-cpu-avx512 --bench standard --features enable-ifma,enable-ckks,enable-bin-fhe
 ```
 
 ### Running Tests

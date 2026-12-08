@@ -134,7 +134,7 @@ A family macro and a handwritten implementation of the same trait are mutually
 exclusive. Use individual family macros when customizing a core backend, and
 validate its implementations with the shared conformance tests. The
 [core backend guide](poulpy-core/docs/core-contracts.md) explains reference
-forwarding, derived defaults, scratch requirements and controlled sampling.
+forwarding, derived defaults, scratch requirements and the sampling laws.
 
 See `poulpy-cpu-portable` for a complete implementation of all six steps. Its
 [compiled override example](backends/poulpy-cpu-portable/src/tests/delegating_backend.rs)
@@ -145,13 +145,13 @@ checks reference forwarding and dispatch through custom core methods; the
 
 A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` ship theirs as functions generic over the backend type; a backend instantiates them with a macro and a parameter set, and inherits the conformance checks.
 
-`poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
+`poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, sampling, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
 
 `poulpy-core` provides complementary checks:
 
 * `core_backend_test_suite!` checks scheme correctness by encrypting, operating, decrypting and comparing residual noise against the analytic bound. Verification reads coefficients, so it is host-only.
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
-* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair with identical sampled inputs. Optional controlled-sampling support handles backends with different random streams.
+* `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 
@@ -168,7 +168,7 @@ Coverage degrades rather than switching off. A backend with a narrower envelope 
 | CKKS parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
 | BLAS parity | vs oracle | vs oracle | vs oracle | vs oracle |
 
-The noise suite runs in `poulpy-cpu-portable` alone: the scheme-level model is backend-independent, and accelerated backends validate their outputs through parity with an already validated backend.
+The noise suite runs in `poulpy-cpu-portable` and `poulpy-cpu-oracle` alone: the scheme-level model is backend-independent, and accelerated backends validate their outputs through parity with an already validated backend.
 
 Backend crates register the core and CKKS parity suites, and in a
 `tests/determinism.rs` target `ckks_determinism_test_suite!` and
@@ -179,8 +179,7 @@ sweeps. AVX and AVX-512 jobs fall back to Intel SDE for HAL and core contracts, 
 the AVX-512 job also for BLAS parity (below); CKKS runs natively, with an additional
 optional NEON run under QEMU.
 
-Each x86 backend job compiles its test binary separately, then enforces a five-minute
-test execution budget. SDE uses bounded degrees for ordinary HAL/core sweeps and
+Each x86 backend job compiles its test binary separately, then enforces a test execution budget, eight minutes for AVX and ten minutes for each AVX-512 shard. SDE uses bounded degrees for ordinary HAL/core sweeps and
 focused large-ring tensor cases; it retains the rank, precision, offset, scratch,
 and statistical sampling checks. Native runs retain the exhaustive large-ring
 sweeps. The test log reports individual durations. Cold compilation is separately
@@ -202,8 +201,7 @@ also registers `ckks_determinism_test_suite!` on the standard ring, which checks
 setup constants in `f64`, `f32` and `Quad` against frozen fixtures, and every CPU backend type
 `conjugate_invariant_determinism_test_suite!`, which checks its conjugate-invariant encodings. Portable encoding
 and DFT matrix/evaluation parity also exercise `f32`. Native CI and optional
-QEMU runs include the `ckks_parity` groups, including controlled-sampling
-encryption. See
+QEMU runs include the `ckks_parity` groups, including encryption. See
 [implementing a CKKS backend](schemes/poulpy-ckks/docs/ckks-contracts.md).
 
 Run portable CKKS parity, the full conformance suite, or the
@@ -269,7 +267,7 @@ poulpy-cpu-oracle = {git = "https://github.com/poulpy-fhe/poulpy", rev = "<rev>"
 MHE runs its functional suite (`mhe_backend_test_suite!`) on the oracle and the
 portable serial types, and every type selecting MHE registers bit-exact parity
 through `mhe_parity_test_suite!`: the portable types against
-`ControlledSamplingFFT64Oracle`, the portable Rayon types against their serial
+`FFT64Oracle`, the portable Rayon types against their serial
 base, and the two oracle families against each other, both ways. See
 [implementing multiparty operations](poulpy-mhe/docs/mhe-contracts.md).
 
@@ -327,20 +325,20 @@ For example, a CKKS application can depend on:
 
 ```toml
 [dependencies]
-poulpy-hal = "0.10.0"
-poulpy-core = "0.10.0"
-poulpy-ckks = "0.10.0"
-poulpy-cpu-portable = { version = "0.10.0", features = ["enable-ckks"] }
+poulpy-hal = "0.11.0"
+poulpy-core = "0.11.0"
+poulpy-ckks = "0.11.0"
+poulpy-cpu-portable = { version = "0.11.0", features = ["enable-ckks"] }
 ```
 
 For binary FHE:
 
 ```toml
 [dependencies]
-poulpy-hal = "0.10.0"
-poulpy-core = "0.10.0"
-poulpy-bin-fhe = "0.10.0"
-poulpy-cpu-portable = { version = "0.10.0", features = ["enable-bin-fhe"] }
+poulpy-hal = "0.11.0"
+poulpy-core = "0.11.0"
+poulpy-bin-fhe = "0.11.0"
+poulpy-cpu-portable = { version = "0.11.0", features = ["enable-bin-fhe"] }
 ```
 
 ## Documentation
@@ -390,17 +388,14 @@ RUSTFLAGS="-C target-feature=+avx2,+fma" cargo test -p poulpy-cpu-avx --features
 
 Native CI runs binary-FHE parity for the supported FFT/NTT and Rayon backends.
 Intel SDE runs no binary-FHE, keeping instruction emulation within the
-five-minute test execution budget. Scheme parity runs with its own compact
+test execution budget. Scheme parity runs with its own compact
 fixtures; full correctness workflows (`bin_fhe_backend_test_suite!`) run on the
 oracle and the portable serial types.
 
-Benchmark targets are split by family:
+Benchmark binaries live in the backend crates, built from the runners of `poulpy-bench` (see [tools/poulpy-bench/README.md](tools/poulpy-bench/README.md)):
 
 ```sh
-cargo check -p poulpy-bench --all-targets --features hal-bench
-cargo check -p poulpy-bench --all-targets --features core-bench
-cargo check -p poulpy-bench --all-targets --features bin-fhe-bench
-cargo check -p poulpy-bench --all-targets --features ckks-bench
+cargo check -p poulpy-cpu-portable --benches --features enable-ckks,enable-bin-fhe,enable-blas
 ```
 
 ## Contributing
@@ -431,10 +426,10 @@ For anything better suited to a direct exchange, reach the organisation administ
 Please use the following BibTeX entry for citing Poulpy:
 
     @misc{poulpy,
-        title = {Poulpy v0.10.0},
-        author = {Jean-Philippe Bossuat and Jules Dumezy and Rasoul Akhavan Mahdavi and Janmajaya Mall and Cedoor and Luis Ruiz-Lopez and Christian Mouchet},
-        affiliation = {Jean-Philippe Bossuat: Ideal Rings Lab and PhantomZone; Jules Dumezy: CEA-List, Universit{\'e} Paris-Saclay; Rasoul Akhavan Mahdavi: University of Waterloo; Janmajaya Mall: PhantomZone; Cedoor: Independent contributor; Luis Ruiz-Lopez: University of Waterloo; Christian Mouchet: Independent contributor},
+        title = {Poulpy v0.11.0},
+        author = {Jean-Philippe Bossuat and Jules Dumezy and Rasoul Akhavan Mahdavi and Janmajaya Mall and Cedoor and Luis Ruiz-Lopez and Christian Mouchet and Robin Geelen},
+        affiliation = {Jean-Philippe Bossuat: Ideal Rings Lab, PhantomZone and Belfort; Jules Dumezy: CEA-List, Universit{\'e} Paris-Saclay; Rasoul Akhavan Mahdavi: University of Waterloo; Janmajaya Mall: PhantomZone; Cedoor: Independent contributor; Luis Ruiz-Lopez: University of Waterloo; Christian Mouchet: Independent contributor; Robin Geelen: KU Leuven and Belfort},
         howpublished = {Online: \url{https://github.com/poulpy-fhe/poulpy}},
-        month = nov,
+        month = dec,
         year = 2026,
     }

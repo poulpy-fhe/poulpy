@@ -3,16 +3,15 @@ use poulpy_hal::layouts::{Backend, Module, Ring};
 use crate::{
     GetDistribution, GetDistributionMut,
     api::{
-        GGLWEDecompress, GGLWEToGGSWKeyDecompress, GGSWDecompress, GLWEAutomorphismKeyDecompress, GLWEDecompress,
-        GLWEPublicKeyDecompress, GLWESwitchingKeyDecompress, GLWETensorKeyDecompress, GLWEToLWEKeyDecompress, LWEDecompress,
-        LWESwitchingKeyDecompress, LWEToGLWEKeyDecompress,
+        GGLWEDecompress, GGSWDecompress, GLWEAutomorphismKeyDecompress, GLWEDecompress, GLWEPublicKeyDecompress,
+        GLWESwitchingKeyDecompress, GLWETensorKeyDecompress, GLWEToLWEKeyDecompress, LWEDecompress, LWESwitchingKeyDecompress,
+        LWEToGLWEKeyDecompress,
     },
     layouts::{
-        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedToBackendRef,
-        GGLWEToGGSWKeyToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut, GLWECompressedToBackendRef,
-        GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut, GLWESwitchingKeyDegrees,
-        GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef, LWEInfos, LWEToBackendMut,
-        SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
+        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut,
+        GLWECompressedToBackendRef, GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut,
+        GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef,
+        LWEInfos, LWEToBackendMut, SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
     },
     oep::{DecompressionImpl, LWEKeyDecompressionImpl},
 };
@@ -154,16 +153,5 @@ impl_decompression_delegate!(
         O: GGLWECompressedToBackendRef<BE> + GGLWEInfos + GLWESwitchingKeyDegrees,
     {
         BE::lwe_to_glwe_key_decompress(self, res, other)
-    }
-);
-
-impl_decompression_delegate!(
-    GGLWEToGGSWKeyDecompress<BE, Rg>,
-    fn gglwe_to_ggsw_key_decompress<R, O>(&self, res: &mut R, other: &O)
-    where
-        R: GGLWEToGGSWKeyToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyCompressedToBackendRef<BE, Rg>,
-    {
-        BE::gglwe_to_ggsw_key_decompress(self, res, other)
     }
 );

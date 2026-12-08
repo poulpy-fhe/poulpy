@@ -137,12 +137,12 @@ features the binary needs.
 
 For example, the `poulpy-cpu-portable` backend ships three binaries — `full` (every op, full
 parameter grid), `standard` (a representative cross-section), and `light`
-(a single-parameter test) — all three require the `enable-ckks` feature
-(which pulls in `enable-core`):
+(a single-parameter test). All three require the `enable-ckks` and `enable-bin-fhe` features
+(which pull in `enable-core`):
 
 ```sh
 # Everything in the standard suite
-cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe
 
 # The full grid — long running; only do this when you mean it
 cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ckks,enable-bin-fhe
@@ -158,13 +158,13 @@ without running them.
 
 ```sh
 # Only the HAL layer, on the NTT4x30Portable backend
-cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks -- "NTT4x30Portable/hal"
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe -- "NTT4x30Portable/hal"
 
 # One op, across every backend/layer that has it
-cargo bench -p poulpy-cpu-portable --bench standard  --features enable-ckks -- "vec_znx_add"
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe -- "vec_znx_add"
 
 # See what a filter would run, without running it
-cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks -- --list "core"
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe -- --list "core"
 ```
 
 ### GBFV bootstrapping
@@ -349,7 +349,8 @@ columns of a bootstrap at radix 53, whole-limb and off a limb, at degrees `{4096
 `runner_vec_znx_gadget_decompose`.
 
 The `normalize` benchmark compares small and big normalization on FFT64 and
-NTT4x30, with reference and AVX2 backends, for 4,800 cases. Input generation
+NTT4x30, with reference and AVX2 backends, over every point of
+`default_bench_params_normalize`. Input generation
 and allocation happen outside the timed loop, using the documented input bounds.
 
 ```bash

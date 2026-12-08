@@ -8,7 +8,10 @@ use crate::blind_rotation::{
     LookUpTableRotationDirection, LookupTable,
 };
 use poulpy_core::{GetDistribution, layouts::*};
-use poulpy_hal::{layouts::*, source::Source};
+use poulpy_hal::{
+    layouts::*,
+    source::{PublicSeed, Source},
+};
 
 /// Backend implementation contract for [`BlindRotationExecute`](crate::api::BlindRotationExecute), on the standard ring
 /// only.
@@ -192,7 +195,7 @@ pub unsafe trait BlindRotationKeyCompressedEncryptSkImpl<BRA: BlindRotationAlgo>
         res: &mut BlindRotationKeyCompressed<Self::OwnedBuf, BRA, Self::ZnxWord>,
         sk_lwe: &S0,
         sk_glwe: &S1,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -211,7 +214,7 @@ macro_rules! impl_blind_rotation_key_compressed_encrypt_sk_reference_full {
             };
             use ::poulpy_hal::{
                 layouts::{Module, ScratchArena},
-                source::Source,
+                source::{PublicSeed, Source},
             };
             use $crate::blind_rotation::{BlindRotationKeyCompressed, CGGI};
 
@@ -229,7 +232,7 @@ macro_rules! impl_blind_rotation_key_compressed_encrypt_sk_reference_full {
                     res: &mut BlindRotationKeyCompressed<Self::OwnedBuf, CGGI, Self::ZnxWord>,
                     sk_lwe: &S0,
                     sk_glwe: &S1,
-                    seed_xa: [u8; 32],
+                    seed_xa: PublicSeed,
                     source_xe: &mut Source,
                     scratch: &mut ScratchArena<'_, Self>,
                 ) where

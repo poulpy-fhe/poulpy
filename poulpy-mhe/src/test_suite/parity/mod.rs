@@ -6,11 +6,8 @@
 //! the same private streams, then aggregation and finalization, and every
 //! output is compared bit for bit: coefficients, layout, noise estimate,
 //! canonical flag, seeds, distribution, degrees and Galois element, and the
-//! next draw of every private stream. The pair must draw identical samples
-//! from a seed, as backends sharing a sampler do, or the comparison backend
-//! copies the tested backend's draws inside
-//! [`with_backend_samples`](poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples),
-//! as [`mhe_parity_test_suite!`](crate::mhe_parity_test_suite) arranges.
+//! next draw of every private stream. Modules of the same PRNG draw identical
+//! samples from a seed, by the sampling laws of [`poulpy_hal::api`].
 //!
 //! Every call runs on exactly its own query's bytes, poisoned with `0xA5`,
 //! and every output starts poisoned. `BT` is bounded by API and transfer
@@ -46,7 +43,7 @@ use poulpy_core::{
 use poulpy_hal::{
     AlignedBuf,
     layouts::{Backend, CopyFromHost, CopyToHost, DataView, DataViewMut, Module},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use super::fixtures::{PARTIES, secret_from_seed_at};
@@ -67,7 +64,7 @@ enum Meta {
     Ggsw(GGSWLayout),
     Canonical(bool),
     Plaintext(Option<GLWEPlaintextMeta>),
-    Seeds(Vec<[u8; 32]>),
+    Seeds(Vec<PublicSeed>),
     Dist(Distribution),
     Degrees(Degree, Degree),
     GaloisElement(i64),
@@ -229,7 +226,7 @@ fn snapshot_source(label: &'static str, source: &mut Source) -> Snapshot {
     Snapshot {
         label,
         meta: Vec::new(),
-        bytes: source.new_seed().to_vec(),
+        bytes: source.new_public_seed().as_bytes().to_vec(),
     }
 }
 
@@ -310,11 +307,7 @@ where
 
 /// Declares the `poulpy-mhe` parity suite of `backend_test` against `backend_ref`.
 ///
-/// Each test runs inside
-/// [`with_backend_samples`](poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples)
-/// of a module of `backend_test`, so a controlled-sampling comparison backend
-/// copies the tested backend's draws; a pair sharing a sampler compares
-/// directly. Both modules have degree 256.
+/// Both modules have degree 256.
 #[macro_export]
 macro_rules! mhe_parity_test_suite {
     (mod $modname:ident, backend_ref = $backend_ref:ty, backend_test = $backend_test:ty $(,)?) => {
@@ -339,10 +332,7 @@ macro_rules! mhe_parity_test_suite {
             $(
                 #[test]
                 fn $name() {
-                    ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
-                        Module::<$backend_test>::new(256),
-                        |module_test| $crate::test_suite::parity::$test(&Module::<$backend_ref>::new(256), module_test),
-                    );
+                    $crate::test_suite::parity::$test(&Module::<$backend_ref>::new(256), &Module::<$backend_test>::new(256));
                 }
             )+
         }

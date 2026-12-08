@@ -8,7 +8,10 @@ use poulpy_core::layouts::{
     GLWECompressedToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, Rank, TorusPrecision,
     compressed::{GLWECompressedBackendMut, GLWECompressedBackendRef},
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord};
+use poulpy_hal::{
+    layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord},
+    source::PublicSeed,
+};
 
 use crate::layouts::{MHEGLWEPatCompressed, glwe_share::glwe_share};
 
@@ -70,13 +73,13 @@ impl<D: Data, W: ZnxWord> GLWEInfos for MHEGLWEShareToEncShare<D, W> {
 }
 
 impl<D: Data, W: ZnxWord> GLWECompressedSeed for MHEGLWEShareToEncShare<D, W> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         self.inner.seed()
     }
 }
 
 impl<D: Data, W: ZnxWord> GLWECompressedSeedMut for MHEGLWEShareToEncShare<D, W> {
-    fn seed_mut(&mut self) -> &mut [u8; 32] {
+    fn seed_mut(&mut self) -> &mut PublicSeed {
         self.inner.seed_mut()
     }
 }

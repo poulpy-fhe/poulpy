@@ -113,6 +113,7 @@ Each ciphertext carries CKKS metadata:
 
 - `log_delta`: base-2 logarithm of the plaintext precision
 - `log_sparsity`: sparse-packing factor (`log2` of the slot replication; `0` is dense)
+- `slot_layout`: the slots that carry data, `SlotLayout::Full` or a replicated layout (see [`docs/guides/replicated.md`](../../docs/guides/replicated.md))
 - `log_budget`: remaining homomorphic capacity (includes message integer part), derived from the wrapped GLWE's torus width `k` as `k - log_delta` rather than stored
 
 That metadata is part of the evaluator state. User code should treat it as
@@ -183,7 +184,7 @@ The main CKKS-facing types are:
 
 - `CKKSCiphertext<D>` — encrypted CKKS value; wraps a core GLWE ciphertext
 - `CKKSPlaintext<D>` — quantized CKKS plaintext in the torus / ZNX domain
-- `GLWEPlaintextMeta`: plaintext metadata (scale, slots, sparsity), re-exported
+- `GLWEPlaintextMeta`: plaintext metadata (scale, slots, sparsity, slot layout), re-exported
   from `poulpy-core`
 - `CKKSPlaintextVecHostCodec<F>` — trait for encoding/decoding host floats
   into/out of a `CKKSPlaintext`
@@ -195,6 +196,7 @@ pub struct GLWEPlaintextMeta {
     pub scale: Scale,        // Scale::Log(log_delta) for CKKS
     pub slots: SlotsKind,
     pub log_sparsity: usize,
+    pub slot_layout: SlotLayout, // SlotLayout::Full unless replicated
 }
 ```
 
@@ -265,7 +267,7 @@ top:
 
 ```rust,ignore
 use poulpy_ckks::{
-    GLWEPlaintextMeta, Scale, SlotsKind,
+    GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind,
     api::CKKSEncodingHostOps,
     layouts::CKKSPlaintextAlloc,
 };
@@ -280,6 +282,7 @@ pt.set_meta_checked(GLWEPlaintextMeta {
     scale: Scale::Log(40),
     slots: SlotsKind::Complex,
     log_sparsity: 0,
+    slot_layout: SlotLayout::Full,
 })?;
 // The host adapter needs the scratch bytes of
 // <Module<BE> as CKKSEncodingHostOps<BE, f64>>::ckks_encoding_host_tmp_bytes(&module, m).
@@ -363,6 +366,7 @@ Leveled operations are invoked through traits implemented on
 | `CKKSMulSubOps` | fused `dst -= a * b` variants |
 | `CKKSAffineOps` | fused affine: `dst = a * scale + offset` |
 | `CKKSAddManyOps` | sum of a slice, added left to right, normalized at a caller-set cadence |
+| `CKKSFoldOps` / `CKKSFoldLayoutOps` | folding a batch into ciphertexts of the bootstrap degree and unfolding it (see [`docs/guides/bootstrapping.md`](../../docs/guides/bootstrapping.md#batches)) |
 | `CKKSInnerSumOps` | inner sums and replications over power-of-two batches of slots |
 | `CKKSDotProductOps` | inner product of ciphertext, prepared-ciphertext or plaintext slices |
 | `CKKSImagOps` | multiplication and division by `i` (imaginary unit rotation) |

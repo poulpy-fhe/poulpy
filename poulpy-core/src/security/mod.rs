@@ -53,7 +53,10 @@
 //! [`SecretDescription::from`] reads it from a secret.
 //! A secret of a larger ring than its object is [unsupported](CoreError::SecurityUnsupported).
 //!
-//! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), which a test pins to the error of the table.
+//! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), a
+//! centered binomial. The table is computed for a discrete Gaussian of deviation 3.2, and a test pins the deviation of
+//! the encryption error to at least that. The bound holds for the binomial on the assumption the estimators make,
+//! that an attack sees the error through its deviation alone and costs no less as the deviation grows.
 //! [`SecretDescription::from`] takes the distribution recorded on a secret as given.
 //! The seeds of the random sources are the caller's.
 //!
@@ -66,8 +69,8 @@
 //! covers:
 //!
 //! - a target of 128 bits only,
-//! - a discrete Gaussian error of deviation 3.2
-//!   ([`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION)) and unlimited samples,
+//! - a discrete Gaussian error of deviation 3.2, at most the deviation of
+//!   [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), and unlimited samples,
 //! - ring-LWE at degrees `2^12` to `2^17`,
 //! - the secrets of the table below, each component of a secret of rank `r > 1`
 //!   bounded on its own at degree `N`, which is stricter than Module-LWE needs.
@@ -91,8 +94,8 @@
 use crate::{
     CoreError, Distribution, GetDistribution, Result,
     layouts::{
-        GGLWELayout, GGLWEToGGSWKeyLayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWEPublicKeyLayout,
-        GLWESwitchingKeyLayout, GLWETensorKeyLayout, LWEInfos, LWEToGLWEKeyLayout,
+        GGLWELayout, GGSWLayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWEPublicKeyLayout, GLWESwitchingKeyLayout,
+        GLWETensorKeyLayout, LWEInfos, LWEToGLWEKeyLayout,
     },
 };
 
@@ -322,7 +325,6 @@ impl_validate_security!(
     GLWESwitchingKeyLayout => "switching key",
     GLWEAutomorphismKeyLayout => "automorphism key",
     GLWETensorKeyLayout => "tensor key",
-    GGLWEToGGSWKeyLayout => "GGLWE-to-GGSW key",
     LWEToGLWEKeyLayout => "LWE-to-GLWE key",
 );
 
@@ -354,8 +356,8 @@ mod tests {
     }
 
     #[test]
-    fn the_tables_assume_the_encryption_noise() {
-        assert_eq!(Noise::ENCRYPTION, Noise::Gaussian { sigma: 3.2 });
+    fn the_encryption_noise_is_at_least_the_error_of_the_tables() {
+        assert!(Noise::ENCRYPTION.variance() >= 3.2 * 3.2);
     }
 
     #[test]

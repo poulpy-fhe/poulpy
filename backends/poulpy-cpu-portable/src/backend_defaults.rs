@@ -1,16 +1,16 @@
-/// Registers shared Core defaults and host sampling for a CPU backend.
+/// Registers shared Core defaults for a CPU backend.
 /// Tensoring and strided digit products are registered separately to allow optimized kernels.
 ///
-/// `impl_cpu_core_defaults!(Backend, fft64 | ntt4x30)` registers both rings, and
-/// `impl_cpu_core_defaults!(Backend, Ring, fft64 | ntt4x30)` registers `Ring` only,
+/// `impl_cpu_core_defaults!(Backend)` registers both rings, and
+/// `impl_cpu_core_defaults!(Backend, Ring)` registers `Ring` only,
 /// for a backend that writes a family of the other ring by hand.
 #[macro_export]
 macro_rules! impl_cpu_core_defaults {
-    ($be:ty, $word_family:ident) => {
-        $crate::impl_cpu_core_defaults!($be, ::poulpy_hal::layouts::Standard, $word_family);
-        $crate::impl_cpu_core_defaults!($be, ::poulpy_hal::layouts::ConjugateInvariant, $word_family);
+    ($be:ty) => {
+        $crate::impl_cpu_core_defaults!($be, ::poulpy_hal::layouts::Standard);
+        $crate::impl_cpu_core_defaults!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
-    ($be:ty, $ring:ty, $word_family:ident) => {
+    ($be:ty, $ring:ty) => {
         ::poulpy_core::impl_automorphism_reference_full!($be, $ring);
         ::poulpy_core::impl_decompression_reference_full!($be, $ring);
         ::poulpy_core::impl_decryption_reference_full!($be, $ring);
@@ -28,7 +28,6 @@ macro_rules! impl_cpu_core_defaults {
         ::poulpy_core::impl_preparation_reference_full!($be, $ring);
         ::poulpy_core::impl_secret_reference_full!($be, $ring);
         ::poulpy_core::impl_glwe_trace_derived_full!($be, $ring);
-        $crate::impl_sampling_host!($be, $ring, $word_family);
     };
 }
 

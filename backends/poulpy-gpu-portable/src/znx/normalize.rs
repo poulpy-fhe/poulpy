@@ -12,11 +12,12 @@
 //! significant one, each centered by the carry of the previous.
 
 use cubecl::prelude::*;
+use poulpy_hal::wipe_bytes;
 
-use super::{Column, products::const_product};
+use super::{Column, products::const_term};
 use crate::{
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
-    runtime::{GpuRuntime, Label, launch, read_at, wipe_host, write_at},
+    runtime::{GpuRuntime, Label, launch, read_at, write_at},
 };
 
 /// `(lo, hi) >> a_base2k` for the 128-bit two's complement value `(lo, hi)`,
@@ -94,7 +95,8 @@ fn emit(result: u64, rounding: u64, sticky: u64, field: u32, width: u32, zeroes:
     } else {
         value += rounding;
     }
-    let carry = (value + (1u64 << (w - 1u64))) >> w;
+    // `1 << (w - 1)`, whose plain form overflows when the compiler folds it at a transient zero width.
+    let carry = (value + ((1u64 << w) >> 1u64)) >> w;
     let mut digit = value - (carry << w);
     if field == 2u32 && precision_padding != 0u32 {
         digit <<= precision_padding as u64;
@@ -177,6 +179,8 @@ fn normalize_kernel(
     #[comptime] invariant: bool,
     // The source limbs are sums of this many constant products, `a_size` of them.
     #[comptime] products: u32,
+    // The degree of their constants: 1, or 2.
+    #[comptime] b_n: u32,
 ) {
     // A unit then also streams the reflection `j = n - i` (the `_j` values) in lockstep with `i`.
     let pair = comptime!(residues && invariant);
@@ -260,10 +264,11 @@ fn normalize_kernel(
                                 let mut p_lo = 0u64;
                                 let mut p_hi = 0u64;
                                 if comptime!(term == 0) {
-                                    let product = const_product(
+                                    let product = const_term(
                                         ta0,
                                         tb0,
                                         i,
+                                        n,
                                         left + t0_offset,
                                         t0_a_base,
                                         t0_a_stride,
@@ -271,14 +276,16 @@ fn normalize_kernel(
                                         t0_b_base,
                                         t0_b_stride,
                                         t0_b_size,
+                                        b_n,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else if comptime!(term == 1) {
-                                    let product = const_product(
+                                    let product = const_term(
                                         ta1,
                                         tb1,
                                         i,
+                                        n,
                                         left + t1_offset,
                                         t1_a_base,
                                         t1_a_stride,
@@ -286,14 +293,16 @@ fn normalize_kernel(
                                         t1_b_base,
                                         t1_b_stride,
                                         t1_b_size,
+                                        b_n,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else if comptime!(term == 2) {
-                                    let product = const_product(
+                                    let product = const_term(
                                         ta2,
                                         tb2,
                                         i,
+                                        n,
                                         left + t2_offset,
                                         t2_a_base,
                                         t2_a_stride,
@@ -301,14 +310,16 @@ fn normalize_kernel(
                                         t2_b_base,
                                         t2_b_stride,
                                         t2_b_size,
+                                        b_n,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else {
-                                    let product = const_product(
+                                    let product = const_term(
                                         ta3,
                                         tb3,
                                         i,
+                                        n,
                                         left + t3_offset,
                                         t3_a_base,
                                         t3_a_stride,
@@ -316,6 +327,7 @@ fn normalize_kernel(
                                         t3_b_base,
                                         t3_b_stride,
                                         t3_b_size,
+                                        b_n,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
@@ -528,15 +540,19 @@ fn normalize_big_on_host<RT: GpuRuntime>(
     for j in 0..res.size {
         write_at::<RT>(&res.binding, limb(res, j), &target.data()[j * n * 8..(j + 1) * n * 8]);
     }
-    // A decryption reaches this stage with `c1 * s` in the source.
-    wipe_host(source.data_mut());
-    wipe_host(target.data_mut());
+    // A decryption reaches this stage with `c1 * s` in the source; the staging
+    // copy CubeCL owns for each transfer is out of reach.
+    wipe_bytes(source.data_mut());
+    wipe_bytes(target.data_mut());
 }
 
 /// Normalizes every limb of `res` from the `size` limbs
 /// `sum_t sum_{u + v = j + offset_t} a_t[u] * b_t[v]`, the sum of
 /// [`convolution_by_const`](super::convolution_by_const) over one to
 /// [`CONST_TERMS`](super::CONST_TERMS) terms `(a_t, b_t, offset_t)`, without storing it. `res` overlaps no operand.
+///
+/// The constants are all of degree 1, or all of degree 2: `b0 + b1 * X^(n/2)` over the standard ring, a product then
+/// being `a_t[u] * b0_t[v] + X^(n/2) * a_t[u] * b1_t[v]`.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn normalize_products<RT: GpuRuntime>(
     res: &Column,
@@ -547,10 +563,15 @@ pub(crate) fn normalize_products<RT: GpuRuntime>(
     a_base2k: usize,
 ) {
     assert!((1..=super::CONST_TERMS).contains(&terms.len()), "one to four products");
+    let b_n = terms[0].1.n;
+    assert!(
+        b_n == 1 || (b_n == 2 && res.n >= 2),
+        "constant products take constants of degree 1, or of degree 2 below the destination's"
+    );
     for (a, b, _) in terms {
         assert!(
-            a.words == 1 && b.words == 1 && a.n == res.n && b.n == 1,
-            "constant products take one-word operands of the destination degree and constants of degree 1"
+            a.words == 1 && b.words == 1 && a.n == res.n && b.n == b_n,
+            "constant products take one-word operands of the destination degree and constants of one degree"
         );
     }
     launch::<RT>(res, res_base2k, res_k, 0, Source::Products { terms, size }, a_base2k);
@@ -627,6 +648,7 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
     };
     // Products beyond the last repeat it: the kernel does not read them.
     let term = |index: usize| terms.get(index.min(terms.len().saturating_sub(1)));
+    let b_n = terms.first().map_or(1, |(_, b, _)| b.n);
     let scalars = |index: usize| match term(index) {
         Some((a, b, offset)) => [
             a.base,
@@ -651,7 +673,7 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
     let drop = (source_bits - res_k as i128 - offset as i128).clamp(-(res_k as i128) - 64, source_bits + 192);
     let (drop, insert) = (drop.max(0) as u32, (-drop).max(0) as u32);
     let source_bytes = match dft {
-        _ if !terms.is_empty() => terms.iter().map(|(a, b, _)| 8 * a.size.min(a_size + b.size)).sum(),
+        _ if !terms.is_empty() => terms.iter().map(|(a, b, _)| 8 * b_n * a.size.min(a_size + b.size)).sum(),
         Some(dft) => dft.size * 16 + a_size * 8,
         None => a_size * 8 * a.words as usize,
     };
@@ -721,6 +743,6 @@ fn launch<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset:
             scalars(3)[5],
             scalars(3)[6],
         ];
-        [Consts::get(), dft.is_some(), invariant, terms.len() as u32]
+        [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32]
     );
 }

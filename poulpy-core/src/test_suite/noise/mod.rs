@@ -35,15 +35,15 @@ use crate::oep::{
     AutomorphismImpl, DecryptionImpl, GGLWECopyImpl, GGLWEExternalProductImpl, GGLWEKeyswitchImpl, GGLWEProductDigitsStridedImpl,
     GGSWConversionImpl, GGSWCopyImpl, GGSWExternalProductImpl, GGSWKeyswitchImpl, GLWEAddImpl, GLWECopyImpl,
     GLWEExternalProductImpl, GLWEKeyswitchImpl, GLWEMulPlainImpl, GLWENegateImpl, GLWENormalizeImpl, GLWEShiftImpl, GLWESubImpl,
-    GLWETensoringImpl, SamplingImpl, SecretImpl,
+    GLWETensoringImpl, SecretImpl,
 };
 use crate::{
     GLWEDecrypt, GLWENoise,
     api::TransferInto,
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEToGGSWKey, GGSW, GGSWAlloc, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEInfos, GLWEPlaintext,
-        GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef,
-        LWEInfos, SetBase2k,
+        GGLWE, GGLWEAlloc, GGSW, GGSWAlloc, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc,
+        GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendRef, GLWETensorKey, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+        SetBase2k,
     },
 };
 use poulpy_hal::AlignedBuf;
@@ -80,7 +80,6 @@ pub trait TestBackend<Rg: Ring = Standard>:
     + DecryptionImpl<Rg>
     + GGSWConversionImpl<Rg>
     + AutomorphismImpl<Rg>
-    + SamplingImpl<Rg>
     + SecretImpl<Rg>
 where
     Self: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -112,7 +111,6 @@ where
         + DecryptionImpl<Rg>
         + GGSWConversionImpl<Rg>
         + AutomorphismImpl<Rg>
-        + SamplingImpl<Rg>
         + SecretImpl<Rg>,
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
@@ -250,6 +248,7 @@ pub fn download_glwe<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>, Rg: 
     let shape = src.data.shape();
     GLWE {
         noise: src.noise.clone(),
+        statement: src.statement.clone(),
         data: poulpy_hal::layouts::VecZnx::from_shape(AlignedBuf::from(BE::to_host_bytes(src.data.data())), shape),
         k: src.k,
         base2k: src.base2k,
@@ -313,6 +312,7 @@ pub fn download_ggsw<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>, Rg: 
 ) -> GGSW<AlignedBuf, BE::ZnxWord, Rg> {
     GGSW {
         noise: src.noise.clone(),
+        statement: src.statement.clone(),
         data: poulpy_hal::layouts::MatZnx::from_data(
             AlignedBuf::from(BE::to_host_bytes(src.data.data())),
             src.data.n(),
@@ -337,11 +337,9 @@ pub fn upload_glwe_automorphism_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWo
     }
 }
 
-pub fn upload_gglwe_to_ggsw_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostStaged, Rg: Ring>(
+pub fn upload_glwe_tensor_key<BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostStaged, Rg: Ring>(
     module: &Module<BE>,
-    src: &GGLWEToGGSWKey<AlignedBuf, i64, Rg>,
-) -> GGLWEToGGSWKey<BE::OwnedBuf, BE::ZnxWord, Rg> {
-    GGLWEToGGSWKey {
-        keys: src.keys.iter().map(|key| upload_gglwe(module, key)).collect(),
-    }
+    src: &GLWETensorKey<AlignedBuf, i64, Rg>,
+) -> GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Rg> {
+    GLWETensorKey(upload_gglwe(module, &src.0))
 }

@@ -3,9 +3,9 @@ use poulpy_core::{
     GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
-        GGLWEToGGSWKeyLayout, GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos,
-        GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, LWE, LWEAlloc, LWEInfos, LWELayout,
-        LWEPlaintext, LWEPlaintextAlloc, LWESecret, LWESecretAlloc,
+        GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWEPlaintext,
+        GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWETensorKeyLayout, LWE, LWEAlloc, LWEInfos, LWELayout, LWEPlaintext,
+        LWEPlaintextAlloc, LWESecret, LWESecretAlloc,
         prepared::{GGSWPrepared, GLWESecretPrepared},
     },
 };
@@ -94,7 +94,7 @@ fn main() {
             k_digit: base2k.into(),
             rank: rank.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_glwe.into(),
             base2k: base2k.into(),
             dnum: rows_tsk.into(),

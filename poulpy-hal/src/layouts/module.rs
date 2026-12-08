@@ -1,9 +1,11 @@
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, checked_product, vec_znx_alloc_zeroed};
+use crate::prng::{PRNG, PRNGId};
 use crate::{
     GALOIS_GENERATOR_ROTATION,
-    api::{ModuleLogN, ModuleN},
+    api::{ModuleLogN, ModuleN, ModuleNew},
+    oep::HalSamplingImpl,
 };
 
 mod sealed {
@@ -230,6 +232,13 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// `src.len()` is at most the byte length of `buf`; the bytes past
     /// `src.len()` are zeroed.
     fn copy_host_to_view(buf: &mut Self::BufMut<'_>, src: &[u8]);
+    /// Zeroes every byte of a mutable view, even when the view is released
+    /// right after and never read again.
+    ///
+    /// A host backend calls [`wipe_bytes`](crate::wipe_bytes): a
+    /// plain fill is a dead store the compiler may remove. A device backend
+    /// orders the erasure before every later use or release of the storage.
+    fn wipe_view(buf: &mut Self::BufMut<'_>);
     /// Returns the number of bytes stored in a backend-owned buffer.
     fn len_bytes(buf: &Self::OwnedBuf) -> usize;
     /// Returns the number of bytes spanned by a shared borrowed view.
@@ -383,6 +392,7 @@ pub const MAX_RING_DEGREE: u64 = 1 << 17;
 pub struct Module<B: Backend> {
     ptr: NonNull<B::Handle>,
     n: u64,
+    prng: PRNGId,
     _marker: PhantomData<B>,
 }
 
@@ -450,6 +460,17 @@ impl<B: Backend> Module<B> {
         crate::api::ModuleNew::new(n)
     }
 
+    /// Creates a backend module for ring degree `N` whose sampling operations follow the PRNG `P`.
+    pub fn with_prng<P: PRNG>(n: u64) -> Self
+    where
+        Self: ModuleNew<B>,
+        B: HalSamplingImpl<P>,
+    {
+        let mut module = <Self as ModuleNew<B>>::new(n);
+        module.prng = P::ID;
+        module
+    }
+
     /// Creates a module from a [`NonNull`] backend handle.
     ///
     /// # Safety
@@ -467,6 +488,7 @@ impl<B: Backend> Module<B> {
         Self {
             ptr,
             n,
+            prng: PRNGId::ChaCha8,
             _marker: PhantomData,
         }
     }
@@ -484,6 +506,7 @@ impl<B: Backend> Module<B> {
         Self {
             ptr: NonNull::new(ptr).expect("null module ptr"),
             n,
+            prng: PRNGId::ChaCha8,
             _marker: PhantomData,
         }
     }
@@ -499,6 +522,12 @@ impl<B: Backend> Module<B> {
     #[inline]
     pub fn n(&self) -> usize {
         self.n as usize
+    }
+
+    /// Returns the PRNG the sampling operations of this module follow.
+    #[inline]
+    pub fn prng(&self) -> PRNGId {
+        self.prng
     }
 
     /// Same as [`Self::n`].
@@ -564,8 +593,8 @@ impl<B: Backend> Module<B> {
     where
         Other: Backend<Handle = B::Handle>,
     {
-        // Safety: Module is #[repr(C)] and only contains an optional NonNull<Handle>,
-        // a u64, and a ZST PhantomData. When `Handle` matches, the layout is identical.
+        // Safety: Module is #[repr(C)] and only contains a NonNull<Handle>,
+        // a u64, a PRNGId, and a ZST PhantomData. When `Handle` matches, the layout is identical.
         unsafe { &*(self as *const Self as *const Module<Other>) }
     }
 

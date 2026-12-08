@@ -296,8 +296,11 @@ fn assert_encrypt_sk_refused<BE>(
     assert_eq!(refused.unwrap_err().to_string(), message);
     assert!(CiphertextState::of::<BE>(ct) == before, "{message}: a refused call wrote ct");
     assert_eq!(
-        (source_xe.new_seed(), source_xa.new_seed()),
-        (Source::new([0x51; 32]).new_seed(), Source::new([0x52; 32]).new_seed()),
+        (source_xe.new_public_seed(), source_xa.new_public_seed()),
+        (
+            Source::new([0x51; 32]).new_public_seed(),
+            Source::new([0x52; 32]).new_public_seed()
+        ),
         "{message}: a refused call drew from a source"
     );
 }

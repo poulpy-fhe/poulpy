@@ -102,14 +102,18 @@ impl<'a, B: Backend> ScratchArena<'a, B> {
         self.end = rem.end;
         res
     }
-    /// Zeroes the first `len` bytes this arena can carve out, at most
-    /// [`available`](Self::available): an operation that handled a secret
-    /// calls it with its own scratch size before returning, so that no
-    /// secret-derived temporary outlives it.
+    /// Erases, through [`Backend::wipe_view`], the first `len` bytes this
+    /// arena can carve out, at most [`available`](Self::available): an
+    /// operation that handled a secret calls it with its own scratch size
+    /// before returning, so that no secret-derived temporary outlives it.
     pub fn wipe(&mut self, len: usize) {
         let len: usize = len.min(self.available());
+        // An exhausted arena may start past its end once aligned.
+        if len == 0 {
+            return;
+        }
         let (mut region, _) = self.borrow().take_region(len);
-        B::copy_host_to_view(&mut region, &[]);
+        B::wipe_view(&mut region);
     }
 
     /// Returns the number of aligned bytes that can still be carved out.
@@ -191,7 +195,20 @@ mod tests {
     use crate::{
         api::ScratchArenaTakeVecZnx,
         layouts::{Backend, HostBytesBackend, ScratchOwned, Standard},
+        test_suite::poisoned_arena,
     };
+
+    #[test]
+    fn scratch_wipe_zeroes_its_length() {
+        let mut owner = poisoned_arena::<HostBytesBackend>(257);
+        owner.arena().wipe(131);
+        let (region, _) = owner.arena().take_region(257);
+        assert!(region[..131].iter().all(|&b| b == 0), "a wiped byte is set");
+        assert!(
+            region[131..].iter().all(|&b| b == 0xA5),
+            "a byte past the wiped length changed"
+        );
+    }
 
     #[test]
     fn scratch_arena_split_yields_independent_chunks() {

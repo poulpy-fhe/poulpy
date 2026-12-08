@@ -1,14 +1,14 @@
 use crate::layouts::{MHEGLWEPrivateKeyswitchShareOwned, MHEGLWEPublicKeyswitchShareOwned};
 use poulpy_core::{
     ComponentNoise, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWEEncryptPkSmudged, GLWEMaskInnerProduct, GLWENormalize,
-    GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext, VecZnxAddNoise,
+    GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext,
     layouts::{
         GLWEInfos, GLWEMaskToBackendRef, GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
         GLWEToBackendRef, LWEInfos,
     },
 };
 use poulpy_hal::{
-    api::VecZnxAddAssign,
+    api::{VecZnxAddAssign, VecZnxAddNoise},
     layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
@@ -128,7 +128,7 @@ where
                 GLWEToBackendMut::<BE>::to_backend_mut(res).data_mut(),
                 0,
                 flood,
-                source_smudge,
+                &source_smudge.new_private_seed(),
             );
             self.glwe_normalize_assign(res, &mut scratch_2);
         }
@@ -306,6 +306,7 @@ where
         );
         assert!(pk_out.k() >= res.k(), "invalid share: public key less precise than the share");
         flood.assert_valid_for(res.base2k().as_usize(), res.k().as_usize());
+        super::assert_public_key_samplable::<BE, _>(pk_out);
         super::assert_public_key_distribution::<BE, _>(pk_out);
         let tmp_bytes = self.mhe_glwe_public_keyswitch_share_gen_tmp_bytes_reference(mask, &*res, pk_out);
         assert!(scratch.available() >= tmp_bytes, "invalid share: insufficient scratch");

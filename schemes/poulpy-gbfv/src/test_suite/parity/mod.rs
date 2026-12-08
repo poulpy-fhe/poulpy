@@ -140,8 +140,8 @@ macro_rules! gbfv_parity_test_suite {
 }
 
 /// Registers the encryption parity suite of `$backend_test` against `$backend_ref` in a
-/// module `$name`. The reference copies the draws of the tested backend, as
-/// `poulpy_core::test_suite::parity::controlled_sampling` requires of it.
+/// module `$name`. Both backends draw from equal seeds by the sampling laws of
+/// [`poulpy_hal::api`].
 #[macro_export]
 macro_rules! gbfv_encryption_parity_test_suite {
     (mod $name:ident, backend_ref = $backend_ref:ty, backend_test = $backend_test:ty $(,)?) => {
@@ -150,24 +150,17 @@ macro_rules! gbfv_encryption_parity_test_suite {
 
             #[test]
             fn gbfv_encryption() {
-                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
-                    Module::<$backend_test>::new(512),
-                    |tested| {
-                        $crate::test_suite::parity::test_gbfv_encrypt_sk_parity(&Module::<$backend_ref>::new(512), tested);
-                    },
+                $crate::test_suite::parity::test_gbfv_encrypt_sk_parity(
+                    &Module::<$backend_ref>::new(512),
+                    &Module::<$backend_test>::new(512),
                 );
             }
 
             #[test]
             fn gbfv_bootstrapping_setup_generate_keys() {
-                ::poulpy_core::test_suite::parity::controlled_sampling::with_backend_samples(
-                    Module::<$backend_test>::new(512),
-                    |tested| {
-                        $crate::test_suite::parity::test_gbfv_bootstrapping_setup_generate_keys_parity(
-                            &Module::<$backend_ref>::new(512),
-                            tested,
-                        );
-                    },
+                $crate::test_suite::parity::test_gbfv_bootstrapping_setup_generate_keys_parity(
+                    &Module::<$backend_ref>::new(512),
+                    &Module::<$backend_test>::new(512),
                 );
             }
         }

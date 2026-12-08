@@ -96,9 +96,8 @@ where
 
 /// The bootstrapping keys agree on two backends, key for key and digit for digit, from the same
 /// secret and sources, which they leave in the same state: the draw order of
-/// [`GBFVBootstrappingSetup::generate_keys`]. Backends map a seed to their own random stream, so
-/// the reference must sample through the tested backend: run it under
-/// [`gbfv_encryption_parity_test_suite!`](crate::gbfv_encryption_parity_test_suite).
+/// [`GBFVBootstrappingSetup::generate_keys`]. Their modules of the same PRNG draw the same
+/// values from a seed by the sampling laws of [`poulpy_hal::api`].
 ///
 /// [`GBFVBootstrappingSetup::generate_keys`]: crate::layouts::GBFVBootstrappingSetup::generate_keys
 pub fn test_gbfv_bootstrapping_setup_generate_keys_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
@@ -134,7 +133,14 @@ where
                 .generate_keys(module, &raw, &boot.keys_layout, &mut xs, &mut xe, &mut xa, scratch)
         })
         .unwrap();
-        (set, [xs.new_seed(), xe.new_seed(), xa.new_seed()])
+        (
+            set,
+            [
+                *xs.new_public_seed().as_bytes(),
+                *xe.new_public_seed().as_bytes(),
+                *xa.new_public_seed().as_bytes(),
+            ],
+        )
     }
 
     let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT;

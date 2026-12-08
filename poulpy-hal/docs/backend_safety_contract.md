@@ -31,6 +31,13 @@ Implementors must uphold all of the following for **every** call:
   transform tables of every degree from `MIN_DEGREE` to `N` on both rings
   before it returns, and no later call builds or changes them.
 
+* **Erasure**: `Backend::wipe_view` zeroes the whole view even when it is
+  released right after and never read. Host backends use stores the compiler
+  cannot remove (`wipe_bytes`); device backends order the erasure
+  before every later use or release of the storage. On a host backend, a
+  zero-filling transfer such as `copy_host_to_view(buf, &[])` does not meet
+  this.
+
 * **Scratch lifetime**: Any region carved from a `ScratchArena` must remain
   valid for the duration of the call; it may be reused by the caller
   afterwards.

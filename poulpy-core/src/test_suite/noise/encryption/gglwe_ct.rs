@@ -8,7 +8,7 @@ use poulpy_hal::{
 
 use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
-use crate::test_suite::refusal::assert_refusal;
+use crate::test_suite::refusal::assert_refused_untouched;
 use crate::{
     Distribution, GGLWECompressedEncryptSk, GGLWEDecompress, GGLWEEncryptSk, GGLWEKeyswitch, GLWESwitchingKeyCompressedEncryptSk,
     GLWESwitchingKeyDecompress, GLWESwitchingKeyEncryptSk, GetDistributionMut,
@@ -121,6 +121,13 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
                             );
                         }
                     }
+
+                    if ksk.dnum().as_usize() > 0 {
+                        crate::test_suite::assert_wipes_scratch::<BE>(module.gglwe_noise_tmp_bytes(&gglwe_infos), |scratch| {
+                            ksk.key
+                                .noise_stats(module, 0, 0, &sk_in.data.to_ref(), &sk_out_prepared, scratch);
+                        });
+                    }
                 }
             }
         }
@@ -222,7 +229,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
                         &mut ksk_compressed,
                         &sk_in,
                         &sk_out,
-                        seed_xa,
+                        seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&gglwe_infos))
                             .borrow(),
@@ -298,7 +305,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
             &mut ksk_compressed,
             &sk_in,
             &sk_out,
-            seed_xa,
+            seed_xa.into(),
             &mut source_xe,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
         );
@@ -370,7 +377,7 @@ pub fn test_gglwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBacken
                         &mut ksk_compressed,
                         &sk_in.data,
                         &sk_out_prepared,
-                        seed_xa,
+                        seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.gglwe_compressed_encrypt_sk_tmp_bytes(&gglwe_infos)).borrow(),
                     );
@@ -438,22 +445,11 @@ pub fn test_gglwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::
         .for_each(|(i, x)| *x = (i as u8).wrapping_mul(29).wrapping_add(11));
     let pt = module.scalar_znx_alloc(module.n(), 1);
     let sk: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(2_usize.into());
-    let mut scratch = poisoned_scratch::<BE>(0);
-    let arena = BE::to_host_bytes(&scratch.data);
-    let (mut source_xe, mut source_xa) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
-    assert_refusal(
+    assert_refused_untouched(
         "glwe secret distribution is NONE (have you prepared the key?)",
+        module.gglwe_encrypt_sk_tmp_bytes(&infos),
         &mut key,
         |key| key.clone(),
-        |key| module.gglwe_encrypt_sk(key, &pt, &sk, &mut source_xe, &mut source_xa, &mut scratch.borrow()),
-    );
-    assert!(
-        BE::to_host_bytes(&scratch.data) == arena,
-        "a refused call wrote into its scratch"
-    );
-    assert_eq!(
-        (source_xe.next_u128(), source_xa.next_u128()),
-        (Source::new([7u8; 32]).next_u128(), Source::new([8u8; 32]).next_u128()),
-        "a refused call drew from its sources"
+        |key, source_xe, source_xa, scratch| module.gglwe_encrypt_sk(key, &pt, &sk, source_xe, source_xa, scratch),
     );
 }

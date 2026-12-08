@@ -244,4 +244,3 @@ macro_rules! impl_oracle_ckks_standard {
 
 impl_oracle_ckks_standard!(FFT64Oracle);
 impl_oracle_ckks_standard!(NTT4x30Oracle);
-impl_oracle_ckks_standard!(crate::test_suite::ControlledSamplingFFT64Oracle);

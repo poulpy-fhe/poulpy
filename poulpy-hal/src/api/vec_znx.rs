@@ -3,7 +3,8 @@ use crate::{
         Backend, ConjugateInvariant, Ring, ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxToBackendMut,
     },
-    source::Source,
+    sampling::Noise,
+    source::{PrivateSeed, Source},
 };
 
 /// Scratch requirement of the normalization operations.
@@ -865,9 +866,9 @@ pub trait VecZnxCopy<B: Backend, Rg: Ring = Standard> {
 /// class      basis
 /// mutation   out-of-place
 /// definition for 0 <= i < res.n(), res[res_col,j,i] = 0 if j >= live(k, base2k), 2^pad(k, base2k) * floor((draw(reseed(source), j * res.n() + i, base2k) - 2^(base2k - 1)) / 2^pad(k, base2k)) if j = live(k, base2k) - 1, and draw(reseed(source), j * res.n() + i, base2k) - 2^(base2k - 1) otherwise; the other columns of res are untouched
-/// domain     res: a dense VecZnx; base2k in 1..=62 (independent of Module::max_base2k, which selects scheme/product parameters for an explicit failure budget); 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
+/// domain     res: a VecZnx or a window of one; res_col < res.cols(); base2k in 1..=62 (independent of Module::max_base2k, which selects scheme/product parameters for an explicit failure budget); 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
 /// ensures    res[res_col] is uniform over the torus at precision k and canonical at radix base2k; source advances by the 32 bytes of one seed, and reseed(source) by live(k, base2k) * res.n() draws in increasing limb order, then increasing coefficient order
-/// test       test_vec_znx_fill_uniform
+/// test       test_vec_znx_fill_uniform, test_vec_znx_fill_uniform_refusals, test_vec_znx_window_ops
 /// ```
 pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
     /// Writes a uniform torus value of precision `k`, canonical at radix `base2k`, into `res[res_col]`, drawing from `source`.
@@ -888,7 +889,7 @@ pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
 /// class      derived
 /// mutation   out-of-place
 /// definition vec_znx_fill_uniform_source(base2k, k, res, c, source) for c = 0, 1, ..., res.cols() - 1, in that order
-/// domain     res: a dense VecZnx; base2k in 1..=62; 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
+/// domain     res: a VecZnx or a window of one; base2k in 1..=62; 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
 /// ensures    every column of res is uniform over the torus at precision k and canonical at radix base2k; source advances by the 32 bytes of res.cols() seeds, column 0 first
 /// fallback   default body: vec_znx_fill_uniform_source on each column in increasing order
 /// override   allowed, drawing the same values
@@ -899,4 +900,28 @@ pub trait VecZnxFillUniformSourceAll<B: Backend, Rg: Ring = Standard> {
     fn vec_znx_fill_uniform_source_all<R>(&self, base2k: usize, k: usize, res: &mut R, source: &mut Source)
     where
         R: VecZnxToBackendMut<B, Rg>;
+}
+
+/// Addition to a column of a noise drawn from a seed, scaled by `2^-k`.
+///
+/// ```text
+/// op         vec_znx_add_noise(base2k, k, res, res_col, noise, seed)
+/// class      basis
+/// mutation   accumulate
+/// definition for 0 <= j < live(k, base2k), res[res_col,j] = old(res)[res_col,j] + canon(noise(noise, seed, res.n()) * 2^-k, base2k, k, live(k, base2k))[j]; the other limbs and columns of res are untouched
+/// domain     res: a VecZnx or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32; seed: 32 bytes
+/// ensures    the integers added depend on noise, seed, res.n() and the module's PRNG only, never on base2k, k, res_col or the content of res; the digits are not renormalized
+/// test       test_vec_znx_add_noise, test_vec_znx_add_noise_refusals, test_vec_znx_add_noise_matches_reference, test_vec_znx_window_ops
+/// ```
+pub trait VecZnxAddNoise<B: Backend, Rg: Ring = Standard> {
+    /// Adds the noise that `noise` and `seed` fix, scaled by `2^-k`, to `res[res_col]` as digits at radix `base2k`.
+    fn vec_znx_add_noise(
+        &self,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
+    );
 }

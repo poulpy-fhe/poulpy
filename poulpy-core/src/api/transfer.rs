@@ -27,8 +27,8 @@ use poulpy_hal::layouts::{
 };
 
 use crate::layouts::{
-    GGLWE, GGLWEToGGSWKey, GGLWEViewMut, GGSW, GLWE, GLWEAutomorphismKey, GLWECIKey, GLWEPlaintext, GLWEPublicKey, GLWESecret,
-    GLWESwitchingKey, GLWETensor, GLWETensorKey, GLWEToLWEKey, LWE, LWEPlaintext, LWESecret,
+    GGLWE, GGLWEViewMut, GGSW, GLWE, GLWEAutomorphismKey, GLWECIKey, GLWEPlaintext, GLWEPublicKey, GLWESecret, GLWESwitchingKey,
+    GLWETensor, GLWETensorKey, GLWEToLWEKey, LWE, LWEPlaintext, LWESecret,
     compressed::{GGLWECompressed, GLWECompressed, GLWEPublicKeyCompressed},
 };
 
@@ -89,6 +89,7 @@ where
         move_vec_znx(&self.data, &mut dst.data);
         dst.canonical = self.canonical;
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
         dst.plaintext_meta = self.plaintext_meta;
     }
 }
@@ -132,6 +133,7 @@ where
         move_vec_znx(&self.body, &mut dst.body);
         move_vec_znx(&self.mask, &mut dst.mask);
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
     }
 }
 
@@ -230,6 +232,7 @@ where
         assert_eq!(self.k_digit, dst.k_digit, "transfer_into: GGSW k_digit");
         move_mat_znx(&self.data, &mut dst.data);
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
     }
 }
 
@@ -246,6 +249,7 @@ where
         move_vec_znx(&self.data, &mut dst.data);
         dst.seed = self.seed;
         dst.noise = self.noise.clone();
+        dst.statement = self.statement.clone();
         dst.plaintext_meta = self.plaintext_meta;
     }
 }
@@ -401,20 +405,6 @@ where
     }
 }
 
-impl<D1, D2, W, Rg: Ring> TransferInto<GGLWEToGGSWKey<D2, W, Rg>> for GGLWEToGGSWKey<D1, W, Rg>
-where
-    D1: Data + CopyToHost,
-    D2: Data + CopyFromHost,
-    W: ZnxWord,
-{
-    fn transfer_into(&self, dst: &mut GGLWEToGGSWKey<D2, W, Rg>) {
-        assert_eq!(self.keys.len(), dst.keys.len(), "transfer_into: GGLWEToGGSWKey key count");
-        for (src, dst) in self.keys.iter().zip(&mut dst.keys) {
-            src.transfer_into(dst);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use poulpy_hal::layouts::{Backend, DataView, DataViewMut, Module, Standard};
@@ -457,6 +447,39 @@ mod tests {
         uploaded.transfer_into(&mut downloaded);
 
         assert_eq!(downloaded, src);
+    }
+
+    #[test]
+    fn transfer_gives_the_destination_the_statement_of_the_source() {
+        use crate::layouts::{Degree, Dnum, GGSW, GLWECompressed, LWE, Statement};
+        use poulpy_hal::AlignedBuf;
+
+        fn check<T: TransferInto<T>>(
+            mut src: T,
+            mut dst: T,
+            get: impl Fn(&T) -> Option<Statement>,
+            set: impl Fn(&mut T, Option<Statement>),
+        ) {
+            let stale = Some(Statement::from(&b"stale"[..]));
+            set(&mut dst, stale.clone());
+            src.transfer_into(&mut dst);
+            assert_eq!(get(&dst), None);
+            let ours = Some(Statement::from(&b"source"[..]));
+            set(&mut src, ours.clone());
+            set(&mut dst, stale);
+            src.transfer_into(&mut dst);
+            assert_eq!(get(&dst), ours);
+        }
+
+        let (n, base2k, k, rank) = (Degree(16), Base2K(12), TorusPrecision(33), Rank(1));
+        let glwe = || GLWE::<AlignedBuf, i64>::alloc(n, base2k, k, rank);
+        check(glwe(), glwe(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let lwe = || LWE::<AlignedBuf, i64>::alloc(n, base2k, k);
+        check(lwe(), lwe(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let ggsw = || GGSW::<AlignedBuf, i64>::alloc(n, base2k, Dnum(2), TorusPrecision(12), TorusPrecision(18), rank);
+        check(ggsw(), ggsw(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
+        let glwe_c = || GLWECompressed::<AlignedBuf, i64>::alloc::<poulpy_hal::layouts::HostBytesBackend>(n, base2k, k, rank);
+        check(glwe_c(), glwe_c(), |c| c.statement().cloned(), |c, s| c.set_statement(s));
     }
 
     #[test]
@@ -515,7 +538,7 @@ mod tests {
         let dst_module: Module<DstBackend> = Module::new(64);
         let mut src = src_module.glwe_compressed_alloc::<Standard>(Base2K(12), TorusPrecision(33), Rank(2));
         fill_bytes(src.data.data_mut());
-        src.seed = [7; 32];
+        src.seed = [7; 32].into();
         src.noise = noise(1250.0, 2);
         src.plaintext_meta = Some(GLWEPlaintextMeta {
             scale: Scale::Log(17),
@@ -524,12 +547,12 @@ mod tests {
 
         let mut uploaded = dst_module.glwe_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed = [9; 32];
+        uploaded.seed = [9; 32].into();
         uploaded.noise = noise(3.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.glwe_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed = [9; 32];
+        downloaded.seed = [9; 32].into();
         downloaded.noise = noise(3.0, 2);
         uploaded.transfer_into(&mut downloaded);
 
@@ -556,17 +579,17 @@ mod tests {
         src.seed
             .iter_mut()
             .enumerate()
-            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32]);
+            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32].into());
         src.noise = noise(2300.0, 2);
 
         let mut uploaded = dst_module.gglwe_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed.fill([9; 32]);
+        uploaded.seed.fill([9; 32].into());
         uploaded.noise = noise(5.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.gglwe_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed.fill([9; 32]);
+        downloaded.seed.fill([9; 32].into());
         downloaded.noise = noise(5.0, 2);
         uploaded.transfer_into(&mut downloaded);
 
@@ -605,19 +628,19 @@ mod tests {
         src.seed
             .iter_mut()
             .enumerate()
-            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32]);
+            .for_each(|(i, seed)| *seed = [i as u8 + 1; 32].into());
         src.dist = Distribution::TernaryProb(0.3);
         src.noise = noise(1250.0, 2);
 
         let mut uploaded = dst_module.glwe_public_key_compressed_alloc_from_infos(&src);
         other_bytes(uploaded.data.data_mut());
-        uploaded.seed.fill([9; 32]);
+        uploaded.seed.fill([9; 32].into());
         uploaded.dist = Distribution::BinaryProb(0.5);
         uploaded.noise = noise(3.0, 2);
         src.transfer_into(&mut uploaded);
         let mut downloaded = src_module.glwe_public_key_compressed_alloc_from_infos(&src);
         other_bytes(downloaded.data.data_mut());
-        downloaded.seed.fill([9; 32]);
+        downloaded.seed.fill([9; 32].into());
         downloaded.dist = Distribution::BinaryProb(0.5);
         downloaded.noise = noise(3.0, 2);
         uploaded.transfer_into(&mut downloaded);

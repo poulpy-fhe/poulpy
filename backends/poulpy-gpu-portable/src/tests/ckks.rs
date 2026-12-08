@@ -158,14 +158,14 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
     backend_test = super::Gpu,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
     backend_test = super::Gpu,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
@@ -213,7 +213,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
     backend_test = super::Gpu,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
@@ -236,7 +236,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
     backend_test = super::Gpu,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },

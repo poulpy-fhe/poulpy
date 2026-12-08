@@ -27,8 +27,12 @@
 //!
 //! [`fft64`]: crate::kernels::fft64
 
-use poulpy_core::Noise;
-use poulpy_hal::layouts::{HostBytesBackend, Ring};
+use poulpy_hal::{
+    layouts::{HostBytesBackend, Ring},
+    prng::PRNG,
+    sampling::Noise,
+    source::PrivateSeed,
+};
 
 use crate::{
     kernels::{
@@ -39,9 +43,9 @@ use crate::{
         },
     },
     layouts::{
-        Backend, HostDataMut, HostDataRef, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendRef, ZnxView, ZnxViewMut,
+        Backend, HostDataMut, HostDataRef, Module, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendRef, ZnxView,
+        ZnxViewMut,
     },
-    source::Source,
 };
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -673,17 +677,20 @@ where
 }
 
 /// Add full-width integer noise at precision `k`, in radix `2^base2k`.
-pub fn ntt4x30_vec_znx_big_add_noise_portable<R, BE, Rg: Ring>(
+pub fn ntt4x30_vec_znx_big_add_noise_portable<P: PRNG, R, BE, Rg: Ring>(
+    module: &Module<BE>,
     base2k: usize,
     k: usize,
     res: &mut R,
     res_col: usize,
     noise: Noise,
-    source: &mut Source,
+    seed: &PrivateSeed,
 ) where
     BE: Backend<BigWord = i128, ZnxWord = i64>,
     for<'a> BE::BufMut<'a>: HostDataMut,
     R: VecZnxBigToBackendMut<BE, Rg>,
 {
-    add_noise_portable(base2k, k, &mut res.to_backend_mut(), res_col, noise, source);
+    let mut res = res.to_backend_mut();
+    noise.check_add(module.n(), base2k, k, &res, res_col);
+    add_noise_portable::<P, _>(base2k, k, &mut res, res_col, noise, seed);
 }

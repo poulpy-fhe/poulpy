@@ -16,8 +16,8 @@ use poulpy_core::api::{
     GLWEToLWEKeyPreparedFactory,
 };
 use poulpy_core::layouts::{
-    GGLWEInfos, GGLWEToGGSWKeyAlloc, GGSWAlloc, GLWEAutomorphismKeyAlloc, GLWESwitchingKey, GLWESwitchingKeyAlloc,
-    GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWEToLWEKeyAlloc, GetAutomorphismKey, ModuleCoreAlloc,
+    GGLWEInfos, GGSWAlloc, GLWEAutomorphismKeyAlloc, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout,
+    GLWESwitchingKeyPrepared, GLWETensorKeyAlloc, GLWEToLWEKeyAlloc, GetAutomorphismKey, ModuleCoreAlloc,
 };
 use poulpy_core::{
     GetDistribution,
@@ -119,7 +119,7 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> BDDKey<D, BRA, W> {
     where
         M: GGSWAlloc
             + GLWEAutomorphismKeyAlloc
-            + GGLWEToGGSWKeyAlloc
+            + GLWETensorKeyAlloc
             + ModuleCoreAlloc<OwnedBuf = D, ZnxWord = W>
             + GLWESwitchingKeyAlloc
             + GLWEToLWEKeyAlloc

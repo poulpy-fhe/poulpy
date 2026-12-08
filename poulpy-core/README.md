@@ -32,7 +32,7 @@ public API → delegates → backend *Impl
 | `delegates` | Dispatches public operations through the backend's `*Impl` traits. |
 | `oep` | Defines backend hooks, derived defaults and explicit opt-in macros. |
 | `reference` | Reusable algorithms built from HAL operations. |
-| `test_suite` | Shared parity, sampling and scheme/noise tests instantiated by backend crates. |
+| `test_suite` | Shared parity and scheme/noise tests instantiated by backend crates. |
 
 Core follows HAL's distinction between reference and derived implementations.
 `GLWERotateReference` rotates each ciphertext polynomial through HAL.
@@ -57,9 +57,10 @@ Parity compares caller-selected backends on the same logical inputs. A validated
 backend can bootstrap another for the same operations and parameter ranges.
 Each backend prepares its own keys and allocates its own
 advertised scratch budget; tests compare integer results and metadata, never
-opaque prepared bytes. Sampling allows backend-specific random streams. Seeded
-reproducibility and statistical contracts are tested separately from encryption
-composition parity using controlled sampled inputs.
+opaque prepared bytes. Secrets and noise are drawn by the sampling operations of
+`poulpy-hal`, whose laws fix the values a seed gives, and its sampling suite
+tests them. Encryption composition parity compares the pair directly, on the
+same seeds.
 
 ## Layouts
 
@@ -136,16 +137,17 @@ Byte counts of unprepared layouts (`GLWEBytesOf`) take no ring.
 ## Encryption & Decryption
 
 * **Encryption** → Secret-key encryption for LWE, GLWE, GGLWE, GGSW and the
-  evaluation/switching keys exposed by `api::encryption`; public-key encryption
-  for GLWE. Compressed encryption is exposed for GLWE, GGLWE, GGSW,
-  automorphism/switching/tensor keys and GGLWE-to-GGSW keys. Other compressed
-  layouts, including `LWECompressed`, provide decompression without a matching
-  public compressed-encryption operation.
+  evaluation/switching keys exposed by `poulpy_core::api`; public-key encryption
+  for GLWE. Compressed encryption is exposed for GLWE, GGLWE, GGSW and
+  automorphism/switching/tensor keys. Other compressed layouts, including
+  `LWECompressed`, provide decompression without a matching public
+  compressed-encryption operation.
 * **Decryption** → Available for `LWE`, `GLWE`, LWE matrices and GLWE tensors.
   `GGLWE` and `GGSW` objects contain GLWE entries that can be decrypted individually.
-* **Scratch** → Encryption, key generation and decryption zero the scratch
-  they were given before returning (`ScratchArena::wipe` over their own
-  `_tmp_bytes`), so no secret-derived temporary outlives the call.
+* **Scratch** → Encryption, key generation, decryption and noise measurement
+  erase the scratch they were given before returning (`ScratchArena::wipe`
+  over their own `_tmp_bytes`, through `Backend::wipe_view`), so no
+  secret-derived temporary outlives the call.
 
 ```rust
 let mut atk = module.glwe_automorphism_key_alloc_from_infos(&key_layout);
@@ -179,15 +181,12 @@ module.ggsw_automorphism(...);
 ## Tests
 
 Shared backend conformance suites are available in [`src/test_suite`](./src/test_suite).
-Concrete backend crates instantiate the noise/sampling suite through
+Concrete backend crates instantiate the noise suite through
 `core_backend_test_suite!` and deterministic parity through
 `core_parity_test_suite!`. Encryption parity uses
 `core_encryption_parity_test_suite!`. Both parity macros accept explicit
 `backend_ref` and `backend_test` types, and `core_parity_test_suite!` runs on
 the conjugate-invariant ring with `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
-Core also supplies optional [controlled-sampling support](src/test_suite/parity/controlled_sampling.rs) for
-comparisons between backends with different random streams. Callers supply any
-sampling adapters needed by their selected pair.
 The [backend guide](docs/core-contracts.md) describes the implementation and
 testing requirements.
 

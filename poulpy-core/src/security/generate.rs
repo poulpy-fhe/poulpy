@@ -82,7 +82,9 @@ fn parse_table(table: &Value, target: u64) -> Result<Vec<(u64, String, Option<u6
     let error = field("error")?;
     if error.get("kind").and_then(Value::as_str) != Some("gaussian") || error.get("sigma").and_then(Value::as_str) != Some("3.2")
     {
-        return Err(format!("error {error} is not the Gaussian of sigma 3.2 the library samples"));
+        return Err(format!(
+            "error {error} is not the Gaussian of sigma 3.2 the encryption error is checked against"
+        ));
     }
     if !field("samples")?.is_null() {
         return Err(format!(

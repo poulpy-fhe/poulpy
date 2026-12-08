@@ -4,7 +4,7 @@ use poulpy_hal::{
         Backend, Module, Ring, ScratchArena, Standard, scalar_znx_as_vec_znx_backend_mut_from_mut,
         scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::operand_degree;
@@ -30,7 +30,7 @@ pub trait GLWESwitchingKeyCompressedEncryptSkReference<BE: Backend, Rg: Ring = S
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -62,7 +62,7 @@ where
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -73,8 +73,16 @@ where
         let sk_in = sk_in.to_backend_ref();
         let sk_out_ref = sk_out.to_backend_ref();
 
-        assert!(sk_in.n().0 <= res.n().0);
-        assert!(sk_out_ref.n().0 <= res.n().0);
+        assert!(sk_in.n().0 <= res.n().0, "the input secret's degree exceeds the key's");
+        assert!(sk_out_ref.n().0 <= res.n().0, "the output secret's degree exceeds the key's");
+        assert!(
+            res.rank_in() == sk_in.rank(),
+            "the plaintext's column count differs from the key's input rank"
+        );
+        assert!(
+            res.rank_out() == sk_out_ref.rank(),
+            "the secret's rank differs from the key's output rank"
+        );
         crate::layouts::assert_secret_set(sk_out.dist());
         assert!(
             scratch.available() >= self.glwe_switching_key_compressed_encrypt_sk_tmp_bytes_reference(res),

@@ -1,7 +1,7 @@
 //! Downstream BLAS hooks: counting map, JKLS and masked-unit hooks that forward to the reference, under the reference
 //! compositions and the provided transpose. The overriding backend matches the oracle bit for bit, every operation over
 //! a hook enters it, and no call the API rejects enters any hook.
-use crate::{ckks_encoding::EncodingFFTTable, hal_impl::delegating_backend::DifferentSamplingFFT64Portable as OverrideBackend};
+use crate::{ckks_encoding::EncodingFFTTable, hal_impl::delegating_backend::CKKSOverrideFFT64 as OverrideBackend};
 use poulpy_blas::{
     api::{BlasMatIntraOps, BlasMatMulLeftOperandPreparedFactory, BlasMatMulOps, BlasMatMulRightOperandPreparedFactory},
     layouts::{BlasContextPrepared, BlasGrid, BlasGridInfos, BlasGridMut, BlasPlan, BlasPtAlgorithm, Left, Right},

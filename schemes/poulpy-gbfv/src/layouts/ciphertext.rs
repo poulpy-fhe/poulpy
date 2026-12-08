@@ -280,6 +280,10 @@ where
     fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
         GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
     }
+
+    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+        GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement);
+    }
 }
 
 /// Allocates [`GBFVCiphertext`]s on a [`Module`].
@@ -392,6 +396,10 @@ impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVCiphertextViewMut<'a, BE
 
     fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
         GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
+    }
+
+    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+        GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement);
     }
 }
 

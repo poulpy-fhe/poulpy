@@ -1,5 +1,5 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, Ring, ScalarZnx, ScratchOwned},
     source::Source,
     test_suite::{TestParams, scalar_znx_backend_mut},
@@ -8,7 +8,6 @@ use poulpy_hal::{
 use crate::test_suite::poisoned_scratch;
 use crate::{
     Distribution, GGLWECopy, GGLWENoise, GGSWCopy, GGSWEncryptSk, GGSWNoise, GLWECopy, GLWESwitchingKeyEncryptSk,
-    ScalarZnxFillDistribution,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -188,7 +187,7 @@ where
             &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
             0,
             Distribution::TernaryFixed(n),
-            &mut source_xs,
+            &source_xs.new_private_seed(),
         );
 
         let mut ggsw: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&layout);

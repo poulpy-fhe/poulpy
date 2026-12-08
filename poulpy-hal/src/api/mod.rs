@@ -109,11 +109,21 @@
 //!   to `rnd(v,k)` modulo 1, for `0 <= k <= L*b`.
 //! - `live(k,b) = ceil(k/b)` is the number of potentially nonzero limbs at
 //!   precision `k`, and `pad(k,b) = (-k) mod b` is the low-bit padding count.
+//! - `stream(seed,c)` is the sequence of bytes the module's PRNG gives
+//!   for the 32-byte `seed` and the stream index `c`, numbered from zero.
+//! - `w32(S,t)` and `w64(S,t)` are the little-endian integers of bytes
+//!   `4t..4t+3` and `8t..8t+7` of the stream `S`, so that
+//!   `w64(S,t) = w32(S,2t) + 2^32 * w32(S,2t+1)`.
+//! - `bit(S,t)` is bit `t mod 64` of `w64(S, floor(t/64))`, bit 0 the least
+//!   significant.
 //! - `draw(s,t,b)` is the low `b` bits of the `t`-th 64-bit word drawn from
 //!   the stream `s`, numbered from zero, as an unsigned integer.
-//! - `reseed(source)` is the pseudorandom stream seeded by the 32 bytes the
-//!   call draws from `source`; the call consumes exactly those bytes of
-//!   `source`.
+//! - `reseed(source)` is the byte stream of a [`Source`](crate::source::Source)
+//!   seeded by the 32 bytes the call draws from `source`, and the call
+//!   consumes exactly those bytes of `source`; its PRNG is that of
+//!   `Source`, which the module's PRNG does not select.
+//! - `secret(dist,seed,n)` and `noise(noise,seed,n)` are the `n` integers
+//!   `# Sampling laws` defines.
 //! - `addend_limb(None,j) = 0`, while `addend_limb(Some((a,c)),j) = a[c,j]`
 //!   denotes a limb of an optional selected-column addend.
 //! - `terms[t]` is term `t` of a convolution list, with fields `a`, `a_col`,
@@ -190,11 +200,12 @@
 //!
 //! A computing operation takes no degree argument: its operands share one
 //! degree `N`, read from `res` (or the in-place operand), and every kernel
-//! asserts at entry that the module serves it, coefficient-wise reductions and
-//! products excepted (see below). An allocation, `*_bytes_of`,
-//! scratch take or plan has no polynomial operand and takes the degree `n`
-//! as its first argument. The `*_tmp_bytes` are sized at the module's degree,
-//! an upper bound for a call at a smaller one.
+//! asserts at entry that the module serves it, except the coefficient-wise
+//! reductions and products (see below) and the secret fill
+//! `scalar_znx_fill_distribution`, whose `res` takes any degree. An
+//! allocation, `*_bytes_of`, scratch take or plan has no polynomial operand
+//! and takes the degree `n` as its first argument. The `*_tmp_bytes` are
+//! sized at the module's degree, an upper bound for a call at a smaller one.
 //!
 //! # Degree embedding
 //!
@@ -238,6 +249,84 @@
 //!
 //! A `scratch` argument must offer at least the matching `*_tmp_bytes`;
 //! its contents are unspecified afterwards.
+//!
+//! # Sampling laws
+//!
+//! A secret or noise operation draws a column of degree `n` from the streams
+//! of its 32-byte seed. The column is cut into chunks of 256 coefficients:
+//! coefficient `i` lies in chunk `floor(i/256)`, at position `r = i mod 256`,
+//! in batch `b = floor(r/64)` at place `e = r mod 64`, and
+//! `S = stream(seed, floor(i/256))` is the stream of its chunk. A column of
+//! degree below 256 is one chunk. A law of fixed size reads fixed words of `S`.
+//! A law of variable size draws the coefficients of a chunk in increasing
+//! order, each one reading on from where the previous one stopped, in 32-bit
+//! words.
+//!
+//! `below(L)`, for `L >= 1`, is 0 and reads nothing when `L = 1`. Otherwise,
+//! with `w` the bit length of `L - 1`, it reads `ceil(w/32)` 32-bit words,
+//! least significant first, keeps the low `w` bits, and returns that integer
+//! if it is below `L`, else reads again.
+//!
+//! A Gaussian law takes `sigma` at its exact binary value, and the discrete
+//! Gaussian of `sigma` gives the integer `z` a weight proportional to
+//! `exp(-z^2/(2*sigma^2))`.
+//!
+//! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives
+//! coefficient `i`:
+//!
+//! - **Centered binomial, `eta` in `1..=32`.** Fixed size, the `2*eta` bits
+//!   of `S` from bit `2*eta*r`. `z` is the number of `t < eta` with
+//!   `bit(S, 2*eta*r + t) = 1`, minus the number of `t < eta` with
+//!   `bit(S, 2*eta*r + eta + t) = 1`.
+//! - **Uniform, `bits`.** Fixed size. With `m = ceil(bits/64)`, `v` is the sum
+//!   over `t < m` of `w64(S, r*m + t) * 2^(64t)`, reduced to its low `bits`
+//!   bits. `z = v - 2^bits` if bit `bits - 1` of `v` is set, else `z = v`.
+//! - **Gaussian of `sigma`, `B = floor(6*sigma) <= 64`.** Fixed size.
+//!   `T[j] = floor(2^128 * P(|Z| <= j))` for `0 <= j < B`, `Z` the discrete
+//!   Gaussian of `sigma` conditioned on `|Z| <= B`.
+//!   `u = w64(S, 129b + e) * 2^64 + w64(S, 129b + 64 + e)`, and `mag` is the
+//!   number of `j` with `u >= T[j]`. `z = -mag` if bit `e` of
+//!   `w64(S, 129b + 128)` is set, else `z = mag`.
+//! - **Gaussian of `sigma`, `B = floor(6*sigma) > 64`.** Variable size: the
+//!   words read, and so the running time, depend on the value drawn.
+//!   `sigma = num/den` exactly, in lowest terms, `t = floor(sigma) + 1` and
+//!   `D = 2 * num^2 * den^2 * t^2`. `exp_unit(a,d)`, for `0 <= a <= d`, starts
+//!   at `j = 1`, adds one to `j` while `below(d*j) < a`, and returns whether
+//!   `j` is odd; `exp_one() = exp_unit(1,1)`. Until a draw is accepted:
+//!   1. draw `u = below(t)` until `exp_unit(u,t)` holds;
+//!   2. count `v`, the consecutive `exp_one()` successes;
+//!   3. read one 32-bit word, whose low bit is the sign;
+//!   4. `y = u + t*v`; reject if `y > B`, or if the sign is set and `y = 0`;
+//!   5. `x = (y*t*den^2 - num^2)^2`; for each of `floor(x/D)` units, reject at
+//!      the first `exp_one()` failure, then reject if `exp_unit(x mod D, D)`
+//!      fails;
+//!   6. `z = -y` if the sign is set, else `z = y`.
+//!
+//! `secret(dist,seed,n)[i]` is coefficient `i` of the secret the law of
+//! `dist` gives, with `tau = floor(p * 2^64)` when `p < 1`:
+//!
+//! - **`BinaryProb(p)`.** Fixed size. The coefficient is 1 if `p = 1` or
+//!   `w64(S, r) < tau`, else 0.
+//! - **`TernaryProb(p)`.** Fixed size. The coefficient is nonzero if `p = 1`
+//!   or `w64(S, 65b + e) < tau`. A nonzero coefficient is -1 if bit `e` of
+//!   `w64(S, 65b + 64)` is set, else 1.
+//! - **`BinaryFixed(h)`, `TernaryFixed(h)`.** The law reads `stream(seed, 0)`
+//!   for the whole column, in 32-bit words from its first, whatever `n`. The
+//!   column starts at zero. For `j` from `n - h` to `n - 1`: `pos = below(j+1)`;
+//!   if coefficient `pos` is nonzero, `pos = j`; the binary law sets it to 1,
+//!   the ternary law reads one 32-bit word and sets it to -1 if its low bit is
+//!   set, else to 1.
+//! - **`BinaryBlock(beta)`, `beta` dividing `n`.** Block `a` holds coefficients
+//!   `a*beta .. a*beta + beta - 1` and reads the stream of the chunk that holds
+//!   its first coefficient. The blocks of one chunk are drawn in increasing
+//!   order, each one after the previous one. `idx = below(beta + 1)`;
+//!   coefficient `a*beta + idx` is 1 when `idx < beta`, and the others are 0.
+//! - **`ZERO`.** Every coefficient is 0, and nothing is read.
+//!
+//! For a fixed PRNG, seed, law and degree, every backend that supports the
+//! PRNG gives the same values. The integer of a coefficient depends on
+//! those and on the coefficient index only. The scan of a cumulative table
+//! reads every threshold, whatever `u`.
 
 mod convolution;
 mod mat_znx;

@@ -10,8 +10,8 @@ use poulpy_core::{
         GLWESecretSampling, LWESecretSampling,
     },
     layouts::{
-        Base2K, Dnum, GGLWEToGGSWKeyLayout, GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWELayout,
-        GLWESecret, GLWESecretAlloc, GLWESecretPrepared, LWE, LWEAlloc, LWEInfos, LWELayout, LWESecret, LWESecretAlloc,
+        Base2K, Dnum, GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecret,
+        GLWESecretAlloc, GLWESecretPrepared, GLWETensorKeyLayout, LWE, LWEAlloc, LWEInfos, LWELayout, LWESecret, LWESecretAlloc,
         TorusPrecision, k_digit_of,
     },
 };
@@ -177,7 +177,7 @@ pub fn runner_circuit_bootstrapping<
             k_digit: k_digit_of(params.bin_fhe_params.base2k, params.atk_dsize),
             rank: params.bin_fhe_params.rank.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: params.bin_fhe_params.n_glwe.into(),
             base2k: params.bin_fhe_params.base2k.into(),
             k_aux: params.bin_fhe_params.k_aux.into(),

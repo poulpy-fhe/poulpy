@@ -1,7 +1,9 @@
 use crate::{
-    api::{ScalarZnxAutomorphism, ScalarZnxCIEmbed},
+    api::{ScalarZnxAutomorphism, ScalarZnxCIEmbed, ScalarZnxFillDistribution},
     layouts::{Backend, ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef},
     oep::{HalScalarZnxCIImpl, HalScalarZnxImpl},
+    sampling::Distribution,
+    source::PrivateSeed,
 };
 
 macro_rules! impl_scalar_znx_delegate {
@@ -47,5 +49,18 @@ impl_scalar_znx_delegate!(
         a_col: usize,
     ) {
         B::scalar_znx_ci_embed(self, res, res_col, a, a_col);
+    }
+);
+
+impl_scalar_znx_delegate!(
+    ScalarZnxFillDistribution<B, Rg>,
+    fn scalar_znx_fill_distribution(
+        &self,
+        res: &mut ScalarZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        dist: Distribution,
+        seed: &PrivateSeed,
+    ) {
+        B::scalar_znx_fill_distribution(self, res, res_col, dist, seed);
     }
 );

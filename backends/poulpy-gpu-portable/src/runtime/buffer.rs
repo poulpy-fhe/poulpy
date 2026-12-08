@@ -330,17 +330,6 @@ fn allocation_of(binding: &Binding) -> Option<Allocation> {
     })
 }
 
-/// Zeroes a host copy of secret-derived words before it is freed, with
-/// volatile stores the compiler cannot drop as dead. The staging copy CubeCL
-/// owns for a transfer, uploaded or read back, is out of its reach.
-pub(crate) fn wipe_host(bytes: &mut [u8]) {
-    for byte in bytes.iter_mut() {
-        // SAFETY: `byte` is a valid, exclusive reference.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    std::sync::atomic::compiler_fence(Ordering::SeqCst);
-}
-
 /// Reads `dst.len()` bytes at byte `offset` of the allocation `binding` views.
 pub(crate) fn read_at<RT: GpuRuntime>(binding: &Binding, offset: usize, dst: &mut [u8]) {
     read::<RT>(&allocation_of(binding), offset, dst);

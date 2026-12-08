@@ -1,16 +1,18 @@
 use crate::{
     api::{
-        VecZnxBigAdd, VecZnxBigAddAssign, VecZnxBigAddSmall, VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigAutomorphism,
-        VecZnxBigAutomorphismAssign, VecZnxBigAutomorphismAssignTmpBytes, VecZnxBigBytesOf, VecZnxBigColWeightedSum,
-        VecZnxBigFromSmall, VecZnxBigInnerSum, VecZnxBigNegate, VecZnxBigNegateAssign, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub, VecZnxBigSubAssign, VecZnxBigSubNegateAssign,
-        VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB, VecZnxBigSubSmallNegateAssign,
+        VecZnxBigAdd, VecZnxBigAddAssign, VecZnxBigAddNoise, VecZnxBigAddSmall, VecZnxBigAddSmallAssign, VecZnxBigAlloc,
+        VecZnxBigAutomorphism, VecZnxBigAutomorphismAssign, VecZnxBigAutomorphismAssignTmpBytes, VecZnxBigBytesOf,
+        VecZnxBigColWeightedSum, VecZnxBigFromSmall, VecZnxBigInnerSum, VecZnxBigNegate, VecZnxBigNegateAssign,
+        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub, VecZnxBigSubAssign,
+        VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB, VecZnxBigSubSmallNegateAssign,
     },
     layouts::{
         Backend, Module, Ring, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
         VecZnxBigBackendRef, VecZnxBigOwned,
     },
     oep::HalVecZnxBigImpl,
+    sampling::Noise,
+    source::PrivateSeed,
 };
 
 macro_rules! impl_vec_znx_big_delegate {
@@ -331,5 +333,20 @@ impl_vec_znx_big_delegate!(
         scratch: &mut ScratchArena<'_, B>,
     ) {
         B::vec_znx_big_automorphism_assign(self, k, a, a_col, scratch)
+    }
+);
+
+impl_vec_znx_big_delegate!(
+    VecZnxBigAddNoise<B, Rg>,
+    fn vec_znx_big_add_noise(
+        &self,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
+    ) {
+        B::vec_znx_big_add_noise(self, base2k, k, res, res_col, noise, seed);
     }
 );

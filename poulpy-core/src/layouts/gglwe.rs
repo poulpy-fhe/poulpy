@@ -521,6 +521,7 @@ impl<BE: Backend, Rg: Ring> GGLWEAtBackendRef<BE, Rg> for GGLWE<BE::OwnedBuf, BE
         let data = <MatZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as MatZnxAtBackendRef<BE, Rg>>::at_backend(&self.data, row, col);
         GLWE {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: None,
             base2k: self.base2k,
             k: self.k(),
             canonical: true,
@@ -538,6 +539,7 @@ pub(crate) fn gglwe_at_backend_ref_from_ref<'a, 'b, BE: Backend, Rg: Ring>(
     let data = poulpy_hal::layouts::mat_znx_at_backend_ref_from_ref::<BE, Rg>(&gglwe.data, row, col);
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&gglwe),
+        statement: None,
         base2k: gglwe.base2k,
         k: gglwe.k(),
         canonical: true,
@@ -564,6 +566,7 @@ pub(crate) fn gglwe_at_backend_ref_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     let data = poulpy_hal::layouts::mat_znx_at_backend_ref_from_mut::<BE, Rg>(&gglwe.data, row, col);
     GLWE {
         noise: crate::layouts::LWEInfos::noise(&gglwe),
+        statement: None,
         base2k: gglwe.base2k,
         k: gglwe.k(),
         canonical: true,
@@ -596,6 +599,7 @@ impl<BE: Backend, Rg: Ring> GGLWEAtBackendMut<BE, Rg> for GGLWE<BE::OwnedBuf, BE
         self.noise = None;
         GLWE {
             noise: None,
+            statement: None,
             base2k,
             k,
             canonical: true,
@@ -616,6 +620,7 @@ pub(crate) fn gglwe_at_backend_mut_from_mut<'a, 'b, BE: Backend, Rg: Ring>(
     gglwe.noise = None;
     GLWE {
         noise: None,
+        statement: None,
         base2k,
         k,
         canonical: true,
@@ -667,6 +672,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> GGLWE<D, W, Rg> {
         let data = self.data.at(row, col);
         GLWE {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: None,
             base2k: self.base2k,
             k: self.k(),
             canonical: true,
@@ -684,6 +690,7 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> GGLWE<D, W, Rg> {
         self.noise = None;
         GLWE {
             noise: None,
+            statement: None,
             base2k,
             k,
             canonical: true,

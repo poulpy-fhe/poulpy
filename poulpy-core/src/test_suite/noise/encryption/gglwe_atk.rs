@@ -179,7 +179,7 @@ pub fn test_gglwe_automorphism_key_compressed_encrypt_sk<BE: crate::test_suite::
                 &mut atk_compressed,
                 p,
                 &sk,
-                seed_xa,
+                seed_xa.into(),
                 &mut source_xe,
                 &mut poisoned_scratch::<BE>(module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&atk_infos)).borrow(),
             );

@@ -4,7 +4,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::{api::MHEGLWEPublicKeyProtocol, layouts::MHEGLWEPublicKeyShareOwned, oep::MHEGLWEPublicKeyProtocolImpl};
@@ -21,7 +21,7 @@ impl<BE: Backend + MHEGLWEPublicKeyProtocolImpl> MHEGLWEPublicKeyProtocol<BE> fo
         &self,
         res: &mut MHEGLWEPublicKeyShareOwned<BE>,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

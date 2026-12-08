@@ -13,6 +13,7 @@ It builds function-specific plans and circuits on Poulpy's reusable approximatio
 - Special functions: `tgamma`, `lgamma`, `j0`, `j1`, `jn`, `y0`, `y1`, and `yn`.
 - Comparison: `fabs`, `fdim`, `copysign`, `fmax`, `fmin`, predicates, selection, and clamp.
 - Packed operations: sum, `fmax` and `fmin` reductions, and `softmax`.
+- Division and interval normalization: `ckks_div` (`CKKSDivSqrtOps`) and `ckks_interval_normalization_assign` (`CKKSInverseDomainOps`).
 
 Function names follow `libm` when the usual meaning can be implemented sensibly with approximate encrypted arithmetic.
 Every operation serves both rings: the standard ring, whose `n/2` slots are complex, and the conjugate-invariant ring, whose `n` slots are real.
@@ -57,7 +58,8 @@ cargo test -p poulpy-cpu-portable --lib --profile ci --features enable-ckks -- l
 
 ## Benchmark
 
-The `exp`, `log`, and `pow` workloads live in `poulpy-bench` (`poulpy_bench::libm::suites`), whose full, standard and light tiers the tier binaries of each backend crate register on its NTT backend.
+The `exp`, `log`, and `pow` workloads live in `poulpy_bench::libm::suites`.
+The NTT benchmark binaries in `poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, and `poulpy-cpu-arm` register the full, standard, and light tiers.
 
 ```sh
 cargo bench -p poulpy-cpu-portable --bench light --features enable-ckks,enable-bin-fhe -- libm

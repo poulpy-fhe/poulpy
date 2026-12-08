@@ -29,7 +29,6 @@ poulpy-mhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-hal = {workspace = true}
 bytemuck = {workspace = true}
-rand = {workspace = true}
 rand_distr = {workspace = true}
 
 [lib]

@@ -4,6 +4,11 @@ fn ntt4x30_neon_bootstrapping_plan_keys_match_context() {
 }
 
 #[test]
+fn ntt4x30_neon_bootstrapping_key_set_serialization() {
+    poulpy_ckks::test_suite::presets::test_bootstrapping_key_set_serialization::<crate::NTT4x30Neon>();
+}
+
+#[test]
 fn ntt4x30_neon_small_s2c_preset_meets_precision() {
     poulpy_ckks::test_suite::presets::small_s2c_preset_meets_precision::<crate::NTT4x30Neon>();
 }
@@ -194,7 +199,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_fft64neon_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::FFT64Neon,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
@@ -261,7 +266,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ntt4x30neon_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::NTT4x30Neon,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
@@ -427,7 +432,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_fft64neon_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::FFT64Neon,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
@@ -452,7 +457,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ntt4x30neon_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::NTT4x30Neon,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
 }
@@ -554,7 +559,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_fft64neon_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::FFT64Neon,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
@@ -602,7 +607,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30neon_encryption,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::NTT4x30Neon,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
@@ -727,7 +732,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_fft64neon_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::FFT64Neon,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },
@@ -750,7 +755,7 @@ poulpy_ckks::ckks_parity_test_suite! {
 
 poulpy_ckks::ckks_encryption_parity_test_suite! {
     mod ckks_parity_ci_ntt4x30neon_encryption_rank2,
-    backend_ref = poulpy_cpu_portable::test_suite::ControlledSamplingFFT64Portable,
+    backend_ref = poulpy_cpu_portable::FFT64Portable,
     backend_test = crate::NTT4x30Neon,
     ring = ::poulpy_hal::layouts::ConjugateInvariant,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, rank: 2, base2k: 12, ..poulpy_ckks::test_suite::BASE19_PARAMS_F64 },

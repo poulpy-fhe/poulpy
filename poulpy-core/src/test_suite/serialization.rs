@@ -9,6 +9,7 @@ use poulpy_hal::{
 };
 
 use crate::dist::Distribution;
+use crate::layouts::Statement;
 use crate::layouts::{
     Base2K, Degree, Dnum, GGLWE, GGSW, GLWE, GLWEAutomorphismKey, GLWEInfos, GLWEPublicKey, GLWESwitchingKey, GLWETensorKey,
     GLWEToLWEKey, GetGaloisElement, LWE, LWEInfos, LWESwitchingKey, LWEToGLWEKey, Rank, SetGaloisElement, TorusPrecision,
@@ -244,6 +245,14 @@ where
             ),
         )
     };
+    // Only the written ciphertext carries a statement: the round trip gives it to the receiver.
+    let statement = Statement::from(&b"statement"[..]);
+    glwe[0].set_statement(Some(statement.clone()));
+    glwe_c[0].set_statement(Some(statement.clone()));
+    lwe[0].set_statement(Some(statement.clone()));
+    lwe_c[0].set_statement(Some(statement.clone()));
+    ggsw[0].set_statement(Some(statement.clone()));
+    ggsw_c[0].set_statement(Some(statement));
     for value in &mut glwe {
         value.noise = metadata(RANK.as_usize());
     }
@@ -316,15 +325,21 @@ where
     let mut none_prefix = Vec::new();
     ComponentNoise::write_optional(None, &mut none_prefix).unwrap();
     for (invalid_rank, partial_next_field) in [(0u32, false), (0, true), (u32::MAX, false), (u32::MAX, true)] {
+        // A ciphertext stores its statement, none here, after the noise metadata; a key has no such field.
         let mut glwe_header = none_prefix.clone();
+        glwe_header.extend(0u64.to_le_bytes());
         glwe_header.extend(BASE2K.0.to_le_bytes());
+        glwe_header.extend(K.0.to_le_bytes());
         glwe_header.extend(invalid_rank.to_le_bytes());
         let mut gadget_header = none_prefix.clone();
-        gadget_header.extend(K_KEY_AUX.0.to_le_bytes());
-        gadget_header.extend(BASE2K.0.to_le_bytes());
-        gadget_header.extend(DSIZE.0.to_le_bytes());
+        gadget_header.extend(0u64.to_le_bytes());
+        let mut gglwe_header = none_prefix.clone();
+        for header in [&mut gadget_header, &mut gglwe_header] {
+            header.extend(K_KEY_AUX.0.to_le_bytes());
+            header.extend(BASE2K.0.to_le_bytes());
+            header.extend(DSIZE.0.to_le_bytes());
+        }
         // A GGLWE stores its row offset after the digit width.
-        let mut gglwe_header = gadget_header.clone();
         gglwe_header.extend(0u32.to_le_bytes());
         gadget_header.extend(invalid_rank.to_le_bytes());
         gglwe_header.extend(invalid_rank.to_le_bytes());
@@ -340,7 +355,10 @@ where
     // Zero degree makes the advertised byte length zero even with enormous
     // column counts. Reject the header before it replaces the trusted shape.
     let mut glwe_header = none_prefix.clone();
+    // No statement.
+    glwe_header.extend(0u64.to_le_bytes());
     glwe_header.extend(BASE2K.0.to_le_bytes());
+    glwe_header.extend(K.0.to_le_bytes());
     // Unset plaintext metadata.
     glwe_header.push(0);
     glwe_header.push(Standard::WIRE_TAG);
@@ -349,9 +367,13 @@ where
     }
     test_reused_reader_shape_bound(glwe[1].clone(), &glwe_header);
     let mut gadget_header = none_prefix.clone();
-    gadget_header.extend(BASE2K.0.to_le_bytes());
-    gadget_header.extend(DSIZE.0.to_le_bytes());
-    let mut gglwe_header = gadget_header.clone();
+    // No statement.
+    gadget_header.extend(0u64.to_le_bytes());
+    let mut gglwe_header = none_prefix.clone();
+    for header in [&mut gadget_header, &mut gglwe_header] {
+        header.extend(BASE2K.0.to_le_bytes());
+        header.extend(DSIZE.0.to_le_bytes());
+    }
     gglwe_header.extend(0u32.to_le_bytes());
     gadget_header.extend(K_KEY_AUX.0.to_le_bytes());
     gglwe_header.extend(K_KEY_AUX.0.to_le_bytes());

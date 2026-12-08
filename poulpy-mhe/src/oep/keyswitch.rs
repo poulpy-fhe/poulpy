@@ -108,7 +108,8 @@ pub unsafe trait MHEGLWEPublicKeyswitchProtocolImpl: Backend {
     /// Panics unless `mask` is canonical and has the module's degree, `res` has
     /// the mask's layout, `sk_in` has the mask's degree and rank, `pk_out` has
     /// the share's degree, radix and rank, is at least as precise and has a
-    /// consistent secret provenance, and `flood` is valid, all before any draw.
+    /// samplable nonzero distribution consistent with its secret provenance,
+    /// and `flood` is valid, all before any draw.
     #[allow(clippy::too_many_arguments)]
     fn mhe_glwe_public_keyswitch_share_gen<C, S, K>(
         module: &Module<Self>,

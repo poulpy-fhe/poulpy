@@ -3,6 +3,7 @@ use poulpy_hal::layouts::{
     Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, VecZnx, VecZnxToBackendMut, VecZnxToBackendRef,
     WriterTo, vec_znx_alloc_zeroed,
 };
+use poulpy_hal::source::PublicSeed;
 
 use crate::layouts::{
     Base2K, Degree, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, LWEInfos, Rank, SetGLWEPlaintextInfos, TorusPrecision,
@@ -21,12 +22,26 @@ use std::ops::{Deref, DerefMut};
 #[derive(PartialEq, Eq, Clone)]
 pub struct GLWECompressed<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) noise: Option<crate::ComponentNoise>,
+    pub(crate) statement: Option<crate::layouts::Statement>,
     pub(crate) data: VecZnx<D, W, Rg>,
     pub(crate) k: TorusPrecision,
     pub(crate) base2k: Base2K,
     pub(crate) rank: Rank,
-    pub(crate) seed: [u8; 32],
+    pub(crate) seed: PublicSeed,
     pub(crate) plaintext_meta: Option<GLWEPlaintextMeta>,
+}
+
+impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressed<D, W, Rg> {
+    /// The statement this ciphertext carries, `None` for none.
+    pub fn statement(&self) -> Option<&crate::layouts::Statement> {
+        self.statement.as_ref()
+    }
+
+    /// Sets the statement this ciphertext carries, which stays until the next mutable access to the ciphertext. An
+    /// empty statement is stored as `None`.
+    pub fn set_statement(&mut self, statement: Option<crate::layouts::Statement>) {
+        self.statement = crate::layouts::Statement::stored(statement)
+    }
 }
 
 pub type GLWECompressedBackendRef<'a, BE, Rg = Standard> =
@@ -143,18 +158,18 @@ impl<BE: Backend, Rg: Ring> GLWEInfos for GLWECompressedViewMut<'_, BE, Rg> {
 /// Provides mutable access to the PRNG seed of a compressed GLWE.
 pub trait GLWECompressedSeedMut {
     /// Returns a mutable reference to the 32-byte PRNG seed.
-    fn seed_mut(&mut self) -> &mut [u8; 32];
+    fn seed_mut(&mut self) -> &mut PublicSeed;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressedSeedMut for GLWECompressed<D, W, Rg> {
-    fn seed_mut(&mut self) -> &mut [u8; 32] {
+    fn seed_mut(&mut self) -> &mut PublicSeed {
         &mut self.seed
     }
 }
 
 /// Writes the view's copy: the seed of the entry it views is written on its owner.
 impl<BE: Backend, Rg: Ring> GLWECompressedSeedMut for GLWECompressedViewMut<'_, BE, Rg> {
-    fn seed_mut(&mut self) -> &mut [u8; 32] {
+    fn seed_mut(&mut self) -> &mut PublicSeed {
         &mut self.inner.seed
     }
 }
@@ -162,23 +177,23 @@ impl<BE: Backend, Rg: Ring> GLWECompressedSeedMut for GLWECompressedViewMut<'_, 
 /// Provides read access to the PRNG seed of a compressed GLWE.
 pub trait GLWECompressedSeed {
     /// Returns a reference to the 32-byte PRNG seed.
-    fn seed(&self) -> &[u8; 32];
+    fn seed(&self) -> &PublicSeed;
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressedSeed for GLWECompressed<D, W, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.seed
     }
 }
 
 impl<BE: Backend, Rg: Ring> GLWECompressedSeed for GLWECompressedViewRef<'_, BE, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.inner.seed
     }
 }
 
 impl<BE: Backend, Rg: Ring> GLWECompressedSeed for GLWECompressedViewMut<'_, BE, Rg> {
-    fn seed(&self) -> &[u8; 32] {
+    fn seed(&self) -> &PublicSeed {
         &self.inner.seed
     }
 }
@@ -237,6 +252,7 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressed<D, W, Rg> {
     /// Returns a mutable reference to the underlying [`VecZnx`] storage.
     pub fn data_mut(&mut self) -> &mut VecZnx<D, W, Rg> {
         self.noise = None;
+        self.statement = None;
         &mut self.data
     }
 }
@@ -249,7 +265,7 @@ impl<D: HostDataRef, W: ZnxWord, Rg: Ring> fmt::Display for GLWECompressed<D, W,
             self.base2k(),
             self.k(),
             self.rank(),
-            self.seed,
+            self.seed.as_bytes(),
             self.data
         )
     }
@@ -272,11 +288,12 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressed<D, W, Rg> {
         let size: usize = k.0.div_ceil(base2k.0) as usize;
         GLWECompressed {
             noise: None,
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(n.into(), 1, size),
             base2k,
             k,
             rank,
-            seed: [0u8; 32],
+            seed: PublicSeed::from([0u8; 32]),
             plaintext_meta: None,
         }
     }
@@ -295,12 +312,17 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWECompressed<D, W, Rg> {
     }
 }
 
-/// Deserializes the metadata (base2k, rank, seed, plaintext) followed by the stored data.
+/// Deserializes the metadata (statement, base2k, k, rank, seed, plaintext) followed by the stored data. A stream of
+/// fewer limbs than its `k` needs is [`std::io::ErrorKind::InvalidData`], refused before its limbs.
 impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWECompressed<D, W, Rg> {
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.noise = None;
+        self.statement = None;
         let noise = crate::ComponentNoise::read_optional(reader, self.rank.as_usize() + 1)?;
+        let statement = crate::layouts::Statement::read_optional(reader)?;
         let base2k = Base2K(reader.read_u32::<LittleEndian>()?);
+        let k = TorusPrecision(reader.read_u32::<LittleEndian>()?);
+        let live = crate::layouts::serialized_live_limbs(base2k, k)?;
         let rank = Rank(reader.read_u32::<LittleEndian>()?);
         if rank != self.rank {
             return Err(crate::layouts::invalid_serialized_shape());
@@ -308,27 +330,33 @@ impl<D: HostDataMut, W: ZnxWord, Rg: Ring> ReaderFrom for GLWECompressed<D, W, R
         let mut seed = [0u8; 32];
         reader.read_exact(&mut seed)?;
         let plaintext_meta = GLWEPlaintextMeta::read_from(reader)?;
-        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, None, 1, None)?;
+        crate::layouts::read_vec_znx_with_shape(&mut self.data, reader, None, 1, None, live)?;
         if let Some(meta) = plaintext_meta {
             meta.validate_degree::<Rg>(self.data.n())?;
         }
         crate::layouts::validate_noise_components(noise.as_ref(), self.rank.as_usize() + 1)?;
         self.base2k = base2k;
-        self.seed = seed;
+        self.k = k;
+        self.seed = seed.into();
         self.noise = noise;
+        self.statement = statement;
         self.plaintext_meta = plaintext_meta;
         Ok(())
     }
 }
 
-/// Serializes the metadata (base2k, rank, seed, plaintext) followed by the stored data.
+/// Serializes the metadata (statement, base2k, k, rank, seed, plaintext) followed by the stored data. A `k` past the
+/// limbs is [`std::io::ErrorKind::InvalidInput`], refused before any write.
 impl<D: HostDataRef, W: ZnxWord, Rg: Ring> WriterTo for GLWECompressed<D, W, Rg> {
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
+        crate::layouts::validate_writable_precision(self.base2k, self.k, self.data.size())?;
         crate::layouts::validate_noise_components(self.noise.as_ref(), self.rank.as_usize() + 1)?;
         crate::ComponentNoise::write_optional(self.noise.as_ref(), writer)?;
+        crate::layouts::Statement::write_optional(self.statement.as_ref(), writer)?;
         writer.write_u32::<LittleEndian>(self.base2k.into())?;
+        writer.write_u32::<LittleEndian>(self.k.into())?;
         writer.write_u32::<LittleEndian>(self.rank.into())?;
-        writer.write_all(&self.seed)?;
+        writer.write_all(self.seed.as_bytes())?;
         GLWEPlaintextMeta::write_to(&self.plaintext_meta, writer)?;
         self.data.write_to(writer)
     }
@@ -342,6 +370,7 @@ impl<BE: Backend, Rg: Ring> GLWECompressedToBackendRef<BE, Rg> for GLWECompresse
     fn to_backend_ref(&self) -> GLWECompressedBackendRef<'_, BE, Rg> {
         GLWECompressed {
             noise: crate::layouts::LWEInfos::noise(&self),
+            statement: self.statement.clone(),
             seed: self.seed,
             plaintext_meta: self.plaintext_meta,
             k: self.k,
@@ -356,6 +385,7 @@ impl<BE: Backend, Rg: Ring> GLWECompressedToBackendRef<BE, Rg> for GLWECompresse
     fn to_backend_ref(&self) -> GLWECompressedBackendRef<'_, BE, Rg> {
         GLWECompressed {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             seed: self.inner.seed,
             plaintext_meta: self.inner.plaintext_meta,
             k: self.k,
@@ -370,6 +400,7 @@ impl<BE: Backend, Rg: Ring> GLWECompressedToBackendRef<BE, Rg> for GLWECompresse
     fn to_backend_ref(&self) -> GLWECompressedBackendRef<'_, BE, Rg> {
         GLWECompressed {
             noise: crate::layouts::LWEInfos::noise(&self.inner),
+            statement: self.inner.statement.clone(),
             seed: self.inner.seed,
             plaintext_meta: self.inner.plaintext_meta,
             k: self.k,
@@ -395,8 +426,10 @@ impl<BE: Backend, Rg: Ring> GLWECompressedToBackendMut<BE, Rg> for GLWECompresse
 
     fn to_backend_mut(&mut self) -> GLWECompressedBackendMut<'_, BE, Rg> {
         self.noise = None;
+        self.statement = None;
         GLWECompressed {
             noise: None,
+            statement: None,
             seed: self.seed,
             plaintext_meta: self.plaintext_meta,
             k: self.k,
@@ -414,8 +447,10 @@ impl<BE: Backend, Rg: Ring> GLWECompressedToBackendMut<BE, Rg> for GLWECompresse
 
     fn to_backend_mut(&mut self) -> GLWECompressedBackendMut<'_, BE, Rg> {
         self.inner.noise = None;
+        self.inner.statement = None;
         GLWECompressed {
             noise: None,
+            statement: None,
             seed: self.inner.seed,
             plaintext_meta: self.inner.plaintext_meta,
             k: self.inner.k,
@@ -434,6 +469,44 @@ mod tests {
         GLWECompressedAlloc, TorusPrecision,
         glwe::tests::{assert_accepts_larger_serialized_degree, assert_rejects_sparsity_exceeding_serialized_degree, layout},
     };
+
+    #[test]
+    fn compressed_glwe_reader_takes_the_precision_of_the_stream() {
+        use crate::layouts::LWEInfos;
+        use poulpy_hal::layouts::{ReaderFrom, WriterTo};
+
+        let module = Module::<HostBytesBackend>::new(64);
+        let source = module.glwe_compressed_alloc_from_infos::<_, Standard>(&layout(64, 16));
+        let mut receiver = module.glwe_compressed_alloc_from_infos::<_, Standard>(&layout(64, 32));
+        let mut bytes = Vec::new();
+        source.write_to(&mut bytes).unwrap();
+        receiver.read_from(&mut bytes.as_slice()).unwrap();
+        assert_eq!(receiver.k(), TorusPrecision(16));
+        let mut back = Vec::new();
+        receiver.write_to(&mut back).unwrap();
+        assert!(back == bytes);
+
+        // One limb at radix 16 holds at most `k = 16`: the statement, eight bytes for none, then `base2k`, then `k`.
+        let mut noise = Vec::new();
+        crate::ComponentNoise::write_optional(None, &mut noise).unwrap();
+        let k = noise.len() + 12..noise.len() + 16;
+        assert_eq!(bytes[k.clone()], 16u32.to_le_bytes());
+        bytes[k].copy_from_slice(&17u32.to_le_bytes());
+        assert_eq!(
+            receiver.read_from(&mut bytes.as_slice()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(receiver.k(), TorusPrecision(16));
+
+        // The writer refuses that precision too, before any write.
+        receiver.k = TorusPrecision(17);
+        let mut bytes = Vec::new();
+        assert_eq!(
+            receiver.write_to(&mut bytes).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(bytes.is_empty());
+    }
 
     #[test]
     fn compressed_glwe_reader_accepts_sparsity_for_larger_serialized_degree() {

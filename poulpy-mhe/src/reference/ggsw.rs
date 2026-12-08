@@ -1,6 +1,6 @@
 use poulpy_core::{
-    ComponentNoise, FreshNoiseEstimate, GGLWECompressedEncryptSk, GLWEBytesOf, GLWEEncryptSk, GLWEFill, GLWEKeyswitch,
-    GLWENormalize, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
+    ComponentNoise, Distribution, FreshNoiseEstimate, GGLWECompressedEncryptSk, GLWEBytesOf, GLWEEncryptSk, GLWEFill,
+    GLWEKeyswitch, GLWENormalize, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::GLWESecretPreparedFactory,
     layouts::{
         GGLWECompressedSeed, GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWECompressedToBackendRef, GGLWEInfos,
@@ -18,7 +18,7 @@ use poulpy_hal::{
         vec_znx_backend_ref_from_mut,
     },
     oep::HalVecZnxImpl,
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::{MHEGGSWShareOwned, ggsw_share_part_layout};
@@ -35,7 +35,7 @@ pub trait MHEGGSWProtocolReference<BE: Backend> {
         pt: &P,
         sk: &S,
         u: &U,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -106,7 +106,7 @@ where
         pt: &P,
         sk: &S,
         u: &U,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -138,6 +138,10 @@ where
             u.rank() == rank,
             "invalid share: ephemeral secret rank differs from the secret's"
         );
+        assert!(
+            *u.to_backend_ref().dist() != Distribution::NONE,
+            "glwe secret distribution is NONE (have you prepared the key?)"
+        );
         let tmp_bytes: usize = self.mhe_ggsw_share_gen_tmp_bytes_reference(&*res);
         assert!(scratch.available() >= tmp_bytes, "invalid share: insufficient scratch");
         {
@@ -145,7 +149,7 @@ where
             let (dnum, k_digit, base2k) = (res.dnum().as_usize(), res.k_digit().as_usize(), res.base2k().as_usize());
             let circ = ggsw_share_part_layout(&*res, rank, rank);
             let k = circ.k().as_usize();
-            let mut seeds = Source::new(seed);
+            let mut seeds = Source::new(*seed.as_bytes());
             let (mut zero, scratch_1) = scratch.borrow().take_scalar_znx_scratch(n, r);
             let (mut mask, mut rest) = scratch_1.take_glwe_scratch(&circ);
             let mut cols = Vec::with_capacity(r);
@@ -155,18 +159,26 @@ where
                 rest = scratch;
             }
             let (mut row_pt, mut scratch_2) = rest.take_glwe_plaintext_scratch(&circ);
+            // First write, so its checks of `pt` and `sk` refuse on an untouched scratch.
+            self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_public_seed(), source_xe, &mut scratch_2);
             for col in 0..r {
                 self.vec_znx_zero(
                     &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
                     col,
                 );
             }
-            self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_seed(), source_xe, &mut scratch_2);
             for j in 0..r {
                 // Entry (row, i) of `circ_s[j]` encrypts zero under `sk` over row `i` of
                 // the gadget row's common mask matrix; entry (row, l) of `circ_u[j]`
                 // encrypts the message (at `l == j`, zero elsewhere) under `u` over its column `l`.
-                self.gglwe_compressed_encrypt_sk(&mut res.circ_s[j], &zero, sk, seeds.new_seed(), source_xe, &mut scratch_2);
+                self.gglwe_compressed_encrypt_sk(
+                    &mut res.circ_s[j],
+                    &zero,
+                    sk,
+                    seeds.new_public_seed(),
+                    source_xe,
+                    &mut scratch_2,
+                );
                 let (circ_u, circ_s) = (&mut res.circ_u[j], &res.circ_s[j]);
                 circ_u.seed_mut().copy_from_slice(circ_s.seed());
                 for row in 0..dnum {

@@ -1,28 +1,28 @@
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::{
     api::{
-        ScalarZnxAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDft, SvpPPolAlloc, SvpPPolPrepare,
-        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign,
-        VecZnxDftAlloc, VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
-        VmpApplyDftToDftTmpBytes,
+        ScalarZnxAlloc, ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDft, SvpPPolAlloc,
+        SvpPPolPrepare, VecZnxAddNoise, VecZnxBigAddNoise, VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigNormalize,
+        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VmpApplyDftToDftTmpBytes,
     },
     layouts::{
         Module, PrepareHint, ReaderFrom, Ring, ScratchOwned, SvpPPolToBackendMut, SvpPPolToBackendRef, ToOwnedDeep,
         VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, WriterTo, ZnxView,
         ZnxViewMut,
     },
-    source::Source,
+    source::{PublicSeed, Source},
     test_suite::{TestParams, scalar_znx_backend_mut, scalar_znx_backend_ref, vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
 use crate::api::GLWESecretSampling;
 use crate::test_suite::noise::glwe_noise_checked;
 use crate::test_suite::poisoned_scratch;
-use crate::test_suite::refusal::{assert_refusal, glwe_state};
+use crate::test_suite::refusal::{assert_refused_untouched, glwe_state};
 use crate::{
     GLWECompressedEncryptSk, GLWEDecompress, GLWEDecrypt, GLWEEncryptPk, GLWEEncryptPkSmudged, GLWEEncryptSk, GLWEFill,
     GLWENoise, GLWENormalize, GLWEPublicKeyCompressedGenerate, GLWEPublicKeyDecompress, GLWEPublicKeyGenerate, GLWESub,
-    GetDistribution, GetDistributionMut, Noise, ScalarZnxFillDistribution, VecZnxAddNoise, VecZnxBigAddNoise,
+    GetDistribution, GetDistributionMut, Noise,
     api::{GLWEPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
     dist::Distribution,
     encryption::DEFAULT_SIGMA_XE,
@@ -194,6 +194,10 @@ where
             "noise_have: {noise_have} > noise_want: {noise_want}"
         );
 
+        crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_noise_tmp_bytes(&glwe_infos), |scratch| {
+            glwe_noise_checked(module, &ct, &pt_want, &sk_prepared, scratch);
+        });
+
         // The products of the masks and the secret would reveal it from the scratch.
         crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos), |scratch| {
             module.glwe_encrypt_sk(&mut ct, &pt_want, &sk_prepared, &mut source_xe, &mut source_xa, scratch)
@@ -265,7 +269,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             &mut source_xa,
         );
 
-        let seed_xa: [u8; 32] = [1u8; 32];
+        let seed_xa: PublicSeed = [1u8; 32].into();
 
         module.glwe_compressed_encrypt_sk(
             &mut ct_compressed,
@@ -276,8 +280,13 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             &mut poisoned_scratch::<BE>(module.glwe_compressed_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
         );
 
+        // Decompression restores every metadata field, the statement included, over the destination's.
+        let statement = crate::layouts::Statement::from(&b"statement"[..]);
+        ct_compressed.set_statement(Some(statement.clone()));
         let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
+        ct.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
         module.glwe_decompress(&mut ct, &ct_compressed);
+        assert_eq!(ct.statement(), Some(&statement));
         assert_eq!(ct.noise(), ct_compressed.noise());
         assert_canonical(&ct);
         assert_eq!(
@@ -317,7 +326,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             ct_zero == ct_compressed,
             "zero encryption differs from encrypting a zero plaintext"
         );
-        assert_eq!(source_xe_have.new_seed(), source_xe_want.new_seed());
+        assert_eq!(source_xe_have.new_public_seed(), source_xe_want.new_public_seed());
     }
 }
 
@@ -391,7 +400,7 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            &mut Source::new([1u8; 32]),
+            &Source::new([1u8; 32]).new_private_seed(),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -568,12 +577,12 @@ where
                     let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_plaintext_alloc_from_infos(&glwe_infos);
 
-                    let mut role_source = || Source::new(trial_seeds.new_seed());
+                    let mut role_source = || Source::new(*trial_seeds.new_public_seed().as_bytes());
                     let mut source_xs = role_source();
                     let mut source_xe = role_source();
                     let mut source_xa = role_source();
                     let mut source_xu = role_source();
-                    let mask_seed = trial_seeds.new_seed();
+                    let mask_seed = trial_seeds.new_public_seed();
 
                     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                         module
@@ -765,13 +774,13 @@ pub fn test_glwe_encrypt_pk_rejects_imprecise_key<BE: crate::test_suite::noise::
         ct.canonical = false;
         let pt = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
         let pk = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
-        let mut scratch = poisoned_scratch::<BE>(module.glwe_encrypt_pk_tmp_bytes(&glwe_infos, &pk_layout));
-        let (mut source_xu, mut source_xe) = (Source::new([5u8; 32]), Source::new([6u8; 32]));
-        assert_refusal(&message, &mut ct, glwe_state::<BE, Rg>, |ct| {
-            module.glwe_encrypt_pk(ct, &pt, &pk, &mut source_xu, &mut source_xe, &mut scratch.borrow());
-        });
-        assert_source_unchanged(&mut source_xu, [5u8; 32]);
-        assert_source_unchanged(&mut source_xe, [6u8; 32]);
+        assert_refused_untouched(
+            &message,
+            module.glwe_encrypt_pk_tmp_bytes(&glwe_infos, &pk_layout),
+            &mut ct,
+            glwe_state::<BE, Rg>,
+            |ct, source_xu, source_xe, scratch| module.glwe_encrypt_pk(ct, &pt, &pk, source_xu, source_xe, scratch),
+        );
         assert!(!ct.is_canonical(), "{label} changed the canonical flag");
     }
 }
@@ -927,7 +936,12 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
             let mut u = module.scalar_znx_alloc(n, rank);
             let mut u_prepared = module.svp_ppol_alloc(n, rank, PrepareHint::Reuse);
             for l in 0..rank {
-                module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut u), l, *pk.dist(), &mut source_xu);
+                module.scalar_znx_fill_distribution(
+                    &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
+                    l,
+                    *pk.dist(),
+                    &source_xu.new_private_seed(),
+                );
                 module.svp_ppol_prepare(&mut u_prepared.to_backend_mut(), l, &scalar_znx_backend_ref::<BE, Rg>(&u), l);
             }
 
@@ -963,7 +977,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut big.to_backend_mut(),
                     0,
                     Noise::ENCRYPTION,
-                    &mut source_xe,
+                    &source_xe.new_private_seed(),
                 );
                 if col == 0 {
                     if size < pk.size() {
@@ -1136,25 +1150,12 @@ fn encrypt_zero_pk_with_ephemeral<BE: crate::test_suite::noise::TestBackend<Rg>,
     let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&infos);
     let mut pk: GLWEPublicKeyPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_public_key_prepared_alloc_from_infos(&infos);
     *pk.dist_mut() = dist;
-    let mut scratch = poisoned_scratch::<BE>(module.glwe_encrypt_pk_tmp_bytes(&infos, &infos));
-    let (mut source_xu, mut source_xe) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
-    assert_refusal(
+    assert_refused_untouched(
         "invalid public key: zero ephemeral distribution",
+        module.glwe_encrypt_pk_tmp_bytes(&infos, &infos),
         &mut ct,
         glwe_state::<BE, Rg>,
-        |ct| {
-            module.glwe_encrypt_zero_pk(ct, &pk, &mut source_xu, &mut source_xe, &mut scratch.borrow());
-        },
-    );
-    assert_source_unchanged(&mut source_xu, [7u8; 32]);
-    assert_source_unchanged(&mut source_xe, [8u8; 32]);
-}
-
-fn assert_source_unchanged(source: &mut Source, seed: [u8; 32]) {
-    assert_eq!(
-        source.next_u128(),
-        Source::new(seed).next_u128(),
-        "a refused call drew from its source"
+        |ct, source_xu, source_xe, scratch| module.glwe_encrypt_zero_pk(ct, &pk, source_xu, source_xe, scratch),
     );
 }
 

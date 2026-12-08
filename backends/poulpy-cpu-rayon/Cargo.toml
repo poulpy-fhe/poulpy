@@ -39,7 +39,7 @@ once_cell = {workspace = true}
 # Independent arithmetic for the blas parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
 # Shared test helpers and portable comparison backends.
-poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-test-suite"]}
+poulpy-cpu-portable = {workspace = true, features = ["enable-core"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}

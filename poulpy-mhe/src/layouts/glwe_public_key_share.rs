@@ -8,7 +8,10 @@ use poulpy_core::{
         compressed::{GLWEPublicKeyCompressedBackendMut, GLWEPublicKeyCompressedBackendRef},
     },
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord};
+use poulpy_hal::{
+    layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, WriterTo, ZnxWord},
+    source::PublicSeed,
+};
 
 pub type MHEGLWEPublicKeyShareOwned<BE> = MHEGLWEPublicKeyShare<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord>;
 
@@ -74,13 +77,13 @@ impl<D: Data, W: ZnxWord> GetDistributionMut for MHEGLWEPublicKeyShare<D, W> {
 }
 
 impl<D: Data, W: ZnxWord> GLWEPublicKeyCompressedSeed for MHEGLWEPublicKeyShare<D, W> {
-    fn seed(&self) -> &[[u8; 32]] {
+    fn seed(&self) -> &[PublicSeed] {
         self.key.seed()
     }
 }
 
 impl<D: Data, W: ZnxWord> GLWEPublicKeyCompressedSeedMut for MHEGLWEPublicKeyShare<D, W> {
-    fn seed_mut(&mut self) -> &mut [[u8; 32]] {
+    fn seed_mut(&mut self) -> &mut [PublicSeed] {
         self.key.seed_mut()
     }
 }

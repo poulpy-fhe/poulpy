@@ -284,6 +284,7 @@ where
     fn to_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -299,9 +300,12 @@ where
 {
     fn set_noise(&mut self, _: Option<crate::ComponentNoise>) {}
 
+    fn set_statement(&mut self, _: Option<crate::layouts::Statement>) {}
+
     fn to_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -322,6 +326,7 @@ impl<'b, BE: Backend + 'b, Rg: Ring> GLWEPlaintextReborrowBackendRef<BE, Rg> for
     fn reborrow_backend_ref(&self) -> GLWE<BE::BufRef<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -340,6 +345,7 @@ impl<'b, BE: Backend + 'b, Rg: Ring> GLWEPlaintextReborrowBackendMut<BE, Rg> for
     fn reborrow_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
         GLWE {
             noise: None,
+            statement: None,
             base2k: self.base2k,
             k: self.k,
             canonical: true,
@@ -359,6 +365,8 @@ impl<'b, BE: Backend + 'b, Rg: Ring> GLWEToBackendRef<BE, Rg> for &mut GLWEPlain
 
 impl<'b, BE: Backend + 'b, Rg: Ring> GLWEToBackendMut<BE, Rg> for &mut GLWEPlaintext<BE::BufMut<'b>, BE::ZnxWord, Rg> {
     fn set_noise(&mut self, _: Option<crate::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<crate::layouts::Statement>) {}
 
     fn to_backend_mut(&mut self) -> GLWE<BE::BufMut<'_>, BE::ZnxWord, Rg> {
         <GLWEPlaintext<BE::BufMut<'b>, BE::ZnxWord, Rg> as GLWEPlaintextReborrowBackendMut<BE, Rg>>::reborrow_backend_mut(*self)
@@ -382,5 +390,11 @@ impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPlaintext<D, W, Rg> {
 impl<D: Data, W: ZnxWord, Rg: Ring> GLWEPlaintext<D, W, Rg> {
     pub(crate) fn record_noise(&mut self, metadata: Option<crate::ComponentNoise>) {
         let _ = metadata;
+    }
+
+    pub(crate) fn record_statement(&mut self, _: Option<crate::layouts::Statement>) {}
+
+    pub(crate) fn recorded_statement(&self) -> Option<crate::layouts::Statement> {
+        None
     }
 }

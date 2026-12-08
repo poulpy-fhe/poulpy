@@ -92,7 +92,8 @@ The resident encoding contracts take backend scalar buffers. Host reference
 helpers carry their own host-access requirements; a native override does not
 inherit those bounds. Quantization rejects non-finite or out-of-range values
 before writing the plaintext, including when the scalar's integer casts would
-otherwise saturate.
+otherwise saturate, and on the full layout a coefficient the limbs of the
+plaintext do not hold: a plaintext holds integers, whatever its scale.
 
 ## Scratch
 
@@ -151,10 +152,10 @@ appropriate. Diagonals sit at the degree of their period on every backend, below
 a backend's minimum degree too, so their storage compares as is. The tested buffers remain opaque; the harness uses explicit
 transfers instead of `HostDataRef`/`HostDataMut` bounds.
 
-Encryption parity needs identical realized random draws. Matching seeds alone
-do not guarantee this when samplers differ. Supply matching streams or a
-controlled-sampling comparison adapter; retain the separate sampling contract
-tests and independent mathematical conformance suite.
+Encryption parity compares the pair on the same seeds: by the sampling laws of
+`poulpy-hal`, modules of the same PRNG draw the same values from a seed. The
+sampling tests of `poulpy-hal` and the independent mathematical conformance
+suite run separately.
 
 Register `ckks_determinism_test_suite!(mod <name>, backend = <type>)` for each
 backend type, adding `, f32` when the type encodes in `f32`. It checks the

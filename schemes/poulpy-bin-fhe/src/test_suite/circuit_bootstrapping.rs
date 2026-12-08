@@ -19,21 +19,20 @@ use crate::{
 
 use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_ggsw};
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
     GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
     api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
-        GGLWEToGGSWKeyLayout, GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos,
-        GLWEPlaintextAlloc, GLWESecretAlloc, LWEAlloc, LWELayout, LWEPlaintextAlloc, LWESecretAlloc, ModuleCoreAlloc,
-        SetGaloisElement,
+        GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWEPlaintextAlloc, GLWESecretAlloc,
+        GLWETensorKeyLayout, LWEAlloc, LWELayout, LWEPlaintextAlloc, LWESecretAlloc, ModuleCoreAlloc, SetGaloisElement,
     },
 };
 
 use poulpy_core::api::{GLWESecretSampling, LWESecretSampling};
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
 use poulpy_core::layouts::{
-    GGLWEToGGSWKeyAlloc, GGSW, GLWE, GLWEAutomorphismKeyAlloc, GLWEPlaintext, GLWESecret, LWE, LWEPlaintext, LWESecret,
+    GGSW, GLWE, GLWEAutomorphismKeyAlloc, GLWEPlaintext, GLWESecret, GLWETensorKeyAlloc, LWE, LWEPlaintext, LWESecret,
     prepared::{GGSWPrepared, GLWESecretPrepared},
 };
 
@@ -45,7 +44,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
     module: &M,
 ) where
     M: GLWEAutomorphismKeyAlloc
-        + GGLWEToGGSWKeyAlloc
+        + GLWETensorKeyAlloc
         + ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
@@ -123,7 +122,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
             rank: rank.into(),
             k_digit: a_base2ktk.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_glwe.into(),
             base2k: tsk_base2k.into(),
             dnum: rows_tsk.into(),
@@ -281,7 +280,7 @@ pub fn test_circuit_bootstrapping_to_constant<
     module: &M,
 ) where
     M: GLWEAutomorphismKeyAlloc
-        + GGLWEToGGSWKeyAlloc
+        + GLWETensorKeyAlloc
         + ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
@@ -359,7 +358,7 @@ pub fn test_circuit_bootstrapping_to_constant<
             rank: rank.into(),
             k_digit: a_base2ktk.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
+        tsk_layout: GLWETensorKeyLayout {
             n: n_glwe.into(),
             base2k: tsk_base2k.into(),
             dnum: rows_tsk.into(),
@@ -502,10 +501,11 @@ pub fn test_circuit_bootstrapping_to_constant<
     assert_eq!(pt_res.data().at(0, 0), pt_want);
 }
 
-/// The LWE secret of another dimension than the blind rotation key, then the GLWE secret of another degree than the
-/// blind rotation, automorphism and tensor keys, each refused before any write or draw; then an automorphism key of
-/// another Galois element than its entry's, refused by `read_from` before that key is read and by `write_to` before
-/// any write.
+/// Each refusal of the key encryption, on its full query poisoned and once one byte short, before any scratch write
+/// or draw: an LWE secret of another dimension than the blind rotation key, a GLWE secret of another degree than the
+/// blind rotation, automorphism and tensor keys, then of another rank than each key, an unset GLWE secret, an LWE
+/// secret of a distribution other than binary; then an automorphism key of another Galois element than its entry's,
+/// refused by `read_from` before that key is read and by `write_to` before any write.
 pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_hal::oep::HalModuleImpl,
     BRA: BlindRotationAlgo,
@@ -514,6 +514,7 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
 ) where
     poulpy_hal::layouts::Module<BE>: poulpy_hal::api::ModuleNew<BE>
         + CircuitBootstrappingKeyEncryptSk<BRA, BE>
+        + GLWESecretSampling<BE>
         + LWESecretSampling<BE>
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>
         + GLWESecretAlloc
@@ -521,54 +522,74 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
 {
     let n = module.n();
     let half = poulpy_hal::layouts::Module::<BE>::new((n / 2) as u64);
-    let layout = |n_brk: usize, n_atk: usize, n_tsk: usize| CircuitBootstrappingKeyLayout {
+    let shaped = |n: [usize; 3], rank: [usize; 3]| CircuitBootstrappingKeyLayout {
         brk_layout: BlindRotationKeyLayout {
-            n_glwe: n_brk.into(),
+            n_glwe: n[0].into(),
             n_lwe: 8_usize.into(),
             base2k: 13_usize.into(),
             dnum: 2_usize.into(),
             k_aux: 20_usize.into(),
-            rank: 1_usize.into(),
+            rank: rank[0].into(),
         },
         atk_layout: GLWEAutomorphismKeyLayout {
-            n: n_atk.into(),
+            n: n[1].into(),
             base2k: 11_usize.into(),
             dnum: 2_usize.into(),
             k_aux: 20_usize.into(),
-            rank: 1_usize.into(),
+            rank: rank[1].into(),
             k_digit: 11_usize.into(),
         },
-        tsk_layout: GGLWEToGGSWKeyLayout {
-            n: n_tsk.into(),
+        tsk_layout: GLWETensorKeyLayout {
+            n: n[2].into(),
             base2k: 12_usize.into(),
             dnum: 2_usize.into(),
             k_aux: 20_usize.into(),
             k_digit: 12_usize.into(),
-            rank: 1_usize.into(),
+            rank: rank[2].into(),
         },
     };
+    let layout = |n_brk: usize, n_atk: usize, n_tsk: usize| shaped([n_brk, n_atk, n_tsk], [1, 1, 1]);
     let mut source_xs = Source::new([1u8; 32]);
-    let mut sk_lwe = |n_lwe: usize| {
+    let mut sk_lwe = |n_lwe: usize, binary: bool| {
         let mut sk: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
-        module.lwe_secret_fill_binary_block(&mut sk, 1, &mut source_xs);
+        if binary {
+            module.lwe_secret_fill_binary_block(&mut sk, 1, &mut source_xs);
+        } else {
+            module.lwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
+        }
         sk
     };
-    let sk_full: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(1_usize.into());
+    let sk_unset: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(1_usize.into());
+    let mut sk_full: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(1_usize.into());
+    module.glwe_secret_fill_ternary_prob(&mut sk_full, 0.5, &mut Source::new([4u8; 32]));
     let sk_half: GLWESecret<AlignedBuf, i64> = half.glwe_secret_alloc(1_usize.into());
     let refusals = [
         "the LWE secret dimension differs from the blind rotation key's",
         "the GLWE secret degree differs from the blind rotation key's",
         "the GLWE secret degree differs from the automorphism key's",
         "the GLWE secret degree differs from the tensor key's",
+        "the GLWE secret rank differs from the blind rotation key's",
+        "the GLWE secret rank differs from the tensor key's",
+        "the GLWE secret rank differs from the automorphism key's",
+        "glwe secret distribution is NONE (have you prepared the key?)",
+        "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)",
+        "circuit_bootstrapping_key_encrypt_sk: insufficient scratch",
     ];
     for (case, message) in refusals.into_iter().enumerate() {
         let infos = match case {
             2 => layout(n, n / 2, n),
             3 => layout(n, n, n / 2),
+            4 => shaped([n; 3], [2, 1, 1]),
+            5 => shaped([n; 3], [1, 1, 2]),
+            6 => shaped([n; 3], [1, 2, 1]),
             _ => layout(n, n, n),
         };
-        let sk_lwe = sk_lwe(if case == 0 { 9 } else { 8 });
-        let sk_glwe = if case == 1 { &sk_half } else { &sk_full };
+        let sk_lwe = sk_lwe(if case == 0 { 9 } else { 8 }, case != 8);
+        let sk_glwe = match case {
+            1 => &sk_half,
+            0 | 2..=7 => &sk_unset,
+            _ => &sk_full,
+        };
         let mut res: CircuitBootstrappingKey<AlignedBuf, BRA, i64> = CircuitBootstrappingKey::alloc_from_infos(module, &infos);
         let bytes = |key: &CircuitBootstrappingKey<AlignedBuf, BRA, i64>| {
             let mut out = Vec::new();
@@ -578,15 +599,14 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
         let before = bytes(&res);
         let mut source_xe = Source::new([3u8; 32]);
         let mut source_xa = Source::new([2u8; 32]);
-        crate::test_suite::parity::assert_panics_with(message, || {
-            with_scratch::<BE, _>(0, |s| {
-                module.circuit_bootstrapping_key_encrypt_sk(&mut res, &sk_lwe, sk_glwe, &mut source_xe, &mut source_xa, s)
-            })
+        let query = module.circuit_bootstrapping_key_encrypt_sk_tmp_bytes(&infos) - usize::from(case == 9);
+        assert_refuses_before_scratch::<BE>(query, message, |s| {
+            module.circuit_bootstrapping_key_encrypt_sk(&mut res, &sk_lwe, sk_glwe, &mut source_xe, &mut source_xa, s)
         });
         assert!(bytes(&res) == before, "a refused key encryption changed its destination");
         assert!(
-            source_xe.new_seed() == Source::new([3u8; 32]).new_seed()
-                && source_xa.new_seed() == Source::new([2u8; 32]).new_seed(),
+            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
             "a refused key encryption drew from its sources"
         );
     }

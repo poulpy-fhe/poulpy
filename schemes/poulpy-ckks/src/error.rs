@@ -211,6 +211,9 @@ pub enum CKKSCompositionError {
         pt_log_delta: usize,
         pt_k: usize,
     },
+    /// A quantized coefficient does not fit the limbs of the plaintext it is encoded into, `encoded_k` bits of
+    /// balanced digits, which hold integers whatever the scale of the plaintext.
+    PlaintextCoefficientOverflow { op: &'static str, encoded_k: usize },
     /// A multiplication would consume more semantic precision than available.
     MultiplicationPrecisionUnderflow {
         op: &'static str,
@@ -325,6 +328,9 @@ impl fmt::Display for CKKSCompositionError {
                 "{op} cannot align plaintext with ciphertext: ct.log_budget + pt.log_delta = {} but plaintext precision is {pt_k} bits (ct.log_budget={ct_log_budget}, pt.log_delta={pt_log_delta})",
                 ct_log_budget + pt_log_delta
             ),
+            Self::PlaintextCoefficientOverflow { op, encoded_k } => {
+                write!(f, "{op} cannot encode a coefficient past the plaintext's {encoded_k} bits")
+            }
             Self::MultiplicationPrecisionUnderflow {
                 op,
                 lhs_log_budget,

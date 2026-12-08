@@ -116,6 +116,8 @@ where
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 /// Shared backend view of a [`GBFVPlaintext`]. Not implemented for a plain GLWE.
@@ -212,6 +214,8 @@ impl<'a, BE: Backend + 'a> GLWEToBackendMut<BE> for GBFVPlaintextViewMut<'a, BE>
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 impl<'a, BE: Backend + 'a> GBFVPlaintextToBackendRef<BE> for GBFVPlaintextViewMut<'a, BE> {}

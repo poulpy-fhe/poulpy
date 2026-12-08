@@ -299,31 +299,53 @@ backend_test_suite! {
     params = TestParams { size: 1<<12, base2k: 12, n: 8 },
     tests = {
         test_vec_znx_fill_uniform => poulpy_hal::test_suite::vec_znx::test_vec_znx_fill_uniform,
+        test_vec_znx_fill_uniform_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_fill_uniform_refusals,
     }
 }
 
-// Gated on `enable-core`, like `core_impl`, which implements the noise seam for both oracle backends.
-#[cfg(feature = "enable-core")]
 backend_test_suite! {
-    mod sampling_core,
+    mod sampling_ntt4x30,
     backend = crate::NTT4x30Oracle,
-    // the core suite computes at the module degree, no sweep
+    // the suite computes at the module degree, no sweep
     params = TestParams { size: 1<<12, base2k: 12, n: 1<<12 },
     tests = {
-        test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-        test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
     }
 }
 
-#[cfg(feature = "enable-core")]
 backend_test_suite! {
-    mod sampling_core_fft64,
+    mod sampling_fft64,
     backend = crate::FFT64Oracle,
-    // the core suite computes at the module degree, no sweep
+    // the suite computes at the module degree, no sweep
     params = TestParams { size: 1<<12, base2k: 17, n: 1<<12 },
     tests = {
-        test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-        test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
+    }
+}
+
+cross_backend_test_suite! {
+    mod sampling_reference,
+    backend_ref = crate::FFT64Oracle,
+    backend_test = crate::NTT4x30Oracle,
+    params = TestParams { size: 1<<11, base2k: 12, n: 1<<11 },
+    tests = {
+        test_scalar_znx_fill_distribution_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_matches_reference,
+        test_vec_znx_add_noise_matches_reference => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_matches_reference,
+        test_vec_znx_big_add_noise_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_matches_reference,
     }
 }
 
@@ -465,10 +487,10 @@ fn test_hal_serialization_fft64_oracle() {
 #[test]
 fn test_glwe_public_key_rank1_golden() {
     use poulpy_core::test_suite::noise::encryption::glwe_public_key_rank1_digests;
-    // Pins the discrete-Gaussian sampler and PNM3 component-noise wire format.
+    // Pins the sampling laws and the GLWE wire format, its PNM3 component-noise prefix included.
     // Digests cover the public key, encryption of a message, and encryption of zero.
-    const FFT64: [u64; 3] = [15537167979345724497, 17143805215839013793, 6271276207481509326];
-    const NTT4X30: [u64; 3] = [5636386933788356712, 16751601622991553911, 17358964228673048827];
+    const FFT64: [u64; 3] = [5693691926812900495, 2095378443450005815, 2622575100004223626];
+    const NTT4X30: [u64; 3] = [16868800551913771850, 1682256456772216380, 7442587779977680456];
     assert_eq!(
         (
             glwe_public_key_rank1_digests::<_, Standard>(&Module::<FFT64Oracle>::new(256), 17),
@@ -527,7 +549,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,
@@ -656,7 +677,6 @@ poulpy_core::core_parity_test_suite! {
         tensor_relinearize_decrypt => poulpy_core::test_suite::parity::test_tensor_relinearize_decrypt_parity,
         linear_transformation => poulpy_core::test_suite::parity::test_linear_transformation_parity,
         linear_transformation_powers_of_two => poulpy_core::test_suite::parity::test_linear_transformation_powers_of_two_parity,
-        sampling => poulpy_core::test_suite::sampling::test_sampling_contract,
         preparation => poulpy_core::test_suite::parity::test_preparation_contract,
         glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
         glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,

@@ -1,13 +1,13 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, Ring, ScalarZnx, ScratchOwned, ZnxViewMut},
     source::Source,
     test_suite::TestParams,
 };
 
+use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
-use crate::{Distribution, ScalarZnxFillDistribution};
 use crate::{
     GGSWCompressedEncryptSk, GGSWDecompress, GGSWEncryptPk, GGSWEncryptSk, GGSWNoise, GLWEPublicKeyGenerate,
     api::{GGSWPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
@@ -58,7 +58,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                &source_xs.new_private_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -89,6 +89,12 @@ where
                             <= noise_f(col)
                     )
                 }
+            }
+
+            if ct.dnum().as_usize() > 0 {
+                crate::test_suite::assert_wipes_scratch::<BE>(module.ggsw_noise_tmp_bytes(&ggsw_infos), |scratch| {
+                    ct.noise_stats(module, 0, ct.rank().as_usize(), &pt_scalar.to_ref(), &sk_prepared, scratch);
+                });
             }
         }
     }
@@ -142,7 +148,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                &source_xs.new_private_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -329,7 +335,7 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &mut source_xs,
+                &source_xs.new_private_seed(),
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -346,15 +352,19 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
                 &mut ct_compressed,
                 &pt_scalar,
                 &sk_prepared,
-                seed_xa,
+                seed_xa.into(),
                 &mut source_xe,
                 &mut poisoned_scratch::<BE>(module.ggsw_compressed_encrypt_sk_tmp_bytes(&ggsw_infos)).borrow(),
             );
 
             let noise_f = |_col_i: usize| -(ggsw_infos.k().as_usize() as f64) + DEFAULT_SIGMA_XE.log2() + 0.5;
 
+            let statement = crate::layouts::Statement::from(&b"statement"[..]);
+            ct_compressed.set_statement(Some(statement.clone()));
             let mut ct: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&ggsw_infos);
+            ct.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
             module.ggsw_decompress(&mut ct, &ct_compressed);
+            assert_eq!(ct.statement(), Some(&statement));
 
             for row in 0..ct.dnum().as_usize() {
                 for col in 0..ct.rank().as_usize() + 1 {

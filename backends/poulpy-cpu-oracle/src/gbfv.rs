@@ -191,5 +191,3 @@ macro_rules! impl_oracle_gbfv {
 
 impl_oracle_gbfv!(FFT64Oracle);
 impl_oracle_gbfv!(NTT4x30Oracle);
-// The reference of the encryption parity suite, which copies the tested backend's draws.
-impl_oracle_gbfv!(crate::test_suite::ControlledSamplingFFT64Oracle);

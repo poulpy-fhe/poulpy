@@ -23,8 +23,9 @@ use poulpy_hal::{
 };
 
 use super::fixtures::{
-    BASE2K, K, LOG_MESSAGE, PARTIES, SEEDS, Secret, assert_decrypts_to, assert_short_scratch_panics, bounded_integers,
-    encrypt_integers, ggsw_layout, glwe_layout_at, ideal_secret, secret_from_seed_at,
+    BASE2K, K, LOG_MESSAGE, PARTIES, SEEDS, Secret, UNSET_SECRET, assert_decrypts_to, assert_refuses_with,
+    assert_short_scratch_panics, bounded_integers, encrypt_integers, ggsw_layout, glwe_layout_at, ideal_secret,
+    secret_from_seed_at,
 };
 use crate::{
     MHEGLWESwitchingKeyShareAlloc,
@@ -93,7 +94,7 @@ where
     for (i, ((u, _), (sk, _))) in ephemerals.iter().zip(secrets).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new(trial_seed(60 + i as u8, trial));
-        module.mhe_glwe_switching_key_share_gen(dst, u, sk, trial_seed(2, trial), &mut source_xe, &mut scratch.borrow());
+        module.mhe_glwe_switching_key_share_gen(dst, u, sk, trial_seed(2, trial).into(), &mut source_xe, &mut scratch.borrow());
         if i > 0 {
             module.mhe_glwe_switching_key_share_aggregate(&mut acc, &share);
         }
@@ -164,7 +165,7 @@ where
         if i == 0 && trial == 0 {
             let before = dst.clone();
             assert_short_scratch_panics::<BE>(gen_bytes, "invalid share: insufficient scratch", |s| {
-                module.mhe_ggsw_share_gen(dst, m, sk, u, trial_seed(1, trial), &mut source_xe, s)
+                module.mhe_ggsw_share_gen(dst, m, sk, u, trial_seed(1, trial).into(), &mut source_xe, s)
             });
             assert!(*dst == before);
             assert_eq!(source_xe.next_i64(), Source::new(trial_seed(10, trial)).next_i64());
@@ -172,7 +173,7 @@ where
         }
         // The message and the secret-derived products would be left in the scratch.
         poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
-            module.mhe_ggsw_share_gen(dst, m, sk, u, trial_seed(1, trial), &mut source_xe, scratch)
+            module.mhe_ggsw_share_gen(dst, m, sk, u, trial_seed(1, trial).into(), &mut source_xe, scratch)
         });
         if i > 0 {
             module.mhe_ggsw_share_aggregate(&mut acc, &share);
@@ -438,7 +439,15 @@ where
         let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
         let mut source_xe = Source::new([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), |s| {
-            module.mhe_ggsw_share_gen(&mut share, &m, &secrets[i].1, &ephemerals[i].1, SEEDS[i], &mut source_xe, s)
+            module.mhe_ggsw_share_gen(
+                &mut share,
+                &m,
+                &secrets[i].1,
+                &ephemerals[i].1,
+                SEEDS[i].into(),
+                &mut source_xe,
+                s,
+            )
         });
         share
     });
@@ -464,11 +473,11 @@ where
     let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
     let before = share.clone();
     let mut source_xe = Source::new([10u8; 32]);
-    super::fixtures::assert_panics_with("invalid share: ephemeral secret rank differs from the secret's", || {
-        with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), |s| {
-            module.mhe_ggsw_share_gen(&mut share, &m, &secrets[0].1, &u.1, SEEDS[0], &mut source_xe, s)
-        })
-    });
+    assert_refuses_with::<BE>(
+        module.mhe_ggsw_share_gen_tmp_bytes(&layout),
+        "invalid share: ephemeral secret rank differs from the secret's",
+        |s| module.mhe_ggsw_share_gen(&mut share, &m, &secrets[0].1, &u.1, SEEDS[0].into(), &mut source_xe, s),
+    );
     assert!(share == before);
     assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
 }
@@ -524,8 +533,9 @@ where
     assert!(res == before);
 }
 
-/// Generating under a secret or ephemeral secret of another degree, or from a message of another degree or with more
-/// than one column, panics before any draw.
+/// Generating into a share of another degree than the module's, under a secret or ephemeral secret of another degree,
+/// from a message of another degree or with more than one column, or under a secret of another rank, panics before any
+/// draw.
 pub fn test_mhe_ggsw_share_gen_rejects_shape<BE>(module: &Module<BE>)
 where
     BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -543,28 +553,65 @@ where
     let small_module = Module::<BE>::new((module.n() / 2) as u64);
     let small_sk = small_module.glwe_secret_prepared_alloc(layout.rank);
     let small_u = small_module.glwe_secret_prepared_alloc(layout.rank);
+    let rank_one_sk = module.glwe_secret_prepared_alloc(Rank(1));
     let expected = [
+        "invalid share: degree differs from the module's",
         "invalid share: secret degree differs from the transcript's",
         "invalid share: ephemeral secret degree differs from the transcript's",
         "invalid share: message degree differs from the transcript's",
         "invalid share: message must have one column",
+        "invalid share: secret rank differs from the transcript's",
     ];
     for (case, expected) in expected.into_iter().enumerate() {
         let pt = module.scalar_znx_alloc(
-            if case == 2 { module.n() / 2 } else { module.n() },
-            if case == 3 { 2 } else { 1 },
+            if case == 3 { module.n() / 2 } else { module.n() },
+            if case == 4 { 2 } else { 1 },
         );
-        let sk = if case == 0 { &small_sk } else { &secrets[0].1 };
-        let u = if case == 1 { &small_u } else { &ephemerals[0].1 };
-        let mut pat = module.mhe_ggsw_share_alloc_from_infos(&layout);
+        let sk = match case {
+            1 => &small_sk,
+            5 => &rank_one_sk,
+            _ => &secrets[0].1,
+        };
+        let u = if case == 2 { &small_u } else { &ephemerals[0].1 };
+        let mut pat = if case == 0 {
+            small_module.mhe_ggsw_share_alloc_from_infos(&GGSWLayout {
+                n: small_module.n().into(),
+                ..layout
+            })
+        } else {
+            module.mhe_ggsw_share_alloc_from_infos(&layout)
+        };
         let before = pat.clone();
         let mut source_xe = Source::new([10u8; 32]);
-        super::fixtures::assert_panics_with(expected, || {
-            with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), |s| {
-                module.mhe_ggsw_share_gen(&mut pat, &pt, sk, u, SEEDS[0], &mut source_xe, s)
-            });
+        assert_refuses_with::<BE>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), expected, |s| {
+            module.mhe_ggsw_share_gen(&mut pat, &pt, sk, u, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(pat == before);
+        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+    }
+}
+
+/// Generating under an unset secret or ephemeral secret panics before any draw.
+pub fn test_mhe_ggsw_share_gen_rejects_unset_secret<BE>(module: &Module<BE>)
+where
+    BE: HostBackend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+    Module<BE>:
+        MHEGGSWShareAlloc<BE> + MHEGGSWProtocol<BE> + GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE> + ScalarZnxAlloc<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let layout = ggsw_layout(module);
+
+    let (secrets, ephemerals) = parties(module, layout.rank, 0);
+    let unset = module.glwe_secret_prepared_alloc(layout.rank);
+    let m: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
+    for (sk, u) in [(&unset, &ephemerals[0].1), (&secrets[0].1, &unset)] {
+        let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
+        let before = share.clone();
+        let mut source_xe = Source::new([10u8; 32]);
+        assert_refuses_with::<BE>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), UNSET_SECRET, |s| {
+            module.mhe_ggsw_share_gen(&mut share, &m, sk, u, SEEDS[0].into(), &mut source_xe, s)
+        });
+        assert!(share == before);
         assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
     }
 }

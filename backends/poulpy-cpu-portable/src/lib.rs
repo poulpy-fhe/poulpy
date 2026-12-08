@@ -141,7 +141,7 @@ pub mod source {
     pub use poulpy_hal::source::*;
 }
 
-pub use scalar_znx_fill::ScalarZnxFill;
+pub use scalar_znx_fill::scalar_znx_fill_distribution_portable;
 
 pub use fft64::FFT64Portable;
 pub use ntt4x30::{NTT4x30Portable, NTT4x30PortableHandle};
@@ -189,12 +189,6 @@ poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     crate::NTT4x30Portable,
     poulpy_ckks::test_suite::BASE52_PARAMS_F64
 );
-
-#[cfg(feature = "enable-ckks")]
-mod ckks_comparison;
-
-#[cfg(feature = "enable-gbfv")]
-mod gbfv_comparison;
 
 /// The names of this crate's backends before it was renamed from `poulpy-cpu-ref`.
 #[deprecated(note = "renamed to `FFT64Portable`")]

@@ -1,11 +1,11 @@
-//! Evaluation-key and gadget encryption compositions with controlled sampling.
+//! Evaluation-key and gadget encryption compositions on the same seeds.
 use super::encryption::{EncryptionParityBackend, Snapshot, assert_fresh_noise, secret, source_snapshot};
 use super::{ParityShapes, poisoned_scratch};
 use crate::oep::{LWEKeyDecompressionImpl, LWEKeyEncryptionImpl};
 use crate::{ComponentNoise, Distribution, GetDistributionMut, api::*, layouts::*};
 use poulpy_hal::{
     layouts::{Backend, DataView, DataViewMut, Module, Ring, ScalarZnx, Standard},
-    source::Source,
+    source::{PublicSeed, Source},
     test_suite::TestParams,
 };
 
@@ -58,11 +58,11 @@ fn ggsw_snapshot<B: Backend, G: GGSWToBackendRef<B, Rg> + GGSWInfos, Rg: Ring>(l
         bytes,
     }
 }
-fn seeds_snapshot(label: &'static str, seeds: &[[u8; 32]]) -> Snapshot {
+fn seeds_snapshot(label: &'static str, seeds: &[PublicSeed]) -> Snapshot {
     Snapshot {
         label,
         metadata: vec![seeds.len()],
-        bytes: seeds.concat(),
+        bytes: seeds.iter().flat_map(|seed| *seed.as_bytes()).collect(),
     }
 }
 fn scalar<B: EncryptionParityBackend<Rg>, Rg: Ring>(
@@ -136,7 +136,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.glwe_secret_prepare(&mut skp, &sk);
         let mut e = Source::new([149; 32]);
         let mut a = Source::new([151; 32]);
-        let seed = [157; 32];
+        let seed: PublicSeed = [157; 32].into();
         let mut result = Vec::new();
         let pt = scalar(module, n, rank);
         let mut out = module.gglwe_alloc_from_infos(&key);
@@ -363,52 +363,15 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         assert_eq!(tensor.noise(), compact.noise());
         result.push(gglwe_snapshot::<B, _, Rg>("glwe_tensor_key_compressed_encrypt_sk", &tensor));
         result.push(source_snapshot("tensor_compressed_sources", &mut e, &mut a));
-        let mut rows = module.gglwe_to_ggsw_key_alloc_from_infos(&key);
-        for row in &mut rows.keys {
-            poison_gglwe::<B, _, Rg>(row);
-        }
-        module.gglwe_to_ggsw_key_encrypt_sk(
-            &mut rows,
-            &sk,
-            &mut e,
-            &mut a,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_encrypt_sk_tmp_bytes(&key)).arena(),
-        );
-        for row in &rows.keys {
-            result.push(gglwe_snapshot::<B, _, Rg>("gglwe_to_ggsw_key_encrypt_sk", row));
-        }
-        result.push(source_snapshot("row_key_sources", &mut e, &mut a));
-        let mut compact = module.gglwe_to_ggsw_key_compressed_alloc_from_infos(&key);
-        for row in &mut compact.keys {
-            poison_compressed::<B, _, Rg>(row);
-        }
-        module.gglwe_to_ggsw_key_compressed_encrypt_sk(
-            &mut compact,
-            &sk,
-            seed,
-            &mut e,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_compressed_encrypt_sk_tmp_bytes(&key)).arena(),
-        );
-        for row in &compact.keys {
-            result.push(seeds_snapshot("row_key_compressed_seeds", &row.seed));
-        }
-        GGLWEToGGSWKeyToBackendMut::<B, Rg>::set_noise(&mut rows, None);
-        module.gglwe_to_ggsw_key_decompress(&mut rows, &compact);
-        assert!(compact.noise().is_some());
-        assert_eq!(rows.noise(), compact.noise());
-        let mut prepared_rows = module.gglwe_to_ggsw_key_prepared_alloc_from_infos(&rows);
+        let mut prepared_rows = module.gglwe_to_ggsw_key_prepared_alloc_from_infos(&tensor);
         module.gglwe_to_ggsw_key_prepare(
             &mut prepared_rows,
-            &rows,
-            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_prepare_tmp_bytes(&rows)).arena(),
+            &tensor,
+            &mut poisoned_scratch::<B>(module.gglwe_to_ggsw_key_prepare_tmp_bytes(&tensor)).arena(),
         );
-        for (prepared, plain) in prepared_rows.keys.iter().zip(&rows.keys) {
-            assert_eq!(prepared.noise(), plain.noise());
+        for prepared in &prepared_rows.keys {
+            assert_eq!(prepared.noise(), tensor.noise());
         }
-        for row in &rows.keys {
-            result.push(gglwe_snapshot::<B, _, Rg>("gglwe_to_ggsw_key_compressed_encrypt_sk", row));
-        }
-        result.push(source_snapshot("row_key_compressed_sources", &mut e, &mut a));
         result
     }
     let b = params.base2k.min(12);
@@ -469,7 +432,7 @@ where
                     B::copy_host_to_view(data, bytemuck::cast_slice(&words));
                 }
                 for (i, seed) in compact.0.key.seed.iter_mut().enumerate() {
-                    *seed = [(i + 17) as u8; 32];
+                    *seed = [(i + 17) as u8; 32].into();
                 }
                 let seeds = compact.0.key.seed.clone();
                 let mut out = module.$plain(&$infos);

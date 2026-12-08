@@ -7,10 +7,9 @@
 //!
 //! Arithmetic fixtures use arbitrary canonical coefficients to stress carries,
 //! widths and poisoned outputs. Mutation variants and each backend's advertised
-//! scratch are checked independently. Encryption tests require identical realized
-//! draws, using matching streams or an optional controlled-sampling adapter.
-//! Same-seed byte equality is not required by the sampling contract; distribution
-//! and source-consumption checks remain separate.
+//! scratch are checked independently. Encryption tests compare the pair on the
+//! same seeds, as [`core_encryption_parity_test_suite!`](crate::core_encryption_parity_test_suite)
+//! arranges.
 //!
 //! The [`super::noise`] suite additionally checks scheme noise bounds. Backend
 //! crates register these contract suites for their supported implementations.
@@ -36,7 +35,6 @@ macro_rules! assert_glwe_eq {
 
 mod automorphism;
 mod coarsened;
-pub mod controlled_sampling;
 mod conversion;
 mod digits;
 mod encryption;

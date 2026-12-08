@@ -1,12 +1,12 @@
 use poulpy_core::{
-    ComponentNoise, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWECompressedEncryptSk, GLWECopy, GLWEMaskInnerProduct,
-    GLWENormalize, GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext, VecZnxAddNoise,
+    ComponentNoise, Distribution, FreshNoiseEstimate, GLWEAdd, GLWEBytesOf, GLWECompressedEncryptSk, GLWECopy,
+    GLWEMaskInnerProduct, GLWENormalize, GLWEPlaintextBytesOf, GLWESub, GetDistribution, Noise, ScratchArenaTakeGLWEPlaintext,
     layouts::{GLWEInfos, GLWEMaskToBackendRef, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
-    api::{VecZnxAddAssign, VecZnxFillUniformSource},
+    api::{VecZnxAddAssign, VecZnxAddNoise, VecZnxFillUniformSource},
     layouts::{Backend, Module, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::layouts::{MHEGLWEEncToShareShareOwned, MHEGLWEShareToEncShareOwned};
@@ -124,7 +124,7 @@ where
                 GLWEToBackendMut::<BE>::to_backend_mut(public).data_mut(),
                 0,
                 flood,
-                source_smudge,
+                &source_smudge.new_private_seed(),
             );
             self.glwe_normalize_assign(public, &mut scratch_1);
         }
@@ -199,7 +199,7 @@ pub trait MHEGLWEShareToEncProtocolReference<BE: Backend> {
         res: &mut MHEGLWEShareToEncShareOwned<BE>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -227,7 +227,7 @@ where
         res: &mut MHEGLWEShareToEncShareOwned<BE>,
         secret: &P,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -246,6 +246,10 @@ where
         assert!(
             secret.rank().as_usize() == 0,
             "invalid share: additive share must have rank zero"
+        );
+        assert!(
+            *sk.to_backend_ref().dist() != Distribution::NONE,
+            "glwe secret distribution is NONE (have you prepared the key?)"
         );
         let infos = res.glwe_layout();
         // Encryption samples directly on the output's grid, down to its low bits.

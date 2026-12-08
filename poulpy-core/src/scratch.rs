@@ -80,6 +80,7 @@ pub trait ScratchArenaTakeLWE<'a, B: Backend>: ScratchArenaTakeVecZnx<'a, B> + S
         (
             LWEViewMut::from_inner(LWE {
                 noise: None,
+                statement: None,
                 base2k: infos.base2k(),
                 k: infos.k(),
                 body: body.into_inner(),
@@ -122,6 +123,7 @@ pub trait ScratchArenaTakeGLWE<'a, B: Backend>: ScratchArenaTakeVecZnx<'a, B> + 
         (
             GLWEViewMut::from_inner(GLWE {
                 noise: None,
+                statement: None,
                 k: infos.k(),
                 base2k: infos.base2k(),
                 canonical: false,
@@ -330,6 +332,7 @@ pub trait ScratchArenaTakeGGSW<'a, B: Backend>: ScratchArenaTakeMatZnx<'a, B> + 
         (
             GGSWViewMut::from_inner(GGSW {
                 noise: None,
+                statement: None,
                 k_aux: infos.k_aux(),
                 base2k: infos.base2k(),
                 k_digit: infos.k_digit(),

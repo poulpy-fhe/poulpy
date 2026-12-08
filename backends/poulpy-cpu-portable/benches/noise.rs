@@ -2,10 +2,11 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use poulpy_core::{Noise, VecZnxAddNoise};
 use poulpy_cpu_portable::FFT64Portable;
 use poulpy_hal::{
+    api::VecZnxAddNoise,
     layouts::{Module, VecZnxToBackendMut},
+    sampling::Noise,
     source::Source,
 };
 
@@ -18,6 +19,7 @@ fn noise(c: &mut Criterion) {
     group.throughput(Throughput::Elements(n as u64));
     for (name, noise) in [
         ("encryption", Noise::ENCRYPTION),
+        ("gaussian_table_bound_19", Noise::Gaussian { sigma: 3.2 }),
         ("gaussian_table_bound_60", Noise::Gaussian { sigma: 10.0 }),
         ("gaussian_rejection_bound_66", Noise::Gaussian { sigma: 11.0 }),
         ("gaussian_2_pow_128", Noise::Gaussian { sigma: 2f64.powi(128) }),
@@ -31,7 +33,7 @@ fn noise(c: &mut Criterion) {
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                     0,
                     noise,
-                    &mut source,
+                    &source.new_private_seed(),
                 );
                 black_box(&destination);
             })
@@ -45,7 +47,7 @@ fn noise(c: &mut Criterion) {
                 &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                 0,
                 Noise::ENCRYPTION,
-                &mut source,
+                &source.new_private_seed(),
             );
             black_box(&destination);
         })

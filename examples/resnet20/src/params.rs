@@ -24,7 +24,8 @@ const S2C_SCHEDULE_N16: &[(usize, usize)] = &[(4, 4), (5, 128), (6, 4096)];
 #[cfg(test)]
 pub(crate) const MERGED_COSETS: usize = 1 << S2C_SCHEDULE[S2C_SCHEDULE.len() - 1].0;
 
-/// Scale of the last SlotsToCoeffs factor, with the kernels folded in: the bits it spends.
+/// Scale of a convolution, the bits it spends: of the last SlotsToCoeffs factor with the kernels folded in, and of the
+/// first convolution's polynomials.
 pub(crate) const LOG_DELTA_W: usize = 20;
 
 /// Levels of the ReLU: its polynomial of degree 15.
@@ -91,7 +92,13 @@ impl Params {
         &self.layouts
     }
 
-    /// Width of the SlotsToCoeffs input.
+    /// The `k` of an encrypted image, the scale of the first convolution above a layer's output: a ciphertext read from
+    /// a stream in the place of [`Client::encrypt_image`](crate::Client::encrypt_image)'s is allocated at it.
+    pub fn image_k(&self) -> usize {
+        self.level0_k() + LOG_DELTA_W
+    }
+
+    /// The `k` of the SlotsToCoeffs input.
     pub(crate) fn in_k(&self) -> usize {
         self.preset.input_k()
     }
@@ -101,8 +108,9 @@ impl Params {
         self.preset.log_modulus()
     }
 
-    /// Width of the logits.
-    pub(crate) fn logits_k(&self) -> usize {
+    /// The `k` of the logits [`Server::infer`](crate::Server::infer) returns: a ciphertext read from a stream in their
+    /// place is allocated at it.
+    pub fn logits_k(&self) -> usize {
         self.level0_k() + LOG_LOGIT_RANGE
     }
 

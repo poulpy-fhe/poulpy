@@ -239,6 +239,10 @@ where
     fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
         GLWEToBackendMut::<BE, Rg>::set_noise(&mut self.inner, metadata);
     }
+
+    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+        GLWEToBackendMut::<BE, Rg>::set_statement(&mut self.inner, statement);
+    }
 }
 
 /// Backend-owned CKKS ciphertext: the backend's buffer type and its coefficient word.
@@ -394,6 +398,10 @@ impl<BE: Backend, Rg: Ring> GLWEToBackendMut<BE, Rg> for CKKSCiphertextViewMut<'
 
     fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
         GLWEToBackendMut::<BE, Rg>::set_noise(&mut self.inner, metadata);
+    }
+
+    fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+        GLWEToBackendMut::<BE, Rg>::set_statement(&mut self.inner, statement);
     }
 }
 

@@ -1,10 +1,14 @@
 use crate::{
     kernels::{noise::add_noise_portable, znx::znx_fill_uniform_portable},
-    layouts::{Backend, HostDataMut, Ring, VecZnxBackendMut, ZnxViewMut},
+    layouts::{Backend, HostDataMut, Module, Ring, VecZnxBackendMut, ZnxViewMut},
     source::Source,
 };
-use poulpy_core::Noise;
+use poulpy_hal::{prng::PRNG, sampling::Noise, source::PrivateSeed};
 
+/// Overwrites column `res_col` of `res` with digits of precision `k` at radix `base2k` drawn from `source`, and zeroes
+/// its limbs past `k`.
+///
+/// The caller has passed the arguments through [`check_fill_uniform`](poulpy_hal::sampling::check_fill_uniform).
 pub fn vec_znx_fill_uniform_portable<'r, BE, Rg: Ring>(
     base2k: usize,
     k: usize,
@@ -15,9 +19,7 @@ pub fn vec_znx_fill_uniform_portable<'r, BE, Rg: Ring>(
     BE: Backend<ZnxWord = i64>,
     BE::BufMut<'r>: HostDataMut,
 {
-    assert!(k != 0, "uniform sampling precision must be non-zero");
     let size = k.div_ceil(base2k);
-    assert!(size <= res.size(), "k ({k}) exceeds the allocation ({} limbs)", res.size());
 
     for j in 0..size {
         znx_fill_uniform_portable(base2k, res.at_mut(res_col, j), source)
@@ -34,16 +36,19 @@ pub fn vec_znx_fill_uniform_portable<'r, BE, Rg: Ring>(
     }
 }
 
-pub fn vec_znx_add_noise_portable<'r, BE, Rg: Ring>(
+/// Refuses through [`Noise::check_add`] before any write, then adds the draw of [`add_noise_portable`].
+pub fn vec_znx_add_noise_portable<'r, P: PRNG, BE, Rg: Ring>(
+    module: &Module<BE>,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'r, BE, Rg>,
     res_col: usize,
     noise: Noise,
-    source: &mut Source,
+    seed: &PrivateSeed,
 ) where
     BE: Backend<ZnxWord = i64>,
     BE::BufMut<'r>: HostDataMut,
 {
-    add_noise_portable(base2k, k, res, res_col, noise, source);
+    noise.check_add(module.n(), base2k, k, res, res_col);
+    add_noise_portable::<P, _>(base2k, k, res, res_col, noise, seed);
 }

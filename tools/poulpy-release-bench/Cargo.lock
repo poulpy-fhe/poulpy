@@ -3098,9 +3098,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-bench"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "criterion",
  "poulpy-bin-fhe",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-bin-fhe"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "byteorder",
  "itertools 0.15.0",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-blas"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-ckks"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "astro-float-num",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-arm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-avx"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3366,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-avx512"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "libc",
@@ -3382,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-cpu-portable"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3392,13 +3392,12 @@ dependencies = [
  "poulpy-core",
  "poulpy-hal",
  "rand 0.10.3",
- "rand_core 0.10.1",
  "rand_distr",
 ]
 
 [[package]]
 name = "poulpy-cpu-rayon"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "poulpy-blas",
@@ -3411,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-gpu-portable"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3427,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-hal"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3445,7 +3444,7 @@ dependencies = [
 
 [[package]]
 name = "poulpy-libm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "libm",

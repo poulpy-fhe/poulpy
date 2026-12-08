@@ -3,11 +3,10 @@ use poulpy_hal::layouts::{Backend, Ring, Standard};
 use crate::{
     GetDistribution, GetDistributionMut,
     layouts::{
-        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGLWEToGGSWKeyCompressedToBackendRef,
-        GGLWEToGGSWKeyToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut, GLWECompressedToBackendRef,
-        GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut, GLWESwitchingKeyDegrees,
-        GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef, LWEInfos, LWEToBackendMut,
-        SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
+        GGLWECompressedToBackendRef, GGLWEInfos, GGLWEToBackendMut, GGSWCompressedToBackendRef, GGSWInfos, GGSWToBackendMut,
+        GLWECompressedToBackendRef, GLWEInfos, GLWEPublicKeyCompressedToBackendRef, GLWEPublicKeyToBackendMut,
+        GLWESwitchingKeyDegrees, GLWESwitchingKeyDegreesMut, GLWEToBackendMut, GetGaloisElement, LWECompressedToBackendRef,
+        LWEInfos, LWEToBackendMut, SetBase2k, SetGLWEPlaintextInfos, SetGaloisElement,
     },
 };
 
@@ -119,14 +118,4 @@ pub trait LWEToGLWEKeyDecompress<BE: Backend> {
     where
         R: GGLWEToBackendMut<BE> + GGLWEInfos + GLWESwitchingKeyDegreesMut,
         O: GGLWECompressedToBackendRef<BE> + GGLWEInfos + GLWESwitchingKeyDegrees;
-}
-
-/// Decompresses a [`GGLWEToGGSWKeyCompressed`](crate::layouts::GGLWEToGGSWKeyCompressed) into an unprepared
-/// [`GGLWEToGGSWKey`](crate::layouts::GGLWEToGGSWKey).
-pub trait GGLWEToGGSWKeyDecompress<BE: Backend, Rg: Ring = Standard> {
-    /// Decompresses `other` into `res` by decompressing each GGLWE entry.
-    fn gglwe_to_ggsw_key_decompress<R, O>(&self, res: &mut R, other: &O)
-    where
-        R: GGLWEToGGSWKeyToBackendMut<BE, Rg>,
-        O: GGLWEToGGSWKeyCompressedToBackendRef<BE, Rg>;
 }

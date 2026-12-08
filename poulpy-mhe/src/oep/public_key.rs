@@ -6,7 +6,7 @@ use poulpy_core::{
 use poulpy_hal::{
     layouts::{Module, ScratchArena},
     oep::HalMatZnxImpl,
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use super::derived::public_key as derived;
@@ -36,7 +36,7 @@ pub unsafe trait MHEGLWEPublicKeyProtocolImpl: HalMatZnxImpl + EncryptionImpl {
         module: &Module<Self>,
         res: &mut MHEGLWEPublicKeyShareOwned<Self>,
         sk: &S,
-        seed: [u8; 32],
+        seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -92,7 +92,7 @@ macro_rules! impl_mhe_glwe_public_key_protocol_reference_full {
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &mut $crate::layouts::MHEGLWEPublicKeyShareOwned<$be>,
                 sk: &S,
-                seed: [u8; 32],
+                seed: ::poulpy_hal::source::PublicSeed,
                 source_xe: &mut ::poulpy_hal::source::Source,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
             ) where

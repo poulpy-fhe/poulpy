@@ -50,8 +50,8 @@ mod macros;
 mod diagonal_operand;
 mod diagonals;
 mod galois;
+mod galois_map;
 mod gglwe;
-mod gglwe_to_ggsw_key;
 mod ggsw;
 mod glwe;
 mod glwe_automorphism_key;
@@ -77,6 +77,7 @@ mod plaintext_meta;
 mod polynomial_evaluation;
 mod scalar_ring;
 mod scratch_views;
+mod statement;
 mod validation;
 
 pub mod compressed;
@@ -86,19 +87,18 @@ pub mod prepared;
 pub use self::compressed::GLWEToLWESwitchingKeyCompressed;
 pub use self::compressed::{
     GGLWECompressed, GGLWECompressedSeed, GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWECompressedToBackendRef,
-    GGLWEToGGSWKeyCompressed, GGLWEToGGSWKeyCompressedSeedMut, GGLWEToGGSWKeyCompressedToBackendMut,
-    GGLWEToGGSWKeyCompressedToBackendRef, GGSWCompressed, GGSWCompressedSeed, GGSWCompressedSeedMut, GGSWCompressedToBackendMut,
-    GGSWCompressedToBackendRef, GLWEAutomorphismKeyCompressed, GLWECompressed, GLWECompressedSeed, GLWECompressedSeedMut,
-    GLWECompressedToBackendMut, GLWECompressedToBackendRef, GLWEPublicKeyCompressed, GLWEPublicKeyCompressedSeed,
-    GLWEPublicKeyCompressedSeedMut, GLWEPublicKeyCompressedToBackendMut, GLWEPublicKeyCompressedToBackendRef,
-    GLWESwitchingKeyCompressed, GLWETensorKeyCompressed, GLWEToLWEKeyCompressed, LWECompressed, LWECompressedToBackendMut,
-    LWECompressedToBackendRef, LWESwitchingKeyCompressed, LWEToGLWEKeyCompressed,
+    GGSWCompressed, GGSWCompressedSeed, GGSWCompressedSeedMut, GGSWCompressedToBackendMut, GGSWCompressedToBackendRef,
+    GLWEAutomorphismKeyCompressed, GLWECompressed, GLWECompressedSeed, GLWECompressedSeedMut, GLWECompressedToBackendMut,
+    GLWECompressedToBackendRef, GLWEPublicKeyCompressed, GLWEPublicKeyCompressedSeed, GLWEPublicKeyCompressedSeedMut,
+    GLWEPublicKeyCompressedToBackendMut, GLWEPublicKeyCompressedToBackendRef, GLWESwitchingKeyCompressed,
+    GLWETensorKeyCompressed, GLWEToLWEKeyCompressed, LWECompressed, LWECompressedToBackendMut, LWECompressedToBackendRef,
+    LWESwitchingKeyCompressed, LWEToGLWEKeyCompressed,
 };
 pub use diagonal_operand::*;
 pub use diagonals::*;
 pub use galois::*;
+pub use galois_map::*;
 pub use gglwe::*;
-pub use gglwe_to_ggsw_key::*;
 pub use ggsw::*;
 pub use glwe::*;
 pub use glwe_automorphism_key::*;
@@ -127,6 +127,7 @@ pub use polynomial_evaluation::*;
 pub use prepared::*;
 pub use scalar_ring::*;
 pub use scratch_views::*;
+pub use statement::Statement;
 pub use validation::*;
 
 use std::{
@@ -243,6 +244,7 @@ impl<B: Backend> GLWEAlloc for Module<B> {
         let size = infos.k().as_usize().div_ceil(infos.base2k().as_usize());
         GLWE {
             noise: None,
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(infos.n().as_usize(), (infos.rank() + 1).as_usize(), size),
             k: infos.k(),
             base2k: infos.base2k(),
@@ -265,6 +267,7 @@ impl<B: Backend> GLWEAlloc for Module<B> {
         let cols = (rank + 1).as_usize();
         GLWE {
             noise: None,
+            statement: None,
             data: vec_znx_alloc_zeroed::<B, Rg>(n, cols, size),
             k: TorusPrecision((size * base2k.as_usize()) as u32),
             base2k,
@@ -361,6 +364,7 @@ impl<B: Backend> GGSWAlloc for Module<B> {
 
         GGSW {
             noise: None,
+            statement: None,
             data: MatZnx::from_data(
                 B::alloc_zeroed_bytes(B::mat_znx_bytes_of(
                     infos.n().as_usize(),
@@ -835,62 +839,6 @@ impl<B: Backend> GLWEToLWEKeyAlloc for Module<B> {
     }
 }
 
-/// Allocates [`GGLWEToGGSWKey`] layouts on a [`Module`].
-pub trait GGLWEToGGSWKeyAlloc: ModuleCoreAlloc {
-    fn gglwe_to_ggsw_key_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKey<Self::OwnedBuf, Self::ZnxWord, Rg>;
-
-    fn gglwe_to_ggsw_key_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKey<Self::OwnedBuf, Self::ZnxWord, Rg>;
-}
-
-impl<B: Backend> GGLWEToGGSWKeyAlloc for Module<B> {
-    fn gglwe_to_ggsw_key_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKey<B::OwnedBuf, B::ZnxWord, Rg> {
-        assert_eq!(
-            infos.rank_in(),
-            infos.rank_out(),
-            "rank_in != rank_out is not supported for GGLWEToGGSWKey"
-        );
-        GGLWEToGGSWKey {
-            keys: (0..infos.rank().as_usize())
-                .map(|_| self.gglwe_alloc_from_infos(infos))
-                .collect(),
-        }
-    }
-
-    fn gglwe_to_ggsw_key_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKey<B::OwnedBuf, B::ZnxWord, Rg> {
-        self.gglwe_to_ggsw_key_alloc_from_infos(&GGLWELayout {
-            n: self.ring_degree(),
-            base2k,
-            dnum,
-            k_aux,
-            rank_in: rank,
-            rank_out: rank,
-            k_digit,
-            k_offset: TorusPrecision(0),
-            stride: 1,
-        })
-    }
-}
-
 /// Allocates [`LWE`] layouts on a [`Module`].
 pub trait LWEAlloc: ModuleCoreAlloc {
     fn lwe_alloc_from_infos<A: LWEInfos, Rg: Ring>(&self, infos: &A) -> LWE<Self::OwnedBuf, Self::ZnxWord, Rg>;
@@ -904,6 +852,7 @@ impl<B: Backend> LWEAlloc for Module<B> {
         let n = infos.n().as_usize();
         LWE {
             noise: None,
+            statement: None,
             body: vec_znx_alloc_zeroed::<B, Rg>(1, 1, size),
             mask: vec_znx_alloc_zeroed::<B, Rg>(n, 1, size),
             base2k: infos.base2k(),
@@ -1497,43 +1446,6 @@ impl<B: Backend> LWESwitchingKeyCompressedAlloc for Module<B> {
     }
 }
 
-/// Allocates [`GGLWEToGGSWKeyCompressed`] layouts on a [`Module`].
-pub trait GGLWEToGGSWKeyCompressedAlloc: ModuleCoreCompressedAlloc {
-    fn gglwe_to_ggsw_key_compressed_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKeyCompressed<Self::OwnedBuf, Self::ZnxWord, Rg>;
-
-    fn gglwe_to_ggsw_key_compressed_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKeyCompressed<Self::OwnedBuf, Self::ZnxWord, Rg>;
-}
-
-impl<B: Backend> GGLWEToGGSWKeyCompressedAlloc for Module<B> {
-    fn gglwe_to_ggsw_key_compressed_alloc_from_infos<A: GGLWEInfos, Rg: Ring>(
-        &self,
-        infos: &A,
-    ) -> GGLWEToGGSWKeyCompressed<B::OwnedBuf, B::ZnxWord, Rg> {
-        GGLWEToGGSWKeyCompressed::alloc_from_infos::<B, _>(infos)
-    }
-
-    fn gglwe_to_ggsw_key_compressed_alloc<Rg: Ring>(
-        &self,
-        base2k: Base2K,
-        dnum: Dnum,
-        k_digit: TorusPrecision,
-        k_aux: TorusPrecision,
-        rank: Rank,
-    ) -> GGLWEToGGSWKeyCompressed<B::OwnedBuf, B::ZnxWord, Rg> {
-        GGLWEToGGSWKeyCompressed::alloc::<B>(self.ring_degree(), base2k, dnum, k_digit, k_aux, rank)
-    }
-}
-
 /// Newtype over `u32` with arithmetic and comparisons against same type and `u32`.
 /// Arithmetic is **saturating** (add/sub/mul) to avoid debug-overflow panics.
 macro_rules! newtype_u32 {
@@ -1718,6 +1630,37 @@ newtype_u32!(
     /// Wraps a [`u32`] with saturating arithmetic.
     Base2K
 );
+
+impl Base2K {
+    /// The count of balanced digits of this radix, of `1..=127` bits, in `value`, at least one: the fewest limbs that
+    /// hold it. [`i128::BITS`] when none does, the digits of base 2 holding no positive value.
+    ///
+    /// A balanced digit of radix `2^K` lies in `[-2^(K-1), 2^(K-1))`, so the values a count of limbs holds lean below
+    /// zero: two digits of 4 bits hold `[-136, 119]`, and the limbs that hold a magnitude hold its opposite.
+    ///
+    /// # Panics
+    ///
+    /// For a radix outside `1..=127` bits.
+    pub fn fewest_limbs(self, value: i128) -> usize {
+        self.assert_i128_digits();
+        let unused = i128::BITS - self.0;
+        let most = i128::BITS as usize;
+        let mut carry = value;
+        for limbs in 1..most {
+            let digit = (carry << unused) >> unused;
+            carry = carry.wrapping_sub(digit) >> self.0;
+            if carry == 0 {
+                return limbs;
+            }
+        }
+        most
+    }
+
+    /// Panics unless this radix is one of `1..=127` bits, those of the balanced digits of an `i128`.
+    pub(crate) fn assert_i128_digits(self) {
+        assert!((1..=127).contains(&self.0), "base2k must be in [1, 127], got {}", self.0);
+    }
+}
 
 newtype_u32!(
     /// Number of gadget-decomposition digits used in GGLWE / GGSW
@@ -2045,18 +1988,25 @@ pub(crate) fn common_noise(mut keys: impl Iterator<Item = Option<crate::Componen
 /// the HAL reader commits its shape. The payload may change on a failed read,
 /// but the destination's component count remains trusted across retries.
 ///
-/// The header opens with the ring tag, which the HAL reader checks.
+/// The header opens with the ring tag, which the HAL reader checks. A stream of fewer than `live` limbs, the limbs
+/// its precision needs, is refused before its coefficients.
 pub(crate) fn read_vec_znx_with_shape<D: HostDataMut, W: ZnxWord, R: Read, Rg: Ring>(
     data: &mut VecZnx<D, W, Rg>,
     reader: &mut R,
     degree: Option<usize>,
     cols: usize,
     size: Option<usize>,
+    live: usize,
 ) -> IoResult<()> {
     let mut header = [0u8; 33];
     reader.read_exact(&mut header)?;
     let fields = read_shape_fields::<4>(&header[1..])?;
-    if fields[0] == 0 || degree.is_some_and(|n| n != fields[0]) || fields[1] != cols || size.is_some_and(|s| s != fields[2]) {
+    if fields[0] == 0
+        || degree.is_some_and(|n| n != fields[0])
+        || fields[1] != cols
+        || size.is_some_and(|s| s != fields[2])
+        || fields[2] < live
+    {
         return Err(invalid_serialized_shape());
     }
     validate_serialized_size::<W>(&fields[..3], fields[3])?;
@@ -2120,6 +2070,37 @@ pub(crate) fn invalid_serialized_shape() -> Error {
         ErrorKind::InvalidData,
         "serialized shape does not match the destination component shape",
     )
+}
+
+/// Refuses with `InvalidInput`, before any write, a ciphertext a reader would refuse: a zero radix, or a precision
+/// `k` that its `size` limbs of radix `base2k` do not hold.
+pub(crate) fn validate_writable_precision(base2k: Base2K, k: TorusPrecision, size: usize) -> IoResult<()> {
+    if base2k.0 == 0 || k.0.div_ceil(base2k.0) as usize > size {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the precision k is past the limbs: narrow k before serializing",
+        ));
+    }
+    Ok(())
+}
+
+/// Limbs a stream of radix `base2k` holds for the precision `k` it carries, refusing a zero radix with `InvalidData`.
+pub(crate) fn serialized_live_limbs(base2k: Base2K, k: TorusPrecision) -> IoResult<usize> {
+    if base2k.0 == 0 {
+        return Err(invalid_serialized_shape());
+    }
+    Ok(k.0.div_ceil(base2k.0) as usize)
+}
+
+#[cfg(test)]
+mod balanced_digit_tests {
+    use super::Base2K;
+
+    #[test]
+    #[should_panic(expected = "base2k must be in [1, 127], got 0")]
+    fn fewest_limbs_refuses_a_radix_outside_an_i128() {
+        Base2K(0).fewest_limbs(1);
+    }
 }
 
 #[cfg(test)]

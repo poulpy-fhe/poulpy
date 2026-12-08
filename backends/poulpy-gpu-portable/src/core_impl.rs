@@ -1,47 +1,34 @@
 //! Registration of the `poulpy-core` extension points.
 //!
 //! Every family forwards to its reference body, which composes HAL methods,
-//! except the step hooks and the products that have a fused kernel, and
-//! sampling, which draws on the device from the seed (`znx::sample`).
-
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+//! except the step hooks and the products that have a fused kernel.
 
 use poulpy_core::{
-    Distribution, GLWELeftOperand, GLWELeftOperandRef, Noise,
+    GLWELeftOperand, GLWELeftOperandRef,
     gadget::{cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply_from_dft, gglwe_gadget_dft_operand_size},
     layouts::{
         GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, assert_gglwe_product,
         assert_gglwe_product_from_dft, assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef,
     },
-    oep::{GGLWEProductDigitsStridedImpl, SamplingImpl},
+    oep::GGLWEProductDigitsStridedImpl,
     reference::keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
 };
-use poulpy_cpu_portable::kernels::noise::{gaussian_cumulative_table_portable, gaussian_rejection_constants_portable};
 use poulpy_hal::{
     api::{ScratchArenaTakeVecZnx, VecZnxRsh},
     layouts::{
-        Backend, Module, Ring, ScalarZnxBackendMut, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef,
-        vec_znx_backend_ref_from_ref, vec_znx_dft_backend_ref_from_mut,
+        Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
+        vec_znx_dft_backend_ref_from_mut,
     },
 };
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{
-        big_column_mut, column_mut, column_ref, gglwe_product_digits_strided, gglwe_product_fused, gglwe_products_fused,
-        scalar_column,
-    },
+    hal_impl::{column_mut, column_ref, gglwe_product_digits_strided, gglwe_product_fused, gglwe_products_fused},
     module::handle,
     ntt4x30::Substitution,
-    runtime::{GpuBuf, GpuRuntime, access},
-    znx::{
-        CONST_TERMS, Column, KERNEL_RADIX, Term, lincomb, normalize_products,
-        sample::{Placement, add_rejection, add_table, add_uniform, fill_block, fill_fixed_weight, fill_probability},
-    },
+    runtime::GpuRuntime,
+    znx::{CONST_TERMS, Column, KERNEL_RADIX, normalize_products},
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x30Gpu<RT> {
@@ -479,19 +466,24 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     }
 }
 
-/// Scratch of the constants [`const_mul_plain_sum`] shifts, all at once.
-pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, b_size: usize) -> usize {
+/// Scratch of the constants of degree `b_n` [`const_mul_plain_sum`] shifts, all at once.
+pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, b_n: usize, b_size: usize) -> usize {
     use poulpy_hal::{api::VecZnxRshTmpBytes, layouts::Backend};
-    NTT4x30Gpu::<RT>::scratch_aligned(NTT4x30Gpu::<RT>::vec_znx_bytes_of(1, CONST_TERMS, b_size + 1))
+    NTT4x30Gpu::<RT>::scratch_aligned(NTT4x30Gpu::<RT>::vec_znx_bytes_of(b_n, CONST_TERMS, b_size + 1))
         + module.vec_znx_rsh_tmp_bytes(b_size + 1)
 }
 
-/// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants of degree 1, checked by the caller, with the terms of a
-/// column summed inside the launch that normalizes them into an accumulator of `acc_size` limbs, each constant with a
-/// sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in `scratch`, each operand
-/// at the limbs the reference reads. Returns `false`, having written nothing but `scratch`, for more terms than one
-/// launch takes, a radix the kernel does not handle, a ciphertext whose flag is clear, operands without storage or a
-/// destination that is one of them.
+/// The degrees of the constants [`const_mul_plain_sum`] takes: 1, and 2, the complex constants of the standard ring.
+pub(crate) const CONST_DEGREES: std::ops::RangeInclusive<usize> = 1..=2;
+
+/// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants all of degree 1, or all of degree 2 over the standard ring,
+/// with the terms of a column summed inside the launch that normalizes them into an accumulator of `acc_size` limbs,
+/// each constant with a sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in
+/// `scratch`, each operand at the limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch
+/// reads the ciphertext a second time, rotated by half its degree. Returns `false`, having written nothing but
+/// `scratch`, for constants of other or of several degrees, of degree 2 over the conjugate-invariant ring, more terms
+/// than one launch takes, a radix the kernel does not handle, a prepared left operand, a ciphertext whose flag is
+/// clear, operands without storage or a destination that overlaps one of them.
 pub(crate) fn const_mul_plain_sum<RT: GpuRuntime, R, A, B, Rg: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut R,
@@ -507,18 +499,22 @@ where
     B: GLWEToBackendRef<NTT4x30Gpu<RT>, Rg> + IntPolyInfos + GLWEInfos,
 {
     let (base2k, res_k) = (res.base2k().as_usize(), res.k().as_usize());
-    let canonical = a.iter().all(|a| match a.to_left_operand() {
-        GLWELeftOperand::Ciphertext(a) => a.is_canonical(),
-        GLWELeftOperand::Prepared(_) => true,
-    });
-    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !canonical {
+    // A prepared operand is refused here, before a launch shifts the constants.
+    let ciphertexts = a
+        .iter()
+        .all(|a| matches!(a.to_left_operand(), GLWELeftOperand::Ciphertext(a) if a.is_canonical()));
+    let b_n = b.first().map_or(1, |b| b.n().as_usize());
+    // `X^(n/2)` is a rotation by half the degree on the standard ring only.
+    let rotates = b_n == 1 || (res.n().as_usize() >= 2 && !handle(module).tables::<Rg>().invariant());
+    let one_degree = CONST_DEGREES.contains(&b_n) && b.iter().all(|b| b.n().as_usize() == b_n);
+    if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !ciphertexts || !one_degree || !rotates {
         return false;
     }
     let split = |t: usize| cnv_offset_to_plaintext_shift(offsets[t], base2k);
     // The limbs the reference reads: a plaintext's encoded ones and a ciphertext's live ones.
     let encoded = |t: usize| b[t].encoded_k().as_usize().div_ceil(base2k);
     let b_size = (0..b.len()).map(encoded).max().unwrap_or(0);
-    let (mut shifted, mut scratch) = scratch.borrow().take_vec_znx_scratch(1, a.len(), b_size + 1);
+    let (mut shifted, mut scratch) = scratch.borrow().take_vec_znx_scratch(b_n, a.len(), b_size + 1);
     for (t, b) in b.iter().enumerate() {
         if split(t).0 != 0 {
             let b = b.to_backend_ref();
@@ -553,7 +549,7 @@ where
     // The normalization reads the sum as it forms it: the destination is apart from the operands.
     let apart = (0..a.len()).all(|t| {
         let (a, b) = (left(t, 0).expect("checked above"), constant(t).expect("checked above"));
-        a.binding.id != res0.binding.id && b.binding.id != res0.binding.id
+        !a.binding.overlaps(&res0.binding) && !b.binding.overlaps(&res0.binding)
     });
     if !apart {
         return false;
@@ -586,7 +582,7 @@ where
 }
 
 /// `GLWEMulPlainImpl` as `poulpy_core::impl_glwe_mul_plain_reference_full!`
-/// registers it, with a sum by constants summed in one launch per column.
+/// registers it, with a sum by constants of degree 1 or 2 summed in one launch per column.
 macro_rules! impl_mul_plain {
     ($be:ty) => {
         impl_mul_plain!($be, ::poulpy_hal::layouts::Standard);
@@ -642,9 +638,9 @@ macro_rules! impl_mul_plain {
                 B: ::poulpy_core::layouts::IntPolyInfos + ::poulpy_core::layouts::GLWEInfos,
             {
                 let reference = <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPlainReference<$be, $ring>>::glwe_mul_plain_sum_tmp_bytes_reference::<R, A, B>(module, res, a, b);
-                if b.n().as_usize() == 1 {
+                if $crate::core_impl::CONST_DEGREES.contains(&b.n().as_usize()) {
                     let encoded = ::poulpy_core::layouts::IntPolyInfos::encoded_k(b).as_usize().div_ceil(b.base2k().as_usize());
-                    reference.max($crate::core_impl::const_mul_plain_sum_tmp_bytes(module, encoded))
+                    reference.max($crate::core_impl::const_mul_plain_sum_tmp_bytes(module, b.n().as_usize(), encoded))
                 } else {
                     reference
                 }
@@ -670,220 +666,12 @@ macro_rules! impl_mul_plain {
                     scratch.available() >= <Self as ::poulpy_core::oep::GLWEMulPlainImpl<$ring>>::glwe_mul_plain_sum_tmp_bytes(module, res, &a_layout, &b_layout),
                     "glwe_mul_plain_sum: scratch below its query"
                 );
-                if b_layout.n.as_usize() != 1 || !$crate::core_impl::const_mul_plain_sum(module, res, a, b, offsets, acc_size, scratch) {
+                if !$crate::core_impl::const_mul_plain_sum(module, res, a, b, offsets, acc_size, scratch) {
                     <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPlainReference<$be, $ring>>::glwe_mul_plain_sum_reference::<R, A, B>(module, res, a, b, offsets, scratch)
                 }
             }
         }
     };
-}
-
-/// The device form of a Gaussian, built once per module and sigma.
-enum GaussianPlan<RT: GpuRuntime> {
-    /// The cumulative table of a bound up to 64, four `u32` words per
-    /// threshold, most significant first.
-    Table { table: GpuBuf<RT>, entries: usize },
-    /// The constants of the rejection sampler on `limbs` limbs each.
-    Rejection { consts: GpuBuf<RT>, limbs: usize, v_max: u32 },
-}
-
-struct GaussianPlans<RT: GpuRuntime>(Mutex<HashMap<u64, Arc<GaussianPlan<RT>>>>);
-
-fn gaussian_plan<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, sigma: f64) -> Arc<GaussianPlan<RT>> {
-    let build = || {
-        let (_, _, bound) = Noise::gaussian_parts(sigma);
-        if u64::try_from(&bound).is_ok_and(|bound| bound <= 64) {
-            let thresholds = gaussian_cumulative_table_portable(sigma);
-            let words: Vec<u32> = thresholds
-                .iter()
-                .flat_map(|&t| [(t >> 96) as u32, (t >> 64) as u32, (t >> 32) as u32, t as u32])
-                .collect();
-            return GaussianPlan::Table {
-                table: GpuBuf::from_host(bytemuck::cast_slice(&words)),
-                entries: thresholds.len(),
-            };
-        }
-        let constants = gaussian_rejection_constants_portable(sigma);
-        let (t, bound) = (&constants.t, &constants.bound);
-        // Every product the sampler forms, the series test's `den * j` with
-        // `j < 2^32` included, and the shifted sample, fit `limbs` limbs.
-        let largest = constants.largest(32).max(t << 32).max(bound << 64);
-        let limbs = {
-            // Bits of `largest`, from its little-endian bytes.
-            let bytes = largest.to_le_bytes();
-            let top = bytes
-                .iter()
-                .rposition(|&byte| byte != 0)
-                .map_or(0, |at| 8 * at + 8 - bytes[at].leading_zeros() as usize);
-            top.div_ceil(32) + 1
-        };
-        let v_max = u32::try_from(bound / t).expect("the Gaussian bound is a few times t");
-        let words: Vec<u32> = [
-            t,
-            bound,
-            &constants.variance_num,
-            &constants.variance_den,
-            &constants.acceptance_den,
-        ]
-        .into_iter()
-        .flat_map(|value| {
-            let mut bytes = value.to_le_bytes().to_vec();
-            bytes.resize(4 * limbs, 0);
-            bytes
-                .chunks_exact(4)
-                .map(|word| u32::from_le_bytes(word.try_into().expect("four bytes")))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-        GaussianPlan::Rejection {
-            consts: GpuBuf::from_host(bytemuck::cast_slice(&words)),
-            limbs,
-            v_max,
-        }
-    };
-    // Building a plan uploads. The access is taken before the cache is
-    // locked, as everywhere else: a thread that records holds the device.
-    let _access = access::shared();
-    handle(module)
-        .plan_cache()
-        .with_or_create::<GaussianPlans<RT>, _, _>(
-            || Ok(GaussianPlans(Mutex::new(HashMap::new()))),
-            |plans: &GaussianPlans<RT>| {
-                let mut plans = plans.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                plans.entry(sigma.to_bits()).or_insert_with(|| Arc::new(build())).clone()
-            },
-        )
-        .expect("the Gaussian plan cache is created infallibly")
-}
-
-/// Checks a noise placement as the portable sampler does, before anything is drawn.
-#[allow(clippy::too_many_arguments)]
-fn noise_placement(
-    module_n: usize,
-    n: usize,
-    base2k: usize,
-    k: usize,
-    noise: Noise,
-    res_size: usize,
-    res_col: usize,
-    res_cols: usize,
-) -> Placement {
-    assert!(n.is_power_of_two() && n <= module_n, "noise degree outside module");
-    noise.validate();
-    assert!((1..=63).contains(&base2k), "noise radix must be in 1..=63");
-    assert!(k > 0, "noise precision must be positive");
-    let size = k.div_ceil(base2k);
-    assert!(size <= res_size, "noise precision exceeds destination allocation");
-    assert!(res_col < res_cols, "noise column exceeds destination allocation");
-    Placement {
-        size,
-        base2k,
-        shift: (base2k - k % base2k) % base2k,
-    }
-}
-
-/// Adds a draw of `noise` to `res`, an `i64` or `i128` column.
-fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &[u8; 32]) {
-    match noise {
-        Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed),
-        Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
-            GaussianPlan::Table { table, entries } => {
-                let binding = table.view().binding().expect("the table holds storage");
-                // A sample within half a digit lands on the last limb alone.
-                let first = if (*entries as u128) << place.shift < 1u128 << (place.base2k - 1) {
-                    place.size - 1
-                } else if place.base2k == 1 {
-                    0
-                } else {
-                    let bound_bits = (u64::BITS - (*entries as u64).leading_zeros()) as usize;
-                    place.size - place.size.min(2 + bound_bits / place.base2k)
-                };
-                add_table::<RT>(res, place, first, &binding, *entries, seed);
-            }
-            GaussianPlan::Rejection { consts, limbs, v_max } => {
-                let binding = consts.view().binding().expect("the constants hold storage");
-                add_rejection::<RT>(res, place, &binding, *limbs, *v_max, seed);
-            }
-        },
-    }
-}
-
-/// The device samplers. A draw depends only on the seed, the degree, the law
-/// and the placement: every coefficient has its own keystream.
-unsafe impl<RT: GpuRuntime, R: Ring> SamplingImpl<R> for NTT4x30Gpu<RT> {
-    fn scalar_znx_fill_distribution(
-        _module: &Module<Self>,
-        res: &mut ScalarZnxBackendMut<'_, Self, R>,
-        res_col: usize,
-        dist: Distribution,
-        seed: [u8; 32],
-    ) {
-        let n = res.n();
-        assert!(res_col < res.cols(), "scalar_znx_fill_distribution: column out of range");
-        let check_probability = |prob: f64| {
-            assert!(
-                (0.0..=1.0).contains(&prob),
-                "scalar_znx_fill_distribution: probability outside [0, 1]"
-            );
-            // `floor(prob * 2^64)`, the product being exact: one is the only probability it does not fit.
-            (prob < 1.0).then(|| (prob * 2f64.powi(64)) as u64)
-        };
-        match dist {
-            Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
-                assert!(hw <= n, "scalar_znx_fill_distribution: Hamming weight above the degree")
-            }
-            Distribution::TernaryProb(prob) | Distribution::BinaryProb(prob) => {
-                check_probability(prob);
-            }
-            Distribution::BinaryBlock(block) => assert!(
-                block > 0 && n.is_multiple_of(block),
-                "scalar_znx_fill_distribution: block size does not divide the degree"
-            ),
-            Distribution::ZERO => {}
-            Distribution::NONE | Distribution::ENCAPSULATED(_) => {
-                panic!("scalar_znx_fill_distribution: {dist:?} is not a sampleable distribution")
-            }
-        }
-        let Some(column) = scalar_column(res, res_col) else { return };
-        match dist {
-            Distribution::TernaryProb(prob) => fill_probability::<RT>(&column, check_probability(prob), true, &seed),
-            Distribution::BinaryProb(prob) => fill_probability::<RT>(&column, check_probability(prob), false, &seed),
-            Distribution::BinaryBlock(block) => fill_block::<RT>(&column, block, &seed),
-            Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
-                lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column));
-                fill_fixed_weight::<RT>(&column, hw, matches!(dist, Distribution::TernaryFixed(_)), &seed);
-            }
-            _ => lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column)),
-        }
-    }
-
-    fn vec_znx_add_noise(
-        module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        res: &mut VecZnxBackendMut<'_, Self, R>,
-        res_col: usize,
-        noise: Noise,
-        seed: [u8; 32],
-    ) {
-        let place = noise_placement(module.n(), res.n(), base2k, k, noise, res.size(), res_col, res.cols());
-        let Some(res) = column_mut(res, res_col) else { return };
-        add_noise(module, &res, &place, noise, &seed);
-    }
-
-    fn vec_znx_big_add_noise(
-        module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        res: &mut VecZnxBigBackendMut<'_, Self, R>,
-        res_col: usize,
-        noise: Noise,
-        seed: [u8; 32],
-    ) {
-        let place = noise_placement(module.n(), res.n(), base2k, k, noise, res.size(), res_col, res.cols());
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        add_noise(module, &res, &place, noise, &seed);
-    }
 }
 
 /// The families of both rings, registered through the upstream macros, which

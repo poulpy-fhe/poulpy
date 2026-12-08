@@ -53,6 +53,11 @@ impl Binding {
         unsafe { BufferArg::from_raw_parts(self.handle.clone(), self.reserved / size_of::<T>()) }
     }
 
+    /// Whether the two views share a byte of one allocation.
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.id == other.id && self.offset < other.offset + other.len && other.offset < self.offset + self.len
+    }
+
     /// Index of the view's first element in [`Self::arg`].
     pub(crate) fn base<T>(&self) -> u32 {
         debug_assert!(self.offset.is_multiple_of(size_of::<T>()));
@@ -83,9 +88,8 @@ impl<const N: usize> BufferArgs<N> {
             let (b, b_word) = bindings[later];
             alias[later] = (0..later).find_map(|earlier| {
                 let (a, a_word) = bindings[earlier];
-                let overlap = a.id == b.id && a.offset < b.offset + b.len && b.offset < a.offset + a.len;
                 // Aliasing is transitive through the argument an earlier one already aliases.
-                (overlap && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
+                (a.overlaps(b) && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
             });
         }
         // CubeCL names the aliased buffer by its rank among the buffers
@@ -189,9 +193,11 @@ labels! {
     BigColWeightedSum => "big.col_weighted_sum",
     BigInnerSum => "big.inner_sum",
     SampleUniform => "sample.uniform",
+    SampleBinomial => "sample.binomial",
     SampleTable => "sample.table",
     SampleRejection => "sample.rejection",
     SampleSecret => "sample.secret",
+    SampleMask => "sample.mask",
 }
 
 impl Label {

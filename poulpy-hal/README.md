@@ -40,7 +40,7 @@ Host-visible code should construct `HostBytesBackend` views directly through bac
 
 #### Core Layouts
 
-- `Module`: stores backend-specific precomputations such as DFT tables and handles.
+- `Module`: stores backend-specific precomputations such as DFT tables and handles, and the PRNG its sampling operations draw under (`Module::prng()`, `ChaCha8` unless built with `Module::with_prng`).
 - `ScalarZnx`: front-end scalar polynomial layout, mainly used for secrets and small plaintexts. Generic code typically consumes it through `ScalarZnxToBackendRef<BE>` / `ScalarZnxToBackendMut<BE>`.
 - `VecZnx`: front-end vector-of-polynomials layout used for LWE/GLWE plaintexts and ciphertexts. Precision is represented by limbs in base `2^k`. Generic execution uses `VecZnxBackendRef` / `VecZnxBackendMut` via `VecZnxToBackendRef<BE>` / `VecZnxToBackendMut<BE>`.
 - `MatZnx`: front-end matrix-of-polynomials layout, used for GGLWE and GGSW-style objects. Generic backends consume it through `MatZnxToBackendRef<BE>` / `MatZnxToBackendMut<BE>`.
@@ -77,6 +77,13 @@ The `poulpy-cpu-portable` crate separately provides portable CPU kernels and hos
 ### **poulpy-hal/delegates**
 
 This module provides a link between the open extension points and public API, forwarding trait calls on `Module<BE>` to the matching per-family OEP trait implemented by `BE` (for example `HalVecZnxImpl`, `HalVmpImpl`, or `HalCnvImpl`).
+
+
+---------
+
+### **poulpy-hal/prng** and **poulpy-hal/sampling**
+
+`sampling` defines the laws of secrets (`Distribution`) and noise (`Noise`), with the checks every implementation of the sampling operations runs first (`Distribution::check_fill`, `Noise::check_add`). `prng` defines the `PRNG` trait the sampling laws read their streams from, the PRNG `ChaCha8`, and `STREAM_CHUNK`, the coefficients one stream serves. The laws themselves, the integers a PRNG, a seed, a law and a degree give, are part of the `api` documentation.
 
 
 ---------
@@ -203,8 +210,11 @@ At the raw buffer level, every backend implements:
 These are the fundamental upload/download hooks used to move layout storage across the host/backend boundary. For example:
 
 ```rust
-let gpu_buf = CudaBackend::from_host_bytes(host_bytes);
-let roundtrip = CudaBackend::to_host_bytes(&gpu_buf);
+use poulpy_gpu_portable::NTT4x30Cuda;
+use poulpy_hal::layouts::Backend;
+
+let gpu_buf = NTT4x30Cuda::from_host_bytes(host_bytes);
+let roundtrip = NTT4x30Cuda::to_host_bytes(&gpu_buf);
 ```
 
 For cross-backend buffer transfer, `poulpy-hal` provides the buffer traits `CopyToHost` / `CopyFromHost` and the free function built on them:

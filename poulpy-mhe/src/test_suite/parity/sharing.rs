@@ -126,7 +126,7 @@ where
         let mut source_xe = Source::new([80 + i as u8; 32]);
         with_scratch::<BE, _>(
             module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(out_layout, in_layout),
-            |scratch| module.mhe_glwe_share_to_enc_share_gen(dst, secret, sk, SEEDS[0], &mut source_xe, scratch),
+            |scratch| module.mhe_glwe_share_to_enc_share_gen(dst, secret, sk, SEEDS[0].into(), &mut source_xe, scratch),
         );
         out.push(snapshot_glwe_compressed::<BE, _>("share", &dst.inner));
         out.push(snapshot_source("share source_xe", &mut source_xe));

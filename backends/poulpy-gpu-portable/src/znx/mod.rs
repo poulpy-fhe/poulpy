@@ -1,7 +1,7 @@
 //! Coefficient-domain kernels, one thread per coefficient (one per limb for
 //! the sum over the coefficients of a limb, one per coefficient and its
 //! reflection for the normalization of a conjugate-invariant inverse
-//! transform). They serve both
+//! transform, and as `sample` states for the samplers). They serve both
 //! `i64` limbs and `i128` big values: every buffer is addressed in 64-bit
 //! words, a big value being its low word followed by its high word.
 
@@ -10,7 +10,6 @@ mod lincomb;
 mod normalize;
 mod permute;
 mod products;
-#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) mod sample;
 
 pub(crate) use gadget::gadget_decompose;

@@ -230,8 +230,8 @@ where
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         for (role, source) in roles.into_iter().zip([&mut xs, &mut xe, &mut xa]) {
             assert_eq!(
-                source.new_seed(),
-                role.source(0x3A).new_seed(),
+                source.new_public_seed(),
+                role.source(0x3A).new_public_seed(),
                 "{message}: drew from a source"
             );
         }

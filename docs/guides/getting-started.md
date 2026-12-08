@@ -27,10 +27,13 @@ backends/
   poulpy-cpu-avx           AVX2 / FMA backend
   poulpy-cpu-avx512        AVX-512 / IFMA backend
   poulpy-cpu-arm           NEON / ASIMD backend (AArch64)
+  poulpy-gpu-portable      GPU backend (CUDA, HIP, Metal, Vulkan, WebGPU)
 tools/
-  poulpy-bench             Criterion benchmark suite
+  poulpy-bench             Criterion benchmark library
+  poulpy-release-bench     release measurements for the published tables
 examples/
   poulpy-resnet20          encrypted ResNet-20 on CIFAR-10
+  poulpy-keccak            Keccak-f[1600] with binary bootstrapping in CKKS
 ```
 
 ### poulpy-hal
@@ -82,23 +85,23 @@ It defines the ciphertext, plaintext, and key types under `layouts/`, and their 
 
 The ciphertext family is `LWE` (a scalar ciphertext), `GLWE` (its polynomial-ring generalization with `rank` mask polynomials), and the gadget-carrying `GGLWE` and `GGSW` used as the left operands of external products.
 Plaintexts are `LWEPlaintext` and `GLWEPlaintext`, and secret keys are `LWESecret` and `GLWESecret`.
-On top of these sits a family of evaluation keys, each a thin wrapper over a `GGLWE`: `GLWESwitchingKey` for key-switching, `GLWEAutomorphismKey` for Galois automorphisms, `GLWETensorKey` for relinearization after a tensor product, `GGLWEToGGSWKey` for promoting a GGLWE to a GGSW, and the bridges `GLWEToLWEKey` and `LWEToGLWEKey`.
+On top of these sits a family of evaluation keys, each a thin wrapper over a `GGLWE`: `GLWESwitchingKey` for key-switching, `GLWEAutomorphismKey` for Galois automorphisms, `GLWETensorKey` for relinearization after a tensor product and, prepared as a `GGLWEToGGSWKeyPrepared`, for promoting a GGLWE to a GGSW, and the bridges `GLWEToLWEKey` and `LWEToGLWEKey`.
 
 Two cross-cutting variants exist for most of these types.
 A *prepared* variant such as `GLWEPrepared` or `GGSWPrepared` stores the data in the backend's transform domain so repeated products are cheap, and is produced from the unprepared form by a `prepare` step.
 A *compressed* variant stores only a 32-byte seed for the uniform mask, which it regenerates on decompression, to cut serialized size.
 
 The operations under `api/` cover secret-key and public-key encryption, decryption, the external product, key-switching, Galois automorphisms, the trace (a sum of automorphisms), GLWE arithmetic (add, subtract, normalize, multiply by a plaintext or a constant, rotate), the tensoring and relinearization used by ciphertext-ciphertext products, the baby-step/giant-step engines for polynomial evaluation and linear transformations (matrix-vector products), noise measurement, and conversions such as LWE sample extraction from a GLWE.
-Encryption takes explicit randomness streams through `Source`, one per role, and uses `Noise::ENCRYPTION` at the destination's precision `k`; public-key encryption draws it one limb finer and normalizes once to `k`. This is the discrete Gaussian with parameter `sigma = 3.2`, truncated at `6 * sigma`, so integer samples satisfy `|z| <= 19`. The shared `vec_znx_add_noise` and `vec_znx_big_add_noise` operations also accept any finite Gaussian parameter `sigma >= 1`, always truncated at six sigma, and full-width uniform integer noise.
-Secret-key encryption takes two, one for the Gaussian error and one for the uniform mask, while public-key encryption takes a third for the public-key randomness.
-Arithmetic uses caller-owned scratch arenas, sized by companion `*_tmp_bytes` methods. The fixed encryption sampler uses a precomputed table; general Gaussian noise may allocate integer sampling state.
+Encryption takes explicit randomness streams through `Source`, one per role, and uses `Noise::ENCRYPTION` at the destination's precision `k`; public-key encryption draws it one limb finer and normalizes once to `k`. This is the centered binomial of `eta = 21`, the ones among 21 uniform bits minus the ones among 21 others: its deviation is `sqrt(10.5)`, about 3.24, and samples satisfy `|z| <= 21`. The shared `vec_znx_add_noise` and `vec_znx_big_add_noise` operations also accept a centered binomial of `eta` in `1..=32`, any finite Gaussian parameter `sigma >= 1`, always truncated at six sigma, and full-width uniform integer noise.
+Secret-key encryption takes two, one for the error and one for the uniform mask, while public-key encryption takes a third for the public-key randomness.
+Arithmetic uses caller-owned scratch arenas, sized by companion `*_tmp_bytes` methods. The encryption sampler counts the ones of uniform bits; Gaussian noise may allocate integer sampling state.
 Ciphertexts and keys expose `ComponentNoise` through `LWEInfos::noise()` and the backend mutation traits' `set_noise` setters. It records the encrypting secret's base distribution and party count, plus `rank + 1` `FreshNoiseEstimate` terms in `[body, mask_0, ...]` order, before secret weighting. Each term stores an effective coefficient variance at its creation precision. Secret-key encryption has body noise and zero mask noise; public-key encryption can affect every component. Estimates include inherited public-key error and amplification during protocol or evaluation-key generation, with componentwise bounds for heterogeneous GGSW columns. They do not assert that combined errors are exactly Gaussian. Homomorphic operations clear `noise` to `None`; composition is deferred to a later release. Copies at equal or wider precision, preparation, compression and backend transfers preserve the metadata, and serialization and equality include it.
 The crate also ships a generic conformance suite under `test_suite/` that any backend can run to prove it implements the operations correctly.
 
 ### poulpy-ckks
 
 The leveled CKKS evaluator built on core.
-It uses the same bivariate base-`2^K` representation rather than an RNS one, and exposes precision through the wrapped GLWE's `GLWEPlaintextMeta`, which tracks `log_delta` (the base-2 log of the encoding scale, as `Scale::Log`), the slot kind and `log_sparsity`, the sparse-packing factor. The remaining homomorphic headroom, `log_budget`, is not stored in it; it is derived from the ciphertext's torus width `k` as `k - log_delta`.
+It uses the same bivariate base-`2^K` representation rather than an RNS one, and exposes precision through the wrapped GLWE's `GLWEPlaintextMeta`, which tracks `log_delta` (the base-2 log of the encoding scale, as `Scale::Log`), the slot kind, `log_sparsity`, the sparse-packing factor, and `slot_layout`, the slots that carry data. The remaining homomorphic headroom, `log_budget`, is not stored in it; it is derived from the ciphertext's torus width `k` as `k - log_delta`.
 The `encoding/` folder maps complex slots to and from a plaintext polynomial through a negacyclic FFT packing of real and imaginary parts.
 The leveled arithmetic (the `api::CKKS*Ops` traits) tracks this metadata for you: addition and subtraction align operands by budget and do not consume capacity, while multiplication does in rescaling, which is a bit shift rather than a division by a prime.
 The public operations include add, subtract, negate, multiply, fused multiply-add and multiply-subtract, affine maps, slot rotation, conjugation, and multiplication or division by `i` or by powers of two.
@@ -113,7 +116,7 @@ This is the gate bootstrapping primitive the rest of the crate is built on.
 The available algorithm is `CGGI`, the Chillotti-Gama-Georgieva-Izabachene blind rotation from TFHE, which dispatches at runtime between a classic path, a block-binary path that batches several coefficients per product, and an extended path that spans the table across several polynomials for more precision.
 
 `circuit_bootstrapping` turns a GLWE ciphertext encrypting a small plaintext into a GGSW ciphertext, which can then act as a CMux selector, letting Boolean circuits run on ciphertexts without per-gate noise growth.
-It composes three steps and so bundles three sub-keys: a blind rotation key (`brk`), a set of automorphism keys for the trace and packing step (`atk`), and a GGLWE-to-GGSW tensor-switching key (`tsk`).
+It composes three steps and so bundles three sub-keys: a blind rotation key (`brk`), a set of automorphism keys for the trace and packing step (`atk`), and a tensor key (`tsk`), prepared as the GGLWE-to-GGSW key.
 
 `bdd_arithmetic` provides word-level arithmetic on encrypted unsigned integers.
 A plaintext integer is packed bit by bit into a single GLWE (`FheUint`), each bit is then circuit-bootstrapped into a GGSW (`FheUintPrepared`) so it can drive a CMux, and a statically compiled Binary Decision Diagram circuit for the chosen operation is evaluated bit by bit with those CMux gates.
@@ -188,18 +191,18 @@ cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
 
-Benchmark targets are split by family through the `hal-bench`, `core-bench`, `bin-fhe-bench`, and `ckks-bench` features.
+Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
+The `full`, `standard` and `light` binaries take the features of every scheme they cover.
 
 ```sh
-cargo bench -p poulpy-bench --features hal-bench,core-bench,bin-fhe-bench,ckks-bench
+cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe
 ```
 
-Run a single benchmark binary, optionally with acceleration.
+Run a binary of an accelerated backend, optionally filtered to one layer.
 
 ```sh
-cargo bench -p poulpy-bench --bench vec_znx --features hal-bench
 RUSTFLAGS="-C target-feature=+avx2,+fma" \
-  cargo bench -p poulpy-bench --bench vec_znx --features hal-bench,enable-avx
+  cargo bench -p poulpy-cpu-avx --bench standard --features enable-avx,enable-ckks,enable-bin-fhe -- /hal/
 ```
 
 ## Parameters and the bivariate representation

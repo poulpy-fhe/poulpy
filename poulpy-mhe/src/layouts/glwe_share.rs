@@ -76,6 +76,10 @@ macro_rules! glwe_share {
                 GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata);
             }
 
+            fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+                GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement);
+            }
+
             fn to_backend_mut(&mut self) -> GLWEBackendMut<'_, BE> {
                 self.inner.to_backend_mut()
             }

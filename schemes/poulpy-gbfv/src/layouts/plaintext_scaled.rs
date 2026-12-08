@@ -176,6 +176,10 @@ macro_rules! impl_plaintext_scaled {
             fn set_noise(&mut self, metadata: Option<ComponentNoise>) {
                 GLWEToBackendMut::<BE>::set_noise(&mut self.inner, metadata)
             }
+
+            fn set_statement(&mut self, statement: Option<poulpy_core::layouts::Statement>) {
+                GLWEToBackendMut::<BE>::set_statement(&mut self.inner, statement)
+            }
         }
 
         impl<$($lt,)? BE: Backend> GBFVPlaintextScaledToBackendRef<BE> for $ty<$($lt,)? BE> {}

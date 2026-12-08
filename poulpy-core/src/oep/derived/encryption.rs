@@ -5,10 +5,10 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use crate::layouts::operand_degree;
+use crate::layouts::{operand_degree, pairs};
 use crate::{
     Distribution, GLWENormalize, GetDistribution, GetDistributionMut, Noise, ScratchArenaTakeGLWEPlaintext,
-    ScratchArenaTakeGLWESecretPrepared, ScratchArenaTakeGLWESecretTensor, VecZnxAddNoise,
+    ScratchArenaTakeGLWESecretPrepared, ScratchArenaTakeGLWESecretTensor,
     api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretTensorBytesOf},
     fresh_noise_model::{PublicKeyBodyNoise, public_key_encryption_noise, public_key_sample_precision},
     layouts::{
@@ -19,19 +19,20 @@ use crate::{
         prepared::{GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef},
     },
     oep::EncryptionImpl,
+    reference::encryption::glwe_encrypt_pk_checks,
 };
 use poulpy_hal::{
     layouts::{Module, Ring, ScalarZnxToBackendRef, ScratchArena, ZnxInfos},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 /// Reconstruct a mask using the backend's source-driven mask sampler.
 pub(crate) fn glwe_fill_mask_from_seed_derived<BE: EncryptionImpl<Rg>, R: GLWEToBackendMut<BE, Rg>, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
-    seed_xa: [u8; 32],
+    seed_xa: PublicSeed,
 ) {
-    BE::glwe_fill_mask_from_source(module, res, &mut Source::new(seed_xa));
+    BE::glwe_fill_mask_from_source(module, res, &mut Source::new(*seed_xa.as_bytes()));
 }
 
 /// Reconstruct an LWE mask using the backend's source-driven mask sampler.
@@ -39,9 +40,9 @@ pub(crate) fn lwe_fill_mask_from_seed_derived<BE: EncryptionImpl<Rg>, R: LWEToBa
     module: &Module<BE>,
     base2k: usize,
     res: &mut R,
-    seed_xa: [u8; 32],
+    seed_xa: PublicSeed,
 ) {
-    BE::lwe_fill_mask_from_source(module, base2k, res, &mut Source::new(seed_xa));
+    BE::lwe_fill_mask_from_source(module, base2k, res, &mut Source::new(*seed_xa.as_bytes()));
 }
 
 pub(crate) fn glwe_public_key_generate_tmp_bytes_derived<BE: EncryptionImpl<Rg>, A: GLWEInfos, Rg: Ring>(
@@ -106,7 +107,7 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
-    seed: [u8; 32],
+    seed: PublicSeed,
     source_xe: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -129,8 +130,8 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
         scratch.available() >= glwe_public_key_compressed_generate_tmp_bytes_derived(module, res),
         "insufficient scratch for compressed GLWE public key generation"
     );
-    let mut seeds = Source::new(seed);
-    let entry_seeds: Vec<[u8; 32]> = (0..res.rank().as_usize()).map(|_| seeds.new_seed()).collect();
+    let mut seeds = Source::new(*seed.as_bytes());
+    let entry_seeds: Vec<PublicSeed> = (0..res.rank().as_usize()).map(|_| seeds.new_public_seed()).collect();
     {
         let mut pk = res.to_backend_mut();
         for (l, entry_seed) in entry_seeds.iter().enumerate() {
@@ -218,7 +219,7 @@ pub(crate) fn glwe_encrypt_pk_smudged_derived<BE, R, P, K, Rg: Ring>(
     BE::glwe_encrypt_pk_sampled_at(module, res, Some((pt, 0)), false, pk, k_sample, source_xu, source_xe, scratch);
     {
         let mut res = res.to_backend_mut();
-        module.vec_znx_add_noise(base2k, k, &mut res.data, 0, flood, source_smudge);
+        BE::vec_znx_add_noise(module, base2k, k, &mut res.data, 0, flood, &source_smudge.new_private_seed());
         BE::vec_znx_normalize_assign(module, base2k, k, 0, &mut res.data, 0, scratch);
     }
     scratch.wipe(tmp_bytes);
@@ -269,6 +270,7 @@ pub(crate) fn ggsw_encrypt_pk_derived<BE, R, P, K, Rg: Ring>(
     let noise = public_key_encryption_noise::<BE, _, _, Rg>(res, pk, PublicKeyBodyNoise::Sampled);
     let k_sample = public_key_sample_precision::<BE, _, _, Rg>(res, pk);
     operand_degree(module.n(), &[res.n(), pt.n().into(), pk.n()]);
+    glwe_encrypt_pk_checks::<BE, Rg, _, _>(module.n(), res, Some((res.base2k(), res.n())), pk, k_sample);
     assert!(
         scratch.available() >= ggsw_encrypt_pk_tmp_bytes_derived(module, res, pk),
         "insufficient scratch for GGSW public-key encryption"
@@ -347,6 +349,11 @@ pub(crate) fn glwe_tensor_key_encrypt_sk_derived<BE, R, S, Rg: Ring>(
         res.rank_out() == sk.rank(),
         "the tensor key's output rank differs from the secret's rank"
     );
+    // A tensor key's infos derive its input rank from its output rank; the nested encryption reads the stored one.
+    assert!(
+        res.to_backend_mut().rank_in().as_usize() == pairs(sk.rank().as_usize()),
+        "the plaintext's column count differs from the key's input rank"
+    );
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_encrypt_sk", &*res);
     crate::layouts::assert_secret_set(sk.dist());
@@ -398,7 +405,7 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
-    seed_xa: [u8; 32],
+    seed_xa: PublicSeed,
     source_xe: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -409,6 +416,11 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     assert!(
         res.rank_out() == sk.rank(),
         "the tensor key's output rank differs from the secret's rank"
+    );
+    // A tensor key's infos derive its input rank from its output rank; the nested encryption reads the stored one.
+    assert!(
+        res.to_backend_mut().rank_in().as_usize() == pairs(sk.rank().as_usize()),
+        "the plaintext's column count differs from the key's input rank"
     );
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_compressed_encrypt_sk", &*res);

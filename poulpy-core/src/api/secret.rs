@@ -18,8 +18,9 @@ use crate::{
 /// Secret-key sampling.
 ///
 /// Each distribution is drawn in place by the backend, one seed per column,
-/// through [`crate::ScalarZnxFillDistribution`].
-/// A fixed `source` therefore gives a per-backend secret, not a cross-backend one.
+/// through [`poulpy_hal::api::ScalarZnxFillDistribution`].
+/// A fixed `source` gives the same secret on every backend that follows the sampling laws of
+/// [`poulpy_hal::api`].
 ///
 /// Each entry point fills every one of the secret's `rank` polynomials and
 /// tags it with the matching [`Distribution`]. See [`Distribution`] for what
@@ -61,7 +62,7 @@ pub trait GLWESecretSampling<BE: Backend, Rg: Ring = Standard> {
 ///
 /// The LWE counterpart of [`GLWESecretSampling`]:
 /// each distribution is drawn in place by the backend through
-/// [`crate::ScalarZnxFillDistribution`].
+/// [`poulpy_hal::api::ScalarZnxFillDistribution`].
 pub trait LWESecretSampling<BE: Backend, Rg: Ring = Standard> {
     /// Ternary `{-1, 0, 1}` coefficients, each non-zero with probability `prob`.
     fn lwe_secret_fill_ternary_prob<S>(&self, sk: &mut S, prob: f64, source: &mut Source)

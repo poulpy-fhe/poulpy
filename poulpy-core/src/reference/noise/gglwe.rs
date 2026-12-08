@@ -1,18 +1,19 @@
 use poulpy_hal::{
     api::{
-        ModuleN, SvpApplyDftToDftAssign, VecZnxBigAddAssign, VecZnxBigBytesOf, VecZnxBigFromSmall, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxDftApply, VecZnxDftBytesOf, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
-        VecZnxNormalizeTmpBytes, VecZnxSubAssign,
+        ModuleN, ScratchArenaTakeScalarZnx, SvpApplyDftToDftAssign, VecZnxBigAddAssign, VecZnxBigBytesOf, VecZnxBigFromSmall,
+        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftApply, VecZnxDftBytesOf, VecZnxIdftApply,
+        VecZnxIdftApplyTmpBytes, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
     },
     layouts::{
-        Backend, HostBackend, HostDataMut, HostDataRef, Module, Ring, ScalarZnx, ScalarZnxToBackendRef, ScratchArena, Stats,
+        Backend, DataViewMut, HostBackend, HostDataMut, HostDataRef, Module, Ring, ScalarZnx, ScalarZnxToBackendRef,
+        ScratchArena, Stats, ZnxView,
     },
     oep::HalVecZnxImpl,
 };
 
 use crate::ScratchArenaTakeGLWEPlaintext;
 use crate::api::GLWEPlaintextBytesOf;
-use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes};
+use crate::noise::glwe::{glwe_noise_backend_inner, glwe_noise_body_tmp_bytes, noise_checks};
 use crate::{
     GLWENormalize,
     api::{GGLWENoise, GLWENoise},
@@ -68,7 +69,8 @@ where
     where
         A: GGLWEInfos,
     {
-        let lvl_0: usize = self.glwe_plaintext_bytes_of_from_infos(infos);
+        let lvl_0: usize = BE::scratch_aligned(BE::scalar_znx_bytes_of(infos.n().as_usize(), 1))
+            + BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(infos));
         let lvl_1: usize = glwe_noise_body_tmp_bytes(self, infos).max(self.vec_znx_normalize_tmp_bytes());
 
         lvl_0 + lvl_1
@@ -90,37 +92,46 @@ where
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        assert!(
-            scratch.available() >= self.gglwe_noise_tmp_bytes(res),
-            "scratch.available() < GGLWENoise::gglwe_noise_tmp_bytes"
-        );
-
         let res_backend = res.to_backend_ref();
         let sk_backend = sk_prepared.to_backend_ref();
         let base2k: usize = res_backend.base2k().into();
         let k_digit: usize = res_backend.k_digit().as_usize();
-        let (mut pt, mut scratch_1) = scratch.borrow().take_glwe_plaintext_scratch(&res_backend);
-        let pt_k: usize = pt.k().as_usize();
-        let pt_want_backend: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> =
-            ScalarZnx::from_data(BE::from_host_bytes(pt_want.data), pt_want.n(), pt_want.cols());
-        {
-            let mut pt_backend = pt.to_backend_mut();
-            crate::gadget::gglwe_gadget_row_plaintext(
-                self,
-                &mut pt_backend.data,
-                0,
-                base2k,
-                pt_k,
-                res_row,
-                k_digit,
-                res_backend.k_offset().as_usize(),
-                &<ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as ScalarZnxToBackendRef<BE, Rg>>::to_backend_ref(&pt_want_backend),
-                res_col,
-                &mut scratch_1.borrow(),
-            );
-        }
+        let k_offset: usize = res_backend.k_offset().as_usize();
         let res_at_backend: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(res_row, res_col);
-        let pt_backend = pt.to_backend_ref();
-        glwe_noise_backend_inner(self, &res_at_backend, &pt_backend, &sk_backend, &mut scratch_1)
+        noise_checks(self.n(), &res_at_backend, &sk_backend, pt_want.n());
+        crate::gadget::gglwe_gadget_row_position(res_backend.k().as_usize(), res_row, k_digit, k_offset);
+        let tmp_bytes: usize = self.gglwe_noise_tmp_bytes(res);
+        assert!(
+            scratch.available() >= tmp_bytes,
+            "scratch.available() < GGLWENoise::gglwe_noise_tmp_bytes"
+        );
+
+        let stats: Stats = {
+            // `pt_want` of a key is its input secret: staged in scratch, never on the heap.
+            let (mut pt_want_backend, scratch_1) = scratch.borrow().take_scalar_znx_scratch::<Rg>(pt_want.n(), 1);
+            BE::copy_host_to_view(pt_want_backend.data_mut(), bytemuck::cast_slice(pt_want.at(res_col, 0)));
+            let (mut pt, mut scratch_1) = scratch_1.take_glwe_plaintext_scratch(&res_backend);
+            let pt_k: usize = pt.k().as_usize();
+            {
+                let mut pt_backend = pt.to_backend_mut();
+                crate::gadget::gglwe_gadget_row_plaintext(
+                    self,
+                    &mut pt_backend.data,
+                    0,
+                    base2k,
+                    pt_k,
+                    res_row,
+                    k_digit,
+                    k_offset,
+                    &pt_want_backend.to_backend_ref(),
+                    0,
+                    &mut scratch_1.borrow(),
+                );
+            }
+            let pt_backend = pt.to_backend_ref();
+            glwe_noise_backend_inner(self, &res_at_backend, &pt_backend, &sk_backend, &mut scratch_1)
+        };
+        scratch.wipe(tmp_bytes);
+        stats
     }
 }

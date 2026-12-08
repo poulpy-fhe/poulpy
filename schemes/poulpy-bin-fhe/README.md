@@ -52,6 +52,6 @@ complete encrypted arithmetic workflows. Host fixture requirements of that
 suite do not constrain the operation contracts or paired execution interface.
 
 `bin_fhe_reference_test_suite!` separately checks the callable key-encryption
-references against selected operations using one backend's sampler on both
-paths. It requires the reference bodies' lower-layer capabilities; replacement
+references against selected operations on one backend, from the same seeds. It
+requires the reference bodies' lower-layer capabilities; replacement
 backends can use the paired suite without these extra requirements.

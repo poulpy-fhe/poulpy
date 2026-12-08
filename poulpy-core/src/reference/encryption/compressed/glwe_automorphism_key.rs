@@ -6,7 +6,7 @@ use poulpy_hal::{
         Backend, GaloisElement, Module, Ring, ScratchArena, Standard, scalar_znx_as_vec_znx_backend_mut_from_mut,
         scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::api::GLWESecretBytesOf;
@@ -33,7 +33,7 @@ pub trait GLWEAutomorphismKeyCompressedEncryptSkReference<BE: Backend, Rg: Ring 
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -67,7 +67,7 @@ where
         res: &mut R,
         p: i64,
         sk: &S,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

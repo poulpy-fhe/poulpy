@@ -1,6 +1,6 @@
 use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScratchArena, Standard},
-    oep::HalVecZnxImpl,
+    oep::{HalScalarZnxImpl, HalVecZnxImpl},
     source::Source,
 };
 
@@ -11,13 +11,12 @@ use crate::{
         GLWESecretTensorToBackendMut, GLWESecretTensorToBackendRef, GLWESecretToBackendMut, GLWESecretToBackendRef, LWESecret,
         LWESecretToBackendMut, LWESecretToBackendRef, Rank,
     },
-    oep::SamplingImpl,
 };
 
 /// Backend-provided sampling, preparation, tensoring and LWE/GLWE conversion of secrets.
 ///
 /// The ternary and binary fills default to one
-/// [`scalar_znx_fill_distribution`](crate::api::ScalarZnxFillDistribution::scalar_znx_fill_distribution)
+/// [`scalar_znx_fill_distribution`](poulpy_hal::api::ScalarZnxFillDistribution::scalar_znx_fill_distribution)
 /// draw per column through the selected sampler, in column order, then the fill's
 /// [`Distribution`](crate::Distribution) tag on the secret, and the zero fills to the selected
 /// `vec_znx_zero` on each column, then the `ZERO` tag. The secret and tensor preparations, the
@@ -33,9 +32,9 @@ use crate::{
 /// their layouts describe, leave the source operands unchanged, use no more scratch than the
 /// method's query reports and wipe that scratch before returning. The memory, layout, synchrony
 /// and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + HalVecZnxImpl<Rg> {
+pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + HalVecZnxImpl<Rg> + HalScalarZnxImpl<Rg> {
     /// Default body: `glwe_secret_fill_ternary_prob_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
     fn glwe_secret_fill_ternary_prob<S>(module: &Module<Self>, sk: &mut S, prob: f64, source: &mut Source)
     where
         S: GLWESecretToBackendMut<Self, Rg> + GetDistributionMut + GLWEInfos,
@@ -44,7 +43,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `glwe_secret_fill_ternary_hw_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
     fn glwe_secret_fill_ternary_hw<S>(module: &Module<Self>, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: GLWESecretToBackendMut<Self, Rg> + GetDistributionMut + GLWEInfos,
@@ -53,7 +52,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `glwe_secret_fill_binary_prob_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
     fn glwe_secret_fill_binary_prob<S>(module: &Module<Self>, sk: &mut S, prob: f64, source: &mut Source)
     where
         S: GLWESecretToBackendMut<Self, Rg> + GetDistributionMut + GLWEInfos,
@@ -62,7 +61,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `glwe_secret_fill_binary_hw_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
     fn glwe_secret_fill_binary_hw<S>(module: &Module<Self>, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: GLWESecretToBackendMut<Self, Rg> + GetDistributionMut + GLWEInfos,
@@ -71,7 +70,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `glwe_secret_fill_binary_block_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw per column, then the tag.
     fn glwe_secret_fill_binary_block<S>(module: &Module<Self>, sk: &mut S, block_size: usize, source: &mut Source)
     where
         S: GLWESecretToBackendMut<Self, Rg> + GetDistributionMut + GLWEInfos,
@@ -89,7 +88,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `lwe_secret_fill_ternary_prob_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw, then the tag.
     fn lwe_secret_fill_ternary_prob<S>(module: &Module<Self>, sk: &mut S, prob: f64, source: &mut Source)
     where
         S: LWESecretToBackendMut<Self, Rg> + GetDistributionMut,
@@ -98,7 +97,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `lwe_secret_fill_ternary_hw_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw, then the tag.
     fn lwe_secret_fill_ternary_hw<S>(module: &Module<Self>, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: LWESecretToBackendMut<Self, Rg> + GetDistributionMut,
@@ -107,7 +106,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `lwe_secret_fill_binary_prob_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw, then the tag.
     fn lwe_secret_fill_binary_prob<S>(module: &Module<Self>, sk: &mut S, prob: f64, source: &mut Source)
     where
         S: LWESecretToBackendMut<Self, Rg> + GetDistributionMut,
@@ -116,7 +115,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `lwe_secret_fill_binary_hw_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw, then the tag.
     fn lwe_secret_fill_binary_hw<S>(module: &Module<Self>, sk: &mut S, hw: usize, source: &mut Source)
     where
         S: LWESecretToBackendMut<Self, Rg> + GetDistributionMut,
@@ -125,7 +124,7 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + SamplingImpl<Rg> + H
     }
 
     /// Default body: `lwe_secret_fill_binary_block_derived`, one
-    /// [`SamplingImpl::scalar_znx_fill_distribution`] draw, then the tag.
+    /// [`HalScalarZnxImpl::scalar_znx_fill_distribution`] draw, then the tag.
     fn lwe_secret_fill_binary_block<S>(module: &Module<Self>, sk: &mut S, block_size: usize, source: &mut Source)
     where
         S: LWESecretToBackendMut<Self, Rg> + GetDistributionMut,

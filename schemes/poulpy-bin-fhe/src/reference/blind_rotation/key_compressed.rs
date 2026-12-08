@@ -6,7 +6,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     layouts::{Backend, Module, ScalarZnx, ScratchArena},
-    source::Source,
+    source::{PublicSeed, Source},
 };
 
 use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI};
@@ -31,7 +31,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
     res: &mut BlindRotationKeyCompressed<BE::OwnedBuf, CGGI, BE::ZnxWord>,
     sk_lwe: &S0,
     sk_glwe: &S1,
-    seed_xa: [u8; 32],
+    seed_xa: PublicSeed,
     source_xe: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -44,7 +44,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
         res.keys.len() as u32 == sk_lwe.n(),
         "the key count differs from the LWE secret dimension"
     );
-    assert!(sk_glwe.n() <= module.n() as u32);
+    assert!(sk_glwe.n() <= module.n() as u32, "operand degree exceeds the module degree");
     assert!(
         sk_glwe.rank() == res.keys[0].rank(),
         "the GLWE secret rank differs from the key rank"
@@ -60,9 +60,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
     {
         let sk_lwe = sk_lwe.to_backend_ref();
 
-        let mut source_xa: Source = Source::new(seed_xa);
-
-        res.dist = *sk_lwe.dist();
+        let mut source_xa: Source = Source::new(*seed_xa.as_bytes());
 
         let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         let sk_ref = sk_lwe.data();
@@ -75,9 +73,10 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
             pt_host[..word_bytes].copy_from_slice(&sk_host[i * word_bytes..(i + 1) * word_bytes]);
             BE::copy_from_host(&mut pt.data, &pt_host);
             let mut scratch_iter = scratch.borrow();
-            module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_seed(), source_xe, &mut scratch_iter);
+            module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_public_seed(), source_xe, &mut scratch_iter);
         }
     }
+    res.dist = *sk_lwe.dist();
 
     scratch.wipe(blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference(
         module,
@@ -100,7 +99,7 @@ pub trait BlindRotationKeyCompressedEncryptSkReference<BRA: BlindRotationAlgo, B
         res: &mut BlindRotationKeyCompressed<BE::OwnedBuf, BRA, BE::ZnxWord>,
         sk_lwe: &S0,
         sk_glwe: &S1,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -124,7 +123,7 @@ where
         res: &mut BlindRotationKeyCompressed<BE::OwnedBuf, CGGI, BE::ZnxWord>,
         sk_lwe: &S0,
         sk_glwe: &S1,
-        seed_xa: [u8; 32],
+        seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where

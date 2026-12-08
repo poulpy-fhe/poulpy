@@ -15,7 +15,7 @@ use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring, Standar
 
 use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta};
 
-use super::CKKSScalar;
+use super::{CKKSScalar, validation::ensure_coefficients_fit};
 
 /// CKKS plaintext in the ZNX (torus) domain.
 pub struct CKKSPlaintext<D: Data, W: ZnxWord, Rg: Ring = Standard> {
@@ -49,8 +49,10 @@ impl<D: Data, W: ZnxWord, Rg: Ring> CKKSPlaintext<D, W, Rg> {
         self.to_host_owned::<BE>().to_string()
     }
 
-    /// Replaces the semantic metadata after checking that the current storage
-    /// can represent it.
+    /// Replaces the semantic metadata after checking that the plaintext holds
+    /// the bits of its scale, as the values of an encoder of unknown magnitude
+    /// need. A plaintext of coefficients known to take fewer bits is labelled
+    /// with [`SetCKKSInfos::set_meta`].
     ///
     /// This is intended for callers that build plaintext buffers manually.
     /// Normal CKKS operations update metadata themselves. `meta.log_sparsity` is
@@ -96,6 +98,8 @@ where
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 /// Backend-owned CKKS plaintext: the backend's buffer type and its coefficient word.
@@ -146,6 +150,8 @@ impl<'a, BE: Backend + 'a, Rg: Ring> GLWEToBackendMut<BE, Rg> for CKKSPlaintextV
     fn set_canonical(&mut self, _canonical: bool) {}
 
     fn set_noise(&mut self, _metadata: Option<poulpy_core::ComponentNoise>) {}
+
+    fn set_statement(&mut self, _: Option<poulpy_core::layouts::Statement>) {}
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> Deref for CKKSPlaintext<D, W, Rg> {
@@ -260,7 +266,8 @@ fn check_coefficient_count<F>(coeffs: &[F], n: usize) -> Result<()> {
     Ok(())
 }
 
-/// Quantizes `coeffs`, one per coefficient, into the plaintext, a shaping refusal under `op`.
+/// Quantizes `coeffs`, one per coefficient, into the plaintext, a shaping refusal, or a coefficient past its limbs,
+/// under `op`.
 pub(crate) fn quantize_into_plaintext<F, D, Rg: Ring>(
     op: &'static str,
     pt: &mut CKKSPlaintext<D, i64, Rg>,
@@ -299,6 +306,12 @@ where
                     .with_context(|| format!("CKKS coefficient {index} is not representable as an i64 at scale 2^{log_delta}"))
             })
             .collect::<Result<_>>()?;
+        ensure_coefficients_fit(
+            op,
+            pt.base2k().as_usize(),
+            k.as_usize(),
+            data.iter().map(|&value| value as i128),
+        )?;
         pt.encode_vec_i64(&data, k);
     } else {
         let data: Vec<i128> = coeffs
@@ -309,6 +322,7 @@ where
                     .with_context(|| format!("CKKS coefficient {index} is not representable as an i128 at scale 2^{log_delta}"))
             })
             .collect::<Result<_>>()?;
+        ensure_coefficients_fit(op, pt.base2k().as_usize(), k.as_usize(), data.iter().copied())?;
         pt.encode_vec_i128(&data, k);
     }
     Ok(())

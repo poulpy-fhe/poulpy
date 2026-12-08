@@ -2,15 +2,13 @@ use poulpy_core::{
     GetDistribution, TransferInto,
     layouts::GGSWAlloc,
     layouts::{
-        GGLWEInfos, GGLWEToGGSWKey, GGLWEToGGSWKeyAlloc, GGLWEToGGSWKeyLayout, GGSWInfos, GLWEAutomorphismKey,
-        GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWESecretToBackendRef, LWEInfos, LWESecretToBackendRef,
-        ModuleCoreAlloc, SetGaloisElement,
+        GGLWEInfos, GGSWInfos, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEInfos,
+        GLWESecretToBackendRef, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, LWESecretToBackendRef,
+        ModuleCoreAlloc, SetGaloisElement, check_automorphism_key_map, read_automorphism_key_map, write_galois_map,
     },
 };
 use poulpy_hal::layouts::ZnxWord;
 use std::collections::HashMap;
-
-use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
 use poulpy_hal::{
     api::ModuleN,
@@ -36,8 +34,8 @@ pub trait CircuitBootstrappingKeyInfos {
     fn brk_infos(&self) -> BlindRotationKeyLayout;
     /// Dimensional layout of the automorphism (Galois) key component.
     fn atk_infos(&self) -> GLWEAutomorphismKeyLayout;
-    /// Dimensional layout of the tensor-switching key component.
-    fn tsk_infos(&self) -> GGLWEToGGSWKeyLayout;
+    /// Layout of the tensor key component.
+    fn tsk_infos(&self) -> GLWETensorKeyLayout;
 }
 
 /// Plain-old-data dimension descriptor for a circuit bootstrapping key bundle.
@@ -45,7 +43,7 @@ pub trait CircuitBootstrappingKeyInfos {
 /// Contains the layouts for the three sub-keys:
 /// - `brk_layout`: Blind rotation key.
 /// - `atk_layout`: GLWE automorphism (trace / Galois) key.
-/// - `tsk_layout`: GGLWE-to-GGSW tensor-switching key.
+/// - `tsk_layout`: tensor key, prepared as the GGLWE-to-GGSW key.
 ///
 /// Note: [`CircuitBootstrappingKeyInfos::block_size`] is not representable
 /// in this flat struct (it panics with `unimplemented!`); use an actual key
@@ -54,7 +52,7 @@ pub trait CircuitBootstrappingKeyInfos {
 pub struct CircuitBootstrappingKeyLayout {
     pub brk_layout: BlindRotationKeyLayout,
     pub atk_layout: GLWEAutomorphismKeyLayout,
-    pub tsk_layout: GGLWEToGGSWKeyLayout,
+    pub tsk_layout: GLWETensorKeyLayout,
 }
 
 impl CircuitBootstrappingKeyInfos for CircuitBootstrappingKeyLayout {
@@ -70,7 +68,7 @@ impl CircuitBootstrappingKeyInfos for CircuitBootstrappingKeyLayout {
         self.brk_layout
     }
 
-    fn tsk_infos(&self) -> GGLWEToGGSWKeyLayout {
+    fn tsk_infos(&self) -> GLWETensorKeyLayout {
         self.tsk_layout
     }
 }
@@ -94,11 +92,11 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKey<D, BRA
         &mut self.brk
     }
     /// Coefficient-domain row-expansion key.
-    pub fn tensor_key(&self) -> &GGLWEToGGSWKey<D, W> {
+    pub fn tensor_key(&self) -> &GLWETensorKey<D, W> {
         &self.tsk
     }
     /// Mutable row-expansion key for lifecycle implementations.
-    pub fn tensor_key_mut(&mut self) -> &mut GGLWEToGGSWKey<D, W> {
+    pub fn tensor_key_mut(&mut self) -> &mut GLWETensorKey<D, W> {
         &mut self.tsk
     }
     /// Coefficient-domain trace and packing keys, indexed by Galois element.
@@ -112,11 +110,11 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKey<D, BRA
 
     pub fn alloc_from_infos<M, A: CircuitBootstrappingKeyInfos>(module: &M, infos: &A) -> Self
     where
-        M: GGSWAlloc + ModuleCoreAlloc<OwnedBuf = D, ZnxWord = W> + GGLWEToGGSWKeyAlloc + GLWEAutomorphismKeyAlloc + ModuleN,
+        M: GGSWAlloc + ModuleCoreAlloc<OwnedBuf = D, ZnxWord = W> + GLWETensorKeyAlloc + GLWEAutomorphismKeyAlloc + ModuleN,
     {
         let atk_infos: &GLWEAutomorphismKeyLayout = &infos.atk_infos();
         let brk_infos: &BlindRotationKeyLayout = &infos.brk_infos();
-        let trk_infos: &GGLWEToGGSWKeyLayout = &infos.tsk_infos();
+        let trk_infos: &GLWETensorKeyLayout = &infos.tsk_infos();
         let gal_els: Vec<i64> = trace_galois_elements(
             atk_infos.log_n(),
             Standard::CYCLOTOMIC_ORDER_FACTOR * atk_infos.n().as_usize() as i64,
@@ -138,7 +136,7 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKey<D, BRA
                     (gal_el, key)
                 })
                 .collect(),
-            tsk: module.gglwe_to_ggsw_key_alloc_from_infos(trk_infos),
+            tsk: module.glwe_tensor_key_alloc_from_infos(trk_infos),
         }
     }
 }
@@ -153,7 +151,7 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKey<D, BRA
 ///   for the trace and packing steps.  The set of Galois elements is the full
 ///   set of trace automorphisms of the cyclotomic ring (computed by
 ///   `trace_galois_elements`).
-/// - `tsk`: The GGLWE-to-GGSW tensor-switching key, used in the final
+/// - `tsk`: The tensor key, prepared as the GGLWE-to-GGSW key of the final
 ///   promotion step.
 ///
 /// ## Key Lifecycle
@@ -163,7 +161,7 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKey<D, BRA
 /// 3. Prepare with `CircuitBootstrappingKeyPrepared::prepare`.
 pub struct CircuitBootstrappingKey<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> {
     pub(crate) brk: BlindRotationKey<D, BRA, W>,
-    pub(crate) tsk: GGLWEToGGSWKey<D, W>,
+    pub(crate) tsk: GLWETensorKey<D, W>,
     pub(crate) atk: HashMap<i64, GLWEAutomorphismKey<D, W>>,
 }
 
@@ -233,8 +231,8 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKeyInfos f
         }
     }
 
-    fn tsk_infos(&self) -> GGLWEToGGSWKeyLayout {
-        GGLWEToGGSWKeyLayout {
+    fn tsk_infos(&self) -> GLWETensorKeyLayout {
+        GLWETensorKeyLayout {
             n: self.tsk.n(),
             base2k: self.tsk.base2k(),
             dnum: self.tsk.dnum(),
@@ -246,33 +244,12 @@ impl<D: Data, BRA: BlindRotationAlgo, W: ZnxWord> CircuitBootstrappingKeyInfos f
 }
 
 impl<D: HostDataMut, BRA: BlindRotationAlgo, W: ZnxWord> ReaderFrom for CircuitBootstrappingKey<D, BRA, W> {
-    /// Refuses with [`std::io::ErrorKind::InvalidData`] an automorphism key whose Galois element differs from its
-    /// entry's, before reading that key.
+    /// Refuses with [`std::io::ErrorKind::InvalidData`] a stream whose automorphism keys are not those of the
+    /// receiver, read in ascending order of the Galois element, or whose automorphism key has another Galois element
+    /// than its entry's, before reading that key.
     fn read_from<R: std::io::Read>(&mut self, reader: &mut R) -> std::io::Result<()> {
         self.brk.read_from(reader)?;
-        let n = reader.read_u64::<LittleEndian>()? as usize;
-        if n != self.atk.len() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("self.atk.len()={} != read len={}", self.atk.len(), n),
-            ));
-        }
-        for _ in 0..n {
-            let gal_el = reader.read_i64::<LittleEndian>()?;
-            let atk = self.atk.get_mut(&gal_el).ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidData, format!("self.atk.get(gal_el={gal_el})=None"))
-            })?;
-            // The key's stream opens with its Galois element, checked here so that a refusal leaves the entry untouched.
-            let p = reader.read_i64::<LittleEndian>()?;
-            if p != gal_el {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "an automorphism key's Galois element differs from its entry's",
-                ));
-            }
-            let p = p.to_le_bytes();
-            atk.read_from(&mut std::io::Read::chain(p.as_slice(), &mut *reader))?;
-        }
+        read_automorphism_key_map(&mut self.atk, reader)?;
         self.tsk.read_from(reader)
     }
 }
@@ -281,21 +258,9 @@ impl<D: HostDataRef, BRA: BlindRotationAlgo, W: ZnxWord> WriterTo for CircuitBoo
     /// Refuses with [`std::io::ErrorKind::InvalidInput`], writing nothing, an automorphism key whose Galois element
     /// differs from its entry's.
     fn write_to<Wr: std::io::Write>(&self, writer: &mut Wr) -> std::io::Result<()> {
-        if self.atk.iter().any(|(gal_el, atk)| atk.p() != *gal_el) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "an automorphism key's Galois element differs from its entry's",
-            ));
-        }
+        check_automorphism_key_map(&self.atk)?;
         self.brk.write_to(writer)?;
-        writer.write_u64::<LittleEndian>(self.atk.len() as u64)?;
-        // HashMap iteration order is undefined; sort for stable, canonical blobs.
-        let mut keys: Vec<i64> = self.atk.keys().copied().collect();
-        keys.sort_unstable();
-        for k in keys {
-            writer.write_i64::<LittleEndian>(k)?;
-            self.atk[&k].write_to(writer)?;
-        }
+        write_galois_map(&self.atk, writer)?;
         self.tsk.write_to(writer)
     }
 }

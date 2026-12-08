@@ -1,6 +1,10 @@
-use crate::layouts::{
-    Backend, Ring, ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-    VecZnxBigBackendRef, VecZnxBigOwned,
+use crate::{
+    layouts::{
+        Backend, Ring, ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
+        VecZnxBigBackendRef, VecZnxBigOwned,
+    },
+    sampling::Noise,
+    source::PrivateSeed,
 };
 
 /// Conversion of a coefficient-domain vector column into a big-word vector column.
@@ -540,5 +544,29 @@ pub trait VecZnxBigAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         scratch: &mut ScratchArena<'_, B>,
+    );
+}
+
+/// Addition to a big-word column of a noise drawn from a seed, scaled by `2^-k`.
+///
+/// ```text
+/// op         vec_znx_big_add_noise(base2k, k, res, res_col, noise, seed)
+/// class      basis
+/// mutation   accumulate
+/// definition for 0 <= j < live(k, base2k), res[res_col,j] = old(res)[res_col,j] + canon(noise(noise, seed, res.n()) * 2^-k, base2k, k, live(k, base2k))[j]; the other limbs and columns of res are untouched
+/// domain     res: a VecZnxBig or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32; seed: 32 bytes
+/// ensures    the integers added depend on noise, seed, res.n() and the module's PRNG only, never on base2k, k, res_col or the content of res; the digits are not renormalized
+/// test       test_vec_znx_big_add_noise, test_vec_znx_big_add_noise_refusals, test_vec_znx_big_add_noise_matches_reference, test_vec_znx_big_window_ops
+/// ```
+pub trait VecZnxBigAddNoise<B: Backend, Rg: Ring = Standard> {
+    /// Adds the noise that `noise` and `seed` fix, scaled by `2^-k`, to `res[res_col]` as digits at radix `base2k`.
+    fn vec_znx_big_add_noise(
+        &self,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        noise: Noise,
+        seed: &PrivateSeed,
     );
 }

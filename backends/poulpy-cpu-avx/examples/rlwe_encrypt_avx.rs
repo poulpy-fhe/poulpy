@@ -1,5 +1,4 @@
 use itertools::izip;
-use poulpy_cpu_portable::ScalarZnxFill;
 use poulpy_cpu_portable::layouts::SvpPPolToBackendMut;
 use poulpy_cpu_portable::layouts::SvpPPolToBackendRef;
 use poulpy_cpu_portable::layouts::VecZnxBigToBackendMut;
@@ -25,18 +24,18 @@ use poulpy_cpu_portable::FFT64Portable as BackendImpl;
 
 use poulpy_hal::{
     api::{
-        ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDftAssign, SvpPPolAlloc, SvpPPolPrepare, VecZnxBigAddSmallAssign,
-        VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigSubSmallNegateAssign, VecZnxDftAlloc,
-        VecZnxDftApply, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxNormalizeAssign,
+        ScalarZnxFillDistribution, ScratchOwnedAlloc, ScratchOwnedBorrow, SvpApplyDftToDftAssign, SvpPPolAlloc, SvpPPolPrepare,
+        VecZnxAddNoise, VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
+        VecZnxBigSubSmallNegateAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxFillUniformSource, VecZnxIdftApply,
+        VecZnxIdftApplyTmpBytes, VecZnxNormalizeAssign,
     },
     layouts::{
-        Module, PrepareHint, ScalarZnx, ScalarZnxToBackendRef, ScratchOwned, VecZnx, VecZnxBigOwned, VecZnxDftOwned,
-        VecZnxToBackendMut, VecZnxToBackendRef,
+        Module, PrepareHint, ScalarZnx, ScalarZnxToBackendMut, ScalarZnxToBackendRef, ScratchOwned, VecZnx, VecZnxBigOwned,
+        VecZnxDftOwned, VecZnxToBackendMut, VecZnxToBackendRef,
     },
+    sampling::{Distribution, Noise},
     source::Source,
 };
-
-use poulpy_core::{Noise, VecZnxAddNoise};
 
 fn main() {
     let n: usize = 16;
@@ -58,8 +57,12 @@ fn main() {
 
     // s <- Z_{-1, 0, 1}[X]/(X^{N}+1)
     let mut s: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
-    // Sampled on the host; `poulpy_core::GLWESecretSampling` uploads secrets to a backend the same way.
-    s.fill_ternary_prob(0, 0.5, &mut source);
+    module.scalar_znx_fill_distribution(
+        &mut <ScalarZnx<AlignedBuf, i64> as ScalarZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut s),
+        0,
+        Distribution::TernaryProb(0.5),
+        &source.new_private_seed(),
+    );
 
     // Buffer to store s in the DFT domain
     let mut s_dft = module.svp_ppol_alloc(module.n(), s.cols(), PrepareHint::Reuse);
@@ -159,7 +162,7 @@ fn main() {
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut ct),
         0, // Selects the first column of ct (ct[0])
         noise,
-        &mut source,
+        &source.new_private_seed(),
     );
 
     // Final ciphertext: ct = (-a * s + m + e, a)

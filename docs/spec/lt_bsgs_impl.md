@@ -1,281 +1,137 @@
-# CKKS Linear Transformation — Default Implementation Walkthrough
+# CKKS linear transformation reference implementation.
 
-Companion to [`lt_bsgs.md`](lt_bsgs.md). That document is the *specification* of the
-baby-step / giant-step (BSGS) homomorphic linear transformation; this one is a guided
-tour of the **reference implementation** that realizes it, file by file. Read the spec
-first for the math (the diagonal method §2, the BSGS factorization §3, the savings table
-§8); read this for *where each piece lives, how data flows, and where the code goes
-beyond the spec*.
+The [design specification](lt_bsgs.md) gives the factorization, key sets and precision bounds, and the [user guide](../guides/linear_transformation.md) the evaluation phases.
 
-All paths below are under
-[`poulpy-core/src/reference/linear_transformation/`](../../poulpy-core/src/reference/linear_transformation.rs)
-unless noted. The scheme-agnostic data types and the BSGS schedule derivation live in
-[`poulpy-core/src/layouts/`](../../poulpy-core/src/layouts/linear_transformation.rs); the
-prepared (convolution-domain) caches live in
-[`poulpy-core/src/layouts/prepared/`](../../poulpy-core/src/layouts/prepared/linear_transformation.rs).
+## 1. Map of the module.
 
----
+The [core API](../../poulpy-core/src/api/linear_transformation.rs) defines `GLWELinearTransformationOps`.
+The [reference module](../../poulpy-core/src/reference/linear_transformation.rs) re-exports the schedule and operand types, preparation routines, evaluators and batched product hooks.
+The [schedule layout](../../poulpy-core/src/layouts/linear_transformation.rs) holds the integer plan and the generic `LinearTransformation<P>`, whose giant steps store diagonals with their baby Galois elements.
 
-## 1. Map of the module
+In the [prepared layout](../../poulpy-core/src/layouts/prepared/linear_transformation.rs), `LinearTransformationPrepared<BE, Rg>` aliases the same transform with an owned `PreparedDiagonal` in each slot.
+Each prepared diagonal carries its right convolution operand, limb base, precision and plaintext metadata.
+`LinearTransformationBabySteps<BE, Rg, L>` stores owned or scratch-backed left operands keyed by the (conjugation bit, rotation) pair returned by `galois_parts`.
+The cache records its rotation schedule and the precision of the source used to populate it.
 
-The engine is split so a backend only pulls in the HAL/op bounds a given method needs,
-and so the layout/schedule math stays free of any backend.
+## 2. The BSGS schedule.
 
-| File | Role | Spec § |
-|---|---|---|
-| [`linear_transformation.rs`](../../poulpy-core/src/reference/linear_transformation.rs) | Module root: re-exports the data types and the `*_reference` functions a backend forwards to. | §11 |
-| [`prepare.rs`](../../poulpy-core/src/reference/linear_transformation/prepare.rs) | **Setup, RHS:** encode-then-`cnv_pvec_right_prepare` the matrix diagonals into `CnvPVecR`. | §5 |
-| [`baby_steps.rs`](../../poulpy-core/src/reference/linear_transformation/baby_steps.rs) | **Setup, LHS / Phase A:** hoisted baby rotations `rot(v,k)`, prepared as `CnvPVecL`. | §6.2 |
-| [`inner_product.rs`](../../poulpy-core/src/reference/linear_transformation/inner_product.rs) | **Phase B, PROD:** per-giant DFT-domain inner sum `Σ_k ũ_{j,k} ⊙ rot(v,k)`. | §6.3 |
-| [`lazy.rs`](../../poulpy-core/src/reference/linear_transformation/lazy.rs) | **Phase B, ROT + Phase C:** lazy DFT giant rotation, DFT accumulate helpers, final normalize. | §6.3–§6.4 |
-| [`giant_steps.rs`](../../poulpy-core/src/reference/linear_transformation/giant_steps.rs) | **Phase B driver:** the giant-step loop `glwe_eval_giant_steps`; dispatches lazy vs fallback; the `LinearTransformationRhs` trait that unifies prepared and streamed RHS. | §6.1, §6.3 |
-| [`eval.rs`](../../poulpy-core/src/reference/linear_transformation/eval.rs) | **Public entry points** + scratch sizing (`*_tmp_bytes`). Thin forwards into the files above. | §11 |
-| [`tests.rs`](../../poulpy-core/src/reference/linear_transformation/tests.rs) | Functional / identity / sparse / `n1`-sweep / headroom validation. | §12 |
+`LinearTransformationLayout` holds the diagonal Galois elements, slot count and strategy.
+Its `index` method returns a `LinearTransformationPlan` with distinct `baby_galois` and `giant_galois` elements and one list of baby elements per giant.
+`build_transform` passes the giant, baby and composed diagonal elements to the caller's encoder.
+A transform's own `index` groups the populated pairs, skips empty giants and includes the baby closure required by its rotation schedule.
 
-### Data types (in `layouts`)
+`Direct`, `Bsgs` and `Hypercube` use `PerRotation`.
+`BsgsPowersOfTwo` selects `PowersOfTwo` with the requested giant width as its giant stride.
+Its baby stride is the greatest common divisor of the scheduled baby rotations, or one if they are all zero.
+`baby_key_galois` enumerates the nonidentity baby keys or the doubling-pass keys.
+`giant_key_galois` enumerates the nonidentity giant keys or the keys of tree levels with occupied odd nodes.
 
-- [`LinearTransformationLayout`](../../poulpy-core/src/layouts/linear_transformation.rs) —
-  the *integer-only* spec of a transform: `{ galois, slots, strategy }`, the Galois
-  elements of the diagonals (`5^i` for the rotation by `i`, see
-  [`galois.rs`](../../poulpy-core/src/layouts/galois.rs)) over a power-of-two slot count.
-  `.index()` / `.plan(n1)` derive a `LinearTransformationPlan` (`baby_galois`,
-  `giant_galois`, and the `index[g]` grouping of baby steps per giant step). This is where
-  the BSGS factorization §3 happens.
-- [`LinearTransformation<P>`](../../poulpy-core/src/layouts/linear_transformation.rs) — the
-  unprepared transform: schedule metadata plus the *encoded* (but not convolution-prepared)
-  diagonal plaintexts `P`.
-- [`LinearTransformationRhsPrepared<BE>`](../../poulpy-core/src/layouts/prepared/linear_transformation.rs)
-  — the prepared **right** operand: pruned giant steps, each holding `CnvPVecR` diagonals
-  keyed by the Galois element of the real baby rotation `k`, plus the plaintext limb layout
-  the evaluator needs.
-- [`LinearTransformationBabySteps<BE, L>`](../../poulpy-core/src/layouts/prepared/linear_transformation.rs)
-  is the prepared **left** operand: a `BTreeMap<i64, L>` of baby steps
-  `rot(v,k)`, addressed by the Galois element `5^k` of the real BSGS index `k` (not a dense
-  position), each an owned `CnvPVecL` or one carved from a scratch arena.
+## 3. Preparing the operands.
 
----
+### 3.1. Resident diagonals.
 
-## 2. The BSGS schedule (Phase 0, setup)
+In [diagonal preparation](../../poulpy-core/src/reference/linear_transformation/prepare.rs), `alloc_prepared` derives the plan from a layout and calls `alloc_prepared_from_index`.
+Each planned pair receives one `CnvPVecR` with one body column and one column per diagonal mask.
+`glwe_linear_transformation_rhs_prepare_reference` checks every encoded diagonal's layout and target slot before filling any slot.
+It prepares plaintexts across their physical width with `cnv_pvec_right_prepare`, embedding degrees below `MIN_DEGREE` at that floor.
+Ciphertext diagonals are prepared at their own degree and active width, with normalization when needed.
 
-Everything starts from `LinearTransformationLayout::index()`, which calls
-[`linear_transformation_plan`](../../poulpy-core/src/layouts/linear_transformation.rs#L215).
-Given `slots` and a giant step `n1`, it reads the rotation `i` of each diagonal modulo
-`slots` (and its conjugation bit, which goes to the giant step) and factors it as
-`i = n1·j + k`:
+### 3.2. Baby rotations.
 
-```
-baby_rot  = i % n1           # k ∈ [0, n1)
-giant_rot = i - baby_rot     # n1·j
-```
+In [baby-step preparation](../../poulpy-core/src/reference/linear_transformation/baby_steps.rs), a noncanonical input is normalized before either schedule reads it.
+Per-rotation preparation resolves each nonidentity key at source precision and sizes its product from that key.
+When at least one nonidentity key is resolved and all resolved keys share the source base, `gglwe_gadget_dft_apply` transforms each mask column once per compatible key class.
+Whole-limb digits form one class, and the remaining classes are keyed by digit width and gadget input length.
+`gglwe_product_idft_normalize` combines each gadget product with the source body and returns normalized coefficients before `vec_znx_automorphism` permutes each column.
+A base mismatch selects `glwe_automorphism` for each nonidentity entry.
+The identity reads the source directly.
 
-It accumulates the distinct baby rotations (always including `0`), groups the real baby
-rotations under each giant rotation, de-duplicates, and returns their Galois elements, by
-increasing rotation. The result `LinearTransformationPlan`
-already realizes **saving #7 (prune zero diagonals)**: only `(j,k)` pairs that correspond
-to a real diagonal are present, so empty baby/giant steps simply never appear and never
-get a key.
+Doubling passes use the input or an earlier rotated ciphertext as the source of each switch.
+Each pass uses one key, with a gadget operand per source when the bases match and ordinary automorphisms otherwise.
+`cnv_pvec_left_prepare` writes the resulting ciphertexts into the cache.
 
-**Choosing `n1` (`LinearTransformationStrategy`, spec §10).**
+## 4. Evaluation.
 
-- `Direct` — one giant step per diagonal, no baby rotations (best for ≤ 2 diagonals).
-- `Bsgs { giant_step }` — caller-fixed `n1`. This is the "expose it so callers can align
-  it with the diagonal structure" knob; a spec-§10-style default comes from
-  [`optimal_bsgs_giant_step`](../../poulpy-core/src/layouts/linear_transformation.rs).
-- `BsgsPowersOfTwo { giant_step }`: the `Bsgs` schedule, evaluated with the keys of the
-  power-of-two multiples of the two steps (`BsgsRotations::PowersOfTwo`).
-- `Hypercube`: the BSGS schedule of diagonals `X -> X^((-1)^c 5^j)` on the hypercube of
-  the generators `5^(2^k)` and `X -> X^-1`, for transforms whose diagonals conjugate.
+### 4.1. Checks and path selection.
 
-> **Beyond the spec.** The spec §10 defaults to `n1 = round(√|I|)`; §8 lists *structure-aware*
-> `n1` as future work. `optimal_bsgs_giant_step` already implements the structure-aware
-> version: it only tries giant steps that are multiples of the **minimum gap** between
-> consecutive sorted diagonals (cheap for stride-`k` matrices like `CoeffsToSlots`), and
-> picks the one minimizing `(n1 + n2) + |n1 − n2|` — i.e. `√|I|` balanced, but snapped to
-> the matrix's natural stride.
+`glwe_linear_transformation_eval_into_reference` validates one transform and calls `glwe_eval_giant_steps` with one cache and one transform.
+`glwe_linear_transformation_eval_sum_into_reference` validates a nonempty sum and calls the same driver.
+The [layout checks](../../poulpy-core/src/layouts/validation.rs) require populated giant steps, a common first-diagonal storage width across giants, a common degree after applying the backend floor, and a cached baby for every diagonal.
+Summed terms must agree on the ordered giant elements, cache column and limb counts, and the layout, storage width and scale of their first diagonals.
 
----
+The [giant-step driver](../../poulpy-core/src/reference/linear_transformation/giant_steps.rs) selects plaintext products at rank zero and tensor products for ciphertext diagonals.
+The driver requests giant keys at destination precision, one per nonidentity giant or active tree level.
+A rotating giant takes the lazy route only when every required key matches both limb bases and its `max_input_k` covers the requested switch width.
+For plaintext products this is the destination precision, and for one-pass ciphertext products it also includes the low offset bits left for final normalization.
+A schedule with only the identity giant needs no giant key.
 
-## 3. Setup — preparing the operands
+### 4.2. Inner products.
 
-The BSGS evaluation is a bivariate convolution `M·v = Σ_k baby_k ⊗ diagonal_k`: the baby
-rotations are the **left** operand, the diagonals the **right** operand. Both are prepared
-once, at setup (**saving #8**).
+`GLWEDiagonalProd` exposes each diagonal through `operand` and supplies `accumulate_giant_prod` for a plaintext giant step and `accumulate_giant_prods` for a batch.
+For resident diagonals the batch dispatches to the backend, whose [reference inner product](../../poulpy-core/src/reference/linear_transformation/inner_product.rs) takes one giant step at a time.
+The prepared layout collects the baby and diagonal pairs for each output column and calls `cnv_apply_dft_sum` once for that column.
+For a sum, the first term writes the batch of DFT products and later terms use one reusable sum bucket per product in the batch.
 
-### 3.1 RHS — diagonals → `CnvPVecR` ([`prepare.rs`](../../poulpy-core/src/reference/linear_transformation/prepare.rs))
+The [ciphertext product](../../poulpy-core/src/reference/linear_transformation/ciphertext_diagonals.rs) checks every diagonal's degree, base and rank against the destination and its precision and limb count against the first diagonal.
+It checks the degree of every referenced baby against the destination degree.
+All caches must match the destination rank and the first cache's source precision.
+The evaluator requests the tensor key at the wider operand precision.
+`glwe_tensor_apply_prepared_sum_dft` sums diagonal and cross tensor columns over every pair in every term of the giant step.
+`glwe_relinearize_columns` relinearizes that sum once.
+The one-pass path requires rank one, an offset of at least one limb and a matching tensor-key base, and the acceptance of `one_pass_keeps_two_step_noise`.
+That check passes when `cnv_offset mod base2k` is zero, or when the digits fit the gadget and the result is no wider than the wider operand, and otherwise requires a tensor key with noise metadata, a secret of known coefficient second moment and a modeled variance at most `1 + ONE_PASS_VARIANCE_SLACK` (`17/16`) times that of the two-step path.
+It recovers digits only for the quadratic column and adds the other columns in DFT.
+The tensor path normalizes every tensor column, relinearizes and transforms the result back to DFT.
 
-`LinearTransformationRhsPrepared::alloc{,_from_index}` sizes the cache from the schedule
-and a plaintext-shape proxy (one `CnvPVecR(1, pt_size)` per real diagonal), recording the
-diagonals' `pt_base2k` / `pt_k` so the evaluator never needs the raw transform again.
+### 4.3. Giant rotations.
 
-`glwe_linear_transformation_rhs_prepare_reference` then fills each pre-allocated slot with
-`cnv_pvec_right_prepare(plaintext)`. Zero allocations happen here; it only populates. The
-diagonals are expected pre-encoded (and pre-rotated `ũ_{j,k} = rot(u_{n1·j+k}, −n1·j)`) by
-the CKKS layer — the core engine is scheme-agnostic.
+On the per-rotation lazy path, `prod_dft` holds a giant product and `lazy_acc_dft` holds the running sum.
+An identity giant copies or adds the product directly.
+In the [key-switch implementation](../../poulpy-core/src/reference/keyswitching/glwe.rs), `gglwe_product_from_dft` inverse-transforms and normalizes the masks for gadget decomposition and passes the body as a DFT addend to `gglwe_product_fused`.
+The fused operation takes the gadget product, adds the body and writes or accumulates the automorphed columns in DFT.
+The fallback inverse-transforms each product through one extended-precision column, normalizes it into the destination layout, applies `glwe_automorphism_assign` for a nonidentity giant and adds the ciphertext to the result.
 
-### 3.2 LHS — baby rotations → `CnvPVecL` ([`baby_steps.rs`](../../poulpy-core/src/reference/linear_transformation/baby_steps.rs), Phase A)
+The powers-of-two tree first materializes the giant products as leaves.
+The lazy tree batches the odd-node switches at each level through `gglwe_products_from_dft` and combines them with any even siblings.
+The fallback tree normalizes the leaves before rotating and adding ciphertext nodes.
 
-`glwe_linear_transformation_baby_steps_prepare` materializes `rot(v,k)` for every baby `k` in the
-cache. This is **Phase A** of the spec, and it carries three savings:
+### 4.4. Finalization.
 
-- **Saving #3 (free identity).** `k == 0` skips the key-switch and automorphism entirely:
-  the input ciphertext `a` is prepared directly into `CnvPVecL`.
-- **Saving #2 (hoisting).** For the non-trivial `k`, the mask columns are DFT'd **once**
-  into `a_dft` ([baby_steps.rs:233-241](../../poulpy-core/src/reference/linear_transformation/baby_steps.rs#L233-L241)),
-  and every per-`k` VMP reuses that single `a_dft_ref` — only the automorphism key differs.
-  Each rotation is then `VMP → IDFT → add body → normalize → automorphism`
-  (`glwe_hoisted_baby_rotation`), which is exactly the GLWE automorphism mechanics
-  (spec §4), inlined so the hoisting seam is exposed.
-- The hoisted route is taken only when the input and key share a `base2k`
-  ([baby_steps.rs:225-230](../../poulpy-core/src/reference/linear_transformation/baby_steps.rs#L225-L230));
-  otherwise it falls back to the public `glwe_automorphism` per baby (still correct, just
-  un-hoisted).
+The [finalization helpers](../../poulpy-core/src/reference/linear_transformation/lazy.rs) inverse-transform the completed per-rotation DFT accumulator and normalize each column at the destination precision with the remaining signed shift.
+For plaintext products at zero convolution offset, `cnv_offset_to_limb_offset` returns `(0, -base2k)`, leaving a whole-limb shift for normalization.
+The lazy tree inverse-transforms and normalizes each root column in one call.
+Both fallback routes normalize the final ciphertext sum.
 
-The result of Phase A is `LinearTransformationBabySteps`: `n1` prepared `CnvPVecL`
-rotations reused across **all** `n2` giant steps.
+## 5. Public entry points and scratch.
 
----
+`glwe_linear_transformation_eval_into` accepts a baby cache, a transform and a key source implementing `GetAutomorphismKey` and `GetTensorKey`.
+Resident and streamed transforms use this single entry point.
+Baby preparation requires only `GetAutomorphismKey`, and only ciphertext products request a tensor key.
 
-## 4. Evaluation — the giant-step loop ([`giant_steps.rs`](../../poulpy-core/src/reference/linear_transformation/giant_steps.rs))
+The [evaluation scratch queries](../../poulpy-core/src/reference/linear_transformation/eval.rs) size concurrently live buffers together and take the maximum over alternative paths.
+The plaintext query uses allocated limb counts and a zero whole-limb offset for its widest product.
+The lazy route budgets a batch of DFT products, the DFT accumulator and the larger of product work, rotation work and final inverse-transform and normalization work.
+The fallback budgets one product, one extended-precision column and one destination-shaped ciphertext beside its work area.
+The sum query adds a batch of DFT buckets, and the streamed queries add a right-operand slot and preparation scratch.
+Ciphertext product work includes the tensor columns, a result ciphertext and the larger of tensor-product and relinearization scratch.
+The plan sizes the intermediate baby rotations and widest doubling pass, or the giant-tree nodes and widest switch level, for the corresponding phase.
 
-`glwe_eval_giant_steps` is the heart of Phase B/C. It is generic over the `LinearTransformationRhs`
-trait so the **same loop** drives both RHS flavors:
+## 6. Streamed diagonals.
 
-- `LinearTransformationRhsPrepared` — the materialized cache (prepared path).
-- `LinearTransformation<P>` — streams each diagonal through scratch (unprepared path, §6).
+A streamed plaintext giant step prepares each diagonal once through a single scratch `CnvPVecR` and visits all baby columns before reusing the slot.
+`cnv_apply_dft` writes the first diagonal's contribution into each column, and `cnv_apply_dft_add` accumulates subsequent diagonals in place.
+For ciphertext diagonals the tensor kernel accepts either a prepared right operand or a GLWE view to prepare for that pair.
 
-Only the per-giant `accumulate_prod` differs; the rotate/accumulate tail is shared.
+## 7. Test coverage.
 
-### 4.1 Path selection
+The [schedule tests](../../poulpy-core/src/reference/linear_transformation/tests.rs) check sparse, dense, single-diagonal and direct plans, the reduced key set and the plan obtained from the selected giant width.
+The [noise tests](../../poulpy-core/src/test_suite/noise/linear_transformation.rs) compare hoisted rotations with individual automorphisms across key layouts, decrypt summed and powers-of-two transforms, and check ciphertext products and rejected inputs.
+The [parity tests](../../poulpy-core/src/test_suite/parity/linear_transformation.rs) compare canonical outputs across backends for prepared and streamed single transforms and sums, including sub-floor plaintext degrees, ciphertext diagonals and both giant-tree routes.
+They exercise the scratch sizes returned by the queries.
 
-Before the loop reads a key, its callers check every giant step of every term
-(`assert_linear_transformation_into`, `assert_linear_transformation_sum`): it has a diagonal,
-its first diagonal is as wide as its transform's first diagonal, every diagonal's degree
-raised to `MIN_DEGREE` equals the first diagonal's, and it reads only baby rotations the
-term's cache holds; a sum's terms also share the first one's schedule, first diagonal and
-source layout. The width and scale of the other diagonals are not checked: every diagonal of
-a transform shares them, as the encoder produces them.
+## 8. CKKS wrapper.
 
-The loop picks one of two strategies up front (`use_lazy_giant_rotation` in
-`glwe_eval_giant_steps`):
-
-- **Lazy DFT path** (the hot path) — taken when `res`, the PROD output, and the keys all
-  share a `base2k` (or when there is no giant rotation at all). Everything rides in DFT
-  through the whole loop; one IDFT + one normalize at the very end.
-- **Fallback path** — taken on base mismatch. Still computes PROD in DFT, but normalizes
-  each giant contribution to SMALL and uses the public normalized `glwe_automorphism`. It
-  is *correct* but gives up savings 4–6; it exists only so mismatched bases don't break.
-
-### 4.2 PROD — the inner sum ([`inner_product.rs`](../../poulpy-core/src/reference/linear_transformation/inner_product.rs))
-
-For each giant step `j`, `glwe_accumulate_prepared_baby_steps_dft` computes
-`Σ_k ũ_{j,k} ⊙ rot(v,k)` and **leaves it in `VecZnxDft`**. Because `cnv_apply_dft`
-*overwrites* its target, the baby loop is the outer loop: the first baby `copy`s into
-every output column, the rest `vec_znx_dft_add_assign` into it. Keeping the whole inner
-sum in DFT with a single IDFT deferred to later is **saving #5 (lazy normalize inside
-PROD)**.
-
-The streamed sibling `glwe_accumulate_unprepared_baby_steps_dft` is identical except it
-`cnv_pvec_right_prepare`s each diagonal on the fly into one reused scratch `CnvPVecR` — see §6.
-
-### 4.3 ROT — the lazy giant rotation ([`lazy.rs`](../../poulpy-core/src/reference/linear_transformation/lazy.rs))
-
-This is where the implementation is **lazier than the spec**. Spec §11 asked for a
-*deferred-normalization BIG automorphism*: `idft → big_add(body) → big_automorphism`, left
-un-normalized in `BIG`. The implementation, `glwe_lazy_giant_automorphism_from_dft`, keeps
-the giant rotation **entirely in DFT**:
-
-1. Only the **mask** columns are dropped to SMALL (`idft → normalize`) — unavoidable,
-   because gadget decomposition needs limb-aligned input.
-2. VMP (`gglwe_product_dft`) against the giant automorphism key.
-3. The **body** is carried in DFT with `vec_znx_dft_add_assign` — never normalized between
-   steps (**saving #4**).
-4. The automorphism is applied with `vec_znx_dft_automorphism` (DFT permutation), not a
-   BIG permutation.
-
-For the identity giant step `j == 0` (**saving #6**), ROT is skipped entirely: PROD is
-folded straight into the accumulator with no mask normalize.
-
-### 4.4 Cross-giant accumulation + Phase C (finalize)
-
-Each giant contribution (rotated, or PROD directly for `j == 0`) is folded into a single
-DFT accumulator `lazy_acc_dft` via `glwe_dft_copy_dft` (first) / `glwe_dft_add_dft_assign`
-(rest). After the loop there is exactly **one** `glwe_idft_dft_into_big` and **one**
-`glwe_normalize_big_into` — the single rounding the spec allows (**saving #4 + #9, one
-rescale level**). The sub-limb `cnv_offset_lo` shift PROD never applied is folded into
-this final normalize.
-
-### 4.5 Summary of where each spec saving lands
-
-| Saving (spec §8) | Implementation site |
-|---|---|
-| #1 BSGS `O(√\|I\|)` | `linear_transformation_plan` + `optimal_bsgs_giant_step` |
-| #2 Hoisting | `glwe_linear_transformation_baby_steps_prepare` (`a_dft` computed once) |
-| #3 Free identities | `galois_is_identity` branches in baby_steps.rs **and** giant_steps.rs |
-| #4 Lazy normalize across giants | DFT accumulator + single final normalize (lazy.rs) |
-| #5 Lazy normalize inside PROD | DFT accumulation in inner_product.rs |
-| #6 Skip `j=0` mask normalize | identity giant branch of `glwe_eval_giant_steps` (giant_steps.rs) |
-| #7 Prune zero diagonals | schedule only stores real `(j,k)` (linear_transformation.rs) |
-| #8 Setup-time preparation | prepare.rs (RHS) + baby_steps.rs (LHS) |
-| #9 One rescale level | single `glwe_normalize_big_into` (lazy.rs) |
-
----
-
-## 5. Public entry points + scratch ([`eval.rs`](../../poulpy-core/src/reference/linear_transformation/eval.rs))
-
-These `*_reference` free functions are what a backend forwards to from its
-`crate::oep::GLWELinearTransformationImpl` impl (via `impl_glwe_linear_transformation_reference_full!`):
-
-| Function | Does |
-|---|---|
-| `glwe_linear_transformation_rhs_prepare_reference` | Setup §3.1 (prepare.rs). |
-| `glwe_linear_transformation_baby_steps_prepare_reference` | Setup §3.2 / Phase A (baby_steps.rs). |
-| `glwe_linear_transformation_eval_into_reference` | Prepared eval (§4): `assert_linear_transformation_into`, then `glwe_eval_giant_steps`. |
-| `glwe_linear_transformation_eval_into_reference` with unprepared diagonals | Streamed eval (§6). |
-| `glwe_linear_transformation_eval_sum_into_reference` | `Σ_t M_t·v_t` over prepared transforms sharing one giant schedule, checks the terms, then `glwe_eval_giant_steps` sums each giant's PROD over them in DFT before its one rotation. |
-| `*_tmp_bytes_reference` siblings | Scratch sizing. |
-
-**Scratch sizing.** The `*_tmp_bytes` functions follow the additive-layout pattern of
-`glwe_keyswitch_tmp_bytes_reference`: they size each route (lazy DFT vs fallback, hoisted vs
-plain) and take the `max`. The eval budget covers the hoisted `a_dft`, the DFT PROD buffer
-+ DFT temp, the DFT giant accumulator, the rotation scratch, the final BIG accumulator, and
-the per-op VMP/IDFT/normalize/convolution `*_tmp_bytes`. The streamed variant adds one
-resident `CnvPVecR` slot and a `cnv_pvec_right_prepare` scratch on top, and the sum one PROD bucket.
-
----
-
-## 6. The streamed (unprepared-RHS) variant
-
-Not in the spec, but a useful complement to **saving #8**: a second evaluation entry point
-that consumes the unprepared `LinearTransformation<P>` directly, preparing each diagonal on
-the fly (one reused scratch `CnvPVecR`) instead of from a materialized
-`LinearTransformationRhsPrepared`. Same result, lower peak memory, higher compute — aimed
-at memory-bound backends (e.g. GPU). It reuses the entire giant-step loop unchanged via the
-`LinearTransformationRhs` trait; only `accumulate_prod` swaps in the streaming inner product
-(`glwe_accumulate_unprepared_baby_steps_dft`). The LHS (baby) cache is still prepared once.
-
----
-
-## 7. Known caveats / limits
-
-- **Headroom (spec §8 caveat / §12 test) is not auto-guarded.** The lazy accumulator stays
-  fully in DFT with no overflow check; for very large `n1·n2` and small base-`2^K`,
-  correctness depends on the caller's parameters fitting the backend's `ScalarBig`. The
-  spec's suggested "intermediate `vec_znx_big_normalize` of the body" escape valve is not
-  wired in.
-- **Base-mismatch disables the lazy optimizations.** When `res`/`prod`/`key` base2k differ,
-  eval silently takes the fallback path (§4.1), losing savings 4–6. The common,
-  base-aligned case always takes the lazy path.
-- **Out-of-scope items remain unimplemented** (as the spec intends): double hoisting of the
-  giant-step key-switches, conjugate symmetry for real-valued maps, and merging adjacent
-  transforms.
-
----
-
-## 8. CKKS wrapper
-
-The CKKS layer
-([`schemes/poulpy-ckks/src/api/linear_transformation.rs`](../../schemes/poulpy-ckks/src/api/linear_transformation.rs),
-[`schemes/poulpy-ckks/src/reference/linear_transformation.rs`](../../schemes/poulpy-ckks/src/reference/linear_transformation.rs))
-stays thin per spec §11: it owns all `log_delta` / `log_budget` / `cnv_offset` math,
-encodes and pre-rotates the diagonals, builds the galois-element → key map, and delegates
-every FHE operation to the core engine above. No FHE arithmetic lives in the CKKS layer.
+The [CKKS evaluator](../../schemes/poulpy-ckks/src/reference/linear_transformation.rs) computes the result budget, scale and convolution offset using the multiplication rule for the diagonal rank and delegates evaluation to the core.
+The [derived self-caching evaluator](../../schemes/poulpy-ckks/src/oep/derived/linear_transformation.rs) carves only the baby cache on the full-layout path, prepares it and passes the supplied transform to the same evaluator.
+For a replicated source with positive shaping depth, it checks the scheduled rotations, evaluates plaintext diagonals on a widened copy under the full slot layout, restores the replicated layout and rounds with `ckks_round`.
+The in-place variants evaluate into a temporary ciphertext and copy its data and metadata to the destination.

@@ -7,8 +7,9 @@ use poulpy_core::layouts::{
         GGLWECompressedToBackendMut, GGLWECompressedToBackendRef,
     },
 };
-use poulpy_hal::layouts::{
-    Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, WriterTo, ZnxWord, is_galois_element,
+use poulpy_hal::{
+    layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, Standard, WriterTo, ZnxWord, is_galois_element},
+    source::PublicSeed,
 };
 
 use crate::layouts::MHEGGLWEPatCompressed;
@@ -92,13 +93,13 @@ impl<D: Data, W: ZnxWord> GGLWEInfos for MHEGLWEAutomorphismKeyShare<D, W> {
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeed for MHEGLWEAutomorphismKeyShare<D, W> {
-    fn seed(&self) -> &Vec<[u8; 32]> {
+    fn seed(&self) -> &Vec<PublicSeed> {
         self.key.seed()
     }
 }
 
 impl<D: Data, W: ZnxWord> GGLWECompressedSeedMut for MHEGLWEAutomorphismKeyShare<D, W> {
-    fn seed_mut(&mut self) -> &mut Vec<[u8; 32]> {
+    fn seed_mut(&mut self) -> &mut Vec<PublicSeed> {
         self.key.seed_mut()
     }
 }

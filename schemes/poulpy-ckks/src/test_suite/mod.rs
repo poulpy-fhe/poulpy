@@ -576,6 +576,10 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::encoding::test_encode_decode_slots_host_roundtrip
             );
             run_test!(
+                encode_host_constants_fewest_limbs,
+                $crate::test_suite::encoding::test_encode_host_constants_fewest_limbs
+            );
+            run_test!(
                 slots_kind_composition,
                 $crate::test_suite::slots_kind::test_slots_kind_composition
             );
@@ -623,6 +627,10 @@ macro_rules! ckks_backend_test_suite {
             run_test!(
                 encode_bsgs_with_rejects_zero_k,
                 $crate::test_suite::errors::test_encode_bsgs_with_rejects_zero_k
+            );
+            run_test!(
+                encode_host_constants_rejects_narrow_k,
+                $crate::test_suite::errors::test_encode_host_constants_rejects_narrow_k
             );
             run_test!(add_ct_aligned, $crate::test_suite::add::test_add_ct_aligned);
             run_test!(add_ct_delta_a_lt_b, $crate::test_suite::add::test_add_ct_delta_a_lt_b);
@@ -1375,6 +1383,14 @@ macro_rules! ckks_backend_test_suite {
             run_test!(
                 encrypt_sk_rejects_plaintext_base2k_mismatch,
                 $crate::test_suite::encryption::test_encrypt_sk_rejects_plaintext_base2k_mismatch
+            );
+            run_test!(
+                encrypt_sk_refuses_before_scratch,
+                $crate::test_suite::encryption::test_encrypt_sk_refuses_before_scratch
+            );
+            run_test!(
+                decrypt_refuses_before_scratch,
+                $crate::test_suite::encryption::test_decrypt_refuses_before_scratch
             );
             run_test!(
                 polynomial_approximation_eval_rejects_insufficient_capacity,

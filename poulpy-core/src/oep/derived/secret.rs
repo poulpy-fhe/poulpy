@@ -6,7 +6,6 @@ use poulpy_hal::{
 
 use crate::{
     GetDistributionMut,
-    api::ScalarZnxFillDistribution,
     dist::Distribution,
     layouts::{GLWEInfos, GLWESecretToBackendMut, LWESecretToBackendMut},
     oep::SecretImpl,
@@ -159,7 +158,7 @@ where
     {
         let mut sk_backend = sk.to_backend_mut();
         for i in 0..rank {
-            module.scalar_znx_fill_distribution(&mut sk_backend.data, i, dist, source);
+            BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, i, dist, &source.new_private_seed());
         }
     }
     *sk.dist_mut() = dist;
@@ -173,7 +172,7 @@ where
 {
     {
         let mut sk_backend = sk.to_backend_mut();
-        module.scalar_znx_fill_distribution(&mut sk_backend.data, 0, dist, source);
+        BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, 0, dist, &source.new_private_seed());
     }
     *sk.dist_mut() = dist;
 }

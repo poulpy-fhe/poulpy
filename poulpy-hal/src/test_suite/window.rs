@@ -6,17 +6,18 @@ use crate::test_suite::{PoisonedArena, poisoned_arena};
 use crate::{
     AlignedBuf,
     api::{
-        CnvOps, CnvPVecAlloc, VecZnxAdd, VecZnxAutomorphism, VecZnxBigAdd, VecZnxBigFromSmall, VecZnxBigNegate,
-        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigSub, VecZnxCopy, VecZnxDftAlloc, VecZnxDftApply,
-        VecZnxFillUniformSourceAll, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes, VecZnxNegate,
-        VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign,
-        VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxZero,
+        CnvOps, CnvPVecAlloc, VecZnxAdd, VecZnxAddNoise, VecZnxAutomorphism, VecZnxBigAdd, VecZnxBigAddNoise, VecZnxBigFromSmall,
+        VecZnxBigNegate, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigSub, VecZnxCopy, VecZnxDftAlloc,
+        VecZnxDftApply, VecZnxFillUniformSource, VecZnxFillUniformSourceAll, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign,
+        VecZnxLshSub, VecZnxLshTmpBytes, VecZnxNegate, VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
+        VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxZero,
     },
     layouts::{
         Backend, CnvPVecLToBackendMut, DataView, HostDataRef, Module, PrepareHint, Ring, Standard, VecZnx, VecZnxBig,
         VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxOwned, VecZnxShape, ZnxView,
         ZnxViewMut, ZnxWord,
     },
+    sampling::Noise,
     source::Source,
     test_suite::{TestParams, download_vec_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref},
 };
@@ -74,7 +75,12 @@ where
 
 pub fn test_vec_znx_window_ops<BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
-    Module<BE>: VecZnxZero<BE, Rg> + VecZnxCopy<BE, Rg> + VecZnxAdd<BE, Rg> + VecZnxSub<BE, Rg> + VecZnxNegate<BE, Rg>,
+    Module<BE>: VecZnxZero<BE, Rg>
+        + VecZnxCopy<BE, Rg>
+        + VecZnxAdd<BE, Rg>
+        + VecZnxSub<BE, Rg>
+        + VecZnxNegate<BE, Rg>
+        + VecZnxAddNoise<BE, Rg>,
 {
     let n = params.size;
     let base2k = params.base2k;
@@ -84,7 +90,11 @@ where
 
     for w in windows(n, size) {
         let shape = shape_of(base, w);
-        for op in 0..5 {
+        for op in 0..7 {
+            // A noise draw is defined at a power-of-two degree only.
+            if op == 6 && !shape.n().is_power_of_two() {
+                continue;
+            }
             let mut a_be = module.vec_znx_alloc(n, cols, size);
             module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut a_be, &mut source);
             let mut b_be = module.vec_znx_alloc(n, cols, size);
@@ -162,7 +172,7 @@ where
                             col,
                         );
                     }
-                    _ => {
+                    4 => {
                         module.vec_znx_negate(
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
@@ -175,6 +185,50 @@ where
                             &vec_znx_backend_ref::<BE, Rg>(&am_be),
                             col,
                         );
+                    }
+                    5 => {
+                        let k = shape.size() * base2k - 1;
+                        let seed = source.new_public_seed();
+                        module.vec_znx_fill_uniform_source(
+                            base2k,
+                            k,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
+                            col,
+                            &mut Source::new(*seed.as_bytes()),
+                        );
+                        module.vec_znx_fill_uniform_source(
+                            base2k,
+                            k,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
+                            col,
+                            &mut Source::new(*seed.as_bytes()),
+                        );
+                    }
+                    _ => {
+                        let k = shape.size() * base2k - 1;
+                        for noise in [
+                            Noise::ENCRYPTION,
+                            Noise::Gaussian { sigma: 3.2 },
+                            Noise::Uniform { bits: k - 1 },
+                        ] {
+                            let seed = source.new_private_seed();
+                            module.vec_znx_add_noise(
+                                base2k,
+                                k,
+                                &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
+                                col,
+                                noise,
+                                &seed,
+                            );
+                            module.vec_znx_add_noise(
+                                base2k,
+                                k,
+                                &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
+                                col,
+                                noise,
+                                &seed,
+                            );
+                        }
                     }
                 }
             }
@@ -295,13 +349,17 @@ where
     assert!(add_into_ok, "vec_znx_add rejected a windowed view unexpectedly");
 }
 
-fn download_big<BE: Backend, Rg: Ring>(v: &VecZnxBigOwned<BE, Rg>) -> VecZnxBig<AlignedBuf, BE::BigWord, BE, Rg> {
+pub(crate) fn download_big<BE: Backend, Rg: Ring>(v: &VecZnxBigOwned<BE, Rg>) -> VecZnxBig<AlignedBuf, BE::BigWord, BE, Rg> {
     VecZnxBig::from_shape(AlignedBuf::from(BE::to_host_bytes(v.data())), v.shape())
 }
 
 pub fn test_vec_znx_big_window_ops<BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
-    Module<BE>: VecZnxBigFromSmall<BE, Rg> + VecZnxBigAdd<BE, Rg> + VecZnxBigSub<BE, Rg> + VecZnxBigNegate<BE, Rg>,
+    Module<BE>: VecZnxBigFromSmall<BE, Rg>
+        + VecZnxBigAdd<BE, Rg>
+        + VecZnxBigSub<BE, Rg>
+        + VecZnxBigNegate<BE, Rg>
+        + VecZnxBigAddNoise<BE, Rg>,
     BE::BigWord: PartialEq + std::fmt::Debug,
 {
     let n = params.size;
@@ -400,6 +458,19 @@ where
                 col,
             );
             module.vec_znx_big_negate(&mut big_bm.to_backend_mut(), col, &big_am.to_backend_ref(), col);
+            // A noise draw is defined at a power-of-two degree only.
+            if shape.n().is_power_of_two() {
+                let k = shape.size() * base2k - 1;
+                for noise in [
+                    Noise::ENCRYPTION,
+                    Noise::Gaussian { sigma: 3.2 },
+                    Noise::Uniform { bits: k - 1 },
+                ] {
+                    let seed = source.new_private_seed();
+                    module.vec_znx_big_add_noise(base2k, k, &mut big_r.to_backend_mut().with_shape(shape), col, noise, &seed);
+                    module.vec_znx_big_add_noise(base2k, k, &mut big_rm.to_backend_mut(), col, noise, &seed);
+                }
+            }
         }
 
         let (after_a, after_b, after_r) = (
@@ -417,7 +488,11 @@ where
         let hbm = download_big::<BE, Rg>(&big_bm);
         for j in 0..shape.size() {
             for col in 0..cols {
-                assert_eq!(hr.at(col, j), hrm.at(col, j), "big add window {w:?} col {col} limb {j}");
+                assert_eq!(
+                    hr.at(col, j),
+                    hrm.at(col, j),
+                    "big add and noise window {w:?} col {col} limb {j}"
+                );
                 assert_eq!(
                     hb.at(col, j),
                     hbm.at(col, j),

@@ -210,36 +210,18 @@ where
     crate::test_suite::assert_wipes_scratch::<BE>(bytes, |scratch| {
         module.glwe_ci_embed_key_encrypt_sk(&mut embed, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
     });
-    let err = catch_unwind(AssertUnwindSafe(|| {
-        module.glwe_ci_embed_key_encrypt_sk(
-            &mut embed,
-            &sk_ci,
-            &sk,
-            &mut source_xe,
-            &mut source_xa,
-            &mut poisoned_scratch::<BE>(bytes - 1).borrow(),
-        )
-    }))
-    .expect_err("the call was accepted");
-    assert_eq!(panic_message(&*err), short);
+    crate::test_suite::assert_refuses_before_scratch::<BE>(bytes - 1, short, |scratch| {
+        module.glwe_ci_embed_key_encrypt_sk(&mut embed, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+    });
 
     let mut trace: GLWECIKey<BE::OwnedBuf, BE::ZnxWord, crate::layouts::CITrace> =
         GLWECIKey(module.glwe_switching_key_alloc_from_infos(&layout), PhantomData);
     crate::test_suite::assert_wipes_scratch::<BE>(bytes, |scratch| {
         module.glwe_ci_trace_key_encrypt_sk(&mut trace, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
     });
-    let err = catch_unwind(AssertUnwindSafe(|| {
-        module.glwe_ci_trace_key_encrypt_sk(
-            &mut trace,
-            &sk_ci,
-            &sk,
-            &mut source_xe,
-            &mut source_xa,
-            &mut poisoned_scratch::<BE>(bytes - 1).borrow(),
-        )
-    }))
-    .expect_err("the call was accepted");
-    assert_eq!(panic_message(&*err), short);
+    crate::test_suite::assert_refuses_before_scratch::<BE>(bytes - 1, short, |scratch| {
+        module.glwe_ci_trace_key_encrypt_sk(&mut trace, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+    });
 }
 
 /// Runs each case on a key of input rank 1 and output rank 2 holding other content, with `sk_ci` of the `NONE` law, on

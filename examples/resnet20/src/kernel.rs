@@ -37,11 +37,11 @@ impl Tap {
 /// The polynomials of the convolution of window `window` from `input` to `output`, on the one-dimensional sample
 /// index of their row stride as [`conv2d`](crate::model::conv2d), of `n` coefficients each.
 ///
-/// The reads of a tap are `step * stride` coefficients apart and the last SlotsToCoeffs factor tells the indexes
-/// apart modulo `cosets`: with `period` the greatest common divisor of the two, polynomial `r` multiplies the input
-/// coefficients of index `r` modulo `period`, in place. The tap `(dk, dl)` from channel `q` to channel `o`
-/// first reads coefficient `i0 = bases_in[q] + step * (dk * row_stride + dl)`: it sits in the polynomial of `i0`, at
-/// exponent `bases_out[o] - i0`, negated past the ring's end.
+/// The reads of a tap are `step * stride` coefficients apart and the caller tells the indexes apart modulo `cosets`,
+/// the last SlotsToCoeffs factor by its depth and the stem by its rotations: with `period` the greatest common divisor
+/// of the two, polynomial `r` multiplies the input coefficients of index `r` modulo `period`, in place. The tap
+/// `(dk, dl)` from channel `q` to channel `o` first reads coefficient `i0 = bases_in[q] + step * (dk * row_stride + dl)`:
+/// it sits in the polynomial of `i0`, at exponent `bases_out[o] - i0`, negated past the ring's end.
 ///
 /// `weights` is `[out][in][kernel][kernel]`, row-major, as PyTorch stores a convolution. Fails when the layouts do not
 /// chain, or when a term of a nonzero weight lands on an output sample it does not compute.
@@ -171,12 +171,6 @@ mod tests {
             padding: 0,
         };
         (window, Some(shortcut_weights(channels, out, 3.0)))
-    }
-
-    #[test]
-    fn the_stem() {
-        let l = Layouts::new(N).unwrap();
-        check(&l.image, &l.stages[0], conv(1), None);
     }
 
     #[test]

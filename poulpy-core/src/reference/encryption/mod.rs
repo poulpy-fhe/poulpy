@@ -12,9 +12,9 @@
 //!   generating keys that enable switching between different secret keys or
 //!   between LWE and GLWE domains.
 //!
-//! - **Evaluation keys**: [`GLWEAutomorphismKeyEncryptSk`](crate::api::GLWEAutomorphismKeyEncryptSk), [`GLWETensorKeyEncryptSk`](crate::api::GLWETensorKeyEncryptSk),
-//!   [`GGLWEToGGSWKeyEncryptSk`](crate::api::GGLWEToGGSWKeyEncryptSk) for generating keys used in automorphism,
-//!   tensor product, and GGLWE-to-GGSW conversion operations.
+//! - **Evaluation keys**: [`GLWEAutomorphismKeyEncryptSk`](crate::api::GLWEAutomorphismKeyEncryptSk) and
+//!   [`GLWETensorKeyEncryptSk`](crate::api::GLWETensorKeyEncryptSk) for generating keys used in automorphism,
+//!   tensor product and GGLWE-to-GGSW conversion operations.
 //!
 //! - **Public keys**: [`GLWEPublicKeyGenerate`](crate::api::GLWEPublicKeyGenerate) for generating GLWE public keys
 //!   from secret keys.
@@ -31,7 +31,6 @@
 
 pub mod compressed;
 pub mod gglwe;
-pub mod gglwe_to_ggsw_key;
 pub mod ggsw;
 pub mod glwe;
 pub mod glwe_automorphism_key;
@@ -41,10 +40,10 @@ pub mod lwe;
 pub mod lwe_switching_key;
 pub mod lwe_to_glwe_key;
 
+use crate::Noise;
 pub use crate::api::{GGSWEncryptSk, GLWEEncryptSk, GLWEFill, LWEFillMask};
 pub use compressed::*;
 pub use gglwe::*;
-pub use gglwe_to_ggsw_key::*;
 pub use ggsw::*;
 pub use glwe::*;
 pub use glwe_automorphism_key::*;
@@ -54,15 +53,15 @@ pub use lwe::*;
 pub use lwe_switching_key::*;
 pub use lwe_to_glwe_key::*;
 
-/// Standard deviation of the discrete Gaussian distribution used for error sampling
-/// during encryption. Set to 3.2.
-pub const DEFAULT_SIGMA_XE: f64 = match crate::Noise::ENCRYPTION {
-    crate::Noise::Gaussian { sigma } => sigma,
-    crate::Noise::Uniform { .. } => unreachable!(),
+/// Standard deviation of the encryption error [`Noise::ENCRYPTION`], the centered binomial of `eta = 21`:
+/// `sqrt(10.5)`.
+pub const DEFAULT_SIGMA_XE: f64 = match Noise::ENCRYPTION {
+    Noise::CenteredBinomial { eta: 21 } => 3.24037034920393,
+    _ => unreachable!(),
 };
 
-/// Maximum absolute sample of the default encryption error distribution.
-pub const DEFAULT_BOUND_XE: f64 = match crate::Noise::ENCRYPTION {
-    crate::Noise::Gaussian { sigma } => (sigma * crate::Noise::CUTOFF_FACTOR as f64) as u64 as f64,
-    crate::Noise::Uniform { .. } => unreachable!(),
+/// Maximum absolute sample of the encryption error [`Noise::ENCRYPTION`].
+pub const DEFAULT_BOUND_XE: f64 = match Noise::ENCRYPTION {
+    Noise::CenteredBinomial { eta } => eta as f64,
+    _ => unreachable!(),
 };

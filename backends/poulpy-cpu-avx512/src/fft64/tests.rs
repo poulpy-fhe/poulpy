@@ -167,8 +167,29 @@ backend_test_suite! {
     params = TestParams { size: 1<<12, base2k: 12, n: 1<<12 },
     tests = {
         test_vec_znx_fill_uniform => poulpy_hal::test_suite::vec_znx::test_vec_znx_fill_uniform,
-        test_vec_znx_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_add_noise,
-        test_vec_znx_big_add_noise => poulpy_core::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_fill_uniform_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_fill_uniform_refusals,
+        test_scalar_znx_fill_distribution => poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution,
+        test_scalar_znx_fill_distribution_refusals =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_refusals,
+        test_vec_znx_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise,
+        test_vec_znx_big_add_noise => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise,
+        test_vec_znx_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_refusals,
+        test_vec_znx_big_add_noise_refusals => poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_refusals,
+    }
+}
+
+// Emulation caps the swept degree at one chunk of 256 coefficients; a native run sweeps several chunks.
+cross_backend_test_suite! {
+    mod sampling_reference,
+    backend_ref = poulpy_cpu_avx::FFT64Avx,
+    backend_test = crate::FFT64Avx512,
+    params = crate::tests::bounded_emulation_params(TestParams { size: 1<<11, base2k: 12, n: 1<<11 }, 256),
+    tests = {
+        test_scalar_znx_fill_distribution_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_scalar_znx_fill_distribution_matches_reference,
+        test_vec_znx_add_noise_matches_reference => poulpy_hal::test_suite::sampling::test_vec_znx_add_noise_matches_reference,
+        test_vec_znx_big_add_noise_matches_reference =>
+            poulpy_hal::test_suite::sampling::test_vec_znx_big_add_noise_matches_reference,
     }
 }
 

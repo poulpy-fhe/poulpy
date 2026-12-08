@@ -29,9 +29,12 @@ pub struct Client {
 }
 
 impl Client {
-    /// The client of the secret and the randomness of `seed`, one child seed per role: whoever holds `seed` decrypts.
-    pub fn new(params: &Params, seed: [u8; 32]) -> Self {
-        let mut root = Source::new(seed);
+    /// The client of the secret of `secret_seed` and of the randomness of `sampling_seed`, one child seed per role.
+    /// Both are secret: `secret_seed` decrypts, and `sampling_seed` gives the errors of the keys and of the ciphertexts,
+    /// which reveal the secret. A client rebuilt from its secret seed takes a fresh `sampling_seed`: under the first's
+    /// it would draw the samples of the first again.
+    pub fn new(params: &Params, secret_seed: [u8; 32], sampling_seed: [u8; 32]) -> Self {
+        let mut root = Source::new(sampling_seed);
         let preset = params.preset();
         let n = preset.n();
         let module = Module::<Host>::new(n as u64);
@@ -40,7 +43,7 @@ impl Client {
         module.glwe_secret_fill_ternary_hw(
             &mut sk_raw,
             preset.dense_secret_hamming_weight(),
-            &mut Source::new(root.new_seed()),
+            &mut Source::new(secret_seed),
         );
         let mut sk = module.glwe_secret_prepared_alloc_from_infos(&boot.glwe_layout);
         module.glwe_secret_prepare(&mut sk, &sk_raw);
@@ -57,9 +60,9 @@ impl Client {
             sk_raw,
             sk,
             scratch,
-            source_xs: Source::new(root.new_seed()),
-            source_xe: Source::new(root.new_seed()),
-            source_xa: Source::new(root.new_seed()),
+            source_xs: Source::new(*root.new_private_seed().as_bytes()),
+            source_xe: Source::new(*root.new_private_seed().as_bytes()),
+            source_xa: Source::new(*root.new_public_seed().as_bytes()),
         }
     }
 
@@ -78,17 +81,17 @@ impl Client {
         )
     }
 
-    /// `image`, `[3][32][32]`, in the real slots, as the activation the first layer reads.
+    /// `image`, `[3][32][32]`, in the coefficients, as the first convolution reads it.
     pub fn encrypt_image(&mut self, image: &[f64]) -> Result<CKKSCiphertextOwned<Host>> {
         let (params, base2k) = (&self.params, self.params.preset().base2k().into());
-        let re = params.layouts().image.pack_slots(image)?;
+        let coeffs = params.layouts().image.pack(image)?;
         let mut pt = self
             .module
-            .ckks_plaintext_alloc_from_slots(re.len(), base2k, params.in_k().into());
+            .ckks_plaintext_alloc(coeffs.len().into(), base2k, params.image_k().into());
         pt.set_meta(params.activation_meta());
         self.module
-            .ckks_encode_slots_host_into(&mut pt, &re, &vec![0.0; re.len()], &mut self.scratch.borrow())?;
-        let mut ct = self.module.ckks_ciphertext_alloc(base2k, params.in_k().into());
+            .ckks_encode_coeffs_host_into(&mut pt, &coeffs, &mut self.scratch.borrow())?;
+        let mut ct = self.module.ckks_ciphertext_alloc(base2k, params.image_k().into());
         self.module.ckks_encrypt_sk(
             &mut ct,
             &pt,
@@ -113,17 +116,44 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use poulpy_ckks::layouts::CKKSCiphertextOwned;
     use poulpy_core::layouts::LWEInfos;
+    use poulpy_hal::layouts::WriterTo;
 
     use super::Client;
-    use crate::{Params, model::test_images};
+    use crate::{Host, Params, model::test_images};
 
-    /// The preset of the network derives, and the client encrypts an image at the width the server reads.
+    /// The preset of the network derives, and the client encrypts an image at the `k` the server reads.
     #[test]
     fn the_client_encrypts_an_image() {
         let params = Params::new().unwrap();
         let (image, _) = &test_images(1).unwrap()[0];
-        let ct = Client::new(&params, [0; 32]).encrypt_image(image).unwrap();
-        assert_eq!(ct.k().as_usize(), params.in_k());
+        let ct = Client::new(&params, [0; 32], [1; 32]).encrypt_image(image).unwrap();
+        assert_eq!(ct.k().as_usize(), params.image_k());
+    }
+
+    /// A client rebuilt from the secret seed decrypts as the first does, with the samples of its own sampling seed.
+    #[test]
+    fn a_rebuilt_client_keeps_the_secret_and_not_the_samples() {
+        let bytes = |ct: &CKKSCiphertextOwned<Host>| {
+            let mut bytes = Vec::new();
+            ct.write_to(&mut bytes).unwrap();
+            bytes
+        };
+        let params = Params::new().unwrap();
+        let (image, _) = &test_images(1).unwrap()[0];
+        let mut first = Client::new(&params, [0; 32], [1; 32]);
+        let ct = first.encrypt_image(image).unwrap();
+        let decrypted = first.decrypt_logits(&ct).unwrap();
+
+        let mut rebuilt = Client::new(&params, [0; 32], [2; 32]);
+        assert_eq!(rebuilt.decrypt_logits(&ct).unwrap(), decrypted);
+        assert!(
+            bytes(&rebuilt.encrypt_image(image).unwrap()) != bytes(&ct),
+            "another sampling seed drew the same samples"
+        );
+
+        let mut other = Client::new(&params, [3; 32], [1; 32]);
+        assert_ne!(other.decrypt_logits(&ct).unwrap(), decrypted);
     }
 }

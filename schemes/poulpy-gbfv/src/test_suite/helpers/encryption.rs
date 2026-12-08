@@ -714,7 +714,7 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
 }
 
 /// The random roles of the fixtures. The fixtures tagged `tag` draw the seed of each role from
-/// the root `[tag; 32]`, one `new_seed()` per role in this order, so two roles never share a seed
+/// the root `[tag; 32]`, one `new_public_seed()` per role in this order, so two roles never share a seed
 /// and no drawn seed equals a literal one.
 #[derive(Clone, Copy)]
 pub(crate) enum SeedRole {
@@ -735,9 +735,9 @@ impl SeedRole {
     pub(crate) fn source(self, tag: u8) -> Source {
         let mut root: Source = Source::new([tag; 32]);
         for _ in 0..self as usize {
-            root.new_seed();
+            root.new_public_seed();
         }
-        Source::new(root.new_seed())
+        Source::new(*root.new_public_seed().as_bytes())
     }
 }
 
