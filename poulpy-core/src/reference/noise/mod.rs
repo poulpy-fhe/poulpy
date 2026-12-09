@@ -351,7 +351,9 @@ pub(crate) fn var_tensor_key(n: f64, rank: f64, var_xs: f64) -> f64 {
 /// below it by `2^{cnv_offset}`.
 ///
 /// The tensor-output canonical round is folded against `s (x) s` and vanishes
-/// when the output precision is limb-aligned.
+/// when the output precision is limb-aligned. The rounding of the product at
+/// the tensor's last limb, which the guard limbs of its convolution window keep
+/// within an ulp, is left out: under the operands' term at any `cnv_offset`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn var_noise_glwe_tensor(
     n: f64,
@@ -414,13 +416,15 @@ pub(crate) fn var_noise_relinearize_d2<K: GGLWEInfos, Rg: Ring>(
 /// ```text
 /// shared   = var_operands + (1 + n * var_xs) * Var(round_res)
 /// two_step = shared + var_tensor_key * Var(round_tensor) + Var_relin(tensor_k)
-/// one_pass = shared + 2^{2*lo} * Var_relin(d2_k)
+/// one_pass = shared + 2^{2*lo} * (Var(round_d2) + Var_relin(d2_k))
 /// ```
 ///
 /// The two-step path normalizes the tensor at `tensor_k` before relinearizing `d2`, without rounding when
 /// `tensor_exact`, a tensor holding the product whole. The one-pass path relinearizes `d2` as the convolution leaves
 /// it, `d2_k` bits wide and `lo = cnv_offset mod base2k` bits under the result, which lifts its relinearization by
-/// `2^lo`. `var_operands` is the operands' term of [`var_noise_glwe_tensor_operands`], or what the caller knows of the
+/// `2^lo`. Rounding `d2` to its `d2_k` bits loses an ulp of it against `s^2`, whose coefficients have variance
+/// `2 * w * var_xs^2`, under the same lift, without rounding when `d2_exact`, a `d2` holding the product whole.
+/// `var_operands` is the operands' term of [`var_noise_glwe_tensor_operands`], or what the caller knows of the
 /// product's own noise. Ring products weigh `Rg::product_moments(n).weight` in place of `n`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn var_noise_glwe_mul_relinearize<K: GGLWEInfos, Rg: Ring>(
@@ -433,6 +437,7 @@ pub(crate) fn var_noise_glwe_mul_relinearize<K: GGLWEInfos, Rg: Ring>(
     tensor_k: usize,
     tensor_exact: bool,
     d2_k: usize,
+    d2_exact: bool,
     res_k: usize,
 ) -> (f64, f64) {
     let w: f64 = Rg::product_moments(tsk.n().as_usize()).weight;
@@ -444,8 +449,14 @@ pub(crate) fn var_noise_glwe_mul_relinearize<K: GGLWEInfos, Rg: Ring>(
     };
     let two_step: f64 =
         shared + round_tensor + var_noise_relinearize_d2::<_, Rg>(tsk, tensor_k, var_xs, var_key_err_body, var_key_err_mask);
+    let round_d2: f64 = if d2_exact {
+        0.0
+    } else {
+        var_rounding(d2_k, w * (2.0 * w * var_xs * var_xs))
+    };
     let one_pass: f64 = shared
-        + ((2 * lo) as f64).exp2() * var_noise_relinearize_d2::<_, Rg>(tsk, d2_k, var_xs, var_key_err_body, var_key_err_mask);
+        + ((2 * lo) as f64).exp2()
+            * (round_d2 + var_noise_relinearize_d2::<_, Rg>(tsk, d2_k, var_xs, var_key_err_body, var_key_err_mask));
     (one_pass, two_step)
 }
 

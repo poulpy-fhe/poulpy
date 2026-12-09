@@ -97,7 +97,7 @@ where
     // and take the larger budget.
     let cols = a.rank().as_usize() + 1;
     if pt.rank().as_usize() > 0 {
-        // A product of each giant step's pairs into DFT, sized at the larger of the tensor key and `res`.
+        // A product of each giant step's pairs into DFT, sized at the larger of its key switch and `res`.
         let res_infos = crate::layouts::GLWELayout {
             k: res.max_k(),
             ..res.glwe_layout()
@@ -110,7 +110,14 @@ where
             a.max_k().max(pt.max_k()),
             tsk,
         );
-        let prod_size = tsk.size().max(res.max_size());
+        let prod_size = super::ciphertext_diagonals::ciphertext_products_size::<_, _, Rg>(
+            &res_infos,
+            a.max_size(),
+            pt.max_size(),
+            a.max_k().max(pt.max_k()),
+            tsk,
+        )
+        .max(res.max_size());
         return (glwe_linear_transformation_baby_steps_prepare_tmp_bytes::<BE, _, _, Rg>(module, a, key)
             + glwe_prepare_baby_doubling_tmp_bytes::<BE, _, _, _>(module, a, plan, key))
         .max(giant_routes_tmp_bytes(module, cols, prod_size, products_bytes, 1, res, key))

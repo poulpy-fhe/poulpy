@@ -603,12 +603,11 @@ struct TensorDst {
 /// One group of eight coefficients of the rank-one tensor product.
 ///
 /// `dst` receives `a0 * b0`, the middle column and `a1 * b1`, in this order.
-/// The middle column is `(a0 + a1) * (b0 + b1)`, minus the two others when `cross` is set.
+/// The middle column is `(a0 + a1) * (b0 + b1)` minus the two others.
 #[allow(clippy::too_many_arguments)]
 #[target_feature(enable = "avx512ifma,avx512vl")]
 unsafe fn conv_tensor_rank1_packed_group(
     dst: [TensorDst; 3],
-    cross: bool,
     n: usize,
     min_size: usize,
     offset: usize,
@@ -711,13 +710,11 @@ unsafe fn conv_tensor_rank1_packed_group(
                 pairwise[p] = _mm512_loadu_si512(pair.as_ptr().add(off) as *const __m512i);
             }
 
-            if cross {
-                // Canonical residues: each difference is brought back below q before the next one.
-                for p in 0..3 {
-                    let q = pc[p].q;
-                    let t = cond_sub_2q_si512(_mm512_sub_epi64(_mm512_add_epi64(pairwise[p], q), d0[p]), q);
-                    pairwise[p] = cond_sub_2q_si512(_mm512_sub_epi64(_mm512_add_epi64(t, q), d1[p]), q);
-                }
+            // Canonical residues: each difference is brought back below q before the next one.
+            for p in 0..3 {
+                let q = pc[p].q;
+                let t = cond_sub_2q_si512(_mm512_sub_epi64(_mm512_add_epi64(pairwise[p], q), d0[p]), q);
+                pairwise[p] = cond_sub_2q_si512(_mm512_sub_epi64(_mm512_add_epi64(t, q), d1[p]), q);
             }
 
             for (target, values) in dst.iter().zip([d0, pairwise, d1]) {
@@ -731,27 +728,6 @@ unsafe fn conv_tensor_rank1_packed_group(
                     _mm512_stream_si512(out.add(8) as *mut __m512i, w1);
                 }
             }
-        }
-    }
-}
-
-/// Rank-one tensor product into columns 0, 1, 2 of `res`: `a0 * b0`, `(a0 + a1) * (b0 + b1)` and `a1 * b1`.
-#[target_feature(enable = "avx512ifma,avx512vl")]
-pub(crate) unsafe fn cnv_tensor_rank1_dft_ifma<R: Ring, E: TaskExecutor>(
-    res: &mut VecZnxDftBackendMut<'_, NTT3x42Ifma, R>,
-    cnv_offset: usize,
-    a: &CnvPVecLBackendRef<'_, NTT3x42Ifma, R>,
-    b: &CnvPVecRBackendRef<'_, NTT3x42Ifma, R>,
-    tmp: &mut [u8],
-) {
-    assert!(res.cols() >= 3);
-    let (n, res_size, cols) = (res.n(), res.size(), res.cols());
-    let ptr = SendPtr(cast_slice_mut::<_, u64>(res.data_mut()).as_mut_ptr());
-    let dst = [0, 1, 2].map(|col| TensorDst { ptr, cols, col });
-    let min_size = unsafe { tensor_rank1_run::<R, E>(dst, false, n, res_size, cnv_offset, a, b, tmp) };
-    for col in 0..3 {
-        for j in min_size..res_size {
-            zero_res_limb(res, col, j);
         }
     }
 }
@@ -804,7 +780,7 @@ pub(crate) unsafe fn cnv_tensor_rank1_cross_dft_ifma<R: Ring, E: TaskExecutor>(
             col: 1,
         },
     ];
-    let min_size = unsafe { tensor_rank1_run::<R, E>(dst, true, n, res_size, cnv_offset, a, b, tmp) };
+    let min_size = unsafe { tensor_rank1_run::<R, E>(dst, n, res_size, cnv_offset, a, b, tmp) };
     for j in min_size..res_size {
         zero_res_limb(diag, 0, j);
         zero_res_limb(diag, 1, j);
@@ -819,7 +795,6 @@ pub(crate) unsafe fn cnv_tensor_rank1_cross_dft_ifma<R: Ring, E: TaskExecutor>(
 #[target_feature(enable = "avx512ifma,avx512vl")]
 unsafe fn tensor_rank1_run<R: Ring, E: TaskExecutor>(
     dst: [TensorDst; 3],
-    cross: bool,
     n: usize,
     res_size: usize,
     cnv_offset: usize,
@@ -859,7 +834,6 @@ unsafe fn tensor_rank1_run<R: Ring, E: TaskExecutor>(
         E::for_each_chunked(n_groups, tmp_u64, task_tmp_len, |local_tmp, group| unsafe {
             conv_tensor_rank1_packed_group(
                 dst,
-                cross,
                 n,
                 min_size,
                 offset,
@@ -883,7 +857,6 @@ unsafe fn tensor_rank1_run<R: Ring, E: TaskExecutor>(
             unsafe {
                 conv_tensor_rank1_packed_group(
                     dst,
-                    cross,
                     n,
                     min_size,
                     offset,

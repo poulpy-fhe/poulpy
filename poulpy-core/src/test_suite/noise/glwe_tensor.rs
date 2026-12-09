@@ -1,9 +1,12 @@
+use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_hal::{
     api::{
         CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxFillUniformSource, VecZnxNormalize,
         VecZnxNormalizeAssign, VecZnxSwitchRing,
     },
-    layouts::{Backend, HostDataMut, HostDataRef, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx, ZnxView},
+    layouts::{
+        Backend, HostDataMut, HostDataRef, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx, ZnxView, ZnxViewMut,
+    },
     source::Source,
     test_suite::convolution::bivariate_convolution_naive,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
@@ -11,7 +14,7 @@ use poulpy_hal::{
 use std::f64::consts::{LN_2, SQRT_2};
 
 use crate::api::{GLWESecretSampling, TransferInto};
-use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_decrypt_checked};
+use crate::test_suite::noise::{TestBackend, assert_refuses_uncovered_input, glwe_decrypt_checked, scratch_host_arena};
 use crate::test_suite::poisoned_scratch;
 use crate::test_suite::refusal::{assert_refusal, cnv_pvec_left_state, glwe_state, glwe_tensor_state};
 use crate::{
@@ -26,12 +29,20 @@ use crate::{
         Base2K, Degree, Dnum, Dsize, GGLWEInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintext,
         GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret, GLWESecretAlloc, GLWESecretTensor, GLWESecretTensorAlloc,
         GLWESecretTensorPrepared, GLWETensor, GLWETensorAlloc, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout,
-        GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision, prepared::GLWESecretPrepared,
+        GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision, k_digit_of,
+        prepared::GLWESecretPrepared,
     },
     log2_std_noise_glwe_tensor, log2_std_noise_glwe_tensor_relinearized,
 };
 
-use crate::reference::{noise::TENSOR_NOISE_MARGIN, operations::ONE_PASS_VARIANCE_SLACK};
+use crate::gadget::{
+    cnv_offset_to_limb_offset, cnv_product_terms, normalize_input_limb_bound_guarded, normalize_input_limb_bound_with_offset,
+    prod_dft_size,
+};
+use crate::reference::{
+    noise::{TENSOR_NOISE_MARGIN, var_noise_glwe_mul_relinearize},
+    operations::ONE_PASS_VARIANCE_SLACK,
+};
 
 pub(crate) fn assert_canonical<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, base2k: usize, k: usize) {
     let active_size = k.div_ceil(base2k);
@@ -538,6 +549,7 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                         tensor_k,
                         res_k > k && tensor_k >= k,
                         d2_k,
+                        cnv_offset - lo + d2_k >= 2 * k,
                         res_k,
                     )
                 };
@@ -2132,5 +2144,470 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
             &tsk_prep,
             &mut poisoned_scratch::<BE>(exact).borrow(),
         );
+    }
+}
+
+/// Units of `2^-k` a column of a tensor of `k` bits in `limb_bits` bits of limbs may lie from its exact product: half a
+/// unit of `2^-limb_bits` for its one rounding from the convolution window, half a unit more where the tensor is
+/// rounded again at a `k` under its limbs, and the carry of the limbs below the window, under `2^-10` of a unit at the
+/// sizes tested.
+fn tensor_column_ulps(k: usize, limb_bits: usize) -> f64 {
+    let at_k = if k < limb_bits { 0.5 } else { 0.0 };
+    at_k + 0.5 * (k as f64 - limb_bits as f64).exp2() + (-10f64).exp2()
+}
+
+/// A digit of no canonical tensor, which every product into `narrow` overwrites.
+const TENSOR_POISON: i64 = 0x5A5A_5A5A_5A5A_5A5A;
+
+/// The coefficients of column `col` of `a`, each read as one integer of `a.size() * base2k` bits.
+fn column_integers<Rg: Ring>(a: &VecZnx<impl HostDataRef, i64, Rg>, col: usize, base2k: usize) -> Vec<IBig> {
+    let mut coeffs = vec![IBig::ZERO; a.n()];
+    for limb in 0..a.size() {
+        for (c, &digit) in coeffs.iter_mut().zip(a.at(col, limb)) {
+            *c = (std::mem::take(c) << base2k) + IBig::from(digit);
+        }
+    }
+    coeffs
+}
+
+/// The errors of the torus values `have`, integers of `have_bits` bits, against `want`, integers of `want_bits` bits,
+/// at least as many, in units of `2^-k`.
+fn torus_errors(have: &[IBig], have_bits: usize, want: &[IBig], want_bits: usize, k: usize) -> Vec<f64> {
+    let modulus = IBig::ONE << want_bits;
+    let half = IBig::ONE << (want_bits - 1);
+    let unit = (k as f64 - want_bits as f64).exp2();
+    have.iter()
+        .zip(want)
+        .map(|(h, w)| {
+            let d = ((h.clone() << (want_bits - have_bits)) - w + &half).rem_euclid(&modulus);
+            (IBig::from(d) - &half).to_f64().value() * unit
+        })
+        .collect()
+}
+
+/// Tensor products into a tensor narrower than the product, which the convolution window truncates, against the same
+/// product into a tensor holding it whole, rounded at the narrow tensor's `k` on the host: every column of the
+/// two-step product, of the square and of the prepared product, the cross columns included, lies within its one
+/// rounding from the convolution window and its rounding at `k`, at limb
+/// offsets whole and not and below one limb, at operand widths whole limbs and not, at two radices and across radices,
+/// at ranks 1 and 2. The products relinearized at rank 1 and offsets of a limb or more, one-pass where it keeps the
+/// two-step noise and through the tensor otherwise, decrypt to the whole product's phase within the model of the
+/// relinearized product without operand error.
+pub fn test_glwe_tensor_window_rounding<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE::OwnedBuf: HostDataMut,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+    Module<BE>: GLWETensoring<BE, Rg>
+        + GLWEPreparedTensoring<BE, Rg>
+        + CnvPVecAlloc<BE>
+        + CnvOps<BE, Rg>
+        + GLWEEncryptSk<BE, Rg>
+        + GLWEDecrypt<BE, Rg>
+        + GLWETensorDecrypt<BE, Rg>
+        + GLWESecretPreparedFactory<BE, Rg>
+        + GLWESecretTensorFromGLWESecret<BE, Rg>
+        + GLWESecretTensorPreparedFactory<BE, Rg>
+        + GLWETensorKeyEncryptSk<BE, Rg>
+        + GLWETensorKeyPreparedFactory<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let n: usize = module.n();
+    let base2k: usize = params.base2k;
+    for (ab_base2k, res_base2k) in [(base2k, base2k), (base2k - 5, base2k - 5), (base2k - 1, base2k - 2)] {
+        for rank in 1_usize..=2 {
+            for k in [6 * ab_base2k, 6 * ab_base2k - 5] {
+                let size: usize = k.div_ceil(ab_base2k);
+                let ab_infos = GLWELayout {
+                    n: n.into(),
+                    base2k: ab_base2k.into(),
+                    k: k.into(),
+                    rank: rank.into(),
+                };
+                let res_infos = GLWELayout {
+                    base2k: res_base2k.into(),
+                    ..ab_infos
+                };
+                // Every bit of the product, at any offset.
+                let wide_infos = GLWELayout {
+                    k: (2 * size * ab_base2k + res_base2k).into(),
+                    ..res_infos
+                };
+                let tsk_infos = GLWETensorKeyLayout {
+                    n: n.into(),
+                    base2k: res_base2k.into(),
+                    dnum: k.div_ceil(res_base2k).into(),
+                    k_aux: (res_base2k + module.log_n()).into(),
+                    rank: rank.into(),
+                    k_digit: k_digit_of(res_base2k, Dsize(1)),
+                };
+                let relinearized = rank == 1 && ab_base2k == res_base2k;
+
+                let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
+                    module
+                        .glwe_encrypt_sk_tmp_bytes(&ab_infos)
+                        .max(module.glwe_decrypt_tmp_bytes(&res_infos))
+                        .max(module.glwe_tensor_decrypt_tmp_bytes(&wide_infos))
+                        .max(module.glwe_secret_tensor_from_glwe_secret_tmp_bytes(rank.into()))
+                        .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_infos))
+                        .max(module.glwe_tensor_key_prepare_tmp_bytes(&tsk_infos)),
+                );
+                let mut source_xs: Source = Source::new([6u8; 32]);
+                let mut source_xe: Source = Source::new([7u8; 32]);
+                let mut source_xa: Source = Source::new([8u8; 32]);
+
+                let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
+                module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
+                let mut sk_dft: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc_from_infos(&sk);
+                module.glwe_secret_prepare(&mut sk_dft, &sk);
+                let mut sk_tensor: GLWESecretTensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_tensor_alloc(rank.into());
+                module.glwe_secret_tensor_from_glwe_secret(&mut sk_tensor, &sk, &mut scratch_host_arena(&mut scratch));
+                let mut sk_tensor_prep: GLWESecretTensorPrepared<BE::OwnedBuf, BE, Rg> =
+                    module.glwe_secret_tensor_prepared_alloc(rank.into());
+                module.glwe_secret_tensor_prepare(&mut sk_tensor_prep, &sk_tensor);
+                let mut tsk: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
+                module.glwe_tensor_key_encrypt_sk(
+                    &mut tsk,
+                    &sk,
+                    &mut source_xe,
+                    &mut source_xa,
+                    &mut scratch_host_arena(&mut scratch),
+                );
+                let mut tsk_prep: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg> =
+                    module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_infos);
+                module.glwe_tensor_key_prepare(&mut tsk_prep, &tsk, &mut scratch.borrow());
+
+                // Uniform masks: every limb of every column of the product is live.
+                let pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ab_infos);
+                let mut a: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+                let mut b: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+                module.glwe_encrypt_sk(&mut a, &pt, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+                module.glwe_encrypt_sk(&mut b, &pt, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+                let mut a_prep = module.cnv_pvec_left_alloc(n, rank + 1, size, PrepareHint::OneShot);
+                glwe_left_operand_prepare(
+                    module,
+                    &mut a_prep,
+                    &a,
+                    k,
+                    &mut poisoned_scratch::<BE>(glwe_left_operand_prepare_tmp_bytes(module, size, &a)).borrow(),
+                );
+                let mut b_prep = module.cnv_pvec_right_alloc(n, rank + 1, size, PrepareHint::Reuse);
+                glwe_right_operand_prepare(
+                    module,
+                    &mut b_prep,
+                    &b,
+                    k,
+                    &mut poisoned_scratch::<BE>(glwe_right_operand_prepare_tmp_bytes(module, size, &b)).borrow(),
+                );
+
+                let mut narrow: GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_alloc_from_infos(&res_infos);
+                let mut wide: GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_alloc_from_infos(&wide_infos);
+                let mut wide_square: GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_alloc_from_infos(&wide_infos);
+                let mut res: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&res_infos);
+                let mut pt_have: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
+                    module.glwe_plaintext_alloc_from_infos(&res_infos);
+                let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
+                    module.glwe_plaintext_alloc_from_infos(&wide_infos);
+                let narrow_bits = narrow.size() * res_base2k;
+                let apply_bytes = module.glwe_tensor_apply_tmp_bytes(&narrow, &a, &b);
+                let prepared_bytes = module.glwe_tensor_apply_prepared_tmp_bytes(&narrow, size, size, ab_base2k.into());
+                let square_bytes = module.glwe_tensor_square_apply_tmp_bytes(&narrow, &a);
+                let wide_apply_bytes = module.glwe_tensor_apply_tmp_bytes(&wide, &a, &b);
+                let wide_square_bytes = module.glwe_tensor_square_apply_tmp_bytes(&wide_square, &a);
+                let wide_bits = wide.size() * res_base2k;
+
+                for cnv_offset in [ab_base2k / 2, ab_base2k, ab_base2k + 3, 2 * ab_base2k - 1, 2 * ab_base2k] {
+                    let case = format!("base2k {ab_base2k} -> {res_base2k}, rank {rank}, k {k}, offset {cnv_offset}");
+                    module.glwe_tensor_apply(
+                        cnv_offset,
+                        &mut wide,
+                        &a,
+                        &b,
+                        &mut poisoned_scratch::<BE>(wide_apply_bytes).borrow(),
+                    );
+                    module.glwe_tensor_square_apply(
+                        cnv_offset,
+                        &mut wide_square,
+                        &a,
+                        &mut poisoned_scratch::<BE>(wide_square_bytes).borrow(),
+                    );
+
+                    let check_columns = |have: &GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg>,
+                                         want: &GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg>,
+                                         path: &str| {
+                        assert_canonical(have.data(), res_base2k, k);
+                        for col in 0..have.data().cols() {
+                            let errors = torus_errors(
+                                &column_integers(have.data(), col, res_base2k),
+                                narrow_bits,
+                                &column_integers(want.data(), col, res_base2k),
+                                wide_bits,
+                                k,
+                            );
+                            let max = errors.iter().fold(0f64, |m, e| m.max(e.abs()));
+                            assert!(
+                                max <= tensor_column_ulps(k, narrow_bits),
+                                "{path}, {case}, column {col}: {max} units of 2^-k from the whole product"
+                            );
+                        }
+                    };
+
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
+                    module.glwe_tensor_apply(
+                        cnv_offset,
+                        &mut narrow,
+                        &a,
+                        &b,
+                        &mut poisoned_scratch::<BE>(apply_bytes).borrow(),
+                    );
+                    check_columns(&narrow, &wide, "tensor product");
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
+                    module.glwe_tensor_apply_prepared(
+                        cnv_offset,
+                        &mut narrow,
+                        &a_prep,
+                        size,
+                        &b_prep,
+                        size,
+                        ab_base2k.into(),
+                        &mut poisoned_scratch::<BE>(prepared_bytes).borrow(),
+                    );
+                    check_columns(&narrow, &wide, "prepared tensor product");
+                    narrow.data_mut().raw_mut().fill(TENSOR_POISON);
+                    module.glwe_tensor_square_apply(
+                        cnv_offset,
+                        &mut narrow,
+                        &a,
+                        &mut poisoned_scratch::<BE>(square_bytes).borrow(),
+                    );
+                    check_columns(&narrow, &wide_square, "tensor square");
+
+                    if !relinearized || cnv_offset < res_base2k {
+                        continue;
+                    }
+                    // The model of the relinearized product, without operand error: the roundings and the key's.
+                    let noise = tsk.noise().expect("a freshly encrypted tensor key records its noise");
+                    let var_xs = noise.secret_distribution().coefficient_second_moment(n).unwrap();
+                    let var_key_err_body = noise.body().variance_at(tsk.k());
+                    let var_key_err_mask: f64 = noise.masks().iter().map(|mask| mask.variance_at(tsk.k())).sum();
+                    let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, res_base2k);
+                    let d2_size = normalize_input_limb_bound_with_offset(
+                        prod_dft_size(size, size, cnv_offset_hi),
+                        size,
+                        res_base2k,
+                        res_base2k,
+                        cnv_offset_lo,
+                    );
+                    let (one_pass, two_step) = var_noise_glwe_mul_relinearize::<_, Rg>(
+                        &tsk,
+                        var_xs,
+                        var_key_err_body,
+                        var_key_err_mask,
+                        0.0,
+                        cnv_offset % res_base2k,
+                        k,
+                        false,
+                        d2_size * res_base2k,
+                        cnv_offset - cnv_offset % res_base2k + d2_size * res_base2k >= 2 * k,
+                        k,
+                    );
+                    let noise_bound = 0.5 * one_pass.max(two_step).log2() + TENSOR_NOISE_MARGIN;
+                    let mul_bytes =
+                        module.glwe_mul_relinearize_tmp_bytes(&res_infos, size, size, TorusPrecision(k as u32), &tsk_infos);
+                    for (path, want) in [("relinearized product", &wide), ("relinearized square", &wide_square)] {
+                        if path == "relinearized square" {
+                            module.glwe_square_relinearize(
+                                cnv_offset,
+                                &mut res,
+                                TorusPrecision(k as u32),
+                                &a,
+                                &tsk_prep,
+                                &mut poisoned_scratch::<BE>(mul_bytes).borrow(),
+                            );
+                        } else {
+                            module.glwe_mul_relinearize(
+                                cnv_offset,
+                                &mut res,
+                                TorusPrecision(k as u32),
+                                &a,
+                                &b,
+                                &tsk_prep,
+                                &mut poisoned_scratch::<BE>(mul_bytes).borrow(),
+                            );
+                        }
+                        glwe_decrypt_checked(module, &res, &mut pt_have, &sk_dft, &mut scratch.borrow());
+                        module.glwe_tensor_decrypt(want, &mut pt_want, &sk_dft, &sk_tensor_prep, &mut scratch.borrow());
+                        let errors = torus_errors(
+                            &column_integers(pt_have.data(), 0, res_base2k),
+                            pt_have.size() * res_base2k,
+                            &column_integers(pt_want.data(), 0, res_base2k),
+                            pt_want.size() * res_base2k,
+                            k,
+                        );
+                        let rms = (errors.iter().map(|e| e * e).sum::<f64>() / n as f64).sqrt();
+                        let noise_have = rms.log2() - k as f64;
+                        assert!(
+                            noise_have <= noise_bound,
+                            "{path}, {case}: {noise_have} > {noise_bound} against the whole product"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A product whose convolution window lands on a midpoint of the result's last bit, with a tail below the window.
+///
+/// The limbs below the window are never computed, and the window is rounded with ties to even: the result is the
+/// rounding of the window, which differs from the correct rounding of the whole product where the tail breaks the tie
+/// against the even neighbour, and lies within half a unit of `2^-k` plus the tail of the whole product. Rank 1 with
+/// zero masks, `b = 2^-base2k` and `cnv_offset = base2k`, so that the product's body is `a`'s body: a result of two
+/// limbs, then a third limb of `-2^(base2k - 1)`, a tie, and a last limb of `-1`, `1` or `0` that the window drops.
+/// The other columns are zero.
+pub fn test_glwe_tensor_window_midpoint<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE::OwnedBuf: HostDataMut,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+    Module<BE>: GLWETensoring<BE, Rg> + GLWEPreparedTensoring<BE, Rg> + CnvPVecAlloc<BE> + CnvOps<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let n: usize = module.n();
+    let base2k: usize = params.base2k;
+    let res_size: usize = 2;
+    let cnv_offset: usize = base2k;
+    let window = |size: usize| {
+        normalize_input_limb_bound_guarded(
+            prod_dft_size(size, size, 1),
+            res_size,
+            base2k,
+            base2k,
+            0,
+            cnv_product_terms::<Rg>(n, size, size),
+        )
+    };
+    // Operands whose last limb lies past the window, with a limb to spare.
+    let size: usize = (res_size + 2..64)
+        .find(|&size| size >= window(size) + 2)
+        .expect("a window narrower than the product");
+    let k: usize = size * base2k;
+    let ab_infos = GLWELayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        rank: Rank(1),
+    };
+    let res_infos = GLWELayout {
+        k: (res_size * base2k).into(),
+        ..ab_infos
+    };
+
+    let half: i64 = 1 << (base2k - 1);
+    let mut a: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+    let mut b: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+    b.data_mut().at_mut(0, 0)[0] = 1;
+    // Per coefficient: the window's rounding, ties to even, and the correct rounding of the whole product.
+    let mut window_want: Vec<IBig> = Vec::with_capacity(n);
+    let mut exact_want: Vec<IBig> = Vec::with_capacity(n);
+    for j in 0..n {
+        let case = j % 5;
+        let high = (j % 97) as i64 - 48;
+        let last = 2 * ((j / 5) % 7) as i64 - 6 + i64::from(case == 2 || case == 3);
+        let tail: i64 = [-1, 1, -1, 1, 0][case];
+        let data = a.data_mut();
+        data.at_mut(0, 0)[j] = high;
+        data.at_mut(0, 1)[j] = last;
+        data.at_mut(0, res_size)[j] = -half;
+        data.at_mut(0, size - 1)[j] = tail;
+        // `m - 1/2 + tail * 2^-((size - res_size) * base2k)` units of the result's last bit.
+        let m = (IBig::from(high) << base2k) + IBig::from(last);
+        let even = if last % 2 == 0 { m.clone() } else { m.clone() - 1 };
+        exact_want.push(match tail {
+            -1 => m.clone() - 1,
+            1 => m.clone(),
+            _ => even.clone(),
+        });
+        window_want.push(even);
+    }
+    assert!(
+        window_want.iter().zip(&exact_want).any(|(w, e)| w != e),
+        "no tie the tail breaks against the even neighbour"
+    );
+    let whole = column_integers(a.data(), 0, base2k);
+    let res_bits = res_size * base2k;
+    let modulus = IBig::ONE << res_bits;
+    let wrap = |x: IBig| -> IBig {
+        let x: IBig = x + (IBig::ONE << (res_bits - 1));
+        IBig::from(x.rem_euclid(&modulus)) - (IBig::ONE << (res_bits - 1))
+    };
+
+    let mut a_prep = module.cnv_pvec_left_alloc(n, 2, size, PrepareHint::OneShot);
+    glwe_left_operand_prepare(
+        module,
+        &mut a_prep,
+        &a,
+        k,
+        &mut poisoned_scratch::<BE>(glwe_left_operand_prepare_tmp_bytes(module, size, &a)).borrow(),
+    );
+    let mut b_prep = module.cnv_pvec_right_alloc(n, 2, size, PrepareHint::Reuse);
+    glwe_right_operand_prepare(
+        module,
+        &mut b_prep,
+        &b,
+        k,
+        &mut poisoned_scratch::<BE>(glwe_right_operand_prepare_tmp_bytes(module, size, &b)).borrow(),
+    );
+    let mut res: GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_alloc_from_infos(&res_infos);
+    let apply_bytes = module.glwe_tensor_apply_tmp_bytes(&res, &a, &b);
+    let prepared_bytes = module.glwe_tensor_apply_prepared_tmp_bytes(&res, size, size, base2k.into());
+
+    for path in ["tensor product", "prepared tensor product"] {
+        res.data_mut().raw_mut().fill(TENSOR_POISON);
+        if path == "tensor product" {
+            module.glwe_tensor_apply(
+                cnv_offset,
+                &mut res,
+                &a,
+                &b,
+                &mut poisoned_scratch::<BE>(apply_bytes).borrow(),
+            );
+        } else {
+            module.glwe_tensor_apply_prepared(
+                cnv_offset,
+                &mut res,
+                &a_prep,
+                size,
+                &b_prep,
+                size,
+                base2k.into(),
+                &mut poisoned_scratch::<BE>(prepared_bytes).borrow(),
+            );
+        }
+        assert_canonical(res.data(), base2k, res_bits);
+        let have = column_integers(res.data(), 0, base2k);
+        for (j, h) in have.iter().enumerate() {
+            assert_eq!(
+                wrap(h.clone() - &window_want[j]),
+                IBig::ZERO,
+                "{path}, base2k {base2k}, coefficient {j}: {h}, not the window's rounding {}",
+                window_want[j]
+            );
+            // Within half a unit of the result's last bit and the tail, one unit of the operands' last bit.
+            let excess: IBig = (h.clone() << (k - res_bits)) - &whole[j] + (IBig::ONE << (k - 1));
+            let excess: IBig = IBig::from(excess.rem_euclid(&(IBig::ONE << k))) - (IBig::ONE << (k - 1));
+            let bound: IBig = (IBig::ONE << (k - res_bits)) + 2;
+            let twice: IBig = IBig::from(2) * &excess;
+            assert!(
+                -bound.clone() <= twice && twice <= bound,
+                "{path}, base2k {base2k}, coefficient {j}: {excess} units of 2^-{k} from the whole product"
+            );
+        }
+        for col in 1..res.data().cols() {
+            assert!(
+                (0..res_size).all(|limb| res.data().at(col, limb).iter().all(|&digit| digit == 0)),
+                "{path}, base2k {base2k}: column {col} of a product of zero masks"
+            );
+        }
     }
 }

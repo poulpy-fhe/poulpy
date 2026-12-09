@@ -235,11 +235,11 @@ struct Rank1Dst {
     col: usize,
 }
 
-/// Stores `a0 * b0`, `(a0 + a1) * (b0 + b1)` and `a1 * b1` into `dst`, or with `CROSS` the cross
-/// term `a0 * b1 + a1 * b0` in place of the middle one.
+/// Stores `a0 * b0`, the cross term `a0 * b1 + a1 * b0` as `(a0 + a1) * (b0 + b1) - a0 * b0 - a1 * b1`, and
+/// `a1 * b1` into `dst`.
 #[allow(clippy::too_many_arguments)]
 #[target_feature(enable = "avx512f")]
-unsafe fn conv_rank1_group<const CROSS: bool>(
+unsafe fn conv_rank1_group(
     meta: &BbcMeta<Primes30>,
     dst: [Rank1Dst; 3],
     n: usize,
@@ -287,12 +287,10 @@ unsafe fn conv_rank1_group<const CROSS: bool>(
                 }
                 let d0 = reduce_accum(meta, d0_lo, d0_hi);
                 let d1 = reduce_accum(meta, d1_lo, d1_hi);
-                let mut ps = reduce_accum(meta, ps_lo, ps_hi);
-                if CROSS {
-                    // `ps + 2q - d0 - d1` lies in `(0, 3q)` for canonical inputs.
-                    let t = _mm512_sub_epi64(_mm512_add_epi64(ps, q2), _mm512_add_epi64(d0, d1));
-                    ps = cond_sub_512(cond_sub_512(t, q), q);
-                }
+                let ps = reduce_accum(meta, ps_lo, ps_hi);
+                // `ps + 2q - d0 - d1` lies in `(0, 3q)` for canonical inputs.
+                let t = _mm512_sub_epi64(_mm512_add_epi64(ps, q2), _mm512_add_epi64(d0, d1));
+                let ps = cond_sub_512(cond_sub_512(t, q), q);
                 for (out, value) in dst.into_iter().zip([d0, ps, d1]) {
                     let ptr = out
                         .ptr
@@ -613,25 +611,6 @@ pub(crate) unsafe fn cnv_pairwise_apply_dft<BE, E: TaskExecutor, Rg: Ring>(
     }
 }
 
-pub(crate) unsafe fn cnv_tensor_rank1_dft<R: Ring, E: TaskExecutor>(
-    module: &Module<NTT4x30Avx512>,
-    res: &mut VecZnxDftBackendMut<'_, NTT4x30Avx512, R>,
-    cnv_offset: usize,
-    a: &CnvPVecLBackendRef<'_, NTT4x30Avx512, R>,
-    b: &CnvPVecRBackendRef<'_, NTT4x30Avx512, R>,
-) {
-    assert!(res.cols() >= 3);
-    let (res_size, cols) = (res.size(), res.cols());
-    let ptr = SendPtr(cast_slice_mut::<_, u32>(res.data_mut()).as_mut_ptr());
-    let dst = [0, 1, 2].map(|col| Rank1Dst { ptr, cols, col });
-    let min_size = unsafe { rank1_dft::<false, _, E>(module, dst, res.n(), res_size, cnv_offset, a, b) };
-    for col in 0..3 {
-        for limb in min_size..res_size {
-            zero_res_limb(res, col, limb);
-        }
-    }
-}
-
 /// `d0 = a0 * b0` and `d2 = a1 * b1` into columns 0 and 1 of `diag`, `d1 = a0 * b1 + a1 * b0` into
 /// column 0 of `cross`.
 pub(crate) unsafe fn cnv_tensor_rank1_cross_dft<R: Ring, E: TaskExecutor>(
@@ -673,7 +652,7 @@ pub(crate) unsafe fn cnv_tensor_rank1_cross_dft<R: Ring, E: TaskExecutor>(
             col: 1,
         },
     ];
-    let min_size = unsafe { rank1_dft::<true, _, E>(module, dst, diag.n(), res_size, cnv_offset, a, b) };
+    let min_size = unsafe { rank1_dft::<_, E>(module, dst, diag.n(), res_size, cnv_offset, a, b) };
     for limb in min_size..res_size {
         zero_res_limb(diag, 0, limb);
         zero_res_limb(diag, 1, limb);
@@ -683,7 +662,7 @@ pub(crate) unsafe fn cnv_tensor_rank1_cross_dft<R: Ring, E: TaskExecutor>(
 
 /// Runs [`conv_rank1_group`] over every group and returns the number of limbs written: the
 /// caller zeroes the limbs of `dst` from there to `res_size`.
-unsafe fn rank1_dft<const CROSS: bool, R: Ring, E: TaskExecutor>(
+unsafe fn rank1_dft<R: Ring, E: TaskExecutor>(
     module: &Module<NTT4x30Avx512>,
     dst: [Rank1Dst; 3],
     n: usize,
@@ -707,7 +686,7 @@ unsafe fn rank1_dft<const CROSS: bool, R: Ring, E: TaskExecutor>(
     let (a0, a1) = (col_slice(a_raw, n, a_size, 0), col_slice(a_raw, n, a_size, 1));
     let (b0, b1) = (col_slice(b_raw, n, b_size, 0), col_slice(b_raw, n, b_size, 1));
     E::for_each(n / GROUP, |group| unsafe {
-        conv_rank1_group::<CROSS>(
+        conv_rank1_group(
             module.get_bbc_meta(),
             dst,
             n,
@@ -727,17 +706,6 @@ unsafe fn rank1_dft<const CROSS: bool, R: Ring, E: TaskExecutor>(
 
 pub(crate) fn cnv_tensor_rank1_dft_avx512_tmp_bytes(_res_size: usize, _a_size: usize, _b_size: usize) -> usize {
     0
-}
-
-pub(crate) unsafe fn cnv_tensor_rank1_dft_avx512<R: Ring, E: TaskExecutor>(
-    module: &Module<NTT4x30Avx512>,
-    res: &mut VecZnxDftBackendMut<'_, NTT4x30Avx512, R>,
-    cnv_offset: usize,
-    a: &CnvPVecLBackendRef<'_, NTT4x30Avx512, R>,
-    b: &CnvPVecRBackendRef<'_, NTT4x30Avx512, R>,
-    _tmp: &mut [u8],
-) {
-    unsafe { cnv_tensor_rank1_dft::<_, E>(module, res, cnv_offset, a, b) };
 }
 
 pub(crate) fn cnv_by_const_apply_tmp_bytes(_res_size: usize, _a_size: usize, _b_size: usize) -> usize {

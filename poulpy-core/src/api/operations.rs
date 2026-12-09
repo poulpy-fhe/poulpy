@@ -361,6 +361,12 @@ pub trait GLWEMulPreparedPlainSum<BE: Backend, Rg: Ring = Standard> {
 /// normalized form on [`crate::layouts::GLWE`]): the convolution reads every
 /// bit of their live limbs, so an operand whose canonical flag is clear is
 /// normalized first.
+///
+/// Each column of the tensor is within two units of `2^-res.k()` of the whole
+/// product, not its correct rounding: a product the result does not hold whole
+/// is rounded from its convolution window
+/// ([`normalize_input_limb_bound_guarded`](crate::normalize_input_limb_bound_guarded)),
+/// and a cross column sums three products rounded apart.
 pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
     /// Scratch required for a tensor product with a reusable prepared right operand.
     /// `a_size` and `b_size` are the operands' effective limb counts.
@@ -583,7 +589,9 @@ pub trait GLWEMulRelinearizeSum<BE: Backend, Rg: Ring = Standard> {
     ///
     /// Every pair's products accumulate in the transform domain before one inverse transform: pick `base2k` for
     /// `a.len()` times the products of one pair (`Module::max_base2k`), up to `2 * min(a_size, b_size)` per
-    /// output limb in the cross column `a0 * b1 + a1 * b0`.
+    /// output limb in the cross column `a0 * b1 + a1 * b0`. The guard limbs the sum keeps below the tensor are
+    /// sized for the pairs [`crate::cnv_product_terms`] counts, whatever `a.len()`: a longer sum exceeds their
+    /// failure target.
     ///
     /// # Panics
     ///
