@@ -256,25 +256,21 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_four_slots_ring() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_ring(&module());
             }
 
             #[test]
-            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_four_slots_field() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_field(&module());
             }
 
             #[test]
-            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_one_slot_ring() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_ring(&module());
             }
 
             #[test]
-            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_one_slot_field() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field(&module());
             }
