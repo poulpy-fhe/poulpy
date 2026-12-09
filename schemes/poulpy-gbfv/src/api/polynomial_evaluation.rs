@@ -39,19 +39,15 @@ use crate::layouts::{
 ///
 /// # Errors
 ///
-/// The precomputation refuses, before allocating, a plaintext modulus not prepared, a
-/// polynomial of degree below 1, coefficients that break the parity, a coefficient wider than
-/// the plaintexts the plaintext modulus is prepared for (`|c| > 2^(pt_k - 2)`), an `el` it
-/// is not prepared for (wider than its `pt_k`, of another `base2k`, or of a degree that does not
-/// divide the ciphertext degree), and an arena
-/// below its query. The evaluation refuses a ciphertext without a plaintext modulus, a
+/// The evaluation refuses, before any operation, a ciphertext without a plaintext modulus, a
 /// destination of another degree, `base2k` or rank, a plaintext modulus not prepared, prepared
 /// for another layout than the ciphertext's or another modulus than it records, a polynomial
 /// precomputed for another plaintext modulus or prepared for another degree, `base2k` or width
-/// than that plaintext modulus, and an arena below its query, before any operation, then
-/// returns the errors of the operations it runs, such as a tensor key that does not cover a
-/// product. On every error `res` is left untouched: the evaluation writes it only by copying
-/// the result into it, after every operation that can refuse.
+/// than that plaintext modulus, a tensor key that does not cover the square of `a` or differs
+/// from it in `base2k` or rank, and an arena below its query, then returns the errors of the
+/// operations it runs. On every error `res` is left untouched: the evaluation writes it only by
+/// copying the result into it, after every operation that can refuse. The refusals of the
+/// precomputation are those of [`GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host`].
 pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
     /// Scratch of [`Self::gbfv_eval_poly`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the polynomial `poly`, a plaintext
@@ -72,9 +68,10 @@ pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos;
 
-    /// Computes `res = f(a)`, `f` precomputed for the plaintext modulus of `a` and `ptxt_mod`,
-    /// prepared for the layout of `a`, relinearized with `tsk`.
-    #[allow(clippy::too_many_arguments)]
+    /// Computes `res = el f(a)` for the polynomial `poly`, precomputed by
+    /// [`GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host`] for the plaintext modulus
+    /// `a` records, with `ptxt_mod` that modulus prepared for the layout of `a` and every product
+    /// relinearized with `tsk`.
     fn gbfv_eval_poly<D, A, H>(
         &self,
         res: &mut D,
@@ -87,7 +84,7 @@ pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        H: GetTensorKey<BE> + GGLWEInfos;
+        H: GetTensorKey<BE>;
 }
 
 /// Allocates and prepares [`GBFVPolynomialPrepared`] on a module. The preparation goes through
@@ -144,6 +141,16 @@ where
     /// product `el c` is formed and flattened modulo `t` here, once, on the backend. As in
     /// encryption, `el` may be any representative at most `pt_k` bits wide, of a degree dividing
     /// the ciphertext degree, standing for its embedding `X -> X^(N/n)`. `res` records `t`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses, before computing, a plaintext modulus not prepared, a polynomial of degree below
+    /// 1, coefficients that break the parity `res` is allocated for, a coefficient wider than the
+    /// plaintexts the plaintext modulus is prepared for (`|c| > 2^(pt_k - 2)`), a `res` allocated
+    /// for other coefficients or another layout than the plaintext modulus prepares, an `el` it
+    /// is not prepared for (wider than its `pt_k`, of another `base2k`, or of a degree that does
+    /// not divide the ciphertext degree), and an arena below its query. On every error `res` is
+    /// left untouched.
     fn gbfv_polynomial_prepare_host<P>(
         &self,
         res: &mut GBFVPolynomialPrepared<BE>,

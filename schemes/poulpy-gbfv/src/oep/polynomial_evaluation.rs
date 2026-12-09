@@ -67,7 +67,7 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: Backend<ZnxWord = i64> {
     where
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>,
-        H: GetTensorKey<Self> + GGLWEInfos;
+        H: GetTensorKey<Self>;
 }
 
 /// Selects the reference implementation of `GBFVPolynomialEvaluationImpl` for `$be`.
@@ -142,7 +142,7 @@ macro_rules! impl_gbfv_polynomial_evaluation_reference_full {
             where
                 D: $crate::layouts::GBFVCiphertextToBackendMut<Self>,
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
-                H: ::poulpy_core::layouts::GetTensorKey<Self> + ::poulpy_core::layouts::GGLWEInfos,
+                H: ::poulpy_core::layouts::GetTensorKey<Self>,
             {
                 $crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_eval_poly_reference(
                     module, res, a, poly, ptxt_mod, tsk, scratch,

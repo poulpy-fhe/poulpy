@@ -344,8 +344,9 @@ where
 /// plaintext modulus not prepared, prepared for another layout or another modulus than the
 /// ciphertext records, a polynomial precomputed for another plaintext modulus or prepared for
 /// another layout than the plaintext modulus, with a multiplier and with a constant term at half
-/// the degree, and an arena below its query, each leaving the destination untouched. Every check
-/// but the arena's runs on an empty arena.
+/// the degree, a tensor key that does not cover the square of the operand, of another `base2k` and
+/// of another rank, and an arena below its query, each leaving the destination untouched. Every
+/// check but the arena's runs on an empty arena.
 pub fn test_gbfv_eval_poly_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
@@ -471,10 +472,9 @@ where
                 x: &GBFVCiphertextOwned<BE>,
                 poly: &GBFVPolynomialPrepared<BE>,
                 ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+                tsk: &GLWETensorKeyPrepared<BE::OwnedBuf, BE>,
                 bytes: usize| {
-        with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_eval_poly(dst, x, poly, ptxt_mod, &case.tsk, scratch)
-        })
+        with_scratch::<BE, _>(bytes, |scratch| module.gbfv_eval_poly(dst, x, poly, ptxt_mod, tsk, scratch))
     };
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -482,36 +482,36 @@ where
         &mut dst,
         false,
         "gbfv_eval_poly: the ciphertext records no plaintext modulus",
-        |dst| eval(dst, &fresh, &poly, &case.prepared, 0),
+        |dst| eval(dst, &fresh, &poly, &case.prepared, &case.tsk, 0),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(512, 2, POLY_K));
     CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
         "gbfv_eval_poly: ciphertext operand and destination ranks differ",
-        |dst| eval(dst, &case.ct, &poly, &case.prepared, 0),
+        |dst| eval(dst, &case.ct, &poly, &case.prepared, &case.tsk, 0),
     );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_eval_poly: plaintext modulus not prepared", |dst| {
-        eval(dst, &case.ct, &poly, &unprepared, 0)
+        eval(dst, &case.ct, &poly, &unprepared, &case.tsk, 0)
     });
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_eval_poly: plaintext modulus prepared for another ciphertext layout",
-        |dst| eval(dst, &case.ct, &poly, &elsewhere, 0),
+        |dst| eval(dst, &case.ct, &poly, &elsewhere, &case.tsk, 0),
     );
     let prepared_other: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&other_t, &layout, case.prepared.pt_k());
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_eval_poly: the ciphertext records another plaintext modulus than the prepared one",
-        |dst| eval(dst, &case.ct, &poly, &prepared_other, 0),
+        |dst| eval(dst, &case.ct, &poly, &prepared_other, &case.tsk, 0),
     );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
         "gbfv_eval_poly: the polynomial is precomputed for another plaintext modulus",
-        |dst| eval(dst, &case.ct, &poly_other, &case.prepared, 0),
+        |dst| eval(dst, &case.ct, &poly_other, &case.prepared, &case.tsk, 0),
     );
     // Of the same `t`, prepared at half the degree: its multipliers, and for `g` its constant
     // term, are of another layout than the plaintext modulus of the evaluation prepares.
@@ -521,11 +521,37 @@ where
             &mut dst,
             false,
             "gbfv_eval_poly: the polynomial is prepared for another degree, base2k or width than the plaintext modulus",
-            |dst| eval(dst, &case.ct, &poly_half, &case.prepared, 0),
+            |dst| eval(dst, &case.ct, &poly_half, &case.prepared, &case.tsk, 0),
         );
     }
+    let t_k: usize = case.prepared.t_k().as_usize();
+    let short_tsk = module.tensor_key(&layout, 1, POLY_K);
+    CiphertextState::assert_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_eval_poly: the tensor key does not cover the product",
+        |dst| eval(dst, &case.ct, &poly, &case.prepared, &short_tsk, 0),
+    );
+    let layout50: GLWELayout = GLWELayout {
+        base2k: BASE2K[1].into(),
+        ..layout
+    };
+    let tsk50 = module.tensor_key(&layout50, 1, POLY_K + t_k);
+    CiphertextState::assert_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_eval_poly: tensor key and ciphertext base2k differ",
+        |dst| eval(dst, &case.ct, &poly, &case.prepared, &tsk50, 0),
+    );
+    let tsk_rank2 = module.tensor_key(&TestLayouts::ct_at(512, 2, POLY_K), 1, POLY_K + t_k);
+    CiphertextState::assert_refused::<BE>(
+        &mut dst,
+        false,
+        "gbfv_eval_poly: tensor key and ciphertext ranks differ",
+        |dst| eval(dst, &case.ct, &poly, &case.prepared, &tsk_rank2, 0),
+    );
     CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_eval_poly: scratch below its query", |dst| {
-        eval(dst, &case.ct, &poly, &case.prepared, eval_bytes - 1)
+        eval(dst, &case.ct, &poly, &case.prepared, &case.tsk, eval_bytes - 1)
     });
 }
 

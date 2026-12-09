@@ -45,7 +45,7 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        H: GetTensorKey<BE> + GGLWEInfos,
+        H: GetTensorKey<BE>,
     {
         BE::gbfv_eval_poly(self, res, a, poly, ptxt_mod, tsk, scratch)
     }

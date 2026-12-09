@@ -41,7 +41,7 @@ use crate::{
         sealed::RecordPtxtMod,
         validation::{
             check_plaintext_operand, check_polynomial_coefficients, check_polynomial_evaluation_operands,
-            check_polynomial_prepare_operands, check_scratch,
+            check_polynomial_prepare_operands, check_scratch, check_tensor_key,
         },
     },
     reference::host::{HostPlaintexts, staged_bytes},
@@ -162,7 +162,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        H: GetTensorKey<BE> + GGLWEInfos,
+        H: GetTensorKey<BE>,
         Self: GBFVMulOps<BE>
             + GBFVLeftOperandPreparedFactory<BE>
             + GBFVAddOps<BE>
@@ -387,7 +387,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        H: GetTensorKey<BE> + GGLWEInfos,
+        H: GetTensorKey<BE>,
         Self: GBFVMulOps<BE>
             + GBFVLeftOperandPreparedFactory<BE>
             + GBFVAddOps<BE>
@@ -402,9 +402,11 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
     {
         const OP: &str = "gbfv_eval_poly";
         let recorded = check_polynomial_evaluation_operands(OP, self.n(), &*res, a, poly, ptxt_mod)?.clone();
+        // The widest product is the first square of `a`, the others run at its precision or below.
+        let key = check_tensor_key(OP, &*res, tsk, ptxt_mod.scaled_by_t_layout(a).k().max(a.k()))?;
         check_scratch(
             OP,
-            self.gbfv_eval_poly_tmp_bytes_reference(&*res, a, poly, ptxt_mod, tsk),
+            self.gbfv_eval_poly_tmp_bytes_reference(&*res, a, poly, ptxt_mod, &key),
             scratch.available(),
         )?;
         // A prepared polynomial has degree at least 1, so a program.
