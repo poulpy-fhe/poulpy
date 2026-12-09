@@ -270,8 +270,11 @@ pub fn cnv_product_terms<Rg: Ring>(n: usize, a_size: usize, b_size: usize) -> us
 /// Limbs of a product of `full_size` limbs a normalization into `res_size` limbs reads: those
 /// [`normalize_input_limb_bound_with_offset`] covers and the guard limbs of `docs/guides/base2k-failure-probability.md`
 /// for `product_terms` accumulated coefficient products ([`cnv_product_terms`]), at most `full_size`. The limbs below
-/// are dropped: the guard keeps their carry under half a unit of the last covered limb with failure at most `2^-128`.
-/// A product the covered limbs already hold whole reads the same limbs as without the guard.
+/// are never computed: the guard keeps their carry `δ` under half a unit of the last covered limb with failure at most
+/// `2^-128`. The normalization rounds the window, with ties to even: that is the correct rounding of the whole product
+/// except within `|δ|` of a midpoint, and it lies within `1/2 + |δ|` units of the last covered limb of the whole
+/// product. A product the covered limbs already hold whole reads the same limbs as without the guard, and is rounded
+/// correctly.
 pub fn normalize_input_limb_bound_guarded(
     full_size: usize,
     res_size: usize,

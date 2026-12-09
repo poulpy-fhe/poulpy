@@ -35,7 +35,10 @@ use crate::{
     log2_std_noise_glwe_tensor, log2_std_noise_glwe_tensor_relinearized,
 };
 
-use crate::gadget::{cnv_offset_to_limb_offset, normalize_input_limb_bound_with_offset, prod_dft_size};
+use crate::gadget::{
+    cnv_offset_to_limb_offset, cnv_product_terms, normalize_input_limb_bound_guarded, normalize_input_limb_bound_with_offset,
+    prod_dft_size,
+};
 use crate::reference::{
     noise::{TENSOR_NOISE_MARGIN, var_noise_glwe_mul_relinearize},
     operations::ONE_PASS_VARIANCE_SLACK,
@@ -2444,6 +2447,161 @@ where
                     }
                 }
             }
+        }
+    }
+}
+
+/// A product whose convolution window lands on a midpoint of the result's last bit, with a tail below the window.
+///
+/// The limbs below the window are never computed, and the window is rounded with ties to even: the result is the
+/// rounding of the window, which differs from the correct rounding of the whole product where the tail breaks the tie
+/// against the even neighbour, and lies within half a unit of `2^-k` plus the tail of the whole product. Rank 1 with
+/// zero masks, `b = 2^-base2k` and `cnv_offset = base2k`, so that the product's body is `a`'s body: a result of two
+/// limbs, then a third limb of `-2^(base2k - 1)`, a tie, and a last limb of `-1`, `1` or `0` that the window drops.
+/// The other columns are zero.
+pub fn test_glwe_tensor_window_midpoint<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE::OwnedBuf: HostDataMut,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+    Module<BE>: GLWETensoring<BE, Rg> + GLWEPreparedTensoring<BE, Rg> + CnvPVecAlloc<BE> + CnvOps<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let n: usize = module.n();
+    let base2k: usize = params.base2k;
+    let res_size: usize = 2;
+    let cnv_offset: usize = base2k;
+    let window = |size: usize| {
+        normalize_input_limb_bound_guarded(
+            prod_dft_size(size, size, 1),
+            res_size,
+            base2k,
+            base2k,
+            0,
+            cnv_product_terms::<Rg>(n, size, size),
+        )
+    };
+    // Operands whose last limb lies past the window, with a limb to spare.
+    let size: usize = (res_size + 2..64)
+        .find(|&size| size >= window(size) + 2)
+        .expect("a window narrower than the product");
+    let k: usize = size * base2k;
+    let ab_infos = GLWELayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        rank: Rank(1),
+    };
+    let res_infos = GLWELayout {
+        k: (res_size * base2k).into(),
+        ..ab_infos
+    };
+
+    let half: i64 = 1 << (base2k - 1);
+    let mut a: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+    let mut b: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
+    b.data_mut().at_mut(0, 0)[0] = 1;
+    // Per coefficient: the window's rounding, ties to even, and the correct rounding of the whole product.
+    let mut window_want: Vec<IBig> = Vec::with_capacity(n);
+    let mut exact_want: Vec<IBig> = Vec::with_capacity(n);
+    for j in 0..n {
+        let case = j % 5;
+        let high = (j % 97) as i64 - 48;
+        let last = 2 * ((j / 5) % 7) as i64 - 6 + i64::from(case == 2 || case == 3);
+        let tail: i64 = [-1, 1, -1, 1, 0][case];
+        let data = a.data_mut();
+        data.at_mut(0, 0)[j] = high;
+        data.at_mut(0, 1)[j] = last;
+        data.at_mut(0, res_size)[j] = -half;
+        data.at_mut(0, size - 1)[j] = tail;
+        // `m - 1/2 + tail * 2^-((size - res_size) * base2k)` units of the result's last bit.
+        let m = (IBig::from(high) << base2k) + IBig::from(last);
+        let even = if last % 2 == 0 { m.clone() } else { m.clone() - 1 };
+        exact_want.push(match tail {
+            -1 => m.clone() - 1,
+            1 => m.clone(),
+            _ => even.clone(),
+        });
+        window_want.push(even);
+    }
+    assert!(
+        window_want.iter().zip(&exact_want).any(|(w, e)| w != e),
+        "no tie the tail breaks against the even neighbour"
+    );
+    let whole = column_integers(a.data(), 0, base2k);
+    let res_bits = res_size * base2k;
+    let modulus = IBig::ONE << res_bits;
+    let wrap = |x: IBig| -> IBig {
+        let x: IBig = x + (IBig::ONE << (res_bits - 1));
+        IBig::from(x.rem_euclid(&modulus)) - (IBig::ONE << (res_bits - 1))
+    };
+
+    let mut a_prep = module.cnv_pvec_left_alloc(n, 2, size, PrepareHint::OneShot);
+    glwe_left_operand_prepare(
+        module,
+        &mut a_prep,
+        &a,
+        k,
+        &mut poisoned_scratch::<BE>(glwe_left_operand_prepare_tmp_bytes(module, size, &a)).borrow(),
+    );
+    let mut b_prep = module.cnv_pvec_right_alloc(n, 2, size, PrepareHint::Reuse);
+    glwe_right_operand_prepare(
+        module,
+        &mut b_prep,
+        &b,
+        k,
+        &mut poisoned_scratch::<BE>(glwe_right_operand_prepare_tmp_bytes(module, size, &b)).borrow(),
+    );
+    let mut res: GLWETensor<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_tensor_alloc_from_infos(&res_infos);
+    let apply_bytes = module.glwe_tensor_apply_tmp_bytes(&res, &a, &b);
+    let prepared_bytes = module.glwe_tensor_apply_prepared_tmp_bytes(&res, size, size, base2k.into());
+
+    for path in ["tensor product", "prepared tensor product"] {
+        res.data_mut().raw_mut().fill(TENSOR_POISON);
+        if path == "tensor product" {
+            module.glwe_tensor_apply(
+                cnv_offset,
+                &mut res,
+                &a,
+                &b,
+                &mut poisoned_scratch::<BE>(apply_bytes).borrow(),
+            );
+        } else {
+            module.glwe_tensor_apply_prepared(
+                cnv_offset,
+                &mut res,
+                &a_prep,
+                size,
+                &b_prep,
+                size,
+                base2k.into(),
+                &mut poisoned_scratch::<BE>(prepared_bytes).borrow(),
+            );
+        }
+        assert_canonical(res.data(), base2k, res_bits);
+        let have = column_integers(res.data(), 0, base2k);
+        for (j, h) in have.iter().enumerate() {
+            assert_eq!(
+                wrap(h.clone() - &window_want[j]),
+                IBig::ZERO,
+                "{path}, base2k {base2k}, coefficient {j}: {h}, not the window's rounding {}",
+                window_want[j]
+            );
+            // Within half a unit of the result's last bit and the tail, one unit of the operands' last bit.
+            let excess: IBig = (h.clone() << (k - res_bits)) - &whole[j] + (IBig::ONE << (k - 1));
+            let excess: IBig = IBig::from(excess.rem_euclid(&(IBig::ONE << k))) - (IBig::ONE << (k - 1));
+            let bound: IBig = (IBig::ONE << (k - res_bits)) + 2;
+            let twice: IBig = IBig::from(2) * &excess;
+            assert!(
+                -bound.clone() <= twice && twice <= bound,
+                "{path}, base2k {base2k}, coefficient {j}: {excess} units of 2^-{k} from the whole product"
+            );
+        }
+        for col in 1..res.data().cols() {
+            assert!(
+                (0..res_size).all(|limb| res.data().at(col, limb).iter().all(|&digit| digit == 0)),
+                "{path}, base2k {base2k}: column {col} of a product of zero masks"
+            );
         }
     }
 }
