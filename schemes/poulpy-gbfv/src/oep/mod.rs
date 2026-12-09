@@ -11,19 +11,19 @@ mod encoding;
 mod encryption;
 mod linear_transformation;
 mod mod_switch;
-mod mod_up;
 mod mul;
 mod polynomial_evaluation;
 mod scaled_trace;
 
 pub use add::{GBFVAddImpl, impl_gbfv_add_reference_full};
 pub use automorphism::{GBFVAutomorphismImpl, impl_gbfv_automorphism_reference_full};
-pub use bootstrapping::{GBFVBootstrappingImpl, impl_gbfv_bootstrapping_reference_full};
+pub use bootstrapping::{
+    GBFVBootstrappingImpl, GBFVModUpImpl, impl_gbfv_bootstrapping_reference_full, impl_gbfv_mod_up_reference_full,
+};
 pub use encoding::GBFVEncodingImpl;
 pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
 pub use linear_transformation::{GBFVLinearTransformationImpl, impl_gbfv_linear_transformation_reference_full};
 pub use mod_switch::{GBFVModSwitchImpl, impl_gbfv_mod_switch_reference_full};
-pub use mod_up::{GBFVModUpImpl, impl_gbfv_mod_up_reference_full};
 pub use mul::{GBFVMulImpl, impl_gbfv_mul_reference_full};
 pub use polynomial_evaluation::{GBFVPolynomialEvaluationImpl, impl_gbfv_polynomial_evaluation_reference_full};
 pub use scaled_trace::{GBFVScaledTraceImpl, impl_gbfv_scaled_trace_reference_full};

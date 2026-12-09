@@ -21,8 +21,8 @@ trait's `# Safety`.
 | `GBFVScaledTraceImpl` | `reference/scaled_trace.rs` (`GBFVScaledTraceReference`) | `impl_gbfv_scaled_trace_reference_full!` |
 | `GBFVLinearTransformationImpl` | `reference/linear_transformation.rs` (`GBFVLinearTransformationReference`) | `impl_gbfv_linear_transformation_reference_full!` |
 | `GBFVPolynomialEvaluationImpl` | `reference/polynomial_evaluation.rs` (`GBFVPolynomialEvaluationReference`) | `impl_gbfv_polynomial_evaluation_reference_full!` |
-| `GBFVBootstrappingImpl` | `reference/bootstrapping.rs` (`GBFVBootstrappingReference`); its mod raise, `reference/mod_raise.rs` (`GBFVModRaiseReference`) | `impl_gbfv_bootstrapping_reference_full!` |
-| `GBFVModUpImpl`, the seam of the mod raise, with no public operation | `reference/mod_up.rs` (`GBFVModUpReference`) | `impl_gbfv_mod_up_reference_full!` |
+| `GBFVBootstrappingImpl` | `reference/bootstrapping/mod.rs` (`GBFVBootstrappingReference`); its mod raise, `reference/bootstrapping/mod_raise.rs` (`GBFVModRaiseReference`) | `impl_gbfv_bootstrapping_reference_full!` |
+| `GBFVModUpImpl`, the seam of the mod raise, with no public operation | `reference/bootstrapping/mod_up.rs` (`GBFVModUpReference`) | `impl_gbfv_mod_up_reference_full!` |
 | `GBFVEncodingImpl` | the contract blocks of its hooks; the API operations are derived defaults, `oep/derived/encoding.rs` | none |
 
 `impl_gbfv_reference_full!` selects every family but the encoding, which the backend implements

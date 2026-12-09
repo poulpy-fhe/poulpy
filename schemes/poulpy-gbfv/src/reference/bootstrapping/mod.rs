@@ -1,5 +1,6 @@
 //! Reference GBFV bootstrapping, composed of the GBFV operations of the selected backend: ring
-//! and field bootstrapping, step by step.
+//! and field bootstrapping, step by step, and, one file each, its mod raise
+//! ([`GBFVModRaiseReference`]) and the mod up the mod raise runs ([`GBFVModUpReference`]).
 
 use anyhow::{Result, ensure};
 use poulpy_core::{
@@ -25,6 +26,12 @@ use crate::{
     },
     oep::GBFVEncodingImpl,
 };
+
+mod mod_raise;
+mod mod_up;
+
+pub use mod_raise::GBFVModRaiseReference;
+pub use mod_up::GBFVModUpReference;
 
 /// Reference bodies of [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), which
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
@@ -60,22 +67,20 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
             .expect("gbfv_bootstrap: scratch size overflows usize")
     }
 
-    /// Bootstraps `a` into `res`: ring or field bootstrapping, as the
-    /// variant of `setup`, on its precision schedule ([`GBFVBootstrappingSetupPrepared::levels`]),
-    /// the steps [`GBFVBootstrappingOps`] lists, each through
-    /// the selected implementation of its operation: the modulus switch of `a` to `leading_k`
-    /// into the arena, the relabeling to `p`
+    /// Bootstraps `a` into `res`: ring or field bootstrapping, as the variant of `setup`, on its
+    /// precision schedule ([`GBFVBootstrappingSetupPrepared::levels`]), the steps
+    /// [`GBFVBootstrappingOps`] lists, each through the selected implementation of its operation:
+    /// the modulus switch of `a` to `leading_k` into the arena, the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
-    /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup
-    /// without any, the product by its multiplier), the mod raise to `p^2`
-    /// (ring) or `p` (field), the scaled trace in place, the CoeffToSlot stages (or the product
-    /// by `beta^2`, `beta` for a field setup, without any), the switch to `t^2` (ring) or `t`
-    /// (field), the modulus switch to `poly_k` when the precision differs, the polynomial
-    /// evaluation and, for a ring setup, the switch to `p`, the deferred SlotToCoeff stages and
-    /// the switch to `t`, each step written at its precision of the schedule and the last one
-    /// into `res`. The steps alternate between two ciphertexts carved at the setup's layout;
-    /// `a` is only read. Every step is checked first, so that none refuses after the first
-    /// write. `res` records `t` and no noise estimate.
+    /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup without
+    /// any, the product by its multiplier), the mod raise to `p^2` (ring) or `p` (field), the
+    /// scaled trace in place, the CoeffToSlot stages (or the product by `beta^2`, `beta` for a
+    /// field setup, without any), the switch to `t^2` (ring) or `t` (field), the modulus switch to
+    /// `poly_k` when the precision differs, the polynomial evaluation and, for a ring setup, the
+    /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
+    /// its precision of the schedule and the last one into `res`. The steps alternate between two
+    /// ciphertexts carved at the setup's layout; `a` is only read. Every step is checked first, so
+    /// that none refuses after the first write. `res` records `t` and no noise estimate.
     fn gbfv_bootstrap_reference<D, A, K>(
         &self,
         res: &mut D,

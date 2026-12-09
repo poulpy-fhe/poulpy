@@ -14,7 +14,7 @@ use poulpy_core::layouts::{
 };
 use poulpy_hal::layouts::{Backend, Module};
 
-use super::{
+use crate::layouts::{
     GBFVPlaintextModulus, GBFVPlaintextModulusId,
     coeffs::{balanced_width, upload_coeffs_host},
 };
