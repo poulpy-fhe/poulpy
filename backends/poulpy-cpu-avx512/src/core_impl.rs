@@ -37,10 +37,10 @@ use poulpy_hal::layouts::{CnvPVecL, CnvPVecR, DataView};
 use poulpy_hal::layouts::{DataViewMut, VecZnxDft};
 use poulpy_hal::{
     api::{
-        CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnx,
-        ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
-        VecZnxCopy, VecZnxDftBytesOf, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
-        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
+        CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnxBig,
+        ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy,
+        VecZnxDftBytesOf, VecZnxDftSubAssign, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize,
+        VecZnxIdftNormalizeTmpBytes, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
     },
     layouts::{
         Backend, CnvPVecLBackendRef, CnvPVecLToBackendRef, CnvPVecRBackendRef, CnvPVecRToBackendRef, ConjugateInvariant, Module,
@@ -98,15 +98,6 @@ trait RankOneTensorDft<Rg: Ring>: Backend {
     }
 
     fn rank_one_tensor_dft_tmp_bytes(res_size: usize, a_size: usize, b_size: usize) -> usize;
-
-    fn rank_one_tensor_dft(
-        module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        cnv_offset: usize,
-        a: &CnvPVecLBackendRef<'_, Self, Rg>,
-        b: &CnvPVecRBackendRef<'_, Self, Rg>,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
 
     /// The tensor product with its cross term formed in place: `d0` and `d2` into columns 0 and 1 of `diag`,
     /// `d1` into column 0 of `cross`, within `rank_one_tensor_dft_tmp_bytes` of scratch.
@@ -171,23 +162,6 @@ impl<Rg: Ring> RankOneTensorDft<Rg> for NTT4x30Avx512 {
         super::ntt4x30_avx512::convolution::cnv_tensor_rank1_dft_avx512_tmp_bytes(res_size, a_size, b_size)
     }
 
-    fn rank_one_tensor_dft(
-        module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        cnv_offset: usize,
-        a: &CnvPVecLBackendRef<'_, Self, Rg>,
-        b: &CnvPVecRBackendRef<'_, Self, Rg>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let bytes = <Self as RankOneTensorDft<Rg>>::rank_one_tensor_dft_tmp_bytes(res.size(), a.size(), b.size());
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-        unsafe {
-            super::ntt4x30_avx512::convolution::cnv_tensor_rank1_dft_avx512::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, cnv_offset, a, b, tmp,
-            )
-        };
-    }
-
     fn rank_one_cross_dft(
         module: &Module<Self>,
         diag: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -212,29 +186,6 @@ macro_rules! impl_rank_one_tensor_dft_rayon {
         impl RankOneTensorDft<$ring> for NTT4x30Avx512Rayon {
             fn rank_one_tensor_dft_tmp_bytes(res_size: usize, a_size: usize, b_size: usize) -> usize {
                 super::ntt4x30_avx512::convolution::cnv_tensor_rank1_dft_avx512_tmp_bytes(res_size, a_size, b_size)
-            }
-
-            fn rank_one_tensor_dft(
-                module: &Module<Self>,
-                res: &mut VecZnxDftBackendMut<'_, Self, $ring>,
-                cnv_offset: usize,
-                a: &CnvPVecLBackendRef<'_, Self, $ring>,
-                b: &CnvPVecRBackendRef<'_, Self, $ring>,
-                scratch: &mut ScratchArena<'_, Self>,
-            ) {
-                let bytes = <Self as RankOneTensorDft<$ring>>::rank_one_tensor_dft_tmp_bytes(res.size(), a.size(), b.size());
-                let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-                let res_shape = res.shape();
-                unsafe {
-                    super::ntt4x30_avx512::convolution::cnv_tensor_rank1_dft_avx512::<$ring, poulpy_cpu_rayon::RayonTaskExecutor>(
-                        module.reinterpret(),
-                        &mut VecZnxDft::from_shape(&mut **res.data_mut(), res_shape),
-                        cnv_offset,
-                        &CnvPVecL::from_data(&**a.data(), a.n(), a.cols(), a.size(), a.hint()),
-                        &CnvPVecR::from_data(&**b.data(), b.n(), b.cols(), b.size(), b.hint()),
-                        tmp,
-                    )
-                };
             }
 
             fn rank_one_cross_dft(
@@ -278,23 +229,6 @@ where
         super::ntt3x42_ifma::convolution::cnv_tensor_rank1_dft_ifma_tmp_bytes(res_size, a_size, b_size)
     }
 
-    fn rank_one_tensor_dft(
-        _module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        cnv_offset: usize,
-        a: &CnvPVecLBackendRef<'_, Self, Rg>,
-        b: &CnvPVecRBackendRef<'_, Self, Rg>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let bytes = <Self as RankOneTensorDft<Rg>>::rank_one_tensor_dft_tmp_bytes(res.size(), a.size(), b.size());
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-        unsafe {
-            super::ntt3x42_ifma::convolution::cnv_tensor_rank1_dft_ifma::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, cnv_offset, a, b, tmp,
-            )
-        };
-    }
-
     fn rank_one_cross_dft(
         _module: &Module<Self>,
         diag: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -328,32 +262,6 @@ where
     fn rank_one_tensor_dft_tmp_bytes(res_size: usize, a_size: usize, b_size: usize) -> usize {
         poulpy_cpu_rayon::workers(<Self as poulpy_hal::execution::ScratchWorkers>::APPLY)
             * super::ntt3x42_ifma::convolution::cnv_tensor_rank1_dft_ifma_tmp_bytes(res_size, a_size, b_size)
-    }
-
-    fn rank_one_tensor_dft(
-        _module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        cnv_offset: usize,
-        a: &CnvPVecLBackendRef<'_, Self, Rg>,
-        b: &CnvPVecRBackendRef<'_, Self, Rg>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let per_worker = super::ntt3x42_ifma::convolution::cnv_tensor_rank1_dft_ifma_tmp_bytes(res.size(), a.size(), b.size());
-        let bytes = poulpy_cpu_rayon::workers_within(
-            <Self as poulpy_hal::execution::ScratchWorkers>::APPLY,
-            per_worker,
-            scratch.available(),
-        ) * per_worker;
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-        unsafe {
-            super::ntt3x42_ifma::convolution::cnv_tensor_rank1_dft_ifma::<_, crate::NTT3x42IfmaRayonExecutor>(
-                &mut super::ntt3x42_ifma::rayon::base_dft_mut::<Rg>(res),
-                cnv_offset,
-                &super::ntt3x42_ifma::rayon::base_cnv_l_ref::<Rg>(a),
-                &super::ntt3x42_ifma::rayon::base_cnv_r_ref::<Rg>(b),
-                tmp,
-            )
-        };
     }
 
     fn rank_one_cross_dft(
@@ -410,7 +318,6 @@ fn rank_one_tensor_supported<R: GLWEInfos>(res: &R) -> bool {
 fn rank_one_tensor_work_bytes<BE: RankOneTensorDft<Rg>, Rg: Ring>(
     module: &Module<BE>,
     n: usize,
-    res_size: usize,
     dft_size: usize,
     a_size: usize,
     b_size: usize,
@@ -420,9 +327,8 @@ where
         VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes + VecZnxNormalizeTmpBytes,
 {
     let kernel = BE::rank_one_tensor_dft_tmp_bytes(dft_size, a_size, b_size);
-    let normalize = BE::vec_znx_bytes_of(n, 1, res_size)
-        + BE::tensor_finish_tmp_bytes(module, n, dft_size).max(module.vec_znx_normalize_tmp_bytes());
-    BE::vec_znx_bytes_of(n, 2, res_size) + module.vec_znx_dft_bytes_of(n, 3, dft_size) + kernel.max(normalize)
+    let finish = BE::tensor_finish_tmp_bytes(module, n, dft_size).max(module.vec_znx_normalize_tmp_bytes());
+    module.vec_znx_dft_bytes_of(n, 2, dft_size) + module.vec_znx_dft_bytes_of(n, 1, dft_size) + kernel.max(finish)
 }
 
 fn rank_one_tensor_apply_tmp_bytes<BE, R, A, B, Rg: Ring>(module: &Module<BE>, res: &R, a: &A, b: &B) -> usize
@@ -483,7 +389,7 @@ where
         in_base2k as i64 - 1,
         cnv_product_terms::<Rg>(n, a_size, b_size),
     );
-    rank_one_tensor_work_bytes::<BE, Rg>(module, n, res.size(), dft_size, a_size, b_size)
+    rank_one_tensor_work_bytes::<BE, Rg>(module, n, dft_size, a_size, b_size)
 }
 
 /// Scratch the rank-one kernel of `glwe_mul_columns` adds to the reference one-pass products.
@@ -525,16 +431,8 @@ where
         + module.cnv_pvec_right_bytes_of(n, 2, a_size, PrepareHint::Reuse);
     let prepare = module.cnv_pvec_self_prepare_tmp_bytes(a_size, a_size);
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(a))
-        + (prepared
-            + prepare.max(rank_one_tensor_work_bytes::<BE, Rg>(
-                module,
-                n,
-                res.size(),
-                dft_size,
-                a_size,
-                a_size,
-            )))
-        .max(module.glwe_normalize_tmp_bytes())
+        + (prepared + prepare.max(rank_one_tensor_work_bytes::<BE, Rg>(module, n, dft_size, a_size, a_size)))
+            .max(module.glwe_normalize_tmp_bytes())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -578,17 +476,19 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
         cnv_product_terms::<Rg>(n, a_size, b_size),
     );
     poulpy_hal::layouts::check_degree::<BE>(module.n(), n);
-    let (mut tensor_dft, mut work) = scratch.borrow().take_vec_znx_dft_scratch(n, 3, dft_size);
-    BE::rank_one_tensor_dft(
+    // As the reference: the cross column is formed in the transform domain, so that every column is rounded once.
+    let (mut diag, work) = scratch.borrow().take_vec_znx_dft_scratch(n, 2, dft_size);
+    let (mut cross, mut work) = work.take_vec_znx_dft_scratch(n, 1, dft_size);
+    BE::rank_one_cross_dft(
         module,
-        &mut tensor_dft.to_backend_mut(),
+        &mut diag.to_backend_mut(),
+        &mut cross.to_backend_mut(),
         cnv_offset_hi,
         &a_prep.to_backend_ref(),
         &b_prep.to_backend_ref(),
         &mut work,
     );
-
-    for (dft_col, res_col) in [(0, 0), (2, 2)] {
+    for (dft_col, res_col) in [(0, 0), (1, 2)] {
         BE::tensor_finish(
             module,
             res.to_backend_mut().data_mut(),
@@ -596,58 +496,38 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
             full_k,
             cnv_offset_lo,
             res_col,
-            &mut tensor_dft,
+            &mut diag.to_backend_mut(),
             dft_col,
             in_base2k,
             &mut work,
         );
     }
-
-    let (mut pairwise, mut norm_scratch) = work.borrow().take_vec_znx_scratch(n, 1, res.size());
     BE::tensor_finish(
         module,
-        &mut pairwise,
+        res.to_backend_mut().data_mut(),
         res_base2k,
         full_k,
         cnv_offset_lo,
-        0,
-        &mut tensor_dft,
         1,
+        &mut cross.to_backend_mut(),
+        0,
         in_base2k,
-        &mut norm_scratch,
+        &mut work,
     );
-    rank_one_tensor_combine(module, res, &mut pairwise, &mut norm_scratch);
+    rank_one_tensor_round(module, res, &mut work);
 }
 
-/// Writes column 1 as the pairwise product minus both diagonals, then rounds
-/// the tensor to `res.k()`. The diagonals arrive finished at full precision,
-/// so they are rounded again only when `res.k()` drops limbs.
-fn rank_one_tensor_combine<BE, R, Rg: Ring>(
-    module: &Module<BE>,
-    res: &mut R,
-    pairwise: &mut VecZnxBackendMut<'_, BE, Rg>,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
+/// Rounds the tensor, whose columns arrive finished at the precision of its limbs, to `res.k()` where that drops bits.
+fn rank_one_tensor_round<BE, R, Rg: Ring>(module: &Module<BE>, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
+where
     BE: Backend,
-    Module<BE>: VecZnxCopy<BE, Rg> + VecZnxSubAssign<BE, Rg> + VecZnxNormalizeAssign<BE, Rg>,
+    Module<BE>: VecZnxNormalizeAssign<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
 {
     let base2k = res.base2k().as_usize();
     let k = res.k().as_usize();
-    {
-        let res_ref = res.to_backend_ref();
-        module.vec_znx_sub_assign(pairwise, 0, res_ref.data(), 0);
-        module.vec_znx_sub_assign(pairwise, 0, res_ref.data(), 2);
-    }
-    module.vec_znx_normalize_assign(base2k, k, 0, pairwise, 0, scratch);
-    module.vec_znx_copy(
-        res.to_backend_mut().data_mut(),
-        1,
-        &poulpy_hal::layouts::vec_znx_backend_ref_from_mut::<BE, Rg>(pairwise),
-        0,
-    );
     if k < res.size() * base2k {
-        for col in [0, 2] {
+        for col in 0..3 {
             module.vec_znx_normalize_assign(base2k, k, 0, res.to_backend_mut().data_mut(), col, scratch);
         }
     }
@@ -1693,7 +1573,6 @@ fn ifma_prepared_tensor<R, A, BP>(
             )
     );
     let result_base = res.base2k().as_usize();
-    // Preserve the prepared product's rounding before the pairwise subtraction.
     let full_k = res.size() * result_base;
     let (mut normalized, mut work) = scratch.borrow().take_glwe_scratch(a);
     let a = if a.is_canonical() {
@@ -1714,35 +1593,25 @@ fn ifma_prepared_tensor<R, A, BP>(
         low,
         cnv_product_terms::<Standard>(n, a_size, b_size),
     );
-    let (mut dft, mut work) = work.take_vec_znx_dft_scratch(n, 1, size);
-    for (input, output) in [(0, 0), (1, 2)] {
+    // As the reference: the cross column is formed in the transform domain, so that every column is rounded once.
+    let (mut diag, work) = work.take_vec_znx_dft_scratch(n, 2, size);
+    let (mut cross, mut work) = work.take_vec_znx_dft_scratch(n, 1, size);
+    for col in 0..2 {
         module.cnv_apply_dft(
             high,
-            &mut dft,
-            0,
+            &mut diag.to_backend_mut(),
+            col,
             &left.to_backend_ref(),
-            input,
+            col,
             &b.to_backend_ref(),
-            input,
+            col,
             1,
-            &mut work,
-        );
-        BE::tensor_finish(
-            module,
-            res.to_backend_mut().data_mut(),
-            result_base,
-            full_k,
-            low,
-            output,
-            &mut dft,
-            0,
-            base,
             &mut work,
         );
     }
     module.cnv_pairwise_apply_dft(
         high,
-        &mut dft,
+        &mut cross.to_backend_mut(),
         0,
         &left.to_backend_ref(),
         &b.to_backend_ref(),
@@ -1750,20 +1619,40 @@ fn ifma_prepared_tensor<R, A, BP>(
         1,
         &mut work,
     );
-    let (mut pairwise, mut work) = work.take_vec_znx_scratch(n, 1, res.size());
+    {
+        let diag_ref = diag.to_backend_ref();
+        let mut cross_mut = cross.to_backend_mut();
+        for col in 0..2 {
+            module.vec_znx_dft_sub_assign(&mut cross_mut, 0, &diag_ref, col);
+        }
+    }
+    for (dft_col, output) in [(0, 0), (1, 2)] {
+        BE::tensor_finish(
+            module,
+            res.to_backend_mut().data_mut(),
+            result_base,
+            full_k,
+            low,
+            output,
+            &mut diag.to_backend_mut(),
+            dft_col,
+            base,
+            &mut work,
+        );
+    }
     BE::tensor_finish(
         module,
-        &mut pairwise,
+        res.to_backend_mut().data_mut(),
         result_base,
         full_k,
         low,
-        0,
-        &mut dft,
+        1,
+        &mut cross.to_backend_mut(),
         0,
         base,
         &mut work,
     );
-    rank_one_tensor_combine(module, res, &mut pairwise, &mut work);
+    rank_one_tensor_round(module, res, &mut work);
 }
 
 #[cfg(all(test, feature = "enable-ifma"))]

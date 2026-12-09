@@ -2147,9 +2147,14 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
     }
 }
 
-/// Units of `2^-k` a column of a tensor of `k` bits may lie from its exact product: half a unit for the rounding at
-/// `k`, and the three products a cross column adds, each rounded at the tensor's limbs before the sum is.
-const TENSOR_COLUMN_ULPS: f64 = 2.0;
+/// Units of `2^-k` a column of a tensor of `k` bits in `limb_bits` bits of limbs may lie from its exact product: half a
+/// unit of `2^-limb_bits` for its one rounding from the convolution window, half a unit more where the tensor is
+/// rounded again at a `k` under its limbs, and the carry of the limbs below the window, under `2^-10` of a unit at the
+/// sizes tested.
+fn tensor_column_ulps(k: usize, limb_bits: usize) -> f64 {
+    let at_k = if k < limb_bits { 0.5 } else { 0.0 };
+    at_k + 0.5 * (k as f64 - limb_bits as f64).exp2() + (-10f64).exp2()
+}
 
 /// A digit of no canonical tensor, which every product into `narrow` overwrites.
 const TENSOR_POISON: i64 = 0x5A5A_5A5A_5A5A_5A5A;
@@ -2182,7 +2187,8 @@ fn torus_errors(have: &[IBig], have_bits: usize, want: &[IBig], want_bits: usize
 
 /// Tensor products into a tensor narrower than the product, which the convolution window truncates, against the same
 /// product into a tensor holding it whole, rounded at the narrow tensor's `k` on the host: every column of the
-/// two-step product, of the square and of the prepared product lies within two units of `2^-k` of it, at limb
+/// two-step product, of the square and of the prepared product, the cross columns included, lies within its one
+/// rounding from the convolution window and its rounding at `k`, at limb
 /// offsets whole and not and below one limb, at operand widths whole limbs and not, at two radices and across radices,
 /// at ranks 1 and 2. The products relinearized at rank 1 and offsets of a limb or more, one-pass where it keeps the
 /// two-step noise and through the tensor otherwise, decrypt to the whole product's phase within the model of the
@@ -2340,7 +2346,7 @@ where
                             );
                             let max = errors.iter().fold(0f64, |m, e| m.max(e.abs()));
                             assert!(
-                                max <= TENSOR_COLUMN_ULPS,
+                                max <= tensor_column_ulps(k, narrow_bits),
                                 "{path}, {case}, column {col}: {max} units of 2^-k from the whole product"
                             );
                         }
