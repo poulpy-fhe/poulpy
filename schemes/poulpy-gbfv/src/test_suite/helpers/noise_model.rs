@@ -53,31 +53,13 @@ use dashu_int::IBig;
 
 use crate::{
     layouts::{GBFVPlaintextModulus, GBFVPlaintextModulusPrepared},
+    numerics::tail_factor,
     test_suite::helpers::Host,
 };
 
 /// Bits of noise budget a measurement may fall below its model: the one bit of
 /// `docs/review/core.md` **Noise against the model**.
 pub(crate) const NOISE_SLACK_BITS: f64 = 1.0;
-
-/// The number of standard deviations at which the largest of `n` coefficients of a centered
-/// Gaussian noise sits on average: `sqrt(2) y`, `y` solving `y^2 + asinh(sqrt(pi) y / 2) =
-/// log2(n) ln 2`, the Mills-ratio form of `n erfc(y) = 1` of
-/// `docs/guides/base2k-failure-probability.md`.
-pub(crate) fn tail_factor(n: usize) -> f64 {
-    let target: f64 = (n as f64).log2() * std::f64::consts::LN_2;
-    let f = |y: f64| y * y + (std::f64::consts::PI.sqrt() * y / 2.0).asinh() - target;
-    let (mut lo, mut hi): (f64, f64) = (0.0, 64.0);
-    for _ in 0..200 {
-        let mid: f64 = 0.5 * (lo + hi);
-        if f(mid) < 0.0 {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    std::f64::consts::SQRT_2 * 0.5 * (lo + hi)
-}
 
 /// `a b` in `R[X] / (X^n + 1)`, `n` the common length, skipping the zero coefficients of `a`.
 fn negacyclic(a: &[f64], b: &[f64]) -> Vec<f64> {

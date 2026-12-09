@@ -3,12 +3,11 @@
 //! Every set validates its key layouts against core's security table
 //! ([`GBFVBootstrappingPreset::keys_layout`]) and carries the precision schedules the library
 //! calibrated for it ([`GBFVBootstrappingPreset::levels`]): those of
-//! [`GBFVBootstrappingSetup::calibrate_levels`] over five seeds at 1 bit per point, measured on
-//! 2026-12-02, with the lowest noise budget its seeds left without a schedule
+//! [`GBFVBootstrappingSetup::calibrate_levels`] with its defaults, two secrets at a tolerance of
+//! 1 bit, from the fixed source of the calibration tests, measured on 2026-12-09, with the lowest
+//! noise budget its secrets left without a schedule
 //! ([`GBFVBootstrappingPreset::worst_case_budget`]). The leading precision of each schedule is the
-//! floor of the calibration, the whole limbs covering the bits the inner product reads, but for
-//! field bootstrapping on the insecure test set of 4 slots, whose leading precision moves the
-//! budget by about the tolerance of the calibration.
+//! floor of the calibration, the whole limbs covering the bits the inner product reads.
 
 use anyhow::{Context, Result};
 use poulpy_core::{
@@ -115,9 +114,9 @@ impl GBFVBootstrappingPreset {
             leading: 3,
             cts: &[17, 16, 16],
             poly: 16,
-            drop: 16,
+            drop: 14,
             deferred: &[9, 9],
-            worst_case: 129.1,
+            worst_case: 130.0,
         },
         field: PresetSchedule {
             leading: 3,
@@ -125,7 +124,7 @@ impl GBFVBootstrappingPreset {
             poly: 17,
             drop: 12,
             deferred: &[],
-            worst_case: 170.1,
+            worst_case: 169.8,
         },
         secure: true,
     };
@@ -148,17 +147,17 @@ impl GBFVBootstrappingPreset {
             leading: 2,
             cts: &[7, 6, 6],
             poly: 6,
-            drop: 16,
-            deferred: &[4, 4],
-            worst_case: 130.9,
+            drop: 14,
+            deferred: &[4, 3],
+            worst_case: 128.9,
         },
         field: PresetSchedule {
             leading: 2,
-            cts: &[7, 7, 7],
+            cts: &[7, 7, 6],
             poly: 6,
             drop: 12,
             deferred: &[],
-            worst_case: 171.5,
+            worst_case: 170.9,
         },
         ..Self::N14_BASE2K_17
     };
@@ -196,15 +195,15 @@ impl GBFVBootstrappingPreset {
             poly: 17,
             drop: 8,
             deferred: &[13, 13],
-            worst_case: 202.7,
+            worst_case: 204.8,
         },
         field: PresetSchedule {
-            leading: 9,
-            cts: &[18, 19, 18],
+            leading: 5,
+            cts: &[18, 18, 18],
             poly: 18,
-            drop: 8,
+            drop: 6,
             deferred: &[],
-            worst_case: 229.3,
+            worst_case: 228.8,
         },
         secure: false,
     };
@@ -222,15 +221,15 @@ impl GBFVBootstrappingPreset {
             poly: 18,
             drop: 8,
             deferred: &[],
-            worst_case: 222.3,
+            worst_case: 221.5,
         },
         field: PresetSchedule {
             leading: 5,
             cts: &[],
             poly: 19,
-            drop: 8,
+            drop: 6,
             deferred: &[],
-            worst_case: 236.8,
+            worst_case: 236.6,
         },
         ..Self::INSECURE_N9_FOUR_SLOTS
     };
@@ -407,7 +406,7 @@ impl GBFVBootstrappingPreset {
     }
 
     /// The worst-case noise budget, in bits, the calibration of [`Self::levels`] measured for
-    /// `variant` without a schedule: the lowest of its five seeds.
+    /// `variant` without a schedule: the lower of its two secrets.
     pub fn worst_case_budget(&self, variant: &GBFVBootstrappingVariant) -> f64 {
         self.schedule(variant).worst_case
     }

@@ -29,15 +29,25 @@ pub use helpers::{
 /// `base2k_47`, for a backend taking the 47-bit digits of
 /// [`GBFVBootstrappingPreset::N14_BASE2K_47`](crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47)
 /// at degree `2^14`, the module also gets the ignored
-/// `gbfv_bootstrapping_calibration_n14_base2k_47`, the calibration of that set's presets.
+/// `gbfv_bootstrapping_calibration_n14_base2k_47_ring` and `_field`, the calibrations of that
+/// set's presets.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
     (mod $name:ident, backend = $backend:ty, base2k_47 $(,)?) => {
         $crate::gbfv_backend_test_suite!(@suite $name, $backend, {
             #[test]
-            #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
-            fn gbfv_bootstrapping_calibration_n14_base2k_47() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_with(
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_base2k_47_ring() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring_with(
+                    &Module::<$backend>::new(1 << 14),
+                    &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
+                );
+            }
+
+            #[test]
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_base2k_47_field() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
@@ -234,15 +244,39 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            #[ignore = "calibration over five seeds at a ring of degree 2^14; run explicitly with --ignored --release"]
-            fn gbfv_bootstrapping_calibration_n14() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14(&Module::<$backend>::new(1 << 14));
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_ring() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
-            #[ignore = "calibration over five seeds; run explicitly with --ignored --release"]
-            fn gbfv_bootstrapping_calibration_small() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_small(&module());
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_field() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_four_slots_ring() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_ring(&module());
+            }
+
+            #[test]
+            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_four_slots_field() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_field(&module());
+            }
+
+            #[test]
+            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_one_slot_ring() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_ring(&module());
+            }
+
+            #[test]
+            #[ignore = "a calibration against its pinned preset; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_one_slot_field() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field(&module());
             }
 
             #[test]

@@ -96,9 +96,11 @@ where
 /// to the expected slots. It prints the noise budget before and after.
 ///
 /// It then bootstraps again on the calibrated precision schedule preset of these parameters
-/// (that of [`test_gbfv_bootstrapping_calibration_n14`]), into a destination at the precision of
-/// the last step, prints both timings and asserts the same slots and a noise budget within 5 bits
-/// of its own without a schedule or of the worst case the calibration measured without one.
+/// (that of [`test_gbfv_bootstrapping_calibration_n14_ring`] and
+/// [`test_gbfv_bootstrapping_calibration_n14_field`]), into a destination at the precision of the
+/// last step, prints both timings and asserts the same slots and a noise budget within 2 bits, the
+/// calibration's tolerance and the slack of a measured budget, of its own without a schedule or of
+/// the worst case the calibration measured without one.
 ///
 /// It then measures the computational budget a bootstrapped ciphertext leaves: the smallest
 /// input budget that still bootstraps, found by adding to the body of the input noise of
@@ -109,7 +111,8 @@ where
 /// less the threshold is what computation may spend between two bootstraps, which the test
 /// prints and asserts positive.
 ///
-/// [`test_gbfv_bootstrapping_calibration_n14`]: super::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14
+/// [`test_gbfv_bootstrapping_calibration_n14_ring`]: super::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring
+/// [`test_gbfv_bootstrapping_calibration_n14_field`]: super::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field
 fn preset_bootstrap_run<BE>(module: &Module<BE>, variant: GBFVBootstrappingVariant)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -236,8 +239,8 @@ where
         retrieve(&boot, &leveled_dst, &t_out) == expected,
         "the schedule decrypts to the expected slots"
     );
-    // Within 5 bits of its own budget without a schedule, or of the worst case the calibration
-    // measured without one: a ciphertext of lower noise than usual loses a few bits of its own.
+    // Within 2 bits of its own budget without a schedule, or of the worst case the calibration
+    // measured without one: a ciphertext of lower noise than usual loses more of its own.
     assert!(
         Host::fresh_passes(leveled_after, after, preset.worst_case_budget(&boot.setup.params().variant)),
         "the schedule keeps the budget: {leveled_after:.1} bits against {after:.1}"
@@ -674,7 +677,7 @@ where
 /// Bootstrapping on a precision schedule, at small parameters: ring bootstrapping with deferred
 /// SlotToCoeff stages and with every stage first, and field bootstrapping, with 4 slots and with
 /// one slot, against the same bootstrapping without a schedule. Each decrypts to the expected slots
-/// into a destination at the precision of its last step, with a noise budget within 5 bits of the
+/// into a destination at the precision of its last step, with a noise budget within 2 bits of the
 /// run without a schedule or of the worst case the calibration measured without one, and the run
 /// without a schedule keeps its budget above that worst case less the 2-bit floor of the pins; the
 /// input is left unchanged. The preparation refuses a schedule with another number of stages or

@@ -106,11 +106,120 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         let tmp_bytes: usize = self.gbfv_bootstrap_tmp_bytes_reference(&*res, a, setup, keys.keys_layout());
         let resolved: ResolvedKeys<'_, BE, K> =
             check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
-        bootstrap_steps(self, setup, res, a, keys, &resolved, ring, scratch)
+        bootstrap_steps(self, setup, res, a, keys, &resolved, ring, &mut (), scratch)
     }
 }
 
 impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingReference<BE> for Module<BE> {}
+
+/// A point of the precision schedule at which [`gbfv_bootstrap_observed`] hands its observer the
+/// current ciphertext.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GBFVBootstrapPoint {
+    /// The input of the inner product, under `p`: the input switched to the leading precision,
+    /// after the SlotToCoeff stages before the inner product or the field multiplier.
+    InnerProductInput,
+    /// The output of the CoeffToSlot stage of this index, under the modulus of the grid.
+    CoeffToSlot(usize),
+    /// The input of the polynomial, at its precision and under its modulus, `t^2` or `t`.
+    PolynomialInput,
+    /// The output of the deferred SlotToCoeff stage of this index, under `p`: for the last one,
+    /// the destination before its switch to `t`.
+    Deferred(usize),
+}
+
+/// What [`gbfv_bootstrap_observed`] calls at each [`GBFVBootstrapPoint`]: it reads the current
+/// ciphertext with the arena beside the two ciphertexts the steps alternate between, and writes
+/// nothing the bootstrapping reads.
+pub(crate) trait GBFVBootstrapObserver<BE: Backend> {
+    /// Reads `ct` at `point`.
+    fn observe<C: GBFVCiphertextToBackendRef<BE>>(
+        &mut self,
+        point: GBFVBootstrapPoint,
+        ct: &C,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>;
+}
+
+/// No observer: the bootstrapping of the reference.
+impl<BE: Backend> GBFVBootstrapObserver<BE> for () {
+    fn observe<C: GBFVCiphertextToBackendRef<BE>>(
+        &mut self,
+        _point: GBFVBootstrapPoint,
+        _ct: &C,
+        _scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Scratch of [`gbfv_bootstrap_observed`]: that of
+/// [`GBFVBootstrappingReference::gbfv_bootstrap_tmp_bytes_reference`], with `observer_bytes`, the
+/// arena its observer takes, beside the two carved ciphertexts.
+pub(crate) fn gbfv_bootstrap_observed_tmp_bytes<BE, M, R, A>(
+    module: &M,
+    res_infos: &R,
+    a_infos: &A,
+    setup: &GBFVBootstrappingSetupPrepared<BE>,
+    keys_layout: &GBFVBootstrappingKeysLayout,
+    observer_bytes: usize,
+) -> usize
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    M: GBFVModSwitchOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVInnerProductOps<BE>
+        + GBFVScaledTraceOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
+        + GLWEBytesOf<BE>,
+    R: GLWEInfos,
+    A: GLWEInfos,
+{
+    let steps: usize = steps_tmp_bytes(module, res_infos, a_infos, setup, keys_layout).max(observer_bytes);
+    BE::scratch_aligned(module.glwe_bytes_of_from_infos(setup.layout()))
+        .checked_mul(2)
+        .and_then(|buffers| buffers.checked_add(steps))
+        .expect("gbfv_bootstrap: scratch size overflows usize")
+}
+
+/// [`GBFVBootstrappingReference::gbfv_bootstrap_reference`], which hands `observer` the current
+/// ciphertext at each [`GBFVBootstrapPoint`] of the schedule: the same checks, steps and result,
+/// bit for bit. `observer_bytes` is the arena the observer takes, which
+/// [`gbfv_bootstrap_observed_tmp_bytes`] counts.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gbfv_bootstrap_observed<BE, M, D, A, K, O>(
+    module: &M,
+    res: &mut D,
+    a: &A,
+    setup: &GBFVBootstrappingSetupPrepared<BE>,
+    keys: &K,
+    observer: &mut O,
+    observer_bytes: usize,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<()>
+where
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
+    M: GBFVModSwitchOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVInnerProductOps<BE>
+        + GBFVScaledTraceOps<BE>
+        + GBFVMulOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
+        + GLWEBytesOf<BE>
+        + ModuleN,
+    D: GBFVCiphertextToBackendMut<BE>,
+    A: GBFVCiphertextToBackendRef<BE>,
+    K: GBFVBootstrappingKeySource<BE>,
+    O: GBFVBootstrapObserver<BE>,
+{
+    const OP: &str = "gbfv_bootstrap";
+    let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
+    let tmp_bytes: usize = gbfv_bootstrap_observed_tmp_bytes(module, &*res, a, setup, keys.keys_layout(), observer_bytes);
+    let resolved: ResolvedKeys<'_, BE, K> =
+        check_bootstrap(OP, module.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
+    bootstrap_steps(module, setup, res, a, keys, &resolved, ring, observer, scratch)
+}
 
 /// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
 /// into a destination of the layout of `res_infos`, each step at the layouts it reads and writes on
@@ -373,9 +482,10 @@ where
 /// trace at the setup's precision, each CoeffToSlot stage at its precision, the polynomial at
 /// `levels.poly_k` (its input switched to it if needed) and each deferred SlotToCoeff stage at
 /// its precision. The steps alternate between two ciphertexts carved at the setup's layout and
-/// narrowed in place; the last one writes `res`. The operands are checked by the caller.
+/// narrowed in place; the last one writes `res`. `observer` reads the current ciphertext at each
+/// [`GBFVBootstrapPoint`]. The operands are checked by the caller.
 #[allow(clippy::too_many_arguments)]
-fn bootstrap_steps<BE, M, D, A, K>(
+fn bootstrap_steps<BE, M, D, A, K, O>(
     module: &M,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     res: &mut D,
@@ -383,6 +493,7 @@ fn bootstrap_steps<BE, M, D, A, K>(
     keys: &K,
     resolved: &ResolvedKeys<'_, BE, K>,
     ring: bool,
+    observer: &mut O,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -397,6 +508,7 @@ where
     D: GBFVCiphertextToBackendMut<BE>,
     A: GBFVCiphertextToBackendRef<BE>,
     K: GBFVBootstrappingKeySource<BE>,
+    O: GBFVBootstrapObserver<BE>,
 {
     let moduli = setup.moduli();
     let levels: &GBFVBootstrappingLevels = setup.levels();
@@ -454,6 +566,18 @@ where
             }
         }};
     }
+    // The current ciphertext, handed to the observer at `point`.
+    macro_rules! observe {
+        ($point:expr) => {{
+            if in_dst {
+                observer.observe($point, &*res, &mut rest)?;
+            } else if in_b {
+                observer.observe($point, &buf_b, &mut rest)?;
+            } else {
+                observer.observe($point, &buf_a, &mut rest)?;
+            }
+        }};
+    }
 
     // Switch down to the leading precision, then to the BFV domain.
     buf_a.set_k(levels.leading_k);
@@ -470,6 +594,7 @@ where
         let multiplier = setup.stc_multiplier().expect("checked by the caller");
         assign!(|cur| module.gbfv_mul_pt_assign(cur, multiplier, &mut rest));
     }
+    observe!(GBFVBootstrapPoint::InnerProductInput);
 
     // Inner product and trace, at the setup's precision.
     step!(layout.k, false, |out, inp| module.gbfv_inner_product(
@@ -484,9 +609,10 @@ where
     assign!(|cur| module.gbfv_scaled_trace_assign(Degree(setup.nb_slots() as u32), cur, keys, &mut rest));
 
     // CoeffToSlot, or the folded constant without any stage, and the switch to the GBFV domain.
-    for (map, &k) in setup.cts_maps().iter().zip(&levels.cts_k) {
+    for (index, (map, &k)) in setup.cts_maps().iter().zip(&levels.cts_k).enumerate() {
         step!(k, false, |out, inp| module
             .gbfv_linear_transformation_eval(out, inp, map, keys, &mut rest));
+        observe!(GBFVBootstrapPoint::CoeffToSlot(index));
     }
     if setup.cts_maps().is_empty() {
         let multiplier = setup.cts_multiplier().expect("checked by the caller");
@@ -504,6 +630,7 @@ where
     if current_k != levels.poly_k {
         step!(levels.poly_k, false, |out, inp| module.gbfv_mod_switch(out, inp, &mut rest));
     }
+    observe!(GBFVBootstrapPoint::PolynomialInput);
     step!(levels.poly_k, deferred == 0, |out, inp| module.gbfv_polynomial_eval(
         out,
         inp,
@@ -519,6 +646,7 @@ where
         for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
             step!(k, index + 1 == deferred, |out, inp| module
                 .gbfv_linear_transformation_eval(out, inp, map, keys, &mut rest));
+            observe!(GBFVBootstrapPoint::Deferred(index));
         }
     }
     debug_assert!(in_dst, "the last step wrote the destination");

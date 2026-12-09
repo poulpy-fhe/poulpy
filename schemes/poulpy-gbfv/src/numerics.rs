@@ -1,5 +1,5 @@
 //! Host arithmetic of the setup: integers and polynomials with big-integer coefficients, in
-//! `Z[X] / (X^n + 1)`, over `Z / q` and over a prime field.
+//! `Z[X] / (X^n + 1)`, over `Z / q` and over a prime field, and the tail of a Gaussian noise.
 
 use anyhow::Result;
 use dashu_int::{
@@ -378,6 +378,25 @@ pub(crate) fn giant_constant(
         &flat,
         galois_at(galois_compose(galois_inverse(g), e), order),
     ))
+}
+
+/// The number of standard deviations at which the largest of `n` coefficients of a centered
+/// Gaussian noise sits on average: `sqrt(2) y`, `y` solving `y^2 + asinh(sqrt(pi) y / 2) =
+/// log2(n) ln 2`, the Mills-ratio form of `n erfc(y) = 1` of
+/// `docs/guides/base2k-failure-probability.md`.
+pub(crate) fn tail_factor(n: usize) -> f64 {
+    let target: f64 = (n as f64).log2() * std::f64::consts::LN_2;
+    let f = |y: f64| y * y + (std::f64::consts::PI.sqrt() * y / 2.0).asinh() - target;
+    let (mut lo, mut hi): (f64, f64) = (0.0, 64.0);
+    for _ in 0..200 {
+        let mid: f64 = 0.5 * (lo + hi);
+        if f(mid) < 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    std::f64::consts::SQRT_2 * 0.5 * (lo + hi)
 }
 
 #[cfg(test)]

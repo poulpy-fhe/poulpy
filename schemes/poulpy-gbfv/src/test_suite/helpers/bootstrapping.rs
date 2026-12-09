@@ -37,6 +37,7 @@ use crate::{
             decrypt, noise_budget,
         },
         mul::MulTestOps,
+        noise_model::NOISE_SLACK_BITS,
     },
 };
 
@@ -249,22 +250,25 @@ impl Host {
     }
 
     /// Whether a ciphertext bootstrapped to `scheduled` bits on a schedule, and to `plain` bits
-    /// without one, keeps its budget: within the combined tolerance of the calibration
-    /// ([`GBFVBootstrappingCalibration::new`]) of its own without a schedule (a ciphertext of high
-    /// noise, which the schedule barely touches), or of the worst case `worst_case` the calibration
-    /// measured without one (a ciphertext of low noise, which loses more of its own budget but stays
-    /// near the worst case).
+    /// without one, keeps its budget: within the tolerance of the calibration
+    /// ([`GBFVBootstrappingCalibration::new`]), which bounds the loss of the average-case noise,
+    /// and the [`NOISE_SLACK_BITS`] of a measured budget, the largest coefficient of one draw, of
+    /// its own without a schedule (a ciphertext of high noise, which the schedule barely touches),
+    /// or of the worst case `worst_case` the calibration measured without one (a ciphertext of low
+    /// noise, which loses more of its own budget but stays near the worst case).
     pub(crate) fn fresh_passes(scheduled: f64, plain: f64, worst_case: f64) -> bool {
-        let tolerance: f64 = GBFVBootstrappingCalibration::new(Distribution::ZERO, TorusPrecision(0)).combined_tolerance_bits;
+        let tolerance: f64 =
+            GBFVBootstrappingCalibration::new(Distribution::ZERO, TorusPrecision(0)).tolerance_bits + NOISE_SLACK_BITS;
         scheduled >= plain - tolerance || scheduled >= worst_case - tolerance
     }
 }
 
 /// How far below its pinned worst case ([`GBFVBootstrappingPreset::worst_case_budget`]) a
-/// bootstrapping's budget without a schedule may fall, in bits: the worst case is the lowest budget
-/// of five seeds, which moves with the draws of the backend's sampler (by up to 1.2 bits between two
-/// backends' samplers at the small parameters). A budget above the pinned one always passes: the pin
-/// is a floor.
+/// bootstrapping's budget without a schedule may fall, in bits: the worst case is the lower budget
+/// of the calibration's two secrets, and the budget moves by up to about 2 bits from one secret to
+/// another (1.9 bits between the two of the calibration of ring bootstrapping on
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`]). A budget above the pinned one always passes: the
+/// pin is a floor.
 pub(crate) const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
 /// A bootstrapping of the tests at a parameter set of [`crate::presets`]: its moduli, setup prepared
