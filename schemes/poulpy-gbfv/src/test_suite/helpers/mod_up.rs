@@ -10,7 +10,6 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
-    api::GBFVModUpOps,
     layouts::{
         GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVModRaisePrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId,
         SetGBFVInfos,
@@ -134,7 +133,8 @@ pub(crate) trait ModUpTestOps<BE: Backend> {
         BE: Backend<ZnxWord = i64>,
         Module<BE>: GBFVCiphertextAlloc<BE>;
 
-    /// Raises `a` to the modulus of `mod_raise` into `dst`, in an arena of exactly its query.
+    /// Raises `a` to the modulus of `mod_raise` into `dst` through the backend's
+    /// [`GBFVModUpImpl`], in an arena of exactly its query.
     fn mod_up(
         &self,
         mod_raise: &GBFVModRaisePrepared<BE>,
@@ -174,9 +174,9 @@ impl<BE: Backend> ModUpTestOps<BE> for Module<BE> {
     where
         BE: GBFVModUpImpl,
     {
-        let bytes: usize = self.gbfv_mod_up_tmp_bytes(&*dst, a, mod_raise);
+        let bytes: usize = BE::gbfv_mod_up_tmp_bytes(self, &*dst, a, mod_raise);
         CiphertextState::unchanged::<BE, _>(&[a], || {
-            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_mod_up(dst, a, mod_raise, scratch))
+            with_scratch::<BE, _>(bytes, |scratch| BE::gbfv_mod_up(self, dst, a, mod_raise, scratch))
         })
     }
 }

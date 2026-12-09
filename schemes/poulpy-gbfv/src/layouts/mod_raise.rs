@@ -25,12 +25,12 @@ use super::{
 /// degree 1 on the backend, each on the whole digits of the balanced width of its value,
 /// uploaded once.
 ///
-/// [`GBFVModUpOps::gbfv_mod_up`](crate::api::GBFVModUpOps::gbfv_mod_up) rounds
-/// every coefficient of a ciphertext to the grid `(1 / M) Z` with two products by them, a
-/// modulus switch to `M` and a scaling back, and records `M` as the plaintext modulus of the
-/// result; [`GBFVModRaiseOps::gbfv_mod_raise`](crate::api::GBFVModRaiseOps::gbfv_mod_raise), the
-/// mod raise of bootstrapping, runs that mod up between the two switches of the sparse-secret
-/// encapsulation.
+/// The mod up of [`GBFVModUpImpl`](crate::oep::GBFVModUpImpl) rounds every coefficient of a
+/// ciphertext to the grid `(1 / M) Z` with two products by them, a modulus switch to `M` and a
+/// scaling back, and records `M` as the plaintext modulus of the result;
+/// [`GBFVBootstrappingOps::gbfv_mod_raise`](crate::api::GBFVBootstrappingOps::gbfv_mod_raise),
+/// the mod raise of bootstrapping, runs that mod up between the two switches of the
+/// sparse-secret encapsulation.
 pub struct GBFVModRaisePrepared<BE: Backend> {
     modulus: GBFVPlaintextModulus,
     /// The identifiers of the integer plaintext moduli `p` and `-p` whose first or second power

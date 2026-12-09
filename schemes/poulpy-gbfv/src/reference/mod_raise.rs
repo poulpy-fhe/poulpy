@@ -9,112 +9,127 @@ use anyhow::Result;
 use poulpy_core::{
     GLWEKeyswitch, GLWEShift,
     api::GLWEBytesOf,
-    layouts::{GGLWEInfos, GLWEInfos, GLWELayout, LWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef},
+    layouts::{GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, LWEInfos, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Module, ScratchArena},
 };
 
 use crate::{
-    api::GBFVModUpOps,
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared, ScratchArenaTakeGBFVCiphertext,
-        SetGBFVInfos, layout_at,
+        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
+        GBFVCiphertextToBackendRef, GBFVModRaisePrepared, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos, layout_at,
         validation::{check_keyswitch_key, check_mod_raise_operands, check_scratch},
     },
+    oep::{GBFVEncodingImpl, GBFVModUpImpl},
 };
 
-/// Reference bodies of [`GBFVModRaiseImpl`](crate::oep::GBFVModRaiseImpl), which
-/// [`impl_gbfv_mod_raise_reference_full!`](crate::impl_gbfv_mod_raise_reference_full)
-/// forwards to; an override reproduces them bit for bit.
-pub trait GBFVModRaiseReference<BE: Backend<ZnxWord = i64>> {
+/// Reference bodies of the mod raise of
+/// [`GBFVBootstrappingImpl`](crate::oep::GBFVBootstrappingImpl), which
+/// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
+/// forwards to; an override reproduces them bit for bit. The mod up runs through the backend's
+/// [`GBFVModUpImpl`].
+pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borrow::Borrow<Module<BE>> {
     /// Scratch of [`Self::gbfv_mod_raise_reference`]: the rounded ciphertext, at the layout
     /// of the destination, beside the larger of the sparse ciphertext with the larger of its key
     /// switch, into it or in place, the shift that normalizes the input into it and the rounding,
-    /// and the switch of the rounded ciphertext back to the dense secret into the destination.
-    fn gbfv_mod_raise_tmp_bytes_reference<R, A, K1, K2>(
+    /// and the switch of the rounded ciphertext back to the dense secret into the destination,
+    /// with the encapsulation keys of `keys_layout`.
+    fn gbfv_mod_raise_tmp_bytes_reference<R, A>(
         &self,
-        sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
-        mod_raise: &GBFVModRaisePrepared<BE>,
-        dense_to_sparse_infos: &K1,
-        sparse_to_dense_infos: &K2,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
-        K1: GGLWEInfos,
-        K2: GGLWEInfos,
-        Self: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVModUpOps<BE>,
+        BE: GBFVModUpImpl,
+        Module<BE>: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE>,
     {
-        let sparse: GLWELayout = layout_at(a_infos, sparse_k);
-        let encapsulated: usize = self
-            .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse_infos)
-            .max(self.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse_infos))
-            .max(self.glwe_shift_tmp_bytes(sparse.max_size()))
-            .max(self.gbfv_mod_up_tmp_bytes(res_infos, &sparse, mod_raise));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&sparse))
+        let module: &Module<BE> = std::borrow::Borrow::borrow(self);
+        let (dense_to_sparse, sparse_to_dense) = (&keys_layout.dense_to_sparse, &keys_layout.sparse_to_dense);
+        let sparse: GLWELayout = layout_at(a_infos, setup.levels().sparse_k);
+        let encapsulated: usize = module
+            .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse)
+            .max(module.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse))
+            .max(module.glwe_shift_tmp_bytes(sparse.max_size()))
+            .max(BE::gbfv_mod_up_tmp_bytes(module, res_infos, &sparse, setup.mod_raise()));
+        BE::scratch_aligned(module.glwe_bytes_of_from_infos(&sparse))
             .checked_add(encapsulated)
-            .map(|rounding| rounding.max(self.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense_infos)))
-            .and_then(|steps| BE::scratch_aligned(self.glwe_bytes_of_from_infos(&res_infos.glwe_layout())).checked_add(steps))
+            .map(|rounding| rounding.max(module.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense)))
+            .and_then(|steps| BE::scratch_aligned(module.glwe_bytes_of_from_infos(&res_infos.glwe_layout())).checked_add(steps))
             .expect("gbfv mod raise: scratch size overflows usize")
     }
 
-    /// Writes the mod raise of `a` into `res`: the core `glwe_keyswitch` of `a` with
-    /// `dense_to_sparse` into a sparse ciphertext of precision `sparse_k` carved from the arena
-    /// (when it is narrower than `a`, `a` is first normalized into it by `glwe_lsh` with a zero
-    /// shift and switched in place, so the key covers the narrower width), its mod up with
-    /// [`GBFVModUpOps::gbfv_mod_up`] into a ciphertext carved at the layout of `res`, and the
-    /// core `glwe_keyswitch` of it into `res` with `sparse_to_dense`. `res` records, after that
-    /// last write, the modulus of the mod raise and no noise estimate. Every step is checked first,
-    /// so that none refuses after the first write: it refuses, before writing, the operands
-    /// [`GBFVModRaiseOps::gbfv_mod_raise`](crate::api::GBFVModRaiseOps::gbfv_mod_raise)
+    /// Writes the mod raise of `a` into `res`, on the setup's mod raise
+    /// ([`GBFVBootstrappingSetupPrepared::mod_raise`]) at the sparse precision `sparse_k` of its
+    /// schedule: the core `glwe_keyswitch` of `a` with the dense-to-sparse key of `keys` into a
+    /// sparse ciphertext of precision `sparse_k` carved from the arena (when it is narrower than
+    /// `a`, `a` is first normalized into it by `glwe_lsh` with a zero shift and switched in place,
+    /// so the key covers the narrower width), its mod up with [`GBFVModUpImpl::gbfv_mod_up`] into
+    /// a ciphertext carved at the layout of `res`, and the core `glwe_keyswitch` of it into `res`
+    /// with the sparse-to-dense key. The keys are looked up for the smaller of the precisions of
+    /// `a` and `sparse_k`, and for that of `res`. `res` records, after that last write, the
+    /// modulus of the mod raise and no noise estimate. Every step is checked first, so that none
+    /// refuses after the first write: it refuses, before writing, the operands
+    /// [`GBFVBootstrappingOps::gbfv_mod_raise`](crate::api::GBFVBootstrappingOps::gbfv_mod_raise)
     /// documents.
-    #[allow(clippy::too_many_arguments)]
-    fn gbfv_mod_raise_reference<D, A>(
+    fn gbfv_mod_raise_reference<D, A, K>(
         &self,
-        sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
-        mod_raise: &GBFVModRaisePrepared<BE>,
-        dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
-        sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVModUpOps<BE>,
+        K: GBFVBootstrappingKeySource<BE>,
+        BE: GBFVModUpImpl,
+        Module<BE>: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE>,
     {
         const OP: &str = "gbfv_mod_raise";
-        let recorded = check_mod_raise_operands(OP, self.n(), &*res, a, mod_raise, sparse_k)?;
+        let module: &Module<BE> = std::borrow::Borrow::borrow(self);
+        let mod_raise: &GBFVModRaisePrepared<BE> = setup.mod_raise();
+        let sparse_k: TorusPrecision = setup.levels().sparse_k;
+        let recorded = check_mod_raise_operands(OP, module.n(), &*res, a, mod_raise)?;
         let sparse: GLWELayout = layout_at(a, sparse_k);
-        check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
+        let sparse_input_k: TorusPrecision = a.k().min(sparse_k);
+        let dense_to_sparse = keys.get_dense_to_sparse_key(sparse_input_k).map_err(|e| {
+            anyhow::Error::new(e).context(format!("{OP}: the dense-to-sparse key does not cover the sparse ciphertext"))
+        })?;
+        let sparse_to_dense = keys.get_sparse_to_dense_key(res.k()).map_err(|e| {
+            anyhow::Error::new(e).context(format!("{OP}: the sparse-to-dense key does not cover the destination"))
+        })?;
+        check_keyswitch_key(OP, &sparse, dense_to_sparse, sparse_input_k)?;
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;
         check_scratch(
             OP,
-            self.gbfv_mod_raise_tmp_bytes_reference(sparse_k, &*res, a, mod_raise, dense_to_sparse, sparse_to_dense),
+            self.gbfv_mod_raise_tmp_bytes_reference(&*res, a, setup, keys.keys_layout()),
             scratch.available(),
         )?;
+        let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
         let (mut rounded, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
         {
             let (mut encapsulated, mut rest) = rest.borrow().take_gbfv_ciphertext_scratch(&sparse);
             if sparse.k < a.k() {
-                self.glwe_lsh(&mut encapsulated, a, 0, &mut rest.borrow());
-                self.glwe_keyswitch_assign(&mut encapsulated, dense_to_sparse, &mut rest.borrow());
+                module.glwe_lsh(&mut encapsulated, a, 0, &mut rest.borrow());
+                module.glwe_keyswitch_assign(&mut encapsulated, &dense_to_sparse, &mut rest.borrow());
             } else {
-                self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest.borrow());
+                module.glwe_keyswitch(&mut encapsulated, a, &dense_to_sparse, &mut rest.borrow());
             }
             encapsulated.set_ptxt_mod_id(recorded);
-            self.gbfv_mod_up(&mut rounded, &encapsulated, mod_raise, &mut rest)?;
+            BE::gbfv_mod_up(module, &mut rounded, &encapsulated, mod_raise, &mut rest)?;
         }
-        self.glwe_keyswitch(res, &rounded, sparse_to_dense, &mut rest);
+        module.glwe_keyswitch(res, &rounded, &sparse_to_dense, &mut rest);
         res.set_noise(None);
         res.set_ptxt_mod_id(mod_raise.modulus().id());
         Ok(())
     }
 }
 
-impl<BE: Backend<ZnxWord = i64>> GBFVModRaiseReference<BE> for Module<BE> {}
+impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVModRaiseReference<BE> for Module<BE> {}

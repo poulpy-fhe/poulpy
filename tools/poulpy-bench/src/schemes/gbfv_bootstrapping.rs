@@ -16,11 +16,11 @@ use criterion::{
     Bencher, BenchmarkId, Criterion,
     measurement::{Measurement, WallTime},
 };
-use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
+use poulpy_core::layouts::{Degree, GLWELayout};
 use poulpy_gbfv::{
     api::{
-        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVModRaiseOps,
-        GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVPolynomialEvaluationOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
     oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
@@ -87,7 +87,6 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + GBFVPolynomialEvaluationOps<BE>
     + GBFVPolynomialPreparedFactory<BE>
     + GBFVBootstrappingOps<BE>
-    + GBFVModRaiseOps<BE>
     + GBFVScaledTraceOps<BE>
     + GBFVBootstrappingTestModule<BE>
 {
@@ -103,7 +102,6 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVBootstrappingOps<BE>
-        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVBootstrappingTestModule<BE>
 {
@@ -341,30 +339,11 @@ where
     timed::<BE, M, _>(bencher, "gbfv_mod_raise", params, || {
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-        let bytes: usize = {
-            let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
-            module.gbfv_mod_raise_tmp_bytes(
-                run.sparse_k(),
-                &out_layout,
-                &input,
-                run.setup().mod_raise(),
-                dense_to_sparse,
-                sparse_to_dense,
-            )
-        };
+        let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&out_layout, &input, run.setup(), run.keys_layout());
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
         let mut call = move || {
-            let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
             module
-                .gbfv_mod_raise(
-                    run.sparse_k(),
-                    &mut dst,
-                    &input,
-                    run.setup().mod_raise(),
-                    &dense_to_sparse.to_backend_ref(),
-                    &sparse_to_dense.to_backend_ref(),
-                    &mut scratch.borrow(),
-                )
+                .gbfv_mod_raise(&mut dst, &input, run.setup(), run.keys(), &mut scratch.borrow())
                 .unwrap();
             module.synchronize();
         };

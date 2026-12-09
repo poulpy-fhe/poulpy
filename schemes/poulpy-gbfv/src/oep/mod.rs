@@ -1,7 +1,7 @@
 //! The backend extension points: the `unsafe` traits through which a backend implements the GBFV
-//! encoding, encryption, decryption, addition, multiplication, automorphism, mod up, mod
-//! raise, scaled trace, polynomial evaluation, linear transformation, modulus switch and
-//! bootstrapping operations.
+//! encoding, encryption, decryption, addition, multiplication, automorphism, scaled trace,
+//! polynomial evaluation, linear transformation, modulus switch and bootstrapping operations,
+//! the mod raise among them, and the mod up the mod raise runs.
 
 mod add;
 mod automorphism;
@@ -10,7 +10,6 @@ pub(crate) mod derived;
 mod encoding;
 mod encryption;
 mod linear_transformation;
-mod mod_raise;
 mod mod_switch;
 mod mod_up;
 mod mul;
@@ -23,7 +22,6 @@ pub use bootstrapping::{GBFVBootstrappingImpl, impl_gbfv_bootstrapping_reference
 pub use encoding::GBFVEncodingImpl;
 pub use encryption::{GBFVEncryptionImpl, impl_gbfv_encryption_reference_full};
 pub use linear_transformation::{GBFVLinearTransformationImpl, impl_gbfv_linear_transformation_reference_full};
-pub use mod_raise::{GBFVModRaiseImpl, impl_gbfv_mod_raise_reference_full};
 pub use mod_switch::{GBFVModSwitchImpl, impl_gbfv_mod_switch_reference_full};
 pub use mod_up::{GBFVModUpImpl, impl_gbfv_mod_up_reference_full};
 pub use mul::{GBFVMulImpl, impl_gbfv_mul_reference_full};
@@ -32,8 +30,8 @@ pub use scaled_trace::{GBFVScaledTraceImpl, impl_gbfv_scaled_trace_reference_ful
 
 /// Selects the reference implementation of every GBFV family but the encoding, which has a
 /// backend kernel: encryption, addition, multiplication, automorphisms, linear transformations,
-/// polynomial evaluation, modulus switch, mod up, mod raise, scaled trace and
-/// bootstrapping.
+/// polynomial evaluation, modulus switch, mod up, scaled trace and bootstrapping, its mod raise
+/// included.
 ///
 /// Left out, as it has no reference: the encoding ([`GBFVEncodingImpl`]), which the backend
 /// implements beside this macro and the selected families take as a supertrait.
@@ -48,7 +46,6 @@ macro_rules! impl_gbfv_reference_full {
         $crate::impl_gbfv_polynomial_evaluation_reference_full!($be);
         $crate::impl_gbfv_mod_switch_reference_full!($be);
         $crate::impl_gbfv_mod_up_reference_full!($be);
-        $crate::impl_gbfv_mod_raise_reference_full!($be);
         $crate::impl_gbfv_bootstrapping_reference_full!($be);
         $crate::impl_gbfv_scaled_trace_reference_full!($be);
     };

@@ -1,386 +1,242 @@
-//! The mod raise of bootstrapping and its refusals.
+//! The mod raise of bootstrapping, on the setups and keys of a small parameter set, and its
+//! refusals.
 
 use dashu_int::{
     IBig, UBig,
     ops::{BitTest, RemEuclid, UnsignedAbs},
 };
-use poulpy_core::layouts::{GLWELayout, GLWESwitchingKeyLayout, IntPolyInfos, TorusPrecision};
-use poulpy_hal::layouts::{Backend, Module};
+use poulpy_core::{
+    api::GLWESwitchingKeyPreparedFactory,
+    layouts::{Base2K, Degree, Dnum, GLWELayout, GLWESwitchingKeyLayout, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
+};
+use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::GBFVModRaiseOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVModRaisePrepared, GBFVPlaintextModulus, SetGBFVInfos},
-    oep::{GBFVEncryptionImpl, GBFVModRaiseImpl},
+    api::GBFVBootstrappingOps,
+    bootstrapping::polynomial::LutSymmetry,
+    layouts::{
+        GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos,
+        layout_at,
+    },
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
-        Host, HostCiphertext, TestLayouts,
-        encoding::binomial_modulus,
-        encryption::{
-            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, PreparedSwitchingKey,
-            RawSecret, decrypt,
-        },
-        mod_raise::ModRaiseTestOps,
+        Host, HostCiphertext,
+        bootstrapping::{FIELD_LUT, GBFVBootstrappingTestModule, TestBootstrapping},
+        encryption::{CiphertextState, EncryptionSources, EncryptionTestOps, decrypt},
         mul::MulTestOps,
     },
 };
 
-/// The prepared sparse-secret encapsulation keys `(dense_to_sparse, sparse_to_dense)` of the
-/// dense secret `sk`, of the layouts `dense_to_sparse_layout` and `sparse_to_dense_layout`,
-/// generated as [`GBFVBootstrappingSetup::generate_keys`] generates them, with a sparse secret of
-/// `hamming_weight` non-zero coefficients.
-fn encapsulation_keys<BE>(
+/// The parameter set of the mod raise tests: one slot, so the fewest keys, and `p = 2^16 + 1`.
+const PRESET: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT;
+
+/// A fresh encryption of the coefficients `message` under the BFV modulus `p` of `boot`, of the
+/// layout `layout`, from the sources of `seed`, and the coefficients it encrypts.
+fn encrypt_under_p<BE>(
     module: &Module<BE>,
-    dense_to_sparse_layout: &GLWESwitchingKeyLayout,
-    sparse_to_dense_layout: &GLWESwitchingKeyLayout,
-    sk: &RawSecret<BE>,
-    hamming_weight: usize,
+    boot: &TestBootstrapping<BE>,
+    layout: &GLWELayout,
+    message: &[IBig],
     seed: u8,
-) -> (PreparedSwitchingKey<BE>, PreparedSwitchingKey<BE>)
+) -> (GBFVCiphertextOwned<BE>, Vec<IBig>)
 where
-    BE: Backend<ZnxWord = i64>,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let (dense_to_sparse, sparse_to_dense) =
-        module.encapsulation_keys_raw(dense_to_sparse_layout, sparse_to_dense_layout, sk, hamming_weight, seed);
-    (
-        module.prepare_switching_key(&dense_to_sparse),
-        module.prepare_switching_key(&sparse_to_dense),
-    )
+    let p: &GBFVPlaintextModulus = boot.moduli.p();
+    let (pt, flat) = module.flattened_plaintext_at(p, message, layout.base2k.as_usize());
+    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
+    module.encrypt(
+        &mut ct,
+        &pt,
+        &module.prepare_ptxt_mod(p, layout, pt.encoded_k()),
+        boot.sk(),
+        &mut EncryptionSources::new(seed),
+    );
+    (ct, flat)
 }
 
-/// The mod raise of a ciphertext of `m` under the BFV modulus `p`, with the sparse-secret
-/// encapsulation keys, decrypts under `p^2` to `p m + e'` when raised to `p^2` and under `p` to
-/// `m + e'` when raised to `p`, `|e'| <= h / 2 + 2` for a sparse secret of `h` non-zero
+/// The mod raise of a ciphertext of `m` under the BFV modulus `p` of a setup, with the setup's
+/// encapsulation keys, decrypts under `p^2` to `p m + e'` on a ring setup and under `p` to
+/// `m + e'` on a field setup, `|e'| <= h / 2 + 2` for the sparse secret of `h` non-zero
 /// coefficients: the rounding errors times the sparse secret, the error of the switches being
-/// negligible. For `p = 2^16 + 1` and `p = 29 * 2^57 + 1`, an input wider than the sparse precision
-/// and one at it; the result records the mod raise's modulus.
+/// negligible. At `p = 2^16 + 1`, an input at the setup's precision, wider than the sparse
+/// precision, and one at it; the result records the mod raise's modulus and no noise estimate.
 pub fn test_gbfv_mod_raise<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x91);
     let n: usize = module.n();
-    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
-    let (raw, sk) = module.secret_pair(&layout, 1);
-    let hamming_weight: usize = 32.min(n / 4);
-    let bound: UBig = UBig::from(hamming_weight / 2 + 2);
-    for p in [65_537i64, 4_179_340_454_199_820_289] {
-        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
-        let sparse_k: usize = TestLayouts::mod_raise_sparse_k(&t);
-        let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(
-            module,
-            &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K),
-            &TestLayouts::switching_key(&layout, CT_BASE2K),
-            &raw,
-            hamming_weight,
-            5,
-        );
-        let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 89, 52));
+    let bound: UBig = UBig::from(PRESET.sparse_hamming_weight() / 2 + 2);
+    for variant in [
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+        Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+    ] {
+        let boot: TestBootstrapping<BE> = TestBootstrapping::new(module, PRESET, variant.clone(), 0x91);
+        let layout: GLWELayout = boot.layout;
+        let p: IBig = IBig::from(boot.p());
+        let modulus: &GBFVPlaintextModulus = boot.prepared.mod_raise().modulus();
+        let m: IBig = IBig::from(modulus.characteristic().clone());
+        let scale: IBig = if boot.ring() { p.clone() } else { IBig::ONE };
+        assert_eq!(m, &scale * &p, "{variant:?}: the mod raise's modulus");
+        let message: Vec<IBig> = Host::pseudo_random(n, 89, 52);
         // An input wider than the sparse precision is narrowed before its switch, one at it is not.
-        for a_layout in [layout, TestLayouts::ct_at(n, 1, sparse_k)] {
-            let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&a_layout);
-            module.encrypt(
-                &mut ct,
-                &pt,
-                &module.prepare_ptxt_mod(&t, &a_layout, pt.encoded_k()),
-                &sk,
-                &mut sources,
+        for a_layout in [layout, layout_at(&layout, boot.prepared.levels().sparse_k)] {
+            let context: String = format!("{variant:?}, M={m}, k={}", a_layout.k.as_usize());
+            let (ct, flat) = encrypt_under_p(module, &boot, &a_layout, &message, 0x92);
+            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
+            boot.mod_raise(module, &mut dst, &ct, None).unwrap();
+            assert!(
+                dst.ptxt_mod_id() == Some(modulus.id()),
+                "{context}: must record the mod raise's modulus"
             );
-            for (modulus, scale) in [(t.square().unwrap(), IBig::from(p)), (t.clone(), IBig::ONE)] {
-                let m: IBig = IBig::from(modulus.characteristic().clone());
-                let context: String = format!("p={p}, M={m}, k={}", a_layout.k.as_usize());
-                let mod_raise: GBFVModRaisePrepared<BE> =
-                    GBFVModRaisePrepared::new_host(module, &modulus, layout.base2k, layout.k).unwrap();
-                let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
-                module
-                    .mod_raise(&mod_raise, &mut dst, &ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
-                    .unwrap();
-                assert!(
-                    dst.ptxt_mod_id() == Some(modulus.id()),
-                    "{context}: must record the mod raise's modulus"
-                );
-                let prepared = module.prepare_ptxt_mod(&modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
-                let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, CT_BASE2K);
-                for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
-                    let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
-                    assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");
-                }
+            assert!(dst.noise().is_none(), "{context}: no noise estimate");
+            let prepared = module.prepare_ptxt_mod(modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
+            let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, boot.sk(), layout.base2k.as_usize());
+            for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
+                let error: IBig = IBig::from((got - &scale * want + (&m >> 1)).rem_euclid(&m)) - (&m >> 1);
+                assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");
             }
         }
     }
 }
 
-/// `gbfv_mod_raise` refuses, before writing the destination: a ciphertext that records no
-/// plaintext modulus, one whose powers do not give the mod raise's modulus or one that is not an
-/// integer, a zero sparse precision, a dense-to-sparse key that does not cover the sparse
-/// ciphertext, a sparse-to-dense key that does not cover the destination, either key of another
-/// degree, `base2k` or rank, a destination of another rank and an arena below the query.
+/// `gbfv_mod_raise` refuses, before writing the destination, on a ring setup: a ciphertext that
+/// records no plaintext modulus, one whose plaintext modulus is not an integer (the setup's `t`)
+/// or an integer whose powers do not give the mod raise's modulus, a destination of another rank
+/// than the ciphertext, a ciphertext of another `base2k` than the setup, a destination more
+/// precise than the setup, a dense-to-sparse key that does not cover the sparse ciphertext and a
+/// sparse-to-dense key that does not cover the destination, either key of another degree,
+/// `base2k` or rank, a destination below the backend's minimum degree and an arena below the
+/// query.
 pub fn test_gbfv_mod_raise_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     const OP: &str = "gbfv_mod_raise";
-    let mut sources: EncryptionSources = EncryptionSources::new(0x92);
     let n: usize = module.n();
-    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 8 * CT_BASE2K);
-    let (raw, sk) = module.secret_pair(&layout, 1);
-    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
-    let sparse_k: usize = TestLayouts::mod_raise_sparse_k(&t);
-    let sparse_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K);
-    let dense_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&layout, CT_BASE2K);
-    let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(module, &sparse_key, &dense_key, &raw, 16, 6);
-    let mod_raise: GBFVModRaisePrepared<BE> =
-        GBFVModRaisePrepared::new_host(module, &t.square().unwrap(), layout.base2k, layout.k).unwrap();
-    let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 3, 52));
-    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    module.encrypt(
-        &mut ct,
-        &pt,
-        &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
-        &sk,
-        &mut sources,
-    );
+    let mut boot: TestBootstrapping<BE> =
+        TestBootstrapping::new(module, PRESET, GBFVBootstrappingVariant::Ring { stc_first: false }, 0x93);
+    let layout: GLWELayout = boot.layout;
+    let (ct, _) = encrypt_under_p(module, &boot, &layout, &Host::pseudo_random(n, 3, 52), 0x94);
 
-    let refused = |dst: &mut GBFVCiphertextOwned<BE>,
-                   a: &GBFVCiphertextOwned<BE>,
-                   mod_raise: &GBFVModRaisePrepared<BE>,
-                   sparse_k: usize,
-                   keys: (&PreparedSwitchingKey<BE>, &PreparedSwitchingKey<BE>),
-                   bytes: Option<usize>,
-                   message: &str| {
-        HostCiphertext::dirty::<BE>(dst, 0x3C);
-        let before = CiphertextState::of::<BE>(dst);
-        let err = module
-            .mod_raise(mod_raise, dst, a, sparse_k, keys.0, keys.1, bytes)
-            .unwrap_err();
-        assert_eq!(err.to_string(), format!("{OP}: {message}"));
-        assert!(
-            CiphertextState::of::<BE>(dst) == before,
-            "{message}: a refused call wrote the destination"
-        );
-    };
-    let keys = (&dense_to_sparse, &sparse_to_dense);
-    let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let refused =
+        |boot: &TestBootstrapping<BE>, dst_layout: &GLWELayout, a: &GBFVCiphertextOwned<BE>, bytes: usize, message: &str| {
+            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(dst_layout);
+            HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
+            let before = CiphertextState::of::<BE>(&dst);
+            let Err(err) = boot.mod_raise(module, &mut dst, a, Some(bytes)) else {
+                panic!("{message}: the mod raise accepted invalid operands");
+            };
+            assert_eq!(err.to_string(), format!("{OP}: {message}"));
+            assert!(
+                CiphertextState::of::<BE>(&dst) == before,
+                "{message}: a refused call wrote the destination"
+            );
+        };
 
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    refused(
-        &mut dst,
-        &fresh,
-        &mod_raise,
-        sparse_k,
-        keys,
-        Some(0),
-        "the ciphertext records no plaintext modulus",
-    );
-    let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
-    let other: GBFVModRaisePrepared<BE> =
-        GBFVModRaisePrepared::new_host(module, &wide.square().unwrap(), layout.base2k, layout.k).unwrap();
-    refused(
-        &mut dst,
-        &ct,
-        &other,
-        sparse_k,
-        keys,
-        Some(0),
-        "the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext",
-    );
-    refused(
-        &mut dst,
-        &ct,
-        &mod_raise,
-        0,
-        keys,
-        Some(0),
-        "the sparse precision must be positive",
-    );
-    refused(
-        &mut dst,
-        &ct,
-        &mod_raise,
-        sparse_k + CT_BASE2K,
-        keys,
-        Some(0),
-        "the switching key does not cover the input",
-    );
-    refused(
-        &mut dst,
-        &ct,
-        &mod_raise,
-        sparse_k,
-        (&dense_to_sparse, &dense_to_sparse),
-        Some(0),
-        "the switching key does not cover the input",
-    );
-    // `X - 2` of characteristic `p`: `M = p^2`, but `t` is not an integer.
-    let mut polynomial: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
-    polynomial.set_ptxt_mod_id(binomial_modulus().id());
-    refused(
-        &mut dst,
-        &polynomial,
-        &mod_raise,
-        sparse_k,
-        keys,
-        Some(0),
-        "the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext",
-    );
-    // Encapsulation keys of another degree, digit width or rank, in either position.
-    let half: GLWELayout = TestLayouts::ct_at(n / 2, 1, 8 * CT_BASE2K);
-    let (raw_half, _) = module.secret_pair(&half, 1);
-    let rank_two: GLWELayout = TestLayouts::ct_at(n, 2, 8 * CT_BASE2K);
-    let (raw_rank_two, _) = module.secret_pair(&rank_two, 1);
-    let others = [
-        (
-            encapsulation_keys(
-                module,
-                &TestLayouts::switching_key(&TestLayouts::ct_at(n / 2, 1, sparse_k), CT_BASE2K),
-                &TestLayouts::switching_key(&half, CT_BASE2K),
-                &raw_half,
-                16,
-                7,
-            ),
-            "switching key and ciphertext degrees differ",
-        ),
-        (
-            encapsulation_keys(
-                module,
-                &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), 16),
-                &TestLayouts::switching_key(&layout, 16),
-                &raw,
-                16,
-                8,
-            ),
-            "switching key and ciphertext base2k differ",
-        ),
-        (
-            encapsulation_keys(
-                module,
-                &TestLayouts::switching_key(&TestLayouts::ct_at(n, 2, sparse_k), CT_BASE2K),
-                &TestLayouts::switching_key(&rank_two, CT_BASE2K),
-                &raw_rank_two,
-                16,
-                9,
-            ),
-            "switching key and ciphertext ranks differ",
-        ),
-    ];
-    for ((other_dense_to_sparse, other_sparse_to_dense), message) in &others {
-        refused(
-            &mut dst,
-            &ct,
-            &mod_raise,
-            sparse_k,
-            (other_dense_to_sparse, &sparse_to_dense),
-            Some(0),
-            message,
-        );
-        refused(
-            &mut dst,
-            &ct,
-            &mod_raise,
-            sparse_k,
-            (&dense_to_sparse, other_sparse_to_dense),
-            Some(0),
-            message,
-        );
+    refused(&boot, &layout, &fresh, 0, "the ciphertext records no plaintext modulus");
+    let powers: &str = "the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext";
+    for other in [boot.moduli.t().clone(), GBFVPlaintextModulus::new(&[97]).unwrap()] {
+        let mut relabeled: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
+        relabeled.set_ptxt_mod_id(other.id());
+        refused(&boot, &layout, &relabeled, 0, powers);
     }
-    let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 8 * CT_BASE2K));
     refused(
-        &mut rank2,
+        &boot,
+        &GLWELayout { rank: Rank(2), ..layout },
         &ct,
-        &mod_raise,
-        sparse_k,
-        keys,
-        Some(0),
+        0,
         "ciphertext operand and destination ranks differ",
     );
-    let bytes: usize = module.gbfv_mod_raise_tmp_bytes(
-        TorusPrecision(sparse_k as u32),
-        &dst,
-        &ct,
-        &mod_raise,
-        &dense_to_sparse,
-        &sparse_to_dense,
+    let other_base2k: GLWELayout = GLWELayout {
+        base2k: Base2K(layout.base2k.as_u32() - 1),
+        ..layout
+    };
+    let mut narrow_digits: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&other_base2k);
+    narrow_digits.set_ptxt_mod_id(boot.moduli.p().id());
+    refused(
+        &boot,
+        &other_base2k,
+        &narrow_digits,
+        0,
+        "the ciphertext's base2k is not the mod raise's",
     );
     refused(
-        &mut dst,
+        &boot,
+        &layout_at(&layout, TorusPrecision(layout.k.as_u32() + 1)),
         &ct,
-        &mod_raise,
-        sparse_k,
-        keys,
-        Some(bytes - 1),
-        "scratch below its query",
+        0,
+        "the destination's precision exceeds the mod raise's",
     );
-    if BE::MIN_DEGREE > 1 {
-        let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 8 * CT_BASE2K);
-        let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        let small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        refused(
-            &mut small_dst,
-            &small,
-            &mod_raise,
-            sparse_k,
-            keys,
-            Some(0),
-            "the destination degree is below the backend's minimum degree",
-        );
-    }
-}
 
-/// The mod raise refuses, before its first key switch and with the destination untouched, a
-/// prepared mod raise of another `base2k` than the ciphertext and one rounding to a lower precision
-/// than the destination's, as its mod up would refuse them.
-pub fn test_gbfv_mod_raise_rejects_operands_its_mod_up_refuses<BE>(module: &Module<BE>)
-where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
-    Module<BE>: GBFVEncryptionTestModule<BE>,
-{
-    let mut sources: EncryptionSources = EncryptionSources::new(0x93);
-    let n: usize = module.n();
-    let layout: GLWELayout = TestLayouts::ct_at(n, 1, 8 * CT_BASE2K);
-    let (raw, sk) = module.secret_pair(&layout, 1);
-    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
-    let sparse_k: usize = TestLayouts::mod_raise_sparse_k(&t);
-    let sparse_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K);
-    let dense_key: GLWESwitchingKeyLayout = TestLayouts::switching_key(&layout, CT_BASE2K);
-    let (dense_to_sparse, sparse_to_dense) = encapsulation_keys(module, &sparse_key, &dense_key, &raw, 16, 10);
-    let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, 4, 52));
-    let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    module.encrypt(
-        &mut ct,
-        &pt,
-        &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
-        &sk,
-        &mut sources,
-    );
-    let modulus: GBFVPlaintextModulus = t.square().unwrap();
-    let other_base2k: GBFVModRaisePrepared<BE> =
-        GBFVModRaisePrepared::new_host(module, &modulus, (CT_BASE2K - 1).into(), layout.k).unwrap();
-    let narrow: GBFVModRaisePrepared<BE> =
-        GBFVModRaisePrepared::new_host(module, &modulus, layout.base2k, TorusPrecision(layout.k.as_u32() - 1)).unwrap();
-    for (mod_raise, message) in [
-        (&other_base2k, "the ciphertext's base2k is not the mod raise's"),
-        (&narrow, "the destination's precision exceeds the mod raise's"),
-    ] {
-        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        HostCiphertext::dirty::<BE>(&mut dst, 0x3D);
-        let before = CiphertextState::of::<BE>(&dst);
-        let err = module
-            .mod_raise(
-                mod_raise,
-                &mut dst,
-                &ct,
-                sparse_k,
-                &dense_to_sparse,
-                &sparse_to_dense,
-                Some(0),
-            )
-            .unwrap_err();
-        assert_eq!(err.to_string(), format!("gbfv_mod_raise: {message}"));
-        assert!(
-            CiphertextState::of::<BE>(&dst) == before,
-            "{message}: a refused call wrote the destination"
+    // An encapsulation key of one digit does not cover its input, and keys of another degree,
+    // digit width or rank are refused, in either position.
+    let alloc = |layout: &GLWESwitchingKeyLayout| module.glwe_switching_key_prepared_alloc_from_infos(layout);
+    let variants = |key: GLWESwitchingKeyLayout, narrow: &'static str| -> [(GLWESwitchingKeyLayout, &'static str); 4] {
+        [
+            (GLWESwitchingKeyLayout { dnum: Dnum(1), ..key }, narrow),
+            (
+                GLWESwitchingKeyLayout {
+                    n: Degree(key.n.as_u32() / 2),
+                    ..key
+                },
+                "switching key and ciphertext degrees differ",
+            ),
+            (
+                GLWESwitchingKeyLayout {
+                    base2k: Base2K(key.base2k.as_u32() + 1),
+                    ..key
+                },
+                "switching key and ciphertext base2k differ",
+            ),
+            (
+                GLWESwitchingKeyLayout {
+                    rank_in: Rank(2),
+                    rank_out: Rank(2),
+                    ..key
+                },
+                "switching key and ciphertext ranks differ",
+            ),
+        ]
+    };
+    for (other, message) in variants(
+        boot.keys_layout.dense_to_sparse,
+        "the dense-to-sparse key does not cover the sparse ciphertext",
+    ) {
+        let full = std::mem::replace(&mut boot.keys.as_mut().unwrap().dense_to_sparse, alloc(&other));
+        refused(&boot, &layout, &ct, 0, message);
+        boot.keys.as_mut().unwrap().dense_to_sparse = full;
+    }
+    for (other, message) in variants(
+        boot.keys_layout.sparse_to_dense,
+        "the sparse-to-dense key does not cover the destination",
+    ) {
+        let full = std::mem::replace(&mut boot.keys.as_mut().unwrap().sparse_to_dense, alloc(&other));
+        refused(&boot, &layout, &ct, 0, message);
+        boot.keys.as_mut().unwrap().sparse_to_dense = full;
+    }
+
+    let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&layout, &ct, &boot.prepared, &boot.keys_layout);
+    refused(&boot, &layout, &ct, bytes - 1, "scratch below its query");
+    if BE::MIN_DEGREE > 1 {
+        let below: GLWELayout = GLWELayout {
+            n: Degree((BE::MIN_DEGREE / 2) as u32),
+            ..layout
+        };
+        let mut small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
+        small.set_ptxt_mod_id(boot.moduli.p().id());
+        refused(
+            &boot,
+            &below,
+            &small,
+            0,
+            "the destination degree is below the backend's minimum degree",
         );
     }
 }

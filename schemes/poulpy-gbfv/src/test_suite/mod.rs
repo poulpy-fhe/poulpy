@@ -127,11 +127,6 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_mod_raise_rejects_operands_its_mod_up_refuses() {
-                noise::mod_raise::test_gbfv_mod_raise_rejects_operands_its_mod_up_refuses(&module());
-            }
-
-            #[test]
             fn gbfv_scaled_trace() {
                 noise::scaled_trace::test_gbfv_scaled_trace(&module());
             }

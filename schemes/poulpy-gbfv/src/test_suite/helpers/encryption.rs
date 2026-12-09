@@ -335,12 +335,6 @@ pub(crate) trait EncryptionTestOps<BE: Backend> {
         BE: Backend<ZnxWord = i64>,
         Module<BE>: GBFVEncryptionTestModule<BE>;
 
-    /// `key` prepared, in an arena of exactly its query.
-    fn prepare_switching_key(&self, key: &GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord>) -> PreparedSwitchingKey<BE>
-    where
-        BE: Backend<ZnxWord = i64>,
-        Module<BE>: GBFVEncryptionTestModule<BE>;
-
     /// The dense-to-sparse and sparse-to-dense switching keys between `sk` and a sparse secret of
     /// `hamming_weight` sampled from `seed`, unprepared: fixtures to transfer to another backend.
     fn encapsulation_keys_raw(
@@ -633,18 +627,6 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
                 (g, key)
             })
             .collect()
-    }
-
-    fn prepare_switching_key(&self, key: &GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord>) -> PreparedSwitchingKey<BE>
-    where
-        BE: Backend<ZnxWord = i64>,
-        Module<BE>: GBFVEncryptionTestModule<BE>,
-    {
-        let mut prepared = self.glwe_switching_key_prepared_alloc_from_infos(key);
-        with_scratch::<BE, _>(self.glwe_switching_key_prepare_tmp_bytes(key), |scratch| {
-            self.glwe_switching_key_prepare(&mut prepared, key, scratch)
-        });
-        prepared
     }
 
     fn encapsulation_keys_raw(

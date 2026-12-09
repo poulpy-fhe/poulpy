@@ -29,7 +29,12 @@ The crate currently exposes:
   reference composes the GBFV operations on a precision schedule (`GBFVBootstrappingLevels`):
   `GBFVBootstrappingSetup::prepare` takes the schedule, every step at the ciphertexts' precision
   (`GBFVBootstrappingSetup::full_levels`) or each step at a lower precision, with the same keys,
-  as `GBFVBootstrappingSetup::calibrate_levels` measures it during the precomputation;
+  as `GBFVBootstrappingSetup::calibrate_levels` measures it during the precomputation; and its
+  mod raise alone (`gbfv_mod_raise`), on the same setup and keys, as CKKS exposes its own: the
+  mod up to `p` or `p^2` (`GBFVModRaisePrepared`), its rounding to the grid `(1 / M) Z`, inside
+  the sparse-secret encapsulation, whose reference composes the core key switch, on the
+  encapsulation keys, and the mod up of the backend seam `GBFVModUpImpl`, two core products by
+  the constants of the mod raise;
 - `GBFVPlaintext`: an integer polynomial over core's `GLWEPlaintext`, in canonical
   digits, which encoding writes modulo `p^e` without reducing it modulo `t`;
 - `GBFVResidues`: slot values in a fixed format, in backend storage;
@@ -87,14 +92,6 @@ The crate currently exposes:
 - `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
-- `GBFVModUpOps`: the mod up of a ciphertext to an integer modulus `M`
-  (`GBFVModRaisePrepared`), its rounding to the grid `(1 / M) Z`, the core of the mod raise
-  of bootstrapping, through the extension point `GBFVModUpImpl`, whose reference in
-  `reference` is two core products by the constants of the mod raise;
-- `GBFVModRaiseOps`: the mod raise of bootstrapping, named as CKKS names its own, the mod up
-  to `p` or `p^2` inside the sparse-secret encapsulation, through the extension point
-  `GBFVModRaiseImpl`, whose reference in `reference` composes the core key switch, on the
-  sparse-secret encapsulation keys, and the mod up;
 - `GBFVScaledTraceOps`: the scaled trace onto a subring, the trace divided by the degree of
   the extension, the division interleaved with the trace, through the extension point `GBFVScaledTraceImpl` and
   its reference implementation in `reference`;

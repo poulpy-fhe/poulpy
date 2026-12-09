@@ -4,7 +4,7 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     api::GLWEBytesOf,
-    layouts::{Degree, GGLWEPreparedToBackendRef, GLWEInfos, GLWELayout, LWEInfos, SetK, TorusPrecision},
+    layouts::{Degree, GLWEInfos, GLWELayout, LWEInfos, SetK, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVLinearTransformationOps, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
+        GBFVBootstrappingOps, GBFVLinearTransformationOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
         GBFVScaledTraceOps,
     },
     layouts::{
@@ -47,7 +47,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         A: GLWEInfos,
         Self: GBFVModSwitchOps<BE>
             + GBFVLinearTransformationOps<BE>
-            + GBFVModRaiseOps<BE>
+            + GBFVBootstrappingOps<BE>
             + GBFVScaledTraceOps<BE>
             + GBFVMulOps<BE>
             + GBFVPolynomialEvaluationOps<BE>
@@ -62,7 +62,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
 
     /// Bootstraps `a` into `res`: ring or field bootstrapping, as the
     /// variant of `setup`, on its precision schedule ([`GBFVBootstrappingSetupPrepared::levels`]),
-    /// the steps [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps) lists, each through
+    /// the steps [`GBFVBootstrappingOps`] lists, each through
     /// the selected implementation of its operation: the modulus switch of `a` to `leading_k`
     /// into the arena, the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
@@ -90,7 +90,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         K: GBFVBootstrappingKeySource<BE>,
         Self: GBFVModSwitchOps<BE>
             + GBFVLinearTransformationOps<BE>
-            + GBFVModRaiseOps<BE>
+            + GBFVBootstrappingOps<BE>
             + GBFVScaledTraceOps<BE>
             + GBFVMulOps<BE>
             + GBFVPolynomialEvaluationOps<BE>
@@ -100,9 +100,8 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         const OP: &str = "gbfv_bootstrap";
         let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
         let tmp_bytes: usize = self.gbfv_bootstrap_tmp_bytes_reference(&*res, a, setup, keys.keys_layout());
-        let resolved: ResolvedKeys<'_, BE, K> =
-            check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
-        bootstrap_steps(self, setup, res, a, keys, &resolved, ring, &mut (), scratch)
+        check_bootstrap(OP, self.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
+        bootstrap_steps(self, setup, res, a, keys, ring, &mut (), scratch)
     }
 }
 
@@ -164,7 +163,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVModRaiseOps<BE>
+        + GBFVBootstrappingOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>
@@ -198,7 +197,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVModRaiseOps<BE>
+        + GBFVBootstrappingOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>
@@ -212,9 +211,8 @@ where
     const OP: &str = "gbfv_bootstrap";
     let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
     let tmp_bytes: usize = gbfv_bootstrap_observed_tmp_bytes(module, &*res, a, setup, keys.keys_layout(), observer_bytes);
-    let resolved: ResolvedKeys<'_, BE, K> =
-        check_bootstrap(OP, module.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
-    bootstrap_steps(module, setup, res, a, keys, &resolved, ring, observer, scratch)
+    check_bootstrap(OP, module.n(), setup, &*res, a, keys, ring, tmp_bytes, scratch.available())?;
+    bootstrap_steps(module, setup, res, a, keys, ring, observer, scratch)
 }
 
 /// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
@@ -237,7 +235,7 @@ where
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVModRaiseOps<BE>
+        + GBFVBootstrappingOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>,
@@ -264,14 +262,7 @@ where
     if let (true, Some(multiplier)) = (!ring && setup.stc_maps().is_empty(), setup.stc_multiplier()) {
         bytes = bytes.max(module.gbfv_mul_pt_tmp_bytes(&leading, &leading, multiplier));
     }
-    bytes = bytes.max(module.gbfv_mod_raise_tmp_bytes(
-        levels.sparse_k,
-        &layout,
-        &leading,
-        setup.mod_raise(),
-        &keys_layout.dense_to_sparse,
-        &keys_layout.sparse_to_dense,
-    ));
+    bytes = bytes.max(module.gbfv_mod_raise_tmp_bytes(&layout, &leading, setup, keys_layout));
     for key in keys_layout.automorphism_key_layouts() {
         bytes = bytes.max(module.gbfv_scaled_trace_tmp_bytes(&layout, &layout, key));
     }
@@ -307,32 +298,25 @@ where
     bytes
 }
 
-/// The keys of a bootstrapping its checks resolved, which its steps use as resolved: the
-/// encapsulation keys of the mod raise.
-struct ResolvedKeys<'k, BE: Backend + 'k, K: GBFVBootstrappingKeySource<BE>> {
-    dense_to_sparse: &'k K::SwitchingKey,
-    sparse_to_dense: &'k K::SwitchingKey,
-}
-
 /// Refuses, before any write, the operands of a bootstrapping, ring bootstrapping when `ring`:
 /// a ciphertext not recording the setup's `t`, a destination of another layout than the setup's
 /// or a higher precision, mismatched shapes, a key that does not cover its step, a constant left
-/// unfolded without its multiplier, and an arena below `tmp_bytes`. Returns the keys it resolved
-/// otherwise.
+/// unfolded without its multiplier, and an arena below `tmp_bytes`. The encapsulation keys are
+/// looked up as the mod raise looks them up, which refuses them again at its turn.
 #[allow(clippy::too_many_arguments)]
-fn check_bootstrap<'k, BE, D, A, K>(
+fn check_bootstrap<BE, D, A, K>(
     op: &'static str,
     module_n: usize,
     setup: &GBFVBootstrappingSetupPrepared<BE>,
     res: &D,
     a: &A,
-    keys: &'k K,
+    keys: &K,
     ring: bool,
     tmp_bytes: usize,
     available: usize,
-) -> Result<ResolvedKeys<'k, BE, K>>
+) -> Result<()>
 where
-    BE: GBFVEncodingImpl<ZnxWord = i64> + 'k,
+    BE: GBFVEncodingImpl<ZnxWord = i64>,
     D: GLWEInfos,
     A: GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeySource<BE>,
@@ -383,11 +367,7 @@ where
         ring || !setup.stc_maps().is_empty() || setup.stc_multiplier().is_some(),
         "{op}: the setup has neither SlotToCoeff stages nor their multiplier"
     );
-    check_scratch(op, tmp_bytes, available)?;
-    Ok(ResolvedKeys {
-        dense_to_sparse,
-        sparse_to_dense,
-    })
+    check_scratch(op, tmp_bytes, available)
 }
 
 /// Bootstrapping on the setup's precision schedule, ring (`ring`) or field bootstrapping, each
@@ -406,7 +386,6 @@ fn bootstrap_steps<BE, M, D, A, K, O>(
     res: &mut D,
     a: &A,
     keys: &K,
-    resolved: &ResolvedKeys<'_, BE, K>,
     ring: bool,
     observer: &mut O,
     scratch: &mut ScratchArena<'_, BE>,
@@ -416,7 +395,7 @@ where
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVModRaiseOps<BE>
+        + GBFVBootstrappingOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>,
@@ -428,10 +407,6 @@ where
     let moduli = setup.moduli();
     let levels: &GBFVBootstrappingLevels = setup.levels();
     let layout: GLWELayout = *setup.layout();
-    let (dense_to_sparse, sparse_to_dense) = (
-        resolved.dense_to_sparse.to_backend_ref(),
-        resolved.sparse_to_dense.to_backend_ref(),
-    );
     let (buf_a, rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&layout);
     let (mut buf_b, mut rest) = rest.take_gbfv_ciphertext_scratch(&layout);
     let mut buf_a = buf_a;
@@ -512,15 +487,8 @@ where
     observe!(GBFVBootstrapPoint::ModRaiseInput);
 
     // Mod raise and trace, at the setup's precision.
-    step!(layout.k, false, |out, inp| module.gbfv_mod_raise(
-        levels.sparse_k,
-        out,
-        inp,
-        setup.mod_raise(),
-        &dense_to_sparse,
-        &sparse_to_dense,
-        &mut rest,
-    ));
+    step!(layout.k, false, |out, inp| module
+        .gbfv_mod_raise(out, inp, setup, keys, &mut rest));
     assign!(|cur| module.gbfv_scaled_trace_assign(Degree(setup.nb_slots() as u32), cur, keys, &mut rest));
 
     // CoeffToSlot, or the folded constant without any stage, and the switch to the GBFV domain.

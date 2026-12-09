@@ -11,7 +11,6 @@ use poulpy_core::{
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::GBFVModUpOps,
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVModRaisePrepared, GBFVPlaintextModulus, SetGBFVInfos},
     oep::{GBFVEncryptionImpl, GBFVModUpImpl},
     test_suite::helpers::{
@@ -215,7 +214,7 @@ where
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, message: &str| {
         HostCiphertext::dirty::<BE>(dst, 0x3C);
         let before = CiphertextState::of::<BE>(dst);
-        let err = with_scratch::<BE, _>(0, |scratch| module.gbfv_mod_up(dst, a, &mod_raise, scratch)).unwrap_err();
+        let err = with_scratch::<BE, _>(0, |scratch| BE::gbfv_mod_up(module, dst, a, &mod_raise, scratch)).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
             CiphertextState::of::<BE>(dst) == before,
@@ -247,11 +246,14 @@ where
     refused(&mut base2k16, &a16, "the ciphertext's base2k is not the mod raise's");
     let mut wide: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 9 * CT_BASE2K));
     refused(&mut wide, &a, "the destination's precision exceeds the mod raise's");
-    let bytes: usize = module.gbfv_mod_up_tmp_bytes(&dst, &a, &mod_raise);
+    let bytes: usize = BE::gbfv_mod_up_tmp_bytes(module, &dst, &a, &mod_raise);
     if bytes > 0 {
         HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
         let before = CiphertextState::of::<BE>(&dst);
-        let err = with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_mod_up(&mut dst, &a, &mod_raise, scratch)).unwrap_err();
+        let err = with_scratch::<BE, _>(bytes - 1, |scratch| {
+            BE::gbfv_mod_up(module, &mut dst, &a, &mod_raise, scratch)
+        })
+        .unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: scratch below its query"));
         assert!(
             CiphertextState::of::<BE>(&dst) == before,

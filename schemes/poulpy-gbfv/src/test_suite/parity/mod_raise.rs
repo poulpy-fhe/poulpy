@@ -1,108 +1,85 @@
 //! Parity of the mod raise between two backends.
 
+use dashu_int::IBig;
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVModRaisePrepared, GBFVPlaintextModulus},
-    oep::{GBFVEncryptionImpl, GBFVModRaiseImpl},
+    bootstrapping::polynomial::LutSymmetry,
+    layouts::{GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, layout_at},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl},
+    presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
-        Host, HostCiphertext, TestLayouts,
-        encryption::{
-            CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, RawSwitchingKey,
-        },
-        mod_raise::ModRaiseTestOps,
+        Host, HostCiphertext,
+        bootstrapping::{BootstrappingTestOps, FIELD_LUT, GBFVBootstrappingTestModule, TestBootstrapping},
+        encryption::{CiphertextState, EncryptionSources, EncryptionTestOps},
     },
 };
 
-/// The mod raise gives the same ciphertexts on both backends, to `p^2` and `p`, for `p = 2^16 + 1`
-/// and `p = 29 * 2^57 + 1`. The ciphertext is encrypted and the encapsulation keys generated once,
-/// on the reference, and transferred to the tested backend, which prepares its own.
+/// The mod raise gives the same ciphertexts on both backends, to `p^2` on a ring setup and to `p`
+/// on a field setup of one slot, `p = 2^16 + 1`, for an input at the setup's precision and one at
+/// the sparse precision. The keys are generated and the inputs encrypted once, on the reference,
+/// and transferred to the tested backend, which prepares its own setup and keys.
 pub fn test_gbfv_mod_raise_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
-    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
-    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
+    BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     BR::OwnedBuf: CopyToHost,
     BT::OwnedBuf: CopyFromHost,
-    Module<BR>: GBFVEncryptionTestModule<BR>,
-    Module<BT>: GBFVEncryptionTestModule<BT>,
+    Module<BR>: GBFVBootstrappingTestModule<BR>,
+    Module<BT>: GBFVBootstrappingTestModule<BT>,
 {
-    /// The ciphertext and the encapsulation keys, encrypted and generated on the reference.
-    fn fixtures<BE>(module: &Module<BE>, p: i64) -> (GBFVCiphertextOwned<BE>, [RawSwitchingKey<BE>; 2])
-    where
-        BE: GBFVEncryptionImpl<ZnxWord = i64>,
-        Module<BE>: GBFVEncryptionTestModule<BE>,
-    {
-        let n: usize = module.n();
-        let layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
-        let (raw, sk) = module.secret_pair(&layout, 1);
-        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
-        let sparse_k: usize = TestLayouts::mod_raise_sparse_k(&t);
-        let (dense_to_sparse, sparse_to_dense) = module.encapsulation_keys_raw(
-            &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K),
-            &TestLayouts::switching_key(&layout, CT_BASE2K),
-            &raw,
-            32.min(n / 4),
-            5,
-        );
-        let mut sources: EncryptionSources = EncryptionSources::new(0xB0 + (p % 7) as u8);
-        let (pt, _) = module.flattened_plaintext(&t, &Host::pseudo_random(n, p as u64 % 83, 52));
-        let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-        module.encrypt(
-            &mut ct,
-            &pt,
-            &module.prepare_ptxt_mod(&t, &layout, pt.encoded_k()),
-            &sk,
-            &mut sources,
-        );
-        (ct, [dense_to_sparse, sparse_to_dense])
-    }
-
-    /// The mod raises into destinations dirtied with `fill`.
-    fn products<BE>(
+    /// The mod raise of `ct` into a destination of the setup's layout dirtied with `fill`.
+    fn raised<BE>(
         module: &Module<BE>,
-        p: i64,
+        boot: &TestBootstrapping<BE>,
         ct: &GBFVCiphertextOwned<BE>,
-        keys: &[RawSwitchingKey<BE>; 2],
         fill: u8,
-    ) -> Vec<GBFVCiphertextOwned<BE>>
+    ) -> GBFVCiphertextOwned<BE>
     where
-        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
-        Module<BE>: GBFVEncryptionTestModule<BE>,
+        BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+        Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
-        let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, 14 * CT_BASE2K);
-        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
-        let sparse_k: usize = TestLayouts::mod_raise_sparse_k(&t);
-        let [dense_to_sparse, sparse_to_dense] = keys.each_ref().map(|key| module.prepare_switching_key(key));
-        [t.square().unwrap(), t.clone()]
-            .iter()
-            .map(|modulus| {
-                let mod_raise: GBFVModRaisePrepared<BE> =
-                    GBFVModRaisePrepared::new_host(module, modulus, layout.base2k, layout.k).unwrap();
-                let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-                HostCiphertext::dirty::<BE>(&mut dst, fill);
-                module
-                    .mod_raise(&mod_raise, &mut dst, ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
-                    .unwrap();
-                dst
-            })
-            .collect()
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&boot.layout);
+        HostCiphertext::dirty::<BE>(&mut dst, fill);
+        boot.mod_raise(module, &mut dst, ct, None).unwrap();
+        dst
     }
 
-    for p in [65_537i64, 4_179_340_454_199_820_289] {
-        let (ct_ref, keys_ref) = fixtures(module_ref, p);
-        let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
-        let keys_test = keys_ref.each_ref().map(|key| module_test.transfer_switching_key::<BR>(key));
-        let got_ref = products(module_ref, p, &ct_ref, &keys_ref, 0x11);
-        let got_test = products(module_test, p, &ct_test, &keys_test, 0x77);
-        for (i, (ct_ref, ct_test)) in got_ref.iter().zip(&got_test).enumerate() {
+    let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT;
+    for variant in [
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+        Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+    ] {
+        let mut boot_ref: TestBootstrapping<BR> = TestBootstrapping::without_keys(module_ref, preset, variant.clone());
+        let set_ref = boot_ref.key_set(module_ref, 0x2C);
+        boot_ref.receive(module_ref, &set_ref);
+        let mut boot_test: TestBootstrapping<BT> = TestBootstrapping::without_keys(module_test, preset, variant.clone());
+        boot_test.receive(module_test, &module_test.transfer_bootstrapping_keys::<BR>(&set_ref));
+        let layout: GLWELayout = boot_ref.layout;
+        let p: &GBFVPlaintextModulus = boot_ref.moduli.p();
+        let message: Vec<IBig> = Host::pseudo_random(module_ref.n(), 83, 52);
+        let (pt, _) = module_ref.flattened_plaintext_at(p, &message, layout.base2k.as_usize());
+        for a_layout in [layout, layout_at(&layout, boot_ref.prepared.levels().sparse_k)] {
+            let context: String = format!("{variant:?}, k={}", a_layout.k.as_usize());
+            let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&a_layout);
+            module_ref.encrypt(
+                &mut ct_ref,
+                &pt,
+                &module_ref.prepare_ptxt_mod(p, &a_layout, pt.encoded_k()),
+                boot_ref.sk(),
+                &mut EncryptionSources::new(0xB0),
+            );
+            let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
+            let got_ref: GBFVCiphertextOwned<BR> = raised(module_ref, &boot_ref, &ct_ref, 0x11);
+            let got_test: GBFVCiphertextOwned<BT> = raised(module_test, &boot_test, &ct_test, 0x77);
             assert!(
-                ct_ref.noise().is_none(),
-                "mod raise: the reference output carries a noise estimate"
+                got_ref.noise().is_none(),
+                "{context}: the reference output carries a noise estimate"
             );
             assert!(
-                CiphertextState::of::<BR>(ct_ref) == CiphertextState::of::<BT>(ct_test),
-                "mod raise: p={p}, modulus {i}"
+                CiphertextState::of::<BR>(&got_ref) == CiphertextState::of::<BT>(&got_test),
+                "{context}: the backends differ"
             );
         }
     }

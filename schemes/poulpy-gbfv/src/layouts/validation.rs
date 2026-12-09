@@ -700,16 +700,15 @@ where
 /// Refuses the operands of the mod raise of the ciphertext `a` into `res` by `mod_raise`: a
 /// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
 /// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
-/// second power is the mod raise's modulus `M`, a zero sparse precision, and a ciphertext and
-/// destination the mod raise does not round, as [`check_mod_up_operands`] refuses them. Returns
-/// the plaintext modulus of the ciphertext otherwise.
+/// second power is the mod raise's modulus `M`, and a ciphertext and destination the mod raise
+/// does not round, as [`check_mod_up_operands`] refuses them. Returns the plaintext modulus of the
+/// ciphertext otherwise.
 pub(crate) fn check_mod_raise_operands<BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &A,
     mod_raise: &GBFVModRaisePrepared<BE>,
-    sparse_k: TorusPrecision,
 ) -> Result<GBFVPlaintextModulusId>
 where
     BE: Backend,
@@ -725,7 +724,6 @@ where
         mod_raise.raises_from(recorded),
         "{op}: the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
     );
-    ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
     check_mod_raise_fits(op, res, a, mod_raise)?;
     Ok(recorded)
 }

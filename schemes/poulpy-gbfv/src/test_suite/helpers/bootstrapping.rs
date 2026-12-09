@@ -9,7 +9,7 @@ use dashu_int::{IBig, UBig};
 use poulpy_core::{
     Distribution,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
-    layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout, GLWESecretAlloc, IntPolyInfos, LWEInfos, TorusPrecision},
+    layouts::{Degree, GLWELayout, GLWESecretAlloc, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::{assert_wipes_scratch, with_scratch},
 };
 use poulpy_hal::layouts::{Backend, CopyFromHost, CopyToHost, Module};
@@ -17,7 +17,7 @@ use poulpy_hal::layouts::{Backend, CopyFromHost, CopyToHost, Module};
 use crate::{
     api::{
         GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
-        GBFVLinearTransformationPreparedFactory, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
+        GBFVLinearTransformationPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
         GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{GBFVBootstrappingCalibration, polynomial::LutSymmetry},
@@ -43,8 +43,8 @@ use crate::{
 
 /// Operations the bootstrapping tests run: those of [`GBFVEncryptionTestModule`], the host
 /// encoding of linear transformations, their preparation and evaluation, the polynomial
-/// evaluation and its preparation, the products, the scaled trace, the mod raise, the
-/// modulus switch and bootstrapping. A bound of the bootstrapping suite functions,
+/// evaluation and its preparation, the products, the scaled trace, the modulus switch and
+/// bootstrapping, its mod raise included. A bound of the bootstrapping suite functions,
 /// blanket-implemented for every module implementing those operations.
 pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     GBFVEncryptionTestModule<BE>
@@ -55,7 +55,6 @@ pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     + GBFVPolynomialPreparedFactory<BE>
     + GBFVMulOps<BE>
     + GBFVScaledTraceOps<BE>
-    + GBFVModRaiseOps<BE>
     + GBFVModSwitchOps<BE>
     + GBFVBootstrappingOps<BE>
     + GBFVPlaintextAlloc<BE>
@@ -71,7 +70,6 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>, M> GBFVBootstrappingTestModule<BE> for
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVScaledTraceOps<BE>
-        + GBFVModRaiseOps<BE>
         + GBFVModSwitchOps<BE>
         + GBFVBootstrappingOps<BE>
         + GBFVPlaintextAlloc<BE>
@@ -284,7 +282,6 @@ pub(crate) struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFV
     /// The prepared dense secret, on the side that encrypts and decrypts: `None` on the
     /// evaluated backend of a run with a client.
     pub(crate) sk: Option<PreparedSecret<BE>>,
-    pub(crate) sparse_k: usize,
     /// The Hamming weight of the dense secret.
     pub(crate) dense_h: usize,
 }
@@ -318,7 +315,6 @@ where
             keys_layout,
             layout,
             sk: None,
-            sparse_k: preset.sparse_k().as_usize(),
             dense_h: preset.dense_hamming_weight(),
         }
     }
@@ -628,25 +624,8 @@ where
                 .unwrap();
             }
             ModRaise => {
-                let sparse_k: TorusPrecision = self.sparse_k.into();
-                let (dense_to_sparse, sparse_to_dense) = (
-                    keys.dense_to_sparse().to_backend_ref(),
-                    keys.sparse_to_dense().to_backend_ref(),
-                );
-                let bytes: usize =
-                    module.gbfv_mod_raise_tmp_bytes(sparse_k, &out, input, setup.mod_raise(), &dense_to_sparse, &sparse_to_dense);
-                with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_mod_raise(
-                        sparse_k,
-                        &mut out,
-                        input,
-                        setup.mod_raise(),
-                        &dense_to_sparse,
-                        &sparse_to_dense,
-                        s,
-                    )
-                })
-                .unwrap();
+                let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&out, input, setup, keys_layout);
+                with_scratch::<BE, _>(bytes, |s| module.gbfv_mod_raise(&mut out, input, setup, keys, s)).unwrap();
             }
             ScaledTrace => {
                 out = module.copy_ciphertext(input);
@@ -892,11 +871,6 @@ where
     /// The layouts of the keys.
     pub fn keys_layout(&self) -> &GBFVBootstrappingKeysLayout {
         &self.boot.keys_layout
-    }
-
-    /// The precision of the sparse ciphertext of the mod raise.
-    pub fn sparse_k(&self) -> TorusPrecision {
-        self.boot.sparse_k.into()
     }
 
     /// The encryption the bootstrapping reads.

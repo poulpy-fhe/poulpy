@@ -53,8 +53,7 @@ pub trait GBFVModUpReference<BE: Backend<ZnxWord = i64>> {
     /// by `M` at the offset 0 into a ciphertext carved at the width of `M`, then the core
     /// `glwe_mul_plain` of it by `round(2^K / M)` into `res`, as the module documentation derives.
     /// `res` records the mod raise's modulus and no noise estimate. Refuses, before writing, the
-    /// operands [`GBFVModUpOps::gbfv_mod_up`](crate::api::GBFVModUpOps::gbfv_mod_up)
-    /// documents.
+    /// operands [`GBFVModUpImpl`](crate::oep::GBFVModUpImpl) documents.
     fn gbfv_mod_up_reference<D, A>(
         &self,
         res: &mut D,

@@ -19,6 +19,7 @@ use crate::{
 /// [`GBFVBootstrappingParams`](crate::layouts::GBFVBootstrappingParams) the setup was built
 /// with), with the keys of
 /// [`GBFVBootstrappingSetup::generate_keys`](crate::layouts::GBFVBootstrappingSetup::generate_keys).
+/// [`Self::gbfv_mod_raise`] runs its mod raise alone, on the same setup and keys.
 ///
 /// # Ring bootstrapping
 ///
@@ -28,9 +29,8 @@ use crate::{
 ///    modulus it records ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod));
 /// 2. the SlotToCoeff stages from [`stc_deferred`](GBFVBootstrappingSetupPrepared::stc_deferred) on;
 /// 3. the mod raise to `p^2` with the encapsulation keys, at the sparse
-///    precision `sparse_k` of the schedule
-///    ([`GBFVModRaiseOps`](crate::api::GBFVModRaiseOps)): the result encrypts `p m + e`
-///    under `p^2`, `e` the small rounding error of the sparse secret;
+///    precision `sparse_k` of the schedule ([`Self::gbfv_mod_raise`]): the result encrypts
+///    `p m + e` under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
 ///    whose factor `n / nb_slots` the post-multiplier compensates;
 /// 5. the CoeffToSlot stages, `beta^2` folded into the last, or without any the product by `beta^2`
@@ -109,6 +109,64 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// keys `keys`, whose layouts ([`GBFVBootstrappingKeySource::keys_layout`]) the scratch check
     /// reads.
     fn gbfv_bootstrap<D, A, K>(
+        &self,
+        res: &mut D,
+        a: &A,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        keys: &K,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        D: GBFVCiphertextToBackendMut<BE>,
+        A: GBFVCiphertextToBackendRef<BE>,
+        K: GBFVBootstrappingKeySource<BE>;
+
+    /// Scratch of [`Self::gbfv_mod_raise`] for a destination of the layout of `res_infos`, a
+    /// ciphertext of the layout of `a_infos` and encapsulation keys of the layouts of
+    /// `keys_layout`.
+    fn gbfv_mod_raise_tmp_bytes<R, A>(
+        &self,
+        res_infos: &R,
+        a_infos: &A,
+        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        keys_layout: &GBFVBootstrappingKeysLayout,
+    ) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos;
+
+    /// The mod raise of bootstrapping, step 3 of either variant, into `res`: a ciphertext `a` of
+    /// `m` under the BFV modulus `p` of the setup becomes a nearly noiseless one of `p m + e'`
+    /// under `M = p^2` (ring bootstrapping) or of `m + e'` under `M = p` (field bootstrapping),
+    /// `M` the modulus of the setup's mod raise
+    /// ([`GBFVBootstrappingSetupPrepared::mod_raise`]), with `e'` the small rounding error of a
+    /// sparse secret.
+    ///
+    /// It runs three steps with the encapsulation keys of `keys`:
+    /// 1. the switch of `a` with the dense-to-sparse key into a sparse ciphertext of the precision
+    ///    `sparse_k` of the setup's schedule
+    ///    ([`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)), a modulus switch
+    ///    to `2^sparse_k` and a key switch, the core key switch after the normalization of `a` at
+    ///    `sparse_k`;
+    /// 2. its mod up to `M`, its rounding to the grid `(1 / M) Z`: a modulus switch to `M` and a
+    ///    scaling back, which records `M`;
+    /// 3. the switch back to the dense secret into `res` with the sparse-to-dense key.
+    ///
+    /// The rounding multiplies the error of the sparse ciphertext by `M`, so the schedule's
+    /// `sparse_k` exceeds `log2(M)` with the margin of that error, and `res` must be wide enough
+    /// for the switch back. The result records `M` and has no noise estimate.
+    ///
+    /// # Errors
+    ///
+    /// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext
+    /// modulus or one that is not an integer `p` with `M = p` or `M = p^2`, the destination and
+    /// the ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below
+    /// the backend's minimum degree, the ciphertext's `base2k` is not the setup's, the destination
+    /// is more precise than the setup, an encapsulation key does not cover its input (the
+    /// dense-to-sparse key the ciphertext at the smaller of its precision and `sparse_k`, the
+    /// sparse-to-dense key the destination) or has another degree, `base2k` or rank than the
+    /// ciphertext, or `scratch` is below [`Self::gbfv_mod_raise_tmp_bytes`].
+    fn gbfv_mod_raise<D, A, K>(
         &self,
         res: &mut D,
         a: &A,

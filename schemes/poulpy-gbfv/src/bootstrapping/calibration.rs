@@ -44,7 +44,7 @@ use poulpy_hal::{
 use crate::{
     api::{
         GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVLinearTransformationOps,
-        GBFVLinearTransformationPreparedFactory, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
+        GBFVLinearTransformationPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
         GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
@@ -223,7 +223,6 @@ where
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVModSwitchOps<BE>
-        + GBFVModRaiseOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
