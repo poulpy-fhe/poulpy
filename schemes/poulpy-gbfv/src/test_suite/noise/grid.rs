@@ -116,7 +116,7 @@ where
                         limb[3] = if row % a.size() == 0 { -(1 << (base2k - 1)) } else { 0 };
                     }
                     HostCiphertext::upload_digits::<BE>(&mut a, &digits);
-                    a.set_ptxt_mod(t.clone());
+                    a.set_ptxt_mod_id(t.id());
                     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&res_layout);
                     HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
                     module.round_to_grid(&grid, &mut dst, &a).unwrap();
@@ -127,7 +127,7 @@ where
                     assert!(GLWEToBackendRef::<BE>::is_canonical(&dst), "{context}: canonical");
                     assert!(dst.noise().is_none(), "{context}: no noise estimate");
                     assert!(
-                        dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, modulus)),
+                        dst.ptxt_mod_id() == Some(modulus.id()),
                         "{context}: must record the grid's modulus"
                     );
                 }
@@ -228,7 +228,7 @@ where
     let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     refused(&mut dst, &a, "the ciphertext records no plaintext modulus");
-    a.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
+    a.set_ptxt_mod_id(GBFVPlaintextModulus::new(&[65_537]).unwrap().id());
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, 2 * CT_BASE2K));
     refused(&mut rank2, &a, "ciphertext operand and destination ranks differ");
     let mut half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n / 2, 1, 2 * CT_BASE2K));
@@ -246,7 +246,7 @@ where
         base2k: Base2K(16),
         ..layout
     });
-    a16.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
+    a16.set_ptxt_mod_id(GBFVPlaintextModulus::new(&[65_537]).unwrap().id());
     refused(&mut base2k16, &a16, "the ciphertext's base2k is not the grid's");
     let mut wide: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 9 * CT_BASE2K));
     refused(&mut wide, &a, "the destination's precision exceeds the grid's");
@@ -266,7 +266,7 @@ where
         let below: GLWELayout = TestLayouts::ct_at(BE::MIN_DEGREE / 2, 1, 2 * CT_BASE2K);
         let mut small_dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
         let mut small: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&below);
-        small.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap()));
+        small.set_ptxt_mod_id(GBFVPlaintextModulus::new(&[65_537]).unwrap().id());
         refused(
             &mut small_dst,
             &small,

@@ -10,8 +10,9 @@ use poulpy_hal::layouts::Module;
 use crate::{
     api::{GBFVAddOps, GBFVPlaintextModulusPreparedFactory},
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusId,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaled, GBFVPlaintextScaledAlloc,
+        GBFVPlaintextScaledBytesOf,
     },
     oep::{GBFVAddImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
@@ -63,11 +64,7 @@ where
             let check =
                 |ct: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
                     let context: String = format!("rank={rank}, base2k={base2k}, t={:?}, {form}", ptxt_mod.ptxt_mod());
-                    assert_eq!(
-                        ct.ptxt_mod().map(|t| &**t),
-                        Some(ptxt_mod),
-                        "{context}: the sum must record t"
-                    );
+                    assert_eq!(ct.ptxt_mod_id(), Some(ptxt_mod.id()), "{context}: the sum must record t");
                     assert!(ct.noise().is_none(), "{context}: the sum keeps no noise estimate");
                     assert_decrypts_to_at(
                         ptxt_mod,
@@ -213,8 +210,8 @@ where
             module.gbfv_add_assign(dst, &ct, scratch)
         })
     });
-    let t = ct.ptxt_mod().unwrap().clone();
-    HostCiphertext::assert_matches_below_floor(module, 5 * CT_BASE2K, 5 * CT_BASE2K, &t, "gbfv_add", |dst, a| {
+    let t: GBFVPlaintextModulusId = ct.ptxt_mod_id().unwrap();
+    HostCiphertext::assert_matches_below_floor(module, 5 * CT_BASE2K, 5 * CT_BASE2K, t, "gbfv_add", |dst, a| {
         module.add_into(dst, a, a)
     });
 }
@@ -287,11 +284,7 @@ where
                             "rank={rank}, base2k={base2k}, t={:?}, pt_n={pt_n}, {form}",
                             ptxt_mod.ptxt_mod()
                         );
-                        assert_eq!(
-                            ct.ptxt_mod().map(|t| &**t),
-                            Some(ptxt_mod),
-                            "{context}: the sum must record t"
-                        );
+                        assert_eq!(ct.ptxt_mod_id(), Some(ptxt_mod.id()), "{context}: the sum must record t");
                         assert!(ct.noise().is_none(), "{context}: the sum keeps no noise estimate");
                         assert_decrypts_to_at(
                             ptxt_mod,

@@ -11,7 +11,7 @@
 //! ([`GBFVPlaintextScaled`](crate::layouts::GBFVPlaintextScaled)); a giant power is prepared with
 //! `t` in it ([`GBFVLeftOperandPrepared`](crate::layouts::GBFVLeftOperandPrepared)).
 
-use std::{cell::RefCell, marker::PhantomData, sync::Arc};
+use std::{cell::RefCell, marker::PhantomData};
 
 use anyhow::{Result, bail};
 use dashu_int::IBig;
@@ -34,7 +34,7 @@ use crate::{
     api::{GBFVAddOps, GBFVLeftOperandPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
         GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVCiphertextViewMut, GBFVCiphertextViewRef,
-        GBFVLeftOperandPreparedViewMut, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
+        GBFVLeftOperandPreparedViewMut, GBFVPlaintextModulusId, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos,
         GBFVPlaintextToBackendRef, GBFVPolynomialCoefficient, GBFVPolynomialPrepared, GBFVRightOperandPrepared,
         ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVLeftOperandPrepared, ScratchArenaTakeGBFVPlaintext,
         ScratchArenaTakeGBFVPlaintextScaled, SetGBFVInfos, layout_at,
@@ -217,7 +217,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
     {
         const OP: &str = "gbfv_polynomial_prepare_host";
         let (recorded, degree) = check_polynomial_coefficients(OP, coeffs, res.parity(), ptxt_mod)?;
-        let recorded = recorded.clone();
+        let recorded = recorded.id();
         check_polynomial_prepare_operands(OP, &*res, coeffs, degree, ptxt_mod)?;
         if let Some(el) = el {
             check_plaintext_operand(OP, &ptxt_mod.scaled_layout(), el, ptxt_mod)?;
@@ -268,17 +268,17 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
                     GBFVPolynomialCoefficient::Zero => {}
                     GBFVPolynomialCoefficient::Constant(scaled) => {
                         self.glwe_mul_plain(offset, scaled, &y_el, &c, &mut scratch);
-                        scaled.record_ptxt_mod(recorded.clone());
+                        scaled.record_ptxt_mod_id(recorded);
                     }
                     GBFVPolynomialCoefficient::Term(prepared) => {
                         self.glwe_mul_plain(offset, &mut y_c, &y_el, &c, &mut scratch);
-                        y_c.record_ptxt_mod(recorded.clone());
+                        y_c.record_ptxt_mod_id(recorded);
                         self.gbfv_right_operand_prepare_scaled(prepared, &y_c, ptxt_mod, &mut scratch)?;
                     }
                 }
             }
         }
-        res.ptxt_mod = Some(recorded);
+        res.ptxt_mod_id = Some(recorded);
         Ok(())
     }
 
@@ -401,7 +401,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             + GLWEFactoredEvaluation<BE>,
     {
         const OP: &str = "gbfv_eval_poly";
-        let recorded = check_polynomial_evaluation_operands(OP, self.n(), &*res, a, poly, ptxt_mod)?.clone();
+        let recorded = check_polynomial_evaluation_operands(OP, self.n(), &*res, a, poly, ptxt_mod)?;
         // The widest product is the first square of `a`, the others run at its precision or below.
         let key = check_tensor_key(OP, &*res, tsk, ptxt_mod.scaled_by_t_layout(a).k().max(a.k()))?;
         check_scratch(
@@ -416,7 +416,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         // The powers of `a` the program reads, at its layout.
         let (mut a_copy, mut scratch) = scratch.borrow().take_gbfv_ciphertext_scratch(&a.glwe_layout());
         self.glwe_lsh(&mut a_copy, a, 0, &mut scratch);
-        a_copy.set_ptxt_mod(recorded.clone());
+        a_copy.set_ptxt_mod_id(recorded);
         let mut basis: PowerBasis<GBFVCiphertextViewMut<'_, BE>> = PowerBasis::new(Basis::Monomial, a_copy);
         let level_drop: TorusPrecision = poly.level_drop();
         let products: GBFVPowerProducts<'_, BE, H> = GBFVPowerProducts {
@@ -516,7 +516,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
 /// are carves of the layout of `a`, each narrowed to the power it holds.
 struct GBFVFactoredOps<'a, 's, BE: Backend> {
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    t: Arc<GBFVPlaintextModulus>,
+    t: GBFVPlaintextModulusId,
     level_drop: TorusPrecision,
     baby_k: TorusPrecision,
     /// The baby powers the weighted sums read, by value number, prepared once as left operands.
@@ -534,7 +534,7 @@ struct GBFVFactoredOps<'a, 's, BE: Backend> {
 impl<BE: Backend> GBFVFactoredOps<'_, '_, BE> {
     /// The operand `a` core hands over, read as a GBFV ciphertext of `t`.
     fn operand<'b>(&self, a: &'b GLWEBackendRef<'_, BE>) -> GBFVCiphertextViewRef<'b, BE> {
-        GBFVCiphertextViewRef::of(a, self.t.clone())
+        GBFVCiphertextViewRef::of(a, self.t)
     }
 }
 
@@ -585,7 +585,7 @@ where
     /// `dst` at the precision of `like`, recording `t`.
     fn reset(&self, dst: &mut D, like: &GLWEBackendRef<'_, BE>) {
         dst.set_k(like.k());
-        dst.set_ptxt_mod(self.t.clone());
+        dst.set_ptxt_mod_id(self.t);
     }
 
     /// `a` normalized into `dst`, which records `t` and no noise estimate.
@@ -598,7 +598,7 @@ where
     ) -> Result<()> {
         module.glwe_lsh(dst, &a, 0, scratch);
         dst.set_noise(None);
-        dst.set_ptxt_mod(self.t.clone());
+        dst.set_ptxt_mod_id(self.t);
         Ok(())
     }
 
@@ -606,7 +606,7 @@ where
     fn zero_like(&self, module: &Module<BE>, dst: &mut D, _seed: &GLWEBackendRef<'_, BE>) -> Result<()> {
         module.glwe_zero(dst);
         dst.set_noise(None);
-        dst.set_ptxt_mod(self.t.clone());
+        dst.set_ptxt_mod_id(self.t);
         Ok(())
     }
 
@@ -757,7 +757,7 @@ where
             module.glwe_zero(dst);
         }
         dst.set_noise(None);
-        dst.set_ptxt_mod(self.t.clone());
+        dst.set_ptxt_mod_id(self.t);
         Ok(true)
     }
 

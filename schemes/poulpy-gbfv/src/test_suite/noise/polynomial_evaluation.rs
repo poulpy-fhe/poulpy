@@ -298,7 +298,7 @@ where
                 .evaluate_polynomial(&mut res, &case.ct, &poly, &case.prepared, &case.tsk)
                 .unwrap();
             assert!(CiphertextState::of::<BE>(&case.ct) == x_before, "{context}: wrote its input");
-            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+            assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
             assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
             let model: NoiseModel = NoiseModel::new(&case.prepared, &case.ct, fresh_secret(&case.ct)).with_secret(&case.secret);
             let el_host: Vec<IBig> = el.map_or(vec![IBig::ONE], |(el, _)| HostPlaintext::download::<BE>(el));
@@ -311,7 +311,7 @@ where
                 model.product_errors(&case.tsk, t_k, POLY_K),
                 &multipliers(&poly, coeffs, &el_host, t, 512),
             );
-            assert_within_model(&model, &noise, POLY_K, noise_budget(module, &res, &case.sk), &context);
+            assert_within_model(&model, &noise, POLY_K, noise_budget(module, &res, t, &case.sk), &context);
             let decrypted: Vec<IBig> = decrypt(module, &res, &case.prepared, &case.sk, CT_BASE2K);
             let want: Vec<UBig> = case
                 .messages
@@ -370,14 +370,14 @@ where
                    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                    bytes: usize,
                    message: &str| {
-        let recorded = res.ptxt_mod().cloned();
+        let recorded = res.ptxt_mod_id();
         let err = with_scratch::<BE, _>(bytes, |scratch| {
             module.gbfv_polynomial_prepare_host(res, coeffs, el, ptxt_mod, scratch)
         })
         .expect_err(message);
         assert_eq!(err.to_string(), message);
         assert!(
-            res.ptxt_mod().cloned() == recorded,
+            res.ptxt_mod_id() == recorded,
             "{message}: a refused preparation changed the recorded t"
         );
     };
@@ -601,8 +601,8 @@ where
                 module
                     .evaluate_polynomial(&mut res, &ct, &poly, &plain.prepared, &tsk)
                     .unwrap();
-                assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
-                let budget: f64 = noise_budget(module, &res, &sk);
+                assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
+                let budget: f64 = noise_budget(module, &res, t, &sk);
                 let decrypted: Vec<IBig> = decrypt(module, &res, &plain.prepared, &sk, CT_BASE2K);
                 let slots: Vec<UBig> = module.retrieve(&plain.encoder, &decrypted, plain.sparsity).unwrap();
                 let digits: Vec<Vec<i64>> = HostCiphertext::digits::<BE>(&res);

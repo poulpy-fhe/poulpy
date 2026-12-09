@@ -348,7 +348,7 @@ where
                 "a prepared multiplier per unfolded constant"
             );
             if let Some(got) = got {
-                assert!(got.ptxt_mod().is_some_and(|m| m == modulus), "prepared under its modulus");
+                assert!(got.ptxt_mod_id() == Some(modulus.id()), "prepared under its modulus");
                 assert_eq!(
                     constant.map(<[IBig]>::len),
                     Some(dim),

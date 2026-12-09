@@ -7,7 +7,7 @@ use poulpy_core::layouts::GLWEToBackendMut;
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, SetGBFVInfos},
+    layouts::{GBFVBatchEncoder, GBFVPlaintextModulus, GBFVPlaintextModulusId, SetGBFVInfos},
     oep::GBFVEncodingImpl,
 };
 
@@ -38,8 +38,7 @@ impl GBFVBootstrappingModulus {
 /// characteristic (`p`, `p^2`, `p` and `p^2`), so their slots line up and all four encode with
 /// [`Self::encoder`] (see [`GBFVBatchEncoder::supports`]).
 ///
-/// The moduli are shared (`Arc`), so a ciphertext switched between them records the same
-/// instance.
+/// A ciphertext under one of them records its identifier, which [`Self::find`] maps back to it.
 pub struct GBFVBootstrappingModuli<BE: GBFVEncodingImpl> {
     encoder: GBFVBatchEncoder<BE>,
     t: Arc<GBFVPlaintextModulus>,
@@ -132,10 +131,19 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
         }
     }
 
+    /// The one of the four moduli of identifier `id`, if any: the modulus a ciphertext under
+    /// one of them records.
+    pub fn find(&self, id: GBFVPlaintextModulusId) -> Option<&Arc<GBFVPlaintextModulus>> {
+        GBFVBootstrappingModulus::ALL
+            .iter()
+            .map(|&which| self.get(which))
+            .find(|t| t.id() == id)
+    }
+
     /// Switches `res` to the modulus `target`.
     ///
     /// The switch reinterprets the ciphertext under another of the four moduli: its phase, data
-    /// and canonical flag are unchanged, it records the instance of `target` held here and, as
+    /// and canonical flag are unchanged, it records the identifier of `target` and, as
     /// an evaluation output, no noise estimate. A ciphertext of `m / M` under the modulus `M` is
     /// then one of `(M' / M) m / M'` under the target `M'`: from `t` to `p` the message becomes
     /// `beta m`, `beta = p / t` a ring element, and from `p` back to `t` a message `beta m`
@@ -155,13 +163,13 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     {
         const OP: &str = "plaintext modulus switch";
         let recorded = res
-            .ptxt_mod()
+            .ptxt_mod_id()
             .ok_or_else(|| anyhow!("{OP}: the ciphertext records no plaintext modulus"))?;
         ensure!(
-            GBFVBootstrappingModulus::ALL.iter().any(|&which| self.get(which) == recorded),
+            self.find(recorded).is_some(),
             "{OP}: the ciphertext records none of the bootstrapping moduli"
         );
-        res.set_ptxt_mod(self.get(target).clone());
+        res.set_ptxt_mod_id(self.get(target).id());
         res.set_noise(None);
         Ok(())
     }

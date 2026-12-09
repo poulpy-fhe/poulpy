@@ -13,7 +13,7 @@ use poulpy_hal::{
 };
 
 use crate::layouts::{
-    GBFVCiphertextToBackendRef,
+    GBFVCiphertextToBackendRef, GBFVPlaintextModulus,
     coeffs::download_coeffs_host,
     validation::{check_noise_budget_operands, check_scratch},
 };
@@ -32,7 +32,8 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     }
 
     /// Remaining noise budget of `ct` under `sk`, in bits, with the ciphertext modulus `q = 2^k`
-    /// and the plaintext modulus `t` the ciphertext records: `log2(q / max(|2 e|_inf, |t|_inf))`
+    /// and the plaintext modulus `t = ptxt_mod` the ciphertext records, which the ciphertext holds
+    /// by its identifier only: `log2(q / max(|2 e|_inf, |t|_inf))`
     /// for `e` the coefficients of `t` times the phase reduced centered modulo `q`, which is `t`
     /// times the noise. Decryption recovers the
     /// message while it is positive; a fresh encryption has about `log2(q / |t|_1)` less a few
@@ -41,14 +42,21 @@ pub trait GBFVNoiseHostOps<BE: Backend<ZnxWord = i64>>: ModuleN + GLWEDecrypt<BE
     /// # Errors
     ///
     /// Before decrypting, when the ciphertext and secret degrees differ, exceed the module degree
-    /// or lie below the backend's minimum degree, their ranks differ, the ciphertext records no plaintext modulus or one outside
-    /// its ring, or `scratch` is below [`Self::gbfv_noise_budget_host_tmp_bytes`].
-    fn gbfv_noise_budget_host<C, S>(&self, ct: &C, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Result<f64>
+    /// or lie below the backend's minimum degree, their ranks differ, the ciphertext records no
+    /// plaintext modulus or another than `ptxt_mod`, or `scratch` is below
+    /// [`Self::gbfv_noise_budget_host_tmp_bytes`].
+    fn gbfv_noise_budget_host<C, S>(
+        &self,
+        ct: &C,
+        ptxt_mod: &GBFVPlaintextModulus,
+        sk: &S,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<f64>
     where
         C: GBFVCiphertextToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
     {
-        let ptxt_mod = check_noise_budget_operands::<BE, _, _>(self.n(), ct, sk)?;
+        check_noise_budget_operands::<BE, _, _>(self.n(), ct, ptxt_mod, sk)?;
         let tmp_bytes: usize = self.gbfv_noise_budget_host_tmp_bytes(ct);
         check_scratch("gbfv noise budget", tmp_bytes, scratch.available())?;
         let (y, width): (Vec<IBig>, usize) = {

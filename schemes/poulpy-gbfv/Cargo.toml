@@ -19,3 +19,4 @@ poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
 anyhow = {workspace = true}
 dashu-int = {workspace = true}
+sha2 = {workspace = true}

@@ -1,7 +1,5 @@
 //! Plaintext and ciphertext multiplication, squaring, their prepared forms and their refusals.
 
-use std::sync::Arc;
-
 use anyhow::Result;
 use dashu_int::{IBig, ops::UnsignedAbs};
 use poulpy_core::{
@@ -89,11 +87,7 @@ where
                 let check =
                     |ct: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
                         let context: String = context(form);
-                        assert_eq!(
-                            ct.ptxt_mod().map(|t| &**t),
-                            Some(ptxt_mod),
-                            "{context}: the product must record t"
-                        );
+                        assert_eq!(ct.ptxt_mod_id(), Some(ptxt_mod.id()), "{context}: the product must record t");
                         assert!(ct.noise().is_none(), "{context}: the product keeps no noise estimate");
                         assert!(
                             GLWEToBackendRef::<BE>::is_canonical(ct),
@@ -118,7 +112,7 @@ where
                     context("into")
                 );
                 check(&res, &prepared, &m_ab, "into");
-                let drop: f64 = noise_budget(module, &ct_a, &sk) - noise_budget(module, &res, &sk);
+                let drop: f64 = noise_budget(module, &ct_a, ptxt_mod, &sk) - noise_budget(module, &res, ptxt_mod, &sk);
                 assert!(
                     drop <= (n as f64 * norm_1).log2() + 1e-9,
                     "{}: the product costs {drop} bits of budget",
@@ -198,12 +192,12 @@ where
                                   ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                                   bytes: usize,
                                   message: &str| {
-        let recorded = res.ptxt_mod().cloned();
+        let recorded = res.ptxt_mod_id();
         let err =
             with_scratch::<BE, _>(bytes, |scratch| module.gbfv_right_operand_prepare(res, pt, ptxt_mod, scratch)).unwrap_err();
         assert_eq!(err.to_string(), message);
         assert!(
-            res.ptxt_mod().cloned() == recorded,
+            res.ptxt_mod_id() == recorded,
             "{message}: a refused preparation changed the recorded t"
         );
     };
@@ -368,8 +362,8 @@ where
             let from_scaled: GBFVRightOperandPrepared<BE> =
                 prepare_scaled_plaintext(module, &module.scale_plaintext(&pt_b, &prepared), &prepared).unwrap();
             assert_eq!(
-                from_scaled.ptxt_mod(),
-                prepared.ptxt_mod(),
+                from_scaled.ptxt_mod_id(),
+                prepared.ptxt_mod().map(|t| t.id()),
                 "{context}: the prepared plaintext records t"
             );
             let mut ct_a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -396,8 +390,8 @@ where
                 let (mut scaled, mut rest) = scratch.borrow().take_gbfv_plaintext_scaled_scratch(&prepared);
                 module.gbfv_scale_pt(&mut scaled, &pt_b, &prepared, &mut rest)?;
                 assert_eq!(
-                    scaled.ptxt_mod(),
-                    prepared.ptxt_mod(),
+                    scaled.ptxt_mod_id(),
+                    prepared.ptxt_mod().map(|t| t.id()),
                     "{context}: the carved scaled plaintext records t"
                 );
                 module.gbfv_right_operand_prepare_scaled(&mut from_view, &scaled, &prepared, &mut rest)
@@ -428,14 +422,14 @@ where
                    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                    bytes: usize,
                    message: &str| {
-        let recorded = res.ptxt_mod().cloned();
+        let recorded = res.ptxt_mod_id();
         let err = with_scratch::<BE, _>(bytes, |scratch| {
             module.gbfv_right_operand_prepare_scaled(res, pt, ptxt_mod, scratch)
         })
         .expect_err(message);
         assert_eq!(err.to_string(), message);
         assert!(
-            res.ptxt_mod().cloned() == recorded,
+            res.ptxt_mod_id() == recorded,
             "{message}: a refused preparation changed the recorded t"
         );
     };
@@ -547,11 +541,7 @@ where
                          message: &[IBig],
                          form: &str| {
                 let context: String = context(form);
-                assert_eq!(
-                    ct.ptxt_mod().map(|t| &**t),
-                    Some(ptxt_mod),
-                    "{context}: the product must record t"
-                );
+                assert_eq!(ct.ptxt_mod_id(), Some(ptxt_mod.id()), "{context}: the product must record t");
                 assert!(ct.noise().is_none(), "{context}: the product keeps no noise estimate");
                 assert!(
                     GLWEToBackendRef::<BE>::is_canonical(ct),
@@ -671,7 +661,7 @@ where
         |dst| into(dst, &ct, &ct, &prepared, &tsk, 0),
     );
     let mut rank2_operand: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 2, MUL_K));
-    rank2_operand.set_ptxt_mod(Arc::new(ptxt_mod.clone()));
+    rank2_operand.set_ptxt_mod_id(ptxt_mod.clone().id());
     CiphertextState::assert_refused::<BE>(&mut rank2, false, "gbfv_mul: only rank 1 is supported", |dst| {
         into(dst, &rank2_operand, &rank2_operand, &prepared, &tsk, 0)
     });
@@ -955,12 +945,12 @@ where
                                   ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                                   bytes: usize,
                                   message: &str| {
-        let recorded = res.ptxt_mod().cloned();
+        let recorded = res.ptxt_mod_id();
         let err =
             with_scratch::<BE, _>(bytes, |scratch| module.gbfv_left_operand_prepare(res, a, ptxt_mod, scratch)).unwrap_err();
         assert_eq!(err.to_string(), message);
         assert!(
-            res.ptxt_mod().cloned() == recorded,
+            res.ptxt_mod_id() == recorded,
             "{message}: a refused preparation changed the recorded t"
         );
     };
@@ -1048,7 +1038,7 @@ where
     let half: GLWELayout = TestLayouts::ct_at(n / 2, 1, MUL_K);
     let prepared_half: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &half, pt.encoded_k());
     let mut zero_half: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&half);
-    zero_half.set_ptxt_mod(Arc::new(ptxt_mod.clone()));
+    zero_half.set_ptxt_mod_id(ptxt_mod.clone().id());
     let b_half: GBFVLeftOperandPrepared<BE> = module.prepare_ciphertext(&zero_half, &prepared_half);
     CiphertextState::assert_refused::<BE>(
         &mut dst,

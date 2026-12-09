@@ -13,7 +13,9 @@ use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
     api::GBFVGridOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
+    layouts::{
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusId, SetGBFVInfos,
+    },
     oep::GBFVGridImpl,
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
@@ -69,7 +71,7 @@ impl HostCiphertext {
         module: &Module<BE>,
         in_k: usize,
         out_k: usize,
-        t: &Arc<GBFVPlaintextModulus>,
+        t: GBFVPlaintextModulusId,
         context: &str,
         op: F,
     ) where
@@ -84,7 +86,7 @@ impl HostCiphertext {
         let run = |degree: usize, digits: &[Vec<i64>]| -> GBFVCiphertextOwned<BE> {
             let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(degree, 1, in_k));
             Self::upload_digits::<BE>(&mut a, digits);
-            a.set_ptxt_mod(t.clone());
+            a.set_ptxt_mod_id(t);
             let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(degree, 1, out_k));
             Self::dirty::<BE>(&mut dst, 0x6B);
             op(&mut dst, &a).unwrap_or_else(|e| panic!("{context}: degree {degree}: {e}"));
@@ -115,7 +117,11 @@ impl HostCiphertext {
             GLWEToBackendRef::<BE>::is_canonical(&at_n),
             "{context}: flag below the floor"
         );
-        assert_eq!(below.ptxt_mod(), at_n.ptxt_mod(), "{context}: recorded t below the floor");
+        assert_eq!(
+            below.ptxt_mod_id(),
+            at_n.ptxt_mod_id(),
+            "{context}: recorded t below the floor"
+        );
     }
 }
 
@@ -160,7 +166,7 @@ impl<BE: Backend> GridTestOps<BE> for Module<BE> {
                 layout.rank.as_usize(),
             )),
         );
-        ct.set_ptxt_mod(t.clone());
+        ct.set_ptxt_mod_id(t.id());
         ct
     }
 

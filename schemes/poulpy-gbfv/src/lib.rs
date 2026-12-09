@@ -61,9 +61,9 @@ pub mod prelude {
         },
         layouts::{
             GBFVBatchEncoder, GBFVCiphertext, GBFVCiphertextAlloc, GBFVCiphertextBytesOf, GBFVCiphertextOwned, GBFVInfos,
-            GBFVPlaintext, GBFVPlaintextAlloc, GBFVPlaintextBytesOf, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
-            GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf,
-            GBFVResiduesAlloc, GBFVResiduesBytesOf, GBFVResiduesOwned, SetGBFVInfos,
+            GBFVPlaintext, GBFVPlaintextAlloc, GBFVPlaintextBytesOf, GBFVPlaintextModulus, GBFVPlaintextModulusId,
+            GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVPlaintextScaledAlloc,
+            GBFVPlaintextScaledBytesOf, GBFVResiduesAlloc, GBFVResiduesBytesOf, GBFVResiduesOwned, SetGBFVInfos,
         },
     };
 }

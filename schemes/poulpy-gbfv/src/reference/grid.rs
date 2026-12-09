@@ -77,7 +77,7 @@ pub trait GBFVGridReference<BE: Backend<ZnxWord = i64>> {
         self.glwe_mul_plain(0, &mut switched, a, grid.switch(), &mut rest.borrow());
         self.glwe_mul_plain(grid.scale_offset(), res, &switched, grid.scale(), &mut rest);
         res.set_noise(None);
-        res.set_ptxt_mod(grid.modulus().clone());
+        res.set_ptxt_mod_id(grid.modulus().id());
         Ok(())
     }
 }

@@ -442,7 +442,7 @@ where
             self.sk(),
             &mut EncryptionSources::new(seed),
         );
-        ct.set_ptxt_mod(self.moduli.t().clone());
+        ct.set_ptxt_mod_id(self.moduli.t().id());
         ct
     }
 
@@ -860,7 +860,7 @@ where
             let out: GBFVCiphertextOwned<BC> = client.transfer_ciphertext::<BE>(out);
             (
                 client_boot.slots(&client, &out),
-                noise_budget(&client, &out, client_boot.sk()),
+                noise_budget(&client, &out, client_boot.moduli.t(), client_boot.sk()),
             )
         });
         Self {
@@ -932,7 +932,10 @@ where
     pub fn check(&self, module: &Module<BE>, out: &GBFVCiphertextOwned<BE>) -> f64 {
         let (slots, budget): (Vec<UBig>, f64) = match &self.on_client {
             Some(on_client) => on_client(out),
-            None => (self.boot.slots(module, out), noise_budget(module, out, self.boot.sk())),
+            None => (
+                self.boot.slots(module, out),
+                noise_budget(module, out, self.boot.moduli.t(), self.boot.sk()),
+            ),
         };
         assert_eq!(slots, self.expected, "the bootstrapping decrypts to the expected slots");
         budget

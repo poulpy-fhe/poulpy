@@ -338,7 +338,7 @@ where
     K: GBFVBootstrappingKeySource<BE>,
 {
     ensure!(
-        a.ptxt_mod().is_some_and(|recorded| **recorded == **setup.moduli().t()),
+        a.ptxt_mod_id() == Some(setup.moduli().t().id()),
         "{op}: the ciphertext does not record the plaintext modulus t of the setup"
     );
     let levels: &GBFVBootstrappingLevels = setup.levels();

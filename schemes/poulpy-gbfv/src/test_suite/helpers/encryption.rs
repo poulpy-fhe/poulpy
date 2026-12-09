@@ -3,7 +3,7 @@
 //! automorphism, switching and encapsulation keys, prepared or unprepared, with their transfer to another
 //! backend.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use anyhow::Result;
 use dashu_int::{IBig, UBig, ops::UnsignedAbs};
@@ -34,7 +34,7 @@ use crate::{
         GBFVPlaintextModulusPreparedFactory, GBFVRightOperandPreparedFactory,
     },
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusId,
         GBFVPlaintextModulusPrepared, GBFVPlaintextOwned, GBFVPlaintextScaledAlloc, SetGBFVInfos,
     },
     oep::GBFVEncryptionImpl,
@@ -501,7 +501,7 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         );
         HostCiphertext::assert_flag_honest::<BE>(ct);
         assert!(ct.noise().is_some(), "encryption stamps a noise estimate");
-        assert_eq!(ct.ptxt_mod(), ptxt_mod.ptxt_mod(), "encryption records t");
+        assert_eq!(ct.ptxt_mod_id(), ptxt_mod.ptxt_mod().map(|t| t.id()), "encryption records t");
     }
 
     fn transfer_ciphertext<BC>(&self, ct: &GBFVCiphertextOwned<BC>) -> GBFVCiphertextOwned<BE>
@@ -860,7 +860,7 @@ impl HostCiphertext {
             );
         }
         GLWEToBackendMut::<BE>::set_canonical(ct, false);
-        ct.set_ptxt_mod(Arc::new(GBFVPlaintextModulus::new(&[7, 1]).unwrap()));
+        ct.set_ptxt_mod_id(GBFVPlaintextModulus::new(&[7, 1]).unwrap().id());
     }
 
     /// Asserts that `ct`, if flagged canonical, is canonical at its precision `k`: the digits of its
@@ -911,7 +911,7 @@ pub(crate) struct CiphertextState {
     pub(crate) base2k: Base2K,
     pub(crate) noise: Option<ComponentNoise>,
     pub(crate) canonical: bool,
-    pub(crate) ptxt_mod: Option<GBFVPlaintextModulus>,
+    pub(crate) ptxt_mod: Option<GBFVPlaintextModulusId>,
 }
 
 impl CiphertextState {
@@ -940,16 +940,18 @@ impl CiphertextState {
             base2k: ct.base2k(),
             noise: ct.noise(),
             canonical: GLWEToBackendRef::<BE>::is_canonical(ct),
-            ptxt_mod: ct.ptxt_mod().map(|t| (**t).clone()),
+            ptxt_mod: ct.ptxt_mod_id(),
         }
     }
 }
 
-/// The noise budget of `ct` under `sk`, in an arena of exactly its query it must wipe, after
-/// checking that `ct` holds canonical digits if it is flagged so.
+/// The noise budget of `ct` under `sk` and the plaintext modulus `ptxt_mod` it records, in an
+/// arena of exactly its query it must wipe, after checking that `ct` holds canonical digits if
+/// it is flagged so.
 pub(crate) fn noise_budget<BE>(
     module: &Module<BE>,
     ct: &GBFVCiphertextOwned<BE>,
+    ptxt_mod: &GBFVPlaintextModulus,
     sk: &GLWESecretPrepared<BE::OwnedBuf, BE>,
 ) -> f64
 where
@@ -960,7 +962,7 @@ where
     let mut budget: f64 = f64::NAN;
     CiphertextState::unchanged::<BE, _>(&[ct], || {
         assert_wipes_scratch::<BE>(module.gbfv_noise_budget_host_tmp_bytes(ct), |scratch| {
-            budget = module.gbfv_noise_budget_host(ct, sk, scratch).unwrap()
+            budget = module.gbfv_noise_budget_host(ct, ptxt_mod, sk, scratch).unwrap()
         })
     });
     budget

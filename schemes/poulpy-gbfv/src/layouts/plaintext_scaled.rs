@@ -1,6 +1,6 @@
 //! The GBFV plaintext scaled onto the torus as the addend of a ciphertext.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use poulpy_core::{
     ComponentNoise, GLWEPlaintextBytesOf, ScratchArenaTakeGLWEPlaintext,
@@ -11,7 +11,7 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, sealed};
+use super::{GBFVInfos, GBFVPlaintextModulusId, GBFVPlaintextModulusPreparedInfos, sealed};
 
 /// A GBFV plaintext scaled onto the torus as the addend of the ciphertexts of one layout
 /// under the plaintext modulus `t`.
@@ -27,14 +27,14 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, 
 /// [`gbfv_scale_pt`](crate::api::GBFVAddOps::gbfv_scale_pt).
 /// [`GBFVPlaintextScaledViewMut`] is the same plaintext carved from an arena.
 pub struct GBFVPlaintextScaled<BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     inner: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
 }
 
 /// A [`GBFVPlaintextScaled`] carved from a [`ScratchArena`], for a message scaled and read
 /// within one call.
 pub struct GBFVPlaintextScaledViewMut<'a, BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     inner: GLWEPlaintextViewMut<'a, BE>,
 }
 
@@ -58,7 +58,7 @@ impl<BE: Backend> GBFVPlaintextScaled<BE> {
         A: GBFVPlaintextModulusPreparedInfos,
     {
         Self {
-            ptxt_mod: None,
+            ptxt_mod_id: None,
             inner: module.glwe_plaintext_alloc_from_infos(&infos.scaled_layout()),
         }
     }
@@ -113,7 +113,13 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVPlaintextScaled<'a, BE> for Scrat
         A: GBFVPlaintextModulusPreparedInfos,
     {
         let (inner, scratch) = self.take_glwe_plaintext_scratch(&infos.scaled_layout());
-        (GBFVPlaintextScaledViewMut { ptxt_mod: None, inner }, scratch)
+        (
+            GBFVPlaintextScaledViewMut {
+                ptxt_mod_id: None,
+                inner,
+            },
+            scratch,
+        )
     }
 }
 
@@ -121,14 +127,14 @@ macro_rules! impl_plaintext_scaled {
     ($($ty:ident$(<$lt:lifetime>)?),+) => {$(
         impl<$($lt,)? BE: Backend> GBFVInfos for $ty<$($lt,)? BE> {
             /// The plaintext modulus the plaintext is scaled by the inverse of, once scaled.
-            fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
-                self.ptxt_mod.as_ref()
+            fn ptxt_mod_id(&self) -> Option<GBFVPlaintextModulusId> {
+                self.ptxt_mod_id
             }
         }
 
         impl<$($lt,)? BE: Backend> sealed::RecordPtxtMod for $ty<$($lt,)? BE> {
-            fn record_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>) {
-                self.ptxt_mod = Some(ptxt_mod);
+            fn record_ptxt_mod_id(&mut self, id: GBFVPlaintextModulusId) {
+                self.ptxt_mod_id = Some(id);
             }
         }
 
@@ -192,7 +198,7 @@ macro_rules! impl_plaintext_scaled {
                     .field("n", &self.n().as_usize())
                     .field("base2k", &self.base2k().as_usize())
                     .field("k", &self.k().as_usize())
-                    .field("ptxt_mod", &self.ptxt_mod.as_deref())
+                    .field("ptxt_mod_id", &self.ptxt_mod_id)
                     .finish()
             }
         }

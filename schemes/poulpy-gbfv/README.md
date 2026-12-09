@@ -37,7 +37,9 @@ The crate currently exposes:
   `GBFVEncodingHostOps`, their host-value adapters;
 - `GBFVEncodingImpl`: the extension point a backend implements. Its working format
   stays private to its hooks;
-- `GBFVCiphertext`: a GLWE ciphertext that records its plaintext modulus, and
+- `GBFVCiphertext`: a GLWE ciphertext that records its plaintext modulus by its
+  `GBFVPlaintextModulusId`, a fixed-size digest of `t`, which the operations compare and a
+  ciphertext serializes in place of `t`, and
   `GBFVPlaintextModulusPrepared`, the context of one ciphertext layout: the inverse of `t`
   on the torus and `t` as an integer polynomial, allocated and prepared on the module
   through `GBFVPlaintextModulusPreparedFactory`;

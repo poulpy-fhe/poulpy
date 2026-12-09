@@ -1,7 +1,5 @@
 //! Encryption and decryption under a plaintext modulus, its preparation and their refusals.
 
-use std::sync::Arc;
-
 use dashu_int::{IBig, ops::BitTest};
 use poulpy_core::{
     api::GLWESecretPreparedFactory,
@@ -55,7 +53,7 @@ where
                 for (form, pt) in [("flattened", &flattened), ("unreduced", &unreduced)] {
                     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                     module.encrypt(&mut ct, pt, &prepared, &sk, &mut sources);
-                    assert_eq!(ct.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "the ciphertext must record t");
+                    assert_eq!(ct.ptxt_mod_id(), Some(ptxt_mod.id()), "the ciphertext must record t");
                     for base2k in BASE2K {
                         assert_decrypts_to(
                             ptxt_mod,
@@ -102,7 +100,7 @@ where
             let decrypted: Vec<IBig> = decrypt(module, &ct, &prepared, &sk, base2k);
             assert_decrypts_to(&ptxt_mod, &decrypted, &flat, &format!("k={k}, base2k={base2k}"));
         }
-        let budget: f64 = noise_budget(module, &ct, &sk);
+        let budget: f64 = noise_budget(module, &ct, &ptxt_mod, &sk);
         let (low, high): (f64, f64) = (k as f64 - 3f64.log2() - 6.0, k as f64 - 1.0);
         assert!(
             (low..=high + 1e-9).contains(&budget),
@@ -560,7 +558,7 @@ where
     );
     let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(&mut above, &pt, &prepared, &sk, &mut sources);
-    above.set_ptxt_mod(Arc::new(TestModuli::above(n)));
+    above.set_ptxt_mod_id(TestModuli::above(n).id());
     assert_decrypt_refused(
         module,
         0,

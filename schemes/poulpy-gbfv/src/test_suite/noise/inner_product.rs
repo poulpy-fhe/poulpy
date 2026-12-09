@@ -98,7 +98,7 @@ where
                     .inner_product(&grid, &mut dst, &ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
                     .unwrap();
                 assert!(
-                    dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, &modulus)),
+                    dst.ptxt_mod_id() == Some(modulus.id()),
                     "{context}: must record the grid's modulus"
                 );
                 let prepared = module.prepare_ptxt_mod(&modulus, &layout, TorusPrecision((m.bit_len() + 2) as u32));
@@ -214,7 +214,7 @@ where
     );
     // `X - 2` of characteristic `p`: `M = p^2`, but `t` is not an integer.
     let mut polynomial: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
-    polynomial.set_ptxt_mod(Arc::new(binomial_modulus()));
+    polynomial.set_ptxt_mod_id(binomial_modulus().id());
     refused(
         &mut dst,
         &polynomial,

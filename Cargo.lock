@@ -3522,6 +3522,7 @@ dependencies = [
  "dashu-int",
  "poulpy-core",
  "poulpy-hal",
+ "sha2",
 ]
 
 [[package]]

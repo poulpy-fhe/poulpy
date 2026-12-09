@@ -1,6 +1,6 @@
 //! The GBFV ciphertext prepared as the left operand of ciphertext multiplications.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use poulpy_core::layouts::{Base2K, Degree, GLWEInfos, GLWELayout, LWEInfos, Rank, TorusPrecision};
 use poulpy_hal::{
@@ -11,7 +11,7 @@ use poulpy_hal::{
     },
 };
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, sealed};
+use super::{GBFVInfos, GBFVPlaintextModulusId, GBFVPlaintextModulusPreparedInfos, sealed};
 
 /// A GBFV ciphertext `b` prepared once as the left operand of ciphertext multiplications.
 ///
@@ -27,7 +27,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, 
 /// [`gbfv_left_operand_prepare`](crate::api::GBFVLeftOperandPreparedFactory::gbfv_left_operand_prepare).
 /// [`GBFVLeftOperandPreparedViewMut`] is the same operand carved from an arena.
 pub struct GBFVLeftOperandPrepared<BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     prep: CnvPVecLOwned<BE>,
     layout: GLWELayout,
     t_k: TorusPrecision,
@@ -36,7 +36,7 @@ pub struct GBFVLeftOperandPrepared<BE: Backend> {
 /// A [`GBFVLeftOperandPrepared`] carved from a [`ScratchArena`], for an operand prepared and
 /// multiplied by within one call. The carve also holds the operand of a narrower ciphertext.
 pub struct GBFVLeftOperandPreparedViewMut<'a, BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     prep: CnvPVecLSlot<'a, BE>,
     layout: GLWELayout,
     t_k: TorusPrecision,
@@ -100,7 +100,7 @@ impl<'a, BE: Backend + 'a> GBFVLeftOperandPreparedViewMut<'a, BE> {
     /// When that layout is wider than the one the carve was taken for.
     pub(crate) fn reshape<C: GLWEInfos>(&mut self, ct_infos: &C) {
         self.layout = ct_infos.glwe_layout();
-        self.ptxt_mod = None;
+        self.ptxt_mod_id = None;
         let size: usize = self.scaled_size();
         self.prep
             .reshape(self.layout.n.as_usize(), self.layout.rank.as_usize() + 1, size);
@@ -176,7 +176,7 @@ impl<BE: Backend> GBFVLeftOperandPrepared<BE> {
     {
         let layout: GLWELayout = ct_infos.glwe_layout();
         Self {
-            ptxt_mod: None,
+            ptxt_mod_id: None,
             prep: module.cnv_pvec_left_alloc(
                 layout.n.as_usize(),
                 layout.rank.as_usize() + 1,
@@ -231,7 +231,7 @@ impl<'a, BE: Backend + 'a> ScratchArenaTakeGBFVLeftOperandPrepared<'a, BE> for S
         let (buf, scratch) = self.take_region(BE::cnv_pvec_left_bytes_of(n, cols, size, PrepareHint::Reuse));
         (
             GBFVLeftOperandPreparedViewMut {
-                ptxt_mod: None,
+                ptxt_mod_id: None,
                 prep: CnvPVecLSlot { buf, n, cols, size },
                 layout,
                 t_k: ptxt_mod_infos.t_k(),
@@ -245,14 +245,14 @@ macro_rules! impl_left_operand_infos {
     ($($ty:ident$(<$lt:lifetime>)?),+) => {$(
         impl<$($lt,)? BE: Backend> GBFVInfos for $ty<$($lt,)? BE> {
             /// The plaintext modulus the ciphertext encrypts under, once prepared.
-            fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
-                self.ptxt_mod.as_ref()
+            fn ptxt_mod_id(&self) -> Option<GBFVPlaintextModulusId> {
+                self.ptxt_mod_id
             }
         }
 
         impl<$($lt,)? BE: Backend> sealed::RecordPtxtMod for $ty<$($lt,)? BE> {
-            fn record_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>) {
-                self.ptxt_mod = Some(ptxt_mod);
+            fn record_ptxt_mod_id(&mut self, id: GBFVPlaintextModulusId) {
+                self.ptxt_mod_id = Some(id);
             }
         }
 
@@ -306,7 +306,7 @@ macro_rules! impl_left_operand_infos {
                 f.debug_struct(stringify!($ty))
                     .field("layout", &self.layout)
                     .field("t_k", &self.t_k.as_usize())
-                    .field("prepared", &self.ptxt_mod.is_some())
+                    .field("prepared", &self.ptxt_mod_id.is_some())
                     .finish()
             }
         }

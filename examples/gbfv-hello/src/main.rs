@@ -145,7 +145,7 @@ fn main() -> Result<()> {
     let ct_b = encrypt(&b)?;
     println!(
         "fresh ct: noise budget {:.1} bits",
-        module.gbfv_noise_budget_host(&ct_a, &sk, &mut scratch.borrow())?
+        module.gbfv_noise_budget_host(&ct_a, &t, &sk, &mut scratch.borrow())?
     );
 
     // ── 5. z = (a + b) * b ──────────────────────────────────────────────────
@@ -155,7 +155,7 @@ fn main() -> Result<()> {
     module.gbfv_mul(&mut ct_z, &ct_sum, &ct_b, &t_prepared, &tsk_prepared, &mut scratch.borrow())?;
     println!(
         "after add + mul: noise budget {:.1} bits",
-        module.gbfv_noise_budget_host(&ct_z, &sk, &mut scratch.borrow())?
+        module.gbfv_noise_budget_host(&ct_z, &t, &sk, &mut scratch.borrow())?
     );
 
     // ── 6. decrypt + decode, compare ────────────────────────────────────────

@@ -1,6 +1,6 @@
 //! A polynomial with integer coefficients, precomputed for its homomorphic evaluation.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use dashu_int::IBig;
 use poulpy_core::layouts::{
@@ -11,7 +11,7 @@ use poulpy_hal::{
     layouts::Backend,
 };
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextScaled, GBFVPlaintextScaledBytesOf, GBFVRightOperandPrepared};
+use super::{GBFVInfos, GBFVPlaintextModulusId, GBFVPlaintextScaled, GBFVPlaintextScaledBytesOf, GBFVRightOperandPrepared};
 use crate::layouts::GBFVPlaintextModulusPreparedInfos;
 
 /// One coefficient of a [`GBFVPolynomialBabyStep`], precomputed for the plaintext modulus `t`:
@@ -77,7 +77,7 @@ impl<BE: Backend> GBFVPolynomialBabyStep<BE> {
 /// term. So an evaluation multiplies by the small flattened representative of each
 /// coefficient, and reduces nothing online.
 pub struct GBFVPolynomialPrepared<BE: Backend> {
-    pub(crate) ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    pub(crate) ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     pub(crate) degree: usize,
     pub(crate) log_split: usize,
     pub(crate) parity: Parity,
@@ -188,7 +188,7 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
             })
             .collect();
         Self {
-            ptxt_mod: None,
+            ptxt_mod_id: None,
             degree: polynomial_degree(coeffs),
             log_split: split.log_split,
             parity,
@@ -277,8 +277,8 @@ impl<BE: Backend> GBFVPolynomialPrepared<BE> {
 
 impl<BE: Backend> GBFVInfos for GBFVPolynomialPrepared<BE> {
     /// The plaintext modulus the coefficients are precomputed for, once prepared.
-    fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
-        self.ptxt_mod.as_ref()
+    fn ptxt_mod_id(&self) -> Option<GBFVPlaintextModulusId> {
+        self.ptxt_mod_id
     }
 }
 
@@ -292,7 +292,7 @@ impl<BE: Backend> fmt::Debug for GBFVPolynomialPrepared<BE> {
             .field("parity", &self.parity)
             .field("level_drop", &self.level_drop.as_usize())
             .field("baby_steps", &self.baby_steps.len())
-            .field("prepared", &self.ptxt_mod.is_some())
+            .field("prepared", &self.ptxt_mod_id.is_some())
             .finish()
     }
 }

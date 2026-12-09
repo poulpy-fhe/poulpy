@@ -68,7 +68,7 @@ where
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                 HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
                 module.scaled_trace(subring_n, &mut dst, &ct, &keys, None).unwrap();
-                assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+                assert_eq!(dst.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
                 assert!(dst.noise().is_none(), "{context}: no noise estimate");
                 let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, &sk, base2k);
                 assert_decrypts_to_at(t, &decrypted, &expected, base2k, &context);

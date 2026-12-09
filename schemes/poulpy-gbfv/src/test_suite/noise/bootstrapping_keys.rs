@@ -69,7 +69,7 @@ fn keyswitch_into<BE>(
 {
     let bytes: usize = module.glwe_keyswitch_tmp_bytes(&*dst, a, key);
     with_scratch::<BE, _>(bytes, |scratch| module.glwe_keyswitch(dst, a, &key.to_backend_ref(), scratch));
-    dst.set_ptxt_mod(a.ptxt_mod().expect("the input records a plaintext modulus").clone());
+    dst.set_ptxt_mod_id(a.ptxt_mod_id().expect("the input records a plaintext modulus"));
 }
 
 /// The ring bootstrapping setup of the keys tests: the binomial modulus `X^32 - 2` in the subring of degree

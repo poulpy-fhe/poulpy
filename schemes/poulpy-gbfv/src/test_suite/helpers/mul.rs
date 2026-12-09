@@ -12,8 +12,9 @@ use poulpy_hal::layouts::{Backend, Module};
 use crate::{
     api::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory},
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextModulusPrepared,
-        GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVRightOperandPrepared, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVLeftOperandPrepared, GBFVPlaintextModulus,
+        GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextOwned, GBFVRightOperandPrepared,
+        SetGBFVInfos,
     },
     oep::{GBFVEncryptionImpl, GBFVMulImpl},
     test_suite::helpers::{
@@ -68,7 +69,8 @@ where
     let t_k: usize = ptxt_mod.t_k().as_usize();
     let k: usize = res.k().as_usize();
     let noise: ModelNoise = model.product(a, b, k, model.product_errors(tsk, t_k, operands_k));
-    assert_within_model(model, &noise, k, noise_budget(module, res, sk), context)
+    let t: &GBFVPlaintextModulus = ptxt_mod.ptxt_mod().expect("the plaintext modulus is prepared");
+    assert_within_model(model, &noise, k, noise_budget(module, res, t, sk), context)
 }
 
 /// Multiplications, squares and their preparations of the tests, each on exactly its query, and
@@ -200,7 +202,11 @@ impl<BE: Backend> MulTestOps<BE> for Module<BE> {
             self.gbfv_right_operand_prepare(&mut res, pt, ptxt_mod, scratch)
         })
         .unwrap();
-        assert_eq!(res.ptxt_mod(), ptxt_mod.ptxt_mod(), "the prepared plaintext records t");
+        assert_eq!(
+            res.ptxt_mod_id(),
+            ptxt_mod.ptxt_mod().map(|t| t.id()),
+            "the prepared plaintext records t"
+        );
         res
     }
 
@@ -272,7 +278,7 @@ impl<BE: Backend> MulTestOps<BE> for Module<BE> {
             self.gbfv_left_operand_prepare(&mut res, a, ptxt_mod, scratch)
         })
         .unwrap();
-        assert_eq!(res.ptxt_mod(), a.ptxt_mod(), "the prepared ciphertext records t");
+        assert_eq!(res.ptxt_mod_id(), a.ptxt_mod_id(), "the prepared ciphertext records t");
         res
     }
 
@@ -345,8 +351,8 @@ impl<BE: Backend> MulTestOps<BE> for Module<BE> {
         HostCiphertext::upload_digits::<BE>(&mut res, &HostCiphertext::digits::<BE>(ct));
         GLWEToBackendMut::<BE>::set_canonical(&mut res, GLWEToBackendRef::<BE>::is_canonical(ct));
         GLWEToBackendMut::<BE>::set_noise(&mut res, ct.noise());
-        if let Some(t) = ct.ptxt_mod() {
-            res.set_ptxt_mod(t.clone());
+        if let Some(id) = ct.ptxt_mod_id() {
+            res.set_ptxt_mod_id(id);
         }
         res
     }

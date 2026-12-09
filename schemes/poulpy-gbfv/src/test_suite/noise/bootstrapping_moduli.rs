@@ -1,7 +1,5 @@
 //! The bootstrapping moduli and the switch of a ciphertext between them.
 
-use std::sync::Arc;
-
 use dashu_int::{IBig, UBig};
 use poulpy_core::layouts::{GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::Module;
@@ -129,7 +127,7 @@ where
         let check = |ct: &GBFVCiphertextOwned<BE>, which: GBFVBootstrappingModulus, context: &str| {
             let target: &GBFVPlaintextModulus = moduli.get(which);
             assert!(
-                ct.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, moduli.get(which))),
+                ct.ptxt_mod_id() == Some(moduli.get(which).id()),
                 "{context}: must record the instance of the target"
             );
             assert!(
@@ -186,6 +184,6 @@ where
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
     let other: GBFVBootstrappingModuli<BE> =
         GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), 2, 3).unwrap();
-    ct.set_ptxt_mod(other.t().clone());
+    ct.set_ptxt_mod_id(other.t().id());
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
 }

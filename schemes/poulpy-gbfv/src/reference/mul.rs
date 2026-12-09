@@ -96,7 +96,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_right_operand_prepare";
-        let recorded = check_plaintext_prepare_operands(OP, "prepared", &*res, ptxt_mod.t_layout(), pt, ptxt_mod)?.clone();
+        let recorded = check_plaintext_prepare_operands(OP, "prepared", &*res, ptxt_mod.t_layout(), pt, ptxt_mod)?.id();
         check_scratch(
             OP,
             self.gbfv_right_operand_prepare_tmp_bytes_reference(pt, ptxt_mod),
@@ -105,7 +105,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         let (mut y, mut rest) = scratch.borrow().take_glwe_plaintext_scratch(&ptxt_mod.scaled_layout());
         scale(self, &mut y, pt, ptxt_mod, &mut rest.borrow());
         multiplier_from_message(self, res, &y, ptxt_mod, &mut rest);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -150,14 +150,14 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_right_operand_prepare_scaled";
-        let recorded = check_right_operand_prepare_scaled_operands(OP, &*res, pt, ptxt_mod)?.clone();
+        let recorded = check_right_operand_prepare_scaled_operands(OP, &*res, pt, ptxt_mod)?.id();
         check_scratch(
             OP,
             self.gbfv_right_operand_prepare_scaled_tmp_bytes_reference(ptxt_mod),
             scratch.available(),
         )?;
         multiplier_from_message(self, res, pt, ptxt_mod, scratch);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -195,12 +195,12 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_pt";
-        let recorded = check_mul_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
+        let recorded = check_mul_pt_operands(OP, self.n(), &*res, a, pt)?;
         check_scratch(OP, self.gbfv_mul_pt_tmp_bytes_reference(&*res, a, pt), scratch.available())?;
         // The offset of an integer operand is its width: the product keeps the scale of the ciphertext.
         mul_integer(self, pt.k().as_usize(), res, a, pt, pt.size(), pt.base2k(), scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -319,7 +319,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_mul";
-        let recorded = check_mul_operands(OP, self.n(), &*res, a, b, ptxt_mod)?.clone();
+        let recorded = check_mul_operands(OP, self.n(), &*res, a, b, ptxt_mod)?;
         let key = check_tensor_key(OP, &*res, tsk, ptxt_mod.scaled_by_t_layout(a).k().max(b.k()))?;
         check_scratch(
             OP,
@@ -328,7 +328,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         )?;
         mul(self, res, a, b, ptxt_mod, tsk, scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -438,7 +438,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_square";
-        let recorded = check_mul_operands(OP, self.n(), &*res, a, a, ptxt_mod)?.clone();
+        let recorded = check_mul_operands(OP, self.n(), &*res, a, a, ptxt_mod)?;
         let key = check_tensor_key(OP, &*res, tsk, ptxt_mod.scaled_by_t_layout(a).k().max(a.k()))?;
         check_scratch(
             OP,
@@ -447,7 +447,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         )?;
         mul(self, res, a, a, ptxt_mod, tsk, scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -552,7 +552,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
             + Sized,
     {
         const OP: &str = "gbfv_left_operand_prepare";
-        let recorded = check_left_operand_prepare_operands(OP, self.n(), &*res, a, ptxt_mod)?.clone();
+        let recorded = check_left_operand_prepare_operands(OP, self.n(), &*res, a, ptxt_mod)?;
         check_scratch(
             OP,
             self.gbfv_left_operand_prepare_tmp_bytes_reference(a, ptxt_mod),
@@ -562,7 +562,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         scale_by_t(self, &mut scaled, a, ptxt_mod, &mut rest.borrow());
         let scaled_k: usize = scaled.k().as_usize();
         glwe_left_operand_prepare(self, res, &scaled, scaled_k, &mut rest);
-        res.record_ptxt_mod(recorded);
+        res.record_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -615,7 +615,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEPreparedTensoring<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_mul_prepared";
-        let recorded = check_mul_prepared_operands::<BE, _, _, _>(OP, self.n(), &*res, a, b)?.clone();
+        let recorded = check_mul_prepared_operands::<BE, _, _, _>(OP, self.n(), &*res, a, b)?;
         let key = check_tensor_key(OP, &*res, tsk, b.scaled_k().max(a.k()))?;
         check_scratch(
             OP,
@@ -624,7 +624,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         )?;
         mul_prepared(self, res, a, b, tsk, scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 

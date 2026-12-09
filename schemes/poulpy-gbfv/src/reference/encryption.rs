@@ -99,7 +99,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             + GLWEPlaintextBytesOf<BE>
             + Sized,
     {
-        let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod)?.clone();
+        let recorded = check_encryption_operands(self.n(), &*ct, sk, pt, ptxt_mod)?.id();
         let tmp_bytes: usize = self.gbfv_encrypt_sk_tmp_bytes_reference(&*ct, pt, ptxt_mod);
         check_scratch("gbfv encryption", tmp_bytes, scratch.available())?;
         {
@@ -108,7 +108,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             self.glwe_encrypt_sk(ct, &scaled, sk, source_xe, source_xa, &mut rest);
         }
         scratch.wipe(tmp_bytes);
-        ct.set_ptxt_mod(recorded);
+        ct.set_ptxt_mod_id(recorded);
         Ok(())
     }
 

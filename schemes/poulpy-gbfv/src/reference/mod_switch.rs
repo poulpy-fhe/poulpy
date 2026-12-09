@@ -55,11 +55,11 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWECopy<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_mod_switch";
-        let recorded = check_mod_switch_operands(OP, self.n(), &*res, a)?.clone();
+        let recorded = check_mod_switch_operands(OP, self.n(), &*res, a)?;
         check_scratch(OP, self.gbfv_mod_switch_tmp_bytes_reference(&*res, a), scratch.available())?;
         self.glwe_copy(res, a, scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -80,7 +80,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWECopy<BE> + GLWENormalize<BE>,
     {
         const OP: &str = "gbfv_mod_switch_assign";
-        let recorded = check_mod_switch_operands(OP, self.n(), &*res, &*res)?.clone();
+        let recorded = check_mod_switch_operands(OP, self.n(), &*res, &*res)?;
         ensure!(
             k.as_u32() > 0 && k <= res.k(),
             "{OP}: the precision must be positive and at most the ciphertext's"
@@ -94,7 +94,7 @@ pub trait GBFVModSwitchReference<BE: Backend<ZnxWord = i64>> {
         res.set_k(k);
         self.glwe_normalize_assign(res, scratch);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 }

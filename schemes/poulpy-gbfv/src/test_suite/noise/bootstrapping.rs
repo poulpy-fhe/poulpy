@@ -184,8 +184,8 @@ where
     let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(&mut ct, &pt, &t_prepared, boot.sk(), &mut EncryptionSources::new(0xB1));
-    ct.set_ptxt_mod(boot.moduli.t().clone());
-    let before: f64 = noise_budget(module, &ct, boot.sk());
+    ct.set_ptxt_mod_id(boot.moduli.t().id());
+    let before: f64 = noise_budget(module, &ct, boot.moduli.t(), boot.sk());
 
     let input = CiphertextState::of::<BE>(&ct);
     let start = std::time::Instant::now();
@@ -193,11 +193,11 @@ where
     eprintln!("{name}: bootstrapped in {:?}", start.elapsed());
     assert!(CiphertextState::of::<BE>(&ct) == input, "the ciphertext is unchanged");
     assert!(
-        dst.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, boot.moduli.t())),
+        dst.ptxt_mod_id() == Some(boot.moduli.t().id()),
         "the result records the setup's t"
     );
     assert!(dst.noise().is_none(), "no noise estimate");
-    let after: f64 = noise_budget(module, &dst, boot.sk());
+    let after: f64 = noise_budget(module, &dst, boot.moduli.t(), boot.sk());
     eprintln!(
         "{name}: noise budget {before:.1} bits before, {after:.1} bits after, of {}",
         layout.k.as_usize()
@@ -229,7 +229,7 @@ where
         CiphertextState::of::<BE>(&ct) == input,
         "the schedule leaves the ciphertext unchanged"
     );
-    let leveled_after: f64 = noise_budget(module, &leveled_dst, boot.sk());
+    let leveled_after: f64 = noise_budget(module, &leveled_dst, boot.moduli.t(), boot.sk());
     eprintln!(
         "{name}: noise budget {leveled_after:.1} bits after bootstrapping on the schedule, of {}",
         out_k.as_usize()
@@ -262,8 +262,8 @@ where
         let mut noisy: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         HostCiphertext::upload_digits::<BE>(&mut noisy, &digits);
         GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
-        noisy.set_ptxt_mod(boot.moduli.t().clone());
-        let budget: f64 = noise_budget(module, &noisy, boot.sk());
+        noisy.set_ptxt_mod_id(boot.moduli.t().id());
+        let budget: f64 = noise_budget(module, &noisy, boot.moduli.t(), boot.sk());
         let ok: bool = retrieve(&boot, &boot.bootstrap(module, &noisy), &t_prepared) == expected;
         eprintln!(
             "{name}: input noise 2^{level}, budget {budget:.1} bits: {}",
@@ -323,7 +323,7 @@ where
         };
 
     let mut under_p: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
-    under_p.set_ptxt_mod(boot.moduli.p().clone());
+    under_p.set_ptxt_mod_id(boot.moduli.p().id());
     refused(
         &boot,
         &layout,
@@ -363,7 +363,7 @@ where
         GLWELayout { rank: Rank(2), ..layout },
     ] {
         let mut a: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&other);
-        a.set_ptxt_mod(boot.moduli.t().clone());
+        a.set_ptxt_mod_id(boot.moduli.t().id());
         refused(&boot, &layout, &a, 0, shapes);
     }
 
@@ -425,7 +425,7 @@ where
 
     let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
     assert!(
-        out.ptxt_mod().is_some_and(|recorded| Arc::ptr_eq(recorded, boot.moduli.t())),
+        out.ptxt_mod_id() == Some(boot.moduli.t().id()),
         "the result records the setup's t"
     );
     assert!(out.noise().is_none(), "the result carries no noise estimate");
@@ -637,7 +637,7 @@ where
             boot.sk(),
             &mut EncryptionSources::new(0x82),
         );
-        ct.set_ptxt_mod(input.clone());
+        ct.set_ptxt_mod_id(input.id());
 
         for map in boot.prepared.cts_maps() {
             let mut y: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&boot.layout);
@@ -694,7 +694,7 @@ where
             let vector: Vec<UBig> = boot.input(0xC1);
             let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, 0xC2);
             let plain: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
-            let plain_budget: f64 = noise_budget(module, &plain, boot.sk());
+            let plain_budget: f64 = noise_budget(module, &plain, boot.moduli.t(), boot.sk());
             let worst_case: f64 = preset.worst_case_budget(&variant);
             assert!(
                 plain_budget >= worst_case - WORST_CASE_FLOOR_BITS,
@@ -710,7 +710,7 @@ where
             assert!(CiphertextState::of::<BE>(&ct) == input, "{context}: the input is unchanged");
             assert_eq!(out.k(), out_k, "{context}: the destination's precision");
             assert_eq!(boot.slots(module, &out), boot.expected(&vector), "{context}: the slots");
-            let budget: f64 = noise_budget(module, &out, boot.sk());
+            let budget: f64 = noise_budget(module, &out, boot.moduli.t(), boot.sk());
             assert!(
                 Host::fresh_passes(budget, plain_budget, worst_case),
                 "{context}: budget {budget} on the schedule against {plain_budget} without"

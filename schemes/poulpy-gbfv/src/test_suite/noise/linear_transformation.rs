@@ -455,7 +455,7 @@ where
                     let a_before: CiphertextState = CiphertextState::of::<BE>(&ct);
                     module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
                     assert!(CiphertextState::of::<BE>(&ct) == a_before, "{context}: wrote its input");
-                    assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+                    assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
                     assert!(res.noise().is_none(), "{context}: keeps no noise estimate");
                     let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
                     let want: Vec<IBig> = evaluate_linear_transformation_host(&map, message);
@@ -528,7 +528,7 @@ where
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             HostCiphertext::dirty::<BE>(&mut res, 0x5A);
             module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
-            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+            assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
             let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
             // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
             let want: Vec<IBig> = evaluate_linear_transformation_unreduced(&map, &message);
@@ -557,7 +557,7 @@ where
         let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         HostCiphertext::dirty::<BE>(&mut res, 0x5A);
         module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
-        assert_eq!(res.ptxt_mod().map(|t| &**t), Some(&t), "{context}: must record t");
+        assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
         let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, CT_BASE2K);
         let want: Vec<IBig> = evaluate_linear_transformation_unreduced(&map, &message);
         assert_decrypts_to(&t, &got, &t.flatten(&want).unwrap(), &context);
@@ -606,7 +606,7 @@ where
             let mut res: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             HostCiphertext::dirty::<BE>(&mut res, 0x5A);
             module.apply_linear_transformation(&mut res, &ct, &prepared, &keys).unwrap();
-            assert_eq!(res.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+            assert_eq!(res.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
             let got: Vec<IBig> = decrypt(module, &res, &ptxt_mod, &sk, base2k);
             // The clear evaluation modulo `p`, which only `t = p` reduces by, is taken unreduced.
             let want: Vec<IBig> = if *unreduced {

@@ -91,7 +91,7 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
     {
         const OP: &str = "gbfv_inner_product";
-        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, grid, sparse_k)?.clone();
+        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, grid, sparse_k)?;
         let sparse: GLWELayout = layout_at(a, sparse_k);
         check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;
@@ -109,12 +109,12 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
             } else {
                 self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest.borrow());
             }
-            encapsulated.set_ptxt_mod(recorded);
+            encapsulated.set_ptxt_mod_id(recorded);
             self.gbfv_round_to_grid(&mut rounded, &encapsulated, grid, &mut rest)?;
         }
         self.glwe_keyswitch(res, &rounded, sparse_to_dense, &mut rest);
         res.set_noise(None);
-        res.set_ptxt_mod(grid.modulus().clone());
+        res.set_ptxt_mod_id(grid.modulus().id());
         Ok(())
     }
 }

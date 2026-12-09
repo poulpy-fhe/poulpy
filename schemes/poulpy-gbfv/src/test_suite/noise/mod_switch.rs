@@ -6,7 +6,10 @@ use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVModSwitchOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared},
+    layouts::{
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusId,
+        GBFVPlaintextModulusPrepared,
+    },
     oep::{GBFVEncryptionImpl, GBFVModSwitchImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
@@ -51,7 +54,7 @@ where
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
             let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(t, &layout, pt.encoded_k());
             module.encrypt(&mut ct, &pt, &prepared, sk, &mut sources);
-            let fresh: f64 = noise_budget(module, &ct, sk);
+            let fresh: f64 = noise_budget(module, &ct, t, sk);
             let model: NoiseModel = NoiseModel::new(&prepared, &layout, fresh_secret(&ct));
             let noise: ModelNoise = model.fresh(&ct);
             for k in [5 * CT_BASE2K, 5 * CT_BASE2K - 7, 8 * CT_BASE2K, 10 * CT_BASE2K] {
@@ -60,7 +63,7 @@ where
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
                 HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
                 module.mod_switch(&mut dst, &ct, None).unwrap();
-                assert_eq!(dst.ptxt_mod().map(|t| &**t), Some(t), "{context}: must record t");
+                assert_eq!(dst.ptxt_mod_id(), Some(t.id()), "{context}: must record t");
                 assert!(dst.noise().is_none(), "{context}: no noise estimate");
                 let decrypted: Vec<IBig> = decrypt(
                     module,
@@ -86,7 +89,7 @@ where
                         "{context}: in place differs from into a destination"
                     );
                 }
-                let budget: f64 = noise_budget(module, &dst, sk);
+                let budget: f64 = noise_budget(module, &dst, t, sk);
                 assert_within_model(&model, &model.switch(&noise, layout.k.as_usize(), k), k, budget, &context);
                 if k >= 8 * CT_BASE2K {
                     assert!(
@@ -137,8 +140,8 @@ where
     if bytes > 0 {
         refused(&mut dst, &a, Some(bytes - 1), "scratch below its query");
     }
-    let recorded = a.ptxt_mod().unwrap().clone();
-    HostCiphertext::assert_matches_below_floor(module, 8 * CT_BASE2K, 5 * CT_BASE2K, &recorded, OP, |dst, a| {
+    let recorded: GBFVPlaintextModulusId = a.ptxt_mod_id().unwrap();
+    HostCiphertext::assert_matches_below_floor(module, 8 * CT_BASE2K, 5 * CT_BASE2K, recorded, OP, |dst, a| {
         module.mod_switch(dst, a, None)
     });
 

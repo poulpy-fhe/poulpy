@@ -1,7 +1,5 @@
 //! The noise budget of a ciphertext and its refusals.
 
-use std::sync::Arc;
-
 use dashu_int::{IBig, ops::UnsignedAbs};
 use poulpy_core::{
     api::GLWESecretPreparedFactory,
@@ -52,7 +50,7 @@ where
                 module.prepare_ptxt_mod(ptxt_mod, &TestLayouts::ct_at(n, 1, k), pt.encoded_k());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, k));
             module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
-            let budget: f64 = noise_budget(module, &ct, &sk);
+            let budget: f64 = noise_budget(module, &ct, ptxt_mod, &sk);
             let (low, high): (f64, f64) = (k as f64 - norm_1.log2() - 6.0, k as f64 - norm_inf.log2());
             assert!(
                 (low..=high + 1e-9).contains(&budget),
@@ -76,12 +74,13 @@ where
     let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
-    let budget: f64 = noise_budget(module, &ct, &sk);
+    let budget: f64 = noise_budget(module, &ct, &ptxt_mod, &sk);
     assert!(budget < 2.0, "exhausted budget {budget}");
 }
 
 /// The noise budget refuses, before decrypting: a ciphertext recording no plaintext modulus
-/// or one above its ring, a secret of another degree or rank, and an arena below its query.
+/// or another than the one given, a secret of another degree or rank, and an arena below its
+/// query.
 pub fn test_gbfv_noise_budget_host_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
@@ -98,20 +97,20 @@ where
     module.encrypt(&mut ct, &pt, &prepared, &sk, &mut sources);
     let bytes: usize = module.gbfv_noise_budget_host_tmp_bytes(&ct);
     let refuses = |ct: &GBFVCiphertextOwned<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, bytes: usize, message: &str| {
-        let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_noise_budget_host(ct, sk, scratch));
+        let refused = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_noise_budget_host(ct, &ptxt_mod, sk, scratch));
         assert_eq!(refused.unwrap_err().to_string(), message);
     };
 
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     refuses(&fresh, &sk, 0, "gbfv noise budget: ciphertext records no plaintext modulus");
-    let mut above: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    module.encrypt(&mut above, &pt, &prepared, &sk, &mut sources);
-    above.set_ptxt_mod(Arc::new(TestModuli::above(n)));
+    let mut other: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    module.encrypt(&mut other, &pt, &prepared, &sk, &mut sources);
+    other.set_ptxt_mod_id(TestModuli::above(n).id());
     refuses(
-        &above,
+        &other,
         &sk,
         0,
-        "gbfv noise budget: the recorded plaintext modulus must live in the ciphertext ring",
+        "gbfv noise budget: ciphertext records another plaintext modulus",
     );
     let sk_small = module.secret(&TestLayouts::ct(BE::MIN_DEGREE, 1), 1);
     refuses(

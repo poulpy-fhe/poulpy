@@ -62,7 +62,7 @@ where
             let check =
                 |got: &GBFVCiphertextOwned<BE>, prepared: &GBFVPlaintextModulusPrepared<BE>, message: &[IBig], form: &str| {
                     let context: String = format!("rank={rank}, base2k={base2k}, t={:?}, {form}", ptxt_mod.ptxt_mod());
-                    assert_eq!(got.ptxt_mod().map(|t| &**t), Some(ptxt_mod), "{context}: must record t");
+                    assert_eq!(got.ptxt_mod_id(), Some(ptxt_mod.id()), "{context}: must record t");
                     assert!(got.noise().is_none(), "{context}: keeps no noise estimate");
                     assert_decrypts_to_at(
                         ptxt_mod,

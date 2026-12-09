@@ -67,7 +67,7 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAutomorphism<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_automorphism";
-        let recorded = check_automorphism_operands::<BE, _, _>(OP, self.n(), &*res, a, galois)?.clone();
+        let recorded = check_automorphism_operands::<BE, _, _>(OP, self.n(), &*res, a, galois)?;
         if is_identity(galois, res.n().as_usize()) {
             check_scratch(OP, self.glwe_shift_tmp_bytes(res.max_size()), scratch.available())?;
             self.glwe_lsh(res, a, 0, scratch);
@@ -87,7 +87,7 @@ pub trait GBFVAutomorphismReference<BE: Backend<ZnxWord = i64>> {
             }
         }
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 

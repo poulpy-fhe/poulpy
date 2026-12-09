@@ -170,7 +170,7 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         H: GetAutomorphismKey<BE> + GetTensorKey<BE>,
     {
         const OP: &str = "gbfv_linear_transformation_eval";
-        let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?.clone();
+        let recorded = check_linear_transformation_operands(OP, self.n(), &*res, a, map)?;
         // The keys core looks up, the baby steps covering `a` and the giant ones covering `res`: the
         // arena covers the query at the layout of each, as the query is not monotone in the layout.
         let plan: &LinearTransformationPlan = map.plan();
@@ -201,7 +201,7 @@ pub trait GBFVLinearTransformationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         self.glwe_linear_transformation_baby_steps_prepare(&mut babies, a, keys, &mut rest.borrow());
         self.glwe_linear_transformation_eval_into(map.width().as_usize(), res, &babies, map.transform(), keys, &mut rest);
         res.set_noise(None);
-        res.set_ptxt_mod(recorded);
+        res.set_ptxt_mod_id(recorded);
         Ok(())
     }
 }

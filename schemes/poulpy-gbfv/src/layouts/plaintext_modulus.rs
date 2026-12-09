@@ -8,6 +8,7 @@ use dashu_int::{
     ops::{BitTest, Gcd, RemEuclid, UnsignedAbs},
 };
 use poulpy_core::layouts::TorusPrecision;
+use sha2::{Digest, Sha256};
 
 use super::coeffs::balanced_width;
 use crate::numerics::{centered_rem, log2, negacyclic_mul, norm_and_adjugate};
@@ -27,10 +28,14 @@ use crate::numerics::{centered_rem, log2, negacyclic_mul, norm_and_adjugate};
 /// factor between `characteristic` and all coefficients of `numerator`. The denominator
 /// is then the smallest positive integer in the ideal `(t)`: the characteristic of the
 /// plaintext ring `Z[X]/(X^n + 1, t)`, and of `Z[X]/(X^N + 1, t)`.
+///
+/// The objects under a plaintext modulus record its [`GBFVPlaintextModulusId`], not `t`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GBFVPlaintextModulus {
     /// Coefficients of `t` in its smallest subring, lowest degree first.
     ptxt_mod: Vec<IBig>,
+    /// The identifier of `t`.
+    id: GBFVPlaintextModulusId,
     /// Coefficients of the numerator of `1/t`, in the same subring.
     numerator: Vec<IBig>,
     /// Denominator of `1/t`.
@@ -42,10 +47,110 @@ pub struct GBFVPlaintextModulus {
 /// The most coefficients of `t` its `Debug` prints.
 const DEBUG_COEFFS: usize = 16;
 
+/// The identifier of a [`GBFVPlaintextModulus`], which GBFV ciphertexts and the objects
+/// prepared for a plaintext modulus record in place of `t`: the operations refuse operands that
+/// record different ones, and a ciphertext serializes it.
+///
+/// It holds the degree `n_t` of the smallest subring holding `t`, which the automorphisms and
+/// the scaled trace check, and a digest of `t`: the first 16 bytes of the SHA-256 digest of the
+/// domain tag `poulpy-gbfv/plaintext-modulus/v1`, then `n_t` and the width `w` in bytes of the
+/// coefficients of `t`, each a little-endian `u64`, then its `n_t` coefficients, lowest degree
+/// first, each in `w` bytes of little-endian two's complement, `w` the fewest that hold all of
+/// them. Equal moduli have equal identifiers wherever and whenever they are built, whatever
+/// degree `t` is given at; two different moduli share one with probability about `2^-128`. It
+/// checks that operands belong together, it does not authenticate them: a stream can record any
+/// identifier.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GBFVPlaintextModulusId {
+    n: u32,
+    digest: [u8; GBFVPlaintextModulusId::DIGEST_BYTES],
+}
+
+impl GBFVPlaintextModulusId {
+    /// The size of [`Self::to_bytes`]: the little-endian `u32` degree `n_t`, then the digest.
+    pub const BYTES: usize = 4 + Self::DIGEST_BYTES;
+
+    /// The size of the digest of `t`, in bytes.
+    const DIGEST_BYTES: usize = 16;
+
+    /// The domain tag the digest starts with.
+    const DOMAIN: &'static [u8] = b"poulpy-gbfv/plaintext-modulus/v1";
+
+    /// The identifier of `t`, given by its coefficients in its smallest subring.
+    pub(crate) fn of(ptxt_mod: &[IBig]) -> Self {
+        // Two's complement holds `c` in `bits(|c|) + 1` bits.
+        let width: usize = ptxt_mod
+            .iter()
+            .map(|c| (c.unsigned_abs().bit_len() + 1).div_ceil(8))
+            .max()
+            .unwrap_or(1);
+        let mut digest = Sha256::new();
+        digest.update(Self::DOMAIN);
+        digest.update((ptxt_mod.len() as u64).to_le_bytes());
+        digest.update((width as u64).to_le_bytes());
+        let modulus: IBig = IBig::ONE << (8 * width);
+        for c in ptxt_mod {
+            let wrapped: IBig = if *c < IBig::ZERO { c + &modulus } else { c.clone() };
+            let mut bytes: Vec<u8> = UBig::try_from(wrapped)
+                .expect("a wrapped coefficient is non-negative")
+                .to_le_bytes()
+                .into_vec();
+            bytes.resize(width, 0);
+            digest.update(&bytes);
+        }
+        let mut truncated = [0u8; Self::DIGEST_BYTES];
+        truncated.copy_from_slice(&digest.finalize()[..Self::DIGEST_BYTES]);
+        Self {
+            n: u32::try_from(ptxt_mod.len()).expect("the degree of a plaintext modulus fits in u32"),
+            digest: truncated,
+        }
+    }
+
+    /// The degree `n_t` of the smallest subring `Z[X]/(X^n_t + 1)` holding `t`.
+    pub fn n(self) -> usize {
+        self.n as usize
+    }
+
+    /// The bytes of the identifier: the little-endian `u32` degree `n_t`, then the digest.
+    pub fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0u8; Self::BYTES];
+        bytes[..4].copy_from_slice(&self.n.to_le_bytes());
+        bytes[4..].copy_from_slice(&self.digest);
+        bytes
+    }
+
+    /// The identifier of the bytes `bytes`, as [`Self::to_bytes`] gives them.
+    ///
+    /// # Errors
+    ///
+    /// A degree `n_t` that is not a power of two.
+    pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Result<Self> {
+        let n: u32 = u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+        ensure!(
+            n.is_power_of_two(),
+            "plaintext modulus identifier: the degree must be a power of two"
+        );
+        let mut digest = [0u8; Self::DIGEST_BYTES];
+        digest.copy_from_slice(&bytes[4..]);
+        Ok(Self { n, digest })
+    }
+}
+
+impl fmt::Debug for GBFVPlaintextModulusId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "GBFVPlaintextModulusId(n={}, ", self.n)?;
+        for byte in self.digest {
+            write!(f, "{byte:02x}")?;
+        }
+        write!(f, ")")
+    }
+}
+
 impl fmt::Debug for GBFVPlaintextModulus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GBFVPlaintextModulus")
             .field("n", &self.n())
+            .field("id", &self.id)
             .field("ptxt_mod", &&self.ptxt_mod[..self.n().min(DEBUG_COEFFS)])
             .field("characteristic", &self.characteristic)
             .finish_non_exhaustive()
@@ -111,6 +216,7 @@ impl GBFVPlaintextModulus {
         let numerator: Vec<IBig> = adjugate.iter().map(|c| c / &divisor).collect();
 
         Ok(Self {
+            id: GBFVPlaintextModulusId::of(&ptxt_mod),
             ptxt_mod,
             numerator,
             characteristic,
@@ -121,6 +227,11 @@ impl GBFVPlaintextModulus {
     /// Coefficients of `t` in its smallest subring, lowest degree first.
     pub fn ptxt_mod(&self) -> &[IBig] {
         &self.ptxt_mod
+    }
+
+    /// The identifier of `t`, which the objects under it record.
+    pub fn id(&self) -> GBFVPlaintextModulusId {
+        self.id
     }
 
     /// The square `t^2` of the plaintext modulus, with its inverse, in the smallest subring
@@ -518,5 +629,52 @@ mod tests {
     fn flatten_rejects_non_power_of_two_degree() {
         assert!(binomial_modulus().flatten(&ints(&[1, 2, 3])).is_err());
         assert!(binomial_modulus().flatten(&[]).is_err());
+    }
+
+    /// The identifier of `X - 2` is pinned, so the digest and its encoding cannot drift, and is
+    /// that of `t` in its smallest subring: `X^256 - 2` given at degree 512 is `X - 2` at degree 2.
+    #[test]
+    fn identifier_is_pinned_and_independent_of_the_degree_t_is_given_at() {
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, 1]).unwrap();
+        assert_eq!(
+            format!("{:?}", t.id()),
+            "GBFVPlaintextModulusId(n=2, be28d8643a043409c0586cad7aeb1693)"
+        );
+        assert_eq!(t.id().n(), 2);
+        let mut at_512: Vec<i64> = vec![0; 512];
+        at_512[0] = -2;
+        at_512[256] = 1;
+        assert_eq!(GBFVPlaintextModulus::new(&at_512).unwrap().id(), t.id());
+        assert_eq!(GBFVPlaintextModulus::new(&[-2, 1]).unwrap().id(), t.id(), "rebuilt");
+    }
+
+    /// Moduli that differ by a coefficient, a sign, the subring or a power have different
+    /// identifiers.
+    #[test]
+    fn identifiers_of_different_moduli_differ() {
+        let moduli: [&[i64]; 7] = [&[-2, 1], &[2, 1], &[-2, -1], &[-3, 1], &[-2, 0, 0, 1], &[7], &[-7]];
+        let mut ids: Vec<GBFVPlaintextModulusId> = moduli.iter().map(|t| GBFVPlaintextModulus::new(t).unwrap().id()).collect();
+        ids.push(GBFVPlaintextModulus::new(&[-2, 1]).unwrap().square().unwrap().id());
+        let count: usize = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "two moduli share an identifier");
+    }
+
+    /// The bytes of an identifier round-trip, and a degree that is not a power of two is refused.
+    #[test]
+    fn identifier_bytes_round_trip_and_refuse_a_degree_not_a_power_of_two() {
+        let id: GBFVPlaintextModulusId = GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap().id();
+        assert_eq!(GBFVPlaintextModulusId::from_bytes(id.to_bytes()).unwrap(), id);
+        assert_eq!(id.to_bytes()[..4], 4u32.to_le_bytes());
+        for n in [0u32, 3, 6] {
+            let mut bytes: [u8; GBFVPlaintextModulusId::BYTES] = id.to_bytes();
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            assert_eq!(
+                GBFVPlaintextModulusId::from_bytes(bytes).unwrap_err().to_string(),
+                "plaintext modulus identifier: the degree must be a power of two",
+                "n={n}"
+            );
+        }
     }
 }

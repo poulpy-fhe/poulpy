@@ -49,9 +49,9 @@ use crate::{
         GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{
-        GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingSetup,
-        GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
-        GBFVCiphertextToBackendRef, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
+        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
+        GBFVCiphertextOwned, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVPlaintext,
         layout_at, validation::check_scratch,
     },
@@ -143,6 +143,8 @@ struct Probe<'a, BE: GBFVEncryptionImpl> {
     sk: &'a GLWESecretPrepared<BE::OwnedBuf, BE>,
     keys: &'a GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
     poly_ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
+    /// The four moduli of the setup, which the ciphertexts record by their identifiers.
+    moduli: [&'a GBFVPlaintextModulus; 4],
     measured: Measured,
 }
 
@@ -157,8 +159,11 @@ where
         ct: &C,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        let budget: f64 = self.module.gbfv_noise_budget_host(ct, self.sk, scratch)?;
-        let t: &GBFVPlaintextModulus = ct.ptxt_mod().expect("every step records its plaintext modulus");
+        let t: &GBFVPlaintextModulus = ct
+            .ptxt_mod_id()
+            .and_then(|id| self.moduli.into_iter().find(|t| t.id() == id))
+            .expect("every step records one of the bootstrapping moduli");
+        let budget: f64 = self.module.gbfv_noise_budget_host(ct, t, self.sk, scratch)?;
         let level: f64 = budget + log2_norm(t);
         let measured: &mut Measured = &mut self.measured;
         match point {
@@ -169,7 +174,7 @@ where
                 let (mut square, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(ct);
                 self.module
                     .gbfv_square(&mut square, ct, self.poly_ptxt_mod, self.keys, &mut rest)?;
-                measured.square_growth = budget - self.module.gbfv_noise_budget_host(&square, self.sk, &mut rest)?;
+                measured.square_growth = budget - self.module.gbfv_noise_budget_host(&square, t, self.sk, &mut rest)?;
             }
             GBFVBootstrapPoint::Deferred(_) => measured.deferred.push(level),
         }
@@ -561,6 +566,7 @@ where
                 sk: &secret.sk,
                 keys: &secret.keys,
                 poly_ptxt_mod: prepared.polynomial_ptxt_mod(),
+                moduli: GBFVBootstrappingModulus::ALL.map(|which| &**prepared.moduli().get(which)),
                 measured: Measured::default(),
             };
             gbfv_bootstrap_observed(
@@ -582,7 +588,7 @@ where
                 got.iter().zip(&expected).all(|(got, want)| got % &p == *want),
                 "{OP}: the bootstrapping without a schedule does not decrypt to the expected slots"
             );
-            observer.measured.budget = module.gbfv_noise_budget_host(&out, &secret.sk, &mut rest)?;
+            observer.measured.budget = module.gbfv_noise_budget_host(&out, prepared.moduli().t(), &secret.sk, &mut rest)?;
             Ok(observer.measured)
         };
         // The secrets on the executor's workers, each on its own share of the arena.

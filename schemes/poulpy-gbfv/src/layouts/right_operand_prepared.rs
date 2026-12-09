@@ -1,6 +1,6 @@
 //! The GBFV plaintext prepared as the right operand of a ciphertext multiplication.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use poulpy_core::layouts::{Base2K, Degree, GLWEInfos, GLWEPlaintextLayout, LWEInfos, Rank, TorusPrecision};
 use poulpy_hal::{
@@ -8,7 +8,7 @@ use poulpy_hal::{
     layouts::{Backend, CnvPVecRBackendRef, CnvPVecROwned, CnvPVecRToBackendRef, PrepareHint},
 };
 
-use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
+use super::{GBFVInfos, GBFVPlaintextModulusId, GBFVPlaintextModulusPreparedInfos};
 
 /// A GBFV plaintext reduced modulo the plaintext modulus `t` and prepared as the right operand
 /// of the products of the ciphertexts under `t`.
@@ -26,7 +26,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos};
 /// without a plaintext, and filled on the backend by
 /// [`gbfv_right_operand_prepare`](crate::api::GBFVRightOperandPreparedFactory::gbfv_right_operand_prepare).
 pub struct GBFVRightOperandPrepared<BE: Backend> {
-    ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    ptxt_mod_id: Option<GBFVPlaintextModulusId>,
     prep: CnvPVecROwned<BE>,
     layout: GLWEPlaintextLayout,
 }
@@ -41,7 +41,7 @@ impl<BE: Backend> GBFVRightOperandPrepared<BE> {
     {
         let layout: GLWEPlaintextLayout = infos.t_layout();
         Self {
-            ptxt_mod: None,
+            ptxt_mod_id: None,
             prep: module.cnv_pvec_right_alloc(layout.n.as_usize(), 1, layout.size(), PrepareHint::Reuse),
             layout,
         }
@@ -57,8 +57,8 @@ impl<BE: Backend> GBFVRightOperandPrepared<BE> {
     }
 
     /// Records `t` once the prepared operand holds a plaintext reduced modulo it.
-    pub(crate) fn set_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>) {
-        self.ptxt_mod = Some(ptxt_mod);
+    pub(crate) fn set_ptxt_mod_id(&mut self, id: GBFVPlaintextModulusId) {
+        self.ptxt_mod_id = Some(id);
     }
 
     /// The prepared operand, for the preparation to write.
@@ -74,8 +74,8 @@ impl<BE: Backend> GBFVRightOperandPrepared<BE> {
 
 impl<BE: Backend> GBFVInfos for GBFVRightOperandPrepared<BE> {
     /// The plaintext modulus the plaintext is reduced modulo, once prepared.
-    fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
-        self.ptxt_mod.as_ref()
+    fn ptxt_mod_id(&self) -> Option<GBFVPlaintextModulusId> {
+        self.ptxt_mod_id
     }
 }
 
@@ -115,7 +115,7 @@ impl<BE: Backend> fmt::Debug for GBFVRightOperandPrepared<BE> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GBFVRightOperandPrepared")
             .field("layout", &self.layout)
-            .field("prepared", &self.ptxt_mod.is_some())
+            .field("prepared", &self.ptxt_mod_id.is_some())
             .finish()
     }
 }

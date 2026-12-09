@@ -53,7 +53,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add";
-        let ptxt_mod = check_add_operands(OP, self.n(), &*res, a, b)?.clone();
+        let ptxt_mod = check_add_operands(OP, self.n(), &*res, a, b)?;
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) && res.holds_limbs(b) {
             self.glwe_add_into(res, a, b);
@@ -62,7 +62,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
             self.glwe_lsh_add(res, b, 0, scratch);
         }
         res.set_noise(None);
-        res.set_ptxt_mod(ptxt_mod);
+        res.set_ptxt_mod_id(ptxt_mod);
         Ok(())
     }
 
@@ -121,10 +121,10 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
         const OP: &str = "gbfv_scale_pt";
-        let recorded = check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod)?.clone();
+        let recorded = check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod)?.id();
         check_scratch(OP, self.gbfv_scale_pt_tmp_bytes_reference(pt, ptxt_mod), scratch.available())?;
         scale(self, res, pt, ptxt_mod, scratch);
-        res.record_ptxt_mod(recorded);
+        res.record_ptxt_mod_id(recorded);
         Ok(())
     }
 
@@ -147,7 +147,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Self: ModuleN + GLWEAdd<BE> + GLWEShift<BE>,
     {
         const OP: &str = "gbfv_add_pt";
-        let ptxt_mod = check_add_pt_operands(OP, self.n(), &*res, a, pt)?.clone();
+        let ptxt_mod = check_add_pt_operands(OP, self.n(), &*res, a, pt)?;
         check_scratch(OP, self.gbfv_add_tmp_bytes_reference(&*res), scratch.available())?;
         if res.holds_limbs(a) {
             self.glwe_add_into(res, a, pt);
@@ -156,7 +156,7 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
             self.glwe_add_assign(res, pt);
         }
         res.set_noise(None);
-        res.set_ptxt_mod(ptxt_mod);
+        res.set_ptxt_mod_id(ptxt_mod);
         Ok(())
     }
 

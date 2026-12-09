@@ -28,7 +28,7 @@ pub use left_operand_prepared::{
 pub use linear_transformation::GBFVLinearTransformation;
 pub use linear_transformation_prepared::GBFVLinearTransformationPrepared;
 pub use plaintext::*;
-pub use plaintext_modulus::GBFVPlaintextModulus;
+pub use plaintext_modulus::{GBFVPlaintextModulus, GBFVPlaintextModulusId};
 pub(crate) use plaintext_modulus_prepared::SPARSE_T_MAX_TERMS;
 pub use plaintext_modulus_prepared::{
     GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedInfos, GBFVPlaintextModulusPreparedLayout,
@@ -42,13 +42,12 @@ pub use residues::*;
 pub use right_operand_prepared::GBFVRightOperandPrepared;
 
 pub(crate) mod sealed {
-    use std::sync::Arc;
+    use super::GBFVPlaintextModulusId;
 
-    use super::GBFVPlaintextModulus;
-
-    /// Records `t` once a prepared left operand holds a ciphertext scaled by it, or a scaled
-    /// plaintext a message scaled by its inverse: only the preparation and the scaling do.
+    /// Records the identifier of `t` once a prepared left operand holds a ciphertext scaled by
+    /// it, or a scaled plaintext a message scaled by its inverse: only the preparation and the
+    /// scaling do.
     pub trait RecordPtxtMod {
-        fn record_ptxt_mod(&mut self, ptxt_mod: Arc<GBFVPlaintextModulus>);
+        fn record_ptxt_mod_id(&mut self, id: GBFVPlaintextModulusId);
     }
 }
