@@ -230,7 +230,7 @@ fn multipliers<BE: Backend>(
 /// has no noise estimate and keeps the noise budget of the average-case model of the evaluation
 /// (`polynomial_noise`), at the secret the test drew, within one bit, and the input is left
 /// unchanged.
-pub fn test_gbfv_polynomial_eval_digit_removal<BE>(module: &Module<BE>)
+pub fn test_gbfv_eval_poly_digit_removal<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
@@ -346,7 +346,7 @@ where
 /// another layout than the plaintext modulus, with a multiplier and with a constant term at half
 /// the degree, and an arena below its query, each leaving the destination untouched. Every check
 /// but the arena's runs on an empty arena.
-pub fn test_gbfv_polynomial_eval_rejects_invalid_operands<BE>(module: &Module<BE>)
+pub fn test_gbfv_eval_poly_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
@@ -466,14 +466,14 @@ where
     let poly_other: GBFVPolynomialPrepared<BE> = module
         .prepare_polynomial(&other.f, None, Parity::Odd, &other.prepared)
         .unwrap();
-    let eval_bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(&layout, &case.ct, &poly, &case.prepared, &case.tsk);
+    let eval_bytes: usize = module.gbfv_eval_poly_tmp_bytes(&layout, &case.ct, &poly, &case.prepared, &case.tsk);
     let eval = |dst: &mut GBFVCiphertextOwned<BE>,
                 x: &GBFVCiphertextOwned<BE>,
                 poly: &GBFVPolynomialPrepared<BE>,
                 ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                 bytes: usize| {
         with_scratch::<BE, _>(bytes, |scratch| {
-            module.gbfv_polynomial_eval(dst, x, poly, ptxt_mod, &case.tsk, scratch)
+            module.gbfv_eval_poly(dst, x, poly, ptxt_mod, &case.tsk, scratch)
         })
     };
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
@@ -481,39 +481,36 @@ where
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_eval: the ciphertext records no plaintext modulus",
+        "gbfv_eval_poly: the ciphertext records no plaintext modulus",
         |dst| eval(dst, &fresh, &poly, &case.prepared, 0),
     );
     let mut rank2: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(512, 2, POLY_K));
     CiphertextState::assert_refused::<BE>(
         &mut rank2,
         false,
-        "gbfv_polynomial_eval: ciphertext operand and destination ranks differ",
+        "gbfv_eval_poly: ciphertext operand and destination ranks differ",
         |dst| eval(dst, &case.ct, &poly, &case.prepared, 0),
     );
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_eval_poly: plaintext modulus not prepared", |dst| {
+        eval(dst, &case.ct, &poly, &unprepared, 0)
+    });
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_eval: plaintext modulus not prepared",
-        |dst| eval(dst, &case.ct, &poly, &unprepared, 0),
-    );
-    CiphertextState::assert_refused::<BE>(
-        &mut dst,
-        false,
-        "gbfv_polynomial_eval: plaintext modulus prepared for another ciphertext layout",
+        "gbfv_eval_poly: plaintext modulus prepared for another ciphertext layout",
         |dst| eval(dst, &case.ct, &poly, &elsewhere, 0),
     );
     let prepared_other: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&other_t, &layout, case.prepared.pt_k());
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_eval: the ciphertext records another plaintext modulus than the prepared one",
+        "gbfv_eval_poly: the ciphertext records another plaintext modulus than the prepared one",
         |dst| eval(dst, &case.ct, &poly, &prepared_other, 0),
     );
     CiphertextState::assert_refused::<BE>(
         &mut dst,
         false,
-        "gbfv_polynomial_eval: the polynomial is precomputed for another plaintext modulus",
+        "gbfv_eval_poly: the polynomial is precomputed for another plaintext modulus",
         |dst| eval(dst, &case.ct, &poly_other, &case.prepared, 0),
     );
     // Of the same `t`, prepared at half the degree: its multipliers, and for `g` its constant
@@ -523,11 +520,11 @@ where
         CiphertextState::assert_refused::<BE>(
             &mut dst,
             false,
-            "gbfv_polynomial_eval: the polynomial is prepared for another degree, base2k or width than the plaintext modulus",
+            "gbfv_eval_poly: the polynomial is prepared for another degree, base2k or width than the plaintext modulus",
             |dst| eval(dst, &case.ct, &poly_half, &case.prepared, 0),
         );
     }
-    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_polynomial_eval: scratch below its query", |dst| {
+    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_eval_poly: scratch below its query", |dst| {
         eval(dst, &case.ct, &poly, &case.prepared, eval_bytes - 1)
     });
 }
@@ -542,7 +539,7 @@ where
 /// 0.45 bits (64 draws per modulus and drop), so 1 bit lies over 5 standard deviations of the
 /// average above its mean. The query does not depend on the drop, so an arena sized before the
 /// drop is set serves the evaluation with it.
-pub fn test_gbfv_polynomial_eval_level_drop<BE>(module: &Module<BE>)
+pub fn test_gbfv_eval_poly_level_drop<BE>(module: &Module<BE>)
 where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl + GBFVAddImpl + GBFVMulImpl,
     BE: GBFVPolynomialEvaluationImpl,
@@ -564,13 +561,13 @@ where
                 .prepare_polynomial(&plain.f, Some(&plain.el), Parity::Odd, &plain.prepared)
                 .unwrap();
             assert_eq!(poly.level_drop(), TorusPrecision(0), "no drop by default");
-            let bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk);
+            let bytes: usize = module.gbfv_eval_poly_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk);
             let mut reference: Option<(Vec<UBig>, f64, Vec<Vec<i64>>)> = None;
             for (step, drop) in [0u32, 4, 8].into_iter().enumerate() {
                 let context: String = format!("{label}, draw {draw}, drop {drop}");
                 poly.set_level_drop(TorusPrecision(drop));
                 assert_eq!(
-                    module.gbfv_polynomial_eval_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk),
+                    module.gbfv_eval_poly_tmp_bytes(&ct, &ct, &poly, &plain.prepared, &tsk),
                     bytes,
                     "{context}: the query depends on the drop"
                 );

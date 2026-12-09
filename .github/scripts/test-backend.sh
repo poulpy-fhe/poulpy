@@ -67,7 +67,7 @@ if [[ "$backend" == avx && "$mode" == native && -z "$group" ]]; then
     for test in gbfv_linear_transformation_eval gbfv_linear_transformation_eval_slot_to_coeff \
       gbfv_linear_transformation_encode_host_slot_to_coeff gbfv_bootstrap_steps gbfv_bootstrap_levels \
       gbfv_bootstrap_one_slot gbfv_bootstrap_field_lut_symmetry gbfv_bootstrapping_calibration_one_seed \
-      gbfv_polynomial_eval_level_drop; do
+      gbfv_eval_poly_level_drop; do
       skipped+=("tests::gbfv_tests::$suite::$test")
     done
   done

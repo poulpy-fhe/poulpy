@@ -140,10 +140,9 @@ impl<BE: Backend> PolynomialEvaluationTestOps<BE> for Module<BE> {
         BE: GBFVPolynomialEvaluationImpl,
         Module<BE>: GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
     {
-        with_scratch::<BE, _>(
-            self.gbfv_polynomial_eval_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk),
-            |scratch| self.gbfv_polynomial_eval(dst, x, poly, ptxt_mod, tsk, scratch),
-        )
+        with_scratch::<BE, _>(self.gbfv_eval_poly_tmp_bytes(&*dst, x, poly, ptxt_mod, tsk), |scratch| {
+            self.gbfv_eval_poly(dst, x, poly, ptxt_mod, tsk, scratch)
+        })
     }
 }
 

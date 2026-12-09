@@ -175,7 +175,7 @@ bootstrapping at an `N = 2^14` parameter set of `poulpy-gbfv`, named by the mark
 a schedule and on the schedule preset of the set (`schedule=off`, `schedule=on`), and each step of each on the input the
 bootstrapping computes for it (`step=stc2`, `step=inner_product`, ...): `gbfv_bootstrap`
 (`variant=ring`, `variant=field`), `gbfv_linear_transformation_eval`, `gbfv_inner_product`,
-`gbfv_scaled_trace_assign` and `gbfv_polynomial_eval`. A bootstrapping checks its first call
+`gbfv_scaled_trace_assign` and `gbfv_eval_poly`. A bootstrapping checks its first call
 decrypts to the expected slots and prints its noise budget before timing. It runs under
 `gbfv_criterion_config` (ten samples) from the `gbfv_bootstrapping` binary of every backend crate
 (feature `enable-gbfv`), the NTT backends on `GBFVN14Base2K47Set` and the FFT64 ones on `GBFVN14Base2K17Set`;

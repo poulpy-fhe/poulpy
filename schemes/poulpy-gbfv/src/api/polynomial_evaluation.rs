@@ -23,7 +23,7 @@ use crate::layouts::{
 /// non-zero product `el c_i` is reduced modulo `t` and prepared as a multiplier on the
 /// backend, its flattened representative, or scaled onto the torus as the constant term of a
 /// block. So a constant `el` folds into the evaluation at no online cost.
-/// [`Self::gbfv_polynomial_eval`] then evaluates `f` at a ciphertext `a` by core's factored
+/// [`Self::gbfv_eval_poly`] then evaluates `f` at a ciphertext `a` by core's factored
 /// evaluation of its BSGS program: the powers of `a` it reads, each of depth
 /// `ceil(log2(power))`; each baby step a sum of powers times their precomputed coefficients;
 /// and the giant steps as a binary tree that prepares each giant power once with `t` in it. Its depth is
@@ -53,12 +53,12 @@ use crate::layouts::{
 /// product. On every error `res` is left untouched: the evaluation writes it only by copying
 /// the result into it, after every operation that can refuse.
 pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_polynomial_eval`] for a destination of the layout of
+    /// Scratch of [`Self::gbfv_eval_poly`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the polynomial `poly`, a plaintext
     /// modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus or its
     /// layout) and the tensor key of `tsk`: the powers of `a` the evaluation of `poly` stores
     /// come from the arena.
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
+    fn gbfv_eval_poly_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
         a_infos: &A,
@@ -75,7 +75,7 @@ pub trait GBFVPolynomialEvaluationOps<BE: Backend> {
     /// Computes `res = f(a)`, `f` precomputed for the plaintext modulus of `a` and `ptxt_mod`,
     /// prepared for the layout of `a`, relinearized with `tsk`.
     #[allow(clippy::too_many_arguments)]
-    fn gbfv_polynomial_eval<D, A, H>(
+    fn gbfv_eval_poly<D, A, H>(
         &self,
         res: &mut D,
         a: &A,

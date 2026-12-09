@@ -91,7 +91,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
         P: GBFVPlaintextToBackendRef<BE>,
         Self: GBFVRightOperandPreparedFactory<BE> + GBFVAddOps<BE> + GLWEMulPlain<BE> + GLWEPlaintextBytesOf<BE>;
 
-    /// Scratch of [`Self::gbfv_polynomial_eval_reference`] for a destination of the layout of
+    /// Scratch of [`Self::gbfv_eval_poly_reference`] for a destination of the layout of
     /// `res_infos`, a ciphertext of the layout of `a_infos`, the polynomial `poly`, a plaintext
     /// modulus prepared at the layout of `ptxt_mod_infos` and the tensor key of `tsk`: the copy of
     /// `a` and every power the evaluation of `poly` stores, each carved at the layout of `a`,
@@ -104,7 +104,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// below the precision of `a` or the destination, each read at that layout, as a query grows
     /// with the layouts it reads: a copy at one precision, a giant-step product into its factor,
     /// and a narrowing, a baby step in place. The query does not depend on the drop.
-    fn gbfv_polynomial_eval_tmp_bytes_reference<R, A, M, T>(
+    fn gbfv_eval_poly_tmp_bytes_reference<R, A, M, T>(
         &self,
         res_infos: &R,
         a_infos: &A,
@@ -147,10 +147,10 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// the layout of `a` and narrowed to the power it holds. `res` records `t` and no noise
     /// estimate. The last step of the program copies its result into `res`, which no other step
     /// writes, so an operation refusing leaves `res` untouched. Refuses, before writing, the operands
-    /// [`GBFVPolynomialEvaluationOps::gbfv_polynomial_eval`](crate::api::GBFVPolynomialEvaluationOps::gbfv_polynomial_eval)
+    /// [`GBFVPolynomialEvaluationOps::gbfv_eval_poly`](crate::api::GBFVPolynomialEvaluationOps::gbfv_eval_poly)
     /// documents.
     #[allow(clippy::too_many_arguments)]
-    fn gbfv_polynomial_eval_reference<D, A, H>(
+    fn gbfv_eval_poly_reference<D, A, H>(
         &self,
         res: &mut D,
         a: &A,
@@ -282,7 +282,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         Ok(())
     }
 
-    fn gbfv_polynomial_eval_tmp_bytes_reference<R, A, M, T>(
+    fn gbfv_eval_poly_tmp_bytes_reference<R, A, M, T>(
         &self,
         res_infos: &R,
         a_infos: &A,
@@ -375,7 +375,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             .expect("gbfv polynomial evaluation: scratch size overflows usize")
     }
 
-    fn gbfv_polynomial_eval_reference<D, A, H>(
+    fn gbfv_eval_poly_reference<D, A, H>(
         &self,
         res: &mut D,
         a: &A,
@@ -400,11 +400,11 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             + GLWENormalize<BE>
             + GLWEFactoredEvaluation<BE>,
     {
-        const OP: &str = "gbfv_polynomial_eval";
+        const OP: &str = "gbfv_eval_poly";
         let recorded = check_polynomial_evaluation_operands(OP, self.n(), &*res, a, poly, ptxt_mod)?.clone();
         check_scratch(
             OP,
-            self.gbfv_polynomial_eval_tmp_bytes_reference(&*res, a, poly, ptxt_mod, tsk),
+            self.gbfv_eval_poly_tmp_bytes_reference(&*res, a, poly, ptxt_mod, tsk),
             scratch.available(),
         )?;
         // A prepared polynomial has degree at least 1, so a program.

@@ -295,7 +295,7 @@ where
     }
     let last: GLWELayout = res_infos.glwe_layout();
     let res: GLWELayout = if deferred == 0 { last } else { at(levels.poly_k) };
-    bytes = bytes.max(module.gbfv_polynomial_eval_tmp_bytes(
+    bytes = bytes.max(module.gbfv_eval_poly_tmp_bytes(
         &res,
         &current,
         setup.polynomial(),
@@ -631,7 +631,7 @@ where
         step!(levels.poly_k, false, |out, inp| module.gbfv_mod_switch(out, inp, &mut rest));
     }
     observe!(GBFVBootstrapPoint::PolynomialInput);
-    step!(levels.poly_k, deferred == 0, |out, inp| module.gbfv_polynomial_eval(
+    step!(levels.poly_k, deferred == 0, |out, inp| module.gbfv_eval_poly(
         out,
         inp,
         setup.polynomial(),

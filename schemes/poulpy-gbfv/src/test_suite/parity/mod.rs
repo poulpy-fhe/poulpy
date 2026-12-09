@@ -107,8 +107,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_eval() {
-                $crate::test_suite::parity::test_gbfv_polynomial_eval_parity(
+            fn gbfv_eval_poly() {
+                $crate::test_suite::parity::test_gbfv_eval_poly_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

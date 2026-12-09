@@ -16,7 +16,7 @@ use crate::{
 };
 
 impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Module<BE> {
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
+    fn gbfv_eval_poly_tmp_bytes<R, A, M, T>(
         &self,
         res_infos: &R,
         a_infos: &A,
@@ -30,10 +30,10 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval_tmp_bytes(self, res_infos, a_infos, poly, ptxt_mod_infos, tsk)
+        BE::gbfv_eval_poly_tmp_bytes(self, res_infos, a_infos, poly, ptxt_mod_infos, tsk)
     }
 
-    fn gbfv_polynomial_eval<D, A, H>(
+    fn gbfv_eval_poly<D, A, H>(
         &self,
         res: &mut D,
         a: &A,
@@ -47,7 +47,7 @@ impl<BE: GBFVPolynomialEvaluationImpl> GBFVPolynomialEvaluationOps<BE> for Modul
         A: GBFVCiphertextToBackendRef<BE>,
         H: GetTensorKey<BE> + GGLWEInfos,
     {
-        BE::gbfv_polynomial_eval(self, res, a, poly, ptxt_mod, tsk, scratch)
+        BE::gbfv_eval_poly(self, res, a, poly, ptxt_mod, tsk, scratch)
     }
 }
 

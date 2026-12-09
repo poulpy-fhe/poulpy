@@ -36,9 +36,9 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: Backend<ZnxWord = i64> {
     where
         P: GBFVPlaintextToBackendRef<Self>;
 
-    /// Scratch bound of [`Self::gbfv_polynomial_eval`]; may report less than the reference,
+    /// Scratch bound of [`Self::gbfv_eval_poly`]; may report less than the reference,
     /// never less than the body takes.
-    fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
+    fn gbfv_eval_poly_tmp_bytes<R, A, M, T>(
         module: &Module<Self>,
         res_infos: &R,
         a_infos: &A,
@@ -53,9 +53,9 @@ pub unsafe trait GBFVPolynomialEvaluationImpl: Backend<ZnxWord = i64> {
         T: GGLWEInfos;
 
     /// Reproduces
-    /// [`gbfv_polynomial_eval_reference`](crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_polynomial_eval_reference)
-    /// bit for bit, within [`Self::gbfv_polynomial_eval_tmp_bytes`].
-    fn gbfv_polynomial_eval<D, A, H>(
+    /// [`gbfv_eval_poly_reference`](crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_eval_poly_reference)
+    /// bit for bit, within [`Self::gbfv_eval_poly_tmp_bytes`].
+    fn gbfv_eval_poly<D, A, H>(
         module: &Module<Self>,
         res: &mut D,
         a: &A,
@@ -106,7 +106,7 @@ macro_rules! impl_gbfv_polynomial_evaluation_reference_full {
                 )
             }
 
-            fn gbfv_polynomial_eval_tmp_bytes<R, A, M, T>(
+            fn gbfv_eval_poly_tmp_bytes<R, A, M, T>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
@@ -120,7 +120,7 @@ macro_rules! impl_gbfv_polynomial_evaluation_reference_full {
                 M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
                 T: ::poulpy_core::layouts::GGLWEInfos,
             {
-                $crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_polynomial_eval_tmp_bytes_reference(
+                $crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_eval_poly_tmp_bytes_reference(
                     module,
                     res_infos,
                     a_infos,
@@ -130,7 +130,7 @@ macro_rules! impl_gbfv_polynomial_evaluation_reference_full {
                 )
             }
 
-            fn gbfv_polynomial_eval<D, A, H>(
+            fn gbfv_eval_poly<D, A, H>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut D,
                 a: &A,
@@ -144,7 +144,7 @@ macro_rules! impl_gbfv_polynomial_evaluation_reference_full {
                 A: $crate::layouts::GBFVCiphertextToBackendRef<Self>,
                 H: ::poulpy_core::layouts::GetTensorKey<Self> + ::poulpy_core::layouts::GGLWEInfos,
             {
-                $crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_polynomial_eval_reference(
+                $crate::reference::polynomial_evaluation::GBFVPolynomialEvaluationReference::gbfv_eval_poly_reference(
                     module, res, a, poly, ptxt_mod, tsk, scratch,
                 )
             }

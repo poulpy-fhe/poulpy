@@ -655,9 +655,9 @@ where
             Polynomial => {
                 let tsk = keys.tensor_key();
                 let bytes: usize =
-                    module.gbfv_polynomial_eval_tmp_bytes(&out, input, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk);
+                    module.gbfv_eval_poly_tmp_bytes(&out, input, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk);
                 with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_polynomial_eval(&mut out, input, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk, s)
+                    module.gbfv_eval_poly(&mut out, input, setup.polynomial(), setup.polynomial_ptxt_mod(), tsk, s)
                 })
                 .unwrap();
             }

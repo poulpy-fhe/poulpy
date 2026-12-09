@@ -217,8 +217,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_eval_level_drop() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_eval_level_drop(&module());
+            fn gbfv_eval_poly_level_drop() {
+                noise::polynomial_evaluation::test_gbfv_eval_poly_level_drop(&module());
             }
 
             #[test]
@@ -487,8 +487,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_eval_digit_removal() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_eval_digit_removal(&module());
+            fn gbfv_eval_poly_digit_removal() {
+                noise::polynomial_evaluation::test_gbfv_eval_poly_digit_removal(&module());
             }
 
             #[test]
@@ -497,8 +497,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_polynomial_eval_rejects_invalid_operands() {
-                noise::polynomial_evaluation::test_gbfv_polynomial_eval_rejects_invalid_operands(&module());
+            fn gbfv_eval_poly_rejects_invalid_operands() {
+                noise::polynomial_evaluation::test_gbfv_eval_poly_rejects_invalid_operands(&module());
             }
 
             #[test]

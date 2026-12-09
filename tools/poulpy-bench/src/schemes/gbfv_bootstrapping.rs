@@ -5,7 +5,7 @@
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
 //! (`gbfv_linear_transformation_eval`), the inner product with its grid rounding
 //! (`gbfv_inner_product`), the scaled trace (`gbfv_scaled_trace_assign`) and the polynomial
-//! (`gbfv_polynomial_eval`). The precision and plaintext-modulus switches between the steps
+//! (`gbfv_eval_poly`). The precision and plaintext-modulus switches between the steps
 //! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
 //! on the benchmarked backend ([`OnBackend`]) or, with the secret, keys and encryption on a client
 //! backend and only the work on the benchmarked one timed ([`WithClient`]), and a bootstrapping is
@@ -404,9 +404,9 @@ where
     });
 }
 
-/// `gbfv_polynomial_eval` of the point's digit-extraction polynomial, on the input the
+/// `gbfv_eval_poly` of the point's digit-extraction polynomial, on the input the
 /// bootstrapping computes for it: needs a point whose step is the polynomial.
-pub fn runner_gbfv_polynomial_eval<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+pub fn runner_gbfv_eval_poly<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
@@ -415,10 +415,10 @@ where
     M: Measurement,
 {
     // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
-    timed::<BE, M, _>(bencher, "gbfv_polynomial_eval", params, || {
+    timed::<BE, M, _>(bencher, "gbfv_eval_poly", params, || {
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-        let bytes: usize = module.gbfv_polynomial_eval_tmp_bytes(
+        let bytes: usize = module.gbfv_eval_poly_tmp_bytes(
             &out_layout,
             &input,
             run.setup().polynomial(),
@@ -429,7 +429,7 @@ where
         let mut call = move || {
             let setup = run.setup();
             module
-                .gbfv_polynomial_eval(
+                .gbfv_eval_poly(
                     &mut dst,
                     &input,
                     setup.polynomial(),
@@ -487,8 +487,8 @@ where
         },
         BenchOp {
             layer: "gbfv",
-            name: "gbfv_polynomial_eval",
-            runner: runner_gbfv_polynomial_eval::<BE, B, M>,
+            name: "gbfv_eval_poly",
+            runner: runner_gbfv_eval_poly::<BE, B, M>,
         },
     ]
 }
@@ -502,7 +502,7 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
         Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_transformation_eval",
         Some(InnerProduct) => "gbfv_inner_product",
         Some(ScaledTrace) => "gbfv_scaled_trace_assign",
-        Some(Polynomial) => "gbfv_polynomial_eval",
+        Some(Polynomial) => "gbfv_eval_poly",
         Some(step @ (StcMultiplier | CtsMultiplier)) => panic!("{step} is not a step of the swept sets"),
     }
 }
