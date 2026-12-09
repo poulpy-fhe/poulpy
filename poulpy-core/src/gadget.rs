@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     Base2K, Dnum, GGLWEInfos, GadgetProductOutputSizeParams, LWEInfos, TorusPrecision, digits_aligned,
-    gadget_product_output_size, prepared::GGLWEPreparedBackendRef,
+    gadget_product_guard_limbs, gadget_product_output_size, prepared::GGLWEPreparedBackendRef,
 };
 
 /// Leading limbs of the gadget operand that are known to be zero for an input
@@ -247,6 +247,45 @@ pub fn normalize_input_limb_bound_with_offset(
         offset_bits += in_base2k as i64;
     }
     normalize_input_limb_bound(full_size, res_size, res_base2k, in_base2k, offset_bits as usize)
+}
+
+/// Pairs of operands a sum of ciphertext products may accumulate in the transform domain within the failure target
+/// of its guard limbs ([`cnv_product_terms`]). The guard is sized for this count whatever the number of pairs, so that
+/// a sum's scratch does not depend on it and a sum of one pair equals the single product.
+const CNV_GUARD_PAIRS: usize = 1 << 16;
+
+/// Coefficient products a coefficient of one column of a sum of products of `a_size`-limb operands by `b_size`-limb
+/// operands of degree `n` in the ring `Rg` sums in a limb: `min(a_size, b_size)` limb pairs per product, two of them for
+/// a cross column `a[i] * b[j] + a[j] * b[i]`, each a ring product of weight `Rg::product_moments(n).weight`, over up
+/// to `2^16` products. A single product counts as such a sum, and a longer sum exceeds the `2^-128` failure target of
+/// its guard limbs, as a caller obligation.
+pub fn cnv_product_terms<Rg: Ring>(n: usize, a_size: usize, b_size: usize) -> usize {
+    let weight = Rg::product_moments(n).weight.ceil() as usize;
+    weight
+        .saturating_mul(2)
+        .saturating_mul(a_size.min(b_size).max(1))
+        .saturating_mul(CNV_GUARD_PAIRS)
+}
+
+/// Limbs of a product of `full_size` limbs a normalization into `res_size` limbs reads: those
+/// [`normalize_input_limb_bound_with_offset`] covers and the guard limbs of `docs/guides/base2k-failure-probability.md`
+/// for `product_terms` accumulated coefficient products ([`cnv_product_terms`]), at most `full_size`. The limbs below
+/// are never computed: the guard keeps their carry `δ` under half a unit of the last covered limb with failure at most
+/// `2^-128`. The normalization rounds the window, with ties to even: that is the correct rounding of the whole product
+/// except within `|δ|` of a midpoint, and it lies within `1/2 + |δ|` units of the last covered limb of the whole
+/// product. A product the covered limbs already hold whole reads the same limbs as without the guard, and is rounded
+/// correctly.
+pub fn normalize_input_limb_bound_guarded(
+    full_size: usize,
+    res_size: usize,
+    res_base2k: usize,
+    in_base2k: usize,
+    res_offset: i64,
+    product_terms: usize,
+) -> usize {
+    let covered = normalize_input_limb_bound_with_offset(full_size, res_size, res_base2k, in_base2k, res_offset);
+    let guard = gadget_product_guard_limbs(Base2K(in_base2k as u32), product_terms);
+    full_size.min(covered.saturating_add(guard))
 }
 
 /// Writes the plaintext of gadget row `row`, `pt[pt_col] * 2^-(k_offset + (row + 1) * k_digit)`,

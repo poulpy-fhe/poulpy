@@ -1683,6 +1683,7 @@ pub fn test_glwe_linear_transformation_ciphertext_diagonals<BE: crate::test_suit
                 k,
                 false,
                 size * base2k,
+                false,
                 k,
             )
         };
