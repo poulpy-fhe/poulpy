@@ -70,8 +70,8 @@ impl<BE: Backend> AddTestOps<BE> for Module<BE> {
     {
         let mut res: GBFVPlaintextScaled<BE> = self.gbfv_plaintext_scaled_alloc_from_infos(ptxt_mod);
         let pt_before: Vec<IBig> = HostPlaintext::download::<BE>(pt);
-        with_scratch::<BE, _>(self.gbfv_plaintext_scale_tmp_bytes(pt, ptxt_mod), |scratch| {
-            self.gbfv_plaintext_scale(&mut res, pt, ptxt_mod, scratch)
+        with_scratch::<BE, _>(self.gbfv_scale_pt_tmp_bytes(pt, ptxt_mod), |scratch| {
+            self.gbfv_scale_pt(&mut res, pt, ptxt_mod, scratch)
         })
         .unwrap();
         assert!(

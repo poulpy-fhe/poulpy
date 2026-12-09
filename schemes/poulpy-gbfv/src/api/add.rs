@@ -23,7 +23,7 @@ use crate::layouts::{
 ///
 /// A plaintext `pt`, an integer polynomial, is added as the message `pt / t`: the product
 /// `round_k(pt tau)` by the inverse `tau` of `t` on the torus, exactly as encryption adds it
-/// to a zero encryption. [`Self::gbfv_plaintext_scale`] computes it once, on the backend,
+/// to a zero encryption. [`Self::gbfv_scale_pt`] computes it once, on the backend,
 /// into a [`GBFVPlaintextScaled`] for one ciphertext layout, and each plaintext addition
 /// adds that torus plaintext to the body of the ciphertext limb by limb. As
 /// `(pt + t q) / t = pt / t + q`, `pt` needs no reduction modulo `t`; it may be of a degree
@@ -79,7 +79,7 @@ pub trait GBFVAddOps<BE: Backend> {
     where
         D: GBFVCiphertextToBackendMut<BE>;
 
-    /// Scratch of [`Self::gbfv_plaintext_scale`] for a plaintext of the layout of `pt_infos`
+    /// Scratch of [`Self::gbfv_scale_pt`] for a plaintext of the layout of `pt_infos`
     /// and a plaintext modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext
     /// modulus or its layout).
     ///
@@ -87,7 +87,7 @@ pub trait GBFVAddOps<BE: Backend> {
     ///
     /// As the core product it sizes, when `pt_infos` has another `base2k` than
     /// `ptxt_mod_infos` or a degree that does not embed into the ciphertext degree.
-    fn gbfv_plaintext_scale_tmp_bytes<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
+    fn gbfv_scale_pt_tmp_bytes<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         P: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos;
@@ -98,7 +98,7 @@ pub trait GBFVAddOps<BE: Backend> {
     /// dividing the ciphertext degree, standing for its embedding `X -> X^(N/n)`. `res`, a
     /// [`GBFVPlaintextScaled`] or one carved from an arena
     /// ([`GBFVPlaintextScaledViewMut`](crate::layouts::GBFVPlaintextScaledViewMut)), records `t`.
-    fn gbfv_plaintext_scale<R, P>(
+    fn gbfv_scale_pt<R, P>(
         &self,
         res: &mut R,
         pt: &P,

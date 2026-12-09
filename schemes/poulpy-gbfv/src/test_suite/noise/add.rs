@@ -359,14 +359,14 @@ where
     let prepared_narrow: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&ptxt_mod, &narrow, pt.encoded_k());
 
     // Scaling.
-    let scale_bytes: usize = module.gbfv_plaintext_scale_tmp_bytes(&pt, &prepared);
+    let scale_bytes: usize = module.gbfv_scale_pt_tmp_bytes(&pt, &prepared);
     let assert_scale_refused = |res: &mut GBFVPlaintextScaled<BE>,
                                 pt: &GBFVPlaintextOwned<BE>,
                                 ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
                                 bytes: usize,
                                 message: &str| {
         let before = HostPlaintext::scaled_state::<BE>(res);
-        let err = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_plaintext_scale(res, pt, ptxt_mod, scratch)).unwrap_err();
+        let err = with_scratch::<BE, _>(bytes, |scratch| module.gbfv_scale_pt(res, pt, ptxt_mod, scratch)).unwrap_err();
         assert_eq!(err.to_string(), message);
         assert!(
             HostPlaintext::scaled_state::<BE>(res) == before,
@@ -378,20 +378,14 @@ where
     let mut res: GBFVPlaintextScaled<BE> = module.scale_plaintext(&other, &prepared);
     let unprepared: GBFVPlaintextModulusPrepared<BE> =
         module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&ptxt_mod.prepared_layout(&layout, pt.encoded_k()));
-    assert_scale_refused(
-        &mut res,
-        &pt,
-        &unprepared,
-        0,
-        "gbfv_plaintext_scale: plaintext modulus not prepared",
-    );
+    assert_scale_refused(&mut res, &pt, &unprepared, 0, "gbfv_scale_pt: plaintext modulus not prepared");
     let wide_pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 2, 52), CT_BASE2K);
     assert_scale_refused(
         &mut res,
         &wide_pt,
         &prepared,
         0,
-        "gbfv_plaintext_scale: plaintext wider than the plaintext modulus is prepared for",
+        "gbfv_scale_pt: plaintext wider than the plaintext modulus is prepared for",
     );
     let pt50: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(n, 1, 20), BASE2K[1]);
     assert_scale_refused(
@@ -399,7 +393,7 @@ where
         &pt50,
         &prepared,
         0,
-        "gbfv_plaintext_scale: plaintext and ciphertext base2k differ",
+        "gbfv_scale_pt: plaintext and ciphertext base2k differ",
     );
     let mut res_narrow: GBFVPlaintextScaled<BE> = module.scale_plaintext(&other, &prepared_narrow);
     assert_scale_refused(
@@ -407,14 +401,14 @@ where
         &pt,
         &prepared,
         0,
-        "gbfv_plaintext_scale: scaled plaintext allocated for another layout than the plaintext modulus serves",
+        "gbfv_scale_pt: scaled plaintext allocated for another layout than the plaintext modulus serves",
     );
     assert_scale_refused(
         &mut res,
         &pt,
         &prepared,
         scale_bytes - 1,
-        "gbfv_plaintext_scale: scratch below its query",
+        "gbfv_scale_pt: scratch below its query",
     );
 
     // Addition.

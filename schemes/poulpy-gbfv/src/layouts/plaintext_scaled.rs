@@ -24,7 +24,7 @@ use super::{GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos, 
 /// Allocated by
 /// [`gbfv_plaintext_scaled_alloc_from_infos`](GBFVPlaintextScaledAlloc::gbfv_plaintext_scaled_alloc_from_infos)
 /// without a plaintext, and filled on the backend by
-/// [`gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale).
+/// [`gbfv_scale_pt`](crate::api::GBFVAddOps::gbfv_scale_pt).
 /// [`GBFVPlaintextScaledViewMut`] is the same plaintext carved from an arena.
 pub struct GBFVPlaintextScaled<BE: Backend> {
     ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,

@@ -67,7 +67,7 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
     /// Precomputes `el f(x) = sum_i (el coeffs[i]) x^i` into `res`, allocated for `coeffs`, for its
     /// evaluation under the plaintext modulus of `ptxt_mod`, `el = 1` when absent, on the backend.
     /// Its coefficients are split into baby steps of `2^log_split` powers. `el` is scaled once onto
-    /// the torus with `gbfv_plaintext_scale`, `y_el = round_k(el tau)`, the message `el / t` as
+    /// the torus with `gbfv_scale_pt`, `y_el = round_k(el tau)`, the message `el / t` as
     /// encryption scales it, `1` and every non-zero coefficient uploaded into the arena in one
     /// transfer beforehand. For each non-zero coefficient `c`, its message `y_c = c y_el`,
     /// `c el / t` on the torus, is the core `glwe_mul_plain` of `y_el` by `c`, staged as a constant
@@ -196,10 +196,9 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         staged
             .zip(coefficients)
             .and_then(|(staged, coefficients)| {
-                staged.checked_add(message)?.checked_add(
-                    self.gbfv_plaintext_scale_tmp_bytes(&element, ptxt_mod_infos)
-                        .max(coefficients),
-                )
+                staged
+                    .checked_add(message)?
+                    .checked_add(self.gbfv_scale_pt_tmp_bytes(&element, ptxt_mod_infos).max(coefficients))
             })
             .expect("gbfv polynomial preparation: scratch size overflows usize")
     }
@@ -248,11 +247,11 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         // `y_el = round_k(el tau)`, `el = 1` when absent, staged in the arena.
         let (mut y_el, mut scratch) = scratch.take_gbfv_plaintext_scaled_scratch(ptxt_mod);
         match el {
-            Some(el) => self.gbfv_plaintext_scale(&mut y_el, el, ptxt_mod, &mut scratch)?,
+            Some(el) => self.gbfv_scale_pt(&mut y_el, el, ptxt_mod, &mut scratch)?,
             None => {
                 let (one, rest) = staged.take_gbfv_plaintext_scratch(element.n, element.base2k, element.k);
                 staged = rest;
-                self.gbfv_plaintext_scale(&mut y_el, &one, ptxt_mod, &mut scratch)?;
+                self.gbfv_scale_pt(&mut y_el, &one, ptxt_mod, &mut scratch)?;
             }
         }
 

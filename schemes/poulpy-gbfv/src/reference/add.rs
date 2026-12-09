@@ -89,10 +89,10 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         Ok(())
     }
 
-    /// Scratch of [`Self::gbfv_plaintext_scale_reference`] for a plaintext of the layout of
+    /// Scratch of [`Self::gbfv_scale_pt_reference`] for a plaintext of the layout of
     /// `pt_infos` through a plaintext modulus prepared at the layout of `ptxt_mod_infos`: the
     /// product by the inverse of `t`.
-    fn gbfv_plaintext_scale_tmp_bytes_reference<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
+    fn gbfv_scale_pt_tmp_bytes_reference<P, M>(&self, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         P: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos,
@@ -106,9 +106,9 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
     /// plaintext by the prepared inverse of `t` that encryption adds to a zero encryption,
     /// normalized at the precision `k` of that layout; `res` records `t`. Refuses, before
     /// writing, the operands
-    /// [`GBFVAddOps::gbfv_plaintext_scale`](crate::api::GBFVAddOps::gbfv_plaintext_scale)
+    /// [`GBFVAddOps::gbfv_scale_pt`](crate::api::GBFVAddOps::gbfv_scale_pt)
     /// documents.
-    fn gbfv_plaintext_scale_reference<R, P>(
+    fn gbfv_scale_pt_reference<R, P>(
         &self,
         res: &mut R,
         pt: &P,
@@ -120,13 +120,9 @@ pub trait GBFVAddReference<BE: Backend<ZnxWord = i64>> {
         P: GBFVPlaintextToBackendRef<BE>,
         Self: GLWEMulPreparedPlainSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE> + Sized,
     {
-        const OP: &str = "gbfv_plaintext_scale";
+        const OP: &str = "gbfv_scale_pt";
         let recorded = check_plaintext_prepare_operands(OP, "scaled", &*res, ptxt_mod.scaled_layout(), pt, ptxt_mod)?.clone();
-        check_scratch(
-            OP,
-            self.gbfv_plaintext_scale_tmp_bytes_reference(pt, ptxt_mod),
-            scratch.available(),
-        )?;
+        check_scratch(OP, self.gbfv_scale_pt_tmp_bytes_reference(pt, ptxt_mod), scratch.available())?;
         scale(self, res, pt, ptxt_mod, scratch);
         res.record_ptxt_mod(recorded);
         Ok(())

@@ -341,7 +341,7 @@ where
 
 /// Preparing a scaled plaintext is the last step of preparing a plaintext: for every test
 /// modulus and a plaintext at the ciphertext degree and one of a quarter of it, unreduced on 52
-/// bits, scaling it with `gbfv_plaintext_scale` and preparing the scaled plaintext gives the
+/// bits, scaling it with `gbfv_scale_pt` and preparing the scaled plaintext gives the
 /// multiplier `gbfv_right_operand_prepare` gives, digit for digit in the products, and records `t`;
 /// so do both steps through a scaled plaintext carved from the arena, which records `t`.
 /// It refuses, before writing: a plaintext modulus not prepared, a plaintext not scaled,
@@ -390,11 +390,11 @@ where
             let mut from_view: GBFVRightOperandPrepared<BE> = module.gbfv_right_operand_prepared_alloc_from_infos(&prepared);
             let carved: usize = BE::scratch_aligned(module.gbfv_plaintext_scaled_bytes_of_from_infos(&prepared));
             let steps: usize = module
-                .gbfv_plaintext_scale_tmp_bytes(&pt_b, &prepared)
+                .gbfv_scale_pt_tmp_bytes(&pt_b, &prepared)
                 .max(module.gbfv_right_operand_prepare_scaled_tmp_bytes(&prepared));
             with_scratch::<BE, _>(carved + steps, |scratch| -> Result<()> {
                 let (mut scaled, mut rest) = scratch.borrow().take_gbfv_plaintext_scaled_scratch(&prepared);
-                module.gbfv_plaintext_scale(&mut scaled, &pt_b, &prepared, &mut rest)?;
+                module.gbfv_scale_pt(&mut scaled, &pt_b, &prepared, &mut rest)?;
                 assert_eq!(
                     scaled.ptxt_mod(),
                     prepared.ptxt_mod(),

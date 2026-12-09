@@ -39,17 +39,17 @@ pub unsafe trait GBFVAddImpl: Backend<ZnxWord = i64> {
         D: GBFVCiphertextToBackendMut<Self>,
         A: GBFVCiphertextToBackendRef<Self>;
 
-    /// Scratch bound of [`Self::gbfv_plaintext_scale`]; may report less than the reference,
+    /// Scratch bound of [`Self::gbfv_scale_pt`]; may report less than the reference,
     /// never less than the body takes.
-    fn gbfv_plaintext_scale_tmp_bytes<P, M>(module: &Module<Self>, pt_infos: &P, ptxt_mod_infos: &M) -> usize
+    fn gbfv_scale_pt_tmp_bytes<P, M>(module: &Module<Self>, pt_infos: &P, ptxt_mod_infos: &M) -> usize
     where
         P: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos;
 
     /// Reproduces
-    /// [`gbfv_plaintext_scale_reference`](crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference)
-    /// bit for bit, within [`Self::gbfv_plaintext_scale_tmp_bytes`].
-    fn gbfv_plaintext_scale<R, P>(
+    /// [`gbfv_scale_pt_reference`](crate::reference::add::GBFVAddReference::gbfv_scale_pt_reference)
+    /// bit for bit, within [`Self::gbfv_scale_pt_tmp_bytes`].
+    fn gbfv_scale_pt<R, P>(
         module: &Module<Self>,
         res: &mut R,
         pt: &P,
@@ -127,7 +127,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 $crate::reference::add::GBFVAddReference::gbfv_add_assign_reference(module, res, a, scratch)
             }
 
-            fn gbfv_plaintext_scale_tmp_bytes<P, M>(
+            fn gbfv_scale_pt_tmp_bytes<P, M>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 pt_infos: &P,
                 ptxt_mod_infos: &M,
@@ -136,14 +136,10 @@ macro_rules! impl_gbfv_add_reference_full {
                 P: ::poulpy_core::layouts::GLWEInfos,
                 M: $crate::layouts::GBFVPlaintextModulusPreparedInfos,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_tmp_bytes_reference(
-                    module,
-                    pt_infos,
-                    ptxt_mod_infos,
-                )
+                $crate::reference::add::GBFVAddReference::gbfv_scale_pt_tmp_bytes_reference(module, pt_infos, ptxt_mod_infos)
             }
 
-            fn gbfv_plaintext_scale<R, P>(
+            fn gbfv_scale_pt<R, P>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut R,
                 pt: &P,
@@ -154,7 +150,7 @@ macro_rules! impl_gbfv_add_reference_full {
                 R: $crate::layouts::GBFVPlaintextScaledToBackendMut<Self>,
                 P: $crate::layouts::GBFVPlaintextToBackendRef<Self>,
             {
-                $crate::reference::add::GBFVAddReference::gbfv_plaintext_scale_reference(module, res, pt, ptxt_mod, scratch)
+                $crate::reference::add::GBFVAddReference::gbfv_scale_pt_reference(module, res, pt, ptxt_mod, scratch)
             }
 
             fn gbfv_add_pt<D, A>(
