@@ -1,6 +1,5 @@
 //! Reference inner product of GBFV bootstrapping, composed of the core key switch and the GBFV
-//! grid rounding: the sparse-secret encapsulation around the rounding to the grid of `p` or
-//! `p^2`.
+//! mod raise: the sparse-secret encapsulation around the mod raise to `p` or `p^2`.
 //!
 //! A key switch rewrites the mask of a ciphertext from one secret to another and leaves its
 //! phase, so the message `m / t`, in place: both switches are the core key switch, on the
@@ -18,10 +17,10 @@ use poulpy_hal::{
 };
 
 use crate::{
-    api::GBFVGridOps,
+    api::GBFVModRaiseOps,
     layouts::{
-        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
-        layout_at,
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared, ScratchArenaTakeGBFVCiphertext,
+        SetGBFVInfos, layout_at,
         validation::{check_inner_product_operands, check_keyswitch_key, check_scratch},
     },
 };
@@ -39,7 +38,7 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
         sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dense_to_sparse_infos: &K1,
         sparse_to_dense_infos: &K2,
     ) -> usize
@@ -48,14 +47,14 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
         A: GLWEInfos,
         K1: GGLWEInfos,
         K2: GGLWEInfos,
-        Self: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
+        Self: GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVModRaiseOps<BE>,
     {
         let sparse: GLWELayout = layout_at(a_infos, sparse_k);
         let encapsulated: usize = self
             .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse_infos)
             .max(self.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse_infos))
             .max(self.glwe_shift_tmp_bytes(sparse.max_size()))
-            .max(self.gbfv_round_to_grid_tmp_bytes(res_infos, &sparse, grid));
+            .max(self.gbfv_mod_raise_tmp_bytes(res_infos, &sparse, mod_raise));
         BE::scratch_aligned(self.glwe_bytes_of_from_infos(&sparse))
             .checked_add(encapsulated)
             .map(|rounding| rounding.max(self.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense_infos)))
@@ -66,12 +65,11 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
     /// Writes the inner product of `a` into `res`: the core `glwe_keyswitch` of `a` with
     /// `dense_to_sparse` into a sparse ciphertext of precision `sparse_k` carved from the arena
     /// (when it is narrower than `a`, `a` is first normalized into it by `glwe_lsh` with a zero
-    /// shift and switched in place, so the key covers the narrower width), its rounding to the
-    /// grid with [`GBFVGridOps::gbfv_round_to_grid`] into a ciphertext carved at the layout of
-    /// `res`, and the core `glwe_keyswitch` of it into `res` with `sparse_to_dense`. `res`
-    /// records, after that last write, the modulus of the grid and no noise estimate. Every step
-    /// is checked first, so that none refuses after the first write: it refuses, before writing,
-    /// the operands
+    /// shift and switched in place, so the key covers the narrower width), its mod raise with
+    /// [`GBFVModRaiseOps::gbfv_mod_raise`] into a ciphertext carved at the layout of `res`, and the
+    /// core `glwe_keyswitch` of it into `res` with `sparse_to_dense`. `res` records, after that
+    /// last write, the modulus of the mod raise and no noise estimate. Every step is checked first,
+    /// so that none refuses after the first write: it refuses, before writing, the operands
     /// [`GBFVInnerProductOps::gbfv_inner_product`](crate::api::GBFVInnerProductOps::gbfv_inner_product)
     /// documents.
     #[allow(clippy::too_many_arguments)]
@@ -80,7 +78,7 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
         sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
         sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -88,16 +86,16 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
-        Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVGridOps<BE>,
+        Self: ModuleN + GLWEKeyswitch<BE> + GLWEShift<BE> + GLWEBytesOf<BE> + GBFVModRaiseOps<BE>,
     {
         const OP: &str = "gbfv_inner_product";
-        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, grid, sparse_k)?;
+        let recorded = check_inner_product_operands(OP, self.n(), &*res, a, mod_raise, sparse_k)?;
         let sparse: GLWELayout = layout_at(a, sparse_k);
         check_keyswitch_key(OP, &sparse, dense_to_sparse, a.k().min(sparse_k))?;
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;
         check_scratch(
             OP,
-            self.gbfv_inner_product_tmp_bytes_reference(sparse_k, &*res, a, grid, dense_to_sparse, sparse_to_dense),
+            self.gbfv_inner_product_tmp_bytes_reference(sparse_k, &*res, a, mod_raise, dense_to_sparse, sparse_to_dense),
             scratch.available(),
         )?;
         let (mut rounded, mut rest) = scratch.borrow().take_gbfv_ciphertext_scratch(&res.glwe_layout());
@@ -110,11 +108,11 @@ pub trait GBFVInnerProductReference<BE: Backend<ZnxWord = i64>> {
                 self.glwe_keyswitch(&mut encapsulated, a, dense_to_sparse, &mut rest.borrow());
             }
             encapsulated.set_ptxt_mod_id(recorded);
-            self.gbfv_round_to_grid(&mut rounded, &encapsulated, grid, &mut rest)?;
+            self.gbfv_mod_raise(&mut rounded, &encapsulated, mod_raise, &mut rest)?;
         }
         self.glwe_keyswitch(res, &rounded, sparse_to_dense, &mut rest);
         res.set_noise(None);
-        res.set_ptxt_mod_id(grid.modulus().id());
+        res.set_ptxt_mod_id(mod_raise.modulus().id());
         Ok(())
     }
 }

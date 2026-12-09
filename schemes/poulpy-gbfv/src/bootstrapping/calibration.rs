@@ -402,17 +402,17 @@ where
     /// - each CoeffToSlot stage and each deferred SlotToCoeff stage, below the noise of its output;
     /// - the polynomial, below the noise of its input, at most the precision of that input;
     /// - the leading precision, no lower than the whole limbs covering the sparse precision the
-    ///   inner product reads, below the rounding of the inner product to its grid of `M`, `p^2`
-    ///   for ring bootstrapping and `p` for field bootstrapping, of variance `(1 + h) / (12 M^2)`
-    ///   per coefficient against the sparse secret of weight `h`. Each secret's ciphertext is
-    ///   switched down, before its bootstrapping, to a probe precision, the whole limbs halfway
-    ///   between that floor and the ciphertexts' precision, so that its noise at the inner
-    ///   product's input is the rounding error of the probe through the SlotToCoeff stages or the
-    ///   multiplier before the inner product, measured, far above the stages' key-switch noise and
-    ///   below an error the budget under `p` saturates at, which the floor reaches in field
-    ///   bootstrapping. That error scales as `2^-k` with the leading precision `k`, and the
-    ///   rounding of each of those `s` stages, at the leading precision too, counts as much,
-    ///   `1 + s` times the input's;
+    ///   inner product reads, below the rounding of the inner product by its mod raise to `M`,
+    ///   `p^2` for ring bootstrapping and `p` for field bootstrapping, of variance
+    ///   `(1 + h) / (12 M^2)` per coefficient against the sparse secret of weight `h`. Each
+    ///   secret's ciphertext is switched down, before its bootstrapping, to a probe precision, the
+    ///   whole limbs halfway between that floor and the ciphertexts' precision, so that its noise
+    ///   at the inner product's input is the rounding error of the probe through the SlotToCoeff
+    ///   stages or the multiplier before the inner product, measured, far above the stages'
+    ///   key-switch noise and below an error the budget under `p` saturates at, which the floor
+    ///   reaches in field bootstrapping. That error scales as `2^-k` with the leading precision
+    ///   `k`, and the rounding of each of those `s` stages, at the leading precision too, counts as
+    ///   much, `1 + s` times the input's;
     /// - the drop of the polynomial ([`GBFVPolynomialPrepared::level_drop`]), `g - 1` bits,
     ///   rounded down, for `g` the lowest of the bits a square of the polynomial's input loses
     ///   on its budget: a product grows the noise by about `g` bits and lowers the precision by
@@ -431,7 +431,7 @@ where
     /// bootstrapping with three CoeffToSlot and two deferred SlotToCoeff stages, 0.5 bit for the
     /// six of field bootstrapping with three CoeffToSlot stages, 0 for the three of a setup
     /// without stages. The leading precision rounds what the polynomial removes, the error of
-    /// the grid, rather than the output's noise, and counts as a point all the same.
+    /// the mod raise, rather than the output's noise, and counts as a point all the same.
     ///
     /// For each secret, the calibration generates the keys, bootstraps once and squares the
     /// polynomial's input once: far heavier than [`Self::prepare`], and its result can be stored
@@ -566,7 +566,7 @@ where
                 sk: &secret.sk,
                 keys: &secret.keys,
                 poly_ptxt_mod: prepared.polynomial_ptxt_mod(),
-                moduli: GBFVBootstrappingModulus::ALL.map(|which| &**prepared.moduli().get(which)),
+                moduli: GBFVBootstrappingModulus::ALL.map(|which| prepared.moduli().get(which)),
                 measured: Measured::default(),
             };
             gbfv_bootstrap_observed(
@@ -640,16 +640,17 @@ where
             .map(|i| below(&|m: &Measured| m.deferred[i]))
             .collect();
         let poly_k: TorusPrecision = below(&|m: &Measured| m.poly).min(cts_k.last().copied().unwrap_or(k));
-        // The leading precision: the level of the grid's rounding error against the sparse secret,
-        // and the largest error the probe left at the inner product's input, scaled to the leading
-        // precision, of the input's rounding and that of each stage before the inner product.
-        let grid: f64 = log2_norm(prepared.grid().modulus())
+        // The leading precision: the level of the mod raise's rounding error against the sparse
+        // secret, and the largest error the probe left at the inner product's input, scaled to the
+        // leading precision, of the input's rounding and that of each stage before the inner
+        // product.
+        let mod_raise: f64 = log2_norm(prepared.mod_raise().modulus())
             - 1.0
             - rounding(Distribution::TernaryFixed(self.params().sparse_hamming_weight));
         let stages: f64 = (self.stc_maps().len() - self.stc_deferred()) as f64;
         let probe_noise: f64 = measured.iter().map(|m| m.inner_product).fold(f64::INFINITY, f64::min);
         let leading_k: TorusPrecision = whole_limbs(
-            f64::from(probe.as_u32()) + grid + margin + 0.5 * (1.0 + stages).log2() - probe_noise,
+            f64::from(probe.as_u32()) + mod_raise + margin + 0.5 * (1.0 + stages).log2() - probe_noise,
             leading_floor(&layout, calibration.sparse_k),
         );
         let growth: f64 = measured.iter().map(|m| m.square_growth).fold(f64::INFINITY, f64::min);

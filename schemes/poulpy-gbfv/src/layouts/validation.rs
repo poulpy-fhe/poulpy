@@ -1,7 +1,7 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
 //! automorphism, modulus switch, inner product and scaled trace operations.
 
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 use anyhow::{Error, Result, anyhow, bail, ensure};
 use dashu_int::{
@@ -19,8 +19,8 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 
 use super::{
-    GBFVBatchEncoder, GBFVGrid, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation,
-    GBFVLinearTransformationPrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId, GBFVPlaintextModulusPrepared,
+    GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+    GBFVModRaisePrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId, GBFVPlaintextModulusPrepared,
     GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
     linear_transformation_prepared::constant_width,
 };
@@ -140,7 +140,7 @@ pub(crate) fn check_encryption_operands<'a, BE, C, S, P>(
     sk: &S,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<&'a Arc<GBFVPlaintextModulus>>
+) -> Result<&'a GBFVPlaintextModulus>
 where
     BE: Backend,
     C: GLWEInfos,
@@ -165,7 +165,7 @@ pub(crate) fn check_plaintext_operand<'a, BE, C, P>(
     ct: &C,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<&'a Arc<GBFVPlaintextModulus>>
+) -> Result<&'a GBFVPlaintextModulus>
 where
     BE: Backend,
     C: GLWEInfos,
@@ -356,7 +356,7 @@ pub(crate) fn check_plaintext_prepare_operands<'a, BE, R, P>(
     layout: GLWEPlaintextLayout,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<&'a Arc<GBFVPlaintextModulus>>
+) -> Result<&'a GBFVPlaintextModulus>
 where
     BE: Backend,
     R: LWEInfos,
@@ -380,7 +380,7 @@ pub(crate) fn check_right_operand_prepare_scaled_operands<'a, BE, P>(
     res: &GBFVRightOperandPrepared<BE>,
     pt: &P,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<&'a Arc<GBFVPlaintextModulus>>
+) -> Result<&'a GBFVPlaintextModulus>
 where
     BE: Backend,
     P: GLWEInfos + GBFVInfos,
@@ -655,12 +655,18 @@ pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
     Ok(())
 }
 
-/// Refuses the operands of the rounding of the ciphertext `a` to `grid` into `res`: a ciphertext
-/// and destination that do not match, as [`check_add_operands`] refuses them, a destination
-/// below the backend's minimum degree, which the grid's products cannot serve, a ciphertext
-/// without a plaintext modulus or of another `base2k` than the grid's, or a destination of a
-/// higher precision than the grid's.
-pub(crate) fn check_grid_operands<BE, D, A>(op: &'static str, module_n: usize, res: &D, a: &A, grid: &GBFVGrid<BE>) -> Result<()>
+/// Refuses the operands of the mod raise of the ciphertext `a` by `mod_raise` into `res`: a
+/// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
+/// destination below the backend's minimum degree, which the mod raise's products cannot serve, a
+/// ciphertext without a plaintext modulus or of another `base2k` than the mod raise's, or a
+/// destination of a higher precision than the mod raise's.
+pub(crate) fn check_mod_raise_operands<BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    res: &D,
+    a: &A,
+    mod_raise: &GBFVModRaisePrepared<BE>,
+) -> Result<()>
 where
     BE: Backend,
     D: GLWEInfos,
@@ -669,34 +675,40 @@ where
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     check_transform_degree::<BE, _>(op, res)?;
     ensure!(a.ptxt_mod_id().is_some(), "{op}: the ciphertext records no plaintext modulus");
-    check_grid_fits(op, res, a, grid)
+    check_mod_raise_fits(op, res, a, mod_raise)
 }
 
-/// Refuses a ciphertext `a` of another `base2k` than `grid` and a destination `res` more precise
-/// than the grid rounds to.
-fn check_grid_fits<BE, D, A>(op: &'static str, res: &D, a: &A, grid: &GBFVGrid<BE>) -> Result<()>
+/// Refuses a ciphertext `a` of another `base2k` than `mod_raise` and a destination `res` more
+/// precise than the mod raise rounds to.
+fn check_mod_raise_fits<BE, D, A>(op: &'static str, res: &D, a: &A, mod_raise: &GBFVModRaisePrepared<BE>) -> Result<()>
 where
     BE: Backend,
     D: GLWEInfos,
     A: GLWEInfos,
 {
-    ensure!(a.base2k() == grid.base2k(), "{op}: the ciphertext's base2k is not the grid's");
-    ensure!(res.k() <= grid.k(), "{op}: the destination's precision exceeds the grid's");
+    ensure!(
+        a.base2k() == mod_raise.base2k(),
+        "{op}: the ciphertext's base2k is not the mod raise's"
+    );
+    ensure!(
+        res.k() <= mod_raise.k(),
+        "{op}: the destination's precision exceeds the mod raise's"
+    );
     Ok(())
 }
 
-/// Refuses the operands of the inner product of the ciphertext `a` into `res` on `grid`: a
+/// Refuses the operands of the inner product of the ciphertext `a` into `res` with `mod_raise`: a
 /// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
 /// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
-/// second power is the grid's modulus `M`, a zero sparse precision, and a ciphertext and
-/// destination the grid does not round, as [`check_grid_operands`] refuses them. Returns the
-/// plaintext modulus of the ciphertext otherwise.
+/// second power is the mod raise's modulus `M`, a zero sparse precision, and a ciphertext and
+/// destination the mod raise does not round, as [`check_mod_raise_operands`] refuses them. Returns
+/// the plaintext modulus of the ciphertext otherwise.
 pub(crate) fn check_inner_product_operands<BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &A,
-    grid: &GBFVGrid<BE>,
+    mod_raise: &GBFVModRaisePrepared<BE>,
     sparse_k: TorusPrecision,
 ) -> Result<GBFVPlaintextModulusId>
 where
@@ -710,11 +722,11 @@ where
         .ptxt_mod_id()
         .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(
-        grid.rounds_inner_products_of(recorded),
-        "{op}: the grid's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
+        mod_raise.rounds_inner_products_of(recorded),
+        "{op}: the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
     );
     ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");
-    check_grid_fits(op, res, a, grid)?;
+    check_mod_raise_fits(op, res, a, mod_raise)?;
     Ok(recorded)
 }
 
@@ -835,7 +847,7 @@ pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
     coeffs: &[IBig],
     parity: Parity,
     ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-) -> Result<(&'a Arc<GBFVPlaintextModulus>, usize)> {
+) -> Result<(&'a GBFVPlaintextModulus, usize)> {
     let prepared = ptxt_mod
         .ptxt_mod()
         .ok_or_else(|| anyhow!("{op}: plaintext modulus not prepared"))?;

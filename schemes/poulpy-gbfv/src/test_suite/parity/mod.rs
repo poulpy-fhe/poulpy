@@ -13,9 +13,9 @@ mod bootstrapping;
 mod bootstrapping_setup;
 mod encoding;
 mod encryption;
-mod grid;
 mod inner_product;
 mod linear_transformation;
+mod mod_raise;
 mod mod_switch;
 mod mul;
 mod polynomial_evaluation;
@@ -27,9 +27,9 @@ pub use bootstrapping::*;
 pub use bootstrapping_setup::*;
 pub use encoding::*;
 pub use encryption::*;
-pub use grid::*;
 pub use inner_product::*;
 pub use linear_transformation::*;
+pub use mod_raise::*;
 pub use mod_switch::*;
 pub use mul::*;
 pub use polynomial_evaluation::*;
@@ -51,8 +51,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_round_to_grid() {
-                $crate::test_suite::parity::test_gbfv_round_to_grid_parity(
+            fn gbfv_mod_raise() {
+                $crate::test_suite::parity::test_gbfv_mod_raise_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

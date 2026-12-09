@@ -1,8 +1,6 @@
 //! Ring and field bootstrapping: at small parameters, step by step, on a precision schedule, its
 //! refusals, and at the parameters of the bootstrapping preset.
 
-use std::sync::Arc;
-
 use dashu_int::{IBig, UBig, ops::RemEuclid};
 use poulpy_core::{
     Distribution,
@@ -125,7 +123,7 @@ where
     let base2k: usize = preset.base2k();
     let start = std::time::Instant::now();
     let mut boot: TestBootstrapping<BE> = TestBootstrapping::without_keys(module, preset, variant.clone());
-    let t: Arc<GBFVPlaintextModulus> = boot.moduli.t().clone();
+    let t: GBFVPlaintextModulus = boot.moduli.t().clone();
     let nb_slots: usize = boot.setup.nb_slots();
     assert_eq!(nb_slots, 2048);
     // Without `stc_first`, the stages of 5 and 5 factors keep the slots in place and are

@@ -184,7 +184,7 @@ where
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(module.n(), 1));
     module.encrypt(&mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70));
     (
-        prepared.ptxt_mod().map(|t| (**t).clone()),
+        prepared.ptxt_mod().cloned(),
         prepared.t_terms().to_vec(),
         prepared
             .t_term_coeffs()

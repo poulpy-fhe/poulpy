@@ -1,6 +1,6 @@
 //! The plaintext modulus prepared for the encryption and decryption of a ciphertext layout.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, LWEInfos, ModuleCoreAlloc,
@@ -186,7 +186,7 @@ impl GBFVPlaintextModulus {
 /// without a plaintext modulus, and filled by
 /// [`gbfv_plaintext_modulus_prepare_host`](crate::api::GBFVPlaintextModulusPreparedFactory::gbfv_plaintext_modulus_prepare_host).
 pub struct GBFVPlaintextModulusPrepared<BE: Backend> {
-    pub(crate) ptxt_mod: Option<Arc<GBFVPlaintextModulus>>,
+    pub(crate) ptxt_mod: Option<GBFVPlaintextModulus>,
     pub(crate) tau: CnvPVecLOwned<BE>,
     pub(crate) t: CnvPVecROwned<BE>,
     pub(crate) t_term_coeffs: Vec<GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>>,
@@ -198,7 +198,7 @@ impl<BE: Backend> fmt::Debug for GBFVPlaintextModulusPrepared<BE> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GBFVPlaintextModulusPrepared")
             .field("layout", &self.layout)
-            .field("ptxt_mod", &self.ptxt_mod.as_deref())
+            .field("ptxt_mod", &self.ptxt_mod)
             .field("t_terms", &self.t_terms.len())
             .finish_non_exhaustive()
     }
@@ -255,7 +255,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPlaintextModulusPrepared<BE> {
 
 impl<BE: Backend> GBFVPlaintextModulusPrepared<BE> {
     /// The plaintext modulus, once prepared.
-    pub fn ptxt_mod(&self) -> Option<&Arc<GBFVPlaintextModulus>> {
+    pub fn ptxt_mod(&self) -> Option<&GBFVPlaintextModulus> {
         self.ptxt_mod.as_ref()
     }
 

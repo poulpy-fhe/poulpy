@@ -67,7 +67,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// into the arena, the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup
-    /// without any, the product by its multiplier), the inner product on the grid of `p^2`
+    /// without any, the product by its multiplier), the inner product with the mod raise to `p^2`
     /// (ring) or `p` (field), the scaled trace in place, the CoeffToSlot stages (or the product
     /// by `beta^2`, `beta` for a field setup, without any), the switch to `t^2` (ring) or `t`
     /// (field), the modulus switch to `poly_k` when the precision differs, the polynomial
@@ -115,7 +115,7 @@ pub(crate) enum GBFVBootstrapPoint {
     /// The input of the inner product, under `p`: the input switched to the leading precision,
     /// after the SlotToCoeff stages before the inner product or the field multiplier.
     InnerProductInput,
-    /// The output of the CoeffToSlot stage of this index, under the modulus of the grid.
+    /// The output of the CoeffToSlot stage of this index, under the modulus of the mod raise.
     CoeffToSlot(usize),
     /// The input of the polynomial, at its precision and under its modulus, `t^2` or `t`.
     PolynomialInput,
@@ -268,7 +268,7 @@ where
         levels.sparse_k,
         &layout,
         &leading,
-        setup.grid(),
+        setup.mod_raise(),
         &keys_layout.dense_to_sparse,
         &keys_layout.sparse_to_dense,
     ));
@@ -516,7 +516,7 @@ where
         levels.sparse_k,
         out,
         inp,
-        setup.grid(),
+        setup.mod_raise(),
         &dense_to_sparse,
         &sparse_to_dense,
         &mut rest,

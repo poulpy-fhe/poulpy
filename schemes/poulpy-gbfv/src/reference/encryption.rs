@@ -7,8 +7,6 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use std::sync::Arc;
-
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
@@ -309,7 +307,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             self.glwe_copy(constant, staged, &mut rest.borrow());
         }
 
-        res.ptxt_mod = Some(Arc::new(ptxt_mod.clone()));
+        res.ptxt_mod = Some(ptxt_mod.clone());
         Ok(())
     }
 }

@@ -2,11 +2,11 @@ use anyhow::Result;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
-use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid};
+use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared};
 
 /// Backend contract of [`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps).
 ///
-/// The reference composes the core key switch and the grid rounding of the selected backend;
+/// The reference composes the core key switch and the mod raise of the selected backend;
 /// [`impl_gbfv_inner_product_reference_full!`](crate::impl_gbfv_inner_product_reference_full)
 /// selects it.
 ///
@@ -23,7 +23,7 @@ pub unsafe trait GBFVInnerProductImpl: Backend<ZnxWord = i64> {
         sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
-        grid: &GBFVGrid<Self>,
+        mod_raise: &GBFVModRaisePrepared<Self>,
         dense_to_sparse_infos: &K1,
         sparse_to_dense_infos: &K2,
     ) -> usize
@@ -42,7 +42,7 @@ pub unsafe trait GBFVInnerProductImpl: Backend<ZnxWord = i64> {
         sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
-        grid: &GBFVGrid<Self>,
+        mod_raise: &GBFVModRaisePrepared<Self>,
         dense_to_sparse: &GGLWEPreparedBackendRef<'_, Self>,
         sparse_to_dense: &GGLWEPreparedBackendRef<'_, Self>,
         scratch: &mut ScratchArena<'_, Self>,
@@ -62,7 +62,7 @@ macro_rules! impl_gbfv_inner_product_reference_full {
                 sparse_k: ::poulpy_core::layouts::TorusPrecision,
                 res_infos: &R,
                 a_infos: &A,
-                grid: &$crate::layouts::GBFVGrid<Self>,
+                mod_raise: &$crate::layouts::GBFVModRaisePrepared<Self>,
                 dense_to_sparse_infos: &K1,
                 sparse_to_dense_infos: &K2,
             ) -> usize
@@ -77,7 +77,7 @@ macro_rules! impl_gbfv_inner_product_reference_full {
                     sparse_k,
                     res_infos,
                     a_infos,
-                    grid,
+                    mod_raise,
                     dense_to_sparse_infos,
                     sparse_to_dense_infos,
                 )
@@ -88,7 +88,7 @@ macro_rules! impl_gbfv_inner_product_reference_full {
                 sparse_k: ::poulpy_core::layouts::TorusPrecision,
                 res: &mut D,
                 a: &A,
-                grid: &$crate::layouts::GBFVGrid<Self>,
+                mod_raise: &$crate::layouts::GBFVModRaisePrepared<Self>,
                 dense_to_sparse: &::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self>,
                 sparse_to_dense: &::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
@@ -102,7 +102,7 @@ macro_rules! impl_gbfv_inner_product_reference_full {
                     sparse_k,
                     res,
                     a,
-                    grid,
+                    mod_raise,
                     dense_to_sparse,
                     sparse_to_dense,
                     scratch,

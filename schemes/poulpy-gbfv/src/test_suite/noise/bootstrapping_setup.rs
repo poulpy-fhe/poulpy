@@ -67,7 +67,7 @@ fn expected_stages<BE>(
     nb_slots: usize,
     stc: bool,
     decomposition: &[usize],
-    (base, all_slots): (&Arc<GBFVPlaintextModulus>, &Arc<GBFVPlaintextModulus>),
+    (base, all_slots): (&GBFVPlaintextModulus, &GBFVPlaintextModulus),
     (first, last): (Option<&[IBig]>, Option<&[IBig]>),
 ) -> Vec<GBFVLinearTransformation>
 where
@@ -106,7 +106,7 @@ where
 /// most `log2(nb_slots)` factors are deferred; the polynomial is the centered digit removal
 /// polynomial times the post-multiplier under `t^2` (ring) or the centered lookup table
 /// polynomial under `t` (field). The preparation for degree-512 ciphertexts holds every stage,
-/// the polynomial under its modulus, the grid of `p^2` (ring) or `p` (field), and the Galois
+/// the polynomial under its modulus, the mod raise to `p^2` (ring) or `p` (field), and the Galois
 /// elements of the stages and of the scaled trace onto the subring of degree 4.
 pub fn test_gbfv_bootstrapping_setup<BE>(module: &Module<BE>)
 where
@@ -114,7 +114,7 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(&GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS);
-    let t: &Arc<GBFVPlaintextModulus> = moduli.t();
+    let t: &GBFVPlaintextModulus = moduli.t();
     let p: UBig = moduli.encoder().characteristic().clone();
     let (dim, nb_slots, noise_bound): (usize, usize, usize) = (64, 4, 2);
     let identity: Vec<UBig> = (0..4u8).map(UBig::from).collect();
@@ -240,8 +240,8 @@ where
             assert_eq!(prepared.stc_maps().len(), stc.len(), "{context}");
             assert_eq!(prepared.cts_maps().len(), cts.len(), "{context}");
             assert_eq!(prepared.stc_deferred(), deferred, "{context}");
-            let grid_modulus = if ring { moduli.p_square() } else { moduli.p() };
-            assert!(Arc::ptr_eq(prepared.grid().modulus(), grid_modulus), "{context}: grid");
+            let mod_raise_modulus = if ring { moduli.p_square() } else { moduli.p() };
+            assert!(prepared.mod_raise().modulus() == mod_raise_modulus, "{context}: mod raise");
             let evaluated = moduli.get(polynomial.modulus());
             assert!(
                 prepared.polynomial_ptxt_mod().ptxt_mod().is_some_and(|m| m == evaluated),
@@ -294,7 +294,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let t: &Arc<GBFVPlaintextModulus> = moduli.t();
+    let t: &GBFVPlaintextModulus = moduli.t();
     let dim: usize = t.n();
     let lut: Vec<UBig> = (0..4u8).map(UBig::from).collect();
     let layout: GLWELayout = TestLayouts::ct(module.n(), 1);

@@ -1,7 +1,5 @@
 //! Parity of the modulus switch between two backends.
 
-use std::sync::Arc;
-
 use poulpy_core::layouts::{GLWELayout, LWEInfos, Rank};
 use poulpy_hal::layouts::Module;
 
@@ -9,7 +7,7 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVModSwitchImpl,
     test_suite::helpers::{
-        BASE2K, HostCiphertext, encoding::binomial_modulus, encryption::CiphertextState, grid::GridTestOps,
+        BASE2K, HostCiphertext, encoding::binomial_modulus, encryption::CiphertextState, mod_raise::ModRaiseTestOps,
         mod_switch::ModSwitchTestOps,
     },
 };
@@ -25,7 +23,7 @@ where
     let n: usize = module_ref.n().min(module_test.n());
     for (t, base2k) in [GBFVPlaintextModulus::new(&[65_537]).unwrap(), binomial_modulus()]
         .into_iter()
-        .flat_map(|t| BASE2K.map(|base2k| (Arc::new(t.clone()), base2k)))
+        .flat_map(|t| BASE2K.map(|base2k| (t.clone(), base2k)))
     {
         let a_layout: GLWELayout = GLWELayout {
             n: n.into(),

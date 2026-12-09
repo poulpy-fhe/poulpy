@@ -16,7 +16,7 @@
 //! multiples of `sp` back: slot `sp k` holds the coefficient at `sp j(k)`, the other slots are
 //! zero. For BFV, `nb_slots = dim`, `j` is the bit reversal.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
@@ -76,7 +76,7 @@ pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize
 /// number of factors before it, and CoeffToSlot, its inverse, reads the sequence from the end,
 /// entry `F - b`. The products are computed at degree `dim`, which the automorphisms of the
 /// subring of degree `dim` act on as on the whole ring, and only the moduli of the stages are
-/// built, with their inverses; `base` and `all_slots` are returned as the same instances.
+/// built, with their inverses; `base` and `all_slots` are returned as copies.
 ///
 /// # Errors
 ///
@@ -85,13 +85,13 @@ pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize
 /// up to the number of factors of [`GBFVEvalMapRoots::gbfv_factors`],
 /// `log2(nb_slots) + log2(min(nb_slots, dim / nb_slots))`.
 pub(crate) fn defining_moduli(
-    base: &Arc<GBFVPlaintextModulus>,
-    all_slots: &Arc<GBFVPlaintextModulus>,
+    base: &GBFVPlaintextModulus,
+    all_slots: &GBFVPlaintextModulus,
     dim: usize,
     nb_slots: usize,
     decomposition: &[usize],
     stc: bool,
-) -> Result<Vec<Arc<GBFVPlaintextModulus>>> {
+) -> Result<Vec<GBFVPlaintextModulus>> {
     ensure!(
         dim.is_power_of_two() && nb_slots.is_power_of_two() && nb_slots <= dim,
         "defining moduli: the dimension and the number of slots must be powers of two, the slots at most the dimension"
@@ -147,7 +147,7 @@ pub(crate) fn defining_moduli(
                 Ok(all_slots.clone())
             } else {
                 let coeffs: Vec<IBig> = products[entry - log_nb_slots - 1].clone();
-                Ok(Arc::new(GBFVPlaintextModulus::from_coeffs(coeffs)?))
+                GBFVPlaintextModulus::from_coeffs(coeffs)
             }
         })
         .collect()
@@ -372,7 +372,7 @@ pub(crate) fn precompute_stages<BE>(
     module: &Module<BE>,
     moduli: &GBFVBootstrappingModuli<BE>,
     groups: &[GBFVSparseMatrix],
-    defining: &[Arc<GBFVPlaintextModulus>],
+    defining: &[GBFVPlaintextModulus],
     dim: usize,
     first: Option<&[IBig]>,
     last: Option<&[IBig]>,
@@ -642,14 +642,14 @@ mod tests {
                 "dim={dim}, nb_slots={nb_slots}: zeros of t"
             );
 
-            let base: Arc<GBFVPlaintextModulus> = Arc::new(t);
-            let all: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
+            let base: GBFVPlaintextModulus = t;
+            let all: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap();
             let log_nb_slots: usize = nb_slots.trailing_zeros() as usize;
             for stc in [true, false] {
                 let context: String = format!("dim={dim}, nb_slots={nb_slots}, stc={stc}");
                 let factors: Vec<GBFVSparseMatrix> = roots.gbfv_factors(dim, nb_slots, stc).unwrap();
                 let count: usize = factors.len();
-                let moduli: Vec<Arc<GBFVPlaintextModulus>> =
+                let moduli: Vec<GBFVPlaintextModulus> =
                     defining_moduli(&base, &all, dim, nb_slots, &vec![1; count], stc).unwrap();
                 assert_eq!(moduli.len(), count, "{context}: one modulus per stage");
                 // The slots that carry information into the next factor: the used slots into
@@ -685,28 +685,28 @@ mod tests {
     fn defining_moduli_of_grouped_stages() {
         // `dim = 64`, `nb_slots = 16`: four CRT factors, then two permutation factors, so the
         // sequence is `t` five times, `t sigma(t)` and `p`.
-        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap());
-        let p: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
-        let product: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[5, 1], true).unwrap();
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap();
+        let p: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap();
+        let product: Vec<GBFVPlaintextModulus> = defining_moduli(&t, &p, 64, 16, &[5, 1], true).unwrap();
         // `sigma_r` with `r = 5^-1 = 77` modulo 128 maps `X - 2` at degree 4, `X^16 - 2` at degree
         // 64, to `X^(16 * 77) - 2 = X^80 - 2 = -X^16 - 2`; the product `(X^16 - 2)(-X^16 - 2)` is
         // `4 - X^32`, stored at degree 2 as `4 - X`.
         assert_eq!(product[1].ptxt_mod(), &[4, -1].map(IBig::from));
 
-        let stc: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], true).unwrap();
-        assert!(Arc::ptr_eq(&stc[0], &t) && Arc::ptr_eq(&stc[1], &t), "the base is shared");
+        let stc: Vec<GBFVPlaintextModulus> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], true).unwrap();
+        assert!(stc[0] == t && stc[1] == t, "the base is returned");
         assert_eq!(stc[2].ptxt_mod(), product[1].ptxt_mod());
-        let cts: Vec<Arc<GBFVPlaintextModulus>> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], false).unwrap();
-        assert!(Arc::ptr_eq(&cts[0], &p), "CoeffToSlot starts from all slots");
-        assert!(Arc::ptr_eq(&cts[1], &t) && Arc::ptr_eq(&cts[2], &t));
+        let cts: Vec<GBFVPlaintextModulus> = defining_moduli(&t, &p, 64, 16, &[2, 3, 1], false).unwrap();
+        assert!(cts[0] == p, "CoeffToSlot starts from all slots");
+        assert!(cts[1] == t && cts[2] == t);
         // One slot: no factor and no stage.
         assert!(defining_moduli(&t, &p, 4, 1, &[], true).unwrap().is_empty());
     }
 
     #[test]
     fn defining_moduli_rejects_invalid_parameters() {
-        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap());
-        let p: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap());
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, 1, 0, 0]).unwrap();
+        let p: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[FERMAT_P as i64]).unwrap();
         let error = |dim: usize, nb_slots: usize, decomposition: &[usize]| -> String {
             defining_moduli(&t, &p, dim, nb_slots, decomposition, true)
                 .unwrap_err()

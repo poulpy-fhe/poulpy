@@ -1,6 +1,6 @@
 //! The four plaintext moduli of GBFV bootstrapping and their shared batch encoder.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use anyhow::{Result, anyhow, ensure};
 use poulpy_core::layouts::GLWEToBackendMut;
@@ -41,10 +41,10 @@ impl GBFVBootstrappingModulus {
 /// A ciphertext under one of them records its identifier, which [`Self::find`] maps back to it.
 pub struct GBFVBootstrappingModuli<BE: GBFVEncodingImpl> {
     encoder: GBFVBatchEncoder<BE>,
-    t: Arc<GBFVPlaintextModulus>,
-    t_square: Arc<GBFVPlaintextModulus>,
-    p: Arc<GBFVPlaintextModulus>,
-    p_square: Arc<GBFVPlaintextModulus>,
+    t: GBFVPlaintextModulus,
+    t_square: GBFVPlaintextModulus,
+    p: GBFVPlaintextModulus,
+    p_square: GBFVPlaintextModulus,
 }
 
 impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingModuli<BE> {
@@ -89,10 +89,10 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
         );
         Ok(Self {
             encoder,
-            t: Arc::new(ptxt_mod.clone()),
-            t_square: Arc::new(t_square),
-            p: Arc::new(p),
-            p_square: Arc::new(p_square),
+            t: ptxt_mod.clone(),
+            t_square,
+            p,
+            p_square,
         })
     }
 
@@ -102,27 +102,27 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     }
 
     /// The GBFV plaintext modulus `t`.
-    pub fn t(&self) -> &Arc<GBFVPlaintextModulus> {
+    pub fn t(&self) -> &GBFVPlaintextModulus {
         &self.t
     }
 
     /// The square `t^2`, of characteristic `p^2`.
-    pub fn t_square(&self) -> &Arc<GBFVPlaintextModulus> {
+    pub fn t_square(&self) -> &GBFVPlaintextModulus {
         &self.t_square
     }
 
     /// The BFV plaintext modulus `p`, the characteristic of `t`.
-    pub fn p(&self) -> &Arc<GBFVPlaintextModulus> {
+    pub fn p(&self) -> &GBFVPlaintextModulus {
         &self.p
     }
 
     /// The BFV plaintext modulus `p^2`.
-    pub fn p_square(&self) -> &Arc<GBFVPlaintextModulus> {
+    pub fn p_square(&self) -> &GBFVPlaintextModulus {
         &self.p_square
     }
 
     /// The modulus `which`.
-    pub fn get(&self, which: GBFVBootstrappingModulus) -> &Arc<GBFVPlaintextModulus> {
+    pub fn get(&self, which: GBFVBootstrappingModulus) -> &GBFVPlaintextModulus {
         match which {
             GBFVBootstrappingModulus::T => &self.t,
             GBFVBootstrappingModulus::TSquare => &self.t_square,
@@ -133,7 +133,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
 
     /// The one of the four moduli of identifier `id`, if any: the modulus a ciphertext under
     /// one of them records.
-    pub fn find(&self, id: GBFVPlaintextModulusId) -> Option<&Arc<GBFVPlaintextModulus>> {
+    pub fn find(&self, id: GBFVPlaintextModulusId) -> Option<&GBFVPlaintextModulus> {
         GBFVBootstrappingModulus::ALL
             .iter()
             .map(|&which| self.get(which))

@@ -3,7 +3,7 @@
 //! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set,
 //! and each step they are built from, on the input the bootstrapping computes for it
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
-//! (`gbfv_linear_transformation_eval`), the inner product with its grid rounding
+//! (`gbfv_linear_transformation_eval`), the inner product with its mod raise
 //! (`gbfv_inner_product`), the scaled trace (`gbfv_scaled_trace_assign`) and the polynomial
 //! (`gbfv_eval_poly`). The precision and plaintext-modulus switches between the steps
 //! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
@@ -348,7 +348,7 @@ where
                 run.sparse_k(),
                 &out_layout,
                 &input,
-                run.setup().grid(),
+                run.setup().mod_raise(),
                 dense_to_sparse,
                 sparse_to_dense,
             )
@@ -361,7 +361,7 @@ where
                     run.sparse_k(),
                     &mut dst,
                     &input,
-                    run.setup().grid(),
+                    run.setup().mod_raise(),
                     &dense_to_sparse.to_backend_ref(),
                     &sparse_to_dense.to_backend_ref(),
                     &mut scratch.borrow(),

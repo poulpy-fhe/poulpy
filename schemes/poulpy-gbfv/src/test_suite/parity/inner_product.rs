@@ -1,12 +1,10 @@
 //! Parity of the inner product between two backends.
 
-use std::sync::Arc;
-
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos, LWEInfos};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
 
 use crate::{
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVModRaisePrepared, GBFVPlaintextModulus},
     oep::{GBFVEncryptionImpl, GBFVInnerProductImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
@@ -17,10 +15,10 @@ use crate::{
     },
 };
 
-/// The inner product gives the same ciphertexts on both backends, on the grids of `p^2` and `p`,
-/// for `p = 2^16 + 1` and `p = 29 * 2^57 + 1`. The ciphertext is encrypted and the encapsulation
-/// keys generated once, on the reference, and transferred to the tested backend, which prepares its
-/// own.
+/// The inner product gives the same ciphertexts on both backends, with the mod raises to `p^2` and
+/// `p`, for `p = 2^16 + 1` and `p = 29 * 2^57 + 1`. The ciphertext is encrypted and the
+/// encapsulation keys generated once, on the reference, and transferred to the tested backend,
+/// which prepares its own.
 pub fn test_gbfv_inner_product_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVInnerProductImpl,
@@ -39,7 +37,7 @@ where
         let n: usize = module.n();
         let layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
         let (raw, sk) = module.secret_pair(&layout, 1);
-        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
         let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
         let (dense_to_sparse, sparse_to_dense) = module.encapsulation_keys_raw(
             &TestLayouts::switching_key(&TestLayouts::ct_at(n, 1, sparse_k), CT_BASE2K),
@@ -74,17 +72,18 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let layout: GLWELayout = TestLayouts::ct_at(module.n(), 1, 14 * CT_BASE2K);
-        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
         let sparse_k: usize = TestLayouts::inner_product_sparse_k(&t);
         let [dense_to_sparse, sparse_to_dense] = keys.each_ref().map(|key| module.prepare_switching_key(key));
-        [Arc::new(t.square().unwrap()), t.clone()]
+        [t.square().unwrap(), t.clone()]
             .iter()
             .map(|modulus| {
-                let grid: GBFVGrid<BE> = GBFVGrid::new_host(module, modulus, layout.base2k, layout.k).unwrap();
+                let mod_raise: GBFVModRaisePrepared<BE> =
+                    GBFVModRaisePrepared::new_host(module, modulus, layout.base2k, layout.k).unwrap();
                 let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
                 HostCiphertext::dirty::<BE>(&mut dst, fill);
                 module
-                    .inner_product(&grid, &mut dst, ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
+                    .inner_product(&mod_raise, &mut dst, ct, sparse_k, &dense_to_sparse, &sparse_to_dense, None)
                     .unwrap();
                 dst
             })
@@ -104,7 +103,7 @@ where
             );
             assert!(
                 CiphertextState::of::<BR>(ct_ref) == CiphertextState::of::<BT>(ct_test),
-                "inner product: p={p}, grid {i}"
+                "inner product: p={p}, mod raise {i}"
             );
         }
     }

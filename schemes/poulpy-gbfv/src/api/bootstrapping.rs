@@ -27,9 +27,10 @@ use crate::{
 /// 1. the switch of the ciphertext to the BFV modulus `p`, which only changes the plaintext
 ///    modulus it records ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod));
 /// 2. the SlotToCoeff stages from [`stc_deferred`](GBFVBootstrappingSetupPrepared::stc_deferred) on;
-/// 3. the inner product on the grid of `p^2` with the encapsulation keys, at the sparse precision
-///    `sparse_k` of the schedule ([`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps)): the result encrypts
-///    `p m + e` under `p^2`, `e` the small rounding error of the sparse secret;
+/// 3. the inner product with the mod raise to `p^2` with the encapsulation keys, at the sparse
+///    precision `sparse_k` of the schedule
+///    ([`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps)): the result encrypts `p m + e`
+///    under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
 ///    whose factor `n / nb_slots` the post-multiplier compensates;
 /// 5. the CoeffToSlot stages, `beta^2` folded into the last, or without any the product by `beta^2`
@@ -48,7 +49,8 @@ use crate::{
 ///    product by it ([`stc_multiplier`](GBFVBootstrappingSetupPrepared::stc_multiplier)),
 ///    which scales the slots by `floor(p / aux)`, multiplies by `beta^-1` modulo `t` and
 ///    compensates the trace;
-/// 3. the inner product on the grid of `p`: the result encrypts `floor(p / aux) m + e` under `p`;
+/// 3. the inner product with the mod raise to `p`: the result encrypts `floor(p / aux) m + e` under
+///    `p`;
 /// 4. the scaled trace onto the subring of the slots;
 /// 5. the CoeffToSlot stages, `beta` folded into the last, or without any the product by `beta`;
 /// 6. the switch to `t`;

@@ -4,7 +4,7 @@ use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
     api::GBFVInnerProductOps,
-    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVGrid},
+    layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared},
     oep::GBFVInnerProductImpl,
 };
 
@@ -14,7 +14,7 @@ impl<BE: GBFVInnerProductImpl> GBFVInnerProductOps<BE> for Module<BE> {
         sparse_k: TorusPrecision,
         res_infos: &R,
         a_infos: &A,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dense_to_sparse_infos: &K1,
         sparse_to_dense_infos: &K2,
     ) -> usize
@@ -29,7 +29,7 @@ impl<BE: GBFVInnerProductImpl> GBFVInnerProductOps<BE> for Module<BE> {
             sparse_k,
             res_infos,
             a_infos,
-            grid,
+            mod_raise,
             dense_to_sparse_infos,
             sparse_to_dense_infos,
         )
@@ -40,7 +40,7 @@ impl<BE: GBFVInnerProductImpl> GBFVInnerProductOps<BE> for Module<BE> {
         sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
         sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -49,6 +49,6 @@ impl<BE: GBFVInnerProductImpl> GBFVInnerProductOps<BE> for Module<BE> {
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_inner_product(self, sparse_k, res, a, grid, dense_to_sparse, sparse_to_dense, scratch)
+        BE::gbfv_inner_product(self, sparse_k, res, a, mod_raise, dense_to_sparse, sparse_to_dense, scratch)
     }
 }

@@ -42,8 +42,8 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
         assert_eq!(encoder.log_n(), log_n, "{context}: degree");
 
         let p: UBig = t.characteristic().clone();
-        assert_eq!(**moduli.t(), t, "{context}: t");
-        assert_eq!(**moduli.t_square(), t.square().unwrap(), "{context}: t^2");
+        assert_eq!(*moduli.t(), t, "{context}: t");
+        assert_eq!(*moduli.t_square(), t.square().unwrap(), "{context}: t^2");
         let expected: [(&GBFVPlaintextModulus, UBig); 4] = [
             (moduli.t(), p.clone()),
             (moduli.t_square(), p.pow(2)),
@@ -85,7 +85,7 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
 /// `1 / t`, `t m` under `t^2` and `p beta m` under `p^2`, for the binomial `X^32 - 2`, a dense `t`
 /// and an integer `t` whose square exceeds a word. The data and the canonical flag are
 /// unchanged, the noise estimate of the encryption is cleared, the ciphertext records the
-/// instance of `moduli`, a chain of switches equals the direct one, and switching back to `t`
+/// identifier of the target, a chain of switches equals the direct one, and switching back to `t`
 /// decrypts to `m` again.
 pub fn test_gbfv_switch_ptxt_mod<BE>(module: &Module<BE>)
 where
@@ -128,7 +128,7 @@ where
             let target: &GBFVPlaintextModulus = moduli.get(which);
             assert!(
                 ct.ptxt_mod_id() == Some(moduli.get(which).id()),
-                "{context}: must record the instance of the target"
+                "{context}: must record the identifier of the target"
             );
             assert!(
                 (HostCiphertext::digits::<BE>(ct), GLWEToBackendRef::<BE>::is_canonical(ct)) == before,

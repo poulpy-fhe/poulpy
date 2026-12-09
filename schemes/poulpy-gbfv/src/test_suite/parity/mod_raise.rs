@@ -1,34 +1,34 @@
-//! Parity of grid rounding between two backends.
-
-use std::sync::Arc;
+//! Parity of the mod raise between two backends.
 
 use poulpy_core::layouts::{GLWELayout, LWEInfos, Rank};
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
-    oep::GBFVGridImpl,
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVModRaisePrepared, GBFVPlaintextModulus},
+    oep::GBFVModRaiseImpl,
     test_suite::helpers::{
         HostCiphertext, TestModuli,
         encryption::CiphertextState,
-        grid::{GRID_BASE2K, GridTestOps},
+        mod_raise::{MOD_RAISE_BASE2K, ModRaiseTestOps},
     },
 };
 
-/// The rounding to a grid gives the same digits on both backends, from the same input digits,
-/// for every grid modulus, both digit widths and a destination with a partial last limb.
-pub fn test_gbfv_round_to_grid_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+/// The mod raise gives the same digits on both backends, from the same input digits,
+/// for every modulus of the tests, both digit widths and a destination with a partial last limb.
+pub fn test_gbfv_mod_raise_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
-    BR: GBFVGridImpl,
-    BT: GBFVGridImpl,
+    BR: GBFVModRaiseImpl,
+    BT: GBFVModRaiseImpl,
 {
     let n: usize = module_ref.n().min(module_test.n());
-    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    for (index, modulus) in TestModuli::grid().iter().enumerate() {
-        for base2k in GRID_BASE2K {
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
+    for (index, modulus) in TestModuli::mod_raise().iter().enumerate() {
+        for base2k in MOD_RAISE_BASE2K {
             let (base2k_, k) = (base2k.into(), (8 * base2k).into());
-            let grid_ref: GBFVGrid<BR> = GBFVGrid::new_host(module_ref, modulus, base2k_, k).unwrap();
-            let grid_test: GBFVGrid<BT> = GBFVGrid::new_host(module_test, modulus, base2k_, k).unwrap();
+            let mod_raise_ref: GBFVModRaisePrepared<BR> =
+                GBFVModRaisePrepared::new_host(module_ref, modulus, base2k_, k).unwrap();
+            let mod_raise_test: GBFVModRaisePrepared<BT> =
+                GBFVModRaisePrepared::new_host(module_test, modulus, base2k_, k).unwrap();
             let a_layout: GLWELayout = GLWELayout {
                 n: n.into(),
                 base2k: base2k.into(),
@@ -46,8 +46,8 @@ where
             let mut res_test: GBFVCiphertextOwned<BT> = module_test.gbfv_ciphertext_alloc_from_infos(&res_layout);
             HostCiphertext::dirty::<BR>(&mut res_ref, 0x11);
             HostCiphertext::dirty::<BT>(&mut res_test, 0x77);
-            module_ref.round_to_grid(&grid_ref, &mut res_ref, &a_ref).unwrap();
-            module_test.round_to_grid(&grid_test, &mut res_test, &a_test).unwrap();
+            module_ref.mod_raise(&mod_raise_ref, &mut res_ref, &a_ref).unwrap();
+            module_test.mod_raise(&mod_raise_test, &mut res_test, &a_test).unwrap();
             assert!(res_ref.noise().is_none(), "the reference output carries a noise estimate");
             assert!(
                 CiphertextState::of::<BR>(&res_ref) == CiphertextState::of::<BT>(&res_test),

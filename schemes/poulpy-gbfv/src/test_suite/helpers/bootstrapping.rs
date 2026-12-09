@@ -633,10 +633,24 @@ where
                     keys.dense_to_sparse().to_backend_ref(),
                     keys.sparse_to_dense().to_backend_ref(),
                 );
-                let bytes: usize =
-                    module.gbfv_inner_product_tmp_bytes(sparse_k, &out, input, setup.grid(), &dense_to_sparse, &sparse_to_dense);
+                let bytes: usize = module.gbfv_inner_product_tmp_bytes(
+                    sparse_k,
+                    &out,
+                    input,
+                    setup.mod_raise(),
+                    &dense_to_sparse,
+                    &sparse_to_dense,
+                );
                 with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_inner_product(sparse_k, &mut out, input, setup.grid(), &dense_to_sparse, &sparse_to_dense, s)
+                    module.gbfv_inner_product(
+                        sparse_k,
+                        &mut out,
+                        input,
+                        setup.mod_raise(),
+                        &dense_to_sparse,
+                        &sparse_to_dense,
+                        s,
+                    )
                 })
                 .unwrap();
             }
@@ -685,7 +699,7 @@ pub enum GBFVBootstrappingStep {
     SlotToCoeff(usize),
     /// The field multiplier of a field setup without SlotToCoeff stages.
     StcMultiplier,
-    /// The inner product with the sparse secret, its grid rounding included.
+    /// The inner product with the sparse secret, its mod raise included.
     InnerProduct,
     /// The scaled trace to the slots' subring.
     ScaledTrace,

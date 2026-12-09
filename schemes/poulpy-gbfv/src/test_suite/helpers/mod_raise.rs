@@ -1,6 +1,4 @@
-//! Grid rounding fixtures: digit fixtures, the test moduli and the rounding on exactly its query.
-
-use std::sync::Arc;
+//! Mod raise fixtures: digit fixtures, the test moduli and the rounding on exactly its query.
 
 use anyhow::Result;
 use dashu_int::{IBig, ops::RemEuclid};
@@ -12,11 +10,12 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, VecZnx, ZnxViewMut};
 
 use crate::{
-    api::GBFVGridOps,
+    api::GBFVModRaiseOps,
     layouts::{
-        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, GBFVPlaintextModulusId, SetGBFVInfos,
+        GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVModRaisePrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId,
+        SetGBFVInfos,
     },
-    oep::GBFVGridImpl,
+    oep::GBFVModRaiseImpl,
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
         encryption::{CT_BASE2K, CiphertextState, HAMMING_WEIGHT},
@@ -125,33 +124,29 @@ impl HostCiphertext {
     }
 }
 
-/// Digit fixtures and grid rounding of the tests.
-pub(crate) trait GridTestOps<BE: Backend> {
-    /// A ciphertext of `layout` holding `digits` ([`HostCiphertext::random_digits`]), recording `t` and the noise
-    /// estimate of a fresh encryption, the input of an operation whose output must carry none.
-    fn digits_ciphertext(
-        &self,
-        layout: &GLWELayout,
-        digits: &[Vec<i64>],
-        t: &Arc<GBFVPlaintextModulus>,
-    ) -> GBFVCiphertextOwned<BE>
+/// Digit fixtures and mod raise of the tests.
+pub(crate) trait ModRaiseTestOps<BE: Backend> {
+    /// A ciphertext of `layout` holding `digits` ([`HostCiphertext::random_digits`]), recording `t`
+    /// and the noise estimate of a fresh encryption, the input of an operation whose output must
+    /// carry none.
+    fn digits_ciphertext(&self, layout: &GLWELayout, digits: &[Vec<i64>], t: &GBFVPlaintextModulus) -> GBFVCiphertextOwned<BE>
     where
         BE: Backend<ZnxWord = i64>,
         Module<BE>: GBFVCiphertextAlloc<BE>;
 
-    /// Rounds `a` to the grid of `grid` into `dst`, in an arena of exactly its query.
-    fn round_to_grid(&self, grid: &GBFVGrid<BE>, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
+    /// Raises `a` to the modulus of `mod_raise` into `dst`, in an arena of exactly its query.
+    fn mod_raise(
+        &self,
+        mod_raise: &GBFVModRaisePrepared<BE>,
+        dst: &mut GBFVCiphertextOwned<BE>,
+        a: &GBFVCiphertextOwned<BE>,
+    ) -> Result<()>
     where
-        BE: GBFVGridImpl;
+        BE: GBFVModRaiseImpl;
 }
 
-impl<BE: Backend> GridTestOps<BE> for Module<BE> {
-    fn digits_ciphertext(
-        &self,
-        layout: &GLWELayout,
-        digits: &[Vec<i64>],
-        t: &Arc<GBFVPlaintextModulus>,
-    ) -> GBFVCiphertextOwned<BE>
+impl<BE: Backend> ModRaiseTestOps<BE> for Module<BE> {
+    fn digits_ciphertext(&self, layout: &GLWELayout, digits: &[Vec<i64>], t: &GBFVPlaintextModulus) -> GBFVCiphertextOwned<BE>
     where
         BE: Backend<ZnxWord = i64>,
         Module<BE>: GBFVCiphertextAlloc<BE>,
@@ -170,34 +165,34 @@ impl<BE: Backend> GridTestOps<BE> for Module<BE> {
         ct
     }
 
-    fn round_to_grid(&self, grid: &GBFVGrid<BE>, dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>) -> Result<()>
+    fn mod_raise(
+        &self,
+        mod_raise: &GBFVModRaisePrepared<BE>,
+        dst: &mut GBFVCiphertextOwned<BE>,
+        a: &GBFVCiphertextOwned<BE>,
+    ) -> Result<()>
     where
-        BE: GBFVGridImpl,
+        BE: GBFVModRaiseImpl,
     {
-        let bytes: usize = self.gbfv_round_to_grid_tmp_bytes(&*dst, a, grid);
+        let bytes: usize = self.gbfv_mod_raise_tmp_bytes(&*dst, a, mod_raise);
         CiphertextState::unchanged::<BE, _>(&[a], || {
-            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_round_to_grid(dst, a, grid, scratch))
+            with_scratch::<BE, _>(bytes, |scratch| self.gbfv_mod_raise(dst, a, mod_raise, scratch))
         })
     }
 }
 
-/// The digit widths of the grid tests: the products by the grid's constants accumulate their
-/// digit products in 64-bit words on every backend.
-pub(crate) const GRID_BASE2K: [usize; 2] = [17, 26];
+/// The digit widths of the mod raise tests: the products by the mod raise's constants accumulate
+/// their digit products in 64-bit words on every backend.
+pub(crate) const MOD_RAISE_BASE2K: [usize; 2] = [17, 26];
 
 impl TestModuli {
-    /// The integer plaintext moduli `M` of the grid tests: `p` and `p^2` for `p = 2^16 + 1`, and
-    /// `p^2` and `p^3`, of 124 and 186 bits, for `p = 29 * 2^57 + 1`.
-    pub(crate) fn grid() -> Vec<Arc<GBFVPlaintextModulus>> {
+    /// The integer plaintext moduli `M` of the mod raise tests: `p` and `p^2` for `p = 2^16 + 1`,
+    /// and `p^2` and `p^3`, of 124 and 186 bits, for `p = 29 * 2^57 + 1`.
+    pub(crate) fn mod_raise() -> Vec<GBFVPlaintextModulus> {
         let small: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
         let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).unwrap();
         let cube: GBFVPlaintextModulus =
             GBFVPlaintextModulus::from_coeffs(vec![IBig::from(wide.characteristic().pow(3))]).unwrap();
-        vec![
-            Arc::new(small.clone()),
-            Arc::new(small.square().unwrap()),
-            Arc::new(wide.square().unwrap()),
-            Arc::new(cube),
-        ]
+        vec![small.clone(), small.square().unwrap(), wide.square().unwrap(), cube]
     }
 }

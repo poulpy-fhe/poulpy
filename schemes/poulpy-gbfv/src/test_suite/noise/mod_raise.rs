@@ -1,6 +1,4 @@
-//! Rounding to the grid of an integer modulus against its definition, its decryption and its refusals.
-
-use std::sync::Arc;
+//! The mod raise to an integer modulus against its definition, its decryption and its refusals.
 
 use dashu_int::{
     IBig, UBig,
@@ -13,16 +11,16 @@ use poulpy_core::{
 use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::GBFVGridOps,
-    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVGrid, GBFVInfos, GBFVPlaintextModulus, SetGBFVInfos},
-    oep::{GBFVEncryptionImpl, GBFVGridImpl},
+    api::GBFVModRaiseOps,
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos, GBFVModRaisePrepared, GBFVPlaintextModulus, SetGBFVInfos},
+    oep::{GBFVEncryptionImpl, GBFVModRaiseImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts, TestModuli,
         encoding::binomial_modulus,
         encryption::{
             CT_BASE2K, CiphertextState, EncryptionSources, EncryptionTestOps, GBFVEncryptionTestModule, HAMMING_WEIGHT, decrypt,
         },
-        grid::{GRID_BASE2K, GridTestOps},
+        mod_raise::{MOD_RAISE_BASE2K, ModRaiseTestOps},
     },
 };
 
@@ -31,7 +29,7 @@ use crate::{
 /// its digits sum to, becomes the nearest multiple `y / m` of `1 / m`, `y` taken in
 /// `[-m/2, m/2)`, then `y / m` at `res_k` bits, in the balanced digits of `res_size` limbs of
 /// `res_base2k` bits, both roundings taking the even neighbour at a tie.
-fn round_to_grid_model(
+fn mod_raise_model(
     a: &[Vec<i64>],
     cols: usize,
     a_base2k: usize,
@@ -75,24 +73,22 @@ fn round_to_grid_model(
     res
 }
 
-/// `gbfv_round_to_grid` matches the host model on pseudo-random and extremal digits and a tie,
+/// `gbfv_mod_raise` matches the host model on pseudo-random and extremal digits and a tie,
 /// for `M` of 17 to 186 bits, both digit widths, a destination of whole limbs and one with a
 /// partial last limb, and ranks 1 and 2; the result is canonical, has no noise estimate and
-/// records the grid's modulus; the input is unchanged.
-pub fn test_gbfv_round_to_grid<BE>(module: &Module<BE>)
+/// records the mod raise's modulus; the input is unchanged.
+pub fn test_gbfv_mod_raise<BE>(module: &Module<BE>)
 where
-    BE: GBFVGridImpl,
+    BE: GBFVModRaiseImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let n: usize = module.n();
-    let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[65_537]).unwrap());
-    for (index, modulus) in TestModuli::grid().iter().enumerate() {
-        for base2k in GRID_BASE2K {
-            let grid: GBFVGrid<BE> = GBFVGrid::new_host(module, modulus, base2k.into(), (8 * base2k).into()).unwrap();
-            assert!(
-                Arc::ptr_eq(grid.modulus(), modulus),
-                "the grid keeps the instance of its modulus"
-            );
+    let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
+    for (index, modulus) in TestModuli::mod_raise().iter().enumerate() {
+        for base2k in MOD_RAISE_BASE2K {
+            let mod_raise: GBFVModRaisePrepared<BE> =
+                GBFVModRaisePrepared::new_host(module, modulus, base2k.into(), (8 * base2k).into()).unwrap();
+            assert!(mod_raise.modulus() == modulus, "the mod raise keeps its modulus");
             for rank in [1, 2] {
                 let a_layout: GLWELayout = GLWELayout {
                     n: n.into(),
@@ -119,16 +115,16 @@ where
                     a.set_ptxt_mod_id(t.id());
                     let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&res_layout);
                     HostCiphertext::dirty::<BE>(&mut dst, 0x5A);
-                    module.round_to_grid(&grid, &mut dst, &a).unwrap();
+                    module.mod_raise(&mod_raise, &mut dst, &a).unwrap();
                     let expected: Vec<Vec<i64>> =
-                        round_to_grid_model(&digits, cols, base2k, modulus.characteristic(), base2k, res_k, dst.size());
+                        mod_raise_model(&digits, cols, base2k, modulus.characteristic(), base2k, res_k, dst.size());
                     assert!(HostCiphertext::digits::<BE>(&dst) == expected, "{context}: digits");
                     assert!(HostCiphertext::digits::<BE>(&a) == digits, "{context}: the input changed");
                     assert!(GLWEToBackendRef::<BE>::is_canonical(&dst), "{context}: canonical");
                     assert!(dst.noise().is_none(), "{context}: no noise estimate");
                     assert!(
                         dst.ptxt_mod_id() == Some(modulus.id()),
-                        "{context}: must record the grid's modulus"
+                        "{context}: must record the mod raise's modulus"
                     );
                 }
             }
@@ -136,14 +132,14 @@ where
     }
 }
 
-/// A ciphertext of `m` under the integer `p`, rounded to the grid of `p^2`, decrypts under `p^2`
-/// to `p m + e'`, and rounded to the grid of `p`, under `p` to `m + e'`, `e'` the rounding errors
-/// times the secret, small: the multiple of the grid's modulus that the phase carries vanishes.
-/// For `p = 2^16 + 1` and `p = 29 * 2^57 + 1`, the input `log2(p^2)` bits and four limbs wide,
-/// as the rounding multiplies its error by `M`.
-pub fn test_gbfv_round_to_grid_decrypts<BE>(module: &Module<BE>)
+/// A ciphertext of `m` under the integer `p`, raised to `p^2`, decrypts under `p^2` to `p m + e'`,
+/// and raised to `p`, under `p` to `m + e'`, `e'` the rounding errors times the secret, small: the
+/// multiple of the mod raise's modulus that the phase carries vanishes. For `p = 2^16 + 1` and
+/// `p = 29 * 2^57 + 1`, the input `log2(p^2)` bits and four limbs wide, as the rounding multiplies
+/// its error by `M`.
+pub fn test_gbfv_mod_raise_decrypts<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVGridImpl,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModRaiseImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     let mut sources: EncryptionSources = EncryptionSources::new(0x81);
@@ -154,7 +150,7 @@ where
     // ternary coefficients.
     let bound: UBig = UBig::from(HAMMING_WEIGHT as u64 / 2 + 1);
     for p in [65_537i64, 4_179_340_454_199_820_289] {
-        let t: Arc<GBFVPlaintextModulus> = Arc::new(GBFVPlaintextModulus::new(&[p]).unwrap());
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[p]).unwrap();
         // The rounding multiplies the error of the input by `M`: the input holds four limbs past
         // `p^2`, so that it stays far below `1 / 2`.
         let in_layout: GLWELayout = TestLayouts::ct_at(
@@ -171,12 +167,13 @@ where
             &sk,
             &mut sources,
         );
-        for (modulus, scale) in [(Arc::new(t.square().unwrap()), IBig::from(p)), (t.clone(), IBig::ONE)] {
+        for (modulus, scale) in [(t.square().unwrap(), IBig::from(p)), (t.clone(), IBig::ONE)] {
             let m: IBig = IBig::from(modulus.characteristic().clone());
             let context: String = format!("p={p}, M={m}");
-            let grid: GBFVGrid<BE> = GBFVGrid::new_host(module, &modulus, out_layout.base2k, out_layout.k).unwrap();
+            let mod_raise: GBFVModRaisePrepared<BE> =
+                GBFVModRaisePrepared::new_host(module, &modulus, out_layout.base2k, out_layout.k).unwrap();
             let mut raised: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-            module.round_to_grid(&grid, &mut raised, &ct).unwrap();
+            module.mod_raise(&mod_raise, &mut raised, &ct).unwrap();
             let prepared = module.prepare_ptxt_mod(&modulus, &out_layout, TorusPrecision((m.bit_len() + 2) as u32));
             let decrypted: Vec<IBig> = decrypt(module, &raised, &prepared, &sk, CT_BASE2K);
             for (i, (got, want)) in decrypted.iter().zip(&flat).enumerate() {
@@ -187,29 +184,29 @@ where
     }
 }
 
-/// `gbfv_round_to_grid` refuses, leaving the destination unchanged, a ciphertext that records no
+/// `gbfv_mod_raise` refuses, leaving the destination unchanged, a ciphertext that records no
 /// plaintext modulus, a destination of another rank, degree or digit width, below the backend's
-/// minimum degree or above the grid's precision, a ciphertext of another digit width than the
-/// grid's and, when the query takes any byte, an arena below it; a grid of a modulus that is not
-/// an integer is refused.
-pub fn test_gbfv_round_to_grid_rejects_invalid_operands<BE>(module: &Module<BE>)
+/// minimum degree or above the mod raise's precision, a ciphertext of another digit width than the
+/// mod raise's and, when the query takes any byte, an arena below it; a mod raise to a modulus that
+/// is not an integer is refused.
+pub fn test_gbfv_mod_raise_rejects_invalid_operands<BE>(module: &Module<BE>)
 where
-    BE: GBFVGridImpl,
+    BE: GBFVModRaiseImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    const OP: &str = "gbfv_round_to_grid";
+    const OP: &str = "gbfv_mod_raise";
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, 2 * CT_BASE2K);
     assert_eq!(
-        GBFVGrid::<BE>::new_host(module, &Arc::new(binomial_modulus()), layout.base2k, layout.k)
+        GBFVModRaisePrepared::<BE>::new_host(module, &binomial_modulus(), layout.base2k, layout.k)
             .err()
             .unwrap()
             .to_string(),
-        "grid: the modulus must be an integer"
+        "mod raise: the modulus must be an integer"
     );
-    let grid: GBFVGrid<BE> = GBFVGrid::new_host(
+    let mod_raise: GBFVModRaisePrepared<BE> = GBFVModRaisePrepared::new_host(
         module,
-        &TestModuli::grid()[1],
+        &TestModuli::mod_raise()[1],
         Base2K(CT_BASE2K as u32),
         TorusPrecision(8 * CT_BASE2K as u32),
     )
@@ -218,7 +215,7 @@ where
     let refused = |dst: &mut GBFVCiphertextOwned<BE>, a: &GBFVCiphertextOwned<BE>, message: &str| {
         HostCiphertext::dirty::<BE>(dst, 0x3C);
         let before = CiphertextState::of::<BE>(dst);
-        let err = with_scratch::<BE, _>(0, |scratch| module.gbfv_round_to_grid(dst, a, &grid, scratch)).unwrap_err();
+        let err = with_scratch::<BE, _>(0, |scratch| module.gbfv_mod_raise(dst, a, &mod_raise, scratch)).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: {message}"));
         assert!(
             CiphertextState::of::<BE>(dst) == before,
@@ -247,15 +244,15 @@ where
         ..layout
     });
     a16.set_ptxt_mod_id(GBFVPlaintextModulus::new(&[65_537]).unwrap().id());
-    refused(&mut base2k16, &a16, "the ciphertext's base2k is not the grid's");
+    refused(&mut base2k16, &a16, "the ciphertext's base2k is not the mod raise's");
     let mut wide: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct_at(n, 1, 9 * CT_BASE2K));
-    refused(&mut wide, &a, "the destination's precision exceeds the grid's");
-    let bytes: usize = module.gbfv_round_to_grid_tmp_bytes(&dst, &a, &grid);
+    refused(&mut wide, &a, "the destination's precision exceeds the mod raise's");
+    let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&dst, &a, &mod_raise);
     if bytes > 0 {
         HostCiphertext::dirty::<BE>(&mut dst, 0x3C);
         let before = CiphertextState::of::<BE>(&dst);
         let err =
-            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_round_to_grid(&mut dst, &a, &grid, scratch)).unwrap_err();
+            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_mod_raise(&mut dst, &a, &mod_raise, scratch)).unwrap_err();
         assert_eq!(err.to_string(), format!("{OP}: scratch below its query"));
         assert!(
             CiphertextState::of::<BE>(&dst) == before,

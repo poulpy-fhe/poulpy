@@ -30,10 +30,10 @@ use crate::{
     },
     encoding::GBFVSparseMatrix,
     layouts::{
-        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVGrid, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
-        GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, GBFVPlaintextModulusPreparedLayout,
-        GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared, ScratchArenaTakeGBFVPlaintext,
-        coeffs::upload_coeffs_host, layout_at, validation::check_scratch,
+        GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
+        GBFVModRaisePrepared, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, GBFVPolynomialPrepared, GBFVRightOperandPrepared,
+        ScratchArenaTakeGBFVPlaintext, coeffs::upload_coeffs_host, layout_at, validation::check_scratch,
     },
     numerics::poly_centered,
     oep::GBFVEncodingImpl,
@@ -278,7 +278,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     {
         const OP: &str = "gbfv bootstrapping setup";
         let encoder = moduli.encoder();
-        let t: &Arc<GBFVPlaintextModulus> = moduli.t();
+        let t: &GBFVPlaintextModulus = moduli.t();
         let dim: usize = params.dim;
         ensure!(
             dim.is_power_of_two() && t.n() <= dim && dim <= encoder.n(),
@@ -603,19 +603,19 @@ where
             )
     }
 
-    /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N`
-    /// and `base2k`, on the precision schedule `levels` (see [`GBFVBootstrappingLevels`]): the
-    /// stages with
+    /// Prepares the setup for the ciphertexts of the layout of `ct_infos`, at its degree `N` and
+    /// `base2k`, on the precision schedule `levels` (see [`GBFVBootstrappingLevels`]): the stages
+    /// with
     /// [`gbfv_linear_transformation_prepare_host`](crate::api::GBFVLinearTransformationPreparedFactory::gbfv_linear_transformation_prepare_host),
     /// the modulus of the polynomial (`t^2` or `t`) for that layout at the precision
-    /// `levels.poly_k` and plaintexts of the width [`GBFVBootstrappingPolynomial::pt_k`] rounded
-    /// up to whole digits, the polynomial with
+    /// `levels.poly_k` and plaintexts of the width [`GBFVBootstrappingPolynomial::pt_k`] rounded up
+    /// to whole digits, the polynomial with
     /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host)
     /// and the drop `levels.poly_level_drop`, `el` at its degree, each unfolded constant as the
-    /// multiplier of the
-    /// ciphertexts under its modulus (see [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the
-    /// grid of the inner product (`p^2` for ring bootstrapping, `p` for field bootstrapping) and
-    /// the Galois elements of [`Self::galois_elements`].
+    /// multiplier of the ciphertexts under its modulus (see
+    /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the mod raise of the inner product
+    /// (`p^2` for ring bootstrapping, `p` for field bootstrapping) and the Galois elements of
+    /// [`Self::galois_elements`].
     ///
     /// # Errors
     ///
@@ -712,7 +712,7 @@ where
                     .transpose()
             });
         let (stc_multiplier, cts_multiplier) = (stc_multiplier?, cts_multiplier?);
-        let grid_modulus: &Arc<GBFVPlaintextModulus> = match self.params.variant {
+        let mod_raise_modulus: &GBFVPlaintextModulus = match self.params.variant {
             GBFVBootstrappingVariant::Ring { .. } => self.moduli.p_square(),
             GBFVBootstrappingVariant::Field { .. } => self.moduli.p(),
         };
@@ -721,7 +721,7 @@ where
             moduli: self.moduli.clone(),
             params: self.params.clone(),
             nb_slots: self.nb_slots,
-            grid: GBFVGrid::new_host(module, grid_modulus, ct_infos.base2k(), ct_infos.k())?,
+            mod_raise: GBFVModRaisePrepared::new_host(module, mod_raise_modulus, ct_infos.base2k(), ct_infos.k())?,
             stc_maps,
             cts_maps,
             stc_deferred: self.stc_deferred,
@@ -737,14 +737,14 @@ where
 }
 
 /// A [`GBFVBootstrappingSetup`] prepared for the ciphertexts of one layout: the stages, the
-/// polynomial and its plaintext modulus on the backend, and the grid of the inner product,
+/// polynomial and its plaintext modulus on the backend, and the mod raise of the inner product,
 /// with the moduli, shared with the setup, and the Galois elements of the automorphism keys
 /// the bootstrapping needs at that degree.
 pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl> {
     moduli: Arc<GBFVBootstrappingModuli<BE>>,
     params: GBFVBootstrappingParams,
     nb_slots: usize,
-    grid: GBFVGrid<BE>,
+    mod_raise: GBFVModRaisePrepared<BE>,
     stc_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
     cts_maps: Vec<GBFVLinearTransformationPrepared<BE>>,
     stc_deferred: usize,
@@ -763,7 +763,7 @@ impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingSetupPrepared<BE> {
             .field("moduli", &self.moduli)
             .field("params", &self.params)
             .field("nb_slots", &self.nb_slots)
-            .field("grid", &self.grid)
+            .field("mod_raise", &self.mod_raise)
             .field("stc_stages", &self.stc_maps.len())
             .field("cts_stages", &self.cts_maps.len())
             .field("stc_deferred", &self.stc_deferred)
@@ -802,10 +802,10 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetupPrepared<BE> {
         self.nb_slots
     }
 
-    /// The grid of the inner product: `p^2` for ring bootstrapping, `p` for field
+    /// The mod raise of the inner product, to `p^2` for ring bootstrapping, `p` for field
     /// bootstrapping.
-    pub fn grid(&self) -> &GBFVGrid<BE> {
-        &self.grid
+    pub fn mod_raise(&self) -> &GBFVModRaisePrepared<BE> {
+        &self.mod_raise
     }
 
     /// The prepared SlotToCoeff stages, in evaluation order.

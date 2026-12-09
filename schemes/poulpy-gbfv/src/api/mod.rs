@@ -5,9 +5,9 @@ mod automorphism;
 mod bootstrapping;
 mod encoding;
 mod encryption;
-mod grid;
 mod inner_product;
 mod linear_transformation;
+mod mod_raise;
 mod mod_switch;
 mod mul;
 mod noise;
@@ -19,11 +19,11 @@ pub use automorphism::GBFVAutomorphismOps;
 pub use bootstrapping::GBFVBootstrappingOps;
 pub use encoding::{GBFVEncodingHostOps, GBFVEncodingOps};
 pub use encryption::{GBFVDecryptOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory};
-pub use grid::GBFVGridOps;
 pub use inner_product::GBFVInnerProductOps;
 pub use linear_transformation::{
     GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory,
 };
+pub use mod_raise::GBFVModRaiseOps;
 pub use mod_switch::GBFVModSwitchOps;
 pub use mul::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory};
 pub use noise::GBFVNoiseHostOps;

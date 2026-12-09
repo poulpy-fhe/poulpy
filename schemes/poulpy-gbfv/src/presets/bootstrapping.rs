@@ -86,7 +86,7 @@ pub struct GBFVBootstrappingPreset {
 impl GBFVBootstrappingPreset {
     /// The whole ring of degree `2^14` under `t = X^2048 - 4`, on 17-bit digits, which every
     /// backend takes at this degree at a failure probability of `2^-128`. The sparse ciphertext
-    /// of the inner product is 50 bits wide, as the rounding to the grid of `p^2 ~ 2^32`
+    /// of the inner product is 50 bits wide, as the mod raise to `p^2 ~ 2^32`
     /// multiplies its error, about `2^-42`, and its key takes digits narrower than its guard, so
     /// that their key-switch noise stays below that of digits as wide as it.
     pub const N14_BASE2K_17: Self = Self {

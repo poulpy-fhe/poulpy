@@ -10,7 +10,7 @@ use poulpy_hal::layouts::{Backend, Module};
 
 use crate::{
     api::GBFVInnerProductOps,
-    layouts::{GBFVCiphertextOwned, GBFVGrid, GBFVPlaintextModulus},
+    layouts::{GBFVCiphertextOwned, GBFVModRaisePrepared, GBFVPlaintextModulus},
     oep::GBFVInnerProductImpl,
     test_suite::helpers::{
         TestLayouts,
@@ -20,12 +20,12 @@ use crate::{
 
 /// The inner product of the tests.
 pub(crate) trait InnerProductTestOps<BE: Backend> {
-    /// Runs the inner product of `a` into `dst` on `grid` at the sparse precision `sparse_k`, in an
-    /// arena of `bytes`, or of exactly its query.
+    /// Runs the inner product of `a` into `dst` with `mod_raise` at the sparse precision
+    /// `sparse_k`, in an arena of `bytes`, or of exactly its query.
     #[allow(clippy::too_many_arguments)]
     fn inner_product(
         &self,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dst: &mut GBFVCiphertextOwned<BE>,
         a: &GBFVCiphertextOwned<BE>,
         sparse_k: usize,
@@ -40,7 +40,7 @@ pub(crate) trait InnerProductTestOps<BE: Backend> {
 impl<BE: Backend> InnerProductTestOps<BE> for Module<BE> {
     fn inner_product(
         &self,
-        grid: &GBFVGrid<BE>,
+        mod_raise: &GBFVModRaisePrepared<BE>,
         dst: &mut GBFVCiphertextOwned<BE>,
         a: &GBFVCiphertextOwned<BE>,
         sparse_k: usize,
@@ -52,15 +52,16 @@ impl<BE: Backend> InnerProductTestOps<BE> for Module<BE> {
         BE: GBFVInnerProductImpl,
     {
         let sparse_k: TorusPrecision = TorusPrecision(sparse_k as u32);
-        let bytes: usize = bytes
-            .unwrap_or_else(|| self.gbfv_inner_product_tmp_bytes(sparse_k, &*dst, a, grid, dense_to_sparse, sparse_to_dense));
+        let bytes: usize = bytes.unwrap_or_else(|| {
+            self.gbfv_inner_product_tmp_bytes(sparse_k, &*dst, a, mod_raise, dense_to_sparse, sparse_to_dense)
+        });
         CiphertextState::unchanged::<BE, _>(&[a], || {
             with_scratch::<BE, _>(bytes, |scratch| {
                 self.gbfv_inner_product(
                     sparse_k,
                     dst,
                     a,
-                    grid,
+                    mod_raise,
                     &dense_to_sparse.to_backend_ref(),
                     &sparse_to_dense.to_backend_ref(),
                     scratch,

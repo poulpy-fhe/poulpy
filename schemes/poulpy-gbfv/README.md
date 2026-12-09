@@ -87,13 +87,14 @@ The crate currently exposes:
 - `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
-- `GBFVGridOps`: the rounding of a ciphertext to the grid `(1 / M) Z` of an integer modulus
-  (`GBFVGrid`), the core of the inner product of bootstrapping, through the extension point
-  `GBFVGridImpl`, whose reference in `reference` is two core products by the grid's constants;
-- `GBFVInnerProductOps`: the inner product of bootstrapping, the rounding to the grid of `p`
-  or `p^2` inside the sparse-secret encapsulation, through the extension point
+- `GBFVModRaiseOps`: the mod raise of a ciphertext to an integer modulus `M`
+  (`GBFVModRaisePrepared`), its rounding to the grid `(1 / M) Z`, the core of the inner
+  product of bootstrapping, through the extension point `GBFVModRaiseImpl`, whose reference
+  in `reference` is two core products by the constants of the mod raise;
+- `GBFVInnerProductOps`: the inner product of bootstrapping, the mod raise to `p` or `p^2`
+  inside the sparse-secret encapsulation, through the extension point
   `GBFVInnerProductImpl`, whose reference in `reference` composes the core key switch, on the
-  sparse-secret encapsulation keys, and the grid rounding;
+  sparse-secret encapsulation keys, and the mod raise;
 - `GBFVScaledTraceOps`: the scaled trace onto a subring, the trace divided by the degree of
   the extension, the division interleaved with the trace, through the extension point `GBFVScaledTraceImpl` and
   its reference implementation in `reference`;
