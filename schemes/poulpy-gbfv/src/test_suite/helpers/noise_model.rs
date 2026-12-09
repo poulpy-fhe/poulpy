@@ -28,8 +28,7 @@
 //! standard deviation, which polynomial evaluation would feel. The products and the modulus
 //! switch carry `s` alone, of norm `h` for a secret of fixed weight, and keep the mean.
 //! A product reads each operand canonical, as core's operand preparations normalize one whose
-//! canonical flag is clear. A product also carries the carry core's one-pass tensor drops
-//! ([`NoiseModel::dropped_carry`]).
+//! canonical flag is clear.
 //!
 //! The measured noise budget is `-log2(2 |t e|_inf)`, a maximum over the `n` coefficients. The
 //! model puts that maximum at [`tail_factor`] standard deviations, the level the union bound of
@@ -45,9 +44,8 @@ use std::{
 };
 
 use poulpy_core::{
-    SecretDistribution, cnv_offset_to_limb_offset,
+    SecretDistribution,
     layouts::{GGLWEInfos, GLWEInfos, LWEInfos, TorusPrecision},
-    normalize_input_limb_bound_with_offset, prod_dft_size,
 };
 use poulpy_hal::layouts::{Ring, Standard};
 
@@ -342,7 +340,7 @@ impl NoiseModel {
 
     /// The variance a product of operands `operands_k` bits wide, the first scaled by `t` at
     /// `t_k` bits more, adds through `tsk` beside the rounding of its result: the relinearization
-    /// of its `d2` as core's `var_noise_relinearize_d2` models it, and [`Self::dropped_carry`].
+    /// of its `d2` as core's `var_noise_relinearize_d2` models it.
     ///
     /// The relinearization is the key error of `d` digits of `B = k_digit` bits, each meeting a key
     /// row through a ring product, `rank_in n d 2^2B / 12 (Var(e_body) + E[s^2] Var(e_mask))`
@@ -368,45 +366,8 @@ impl NoiseModel {
         } else {
             (-2.0 * cover as f64).exp2() / 12.0
         };
-        let relinearization: f64 = ((2 * lo) as f64).exp2()
-            * (self.weight / n * key + self.weight * (2.0 * self.weight * self.var_xs * self.var_xs) * residue);
-        relinearization + self.dropped_carry(base2k, t_k, operands_k)
-    }
-
-    /// The variance of the carry core's one-pass product loses, for operands `operands_k` bits
-    /// wide, the first scaled by `t` at `t_k` bits more, `t_k` whole limbs of `B = base2k` bits.
-    ///
-    /// The convolution of the `a = ceil((operands_k + t_k) / B)` limbs of the scaled operand and
-    /// the `b = ceil(operands_k / B)` of the other, at the offset `t_k`, skips `hi = t_k / B - 1`
-    /// limbs and keeps a window of `D` limbs, core's `normalize_input_limb_bound_with_offset` of
-    /// the tensor, no guard limb past it. The tensor rounds the window, not the whole product: the
-    /// limb `hi + D` and those below it are dropped, their carry lost. That limb sums, in each
-    /// column, the `P` ring products `x_u y_v`, `u + v = hi + D`, of digits uniform over `B` bits,
-    /// `w 2^4B / 144` each, at the weight `2^-(D + 1) B`; the limbs below it add a fraction of
-    /// that, left out. The three columns of the rank-1 tensor meet `1`, the secret twice and its square,
-    /// `1 + 2 h + 2 h^2`, `h = w E[s^2]`. So `P w 2^(2B - 2DB) / 144 (1 + 2 h + 2 h^2)`, zero when
-    /// the window holds the whole product.
-    ///
-    /// It is core's error, not the scheme's: the tensor contract rounds at the tensor's precision,
-    /// which a guard limb in the window would keep, and this term goes once core's window carries
-    /// one. Against the measured noise of the products at `base2k = 17` and `13`, operands of 168
-    /// to 170 bits and `t = X^32 - 2`, `2 + 2 X^256` and `-7`, it brings the model within 0.02 bit
-    /// in all 18 cases.
-    fn dropped_carry(&self, base2k: usize, t_k: usize, operands_k: usize) -> f64 {
-        assert_eq!(t_k % base2k, 0, "a prepared plaintext modulus rounds t_k to whole limbs");
-        let (hi, lo) = cnv_offset_to_limb_offset(t_k, base2k);
-        let a: usize = (operands_k + t_k).div_ceil(base2k);
-        let b: usize = operands_k.div_ceil(base2k);
-        let full: usize = prod_dft_size(a, b, hi);
-        let window: usize = normalize_input_limb_bound_with_offset(full, a, base2k, base2k, lo);
-        if window >= full {
-            return 0.0;
-        }
-        let dropped: usize = hi + window;
-        let pairs: usize = (0..a).filter(|u| dropped >= *u && dropped - u < b).count();
-        let h: f64 = self.weight * self.var_xs;
-        pairs as f64 * self.weight * ((2 * base2k) as f64 - (2 * window * base2k) as f64).exp2() / 144.0
-            * (1.0 + 2.0 * h + 2.0 * h * h)
+        ((2 * lo) as f64).exp2()
+            * (self.weight / n * key + self.weight * (2.0 * self.weight * self.var_xs * self.var_xs) * residue)
     }
 
     /// The column factors of the lift of the ciphertext of source `id`, `sum_j c_j s_j`.
