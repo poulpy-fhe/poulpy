@@ -98,20 +98,21 @@ where
         + GLWEPlaintextAlloc
         + GBFVPlaintextScaledBytesOf<BE>,
 {
-    /// The prepared polynomial of the integer coefficients `coeffs` and parity `parity` for the
-    /// plaintext modulus prepared as `infos` (or its layout), holding none yet: a scaled constant
-    /// term and a prepared multiplier allocated for each non-zero coefficient, which
-    /// [`Self::gbfv_polynomial_prepare_host`] fills.
-    fn gbfv_polynomial_prepared_alloc_from_infos<A>(
+    /// The prepared polynomial of the integer coefficients `coeffs` and parity `parity` for a
+    /// plaintext modulus prepared at the layout of `ptxt_mod_infos` (a prepared plaintext modulus
+    /// or its layout), holding none yet: a scaled constant term and a prepared multiplier
+    /// allocated for each non-zero coefficient, which [`Self::gbfv_polynomial_prepare_host`]
+    /// fills.
+    fn gbfv_polynomial_prepared_alloc_from_infos<M>(
         &self,
         coeffs: &[IBig],
         parity: Parity,
-        infos: &A,
+        ptxt_mod_infos: &M,
     ) -> GBFVPolynomialPrepared<BE>
     where
-        A: GBFVPlaintextModulusPreparedInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        GBFVPolynomialPrepared::alloc_from_infos(self, coeffs, parity, infos)
+        GBFVPolynomialPrepared::alloc_from_infos(self, coeffs, parity, ptxt_mod_infos)
     }
 
     /// Bytes of the prepared polynomial [`Self::gbfv_polynomial_prepared_alloc_from_infos`]
@@ -121,11 +122,11 @@ where
     /// # Panics
     ///
     /// When the count overflows `usize`.
-    fn gbfv_polynomial_prepared_bytes_of_from_infos<A>(&self, coeffs: &[IBig], parity: Parity, infos: &A) -> usize
+    fn gbfv_polynomial_prepared_bytes_of_from_infos<M>(&self, coeffs: &[IBig], parity: Parity, ptxt_mod_infos: &M) -> usize
     where
-        A: GBFVPlaintextModulusPreparedInfos,
+        M: GBFVPlaintextModulusPreparedInfos,
     {
-        GBFVPolynomialPrepared::<BE>::bytes_of_from_infos(self, coeffs, parity, infos)
+        GBFVPolynomialPrepared::<BE>::bytes_of_from_infos(self, coeffs, parity, ptxt_mod_infos)
     }
 
     /// Scratch of [`Self::gbfv_polynomial_prepare_host`] of the coefficients `coeffs` through a
