@@ -7,7 +7,7 @@ use poulpy_hal::{
 };
 
 use poulpy_core::{
-    Distribution, GGSWEncryptSk, GetDistribution,
+    Distribution, GGSWEncryptSk, GetDistribution, Noise,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
 
@@ -71,7 +71,7 @@ pub fn blind_rotation_key_encrypt_sk_reference<BE, S0, S1>(
             pt_host[..size_of::<i64>()].copy_from_slice(&sk_host[i * size_of::<i64>()..(i + 1) * size_of::<i64>()]);
             BE::copy_from_host(&mut pt.data, &pt_host);
             let mut scratch_iter = scratch.borrow();
-            module.ggsw_encrypt_sk(ggsw, &pt, sk_glwe, source_xe, source_xa, &mut scratch_iter);
+            module.ggsw_encrypt_sk(ggsw, &pt, sk_glwe, Noise::ENCRYPTION, source_xe, source_xa, &mut scratch_iter);
         }
     }
     res.dist = *sk_lwe.dist();

@@ -619,7 +619,7 @@ mod tests {
 #[test]
 fn conjugate_invariant_key_composition() {
     use poulpy_core::{
-        GGLWENoise, GLWEAutomorphismKeyAutomorphism, GLWEAutomorphismKeyEncryptSk,
+        GGLWENoise, GLWEAutomorphismKeyAutomorphism, GLWEAutomorphismKeyEncryptSk, Noise,
         api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
         layouts::*,
     };
@@ -668,8 +668,24 @@ fn conjugate_invariant_key_composition() {
             ),
         ),
     );
-    module.glwe_automorphism_key_encrypt_sk(&mut input, 25, &sk, &mut source_e, &mut source_a, &mut scratch.arena());
-    module.glwe_automorphism_key_encrypt_sk(&mut applied, 25, &sk, &mut source_e, &mut source_a, &mut scratch.arena());
+    module.glwe_automorphism_key_encrypt_sk(
+        &mut input,
+        25,
+        &sk,
+        Noise::ENCRYPTION,
+        &mut source_e,
+        &mut source_a,
+        &mut scratch.arena(),
+    );
+    module.glwe_automorphism_key_encrypt_sk(
+        &mut applied,
+        25,
+        &sk,
+        Noise::ENCRYPTION,
+        &mut source_e,
+        &mut source_a,
+        &mut scratch.arena(),
+    );
     let mut prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&applied_infos);
     module.glwe_automorphism_key_prepare(&mut prepared, &applied, &mut scratch.arena());
     module.glwe_automorphism_key_automorphism(

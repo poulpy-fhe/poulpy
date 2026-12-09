@@ -7,6 +7,7 @@ mod glwe_ci_key;
 mod glwe_ct;
 mod glwe_tsk;
 mod noise_refusal;
+mod rounding;
 mod secret_refusal;
 mod unset_secret;
 
@@ -19,5 +20,6 @@ pub use glwe_ci_key::*;
 pub use glwe_ct::*;
 pub use glwe_tsk::*;
 pub use noise_refusal::*;
+pub use rounding::*;
 pub use secret_refusal::*;
 pub use unset_secret::*;

@@ -1,7 +1,7 @@
 use itertools::Itertools;
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
 use poulpy_core::{
-    GGSWEncryptSk, GLWEDecrypt, GLWEEncryptSk,
+    GGSWEncryptSk, GLWEDecrypt, GLWEEncryptSk, Noise,
     api::GGSWPreparedFactory,
     layouts::{GGSW, GGSWAlloc, GGSWPrepared, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecretPrepared},
 };
@@ -85,14 +85,38 @@ where
 
         let mut ct_t = module.glwe_alloc_from_infos(&glwe_infos);
         let mut ct_f = module.glwe_alloc_from_infos(&glwe_infos);
-        module.glwe_encrypt_sk(&mut ct_t, &pt_t, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
-        module.glwe_encrypt_sk(&mut ct_f, &pt_f, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut ct_t,
+            &pt_t,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
+        module.glwe_encrypt_sk(
+            &mut ct_f,
+            &pt_f,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
 
         let mut s: GGSW<BE::OwnedBuf, BE::ZnxWord> = module.ggsw_alloc_from_infos(&ggsw_infos);
         let mut s_prepared: GGSWPrepared<BE::OwnedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&ggsw_infos);
         let mut pt_sel: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         pt_sel.raw_mut()[0] = bit;
-        module.ggsw_encrypt_sk(&mut s, &pt_sel, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.ggsw_encrypt_sk(
+            &mut s,
+            &pt_sel,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.ggsw_prepare(&mut s_prepared, &s, &mut scratch.borrow());
 
         let mut ct_res = module.glwe_alloc_from_infos(&glwe_infos);
@@ -149,14 +173,38 @@ where
 
         let mut ct_a = module.glwe_alloc_from_infos(&glwe_infos);
         let mut ct_b = module.glwe_alloc_from_infos(&glwe_infos);
-        module.glwe_encrypt_sk(&mut ct_a, &pt_a, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
-        module.glwe_encrypt_sk(&mut ct_b, &pt_b, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut ct_a,
+            &pt_a,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
+        module.glwe_encrypt_sk(
+            &mut ct_b,
+            &pt_b,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
 
         let mut s: GGSW<BE::OwnedBuf, BE::ZnxWord> = module.ggsw_alloc_from_infos(&ggsw_infos);
         let mut s_prepared: GGSWPrepared<BE::OwnedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&ggsw_infos);
         let mut pt_sel: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         pt_sel.raw_mut()[0] = bit;
-        module.ggsw_encrypt_sk(&mut s, &pt_sel, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.ggsw_encrypt_sk(
+            &mut s,
+            &pt_sel,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.ggsw_prepare(&mut s_prepared, &s, &mut scratch.borrow());
 
         let cswap_bytes = module.glwe_cswap_assign_tmp_bytes(&ct_a, &ct_b, &s_prepared.to_backend_ref());
@@ -221,7 +269,15 @@ where
 
         let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         pt.raw_mut()[0] = bit;
-        module.ggsw_encrypt_sk(&mut s, &pt, sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.ggsw_encrypt_sk(
+            &mut s,
+            &pt,
+            sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.ggsw_prepare(&mut s_prepared, &s, &mut scratch.borrow());
 
         let cswap_bytes = module.glwe_cswap_assign_tmp_bytes(&a_enc, &b_enc, &s_prepared.to_backend_ref());

@@ -1,6 +1,6 @@
 use poulpy_core::{
     ComponentNoise, Distribution, FreshNoiseEstimate, GGLWECompressedEncryptSk, GLWEBytesOf, GLWEEncryptSk, GLWEFill,
-    GLWEKeyswitch, GLWENormalize, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
+    GLWEKeyswitch, GLWENormalize, GetDistribution, Noise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::GLWESecretPreparedFactory,
     layouts::{
         GGLWECompressedSeed, GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWECompressedToBackendRef, GGLWEInfos,
@@ -160,7 +160,15 @@ where
             }
             let (mut row_pt, mut scratch_2) = rest.take_glwe_plaintext_scratch(&circ);
             // First write, so its checks of `pt` and `sk` refuse on an untouched scratch.
-            self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_public_seed(), source_xe, &mut scratch_2);
+            self.gglwe_compressed_encrypt_sk(
+                &mut res.col0,
+                pt,
+                sk,
+                Noise::ENCRYPTION,
+                seeds.new_public_seed(),
+                source_xe,
+                &mut scratch_2,
+            );
             for col in 0..r {
                 self.vec_znx_zero(
                     &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
@@ -175,6 +183,7 @@ where
                     &mut res.circ_s[j],
                     &zero,
                     sk,
+                    Noise::ENCRYPTION,
                     seeds.new_public_seed(),
                     source_xe,
                     &mut scratch_2,
@@ -211,7 +220,7 @@ where
                         } else {
                             self.vec_znx_zero(row_pt.data_mut(), 0);
                         }
-                        self.glwe_encrypt_sk_with_mask(col, &row_pt, u, source_xe, &mut scratch_2);
+                        self.glwe_encrypt_sk_with_mask(col, &row_pt, u, Noise::ENCRYPTION, source_xe, &mut scratch_2);
                         let mut dst = GGLWECompressedToBackendMut::<BE>::to_backend_mut(circ_u);
                         self.vec_znx_copy(
                             dst.at_view_mut(row, l).data_mut(),

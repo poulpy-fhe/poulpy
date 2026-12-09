@@ -11,7 +11,7 @@ use crate::layouts::LWEInfos;
 use crate::layouts::prepared::{GGLWEPreparedToBackendRef, GGLWEToGGSWKeyPreparedToBackendRef};
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGSWCopy, GGSWEncryptSk, GGSWKeyswitch, GGSWNoise, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    GGSWCopy, GGSWEncryptSk, GGSWKeyswitch, GGSWNoise, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, Noise,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -141,6 +141,7 @@ where
                 &mut ksk,
                 &sk_in,
                 &sk_out,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.arena(),
@@ -148,6 +149,7 @@ where
             module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_out,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -164,6 +166,7 @@ where
                 &mut ggsw_in,
                 &pt_scalar,
                 &sk_in_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -325,6 +328,7 @@ where
                 &mut ksk,
                 &sk_in,
                 &sk_out,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.arena(),
@@ -332,6 +336,7 @@ where
             module.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &sk_out,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -348,6 +353,7 @@ where
                 &mut ggsw_out,
                 &pt_scalar,
                 &sk_in_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -490,6 +496,7 @@ where
             &mut ksk,
             &sk_in,
             &sk_out,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.arena(),
@@ -498,6 +505,7 @@ where
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk_out,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -514,6 +522,7 @@ where
             &mut ggsw_in,
             &pt_scalar,
             &sk_in_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),

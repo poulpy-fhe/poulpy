@@ -12,7 +12,7 @@ use crate::api::GLWESecretSampling;
 use crate::test_suite::noise::glwe_noise_checked;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWEPack, GLWERotate, GLWESub,
+    GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWEPack, GLWERotate, GLWESub, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWEPlaintext,
@@ -100,6 +100,7 @@ pub fn test_glwe_packing<BE: crate::test_suite::noise::TestBackend + crate::oep:
             &mut tmp,
             *gal_el,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -114,7 +115,15 @@ pub fn test_glwe_packing<BE: crate::test_suite::noise::TestBackend + crate::oep:
         .step_by(5)
         .map(|_| {
             let mut ct = module.glwe_alloc_from_infos(&glwe_out_infos);
-            module.glwe_encrypt_sk(&mut ct, &pt, &sk_prep, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+            module.glwe_encrypt_sk(
+                &mut ct,
+                &pt,
+                &sk_prep,
+                Noise::ENCRYPTION,
+                &mut source_xe,
+                &mut source_xa,
+                &mut scratch.borrow(),
+            );
             module.glwe_rotate_assign(-5, &mut pt, &mut scratch.borrow());
             ct
         })

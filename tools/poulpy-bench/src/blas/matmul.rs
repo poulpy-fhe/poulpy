@@ -38,7 +38,7 @@ use poulpy_ckks::{
     test_suite::helpers::TestContextSharedModule,
 };
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk,
+    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk, Noise,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory,
         TransferInto,
@@ -426,6 +426,7 @@ where
                     &mut atk,
                     p,
                     &self.sk_raw,
+                    Noise::ENCRYPTION,
                     &mut self.xe,
                     &mut self.xa,
                     &mut self.arena.borrow(),
@@ -444,8 +445,14 @@ where
     pub(super) fn tensor_key(&mut self, bp: &BlasBenchParams) -> GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg> {
         let layout = tsk_layout(bp);
         let mut tsk = self.client.glwe_tensor_key_alloc_from_infos(&layout);
-        self.client
-            .glwe_tensor_key_encrypt_sk(&mut tsk, &self.sk_raw, &mut self.xe, &mut self.xa, &mut self.arena.borrow());
+        self.client.glwe_tensor_key_encrypt_sk(
+            &mut tsk,
+            &self.sk_raw,
+            Noise::ENCRYPTION,
+            &mut self.xe,
+            &mut self.xa,
+            &mut self.arena.borrow(),
+        );
         let mut moved = self.module.glwe_tensor_key_alloc_from_infos(&layout);
         tsk.transfer_into(&mut moved);
         let mut prepared = self.module.glwe_tensor_key_prepared_alloc_from_infos(&layout);

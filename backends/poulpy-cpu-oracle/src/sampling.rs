@@ -311,6 +311,7 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig>
                 z
             }
         }
+        Noise::Rounding { .. } => unreachable!("Noise::check_add refuses a rounding"),
     }
 }
 

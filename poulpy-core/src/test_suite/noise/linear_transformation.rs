@@ -26,7 +26,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretSampling;
 use crate::{
     GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWELinearTransformationOps,
-    GLWENoise, LinearTransformationBabySteps, LinearTransformationPrepared,
+    GLWENoise, LinearTransformationBabySteps, LinearTransformationPrepared, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     error::{CoreError, Result},
@@ -214,6 +214,7 @@ pub fn test_glwe_hoisted_baby_rotations_match_automorphism<BE: crate::test_suite
         &mut ct,
         &pt,
         &sk_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -230,6 +231,7 @@ pub fn test_glwe_hoisted_baby_rotations_match_automorphism<BE: crate::test_suite
                 &mut atk,
                 module.galois_element::<Rg>(rot),
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -602,7 +604,15 @@ pub fn test_glwe_linear_transformation_sum<BE: crate::test_suite::noise::TestBac
         let p = module.galois_element::<Rg>(rot);
         let mut atk: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
             module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, p, &sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            p,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         let mut prepared: GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg> =
             module.glwe_automorphism_key_prepared_alloc_from_infos(&atk_infos);
         module.glwe_automorphism_key_prepare(&mut prepared, &atk, &mut scratch.borrow());
@@ -620,6 +630,7 @@ pub fn test_glwe_linear_transformation_sum<BE: crate::test_suite::noise::TestBac
             &mut ct,
             &pt,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -820,7 +831,15 @@ pub fn test_glwe_linear_transformation_powers_of_two<BE: crate::test_suite::nois
     for p in elements {
         let mut atk: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
             module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, p, &sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            p,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         let mut prepared: GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg> =
             module.glwe_automorphism_key_prepared_alloc_from_infos(&atk_infos);
         module.glwe_automorphism_key_prepare(&mut prepared, &atk, &mut scratch.borrow());
@@ -834,6 +853,7 @@ pub fn test_glwe_linear_transformation_powers_of_two<BE: crate::test_suite::nois
         &mut ct,
         &pt,
         &sk_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -1489,7 +1509,15 @@ pub fn test_glwe_linear_transformation_ciphertext_diagonals<BE: crate::test_suit
             module.glwe_automorphism_key_alloc_from_infos(atk_infos);
         let mut atks: AutomorphismKeys<BE, Rg> = HashMap::new();
         for &p in &elements {
-            module.glwe_automorphism_key_encrypt_sk(&mut atk, p, &sk, source_xe, source_xa, &mut scratch.borrow());
+            module.glwe_automorphism_key_encrypt_sk(
+                &mut atk,
+                p,
+                &sk,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                &mut scratch.borrow(),
+            );
             let mut prepared: GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg> =
                 module.glwe_automorphism_key_prepared_alloc_from_infos(atk_infos);
             module.glwe_automorphism_key_prepare(&mut prepared, &atk, &mut scratch.borrow());
@@ -1499,6 +1527,7 @@ pub fn test_glwe_linear_transformation_ciphertext_diagonals<BE: crate::test_suit
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk,
+            Noise::ENCRYPTION,
             source_xe,
             source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(scratch),
@@ -1524,7 +1553,15 @@ pub fn test_glwe_linear_transformation_ciphertext_diagonals<BE: crate::test_suit
         let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_infos);
         pt.encode_vec_i64(&data, TorusPrecision(scale as u32));
         let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ct_infos);
-        module.glwe_encrypt_sk(&mut ct, &pt, &sk_prepared, source_xe, source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut ct,
+            &pt,
+            &sk_prepared,
+            Noise::ENCRYPTION,
+            source_xe,
+            source_xa,
+            &mut scratch.borrow(),
+        );
         ct
     };
     // A transform of encrypted diagonals of `schedule`, and its preparation.

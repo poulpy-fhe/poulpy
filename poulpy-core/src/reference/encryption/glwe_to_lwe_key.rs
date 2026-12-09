@@ -10,7 +10,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GGLWEEncryptSk, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
+    GGLWEEncryptSk, Noise, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
     api::GLWESecretPreparedFactory,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEInfos, GLWESecretToBackendRef, LWEInfos, LWESecretToBackendRef, Rank},
 };
@@ -28,6 +28,7 @@ pub trait GLWEToLWEKeyEncryptSkReference<BE: Backend> {
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -61,6 +62,7 @@ where
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -83,6 +85,7 @@ where
         );
         operand_degree(self.n(), &[res.n(), sk_glwe.n()]);
         crate::layouts::assert_secret_set(&sk_lwe.dist);
+        noise.check_encryption(res.k().as_usize());
         assert!(
             scratch.available() >= self.glwe_to_lwe_key_encrypt_sk_tmp_bytes_reference(res),
             "insufficient scratch for GLWE-to-LWE key encryption"
@@ -124,6 +127,7 @@ where
                 res,
                 &sk_glwe_data_ref,
                 &sk_lwe_as_glwe_prep,
+                noise,
                 source_xe,
                 source_xa,
                 &mut enc_scratch,

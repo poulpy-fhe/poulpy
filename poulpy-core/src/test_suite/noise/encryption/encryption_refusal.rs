@@ -18,10 +18,10 @@ use crate::{
         GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyCompressedAlloc, GLWECompressedAlloc, GLWELayout,
         GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEPublicKey, GLWEPublicKeyAlloc, GLWEPublicKeyCompressedAlloc, GLWESecret,
         GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKeyAlloc, GLWESwitchingKeyCompressedAlloc, GLWETensorKeyAlloc, LWEAlloc,
-        LWEPlaintextAlloc, LWESecret, LWESecretAlloc, Rank, TorusPrecision,
+        LWEInfos, LWEPlaintextAlloc, LWESecret, LWESecretAlloc, Rank, TorusPrecision,
         prepared::{GLWEPublicKeyPrepared, GLWESecretPrepared},
     },
-    test_suite::refusal::{assert_refused_untouched, glwe_state},
+    test_suite::refusal::{assert_refused_untouched, glwe_state, refused_noises},
 };
 
 const RANK: &str = "the ciphertext rank differs from the secret's rank";
@@ -72,9 +72,9 @@ fn ggsw_layout(n: usize, base2k: Base2K, rank: u32) -> GGSWLayout {
     }
 }
 
-/// Every operand refusal and scratch shortfall of the LWE, GLWE, GGLWE and GGSW secret-key encryptions, plain and
-/// compressed, and of public-key generation, leaves the destination, the sources and their full poisoned query
-/// untouched: no mask, plaintext or secret product reaches the scratch of a refused call.
+/// Every operand refusal, noise refusal and scratch shortfall of the LWE, GLWE, GGLWE and GGSW secret-key
+/// encryptions, plain and compressed, and of public-key generation, leaves the destination, the sources and their
+/// full poisoned query untouched: no mask, plaintext or secret product reaches the scratch of a refused call.
 pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
@@ -133,7 +133,16 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut lwe,
             |r| r.clone(),
-            |r, xe, xa, s| module.lwe_encrypt_sk(r, &lwe_pt, &lwe_sk(sk_n), xe, xa, s),
+            |r, xe, xa, s| module.lwe_encrypt_sk(r, &lwe_pt, &lwe_sk(sk_n), Noise::ENCRYPTION, xe, xa, s),
+        );
+    }
+    for (noise, message) in refused_noises(lwe_k.as_usize()) {
+        assert_refused_untouched(
+            message,
+            bytes,
+            &mut lwe,
+            |r| r.clone(),
+            |r, xe, xa, s| module.lwe_encrypt_sk(r, &lwe_pt, &lwe_sk(n), noise, xe, xa, s),
         );
     }
 
@@ -144,19 +153,30 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     let short = "scratch.available() < GLWE::encrypt_sk_tmp_bytes";
     for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
         assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
-            module.glwe_encrypt_sk(r, &pt(n), &sk(n, rank), xe, xa, s)
+            module.glwe_encrypt_sk(r, &pt(n), &sk(n, rank), Noise::ENCRYPTION, xe, xa, s)
         });
         assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
-            module.glwe_encrypt_zero_sk(r, &sk(n, rank), xe, xa, s)
+            module.glwe_encrypt_zero_sk(r, &sk(n, rank), Noise::ENCRYPTION, xe, xa, s)
         });
         assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
-            module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, rank), xe, s)
+            module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, rank), Noise::ENCRYPTION, xe, s)
+        });
+    }
+    for (noise, message) in refused_noises(ct.k().as_usize()) {
+        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+            module.glwe_encrypt_sk(r, &pt(n), &sk(n, 1), noise, xe, xa, s)
+        });
+        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+            module.glwe_encrypt_zero_sk(r, &sk(n, 1), noise, xe, xa, s)
+        });
+        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
+            module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, 1), noise, xe, s)
         });
     }
     if let Some(half) = half {
         for (pt_n, sk_n) in [(half, n), (n, half)] {
             assert_refused_untouched(DEGREES, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
-                module.glwe_encrypt_sk_with_mask(r, &pt(pt_n), &sk(sk_n, 1), xe, s)
+                module.glwe_encrypt_sk_with_mask(r, &pt(pt_n), &sk(sk_n, 1), Noise::ENCRYPTION, xe, s)
             });
         }
     }
@@ -172,14 +192,30 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), Noise::ENCRYPTION, [1u8; 32].into(), xe, s),
         );
         assert_refused_untouched(
             message,
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), Noise::ENCRYPTION, [1u8; 32].into(), xe, s),
+        );
+    }
+    for (noise, message) in refused_noises(layout.k.as_usize()) {
+        assert_refused_untouched(
+            message,
+            bytes,
+            &mut ct,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, 1), noise, [1u8; 32].into(), xe, s),
+        );
+        assert_refused_untouched(
+            message,
+            bytes,
+            &mut ct,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, 1), noise, [1u8; 32].into(), xe, s),
         );
     }
     if let Some(half) = half {
@@ -189,7 +225,9 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
                 bytes,
                 &mut ct,
                 |r| r.clone(),
-                |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(pt_n), &sk(sk_n, 1), [1u8; 32].into(), xe, s),
+                |r, xe, _, s| {
+                    module.glwe_compressed_encrypt_sk(r, &pt(pt_n), &sk(sk_n, 1), Noise::ENCRYPTION, [1u8; 32].into(), xe, s)
+                },
             );
         }
         assert_refused_untouched(
@@ -197,7 +235,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut ct,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(half, 1), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(half, 1), Noise::ENCRYPTION, [1u8; 32].into(), xe, s),
         );
     }
 
@@ -228,7 +266,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(pt_n, pt_cols), &sk(n, rank), xe, xa, s),
+            |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(pt_n, pt_cols), &sk(n, rank), Noise::ENCRYPTION, xe, xa, s),
         );
         let message = message.replace("GGLWEEncryptSk::gglwe", "GGLWECompressedEncryptSk::gglwe_compressed");
         assert_refused_untouched(
@@ -236,7 +274,17 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut key_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(pt_n, pt_cols), &sk(n, rank), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| {
+                module.gglwe_compressed_encrypt_sk(
+                    r,
+                    &scalar(pt_n, pt_cols),
+                    &sk(n, rank),
+                    Noise::ENCRYPTION,
+                    [1u8; 32].into(),
+                    xe,
+                    s,
+                )
+            },
         );
     }
     if let Some(half) = half {
@@ -245,14 +293,33 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), xe, xa, s),
+            |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), Noise::ENCRYPTION, xe, xa, s),
         );
         assert_refused_untouched(
             DEGREES,
             bytes_compressed,
             &mut key_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| {
+                module.gglwe_compressed_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), Noise::ENCRYPTION, [1u8; 32].into(), xe, s)
+            },
+        );
+    }
+
+    for (noise, message) in refused_noises(key.k().as_usize()) {
+        assert_refused_untouched(
+            message,
+            bytes,
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(n, 1), &sk(n, 1), noise, xe, xa, s),
+        );
+        assert_refused_untouched(
+            message,
+            bytes_compressed,
+            &mut key_compressed,
+            |r| r.clone(),
+            |r, xe, _, s| module.gglwe_compressed_encrypt_sk(r, &scalar(n, 1), &sk(n, 1), noise, [1u8; 32].into(), xe, s),
         );
     }
 
@@ -283,7 +350,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes,
             &mut ggsw,
             |r| r.clone(),
-            |r, xe, xa, s| module.ggsw_encrypt_sk(r, &scalar(pt_n, 1), &sk(sk_n, rank), xe, xa, s),
+            |r, xe, xa, s| module.ggsw_encrypt_sk(r, &scalar(pt_n, 1), &sk(sk_n, rank), Noise::ENCRYPTION, xe, xa, s),
         );
         let message = message.replace("GGSWEncryptSk::ggsw", "GGSWCompressedEncryptSk::ggsw_compressed");
         assert_refused_untouched(
@@ -291,7 +358,34 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut ggsw_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.ggsw_compressed_encrypt_sk(r, &scalar(pt_n, 1), &sk(sk_n, rank), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| {
+                module.ggsw_compressed_encrypt_sk(
+                    r,
+                    &scalar(pt_n, 1),
+                    &sk(sk_n, rank),
+                    Noise::ENCRYPTION,
+                    [1u8; 32].into(),
+                    xe,
+                    s,
+                )
+            },
+        );
+    }
+
+    for (noise, message) in refused_noises(ggsw.k().as_usize()) {
+        assert_refused_untouched(
+            message,
+            bytes,
+            &mut ggsw,
+            |r| r.clone(),
+            |r, xe, xa, s| module.ggsw_encrypt_sk(r, &scalar(n, 1), &sk(n, 1), noise, xe, xa, s),
+        );
+        assert_refused_untouched(
+            message,
+            bytes_compressed,
+            &mut ggsw_compressed,
+            |r| r.clone(),
+            |r, xe, _, s| module.ggsw_compressed_encrypt_sk(r, &scalar(n, 1), &sk(n, 1), noise, [1u8; 32].into(), xe, s),
         );
     }
 
@@ -340,7 +434,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             sk
         };
         assert_refused_untouched(message, bytes, &mut pk, pk_state, |r, xe, xa, s| {
-            module.glwe_public_key_generate(r, &secret(), xe, xa, s)
+            module.glwe_public_key_generate(r, &secret(), Noise::ENCRYPTION, xe, xa, s)
         });
         let message = message.replace("insufficient scratch for GLWE", "insufficient scratch for compressed GLWE");
         assert_refused_untouched(
@@ -348,14 +442,26 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             bytes_compressed,
             &mut pk_compressed,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_public_key_compressed_generate(r, &secret(), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| module.glwe_public_key_compressed_generate(r, &secret(), Noise::ENCRYPTION, [1u8; 32].into(), xe, s),
+        );
+    }
+    for (noise, message) in refused_noises(layout.k.as_usize()) {
+        assert_refused_untouched(message, bytes, &mut pk, pk_state, |r, xe, xa, s| {
+            module.glwe_public_key_generate(r, &sk(n, 1), noise, xe, xa, s)
+        });
+        assert_refused_untouched(
+            message,
+            bytes_compressed,
+            &mut pk_compressed,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_public_key_compressed_generate(r, &sk(n, 1), noise, [1u8; 32].into(), xe, s),
         );
     }
 }
 
-/// Every operand refusal and scratch shortfall of the switching, automorphism and tensor key encryptions, plain and
-/// compressed, leaves the key, the sources and their full poisoned query untouched: no lifted, rotated or tensored
-/// secret reaches the scratch of a refused call.
+/// Every operand refusal, noise refusal and scratch shortfall of the switching, automorphism and tensor key
+/// encryptions, plain and compressed, leaves the key, the sources and their full poisoned query untouched: no lifted,
+/// rotated or tensored secret reaches the scratch of a refused call.
 pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
@@ -404,7 +510,17 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.glwe_switching_key_encrypt_sk(r, &secret(in_n, in_rank), &secret(out_n, out_rank), xe, xa, s),
+            |r, xe, xa, s| {
+                module.glwe_switching_key_encrypt_sk(
+                    r,
+                    &secret(in_n, in_rank),
+                    &secret(out_n, out_rank),
+                    Noise::ENCRYPTION,
+                    xe,
+                    xa,
+                    s,
+                )
+            },
         );
         let mut key = module.glwe_switching_key_compressed_alloc_from_infos::<_, Rg>(&layout);
         let bytes: usize = module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&layout) - shortfall;
@@ -422,6 +538,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
                     r,
                     &secret(in_n, in_rank),
                     &secret(out_n, out_rank),
+                    Noise::ENCRYPTION,
                     [1u8; 32].into(),
                     xe,
                     s,
@@ -453,7 +570,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.glwe_automorphism_key_encrypt_sk(r, p, &secret(sk_n, sk_rank), xe, xa, s),
+            |r, xe, xa, s| module.glwe_automorphism_key_encrypt_sk(r, p, &secret(sk_n, sk_rank), Noise::ENCRYPTION, xe, xa, s),
         );
         let mut key = module.glwe_automorphism_key_compressed_alloc_from_infos::<_, Rg>(&layout);
         let bytes: usize = module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&layout) - shortfall;
@@ -467,7 +584,15 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             &mut key,
             |r| r.clone(),
             |r, xe, _, s| {
-                module.glwe_automorphism_key_compressed_encrypt_sk(r, p, &secret(sk_n, sk_rank), [1u8; 32].into(), xe, s)
+                module.glwe_automorphism_key_compressed_encrypt_sk(
+                    r,
+                    p,
+                    &secret(sk_n, sk_rank),
+                    Noise::ENCRYPTION,
+                    [1u8; 32].into(),
+                    xe,
+                    s,
+                )
             },
         );
     }
@@ -504,7 +629,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.glwe_tensor_key_encrypt_sk(r, &secret(sk_n, sk_rank), xe, xa, s),
+            |r, xe, xa, s| module.glwe_tensor_key_encrypt_sk(r, &secret(sk_n, sk_rank), Noise::ENCRYPTION, xe, xa, s),
         );
         // The compressed tensor key layout derives its input rank and drops the row offset: a GGLWE keeps both.
         let mut key = module.gglwe_compressed_alloc_from_infos::<_, Rg>(&layout);
@@ -517,7 +642,71 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, _, s| module.glwe_tensor_key_compressed_encrypt_sk(r, &secret(sk_n, sk_rank), [1u8; 32].into(), xe, s),
+            |r, xe, _, s| {
+                module.glwe_tensor_key_compressed_encrypt_sk(
+                    r,
+                    &secret(sk_n, sk_rank),
+                    Noise::ENCRYPTION,
+                    [1u8; 32].into(),
+                    xe,
+                    s,
+                )
+            },
+        );
+    }
+
+    // An invalid noise, on each of the six.
+    let layout = gglwe_layout(n, base2k, 1, 1);
+    for (noise, message) in refused_noises(layout.k().as_usize()) {
+        let mut key = module.glwe_switching_key_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.glwe_switching_key_encrypt_sk(r, &secret(n, 1), &secret(n, 1), noise, xe, xa, s),
+        );
+        let mut key = module.glwe_switching_key_compressed_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, _, s| {
+                module.glwe_switching_key_compressed_encrypt_sk(r, &secret(n, 1), &secret(n, 1), noise, [1u8; 32].into(), xe, s)
+            },
+        );
+        let mut key = module.glwe_automorphism_key_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.glwe_automorphism_key_encrypt_sk(r, 5, &secret(n, 1), noise, xe, xa, s),
+        );
+        let mut key = module.glwe_automorphism_key_compressed_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_automorphism_key_compressed_encrypt_sk(r, 5, &secret(n, 1), noise, [1u8; 32].into(), xe, s),
+        );
+        let mut key = module.glwe_tensor_key_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_tensor_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.glwe_tensor_key_encrypt_sk(r, &secret(n, 1), noise, xe, xa, s),
+        );
+        let mut key = module.gglwe_compressed_alloc_from_infos::<_, Rg>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_tensor_key_compressed_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_tensor_key_compressed_encrypt_sk(r, &secret(n, 1), noise, [1u8; 32].into(), xe, s),
         );
     }
 }
@@ -718,9 +907,9 @@ pub fn test_public_key_encryption_refuses_before_scratch<BE: crate::test_suite::
     }
 }
 
-/// Every operand refusal and scratch shortfall of the GLWE-to-LWE, LWE switching and LWE-to-GLWE key encryptions
-/// leaves the key, the sources and their full poisoned query untouched: no secret embedded as a GLWE secret reaches
-/// the scratch of a refused call.
+/// Every operand refusal, noise refusal and scratch shortfall of the GLWE-to-LWE, LWE switching and LWE-to-GLWE key
+/// encryptions leaves the key, the sources and their full poisoned query untouched: no secret embedded as a GLWE
+/// secret reaches the scratch of a refused call.
 pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::TestBackend>(
     params: &TestParams,
     module: &Module<BE>,
@@ -781,7 +970,9 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.glwe_to_lwe_key_encrypt_sk(r, &lwe_sk(lwe_n), &secret(sk_n, sk_rank), xe, xa, s),
+            |r, xe, xa, s| {
+                module.glwe_to_lwe_key_encrypt_sk(r, &lwe_sk(lwe_n), &secret(sk_n, sk_rank), Noise::ENCRYPTION, xe, xa, s)
+            },
         );
     }
 
@@ -829,7 +1020,7 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.lwe_switching_key_encrypt_sk(r, &lwe_sk(in_n), &lwe_sk(out_n), xe, xa, s),
+            |r, xe, xa, s| module.lwe_switching_key_encrypt_sk(r, &lwe_sk(in_n), &lwe_sk(out_n), Noise::ENCRYPTION, xe, xa, s),
         );
     }
 
@@ -861,7 +1052,37 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
             bytes,
             &mut key,
             |r| r.clone(),
-            |r, xe, xa, s| module.lwe_to_glwe_key_encrypt_sk(r, &lwe_sk(lwe_n), &prepared(sk_n, sk_rank), xe, xa, s),
+            |r, xe, xa, s| {
+                module.lwe_to_glwe_key_encrypt_sk(r, &lwe_sk(lwe_n), &prepared(sk_n, sk_rank), Noise::ENCRYPTION, xe, xa, s)
+            },
+        );
+    }
+
+    // An invalid noise, on each of the three.
+    let layout = gglwe_layout(n, base2k, 1, 1);
+    for (noise, message) in refused_noises(layout.k().as_usize()) {
+        let mut key = module.gglwe_alloc_from_infos::<_, Standard>(&layout);
+        assert_refused_untouched(
+            message,
+            module.glwe_to_lwe_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.glwe_to_lwe_key_encrypt_sk(r, &lwe_sk(n), &secret(n, 1), noise, xe, xa, s),
+        );
+        assert_refused_untouched(
+            message,
+            module.lwe_to_glwe_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.lwe_to_glwe_key_encrypt_sk(r, &lwe_sk(n), &prepared(n, 1), noise, xe, xa, s),
+        );
+        let mut key = module.glwe_switching_key_alloc_from_infos::<_, Standard>(&layout);
+        assert_refused_untouched(
+            message,
+            module.lwe_switching_key_encrypt_sk_tmp_bytes(&layout),
+            &mut key,
+            |r| r.clone(),
+            |r, xe, xa, s| module.lwe_switching_key_encrypt_sk(r, &lwe_sk(n), &lwe_sk(n), noise, xe, xa, s),
         );
     }
 }

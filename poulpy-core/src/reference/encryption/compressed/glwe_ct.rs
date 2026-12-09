@@ -8,7 +8,7 @@ use poulpy_hal::{
 
 use crate::layouts::operand_degree;
 use crate::{
-    ScratchArenaTakeGLWE,
+    Noise, ScratchArenaTakeGLWE,
     encryption::{GLWEEncryptSk, GLWEEncryptSkInternal, GLWEFill},
     layouts::{
         GLWECompressedSeedMut, GLWEInfos, GLWEToBackendRef, LWEInfos, compressed::GLWECompressedToBackendMut,
@@ -29,6 +29,7 @@ pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -41,6 +42,7 @@ pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -68,6 +70,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -76,7 +79,6 @@ where
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             {
                 let mut res_backend = res.to_backend_mut();
@@ -87,6 +89,7 @@ where
                 );
                 operand_degree(self.n(), &[res_backend.n(), sk_ref.n(), pt.to_backend_ref().n()]);
                 crate::layouts::assert_secret_set(&sk_ref.dist);
+                noise.check_encryption(res_backend.k().as_usize());
                 assert!(
                     scratch.available() >= self.glwe_compressed_encrypt_sk_tmp_bytes_reference(&res_backend),
                     "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes"
@@ -100,6 +103,7 @@ where
                     &mut full_ct.data,
                     Some((pt.to_backend_ref(), 0)),
                     sk,
+                    noise,
                     source_xe,
                     &mut scratch_1,
                 );
@@ -109,6 +113,7 @@ where
             scratch.wipe(self.glwe_compressed_encrypt_sk_tmp_bytes_reference(&res.to_backend_mut()));
         }
         *res.seed_mut() = seed_xa;
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
     }
 
@@ -116,6 +121,7 @@ where
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -123,7 +129,6 @@ where
         R: GLWECompressedToBackendMut<BE, Rg> + GLWECompressedSeedMut,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let mut res_backend = res.to_backend_mut();
             let sk_ref = sk.to_backend_ref();
@@ -133,6 +138,7 @@ where
             );
             operand_degree(self.n(), &[res_backend.n(), sk_ref.n()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res_backend.k().as_usize());
             assert!(
                 scratch.available() >= self.glwe_compressed_encrypt_sk_tmp_bytes_reference(&res_backend),
                 "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes"
@@ -149,6 +155,7 @@ where
                     &mut full_ct.data,
                     None,
                     sk,
+                    noise,
                     source_xe,
                     &mut scratch_1,
                 );
@@ -169,6 +176,7 @@ where
             scratch.wipe(tmp_bytes);
         }
         *res.seed_mut() = seed_xa;
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
     }
 }

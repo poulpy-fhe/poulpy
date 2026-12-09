@@ -218,6 +218,7 @@ where
         module.glwe_public_key_generate(
             &mut single,
             &secrets[0].1,
+            Noise::ENCRYPTION,
             &mut Source::new([120; 32]),
             &mut Source::new([121; 32]),
             &mut scratch.borrow(),
@@ -239,7 +240,15 @@ where
             let mut source_smudge = Source::new([133; 32]);
             let sk_bytes = module.glwe_encrypt_sk_tmp_bytes(&layout);
             with_scratch::<BE, _>(sk_bytes, |s| {
-                module.glwe_encrypt_sk(&mut ct, &pt, &secrets[0].1, &mut source_xe, &mut source_xa, s)
+                module.glwe_encrypt_sk(
+                    &mut ct,
+                    &pt,
+                    &secrets[0].1,
+                    Noise::ENCRYPTION,
+                    &mut source_xe,
+                    &mut source_xa,
+                    s,
+                )
             });
             assert_noise_tag(&ct, base, 1, sigma2, k);
             let mut sk_components = vec![0.0; RANK.as_usize() + 1];
@@ -311,6 +320,7 @@ where
                             module.glwe_public_key_generate(
                                 &mut trial_pk,
                                 &trial[0].1,
+                                Noise::ENCRYPTION,
                                 &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
                                 &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
                                 &mut scratch.borrow(),
@@ -397,7 +407,15 @@ where
             // Reusing a collective-PK ciphertext for SK encryption must clear
             // both its amplified estimate and its collective party count.
             with_scratch::<BE, _>(sk_bytes, |s| {
-                module.glwe_encrypt_sk(&mut ct, &pt, &secrets[0].1, &mut source_xe, &mut source_xa, s)
+                module.glwe_encrypt_sk(
+                    &mut ct,
+                    &pt,
+                    &secrets[0].1,
+                    Noise::ENCRYPTION,
+                    &mut source_xe,
+                    &mut source_xa,
+                    s,
+                )
             });
             assert_noise_tag(&ct, base, 1, sigma2, k);
         }

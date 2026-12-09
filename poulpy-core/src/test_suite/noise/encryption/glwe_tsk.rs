@@ -8,7 +8,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGLWENoise, GLWETensorKeyCompressedEncryptSk, GLWETensorKeyDecompress, GLWETensorKeyEncryptSk,
+    GGLWENoise, GLWETensorKeyCompressedEncryptSk, GLWETensorKeyDecompress, GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESecretTensorFromGLWESecret},
     decryption::GLWEDecrypt,
     encryption::DEFAULT_SIGMA_XE,
@@ -70,6 +70,7 @@ pub fn test_gglwe_tensor_key_encrypt_sk<BE: crate::test_suite::noise::TestBacken
         module.glwe_tensor_key_encrypt_sk(
             &mut tensor_key,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut poisoned_scratch::<BE>(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&tensor_key_infos)).borrow(),
@@ -158,6 +159,7 @@ pub fn test_gglwe_tensor_key_compressed_encrypt_sk<BE: crate::test_suite::noise:
         module.glwe_tensor_key_compressed_encrypt_sk(
             &mut tensor_key_compressed,
             &sk,
+            Noise::ENCRYPTION,
             seed_xa.into(),
             &mut source_xe,
             &mut poisoned_scratch::<BE>(module.glwe_tensor_key_compressed_encrypt_sk_tmp_bytes(&tensor_key_infos)).borrow(),

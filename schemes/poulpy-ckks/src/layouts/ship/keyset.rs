@@ -11,7 +11,7 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{Distribution, GetDistribution, GetDistributionMut};
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, TransferInto,
+    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, Noise, TransferInto,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory,
@@ -393,7 +393,7 @@ where
         k_offset: poulpy_core::layouts::TorusPrecision(0),
     };
     let mut key = module.glwe_switching_key_alloc_from_infos(&ksk_infos);
-    module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, source_xe, source_xa, scratch);
+    module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, Noise::ENCRYPTION, source_xe, source_xa, scratch);
     wipe_secret(&mut sk_in_host);
     wipe_secret(&mut sk_out_host);
     wipe_secret(&mut sk_in);
@@ -561,15 +561,31 @@ impl<D: Data> ShipKeySet<D, i64> {
                 k_offset: poulpy_core::layouts::TorusPrecision(0),
             };
             let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&d2s_infos);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, &sk_dense, &sk_sparse, source_xe, source_xa, scratch);
+            module.glwe_switching_key_encrypt_sk(
+                &mut dense_to_sparse,
+                &sk_dense,
+                &sk_sparse,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                scratch,
+            );
 
             let tsk_infos = layout.tensor_key;
             let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
-            module.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense, source_xe, source_xa, scratch);
+            module.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense, Noise::ENCRYPTION, source_xe, source_xa, scratch);
 
             let atk_infos = layout.conjugation_key;
             let mut conjugation_key = module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
-            module.glwe_automorphism_key_encrypt_sk(&mut conjugation_key, -1, &sk_dense, source_xe, source_xa, scratch);
+            module.glwe_automorphism_key_encrypt_sk(
+                &mut conjugation_key,
+                -1,
+                &sk_dense,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                scratch,
+            );
 
             Self::new(
                 plan,

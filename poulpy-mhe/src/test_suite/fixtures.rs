@@ -1,5 +1,5 @@
 use poulpy_core::{
-    Distribution, GLWEDecrypt, GLWEEncryptSk, GetDistribution, GetDistributionMut,
+    Distribution, GLWEDecrypt, GLWEEncryptSk, GetDistribution, GetDistributionMut, Noise,
     api::{GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Base2K, Dnum, Dsize, GGLWELayout, GGSWLayout, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc,
@@ -252,6 +252,7 @@ where
         &mut ct,
         &integer_plaintext(module, layout, data),
         sk,
+        Noise::ENCRYPTION,
         &mut Source::new([31u8; 32]),
         &mut Source::new([32u8; 32]),
         &mut scratch.borrow(),

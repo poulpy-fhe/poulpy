@@ -10,7 +10,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    ScratchArenaTakeGLWESecret,
+    Noise, ScratchArenaTakeGLWESecret,
     encryption::glwe_switching_key::GLWESwitchingKeyEncryptSk,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWESwitchingKeyDegreesMut, LWEInfos, LWESecretToBackendRef, Rank},
 };
@@ -28,6 +28,7 @@ pub trait LWESwitchingKeyEncryptSkReference<BE: Backend> {
         res: &mut R,
         sk_lwe_in: &S1,
         sk_lwe_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -67,6 +68,7 @@ where
         res: &mut R,
         sk_lwe_in: &S1,
         sk_lwe_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -82,6 +84,7 @@ where
         assert!(sk_lwe_out.n().0 <= res.n().0, "the output secret's degree exceeds the key's");
         operand_degree(self.n(), &[res.n()]);
         crate::layouts::assert_secret_set(&sk_lwe_out.dist);
+        noise.check_encryption(res.k().as_usize());
         assert!(
             scratch.available() >= self.lwe_switching_key_encrypt_sk_tmp_bytes_reference(res),
             "insufficient scratch for LWE switching key encryption"
@@ -133,7 +136,7 @@ where
                 self.vec_znx_automorphism(-1, &mut sk_glwe_in_backend, 0, &sk_glwe_src_backend, 0);
             }
 
-            self.glwe_switching_key_encrypt_sk(res, &sk_glwe_in, &sk_glwe_out, source_xe, source_xa, &mut enc_scratch);
+            self.glwe_switching_key_encrypt_sk(res, &sk_glwe_in, &sk_glwe_out, noise, source_xe, source_xa, &mut enc_scratch);
         }
         scratch.wipe(tmp_bytes);
     }

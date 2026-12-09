@@ -54,7 +54,15 @@ pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: B
         pt[..size_of::<i64>()].copy_from_slice(&(value.bit(i) as i64).to_ne_bytes());
         let pt_backend = ScalarZnx::from_data(BE::from_host_bytes(&pt), module.n(), 1);
         let mut scratch_bit = scratch_1.borrow();
-        module.ggsw_encrypt_sk(&mut tmp_ggsw, &pt_backend, sk, source_xe, source_xa, &mut scratch_bit);
+        module.ggsw_encrypt_sk(
+            &mut tmp_ggsw,
+            &pt_backend,
+            sk,
+            Noise::ENCRYPTION,
+            source_xe,
+            source_xa,
+            &mut scratch_bit,
+        );
         module.ggsw_prepare(&mut res.bits[i], &tmp_ggsw, &mut scratch_bit);
     }
 

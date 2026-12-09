@@ -89,10 +89,26 @@ pub fn bdd_key_encrypt_sk_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord 
         // On scratch, so that the wipe below erases it.
         let (mut sk_out, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(key.n(), key.rank_out());
         module.glwe_secret_fill_ternary_prob(&mut sk_out, 0.5, source_xe);
-        module.glwe_switching_key_encrypt_sk(key, sk_glwe, &sk_out, source_xe, source_xa, &mut scratch_1);
-        module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, &sk_out, source_xe, source_xa, &mut scratch_1);
+        module.glwe_switching_key_encrypt_sk(key, sk_glwe, &sk_out, Noise::ENCRYPTION, source_xe, source_xa, &mut scratch_1);
+        module.glwe_to_lwe_key_encrypt_sk(
+            &mut res.ks_lwe,
+            sk_lwe,
+            &sk_out,
+            Noise::ENCRYPTION,
+            source_xe,
+            source_xa,
+            &mut scratch_1,
+        );
     } else {
-        module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, sk_glwe, source_xe, source_xa, scratch);
+        module.glwe_to_lwe_key_encrypt_sk(
+            &mut res.ks_lwe,
+            sk_lwe,
+            sk_glwe,
+            Noise::ENCRYPTION,
+            source_xe,
+            source_xa,
+            scratch,
+        );
     }
 
     module.circuit_bootstrapping_key_encrypt_sk(&mut res.cbt, sk_lwe, sk_glwe, source_xe, source_xa, scratch);

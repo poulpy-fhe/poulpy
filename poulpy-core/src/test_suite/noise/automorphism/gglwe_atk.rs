@@ -11,7 +11,7 @@ use crate::layouts::LWEInfos;
 use crate::layouts::prepared::GLWEAutomorphismKeyPreparedToBackendRef;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    DEFAULT_SIGMA_XE, GGLWECopy, GGLWENoise, GLWEAutomorphismKeyAutomorphism, GLWEAutomorphismKeyEncryptSk,
+    DEFAULT_SIGMA_XE, GGLWECopy, GGLWENoise, GLWEAutomorphismKeyAutomorphism, GLWEAutomorphismKeyEncryptSk, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         GGLWEInfos, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWESecret,
@@ -118,6 +118,7 @@ pub fn test_gglwe_automorphism_key_automorphism<
                 &mut auto_key_in,
                 p0,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -128,6 +129,7 @@ pub fn test_gglwe_automorphism_key_automorphism<
                 &mut auto_key_apply,
                 p1,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -284,6 +286,7 @@ pub fn test_gglwe_automorphism_key_automorphism_assign<
                 &mut auto_key,
                 p0,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -294,6 +297,7 @@ pub fn test_gglwe_automorphism_key_automorphism_assign<
                 &mut auto_key_apply,
                 p1,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -433,6 +437,7 @@ pub fn test_gglwe_automorphism_key_automorphism_own_layout<
                 key,
                 p,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),

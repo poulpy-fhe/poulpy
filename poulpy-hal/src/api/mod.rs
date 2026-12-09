@@ -272,7 +272,8 @@
 //! `exp(-z^2/(2*sigma^2))`.
 //!
 //! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives
-//! coefficient `i`:
+//! coefficient `i`. A rounding is not a law: it draws nothing, and the noise
+//! operations refuse it.
 //!
 //! - **Centered binomial, `eta` in `1..=32`.** Fixed size, the `2*eta` bits
 //!   of `S` from bit `2*eta*r`. `z` is the number of `t < eta` with

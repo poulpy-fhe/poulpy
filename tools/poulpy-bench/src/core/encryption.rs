@@ -1,5 +1,5 @@
 use poulpy_core::{
-    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEEncryptPk, GLWEEncryptSk, GLWEPublicKeyGenerate,
+    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEEncryptPk, GLWEEncryptSk, GLWEPublicKeyGenerate, Noise,
     api::{GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Base2K, Degree, Dnum, GGSWAlloc, GGSWLayout, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc,
@@ -53,7 +53,14 @@ where
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_encrypt_sk_tmp_bytes(&infos));
 
     bencher.iter(|| {
-        module.glwe_encrypt_zero_sk(&mut ct, &sk_prepared, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_zero_sk(
+            &mut ct,
+            &sk_prepared,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });
@@ -104,7 +111,14 @@ where
     );
 
     let mut pk = module.glwe_public_key_alloc_from_infos(&pk_infos);
-    module.glwe_public_key_generate(&mut pk, &sk_prepared, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+    module.glwe_public_key_generate(
+        &mut pk,
+        &sk_prepared,
+        Noise::ENCRYPTION,
+        &mut source_xe,
+        &mut source_xa,
+        &mut scratch.borrow(),
+    );
 
     let mut pk_prepared: GLWEPublicKeyPrepared<BE::OwnedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&pk_infos);
     module.glwe_public_key_prepare(&mut pk_prepared, &pk, &mut scratch.borrow());
@@ -167,6 +181,7 @@ where
             &mut ct,
             &pt,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -212,7 +227,15 @@ pub fn runner_glwe_automorphism_key_encrypt_sk<BE: Backend<ZnxWord = i64>, M: Me
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&atk_infos));
 
     bencher.iter(|| {
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, P, &sk, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            P,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });

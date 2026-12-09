@@ -11,10 +11,10 @@ use poulpy_hal::{
 };
 
 use crate::{
-    ComponentNoise, Distribution, GLWECIKeyEncryptSk, GLWESecretSampling, GetDistributionMut,
-    layouts::{GGLWELayout, GLWECIKey, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKeyAlloc},
+    ComponentNoise, Distribution, GLWECIKeyEncryptSk, GLWESecretSampling, GetDistributionMut, Noise,
+    layouts::{GGLWELayout, GLWECIKey, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKeyAlloc, LWEInfos},
     oep::GLWECIConversionImpl,
-    test_suite::{decryption::panic_message, poisoned_scratch},
+    test_suite::{decryption::panic_message, poisoned_scratch, refusal::refused_noises},
 };
 
 /// A refused conjugate-invariant key encryption: the key degree, the degree and rank of `sk_ci`, the degree, rank and
@@ -90,7 +90,7 @@ where
         module,
         &cases,
         |res: &mut GLWECIKey<_, _, crate::layouts::CIEmbed>, sk_ci, sk, source_xe, source_xa, scratch| {
-            module.glwe_ci_embed_key_encrypt_sk(res, sk_ci, sk, source_xe, source_xa, scratch)
+            module.glwe_ci_embed_key_encrypt_sk(res, sk_ci, sk, Noise::ENCRYPTION, source_xe, source_xa, scratch)
         },
     );
 }
@@ -161,13 +161,13 @@ where
         module,
         &cases,
         |res: &mut GLWECIKey<_, _, crate::layouts::CITrace>, sk_ci, sk, source_xe, source_xa, scratch| {
-            module.glwe_ci_trace_key_encrypt_sk(res, sk_ci, sk, source_xe, source_xa, scratch)
+            module.glwe_ci_trace_key_encrypt_sk(res, sk_ci, sk, Noise::ENCRYPTION, source_xe, source_xa, scratch)
         },
     );
 }
 
 /// Encrypting an embed key and a trace key on exactly their query's poisoned bytes leaves the scratch wiped, and one
-/// byte below the query is refused at entry.
+/// byte below the query, or an invalid noise, is refused at entry.
 pub fn test_glwe_ci_key_encrypt_sk_wipes_scratch<BE>(params: &TestParams, module: &Module<BE>)
 where
     BE: crate::test_suite::noise::TestBackend + GLWECIConversionImpl,
@@ -208,20 +208,62 @@ where
     let mut embed: GLWECIKey<BE::OwnedBuf, BE::ZnxWord, crate::layouts::CIEmbed> =
         GLWECIKey(module.glwe_switching_key_alloc_from_infos(&layout), PhantomData);
     crate::test_suite::assert_wipes_scratch::<BE>(bytes, |scratch| {
-        module.glwe_ci_embed_key_encrypt_sk(&mut embed, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+        module.glwe_ci_embed_key_encrypt_sk(
+            &mut embed,
+            &sk_ci,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            scratch,
+        )
     });
     crate::test_suite::assert_refuses_before_scratch::<BE>(bytes - 1, short, |scratch| {
-        module.glwe_ci_embed_key_encrypt_sk(&mut embed, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+        module.glwe_ci_embed_key_encrypt_sk(
+            &mut embed,
+            &sk_ci,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            scratch,
+        )
     });
+    for (noise, message) in refused_noises(layout.k().as_usize()) {
+        crate::test_suite::assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
+            module.glwe_ci_embed_key_encrypt_sk(&mut embed, &sk_ci, &sk, noise, &mut source_xe, &mut source_xa, scratch)
+        });
+    }
 
     let mut trace: GLWECIKey<BE::OwnedBuf, BE::ZnxWord, crate::layouts::CITrace> =
         GLWECIKey(module.glwe_switching_key_alloc_from_infos(&layout), PhantomData);
     crate::test_suite::assert_wipes_scratch::<BE>(bytes, |scratch| {
-        module.glwe_ci_trace_key_encrypt_sk(&mut trace, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+        module.glwe_ci_trace_key_encrypt_sk(
+            &mut trace,
+            &sk_ci,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            scratch,
+        )
     });
     crate::test_suite::assert_refuses_before_scratch::<BE>(bytes - 1, short, |scratch| {
-        module.glwe_ci_trace_key_encrypt_sk(&mut trace, &sk_ci, &sk, &mut source_xe, &mut source_xa, scratch)
+        module.glwe_ci_trace_key_encrypt_sk(
+            &mut trace,
+            &sk_ci,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            scratch,
+        )
     });
+    for (noise, message) in refused_noises(layout.k().as_usize()) {
+        crate::test_suite::assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
+            module.glwe_ci_trace_key_encrypt_sk(&mut trace, &sk_ci, &sk, noise, &mut source_xe, &mut source_xa, scratch)
+        });
+    }
 }
 
 /// Runs each case on a key of input rank 1 and output rank 2 holding other content, with `sk_ci` of the `NONE` law, on

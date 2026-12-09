@@ -11,7 +11,7 @@ use crate::test_suite::poisoned_scratch;
 use crate::test_suite::refusal::assert_refused_untouched;
 use crate::{
     Distribution, GGLWECompressedEncryptSk, GGLWEDecompress, GGLWEEncryptSk, GGLWEKeyswitch, GLWESwitchingKeyCompressedEncryptSk,
-    GLWESwitchingKeyDecompress, GLWESwitchingKeyEncryptSk, GetDistributionMut,
+    GLWESwitchingKeyDecompress, GLWESwitchingKeyEncryptSk, GetDistributionMut, Noise,
     api::{GGLWEPreparedFactory, GLWESecretPreparedFactory},
     decryption::GLWEDecrypt,
     encryption::DEFAULT_SIGMA_XE,
@@ -86,6 +86,7 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
                         &mut ksk,
                         &sk_in,
                         &sk_out,
+                        Noise::ENCRYPTION,
                         &mut source_xe,
                         &mut source_xa,
                         &mut poisoned_scratch::<BE>(module.glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_infos)).borrow(),
@@ -159,7 +160,15 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
 
         // The lifted and prepared secrets would be left in the scratch.
         crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_infos), |scratch| {
-            module.glwe_switching_key_encrypt_sk(&mut ksk, &sk_in, &sk_out, &mut source_xe, &mut source_xa, scratch)
+            module.glwe_switching_key_encrypt_sk(
+                &mut ksk,
+                &sk_in,
+                &sk_out,
+                Noise::ENCRYPTION,
+                &mut source_xe,
+                &mut source_xa,
+                scratch,
+            )
         });
     }
 }
@@ -229,6 +238,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
                         &mut ksk_compressed,
                         &sk_in,
                         &sk_out,
+                        Noise::ENCRYPTION,
                         seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&gglwe_infos))
@@ -305,6 +315,7 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
             &mut ksk_compressed,
             &sk_in,
             &sk_out,
+            Noise::ENCRYPTION,
             seed_xa.into(),
             &mut source_xe,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -377,6 +388,7 @@ pub fn test_gglwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBacken
                         &mut ksk_compressed,
                         &sk_in.data,
                         &sk_out_prepared,
+                        Noise::ENCRYPTION,
                         seed_xa.into(),
                         &mut source_xe,
                         &mut poisoned_scratch::<BE>(module.gglwe_compressed_encrypt_sk_tmp_bytes(&gglwe_infos)).borrow(),
@@ -450,6 +462,8 @@ pub fn test_gglwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::
         module.gglwe_encrypt_sk_tmp_bytes(&infos),
         &mut key,
         |key| key.clone(),
-        |key, source_xe, source_xa, scratch| module.gglwe_encrypt_sk(key, &pt, &sk, source_xe, source_xa, scratch),
+        |key, source_xe, source_xa, scratch| {
+            module.gglwe_encrypt_sk(key, &pt, &sk, Noise::ENCRYPTION, source_xe, source_xa, scratch)
+        },
     );
 }

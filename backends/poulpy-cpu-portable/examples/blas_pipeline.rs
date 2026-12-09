@@ -39,7 +39,7 @@ use poulpy_blas::{
 };
 use poulpy_ckks::prelude::*;
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk,
+    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{
         Base2K, Degree, GGLWELayout, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWESecretAlloc,
@@ -166,7 +166,7 @@ fn main() -> Result<()> {
     let gen_atk = |p: i64, width: usize, xe: &mut Source, xa: &mut Source, scratch: &mut ScratchArena<'_, BackendImpl>| -> Atk {
         let layout = atk_at(width);
         let mut atk = module.glwe_automorphism_key_alloc_from_infos(&layout);
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, p, &sk_raw, xe, xa, scratch);
+        module.glwe_automorphism_key_encrypt_sk(&mut atk, p, &sk_raw, Noise::ENCRYPTION, xe, xa, scratch);
         let mut prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&layout);
         module.glwe_automorphism_key_prepare(&mut prepared, &atk, scratch);
         prepared
@@ -175,7 +175,7 @@ fn main() -> Result<()> {
     let gen_tsk = |width: usize, xe: &mut Source, xa: &mut Source, scratch: &mut ScratchArena<'_, BackendImpl>| -> Tsk {
         let layout = tsk_at(width);
         let mut tsk_raw = module.glwe_tensor_key_alloc_from_infos(&layout);
-        module.glwe_tensor_key_encrypt_sk(&mut tsk_raw, &sk_raw, xe, xa, scratch);
+        module.glwe_tensor_key_encrypt_sk(&mut tsk_raw, &sk_raw, Noise::ENCRYPTION, xe, xa, scratch);
         let mut tsk = module.glwe_tensor_key_prepared_alloc_from_infos(&layout);
         module.glwe_tensor_key_prepare(&mut tsk, &tsk_raw, scratch);
         tsk

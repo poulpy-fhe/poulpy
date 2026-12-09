@@ -57,6 +57,7 @@ pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
+    noise: Noise,
     source_xe: &mut Source,
     source_xa: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -79,6 +80,7 @@ pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
         }
 
         let tmp_bytes: usize = glwe_public_key_generate_tmp_bytes_derived(module, res);
+        noise.check_encryption(res.k().as_usize());
         assert!(
             scratch.available() >= tmp_bytes,
             "insufficient scratch for GLWE public key generation"
@@ -86,12 +88,12 @@ pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
         let mut pk = res.to_backend_mut();
         for l in 0..pk.rank().as_usize() {
             let mut entry = GLWEPublicKeyAtViewMut::<BE, Rg>::at_view_mut(&mut pk, l);
-            BE::glwe_encrypt_zero_sk(module, &mut entry, sk, source_xe, source_xa, scratch);
+            BE::glwe_encrypt_zero_sk(module, &mut entry, sk, noise, source_xe, source_xa, scratch);
             module.glwe_normalize_assign(&mut entry, scratch);
         }
         scratch.wipe(tmp_bytes);
     }
-    res.set_noise(crate::component_noise::fresh_sk_noise(*sk.dist(), res));
+    res.set_noise(crate::component_noise::fresh_sk_noise(*sk.dist(), res, noise));
     *res.dist_mut() = *sk.dist();
 }
 
@@ -107,6 +109,7 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
+    noise: Noise,
     seed: PublicSeed,
     source_xe: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -126,6 +129,7 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
             _ => {}
         }
     }
+    noise.check_encryption(res.k().as_usize());
     assert!(
         scratch.available() >= glwe_public_key_compressed_generate_tmp_bytes_derived(module, res),
         "insufficient scratch for compressed GLWE public key generation"
@@ -135,11 +139,11 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
     {
         let mut pk = res.to_backend_mut();
         for (l, entry_seed) in entry_seeds.iter().enumerate() {
-            BE::glwe_compressed_encrypt_zero_sk(module, &mut pk.at_view_mut(l), sk, *entry_seed, source_xe, scratch);
+            BE::glwe_compressed_encrypt_zero_sk(module, &mut pk.at_view_mut(l), sk, noise, *entry_seed, source_xe, scratch);
         }
     }
     res.seed_mut().copy_from_slice(&entry_seeds);
-    res.set_noise(crate::component_noise::fresh_sk_noise(*sk.dist(), res));
+    res.set_noise(crate::component_noise::fresh_sk_noise(*sk.dist(), res, noise));
     *res.dist_mut() = *sk.dist();
 }
 
@@ -337,6 +341,7 @@ pub(crate) fn glwe_tensor_key_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
+    noise: Noise,
     source_xe: &mut Source,
     source_xa: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -357,6 +362,7 @@ pub(crate) fn glwe_tensor_key_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_encrypt_sk", &*res);
     crate::layouts::assert_secret_set(sk.dist());
+    noise.check_encryption(res.k().as_usize());
     assert!(
         scratch.available() >= glwe_tensor_key_encrypt_sk_tmp_bytes_derived(module, res),
         "insufficient scratch for GLWE tensor key encryption"
@@ -375,6 +381,7 @@ pub(crate) fn glwe_tensor_key_encrypt_sk_derived<BE, R, S, Rg: Ring>(
             res,
             &sk_tensor_data,
             &sk_prepared,
+            noise,
             source_xe,
             source_xa,
             &mut scratch_2,
@@ -405,6 +412,7 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     module: &Module<BE>,
     res: &mut R,
     sk: &S,
+    noise: Noise,
     seed_xa: PublicSeed,
     source_xe: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -425,6 +433,7 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
     operand_degree(module.n(), &[res.n(), sk.n()]);
     crate::layouts::assert_no_row_offset("glwe_tensor_key_compressed_encrypt_sk", &*res);
     crate::layouts::assert_secret_set(sk.dist());
+    noise.check_encryption(res.k().as_usize());
     assert!(
         scratch.available() >= glwe_tensor_key_compressed_encrypt_sk_tmp_bytes_derived(module, res),
         "insufficient scratch for compressed GLWE tensor key encryption"
@@ -438,7 +447,16 @@ pub(crate) fn glwe_tensor_key_compressed_encrypt_sk_derived<BE, R, S, Rg: Ring>(
         BE::glwe_secret_tensor_from_glwe_secret(module, &mut sk_tensor, sk, &mut scratch_2.borrow());
 
         let sk_tensor_data = sk_tensor.data_mut();
-        BE::gglwe_compressed_encrypt_sk(module, res, &sk_tensor_data, &sk_prepared, seed_xa, source_xe, &mut scratch_2);
+        BE::gglwe_compressed_encrypt_sk(
+            module,
+            res,
+            &sk_tensor_data,
+            &sk_prepared,
+            noise,
+            seed_xa,
+            source_xe,
+            &mut scratch_2,
+        );
     }
     scratch.wipe(tmp_bytes);
 }

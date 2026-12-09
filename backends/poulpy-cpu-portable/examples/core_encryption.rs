@@ -1,6 +1,6 @@
 use poulpy_core::api::GLWESecretSampling;
 use poulpy_core::{
-    DEFAULT_SIGMA_XE, GLWEDecrypt, GLWEEncryptSk, GLWESub,
+    DEFAULT_SIGMA_XE, GLWEDecrypt, GLWEEncryptSk, GLWESub, Noise,
     api::GLWESecretPreparedFactory,
     layouts::{
         Base2K, Degree, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret,
@@ -68,6 +68,7 @@ fn main() {
         &mut ct,
         &pt_want,
         &sk_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),

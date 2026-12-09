@@ -9,7 +9,7 @@ use poulpy_hal::{
 
 use crate::layouts::operand_degree;
 use crate::{
-    ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
+    Noise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     encryption::{GGSWEncryptSk, GLWEEncryptSkInternal, GLWEFill},
     layouts::{
         GGSWCompressedSeedMut, GGSWInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, compressed::GGSWCompressedToBackendMut,
@@ -30,6 +30,7 @@ pub trait GGSWCompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -57,6 +58,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -65,7 +67,6 @@ where
         P: ScalarZnxToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let base2k: usize = res.base2k().into();
             let rank: usize = res.rank().into();
@@ -81,6 +82,7 @@ where
             );
             operand_degree(self.n(), &[pt_backend.n().into(), res.n(), sk_ref.n()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.ggsw_compressed_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < GGSWCompressedEncryptSk::ggsw_compressed_encrypt_sk_tmp_bytes"
@@ -134,6 +136,7 @@ where
                             &mut full_ct.data,
                             Some((tmp_pt_backend, col_j)),
                             sk,
+                            noise,
                             source_xe,
                             &mut scratch_2,
                         );
@@ -147,6 +150,7 @@ where
             res.seed_mut().copy_from_slice(&seeds);
             scratch.wipe(self.ggsw_compressed_encrypt_sk_tmp_bytes_reference(res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
     }
 }

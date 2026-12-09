@@ -10,7 +10,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GGLWEEncryptSk, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
+    GGLWEEncryptSk, Noise, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
     api::GLWESecretPreparedFactory,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEInfos, GLWESecretToBackendRef, LWEInfos, SetGaloisElement},
 };
@@ -28,6 +28,7 @@ pub trait GLWEAutomorphismKeyEncryptSkReference<BE: Backend, Rg: Ring = Standard
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -65,6 +66,7 @@ where
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
 
@@ -82,6 +84,7 @@ where
             "the secret's rank differs from the key's output rank"
         );
         crate::layouts::assert_secret_set(&sk.dist);
+        noise.check_encryption(res.k().as_usize());
         assert!(
             scratch.available() >= self.glwe_automorphism_key_encrypt_sk_tmp_bytes_reference(res),
             "scratch.available() < GLWEAutomorphismKeyEncryptSk::glwe_automorphism_key_encrypt_sk_tmp_bytes"
@@ -103,7 +106,15 @@ where
 
             let (mut enc_scratch, _scratch_3) = scratch_2.split_at(self.gglwe_encrypt_sk_tmp_bytes(res));
             let sk_data_ref = sk.data();
-            self.gglwe_encrypt_sk(res, &sk_data_ref, &sk_out_prepared, source_xe, source_xa, &mut enc_scratch);
+            self.gglwe_encrypt_sk(
+                res,
+                &sk_data_ref,
+                &sk_out_prepared,
+                noise,
+                source_xe,
+                source_xa,
+                &mut enc_scratch,
+            );
 
             res.set_p(p);
         }

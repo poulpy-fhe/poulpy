@@ -17,7 +17,7 @@ use poulpy_ckks::{
     },
 };
 use poulpy_core::{
-    GLWEBytesOf, GLWECIKeyEncryptSk, GLWEKeyswitch, GLWESecretSampling,
+    GLWEBytesOf, GLWECIKeyEncryptSk, GLWEKeyswitch, GLWESecretSampling, Noise,
     api::GLWECIKeyPreparedFactory,
     layouts::{
         GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECIEmbedKeyPrepared, GLWECITraceKey, GLWECITraceKeyAlloc, GLWECITraceKeyPrepared,
@@ -119,9 +119,25 @@ fn fixtures(module_ref: &Module<FFT64Oracle>, ci: &Module<FFT64Portable>) -> Fix
     let (mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]));
     let mut scratch = ScratchOwned::<FFT64Oracle>::alloc(module_ref.glwe_ci_key_encrypt_sk_tmp_bytes(&infos));
     let mut embed = module_ref.glwe_ci_embed_key_alloc_from_infos(&infos);
-    module_ref.glwe_ci_embed_key_encrypt_sk(&mut embed, &ci_sk, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+    module_ref.glwe_ci_embed_key_encrypt_sk(
+        &mut embed,
+        &ci_sk,
+        &sk,
+        Noise::ENCRYPTION,
+        &mut xe,
+        &mut xa,
+        &mut scratch.borrow(),
+    );
     let mut trace = module_ref.glwe_ci_trace_key_alloc_from_infos(&infos);
-    module_ref.glwe_ci_trace_key_encrypt_sk(&mut trace, &ci_sk, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+    module_ref.glwe_ci_trace_key_encrypt_sk(
+        &mut trace,
+        &ci_sk,
+        &sk,
+        Noise::ENCRYPTION,
+        &mut xe,
+        &mut xa,
+        &mut scratch.borrow(),
+    );
     Fixtures {
         src: fixture_ciphertext(ci, &layout(params(32), 1, 49, 16, 0, SlotsKind::Real), 51),
         extended: fixture_ciphertext(module_ref, &layout(params(64), 1, 49, 16, 0, SlotsKind::Complex), 52),

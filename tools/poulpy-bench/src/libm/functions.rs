@@ -11,7 +11,7 @@ use poulpy_ckks::{
     test_suite::helpers::{TestContextSharedModule, upload_pt},
 };
 use poulpy_core::{
-    GLWEFill, GLWETensorKeyEncryptSk,
+    GLWEFill, GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{
         Base2K, Degree, Dsize, GGLWELayout, GLWELayout, GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, Rank,
@@ -130,7 +130,14 @@ where
                 .max(module.glwe_tensor_key_prepare_tmp_bytes(&tsk_layout)),
         );
         let mut tsk_raw = module.glwe_tensor_key_alloc_from_infos(&tsk_layout);
-        module.glwe_tensor_key_encrypt_sk(&mut tsk_raw, &sk_raw, &mut source_xe, &mut source_xa, &mut arena.borrow());
+        module.glwe_tensor_key_encrypt_sk(
+            &mut tsk_raw,
+            &sk_raw,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut arena.borrow(),
+        );
         let mut tsk = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_layout);
         module.glwe_tensor_key_prepare(&mut tsk, &tsk_raw, &mut arena.borrow());
         let mut filled = || {

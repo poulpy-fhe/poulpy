@@ -5,7 +5,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, GetDistributionMut,
+    GetDistribution, GetDistributionMut, Noise,
     layouts::{
         GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendMut, GGLWEToBackendRef, GLWECIEmbedKey, GLWECIKeyPrepared,
         GLWECITraceKey, GLWEInfos, GLWESecretToBackendMut, GLWESecretToBackendRef, GLWESwitchingKeyDegrees,
@@ -80,11 +80,13 @@ pub unsafe trait GLWECIConversionImpl: HalVecZnxImpl + EncryptionImpl + Preparat
     /// Default body: `glwe_ci_embed_key_encrypt_sk_derived`, the operand checks, [`Self::glwe_secret_ci_embed`] of
     /// `sk_ci` into the scratch, then [`EncryptionImpl::glwe_switching_key_encrypt_sk`] from the embedded secret
     /// to `sk`, then the wipe of its own query, `glwe_ci_key_encrypt_sk_tmp_bytes_derived`.
+    #[allow(clippy::too_many_arguments)]
     fn glwe_ci_embed_key_encrypt_sk<D, S1, S2>(
         module: &Module<Self>,
         res: &mut GLWECIEmbedKey<D, Self::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
@@ -95,18 +97,20 @@ pub unsafe trait GLWECIConversionImpl: HalVecZnxImpl + EncryptionImpl + Preparat
         S2: GLWESecretToBackendRef<Self> + GetDistribution + GLWEInfos,
     {
         crate::oep::derived::ci_conversion::glwe_ci_embed_key_encrypt_sk_derived(
-            module, res, sk_ci, sk, source_xe, source_xa, scratch,
+            module, res, sk_ci, sk, noise, source_xe, source_xa, scratch,
         )
     }
 
     /// Default body: `glwe_ci_trace_key_encrypt_sk_derived`, the operand checks, [`Self::glwe_secret_ci_embed`] of
     /// `sk_ci` into the scratch, then [`EncryptionImpl::glwe_switching_key_encrypt_sk`] from `sk` to the embedded
     /// secret, then the wipe of its own query, `glwe_ci_key_encrypt_sk_tmp_bytes_derived`.
+    #[allow(clippy::too_many_arguments)]
     fn glwe_ci_trace_key_encrypt_sk<D, S1, S2>(
         module: &Module<Self>,
         res: &mut GLWECITraceKey<D, Self::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, Self>,
@@ -117,7 +121,7 @@ pub unsafe trait GLWECIConversionImpl: HalVecZnxImpl + EncryptionImpl + Preparat
         S2: GLWESecretToBackendRef<Self> + GetDistribution + GLWEInfos,
     {
         crate::oep::derived::ci_conversion::glwe_ci_trace_key_encrypt_sk_derived(
-            module, res, sk_ci, sk, source_xe, source_xa, scratch,
+            module, res, sk_ci, sk, noise, source_xe, source_xa, scratch,
         )
     }
 

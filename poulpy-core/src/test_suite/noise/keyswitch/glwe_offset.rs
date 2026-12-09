@@ -17,7 +17,7 @@ use crate::test_suite::noise::glwe_noise_checked;
 use crate::test_suite::poisoned_scratch;
 use crate::{
     GGLWEKeyswitch, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWENormalize, GLWEShift,
-    GLWESwitchingKeyEncryptSk,
+    GLWESwitchingKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     gadget::gglwe_product_accumulation_output_size,
@@ -155,7 +155,15 @@ pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<
                         source_xa: &mut Source|
          -> GLWESwitchingKeyPrepared<BE::OwnedBuf, BE, Rg> {
             let mut key: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_switching_key_alloc_from_infos(infos);
-            module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, source_xe, source_xa, &mut scratch.arena());
+            module.glwe_switching_key_encrypt_sk(
+                &mut key,
+                &sk_in,
+                &sk_out,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                &mut scratch.arena(),
+            );
             assert_eq!(key.k_offset(), infos.k_offset);
             let mut key_prepared = module.glwe_switching_key_prepared_alloc_from_infos(&key);
             module.glwe_switching_key_prepare(&mut key_prepared, &key, &mut scratch.borrow());
@@ -177,6 +185,7 @@ pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<
             &mut glwe_in,
             &pt_in,
             &sk_in_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -313,7 +322,15 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
         let mut sk_out_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank_out.into());
         module.glwe_secret_prepare(&mut sk_out_prepared, &sk_out);
         let mut key: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_switching_key_alloc_from_infos(&ksk_infos);
-        module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, &mut source_xe, &mut source_xa, &mut setup.arena());
+        module.glwe_switching_key_encrypt_sk(
+            &mut key,
+            &sk_in,
+            &sk_out,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut setup.arena(),
+        );
         let mut ksk: GLWESwitchingKeyPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_switching_key_prepared_alloc_from_infos(&key);
         module.glwe_switching_key_prepare(&mut ksk, &key, &mut setup.borrow());
 
@@ -332,6 +349,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut ct,
                     &pt,
                     &sk_in_prepared,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut setup.borrow(),
@@ -538,12 +556,21 @@ pub fn test_glwe_keyswitch_row_offset_refusals<BE: crate::test_suite::noise::Tes
         &mut key_offset,
         &sk,
         &sk,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.arena(),
     );
     let mut key_free: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_switching_key_alloc_from_infos(&free_infos);
-    module.glwe_switching_key_encrypt_sk(&mut key_free, &sk, &sk, &mut source_xe, &mut source_xa, &mut scratch.arena());
+    module.glwe_switching_key_encrypt_sk(
+        &mut key_free,
+        &sk,
+        &sk,
+        Noise::ENCRYPTION,
+        &mut source_xe,
+        &mut source_xa,
+        &mut scratch.arena(),
+    );
     let mut ksk_offset: GLWESwitchingKeyPrepared<BE::OwnedBuf, BE, Rg> =
         module.glwe_switching_key_prepared_alloc_from_infos(&key_offset);
     module.glwe_switching_key_prepare(&mut ksk_offset, &key_offset, &mut scratch.borrow());
@@ -558,6 +585,7 @@ pub fn test_glwe_keyswitch_row_offset_refusals<BE: crate::test_suite::noise::Tes
         &mut wide,
         &pt,
         &sk_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),

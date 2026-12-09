@@ -1,7 +1,7 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GLWEInfos, GLWELayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, LWEInfos, Rank};
-use poulpy_core::{ComponentNoise, FreshNoiseEstimate, GetDistribution};
+use poulpy_core::{ComponentNoise, FreshNoiseEstimate, GetDistribution, Noise};
 use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWENormalize, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::{
     api::{ModuleN, VecZnxLshAdd, VecZnxLshTmpBytes, VecZnxRshAdd, VecZnxRshTmpBytes, VecZnxSwitchRing},
@@ -247,7 +247,7 @@ where
     Dct: GLWEToBackendMut<BE, Rg> + CKKSInfos + SetCKKSInfos,
     Dpt: GLWEToBackendRef<BE, Rg> + CKKSInfos + IntPolyInfos,
 {
-    module.glwe_encrypt_zero_sk(ct, sk, source_xe, source_xa, scratch);
+    module.glwe_encrypt_zero_sk(ct, sk, Noise::ENCRYPTION, source_xe, source_xa, scratch);
     ct.set_log_budget(log_budget);
     ct.set_log_delta(log_delta);
     ct.set_slots(pt.slots());

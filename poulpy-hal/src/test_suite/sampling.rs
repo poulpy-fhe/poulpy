@@ -399,6 +399,7 @@ fn noise_refusals(n: usize) -> Vec<NoiseRefusal> {
     let degree = "noise degree outside module";
     let gaussian = "invalid noise: Gaussian sigma must be finite and at least 1";
     let binomial = "invalid noise: binomial eta must be in 1..=32";
+    let rounding = "invalid noise: a rounding is not drawn";
     let radix = "noise radix must be in 1..=63";
     vec![
         case(2 * n, 2 * n, 0, 0, COLS, small_sigma, degree),
@@ -418,6 +419,17 @@ fn noise_refusals(n: usize) -> Vec<NoiseRefusal> {
         ),
         case(n, n, BASE2K, k, 1, Noise::CenteredBinomial { eta: 0 }, binomial),
         case(n, n, BASE2K, k, 1, Noise::CenteredBinomial { eta: 33 }, binomial),
+        case(
+            n,
+            n,
+            BASE2K,
+            k,
+            1,
+            Noise::Rounding { bits: 0 },
+            "invalid noise: rounding width must be positive",
+        ),
+        case(n, n, BASE2K, k, 1, Noise::Rounding { bits: 1 }, rounding),
+        case(n, n, 0, k, 1, Noise::Rounding { bits: 1 }, rounding),
         case(n, n, 0, k, 1, Noise::ENCRYPTION, radix),
         case(n, n, 64, k, 1, Noise::ENCRYPTION, radix),
         case(n, n, BASE2K, 0, 1, Noise::ENCRYPTION, "noise precision must be positive"),
@@ -679,6 +691,7 @@ where
                 Noise::Uniform { bits } => UBig::ONE << (bits - 1),
                 Noise::Gaussian { sigma } => Noise::gaussian_parts(sigma).2,
                 Noise::CenteredBinomial { eta } => UBig::from(eta),
+                Noise::Rounding { .. } => unreachable!("a rounding is not drawn"),
             };
             // The weights of the samples `-bound..=bound`, up to one factor.
             let weights: Option<Vec<f64>> = match noise {
@@ -938,6 +951,7 @@ fn fits(noise: Noise, k: usize) -> bool {
         Noise::Gaussian { sigma } => Noise::gaussian_parts(sigma).2.bit_len() < k,
         Noise::Uniform { bits } => bits < k,
         Noise::CenteredBinomial { eta } => eta.ilog2() as usize + 1 < k,
+        Noise::Rounding { .. } => unreachable!("a rounding is not drawn"),
     }
 }
 

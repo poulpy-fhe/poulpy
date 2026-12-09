@@ -23,7 +23,7 @@ use poulpy_ckks::{
     },
 };
 use poulpy_core::{
-    GLWEBytesOf, GLWEFill, GLWETensorKeyEncryptSk,
+    GLWEBytesOf, GLWEFill, GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos},
 };
@@ -385,6 +385,7 @@ fn multiply_accumulate_enters_the_selected_addition_and_subtraction() {
     module_ref.glwe_tensor_key_encrypt_sk(
         &mut key,
         &sk,
+        Noise::ENCRYPTION,
         &mut Source::new([2u8; 32]),
         &mut Source::new([3u8; 32]),
         &mut setup.borrow(),

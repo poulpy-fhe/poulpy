@@ -149,10 +149,28 @@ impl ComponentNoise {
         Self::from_secret_at(base, TorusPrecision(0), rank)
     }
 
-    /// Records fresh secret-key noise: one body term and `rank` zero mask terms.
+    /// Records fresh secret-key noise drawn from [`Noise::ENCRYPTION`]: one body term and `rank` zero mask terms.
     /// For scalar LWE, pass the secret dimension as `rank`. Encapsulated laws
     /// are recorded as `NONE`, since their process-local labels have no wire form.
     pub fn from_secret_at(base: Distribution, precision: TorusPrecision, rank: usize) -> Self {
+        Self::from_secret_noise_at(base, Noise::ENCRYPTION, precision, rank)
+    }
+
+    /// [`Self::from_secret_at`] for an error `noise` makes: the body term is the variance of `noise`.
+    ///
+    /// A rounding drops the residue of the body modulo `2^bits`, uniform under a secret with an odd coefficient.
+    /// Under a secret whose law is zero it drops the residue of the plaintext, which is only bounded, and the body
+    /// term is the square of that bound, `4^(bits - 1)`.
+    pub(crate) fn from_secret_noise_at(base: Distribution, noise: Noise, precision: TorusPrecision, rank: usize) -> Self {
+        let zero: bool = match base {
+            Distribution::ZERO | Distribution::TernaryFixed(0) | Distribution::BinaryFixed(0) => true,
+            Distribution::TernaryProb(p) | Distribution::BinaryProb(p) => p <= 0.0,
+            _ => false,
+        };
+        let variance: f64 = match noise {
+            Noise::Rounding { bits } if zero => (2.0 * bits as f64 - 2.0).exp2(),
+            noise => noise.variance(),
+        };
         let base = if matches!(base, Distribution::ENCAPSULATED(_)) {
             Distribution::NONE
         } else {
@@ -160,7 +178,7 @@ impl ComponentNoise {
         };
         Self {
             secret: SecretDistribution { base, parties: 1 },
-            stored: [FreshNoiseEstimate::new(Noise::ENCRYPTION.variance(), precision)].into(),
+            stored: [FreshNoiseEstimate::new(variance, precision)].into(),
             count: rank.checked_add(1).expect("noise component count overflow"),
         }
     }
@@ -423,9 +441,14 @@ impl ComponentNoise {
     }
 }
 
-/// Secret-key encryption estimate for an output shaped like `infos`.
-pub(crate) fn fresh_sk_noise(base: Distribution, infos: &impl crate::layouts::GLWEInfos) -> Option<ComponentNoise> {
-    Some(ComponentNoise::from_secret_at(base, infos.k(), infos.rank().as_usize()))
+/// Secret-key encryption estimate for an output shaped like `infos`, its error made by `noise`.
+pub(crate) fn fresh_sk_noise(base: Distribution, infos: &impl crate::layouts::GLWEInfos, noise: Noise) -> Option<ComponentNoise> {
+    Some(ComponentNoise::from_secret_noise_at(
+        base,
+        noise,
+        infos.k(),
+        infos.rank().as_usize(),
+    ))
 }
 
 #[cfg(test)]

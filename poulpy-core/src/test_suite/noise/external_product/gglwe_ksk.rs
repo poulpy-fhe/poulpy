@@ -9,7 +9,7 @@ use crate::api::GLWESecretSampling;
 use crate::layouts::prepared::GGSWPreparedToBackendRef;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGLWEExternalProduct, GGLWENoise, GGSWEncryptSk, GLWESwitchingKeyEncryptSk,
+    GGLWEExternalProduct, GGLWENoise, GGSWEncryptSk, GLWESwitchingKeyEncryptSk, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -123,6 +123,7 @@ pub fn test_gglwe_switching_key_external_product<BE: crate::test_suite::noise::T
                     &mut ct_gglwe_in,
                     &sk_in,
                     &sk_out,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch.arena(),
@@ -132,6 +133,7 @@ pub fn test_gglwe_switching_key_external_product<BE: crate::test_suite::noise::T
                     &mut ct_rgsw,
                     &pt_rgsw,
                     &sk_out_prepared,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch.borrow(),
@@ -291,6 +293,7 @@ pub fn test_gglwe_switching_key_external_product_assign<BE: crate::test_suite::n
                     &mut ct_gglwe,
                     &sk_in,
                     &sk_out,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch.arena(),
@@ -300,6 +303,7 @@ pub fn test_gglwe_switching_key_external_product_assign<BE: crate::test_suite::n
                     &mut ct_rgsw,
                     &pt_rgsw,
                     &sk_out_prepared,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch.borrow(),

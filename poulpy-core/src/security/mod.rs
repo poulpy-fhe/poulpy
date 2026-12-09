@@ -39,7 +39,7 @@
 //! # What is checked
 //!
 //! An object encrypted under a secret holds RLWE samples modulo `2^k`, `k` its
-//! [`LWEInfos::k`]: its masks and errors are drawn at that precision, and the
+//! [`LWEInfos::k`]: its masks are drawn and its errors made at that precision, and the
 //! bits below stay zero. For a key, `k` is its whole modulus, the gadget, the
 //! auxiliary guard `k_aux` and the row offset `k_offset` included (see
 //! [`key_k`](crate::layouts::key_k) and
@@ -53,9 +53,12 @@
 //! [`SecretDescription::from`] reads it from a secret.
 //! A secret of a larger ring than its object is [unsupported](CoreError::SecurityUnsupported).
 //!
-//! The error is not an input: every encryption draws it from [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), a
-//! centered binomial. The table is computed for a discrete Gaussian of deviation 3.2, and a test pins the deviation of
-//! the encryption error to at least that. The bound holds for the binomial on the assumption the estimators make,
+//! The error is an input of the secret-key encryptions, their `noise`, and is not read from an object: the bound is
+//! stated for [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION), a centered binomial, which the public-key encryptions
+//! always draw. An object encrypted under another law, or under a
+//! [`Noise::Rounding`](crate::Noise::Rounding), is not covered, and validates as if it were. The table is computed
+//! for a discrete Gaussian of deviation 3.2, and a test pins the deviation of [`Noise::ENCRYPTION`](crate::Noise::ENCRYPTION)
+//! to at least that. The bound holds for the binomial on the assumption the estimators make,
 //! that an attack sees the error through its deviation alone and costs no less as the deviation grows.
 //! [`SecretDescription::from`] takes the distribution recorded on a secret as given.
 //! The seeds of the random sources are the caller's.

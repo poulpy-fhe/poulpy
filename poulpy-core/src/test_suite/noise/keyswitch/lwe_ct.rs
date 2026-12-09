@@ -9,7 +9,7 @@ use crate::api::LWESecretSampling;
 use crate::layouts::prepared::GGLWEPreparedToBackendRef;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    LWEDecrypt, LWEEncryptSk, LWEKeyswitch, LWESwitchingKeyEncryptSk,
+    LWEDecrypt, LWEEncryptSk, LWEKeyswitch, LWESwitchingKeyEncryptSk, Noise,
     api::LWESwitchingKeyPreparedFactory,
     layouts::{
         LWE, LWEAlloc, LWELayout, LWEPlaintext, LWEPlaintextAlloc, LWESecret, LWESecretAlloc, LWESwitchingKey,
@@ -89,6 +89,7 @@ where
         &mut lwe_ct_in,
         &lwe_pt_in,
         &sk_lwe_in,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -100,6 +101,7 @@ where
         &mut ksk,
         &sk_lwe_in,
         &sk_lwe_out,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),

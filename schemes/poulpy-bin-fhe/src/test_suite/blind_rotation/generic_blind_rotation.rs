@@ -17,7 +17,7 @@ use poulpy_core::layouts::GGSWAlloc;
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{
-    GLWEDecrypt, LWEEncryptSk,
+    GLWEDecrypt, LWEEncryptSk, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, LWE, LWEAlloc, LWEInfos,
@@ -138,6 +138,7 @@ where
         &mut lwe,
         &pt_lwe,
         &sk_lwe,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),

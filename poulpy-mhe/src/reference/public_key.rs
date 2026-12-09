@@ -1,5 +1,5 @@
 use poulpy_core::{
-    Distribution, GLWEPublicKeyCompressedGenerate, GetDistribution,
+    Distribution, GLWEPublicKeyCompressedGenerate, GetDistribution, Noise,
     layouts::{GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
@@ -65,6 +65,6 @@ where
             !matches!(sk_ref.dist(), Distribution::NONE | Distribution::ENCAPSULATED(_)),
             "invalid secret: a public key share needs a samplable distribution"
         );
-        self.glwe_public_key_compressed_generate(&mut res.key, sk, seed, source_xe, scratch);
+        self.glwe_public_key_compressed_generate(&mut res.key, sk, Noise::ENCRYPTION, seed, source_xe, scratch);
     }
 }

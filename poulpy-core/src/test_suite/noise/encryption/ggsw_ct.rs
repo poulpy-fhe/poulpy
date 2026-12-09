@@ -9,7 +9,7 @@ use crate::Distribution;
 use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGSWCompressedEncryptSk, GGSWDecompress, GGSWEncryptPk, GGSWEncryptSk, GGSWNoise, GLWEPublicKeyGenerate,
+    GGSWCompressedEncryptSk, GGSWDecompress, GGSWEncryptPk, GGSWEncryptSk, GGSWNoise, GLWEPublicKeyGenerate, Noise,
     api::{GGSWPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -73,6 +73,7 @@ where
                 &mut ct,
                 &pt_scalar,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut poisoned_scratch::<BE>(module.ggsw_encrypt_sk_tmp_bytes(&ggsw_infos)).borrow(),
@@ -162,6 +163,7 @@ where
             module.glwe_public_key_generate(
                 &mut pk,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut poisoned_scratch::<BE>(module.glwe_public_key_generate_tmp_bytes(&pk_infos)).borrow(),
@@ -262,6 +264,7 @@ pub fn test_ggsw_encrypt_pk_unnormalized_plaintext<BE: crate::test_suite::noise:
     module.glwe_public_key_generate(
         &mut pk,
         &sk_prepared,
+        Noise::ENCRYPTION,
         &mut Source::new([1u8; 32]),
         &mut Source::new([2u8; 32]),
         &mut scratch.borrow(),
@@ -352,6 +355,7 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
                 &mut ct_compressed,
                 &pt_scalar,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 seed_xa.into(),
                 &mut source_xe,
                 &mut poisoned_scratch::<BE>(module.ggsw_compressed_encrypt_sk_tmp_bytes(&ggsw_infos)).borrow(),

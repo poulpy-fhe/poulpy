@@ -1,18 +1,22 @@
 //! Evaluation-key and gadget encryption compositions on the same seeds.
-use super::encryption::{EncryptionParityBackend, Snapshot, assert_fresh_noise, secret, source_snapshot};
+use super::encryption::{EncryptionParityBackend, Snapshot, assert_fresh_noise, parity_noises, secret, source_snapshot};
 use super::{ParityShapes, poisoned_scratch};
 use crate::oep::{LWEKeyDecompressionImpl, LWEKeyEncryptionImpl};
-use crate::{ComponentNoise, Distribution, GetDistributionMut, api::*, layouts::*};
+use crate::{ComponentNoise, Distribution, GetDistributionMut, Noise, api::*, layouts::*};
 use poulpy_hal::{
     layouts::{Backend, DataView, DataViewMut, Module, Ring, ScalarZnx, Standard},
     source::{PublicSeed, Source},
     test_suite::TestParams,
 };
 
-fn gglwe_snapshot<B: Backend, G: GGLWEToBackendRef<B, Rg> + GGLWEInfos, Rg: Ring>(label: &'static str, value: &G) -> Snapshot {
+fn gglwe_snapshot<B: Backend, G: GGLWEToBackendRef<B, Rg> + GGLWEInfos, Rg: Ring>(
+    label: &'static str,
+    value: &G,
+    noise: Noise,
+) -> Snapshot {
     let view = value.to_backend_ref();
     if label.contains("encrypt") {
-        assert_fresh_noise(value);
+        assert_fresh_noise(value, noise);
         assert_eq!(LWEInfos::noise(value).unwrap().rank(), value.rank().as_usize());
         assert_eq!(view.noise(), value.noise());
     }
@@ -34,10 +38,14 @@ fn gglwe_snapshot<B: Backend, G: GGLWEToBackendRef<B, Rg> + GGLWEInfos, Rg: Ring
         bytes,
     }
 }
-fn ggsw_snapshot<B: Backend, G: GGSWToBackendRef<B, Rg> + GGSWInfos, Rg: Ring>(label: &'static str, value: &G) -> Snapshot {
+fn ggsw_snapshot<B: Backend, G: GGSWToBackendRef<B, Rg> + GGSWInfos, Rg: Ring>(
+    label: &'static str,
+    value: &G,
+    noise: Noise,
+) -> Snapshot {
     let view = value.to_backend_ref();
     if label.contains("encrypt") {
-        assert_fresh_noise(value);
+        assert_fresh_noise(value, noise);
         assert_eq!(LWEInfos::noise(value).unwrap().rank(), value.rank().as_usize());
         assert_eq!(view.noise(), value.noise());
     }
@@ -116,6 +124,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         b: usize,
         rank: usize,
         dsize: usize,
+        noise: Noise,
     ) -> Vec<Snapshot> {
         let key = GGLWELayout {
             n: (n as u32).into(),
@@ -145,11 +154,12 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut out,
             &pt,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.gglwe_encrypt_sk_tmp_bytes(&key)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Rg>("gglwe_encrypt_sk", &out));
+        result.push(gglwe_snapshot::<B, _, Rg>("gglwe_encrypt_sk", &out, noise));
         let mut prepared = module.gglwe_prepared_alloc_from_infos(&key);
         module.gglwe_prepare(
             &mut prepared,
@@ -164,6 +174,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut compact,
             &pt,
             &skp,
+            noise,
             seed,
             &mut e,
             &mut poisoned_scratch::<B>(module.gglwe_compressed_encrypt_sk_tmp_bytes(&key)).arena(),
@@ -173,7 +184,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.gglwe_decompress(&mut out, &compact);
         assert!(compact.noise().is_some());
         assert_eq!(out.noise(), compact.noise());
-        result.push(gglwe_snapshot::<B, _, Rg>("gglwe_compressed_encrypt_sk", &out));
+        result.push(gglwe_snapshot::<B, _, Rg>("gglwe_compressed_encrypt_sk", &out, noise));
         result.push(source_snapshot("gglwe_compressed_sources", &mut e, &mut a));
         let g = GGSWLayout {
             n: key.n,
@@ -191,11 +202,12 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut out,
             &pt,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.ggsw_encrypt_sk_tmp_bytes(&g)).arena(),
         );
-        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_encrypt_sk", &out));
+        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_encrypt_sk", &out, noise));
         let mut prepared = module.ggsw_prepared_alloc_from_infos(&g);
         module.ggsw_prepare(
             &mut prepared,
@@ -210,6 +222,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut compact,
             &pt,
             &skp,
+            noise,
             seed,
             &mut e,
             &mut poisoned_scratch::<B>(module.ggsw_compressed_encrypt_sk_tmp_bytes(&g)).arena(),
@@ -219,7 +232,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.ggsw_decompress(&mut out, &compact);
         assert!(compact.noise().is_some());
         assert_eq!(out.noise(), compact.noise());
-        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_compressed_encrypt_sk", &out));
+        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_compressed_encrypt_sk", &out, noise));
         result.push(source_snapshot("ggsw_compressed_sources", &mut e, &mut a));
         let pk_layout = GLWELayout {
             n: g.n,
@@ -231,6 +244,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.glwe_public_key_generate(
             &mut pk,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_public_key_generate_tmp_bytes(&pk_layout)).arena(),
@@ -249,10 +263,10 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut a,
             &mut poisoned_scratch::<B>(module.ggsw_encrypt_pk_tmp_bytes(&g, &pk_layout)).arena(),
         );
-        let noise = out.noise().unwrap();
-        assert_eq!(noise.precision(), out.k());
-        assert_eq!(noise.secret_distribution(), pkp.noise().unwrap().secret_distribution());
-        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_pk_reduced", &out));
+        let estimate = out.noise().unwrap();
+        assert_eq!(estimate.precision(), out.k());
+        assert_eq!(estimate.secret_distribution(), pkp.noise().unwrap().secret_distribution());
+        result.push(ggsw_snapshot::<B, _, Rg>("ggsw_pk_reduced", &out, noise));
         result.push(source_snapshot("ggsw_pk_sources", &mut e, &mut a));
         let mut switching = module.glwe_switching_key_alloc_from_infos(&key);
         poison_gglwe::<B, _, Rg>(&mut switching);
@@ -260,11 +274,12 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut switching,
             &sk_in,
             &sk,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_switching_key_encrypt_sk_tmp_bytes(&key)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Rg>("glwe_switching_key_encrypt_sk", &switching));
+        result.push(gglwe_snapshot::<B, _, Rg>("glwe_switching_key_encrypt_sk", &switching, noise));
         result.push(source_snapshot("switching_sources", &mut e, &mut a));
         result.push(Snapshot {
             label: "switching_degrees",
@@ -280,6 +295,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut compact,
             &sk_in,
             &sk,
+            noise,
             seed,
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&key)).arena(),
@@ -292,6 +308,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         result.push(gglwe_snapshot::<B, _, Rg>(
             "glwe_switching_key_compressed_encrypt_sk",
             &switching,
+            noise,
         ));
         result.push(source_snapshot("switching_compressed_sources", &mut e, &mut a));
         let mut auto = module.glwe_automorphism_key_alloc_from_infos(&key);
@@ -300,12 +317,13 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut auto,
             -5,
             &sk,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&key)).arena(),
         );
         assert_eq!(auto.p, -5);
-        result.push(gglwe_snapshot::<B, _, Rg>("glwe_automorphism_key_encrypt_sk", &auto));
+        result.push(gglwe_snapshot::<B, _, Rg>("glwe_automorphism_key_encrypt_sk", &auto, noise));
         result.push(source_snapshot("automorphism_sources", &mut e, &mut a));
         let mut compact = module.glwe_automorphism_key_compressed_alloc_from_infos(&key);
         poison_compressed::<B, _, Rg>(&mut compact);
@@ -313,6 +331,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut compact,
             -5,
             &sk,
+            noise,
             seed,
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&key)).arena(),
@@ -326,6 +345,7 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         result.push(gglwe_snapshot::<B, _, Rg>(
             "glwe_automorphism_key_compressed_encrypt_sk",
             &auto,
+            noise,
         ));
         result.push(source_snapshot("automorphism_compressed_sources", &mut e, &mut a));
         let tk = GLWETensorKeyLayout {
@@ -341,17 +361,19 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.glwe_tensor_key_encrypt_sk(
             &mut tensor,
             &sk,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&tk)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Rg>("glwe_tensor_key_encrypt_sk", &tensor));
+        result.push(gglwe_snapshot::<B, _, Rg>("glwe_tensor_key_encrypt_sk", &tensor, noise));
         result.push(source_snapshot("tensor_sources", &mut e, &mut a));
         let mut compact = module.glwe_tensor_key_compressed_alloc_from_infos(&tk);
         poison_compressed::<B, _, Rg>(&mut compact);
         module.glwe_tensor_key_compressed_encrypt_sk(
             &mut compact,
             &sk,
+            noise,
             seed,
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_tensor_key_compressed_encrypt_sk_tmp_bytes(&tk)).arena(),
@@ -361,7 +383,11 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         module.glwe_tensor_key_decompress(&mut tensor, &compact);
         assert!(compact.noise().is_some());
         assert_eq!(tensor.noise(), compact.noise());
-        result.push(gglwe_snapshot::<B, _, Rg>("glwe_tensor_key_compressed_encrypt_sk", &tensor));
+        result.push(gglwe_snapshot::<B, _, Rg>(
+            "glwe_tensor_key_compressed_encrypt_sk",
+            &tensor,
+            noise,
+        ));
         result.push(source_snapshot("tensor_compressed_sources", &mut e, &mut a));
         let mut prepared_rows = module.gglwe_to_ggsw_key_prepared_alloc_from_infos(&tensor);
         module.gglwe_to_ggsw_key_prepare(
@@ -377,11 +403,13 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
     let b = params.base2k.min(12);
     for &rank in &shapes.ranks {
         for dsize in shapes.dsizes(2 * b, b) {
-            assert_eq!(
-                run(r, params.n, b, rank, dsize),
-                run(t, params.n, b, rank, dsize),
-                "key encryption rank={rank} dsize={dsize}"
-            );
+            for noise in parity_noises(b) {
+                assert_eq!(
+                    run(r, params.n, b, rank, dsize, noise),
+                    run(t, params.n, b, rank, dsize, noise),
+                    "key encryption rank={rank} dsize={dsize} noise={noise:?}"
+                );
+            }
         }
     }
 }
@@ -398,6 +426,7 @@ where
         n: usize,
         b: usize,
         rank: usize,
+        noise: Noise,
     ) -> Vec<Snapshot> {
         let key = GGLWELayout {
             n: (n as u32).into(),
@@ -447,7 +476,7 @@ where
                     GLWESwitchingKeyDegrees::output_degree(&compact)
                 );
                 assert_eq!(compact.0.key.seed, seeds, "decompression changed seeds");
-                result.push(gglwe_snapshot::<B, _, Standard>(stringify!($decompress), &out));
+                result.push(gglwe_snapshot::<B, _, Standard>(stringify!($decompress), &out, noise));
                 result.push(seeds_snapshot(stringify!($decompress), &seeds));
             }};
         }
@@ -470,11 +499,12 @@ where
             &mut out,
             &lwe,
             &sk,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_to_lwe_key_encrypt_sk_tmp_bytes(&kl)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Standard>("glwe_to_lwe_key_encrypt_sk", &out));
+        result.push(gglwe_snapshot::<B, _, Standard>("glwe_to_lwe_key_encrypt_sk", &out, noise));
         result.push(source_snapshot("glwe_to_lwe_sources", &mut e, &mut a));
         let kl = LWEToGLWEKeyLayout {
             n: key.n,
@@ -495,11 +525,12 @@ where
             &mut out,
             &lwe,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.lwe_to_glwe_key_encrypt_sk_tmp_bytes(&kl)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Standard>("lwe_to_glwe_key_encrypt_sk", &out));
+        result.push(gglwe_snapshot::<B, _, Standard>("lwe_to_glwe_key_encrypt_sk", &out, noise));
         result.push(source_snapshot("lwe_to_glwe_sources", &mut e, &mut a));
         let kl = LWESwitchingKeyLayout {
             n: key.n,
@@ -519,20 +550,23 @@ where
             &mut out,
             &lwe,
             &lwe,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.lwe_switching_key_encrypt_sk_tmp_bytes(&kl)).arena(),
         );
-        result.push(gglwe_snapshot::<B, _, Standard>("lwe_switching_key_encrypt_sk", &out));
+        result.push(gglwe_snapshot::<B, _, Standard>("lwe_switching_key_encrypt_sk", &out, noise));
         result.push(source_snapshot("lwe_switching_sources", &mut e, &mut a));
         result
     }
     let b = params.base2k.min(12);
     for &rank in &shapes.ranks {
-        assert_eq!(
-            run(r, params.n, b, rank),
-            run(t, params.n, b, rank),
-            "lwe key encryption rank={rank}"
-        );
+        for noise in parity_noises(b) {
+            assert_eq!(
+                run(r, params.n, b, rank, noise),
+                run(t, params.n, b, rank, noise),
+                "lwe key encryption rank={rank} noise={noise:?}"
+            );
+        }
     }
 }

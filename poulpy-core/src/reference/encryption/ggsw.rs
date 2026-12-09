@@ -8,7 +8,7 @@ use poulpy_hal::{
 use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GLWEEncryptSk, GLWEEncryptSkInternal, ScratchArenaTakeGLWEPlaintext,
+    GLWEEncryptSk, GLWEEncryptSkInternal, Noise, ScratchArenaTakeGLWEPlaintext,
     api::GLWEFill,
     layouts::{
         GGSWAtViewMut, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEToBackendRef, LWEInfos,
@@ -29,6 +29,7 @@ pub trait GGSWEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -63,6 +64,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -71,11 +73,11 @@ where
         P: ScalarZnxToBackendRef<BE, Rg> + ZnxInfos,
         S: GLWESecretPreparedToBackendRef<BE, Rg> + LWEInfos + GLWEInfos,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
             operand_degree(self.n(), &[res.n(), pt.n().into(), sk.n()]);
             crate::layouts::assert_secret_set(&sk.to_backend_ref().dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.ggsw_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < GGSWEncryptSk::ggsw_encrypt_sk_tmp_bytes"
@@ -110,6 +112,7 @@ where
                         &mut ct.data,
                         Some((tmp_pt.to_backend_ref(), col_j)),
                         sk,
+                        noise,
                         source_xe,
                         &mut scratch_1.borrow(),
                     );
@@ -118,6 +121,7 @@ where
             drop(tmp_pt);
             scratch.wipe(self.ggsw_encrypt_sk_tmp_bytes_reference(res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
     }
 }

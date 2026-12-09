@@ -9,7 +9,7 @@ use poulpy_hal::{
 
 use crate::layouts::operand_degree;
 use crate::{
-    GGLWECompressedEncryptSk, GetDistribution, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
+    GGLWECompressedEncryptSk, GetDistribution, Noise, ScratchArenaTakeGLWESecret, ScratchArenaTakeGLWESecretPrepared,
     api::GLWESecretPreparedFactory,
     layouts::{
         GGLWECompressedSeedMut, GGLWECompressedToBackendMut, GGLWEInfos, GLWEInfos, GLWESecretToBackendRef,
@@ -30,6 +30,7 @@ pub trait GLWESwitchingKeyCompressedEncryptSkReference<BE: Backend, Rg: Ring = S
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -62,6 +63,7 @@ where
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -84,6 +86,7 @@ where
             "the secret's rank differs from the key's output rank"
         );
         crate::layouts::assert_secret_set(sk_out.dist());
+        noise.check_encryption(res.k().as_usize());
         assert!(
             scratch.available() >= self.glwe_switching_key_compressed_encrypt_sk_tmp_bytes_reference(res),
             "scratch.available() < GLWESwitchingKeyCompressedEncryptSk::glwe_switching_key_compressed_encrypt_sk_tmp_bytes"
@@ -112,7 +115,15 @@ where
             self.glwe_secret_prepare(&mut sk_out_prepared, &sk_out_lifted);
 
             let (mut enc_scratch, _scratch_4) = scratch_3.split_at(self.gglwe_compressed_encrypt_sk_tmp_bytes(res));
-            self.gglwe_compressed_encrypt_sk(res, &sk_in_lifted, &sk_out_prepared, seed_xa, source_xe, &mut enc_scratch);
+            self.gglwe_compressed_encrypt_sk(
+                res,
+                &sk_in_lifted,
+                &sk_out_prepared,
+                noise,
+                seed_xa,
+                source_xe,
+                &mut enc_scratch,
+            );
 
             *res.input_degree() = sk_in.n();
             *res.output_degree() = sk_out_ref.n();

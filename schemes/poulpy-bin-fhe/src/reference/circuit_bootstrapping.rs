@@ -16,7 +16,7 @@ use crate::{
 use itertools::Itertools;
 use poulpy_core::{
     Distribution, GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate,
-    GLWETensorKeyEncryptSk, GLWETrace, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
+    GLWETensorKeyEncryptSk, GLWETrace, GetDistribution, Noise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::GLWEAlloc,
     layouts::{
@@ -169,7 +169,7 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     let gal_els: Vec<i64> = res.atk.keys().sorted().copied().collect();
     for p in gal_els {
         let atk = res.atk.get_mut(&p).unwrap();
-        module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, source_xe, source_xa, scratch);
+        module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, Noise::ENCRYPTION, source_xe, source_xa, scratch);
     }
 
     {
@@ -180,7 +180,7 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
 
         module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
     }
-    module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
+    module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, Noise::ENCRYPTION, source_xe, source_xa, scratch);
 
     scratch.wipe(circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(
         module, &*res,

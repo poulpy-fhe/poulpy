@@ -111,6 +111,9 @@ macro_rules! core_backend_test_suite {
                 glwe_encrypt_sk => $crate::test_suite::noise::encryption::test_glwe_encrypt_sk,
                 glwe_encrypt_sk_with_mask => $crate::test_suite::noise::encryption::test_glwe_encrypt_sk_with_mask,
                 glwe_compressed_encrypt_sk => $crate::test_suite::noise::encryption::test_glwe_compressed_encrypt_sk,
+                glwe_encrypt_sk_rounding => $crate::test_suite::noise::encryption::test_glwe_encrypt_sk_rounding,
+                gadget_encrypt_sk_rounding => $crate::test_suite::noise::encryption::test_gadget_encrypt_sk_rounding,
+                lwe_encrypt_sk_rounding => $crate::test_suite::noise::encryption::test_lwe_encrypt_sk_rounding,
                 noise_refuses_before_scratch => $crate::test_suite::noise::encryption::test_noise_refuses_before_scratch,
                 encryption_refuses_before_scratch => $crate::test_suite::noise::encryption::test_encryption_refuses_before_scratch,
                 key_encryption_refuses_before_scratch =>

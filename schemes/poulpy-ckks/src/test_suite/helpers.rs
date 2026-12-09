@@ -38,7 +38,7 @@ use crate::{
 use num_traits::{Float, FromPrimitive, ToPrimitive};
 use poulpy_core::{
     GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWECIKeyEncryptSk, GLWEDecrypt, GLWEFill, GLWEKeyswitch, GLWENormalize,
-    GLWESub, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, TransferInto,
+    GLWESub, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, Noise, TransferInto,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory,
@@ -773,7 +773,7 @@ where
     let mut xa = Source::new(next_test_seed(1));
     let mut xe = Source::new(next_test_seed(2));
     let mut tsk = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
-    module.glwe_tensor_key_encrypt_sk(&mut tsk, sk_raw, &mut xe, &mut xa, scratch);
+    module.glwe_tensor_key_encrypt_sk(&mut tsk, sk_raw, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
     let mut tsk_prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_infos);
     module.glwe_tensor_key_prepare(&mut tsk_prepared, &tsk, scratch);
     tsk_prepared
@@ -796,7 +796,7 @@ where
     let mut xa = Source::new(next_test_seed(1));
     let mut xe = Source::new(next_test_seed(2));
     let mut atk = module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
-    module.glwe_automorphism_key_encrypt_sk(&mut atk, galois_element, sk_raw, &mut xe, &mut xa, scratch);
+    module.glwe_automorphism_key_encrypt_sk(&mut atk, galois_element, sk_raw, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
     let mut atk_prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&atk_infos);
     module.glwe_automorphism_key_prepare(&mut atk_prepared, &atk, scratch);
     atk_prepared
@@ -1026,7 +1026,7 @@ where
     let mut xa = Source::new(next_test_seed(1));
     let mut xe = Source::new(next_test_seed(2));
     let mut ksk = module.glwe_switching_key_alloc_from_infos(&infos);
-    module.glwe_switching_key_encrypt_sk(&mut ksk, sk_in, sk_out, &mut xe, &mut xa, scratch);
+    module.glwe_switching_key_encrypt_sk(&mut ksk, sk_in, sk_out, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
     let mut ksk_prepared = module.glwe_switching_key_prepared_alloc_from_infos(&ksk);
     module.glwe_switching_key_prepare(&mut ksk_prepared, &ksk, scratch);
     ksk_prepared
@@ -1054,9 +1054,9 @@ where
     let mut xa = Source::new(next_test_seed(1));
     let mut xe = Source::new(next_test_seed(2));
     let mut embed = module.glwe_ci_embed_key_alloc_from_infos(&infos);
-    module.glwe_ci_embed_key_encrypt_sk(&mut embed, ci_sk, sk, &mut xe, &mut xa, scratch);
+    module.glwe_ci_embed_key_encrypt_sk(&mut embed, ci_sk, sk, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
     let mut trace = module.glwe_ci_trace_key_alloc_from_infos(&infos);
-    module.glwe_ci_trace_key_encrypt_sk(&mut trace, ci_sk, sk, &mut xe, &mut xa, scratch);
+    module.glwe_ci_trace_key_encrypt_sk(&mut trace, ci_sk, sk, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
     let mut bytes = Vec::new();
     trace.write_to(&mut bytes).unwrap();
     let mut restored = module.glwe_ci_trace_key_alloc_from_infos(&infos);

@@ -749,6 +749,7 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
                 });
             }
         }
+        Noise::Rounding { .. } => unreachable!("Noise::check_add refuses a rounding"),
     }
 }
 

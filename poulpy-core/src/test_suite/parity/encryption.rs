@@ -3,7 +3,7 @@
 //! values from a seed, so the pair is compared directly.
 use super::{ParityBackend, ParityShapes, poisoned_scratch, unnormalized_twin};
 use crate::{
-    ComponentNoise, Distribution, GetDistribution, GetDistributionMut,
+    ComponentNoise, Distribution, GetDistribution, GetDistributionMut, Noise,
     api::*,
     layouts::*,
     oep::{DecompressionImpl, DecryptionImpl, EncryptionImpl, GLWENormalizeImpl, PreparationImpl},
@@ -66,11 +66,19 @@ impl std::fmt::Debug for Snapshot {
             .finish()
     }
 }
-pub(crate) fn assert_fresh_noise(value: &impl LWEInfos) {
-    assert_noise(value, crate::DEFAULT_SIGMA_XE.powi(2));
-    let noise = value.noise().unwrap();
-    assert_eq!(noise.body().variance(), crate::DEFAULT_SIGMA_XE.powi(2));
-    assert!(noise.masks().iter().all(|component| component.variance() == 0.0));
+/// The noises every secret-key encryption is compared under: the drawn one, and a rounding of one bit more than a
+/// limb of `base2k` bits.
+pub(crate) fn parity_noises(base2k: usize) -> [Noise; 2] {
+    [Noise::ENCRYPTION, Noise::Rounding { bits: base2k + 1 }]
+}
+
+/// Asserts the estimate of a secret-key encryption whose error `noise` makes.
+pub(crate) fn assert_fresh_noise(value: &impl LWEInfos, noise: Noise) {
+    let variance = noise.variance();
+    assert_noise(value, variance);
+    let estimate = value.noise().unwrap();
+    assert_eq!(estimate.body().variance(), variance);
+    assert!(estimate.masks().iter().all(|component| component.variance() == 0.0));
 }
 
 fn assert_noise(value: &impl LWEInfos, variance: f64) {
@@ -82,20 +90,27 @@ fn assert_noise(value: &impl LWEInfos, variance: f64) {
     assert!((metadata.phase_noise(value.n().as_usize()).variance() - variance).abs() <= variance * 1e-12);
 }
 
-pub(crate) fn snapshot_glwe<B: Backend, G: GLWEToBackendRef<B, Rg>, Rg: Ring>(label: &'static str, value: &G) -> Snapshot {
+/// The snapshot of `value`, with the estimate its label calls for: `noise` makes the error of the secret-key
+/// encryptions and of the public key the others encrypt under.
+pub(crate) fn snapshot_glwe<B: Backend, G: GLWEToBackendRef<B, Rg>, Rg: Ring>(
+    label: &'static str,
+    value: &G,
+    noise: Noise,
+) -> Snapshot {
     let view = value.to_backend_ref();
     if label == "encrypt_pk" || label == "encrypt_zero_pk" {
         let (rank, n) = (view.rank().as_usize() as f64, view.n().as_usize());
         let sigma2 = crate::DEFAULT_SIGMA_XE.powi(2);
-        // The body carries the ephemeral products of the ring, the phase folds the masks at weight `n`.
-        let body = (rank * Rg::product_moments(n).weight * (2.0 / 3.0) + 1.0) * sigma2;
+        // The body carries the key's error through the ephemeral products of the ring, and a draw; the phase folds
+        // the masks at weight `n`.
+        let body = rank * Rg::product_moments(n).weight * (2.0 / 3.0) * noise.variance() + sigma2;
         assert_noise(&view, body + rank * n as f64 * (2.0 / 3.0) * sigma2);
-        let noise = LWEInfos::noise(&view).unwrap();
-        assert_eq!(noise.rank(), view.rank().as_usize());
-        assert!((noise.body().variance() - body).abs() <= body * 1e-12);
-        assert!(noise.masks().iter().all(|component| component.variance() == sigma2));
+        let estimate = LWEInfos::noise(&view).unwrap();
+        assert_eq!(estimate.rank(), view.rank().as_usize());
+        assert!((estimate.body().variance() - body).abs() <= body * 1e-12);
+        assert!(estimate.masks().iter().all(|component| component.variance() == sigma2));
     } else if label.contains("encrypt") || label == "public_key_generate" {
-        assert_fresh_noise(&view);
+        assert_fresh_noise(&view, noise);
         assert_eq!(LWEInfos::noise(&view).unwrap().rank(), view.rank().as_usize());
     }
     let mut bytes = vec![0; view.data.n() * view.data.cols() * view.data.size() * size_of::<i64>()];
@@ -170,6 +185,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         base2k: usize,
         rank: usize,
         k: usize,
+        noise: Noise,
     ) -> Vec<Snapshot> {
         let infos = GLWELayout {
             n: (n as u32).into(),
@@ -202,11 +218,12 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut out,
             &pt,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
-        results.push(snapshot_glwe::<B, _, Rg>("encrypt_sk", &out));
+        results.push(snapshot_glwe::<B, _, Rg>("encrypt_sk", &out, noise));
         results.push(source_snapshot("encrypt_sk_sources", &mut e, &mut a));
         let mut with_mask = module.glwe_alloc_from_infos(&infos);
         poison_glwe::<B, _, Rg>(&mut with_mask);
@@ -215,12 +232,13 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut with_mask,
             &pt,
             &skp,
+            noise,
             &mut Source::new([71; 32]),
             &mut poisoned_scratch::<B>(module.glwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
         assert_eq!(
-            snapshot_glwe::<B, _, Rg>("encrypt_sk", &with_mask),
-            snapshot_glwe::<B, _, Rg>("encrypt_sk", &out),
+            snapshot_glwe::<B, _, Rg>("encrypt_sk", &with_mask, noise),
+            snapshot_glwe::<B, _, Rg>("encrypt_sk", &out, noise),
             "caller-filled masks must produce the same ciphertext"
         );
         let mut have = module.glwe_plaintext_alloc_from_infos(&infos);
@@ -231,7 +249,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &skp,
             &mut poisoned_scratch::<B>(module.glwe_decrypt_tmp_bytes(&infos)).arena(),
         );
-        results.push(snapshot_glwe::<B, _, Rg>("decrypt", &have));
+        results.push(snapshot_glwe::<B, _, Rg>("decrypt", &have, noise));
         let mut twin = module.glwe_alloc_from_infos(&infos);
         unnormalized_twin::<B, B, Rg>(&out, &mut twin);
         let mut have_twin = module.glwe_plaintext_alloc_from_infos(&infos);
@@ -242,7 +260,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut poisoned_scratch::<B>(module.glwe_decrypt_tmp_bytes(&infos)).arena(),
         );
         assert!(
-            snapshot_glwe::<B, _, Rg>("decrypt", &have_twin).bytes == results.last().unwrap().bytes,
+            snapshot_glwe::<B, _, Rg>("decrypt", &have_twin, noise).bytes == results.last().unwrap().bytes,
             "glwe_decrypt, unnormalized operand"
         );
         // The mask phase is the decryption without the body: of the ciphertext's
@@ -256,7 +274,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         let mask_scratch = || poisoned_scratch::<B>(module.glwe_mask_inner_product_tmp_bytes(&infos));
         module.glwe_mask_inner_product(&mut phase, &out, &skp, &mut mask_scratch().arena());
         assert!(phase.noise().is_none());
-        results.push(snapshot_glwe::<B, _, Rg>("mask_inner_product", &phase));
+        results.push(snapshot_glwe::<B, _, Rg>("mask_inner_product", &phase, noise));
         let mut mask = module.glwe_mask_alloc_from_infos(&infos);
         for j in 0..rank {
             module.vec_znx_copy(
@@ -269,7 +287,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         let mut other = module.glwe_plaintext_alloc_from_infos(&infos);
         module.glwe_mask_inner_product(&mut other, &mask, &skp, &mut mask_scratch().arena());
         assert!(
-            snapshot_glwe::<B, _, Rg>("mask_inner_product", &other).bytes == results.last().unwrap().bytes,
+            snapshot_glwe::<B, _, Rg>("mask_inner_product", &other, noise).bytes == results.last().unwrap().bytes,
             "glwe_mask_inner_product, allocated mask"
         );
         let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -287,18 +305,19 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut poisoned_scratch::<B>(module.glwe_normalize_tmp_bytes()).arena(),
         );
         assert!(
-            snapshot_glwe::<B, _, Rg>("decrypt", &phase).bytes == snapshot_glwe::<B, _, Rg>("decrypt", &have).bytes,
+            snapshot_glwe::<B, _, Rg>("decrypt", &phase, noise).bytes == snapshot_glwe::<B, _, Rg>("decrypt", &have, noise).bytes,
             "glwe_mask_inner_product plus the body"
         );
         poison_glwe::<B, _, Rg>(&mut out);
         module.glwe_encrypt_zero_sk(
             &mut out,
             &skp,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
-        results.push(snapshot_glwe::<B, _, Rg>("encrypt_zero_sk", &out));
+        results.push(snapshot_glwe::<B, _, Rg>("encrypt_zero_sk", &out, noise));
         results.push(source_snapshot("encrypt_zero_sk_sources", &mut e, &mut a));
 
         for gap in [0, 1, base2k, 3 * base2k] {
@@ -328,6 +347,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                     module.glwe_public_key_compressed_generate(
                         &mut pk_compressed,
                         &skp,
+                        noise,
                         [89; 32].into(),
                         &mut e,
                         &mut poisoned_scratch::<B>(module.glwe_public_key_compressed_generate_tmp_bytes(&pk_infos)).arena(),
@@ -337,6 +357,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                     module.glwe_public_key_generate(
                         &mut pk,
                         &skp,
+                        noise,
                         &mut e,
                         &mut a,
                         &mut poisoned_scratch::<B>(module.glwe_public_key_generate_tmp_bytes(&pk_infos)).arena(),
@@ -346,6 +367,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                     results.push(snapshot_glwe::<B, _, Rg>(
                         "public_key_generate",
                         &GLWEPublicKeyAtViewRef::<B, Rg>::at_view(&pk, l),
+                        noise,
                     ));
                 }
                 results.push(source_snapshot("public_key_generate_sources", &mut e, &mut a));
@@ -370,6 +392,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                 results.push(snapshot_glwe::<B, _, Rg>(
                     if gap == 0 { "encrypt_pk" } else { "pk_reduced" },
                     &out,
+                    noise,
                 ));
                 results.push(source_snapshot("encrypt_pk_sources", &mut e, &mut a));
                 poison_glwe::<B, _, Rg>(&mut out);
@@ -383,6 +406,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                 results.push(snapshot_glwe::<B, _, Rg>(
                     if gap == 0 { "encrypt_zero_pk" } else { "pk_zero_reduced" },
                     &out,
+                    noise,
                 ));
                 results.push(source_snapshot("encrypt_zero_pk_sources", &mut e, &mut a));
             }
@@ -393,18 +417,20 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             &mut compressed,
             &pt,
             &skp,
+            noise,
             [79; 32].into(),
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_compressed_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
         poison_glwe::<B, _, Rg>(&mut out);
         module.glwe_decompress(&mut out, &compressed);
-        results.push(snapshot_glwe::<B, _, Rg>("compressed_encrypt_sk", &out));
+        results.push(snapshot_glwe::<B, _, Rg>("compressed_encrypt_sk", &out, noise));
         results.push(source_snapshot("compressed_sources", &mut e, &mut a));
         poison_glwe_compressed::<B, _, Rg>(&mut compressed);
         module.glwe_compressed_encrypt_zero_sk(
             &mut compressed,
             &skp,
+            noise,
             [79; 32].into(),
             &mut e,
             &mut poisoned_scratch::<B>(module.glwe_compressed_encrypt_sk_tmp_bytes(&infos)).arena(),
@@ -412,28 +438,30 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         let mut zero = module.glwe_alloc_from_infos(&infos);
         poison_glwe::<B, _, Rg>(&mut zero);
         module.glwe_decompress(&mut zero, &compressed);
-        results.push(snapshot_glwe::<B, _, Rg>("compressed_encrypt_zero_sk", &zero));
+        results.push(snapshot_glwe::<B, _, Rg>("compressed_encrypt_zero_sk", &zero, noise));
         results.push(source_snapshot("compressed_zero_sources", &mut e, &mut a));
         assert!(out.noise().is_some());
         let previous_metadata = out.noise();
         module.glwe_fill_mask_from_seed(&mut out, [83; 32].into());
         assert!(out.noise().is_none());
-        results.push(snapshot_glwe::<B, _, Rg>("mask_seed", &out));
+        results.push(snapshot_glwe::<B, _, Rg>("mask_seed", &out, noise));
         GLWEToBackendMut::<B, Rg>::set_noise(&mut out, previous_metadata);
         module.glwe_fill_mask_from_source(&mut out, &mut a);
         assert!(out.noise().is_none());
-        results.push(snapshot_glwe::<B, _, Rg>("mask_source", &out));
+        results.push(snapshot_glwe::<B, _, Rg>("mask_source", &out, noise));
         results.push(source_snapshot("mask_sources", &mut e, &mut a));
         results
     }
     let base2k = params.base2k.min(12);
     for &rank in &shapes.ranks {
         for k in [3 * base2k, 4 * base2k - 1, 4 * base2k + 1] {
-            assert_eq!(
-                run(reference, params.n, base2k, rank, k),
-                run(tested, params.n, base2k, rank, k),
-                "GLWE encryption rank={rank} k={k}"
-            );
+            for noise in parity_noises(base2k) {
+                assert_eq!(
+                    run(reference, params.n, base2k, rank, k, noise),
+                    run(tested, params.n, base2k, rank, k, noise),
+                    "GLWE encryption rank={rank} k={k} noise={noise:?}"
+                );
+            }
         }
     }
 }
@@ -486,12 +514,13 @@ pub fn test_lwe_matrix_decrypt_parity<BR, BT>(
             &mut out,
             &pt,
             &skp,
+            Noise::ENCRYPTION,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.glwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
         let mut results = vec![
-            snapshot_glwe::<B, _, Standard>("encrypt_sk", &out),
+            snapshot_glwe::<B, _, Standard>("encrypt_sk", &out, Noise::ENCRYPTION),
             source_snapshot("encrypt_sk_sources", &mut e, &mut a),
         ];
         let mut lsk = module.lwe_secret_alloc((n * rank).into());
@@ -522,7 +551,7 @@ pub fn test_lwe_matrix_decrypt_parity<BR, BT>(
                 &lsk,
                 &mut poisoned_scratch::<B>(module.lwe_matrix_decrypt_tmp_bytes(&layout)).arena(),
             );
-            results.push(snapshot_glwe::<B, _, Standard>("matrix_decrypt", &plain));
+            results.push(snapshot_glwe::<B, _, Standard>("matrix_decrypt", &plain, Noise::ENCRYPTION));
         }
         results
     }
@@ -538,10 +567,10 @@ pub fn test_lwe_matrix_decrypt_parity<BR, BT>(
     }
 }
 
-fn snapshot_lwe<B: Backend, G: LWEToBackendRef<B, Rg>, Rg: Ring>(label: &'static str, value: &G) -> Snapshot {
+fn snapshot_lwe<B: Backend, G: LWEToBackendRef<B, Rg>, Rg: Ring>(label: &'static str, value: &G, noise: Noise) -> Snapshot {
     let view = LWEToBackendRef::<B, Rg>::to_backend_ref(value);
     if label == "lwe_encrypt_sk" {
-        assert_fresh_noise(&view);
+        assert_fresh_noise(&view, noise);
         assert_eq!(LWEInfos::noise(&view).unwrap().rank(), view.n().as_usize());
     }
     let mut bytes = vec![0; view.body.n() * view.body.cols() * view.body.size() * size_of::<i64>()];
@@ -563,7 +592,13 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
     reference: &Module<BR>,
     tested: &Module<BT>,
 ) {
-    fn run<B: EncryptionParityBackend<Rg>, Rg: Ring>(module: &Module<B>, n: usize, base2k: usize, k: usize) -> Vec<Snapshot> {
+    fn run<B: EncryptionParityBackend<Rg>, Rg: Ring>(
+        module: &Module<B>,
+        n: usize,
+        base2k: usize,
+        k: usize,
+        noise: Noise,
+    ) -> Vec<Snapshot> {
         let infos = LWELayout {
             n: n.into(),
             base2k: base2k.into(),
@@ -589,12 +624,13 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
             &mut out,
             &pt,
             &sk,
+            noise,
             &mut e,
             &mut a,
             &mut poisoned_scratch::<B>(module.lwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
         let mut results = vec![
-            snapshot_lwe::<B, _, Rg>("lwe_encrypt_sk", &out),
+            snapshot_lwe::<B, _, Rg>("lwe_encrypt_sk", &out, noise),
             source_snapshot("lwe_sources", &mut e, &mut a),
         ];
         let mut have = module.lwe_plaintext_alloc(base2k.into(), k.into());
@@ -621,11 +657,11 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         let previous_metadata = out.noise();
         module.lwe_fill_mask_from_seed(base2k, &mut out, [103; 32].into());
         assert!(out.noise().is_none());
-        results.push(snapshot_lwe::<B, _, Rg>("lwe_mask_seed", &out));
+        results.push(snapshot_lwe::<B, _, Rg>("lwe_mask_seed", &out, noise));
         LWEToBackendMut::<B, Rg>::set_noise(&mut out, previous_metadata);
         module.lwe_fill_mask_from_source(base2k, &mut out, &mut a);
         assert!(out.noise().is_none());
-        results.push(snapshot_lwe::<B, _, Rg>("lwe_mask_source", &out));
+        results.push(snapshot_lwe::<B, _, Rg>("lwe_mask_source", &out, noise));
         results.push(source_snapshot("lwe_mask_sources", &mut e, &mut a));
         // LWECompressed has a public decompressor but no compressed encrypt
         // operation. Stage its canonical body and seed explicitly on each backend.
@@ -642,7 +678,7 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         out.set_statement(Some(crate::layouts::Statement::from(&b"stale"[..])));
         module.lwe_decompress(&mut out, &compact);
         assert_eq!(out.statement(), Some(&statement));
-        results.push(snapshot_lwe::<B, _, Rg>("lwe_decompress", &out));
+        results.push(snapshot_lwe::<B, _, Rg>("lwe_decompress", &out, noise));
         let mut after = vec![0; B::len_bytes(compact.data.data())];
         B::copy_to_host(compact.data.data(), &mut after);
         assert!(after == before, "lwe_decompress changed its source");
@@ -652,7 +688,13 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
     let b = params.base2k.min(12);
     for n in [8, reference.n()] {
         for k in [3 * b, 4 * b - 1, 4 * b + 1] {
-            assert_eq!(run(reference, n, b, k), run(tested, n, b, k), "LWE encryption n={n} k={k}");
+            for noise in parity_noises(b) {
+                assert_eq!(
+                    run(reference, n, b, k, noise),
+                    run(tested, n, b, k, noise),
+                    "LWE encryption n={n} k={k} noise={noise:?}"
+                );
+            }
         }
     }
 }

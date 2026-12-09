@@ -4,7 +4,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, GetDistributionMut,
+    GetDistribution, GetDistributionMut, Noise,
     api::{
         GGLWECompressedEncryptSk, GGLWEEncryptSk, GGSWCompressedEncryptSk, GGSWEncryptPk, GGSWEncryptSk,
         GLWEAutomorphismKeyCompressedEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWECompressedEncryptSk, GLWEEncryptPk,
@@ -93,6 +93,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -101,7 +102,7 @@ impl_encryption_delegate!(
         P: LWEPlaintextToBackendRef<BE, Rg>,
         S: LWESecretToBackendRef<BE, Rg>,
     {
-        BE::lwe_encrypt_sk(self, res, pt, sk, source_xe, source_xa, scratch)
+        BE::lwe_encrypt_sk(self, res, pt, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -118,6 +119,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -126,12 +128,13 @@ impl_encryption_delegate!(
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::glwe_encrypt_sk(self, res, pt, sk, source_xe, source_xa, scratch)
+        BE::glwe_encrypt_sk(self, res, pt, sk, noise, source_xe, source_xa, scratch)
     },
     fn glwe_encrypt_zero_sk<R, S>(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -139,13 +142,14 @@ impl_encryption_delegate!(
         R: GLWEToBackendMut<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::glwe_encrypt_zero_sk(self, res, sk, source_xe, source_xa, scratch)
+        BE::glwe_encrypt_zero_sk(self, res, sk, noise, source_xe, source_xa, scratch)
     },
     fn glwe_encrypt_sk_with_mask<R, P, S>(
         &self,
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
     ) where
@@ -153,7 +157,7 @@ impl_encryption_delegate!(
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::glwe_encrypt_sk_with_mask(self, res, pt, sk, source_xe, scratch)
+        BE::glwe_encrypt_sk_with_mask(self, res, pt, sk, noise, source_xe, scratch)
     }
 );
 
@@ -226,7 +230,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         pk: &K,
-        flood: crate::Noise,
+        flood: Noise,
         source_xu: &mut Source,
         source_xe: &mut Source,
         source_smudge: &mut Source,
@@ -252,6 +256,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -259,7 +264,7 @@ impl_encryption_delegate!(
         R: GLWEPublicKeyToBackendMut<BE, Rg> + GetDistributionMut + GLWEInfos,
         S: GLWESecretPreparedToBackendRef<BE, Rg> + GetDistribution,
     {
-        BE::glwe_public_key_generate(self, res, sk, source_xe, source_xa, scratch)
+        BE::glwe_public_key_generate(self, res, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -275,6 +280,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -282,7 +288,7 @@ impl_encryption_delegate!(
         R: GLWEPublicKeyCompressedToBackendMut<BE, Rg> + GLWEPublicKeyCompressedSeedMut + GetDistributionMut + GLWEInfos,
         S: GLWESecretPreparedToBackendRef<BE, Rg> + GetDistribution,
     {
-        BE::glwe_public_key_compressed_generate(self, res, sk, seed, source_xe, scratch)
+        BE::glwe_public_key_compressed_generate(self, res, sk, noise, seed, source_xe, scratch)
     }
 );
 
@@ -299,6 +305,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -307,7 +314,7 @@ impl_encryption_delegate!(
         P: ScalarZnxToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::gglwe_encrypt_sk(self, res, pt, sk, source_xe, source_xa, scratch)
+        BE::gglwe_encrypt_sk(self, res, pt, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -324,6 +331,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -332,7 +340,7 @@ impl_encryption_delegate!(
         P: ScalarZnxToBackendRef<BE, Rg> + ZnxInfos,
         S: GLWESecretPreparedToBackendRef<BE, Rg> + LWEInfos + GLWEInfos,
     {
-        BE::ggsw_encrypt_sk(self, res, pt, sk, source_xe, source_xa, scratch)
+        BE::ggsw_encrypt_sk(self, res, pt, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -375,6 +383,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -383,7 +392,7 @@ impl_encryption_delegate!(
         S1: GLWESecretToBackendRef<BE, Rg> + GLWEInfos,
         S2: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_switching_key_encrypt_sk(self, res, sk_in, sk_out, source_xe, source_xa, scratch)
+        BE::glwe_switching_key_encrypt_sk(self, res, sk_in, sk_out, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -399,6 +408,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -406,7 +416,7 @@ impl_encryption_delegate!(
         R: GGLWEToBackendMut<BE, Rg> + GGLWEInfos,
         S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_tensor_key_encrypt_sk(self, res, sk, source_xe, source_xa, scratch)
+        BE::glwe_tensor_key_encrypt_sk(self, res, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -423,6 +433,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -431,7 +442,7 @@ impl_encryption_delegate!(
         S2: GLWESecretToBackendRef<BE>,
         R: GGLWEToBackendMut<BE> + GGLWEInfos,
     {
-        BE::glwe_to_lwe_key_encrypt_sk(self, res, sk_lwe, sk_glwe, source_xe, source_xa, scratch)
+        BE::glwe_to_lwe_key_encrypt_sk(self, res, sk_lwe, sk_glwe, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -448,6 +459,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_lwe_in: &S1,
         sk_lwe_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -456,7 +468,7 @@ impl_encryption_delegate!(
         S1: LWESecretToBackendRef<BE>,
         S2: LWESecretToBackendRef<BE>,
     {
-        BE::lwe_switching_key_encrypt_sk(self, res, sk_lwe_in, sk_lwe_out, source_xe, source_xa, scratch)
+        BE::lwe_switching_key_encrypt_sk(self, res, sk_lwe_in, sk_lwe_out, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -473,6 +485,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -481,7 +494,7 @@ impl_encryption_delegate!(
         S2: GLWESecretPreparedToBackendRef<BE>,
         R: GGLWEToBackendMut<BE> + GGLWEInfos,
     {
-        BE::lwe_to_glwe_key_encrypt_sk(self, res, sk_lwe, sk_glwe, source_xe, source_xa, scratch)
+        BE::lwe_to_glwe_key_encrypt_sk(self, res, sk_lwe, sk_glwe, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -498,6 +511,7 @@ impl_encryption_delegate!(
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -505,7 +519,7 @@ impl_encryption_delegate!(
         R: GGLWEToBackendMut<BE, Rg> + SetGaloisElement + GGLWEInfos,
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos,
     {
-        BE::glwe_automorphism_key_encrypt_sk(self, res, p, sk, source_xe, source_xa, scratch)
+        BE::glwe_automorphism_key_encrypt_sk(self, res, p, sk, noise, source_xe, source_xa, scratch)
     }
 );
 
@@ -522,6 +536,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -530,12 +545,13 @@ impl_encryption_delegate!(
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::glwe_compressed_encrypt_sk(self, res, pt, sk, seed_xa, source_xe, scratch)
+        BE::glwe_compressed_encrypt_sk(self, res, pt, sk, noise, seed_xa, source_xe, scratch)
     },
     fn glwe_compressed_encrypt_zero_sk<R, S>(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -543,7 +559,7 @@ impl_encryption_delegate!(
         R: GLWECompressedToBackendMut<BE, Rg> + GLWECompressedSeedMut,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::glwe_compressed_encrypt_zero_sk(self, res, sk, seed_xa, source_xe, scratch)
+        BE::glwe_compressed_encrypt_zero_sk(self, res, sk, noise, seed_xa, source_xe, scratch)
     }
 );
 
@@ -560,6 +576,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -568,7 +585,7 @@ impl_encryption_delegate!(
         P: ScalarZnxToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::gglwe_compressed_encrypt_sk(self, res, pt, sk, seed, source_xe, scratch)
+        BE::gglwe_compressed_encrypt_sk(self, res, pt, sk, noise, seed, source_xe, scratch)
     }
 );
 
@@ -585,6 +602,7 @@ impl_encryption_delegate!(
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<BE>,
@@ -593,7 +611,7 @@ impl_encryption_delegate!(
         P: ScalarZnxToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        BE::ggsw_compressed_encrypt_sk(self, res, pt, sk, seed_xa, source_xe, scratch)
+        BE::ggsw_compressed_encrypt_sk(self, res, pt, sk, noise, seed_xa, source_xe, scratch)
     }
 );
 
@@ -610,6 +628,7 @@ impl_encryption_delegate!(
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -617,7 +636,7 @@ impl_encryption_delegate!(
         R: GGLWECompressedToBackendMut<BE, Rg> + GGLWECompressedSeedMut + SetGaloisElement + GGLWEInfos,
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos,
     {
-        BE::glwe_automorphism_key_compressed_encrypt_sk(self, res, p, sk, seed_xa, source_xe, scratch)
+        BE::glwe_automorphism_key_compressed_encrypt_sk(self, res, p, sk, noise, seed_xa, source_xe, scratch)
     }
 );
 
@@ -634,6 +653,7 @@ impl_encryption_delegate!(
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -642,7 +662,7 @@ impl_encryption_delegate!(
         S1: GLWESecretToBackendRef<BE, Rg> + GLWEInfos,
         S2: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_switching_key_compressed_encrypt_sk(self, res, sk_in, sk_out, seed_xa, source_xe, scratch)
+        BE::glwe_switching_key_compressed_encrypt_sk(self, res, sk_in, sk_out, noise, seed_xa, source_xe, scratch)
     }
 );
 
@@ -658,6 +678,7 @@ impl_encryption_delegate!(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -665,6 +686,6 @@ impl_encryption_delegate!(
         R: GGLWECompressedToBackendMut<BE, Rg> + GGLWEInfos + GGLWECompressedSeedMut,
         S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_tensor_key_compressed_encrypt_sk(self, res, sk, seed_xa, source_xe, scratch)
+        BE::glwe_tensor_key_compressed_encrypt_sk(self, res, sk, noise, seed_xa, source_xe, scratch)
     }
 );

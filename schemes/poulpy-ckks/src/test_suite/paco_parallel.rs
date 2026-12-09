@@ -16,7 +16,7 @@ use poulpy_core::layouts::{GLWEPlaintextInfos, SetGLWEPlaintextInfos};
 use std::collections::HashMap;
 
 use poulpy_core::{
-    GLWERotate, TransferInto,
+    GLWERotate, Noise, TransferInto,
     api::GLWESecretPreparedFactory,
     layouts::{
         GLWEAutomorphismKeyAlloc, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc, LWEInfos,
@@ -504,12 +504,27 @@ pub fn test_paco_encapsulated_bootstrap<BE, F, E>(
     let mut rotation_keys = HashMap::new();
     for p_el in plan.galois_elements() {
         let mut atk = module.glwe_automorphism_key_alloc_from_infos(&atk_enc);
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, p_el, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            p_el,
+            &sk_dense_raw,
+            Noise::ENCRYPTION,
+            &mut xe,
+            &mut xa,
+            &mut scratch.borrow(),
+        );
         rotation_keys.insert(p_el, atk);
     }
     let tsk_enc = params.tsk_layout();
     let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&tsk_enc);
-    module.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+    module.glwe_tensor_key_encrypt_sk(
+        &mut tensor_key,
+        &sk_dense_raw,
+        Noise::ENCRYPTION,
+        &mut xe,
+        &mut xa,
+        &mut scratch.borrow(),
+    );
 
     // The single encapsulation key: dense→PaCo, sized at the SMALL base
     // modulus (the paper's §8.2 security argument — the structured key never
@@ -521,6 +536,7 @@ pub fn test_paco_encapsulated_bootstrap<BE, F, E>(
         &mut dense_to_paco,
         &sk_dense_raw,
         &sk_paco_raw,
+        Noise::ENCRYPTION,
         &mut xe,
         &mut xa,
         &mut scratch.borrow(),
@@ -683,11 +699,26 @@ pub fn test_paco_bootstrap_into_rejects_narrow_encapsulation_key<BE, F, E>(
     let mut rotation_keys = HashMap::new();
     for p_el in plan.galois_elements() {
         let mut atk = module.glwe_automorphism_key_alloc_from_infos(&params.atk_layout());
-        module.glwe_automorphism_key_encrypt_sk(&mut atk, p_el, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            p_el,
+            &sk_dense_raw,
+            Noise::ENCRYPTION,
+            &mut xe,
+            &mut xa,
+            &mut scratch.borrow(),
+        );
         rotation_keys.insert(p_el, atk);
     }
     let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&params.tsk_layout());
-    module.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+    module.glwe_tensor_key_encrypt_sk(
+        &mut tensor_key,
+        &sk_dense_raw,
+        Noise::ENCRYPTION,
+        &mut xe,
+        &mut xa,
+        &mut scratch.borrow(),
+    );
 
     // Digits one bit short of the input in all, with the storage the switch needs.
     let full = params.ksk_layout(k_in);
@@ -701,6 +732,7 @@ pub fn test_paco_bootstrap_into_rejects_narrow_encapsulation_key<BE, F, E>(
         &mut dense_to_paco,
         &sk_dense_raw,
         &sk_paco_raw,
+        Noise::ENCRYPTION,
         &mut xe,
         &mut xa,
         &mut scratch.borrow(),

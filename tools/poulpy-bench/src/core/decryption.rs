@@ -1,5 +1,5 @@
 use poulpy_core::{
-    GLWEDecrypt, GLWEEncryptSk,
+    GLWEDecrypt, GLWEEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc,
@@ -57,7 +57,14 @@ where
             .max(module.glwe_decrypt_tmp_bytes(&infos)),
     );
 
-    module.glwe_encrypt_zero_sk(&mut ct, &sk_prepared, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+    module.glwe_encrypt_zero_sk(
+        &mut ct,
+        &sk_prepared,
+        Noise::ENCRYPTION,
+        &mut source_xe,
+        &mut source_xa,
+        &mut scratch.borrow(),
+    );
 
     bencher.iter(|| {
         module.glwe_decrypt(&ct, &mut pt, &sk_prepared, &mut scratch.borrow());

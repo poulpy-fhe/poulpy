@@ -10,7 +10,7 @@ use crate::layouts::prepared::GGSWPreparedToBackendRef;
 use crate::test_suite::noise::glwe_noise_checked;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGSWEncryptSk, GLWEEncryptSk, GLWEExternalProduct, GLWENoise, GLWENormalize,
+    GGSWEncryptSk, GLWEEncryptSk, GLWEExternalProduct, GLWENoise, GLWENormalize, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -118,6 +118,7 @@ where
                 &mut ggsw_apply,
                 &pt_ggsw,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -127,6 +128,7 @@ where
                 &mut glwe_in,
                 &pt_in,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -266,6 +268,7 @@ where
                 &mut ggsw_apply,
                 &pt_ggsw,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -275,6 +278,7 @@ where
                 &mut glwe_out,
                 &pt_want,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),

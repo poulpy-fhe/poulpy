@@ -48,6 +48,7 @@ pub trait LWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -88,6 +89,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -96,11 +98,6 @@ where
         P: LWEPlaintextToBackendRef<BE, Rg>,
         S: LWESecretToBackendRef<BE, Rg>,
     {
-        let metadata = Some(crate::ComponentNoise::from_secret_at(
-            sk.to_backend_ref().dist,
-            crate::layouts::LWEInfos::k(&res.to_backend_ref()),
-            crate::layouts::LWEInfos::n(&res.to_backend_ref()).as_usize(),
-        ));
         {
             let pt = pt.to_backend_ref();
             let sk = sk.to_backend_ref();
@@ -114,6 +111,7 @@ where
                 "the ciphertext dimension differs from the secret's dimension"
             );
 
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.lwe_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < LWEEncryptSk::lwe_encrypt_sk_tmp_bytes"
@@ -139,24 +137,30 @@ where
                 // tmp_scalar = m - <mask, sk>
                 self.vec_znx_big_sub_small_negate_assign(&mut tmp_scalar, 0, &pt.data, 0);
 
-                // tmp_scalar = m - <mask, sk> + e
-                self.vec_znx_big_add_noise(
-                    base2k,
-                    res.k().as_usize(),
-                    &mut tmp_scalar,
-                    0,
-                    Noise::ENCRYPTION,
-                    &source_xe.new_private_seed(),
-                );
+                // A rounding leaves the error: res.body = rnd(m - <mask, sk>, k - bits).
+                let body_k: usize = match noise {
+                    Noise::Rounding { bits } => res.k().as_usize() - bits,
+                    law => {
+                        // tmp_scalar = m - <mask, sk> + e
+                        self.vec_znx_big_add_noise(
+                            base2k,
+                            res.k().as_usize(),
+                            &mut tmp_scalar,
+                            0,
+                            law,
+                            &source_xe.new_private_seed(),
+                        );
+                        res.k().as_usize()
+                    }
+                };
 
                 // Normalize into res.body.
                 {
-                    let res_k = res.k().as_usize();
                     let mut res_mut = res.to_backend_mut();
                     self.vec_znx_big_normalize(
                         &mut res_mut.body,
                         base2k,
-                        res_k,
+                        body_k,
                         0,
                         0,
                         &tmp_scalar.to_backend_ref(),
@@ -168,6 +172,12 @@ where
             }
             scratch.wipe(tmp_bytes);
         }
+        let metadata = Some(crate::ComponentNoise::from_secret_noise_at(
+            sk.to_backend_ref().dist,
+            noise,
+            crate::layouts::LWEInfos::k(&res.to_backend_ref()),
+            crate::layouts::LWEInfos::n(&res.to_backend_ref()).as_usize(),
+        ));
         res.set_noise(metadata);
     }
 }

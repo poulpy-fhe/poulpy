@@ -145,6 +145,7 @@ fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, plac
                 add_rejection::<RT>(res, place, &binding, *limbs, *v_max, seed.as_bytes());
             }
         },
+        Noise::Rounding { .. } => unreachable!("Noise::check_add refuses a rounding"),
     }
 }
 

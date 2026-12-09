@@ -11,7 +11,7 @@ use crate::layouts::prepared::GLWEAutomorphismKeyPreparedToBackendRef;
 use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_noise_checked};
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWENormalize,
+    GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWENormalize, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -113,6 +113,7 @@ where
                 &mut autokey,
                 p,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -122,6 +123,7 @@ where
                 &mut ct_in,
                 &pt_in,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -257,6 +259,7 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut key,
                     p,
                     &sk,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -285,6 +288,7 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
                 &mut ct,
                 &pt,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -418,6 +422,7 @@ pub fn test_glwe_automorphism_assign<BE: crate::test_suite::noise::TestBackend<R
                 &mut autokey,
                 p,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -427,6 +432,7 @@ pub fn test_glwe_automorphism_assign<BE: crate::test_suite::noise::TestBackend<R
                 &mut ct,
                 &pt_want,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),

@@ -818,6 +818,7 @@ where
         &mut ct,
         &pt,
         sk,
+        Noise::ENCRYPTION,
         &mut Source::new([31u8; 32]),
         &mut Source::new([32u8; 32]),
         &mut scratch.borrow(),

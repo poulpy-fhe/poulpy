@@ -22,7 +22,7 @@ use poulpy_hal::{
 use crate::api::GLWESecretSampling;
 use crate::layouts::prepared::GGSWPreparedToBackendRef;
 use crate::{
-    GGSWEncryptSk, GLWEEncryptSk, GLWEExternalProduct, GLWEKeyswitch, GLWESwitchingKeyEncryptSk,
+    GGSWEncryptSk, GLWEEncryptSk, GLWEExternalProduct, GLWEKeyswitch, GLWESwitchingKeyEncryptSk, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     layouts::{
         GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc,
@@ -120,12 +120,21 @@ pub fn test_glwe_keyswitch_ignores_dirty_scratch<BE: crate::test_suite::noise::T
         let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
-        module.glwe_switching_key_encrypt_sk(&mut ksk, &sk, &sk, &mut source_xe, &mut source_xa, &mut scratch.arena());
+        module.glwe_switching_key_encrypt_sk(
+            &mut ksk,
+            &sk,
+            &sk,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.arena(),
+        );
 
         module.glwe_encrypt_sk(
             &mut glwe_in,
             &pt_in,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -255,6 +264,7 @@ pub fn test_glwe_external_product_ignores_dirty_scratch<BE: crate::test_suite::n
             &mut ggsw,
             &pt_ggsw,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -264,6 +274,7 @@ pub fn test_glwe_external_product_ignores_dirty_scratch<BE: crate::test_suite::n
             &mut glwe_in,
             &pt_in,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),

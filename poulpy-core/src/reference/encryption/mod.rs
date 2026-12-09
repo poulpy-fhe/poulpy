@@ -19,9 +19,10 @@
 //! - **Public keys**: [`GLWEPublicKeyGenerate`](crate::api::GLWEPublicKeyGenerate) for generating GLWE public keys
 //!   from secret keys.
 //!
-//! Encryption methods follow a consistent pattern with PRNG sources:
+//! Secret-key encryption methods take the `noise` that makes their error, a law drawn or a rounding, as
+//! [`GLWEEncryptSk`] states. Encryption methods follow a consistent pattern with PRNG sources:
 //! - `source_xa`: source for mask/randomness sampling
-//! - `source_xe`: source for error/noise sampling
+//! - `source_xe`: source for error/noise sampling, unread under a rounding
 //! - `source_xu`: source for the public-key encryption ephemerals, drawn under the key's distribution
 //!
 //! Scratch space requirements for each operation can be queried via companion

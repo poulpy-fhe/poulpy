@@ -4,7 +4,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, GetDistributionMut,
+    GetDistribution, GetDistributionMut, Noise,
     api::{GLWECIEmbed, GLWECIKeyEncryptSk, GLWECIKeyPreparedFactory, GLWECITrace, GLWESecretCIEmbed, GLWESwitchDegree},
     layouts::{
         GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendMut, GGLWEToBackendRef, GLWECIEmbedKey, GLWECIKeyPrepared,
@@ -75,6 +75,7 @@ impl<BE: Backend + GLWECIConversionImpl> GLWECIKeyEncryptSk<BE> for Module<BE> {
         res: &mut GLWECIEmbedKey<D, BE::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -84,7 +85,7 @@ impl<BE: Backend + GLWECIConversionImpl> GLWECIKeyEncryptSk<BE> for Module<BE> {
         S1: GLWESecretToBackendRef<BE, ConjugateInvariant>,
         S2: GLWESecretToBackendRef<BE> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_ci_embed_key_encrypt_sk(self, res, sk_ci, sk, source_xe, source_xa, scratch)
+        BE::glwe_ci_embed_key_encrypt_sk(self, res, sk_ci, sk, noise, source_xe, source_xa, scratch)
     }
 
     fn glwe_ci_trace_key_encrypt_sk<D, S1, S2>(
@@ -92,6 +93,7 @@ impl<BE: Backend + GLWECIConversionImpl> GLWECIKeyEncryptSk<BE> for Module<BE> {
         res: &mut GLWECITraceKey<D, BE::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -101,7 +103,7 @@ impl<BE: Backend + GLWECIConversionImpl> GLWECIKeyEncryptSk<BE> for Module<BE> {
         S1: GLWESecretToBackendRef<BE, ConjugateInvariant> + GetDistribution,
         S2: GLWESecretToBackendRef<BE> + GetDistribution + GLWEInfos,
     {
-        BE::glwe_ci_trace_key_encrypt_sk(self, res, sk_ci, sk, source_xe, source_xa, scratch)
+        BE::glwe_ci_trace_key_encrypt_sk(self, res, sk_ci, sk, noise, source_xe, source_xa, scratch)
     }
 }
 

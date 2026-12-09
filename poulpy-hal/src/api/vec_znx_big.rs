@@ -554,7 +554,7 @@ pub trait VecZnxBigAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
 /// class      basis
 /// mutation   accumulate
 /// definition for 0 <= j < live(k, base2k), res[res_col,j] = old(res)[res_col,j] + canon(noise(noise, seed, res.n()) * 2^-k, base2k, k, live(k, base2k))[j]; the other limbs and columns of res are untouched
-/// domain     res: a VecZnxBig or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32; seed: 32 bytes
+/// domain     res: a VecZnxBig or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32, never a rounding; seed: 32 bytes
 /// ensures    the integers added depend on noise, seed, res.n() and the module's PRNG only, never on base2k, k, res_col or the content of res; the digits are not renormalized
 /// test       test_vec_znx_big_add_noise, test_vec_znx_big_add_noise_refusals, test_vec_znx_big_add_noise_matches_reference, test_vec_znx_big_window_ops
 /// ```

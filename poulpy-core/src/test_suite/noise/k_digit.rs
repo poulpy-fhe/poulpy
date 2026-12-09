@@ -17,7 +17,7 @@ use crate::test_suite::noise::glwe_noise_checked;
 use crate::test_suite::poisoned_scratch;
 use crate::{
     GGSWEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, GLWEKeyswitch, GLWENoise, GLWENormalize,
-    GLWESwitchingKeyEncryptSk,
+    GLWESwitchingKeyEncryptSk, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -124,6 +124,7 @@ pub fn test_glwe_keyswitch_k_digit<BE: crate::test_suite::noise::TestBackend<Rg>
             &mut ksk,
             &sk_in,
             &sk_out,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.arena(),
@@ -132,6 +133,7 @@ pub fn test_glwe_keyswitch_k_digit<BE: crate::test_suite::noise::TestBackend<Rg>
             &mut glwe_in,
             &pt_in,
             &sk_in_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -268,6 +270,7 @@ where
                 &mut ggsw,
                 &pt_ggsw,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),
@@ -276,6 +279,7 @@ where
                 &mut glwe_in,
                 &pt_in,
                 &sk_prepared,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),

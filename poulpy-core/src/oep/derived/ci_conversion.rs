@@ -6,7 +6,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, ScratchArenaTakeGLWESecret,
+    GetDistribution, Noise, ScratchArenaTakeGLWESecret,
     api::GLWESecretBytesOf,
     layouts::{
         Degree, GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendMut, GGLWEToBackendRef, GLWECIEmbedKey, GLWECIKeyPrepared,
@@ -71,11 +71,13 @@ where
     BE::scratch_aligned(sk_embedded) + BE::glwe_switching_key_encrypt_sk_tmp_bytes(module, infos)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn glwe_ci_embed_key_encrypt_sk_derived<BE, D, S1, S2>(
     module: &Module<BE>,
     res: &mut GLWECIEmbedKey<D, BE::ZnxWord>,
     sk_ci: &S1,
     sk: &S2,
+    noise: Noise,
     source_xe: &mut Source,
     source_xa: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -89,6 +91,7 @@ pub(crate) fn glwe_ci_embed_key_encrypt_sk_derived<BE, D, S1, S2>(
     assert_ci_key_secrets::<BE, _, _, _>(res, sk_ci, sk, res.rank_in(), res.rank_out());
     crate::layouts::assert_secret_set(sk.dist());
     let tmp_bytes: usize = glwe_ci_key_encrypt_sk_tmp_bytes_derived(module, res);
+    noise.check_encryption(res.k().as_usize());
     assert!(
         scratch.available() >= tmp_bytes,
         "insufficient scratch for conjugate-invariant key encryption"
@@ -98,16 +101,18 @@ pub(crate) fn glwe_ci_embed_key_encrypt_sk_derived<BE, D, S1, S2>(
         let n: Degree = (2 * sk_ci_ref.n().as_usize()).into();
         let (mut sk_embedded, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(n, sk_ci_ref.rank());
         BE::glwe_secret_ci_embed(module, &mut sk_embedded, sk_ci);
-        BE::glwe_switching_key_encrypt_sk(module, res, &sk_embedded, sk, source_xe, source_xa, &mut scratch_1);
+        BE::glwe_switching_key_encrypt_sk(module, res, &sk_embedded, sk, noise, source_xe, source_xa, &mut scratch_1);
     }
     scratch.wipe(tmp_bytes);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn glwe_ci_trace_key_encrypt_sk_derived<BE, D, S1, S2>(
     module: &Module<BE>,
     res: &mut GLWECITraceKey<D, BE::ZnxWord>,
     sk_ci: &S1,
     sk: &S2,
+    noise: Noise,
     source_xe: &mut Source,
     source_xa: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
@@ -121,6 +126,7 @@ pub(crate) fn glwe_ci_trace_key_encrypt_sk_derived<BE, D, S1, S2>(
     assert_ci_key_secrets::<BE, _, _, _>(res, sk_ci, sk, res.rank_out(), res.rank_in());
     crate::layouts::assert_secret_set(sk_ci.dist());
     let tmp_bytes: usize = glwe_ci_key_encrypt_sk_tmp_bytes_derived(module, res);
+    noise.check_encryption(res.k().as_usize());
     assert!(
         scratch.available() >= tmp_bytes,
         "insufficient scratch for conjugate-invariant key encryption"
@@ -130,7 +136,7 @@ pub(crate) fn glwe_ci_trace_key_encrypt_sk_derived<BE, D, S1, S2>(
         let n: Degree = (2 * sk_ci_ref.n().as_usize()).into();
         let (mut sk_embedded, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(n, sk_ci_ref.rank());
         BE::glwe_secret_ci_embed(module, &mut sk_embedded, sk_ci);
-        BE::glwe_switching_key_encrypt_sk(module, res, sk, &sk_embedded, source_xe, source_xa, &mut scratch_1);
+        BE::glwe_switching_key_encrypt_sk(module, res, sk, &sk_embedded, noise, source_xe, source_xa, &mut scratch_1);
     }
     scratch.wipe(tmp_bytes);
 }

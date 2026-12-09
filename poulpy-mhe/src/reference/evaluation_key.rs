@@ -1,5 +1,5 @@
 use poulpy_core::{
-    GLWEAutomorphismKeyCompressedEncryptSk, GLWESwitchingKeyCompressedEncryptSk, GetDistribution,
+    GLWEAutomorphismKeyCompressedEncryptSk, GLWESwitchingKeyCompressedEncryptSk, GetDistribution, Noise,
     layouts::{GGLWEInfos, GLWEInfos, GLWESecretToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
@@ -75,7 +75,7 @@ where
             sk_out.rank() == res.rank_out(),
             "invalid share: output secret rank differs from the key's"
         );
-        self.glwe_switching_key_compressed_encrypt_sk(res, sk_in, sk_out, seed, source_xe, scratch);
+        self.glwe_switching_key_compressed_encrypt_sk(res, sk_in, sk_out, Noise::ENCRYPTION, seed, source_xe, scratch);
     }
 }
 
@@ -137,6 +137,6 @@ where
             "invalid share: secret rank differs from the key's"
         );
         assert!(p & 1 != 0, "invalid share: Galois element must be odd");
-        self.glwe_automorphism_key_compressed_encrypt_sk(res, p, sk, seed, source_xe, scratch);
+        self.glwe_automorphism_key_compressed_encrypt_sk(res, p, sk, Noise::ENCRYPTION, seed, source_xe, scratch);
     }
 }

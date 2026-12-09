@@ -19,7 +19,7 @@ use crate::test_suite::poisoned_scratch;
 use crate::test_suite::refusal::{assert_refusal, cnv_pvec_left_state, glwe_state, glwe_tensor_state};
 use crate::{
     GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEFill, GLWEMulPlain, GLWEMulRelinearizeSum, GLWENormalize,
-    GLWEPreparedTensoring, GLWESub, GLWETensorDecrypt, GLWETensorKeyEncryptSk, GLWETensoring,
+    GLWEPreparedTensoring, GLWESub, GLWETensorDecrypt, GLWETensorKeyEncryptSk, GLWETensoring, Noise,
     api::{
         GLWESecretPreparedFactory, GLWESecretTensorFromGLWESecret, GLWESecretTensorPreparedFactory, GLWETensorKeyPreparedFactory,
     },
@@ -179,6 +179,7 @@ where
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -247,8 +248,24 @@ where
             &mut scratch.borrow(),
         );
 
-        module.glwe_encrypt_sk(&mut a, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
-        module.glwe_encrypt_sk(&mut b, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut a,
+            &pt_in,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
+        module.glwe_encrypt_sk(
+            &mut b,
+            &pt_in,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
 
         // The same product of operands prepared once, under either hint.
         let size: usize = k.div_ceil(in_base2k);
@@ -459,6 +476,7 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -518,7 +536,15 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
                 let mut a: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&infos);
                 let mut b: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&infos);
                 for ct in [&mut a, &mut b] {
-                    module.glwe_encrypt_sk(ct, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+                    module.glwe_encrypt_sk(
+                        ct,
+                        &pt_in,
+                        &sk_dft,
+                        Noise::ENCRYPTION,
+                        &mut source_xe,
+                        &mut source_xa,
+                        &mut scratch.borrow(),
+                    );
                 }
                 // The largest error, in units of the result's last bit, and log2 of its standard deviation.
                 // The largest error, the log2 of its deviation, and the standard error of that log2 by the error's own
@@ -721,6 +747,7 @@ where
     module.glwe_tensor_key_encrypt_sk(
         &mut tsk,
         &sk,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -731,6 +758,7 @@ where
     module.glwe_tensor_key_encrypt_sk(
         &mut wide_tsk,
         &sk,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -779,7 +807,15 @@ where
 
     // Both operands encrypt the same plaintext, so every single product has the same expected value.
     for ct in [&mut a, &mut b] {
-        module.glwe_encrypt_sk(ct, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            ct,
+            &pt_in,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
     }
 
     // `c` encrypts another plaintext, so that a sum whose later pairs multiplied other operands would decrypt to
@@ -788,7 +824,15 @@ where
     let mut pt_c: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
     pt_c.encode_vec_i64(&data_c, TorusPrecision(scale as u32));
     let mut c: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
-    module.glwe_encrypt_sk(&mut c, &pt_c, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+    module.glwe_encrypt_sk(
+        &mut c,
+        &pt_c,
+        &sk_dft,
+        Noise::ENCRYPTION,
+        &mut source_xe,
+        &mut source_xa,
+        &mut scratch.borrow(),
+    );
     let data_mix: Vec<i64> = data.iter().zip(&data_c).map(|(x, y)| x + 2 * y).collect();
     let mut pt_mix: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
     pt_mix.encode_vec_i64(&data_mix, TorusPrecision(scale as u32));
@@ -1360,6 +1404,7 @@ where
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -1376,7 +1421,15 @@ where
             *i = (source_xa.next_i64() & 7) - 4;
         }
         pt_in.encode_vec_i64(&data, TorusPrecision(scale as u32));
-        module.glwe_encrypt_sk(&mut a, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut a,
+            &pt_in,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
 
         for res_offset in 0..scale {
             module.glwe_tensor_square_apply(
@@ -1523,7 +1576,15 @@ where
             &mut scratch.borrow(),
         );
 
-        module.glwe_encrypt_sk(&mut a, &pt_a, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut a,
+            &pt_a,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
 
         let mul_bytes = module.glwe_mul_plain_tmp_bytes(&res, &a, &pt_b);
 
@@ -2118,7 +2179,15 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
             *i = (source_xa.next_i64() & 3) - 2;
         }
         pt_in.encode_vec_i64(&data, TorusPrecision(scale as u32));
-        module.glwe_encrypt_sk(&mut a, &pt_in, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+        module.glwe_encrypt_sk(
+            &mut a,
+            &pt_in,
+            &sk_dft,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
         module.glwe_tensor_apply(scale, &mut res_tensor, &a, &a, &mut scratch.borrow());
         assert_canonical(res_tensor.data(), a_base2k, k);
 
@@ -2126,6 +2195,7 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
         module.glwe_tensor_key_encrypt_sk(
             &mut tsk,
             &sk,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -2269,6 +2339,7 @@ where
                 module.glwe_tensor_key_encrypt_sk(
                     &mut tsk,
                     &sk,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch_host_arena(&mut scratch),
@@ -2281,8 +2352,24 @@ where
                 let pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ab_infos);
                 let mut a: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
                 let mut b: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ab_infos);
-                module.glwe_encrypt_sk(&mut a, &pt, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
-                module.glwe_encrypt_sk(&mut b, &pt, &sk_dft, &mut source_xe, &mut source_xa, &mut scratch.borrow());
+                module.glwe_encrypt_sk(
+                    &mut a,
+                    &pt,
+                    &sk_dft,
+                    Noise::ENCRYPTION,
+                    &mut source_xe,
+                    &mut source_xa,
+                    &mut scratch.borrow(),
+                );
+                module.glwe_encrypt_sk(
+                    &mut b,
+                    &pt,
+                    &sk_dft,
+                    Noise::ENCRYPTION,
+                    &mut source_xe,
+                    &mut source_xa,
+                    &mut scratch.borrow(),
+                );
                 let mut a_prep = module.cnv_pvec_left_alloc(n, rank + 1, size, PrepareHint::OneShot);
                 glwe_left_operand_prepare(
                     module,

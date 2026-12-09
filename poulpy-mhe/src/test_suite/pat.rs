@@ -3,7 +3,7 @@
 
 use poulpy_core::{
     ComponentNoise, DEFAULT_SIGMA_XE, Distribution, GGLWECompressedEncryptSk, GGLWENoise, GLWECompressedEncryptSk, GLWEEncryptPk,
-    GLWENoise,
+    GLWENoise, Noise,
     api::{GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         GGLWE, GGLWEAlloc, GGLWEAtViewRef, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEInfos,
@@ -100,7 +100,15 @@ where
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         let mut source_xe = Source::new([10 + i as u8; 32]);
-        module.glwe_compressed_encrypt_sk(dst, &pts[i], sk, SEEDS[0].into(), &mut source_xe, &mut scratch.borrow());
+        module.glwe_compressed_encrypt_sk(
+            dst,
+            &pts[i],
+            sk,
+            Noise::ENCRYPTION,
+            SEEDS[0].into(),
+            &mut source_xe,
+            &mut scratch.borrow(),
+        );
         if i > 0 {
             module.mhe_glwe_pat_compressed_aggregate_assign(&mut acc, &share);
         }
@@ -174,6 +182,7 @@ where
             dst,
             messages[i].0.data(),
             sk,
+            Noise::ENCRYPTION,
             SEEDS[0].into(),
             &mut source_xe,
             &mut scratch.borrow(),

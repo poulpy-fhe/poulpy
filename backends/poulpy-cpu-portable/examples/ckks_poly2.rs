@@ -32,7 +32,7 @@ use poulpy_ckks::{
 };
 use poulpy_core::api::GLWESecretSampling;
 use poulpy_core::{
-    GLWETensorKeyEncryptSk,
+    GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{
         Base2K, Degree, GLWELayout, GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, Rank, TorusPrecision,
@@ -229,7 +229,14 @@ fn setup() -> Result<SetupArtifacts> {
     let mut tsk = module.glwe_tensor_key_alloc_from_infos(&tsk_layout());
     {
         let mut scratch_local = scratch.borrow();
-        module.glwe_tensor_key_encrypt_sk(&mut tsk, &sk_raw, &mut source_xe, &mut source_xa, &mut scratch_local);
+        module.glwe_tensor_key_encrypt_sk(
+            &mut tsk,
+            &sk_raw,
+            Noise::ENCRYPTION,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch_local,
+        );
     }
 
     let mut tsk_prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_layout());

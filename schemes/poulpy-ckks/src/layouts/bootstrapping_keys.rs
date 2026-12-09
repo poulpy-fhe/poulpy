@@ -43,7 +43,7 @@ use std::{
 use anyhow::Result;
 use poulpy_core::{
     GGLWEBytesOf, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECIKeyEncryptSk, GLWESwitchingKeyEncryptSk,
-    GLWETensorKeyEncryptSk, ScratchArenaTakeGGLWE, ScratchArenaTakeGLWESecret,
+    GLWETensorKeyEncryptSk, Noise, ScratchArenaTakeGGLWE, ScratchArenaTakeGLWESecret,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory,
@@ -966,9 +966,25 @@ impl KeyRecipe {
             module.glwe_secret_fill_ternary_hw(&mut sk_ci, hamming_weight, source_xs);
             // Created here and wiped before returning: it backs no public key and is not serialized.
             *sk_ci.dist_mut() = Distribution::ENCAPSULATED("ci-eval-mod");
-            module.glwe_tensor_key_encrypt_sk(ci_tensor_key, &sk_ci, source_xe, source_xa, &mut scratch);
-            module.glwe_ci_trace_key_encrypt_sk(trace_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
-            module.glwe_ci_embed_key_encrypt_sk(embed_key, &sk_ci, sk_dense, source_xe, source_xa, &mut scratch);
+            module.glwe_tensor_key_encrypt_sk(ci_tensor_key, &sk_ci, Noise::ENCRYPTION, source_xe, source_xa, &mut scratch);
+            module.glwe_ci_trace_key_encrypt_sk(
+                trace_key,
+                &sk_ci,
+                sk_dense,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                &mut scratch,
+            );
+            module.glwe_ci_embed_key_encrypt_sk(
+                embed_key,
+                &sk_ci,
+                sk_dense,
+                Noise::ENCRYPTION,
+                source_xe,
+                source_xa,
+                &mut scratch,
+            );
         }
         scratch.wipe(layout.generate_tmp_bytes(module));
         Ok(keys)
@@ -1105,12 +1121,12 @@ impl KeyRecipe {
         let mut rotation_keys: Vec<_> = rotation_keys.iter_mut().collect();
         rotation_keys.sort_unstable_by_key(|&(&p, _)| p);
         for (&p, atk) in rotation_keys {
-            module.glwe_automorphism_key_encrypt_sk(atk, p, sk_dense, source_xe, source_xa, scratch);
+            module.glwe_automorphism_key_encrypt_sk(atk, p, sk_dense, Noise::ENCRYPTION, source_xe, source_xa, scratch);
         }
 
         // Tensor (relinearization) key for EvalMod's ct×ct squaring.
         if let Some(key) = tensor_key {
-            module.glwe_tensor_key_encrypt_sk(key, sk_dense, source_xe, source_xa, scratch);
+            module.glwe_tensor_key_encrypt_sk(key, sk_dense, Noise::ENCRYPTION, source_xe, source_xa, scratch);
         }
 
         // First-factor keys: each diagonal's term is rotated with no key, which leaves
@@ -1136,7 +1152,15 @@ impl KeyRecipe {
                 let key = first_factor_keys
                     .get_mut(&galois)
                     .expect("the set holds a key per first-factor diagonal");
-                module.glwe_switching_key_encrypt_sk(key, &sk_rotated, sk_dense, source_xe, source_xa, &mut scratch);
+                module.glwe_switching_key_encrypt_sk(
+                    key,
+                    &sk_rotated,
+                    sk_dense,
+                    Noise::ENCRYPTION,
+                    source_xe,
+                    source_xa,
+                    &mut scratch,
+                );
             }
         };
 
@@ -1164,9 +1188,25 @@ impl KeyRecipe {
                 }
                 *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
 
-                module.glwe_switching_key_encrypt_sk(dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, &mut scratch);
+                module.glwe_switching_key_encrypt_sk(
+                    dense_to_sparse,
+                    sk_dense,
+                    &sk_sparse,
+                    Noise::ENCRYPTION,
+                    source_xe,
+                    source_xa,
+                    &mut scratch,
+                );
                 if let Some(key) = sparse_to_dense {
-                    module.glwe_switching_key_encrypt_sk(key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
+                    module.glwe_switching_key_encrypt_sk(
+                        key,
+                        &sk_sparse,
+                        sk_dense,
+                        Noise::ENCRYPTION,
+                        source_xe,
+                        source_xa,
+                        &mut scratch,
+                    );
                 }
                 // The raise runs under the sparse secret: so do the first factor's products.
                 first_factor(
@@ -1437,7 +1477,7 @@ impl RingSwitchKeysLayout {
         }
         let mut encrypt = |layout: GLWESwitchingKeyLayout, sk_in: &BackendGLWESecret<BE>, sk_out: &BackendGLWESecret<BE>| {
             let mut key = module.glwe_switching_key_alloc_from_infos(&layout);
-            module.glwe_switching_key_encrypt_sk(&mut key, sk_in, sk_out, source_xe, source_xa, scratch);
+            module.glwe_switching_key_encrypt_sk(&mut key, sk_in, sk_out, Noise::ENCRYPTION, source_xe, source_xa, scratch);
             key
         };
         Ok(RingSwitchKeys {

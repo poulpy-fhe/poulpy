@@ -8,7 +8,7 @@ use poulpy_ckks::{
     prelude::*,
 };
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk,
+    GLWEAutomorphismKeyEncryptSk, GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         BackendGLWESecret, BackendGLWESecretPrepared, GLWEAutomorphismKeyAlloc, GLWESecretAlloc, GLWETensorKeyAlloc, LWEInfos,
@@ -127,6 +127,7 @@ impl Client {
                 &mut atk,
                 p,
                 &self.sk_raw,
+                Noise::ENCRYPTION,
                 &mut self.source_xe,
                 &mut self.source_xa,
                 &mut scratch.borrow(),
@@ -137,6 +138,7 @@ impl Client {
         module.glwe_tensor_key_encrypt_sk(
             &mut tensor,
             &self.sk_raw,
+            Noise::ENCRYPTION,
             &mut self.source_xe,
             &mut self.source_xa,
             &mut scratch.borrow(),

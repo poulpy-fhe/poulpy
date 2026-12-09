@@ -6,7 +6,7 @@ use poulpy_hal::{
 
 use super::{assert_refuses_before_scratch, poisoned_scratch};
 use crate::{
-    GLWEEncryptSk,
+    GLWEEncryptSk, Noise,
     api::GLWESecretPreparedFactory,
     layouts::{Base2K, Degree, GLWEAlloc, GLWELayout, GLWEPlaintextAlloc, Rank, TorusPrecision},
 };
@@ -45,12 +45,12 @@ where
                 rank: Rank(1),
             });
             assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
-                module.glwe_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, scratch);
+                module.glwe_encrypt_sk(&mut ct, &pt, &sk, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
             });
 
             if ct_module.n() != n || sk_module.n() != n {
                 assert_refuses_before_scratch::<BE>(bytes, message, |scratch| {
-                    module.glwe_encrypt_zero_sk(&mut ct, &sk, &mut xe, &mut xa, scratch);
+                    module.glwe_encrypt_zero_sk(&mut ct, &sk, Noise::ENCRYPTION, &mut xe, &mut xa, scratch);
                 });
             }
         }

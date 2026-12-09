@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use poulpy_core::{
-    Distribution, GGSWCompressedEncryptSk, GetDistribution,
+    Distribution, GGSWCompressedEncryptSk, GetDistribution, Noise,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
 use poulpy_hal::{
@@ -73,7 +73,15 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
             pt_host[..word_bytes].copy_from_slice(&sk_host[i * word_bytes..(i + 1) * word_bytes]);
             BE::copy_from_host(&mut pt.data, &pt_host);
             let mut scratch_iter = scratch.borrow();
-            module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_public_seed(), source_xe, &mut scratch_iter);
+            module.ggsw_compressed_encrypt_sk(
+                ggsw,
+                &pt,
+                sk_glwe,
+                Noise::ENCRYPTION,
+                source_xa.new_public_seed(),
+                source_xe,
+                &mut scratch_iter,
+            );
         }
     }
     res.dist = *sk_lwe.dist();

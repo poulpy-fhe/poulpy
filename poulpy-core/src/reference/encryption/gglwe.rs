@@ -9,7 +9,7 @@ pub use crate::api::GGLWEEncryptSk;
 use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GLWEEncryptSk, GLWEEncryptSkInternal, ScratchArenaTakeGLWEPlaintext,
+    GLWEEncryptSk, GLWEEncryptSkInternal, Noise, ScratchArenaTakeGLWEPlaintext,
     api::GLWEFill,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEToBackendRef, LWEInfos, prepared::GLWESecretPreparedToBackendRef},
 };
@@ -27,6 +27,7 @@ pub trait GGLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -63,6 +64,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -71,7 +73,6 @@ where
         P: ScalarZnxToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let res = &mut res.to_backend_mut();
             let pt_backend = pt.to_backend_ref();
@@ -87,6 +88,7 @@ where
             );
             operand_degree(self.n(), &[res.n(), sk_ref.n(), pt_backend.n().into()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= GGLWEEncryptSkReference::gglwe_encrypt_sk_tmp_bytes_reference(self, res),
                 "scratch.available() < GGLWEEncryptSk::gglwe_encrypt_sk_tmp_bytes"
@@ -138,6 +140,7 @@ where
                         &mut res_view.data,
                         Some((tmp_pt.to_backend_ref(), 0)),
                         sk,
+                        noise,
                         source_xe,
                         &mut scratch_1.borrow(),
                     );
@@ -146,6 +149,7 @@ where
             drop(tmp_pt);
             scratch.wipe(GGLWEEncryptSkReference::gglwe_encrypt_sk_tmp_bytes_reference(self, res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
     }
 }

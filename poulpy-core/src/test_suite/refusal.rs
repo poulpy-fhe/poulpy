@@ -6,7 +6,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    ComponentNoise,
+    ComponentNoise, Noise,
     layouts::{Base2K, GLWE, GLWEPlaintextMeta, GLWETensor, TorusPrecision},
     test_suite::{decryption::panic_message, refuse_before_scratch},
 };
@@ -46,6 +46,22 @@ pub(crate) fn assert_refused_untouched<BE: Backend, S, V: PartialEq>(
         (source_a.next_u128(), source_b.next_u128()) == (Source::new([7u8; 32]).next_u128(), Source::new([8u8; 32]).next_u128()),
         "a refused call drew from its sources"
     );
+}
+
+/// The noises an encryption at precision `k` refuses, each with its message: an invalid law, a rounding of no bit
+/// and a rounding of the whole precision.
+pub(crate) fn refused_noises(k: usize) -> [(Noise, &'static str); 3] {
+    [
+        (
+            Noise::Gaussian { sigma: f64::NAN },
+            "invalid noise: Gaussian sigma must be finite and at least 1",
+        ),
+        (Noise::Rounding { bits: 0 }, "invalid noise: rounding width must be positive"),
+        (
+            Noise::Rounding { bits: k },
+            "invalid noise: rounding width outside the precision",
+        ),
+    ]
 }
 
 /// Data and metadata of a GLWE: everything a refused call must leave alone.

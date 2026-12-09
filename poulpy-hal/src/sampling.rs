@@ -187,13 +187,13 @@ impl PartialEq for Distribution {
 
 impl Eq for Distribution {}
 
-/// Distribution of integer error added at the destination precision.
+/// How an integer error at the destination precision is made: drawn from a law and added, or left by a rounding.
 ///
 /// Gaussian parameters are exact dyadic rationals encoded by `f64`. Every
 /// Gaussian is discrete, conditioned on `|z| <= floor(6 sigma)`
 /// ([`Noise::CUTOFF_FACTOR`]). Uniform noise covers
 /// `[-2^(bits - 1), 2^(bits - 1) - 1]` exactly. A centered binomial covers
-/// `[-eta, eta]` exactly.
+/// `[-eta, eta]` exactly. A rounding covers `[-2^(bits - 1), 2^(bits - 1)]` exactly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Noise {
     /// Discrete Gaussian conditioned on `|z| <= floor(6 sigma)`, with `sigma >= 1`.
@@ -208,6 +208,13 @@ pub enum Noise {
     CenteredBinomial {
         eta: usize,
     },
+    /// No draw: the error is what rounding a value to the nearest multiple of `2^bits`, the even one of two, drops,
+    /// with `bits >= 1`. The value fixes it, and no seed is read. It is not a law: the operations that draw refuse
+    /// it ([`Noise::check_add`]), and an operation that takes it rounds its result at the precision `k - bits`
+    /// instead, `k` the precision it would draw at.
+    Rounding {
+        bits: usize,
+    },
 }
 
 impl Noise {
@@ -221,7 +228,8 @@ impl Noise {
     /// `sqrt(10.5)`, about 3.24, and samples satisfy `|z| <= 21`.
     pub const ENCRYPTION: Self = Self::CenteredBinomial { eta: 21 };
 
-    /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff.
+    /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff, and the
+    /// rounding's, `(4^bits + 2) / 12`, is that of the residue it drops when that residue is uniform modulo `2^bits`.
     pub fn variance(self) -> f64 {
         match self {
             Self::Gaussian { sigma } => sigma * sigma,
@@ -229,6 +237,7 @@ impl Noise {
             // keep a finite variance whenever the final f64 fits.
             Self::Uniform { bits } => (2.0 * bits as f64 - 4.0).exp2() * (16.0 / 12.0) - 1.0 / 12.0,
             Self::CenteredBinomial { eta } => eta as f64 / 2.0,
+            Self::Rounding { bits } => (2.0 * bits as f64 - 4.0).exp2() * (16.0 / 12.0) + 1.0 / 6.0,
         }
     }
 
@@ -245,18 +254,28 @@ impl Noise {
                 (1..=Self::MAX_ETA).contains(&eta),
                 "invalid noise: binomial eta must be in 1..=32"
             ),
+            Self::Rounding { bits } => assert!(bits > 0, "invalid noise: rounding width must be positive"),
         }
+    }
+
+    /// Refuses a rounding where a law is drawn, after [`Self::validate`].
+    fn assert_drawn(self) {
+        self.validate();
+        assert!(
+            !matches!(self, Self::Rounding { .. }),
+            "invalid noise: a rounding is not drawn"
+        );
     }
 
     /// Refuses, before any write, an addition into column `res_col` of `res` that the noise laws do not define, in
     /// this order: a degree of `res` that is not a power of two at most `module_n`, the module's degree, an invalid
-    /// law ([`Self::validate`]), a radix `base2k` outside `1..=63`, a zero precision `k`, a precision past the limbs
-    /// of `res`, and a column outside `res`. Every implementation of `vec_znx_add_noise` and `vec_znx_big_add_noise`
-    /// calls it first.
+    /// law ([`Self::validate`]), a rounding, a radix `base2k` outside `1..=63`, a zero precision `k`, a precision
+    /// past the limbs of `res`, and a column outside `res`. Every implementation of `vec_znx_add_noise` and
+    /// `vec_znx_big_add_noise` calls it first.
     pub fn check_add(self, module_n: usize, base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
         let n = res.n();
         assert!(n.is_power_of_two() && n <= module_n, "noise degree outside module");
-        self.validate();
+        self.assert_drawn();
         assert!((1..=63).contains(&base2k), "noise radix must be in 1..=63");
         assert!(k > 0, "noise precision must be positive");
         assert!(
@@ -291,14 +310,24 @@ impl Noise {
         (numerator, denominator, bound)
     }
 
-    /// Checks that a flood fits strictly inside the signed `k`-bit window.
+    /// Refuses, before any draw or write, a noise an encryption at precision `k` does not take: an invalid one
+    /// ([`Self::validate`]), then a rounding that keeps no bit of the precision, `bits >= k`. A law is not checked
+    /// against `k`.
+    pub fn check_encryption(self, k: usize) {
+        self.validate();
+        if let Self::Rounding { bits } = self {
+            assert!(bits < k, "invalid noise: rounding width outside the precision");
+        }
+    }
+
+    /// Checks that a flood is drawn, and fits strictly inside the signed `k`-bit window.
     ///
     /// The check reads its arguments only, so it can run before any write. It
     /// leaves coefficient headroom for adding a balanced noise polynomial, but
     /// does not certify an application's statistical budget or decoding margin.
     /// The Gaussian bound is computed from the exact dyadic value of `sigma`.
     pub fn assert_valid_for(self, base2k: usize, k: usize) {
-        self.validate();
+        self.assert_drawn();
         assert!(
             (1..=62).contains(&base2k),
             "invalid noise: radix outside the coefficient headroom"
@@ -317,6 +346,7 @@ impl Noise {
                     "invalid noise: binomial bound outside the precision"
                 );
             }
+            Self::Rounding { .. } => unreachable!(),
         }
     }
 }
@@ -409,5 +439,47 @@ mod noise_tests {
             refusal.downcast_ref::<&str>(),
             Some(&"invalid noise: binomial bound outside the precision")
         );
+    }
+
+    #[test]
+    fn rounding_is_checked_as_an_encryption_noise_and_never_drawn() {
+        // The second moment of what a rounding drops, over every residue modulo `2^bits`: the tie counts `2^(bits - 1)`.
+        for bits in 1..=20usize {
+            let (modulus, half) = (1u64 << bits, 1u64 << (bits - 1));
+            let squares: u64 = (0..modulus)
+                .map(|r| if r <= half { r * r } else { (modulus - r).pow(2) })
+                .sum();
+            let exact = squares as f64 / modulus as f64;
+            let variance = Noise::Rounding { bits }.variance();
+            assert!((variance - exact).abs() <= exact * f64::EPSILON, "bits = {bits}");
+        }
+        assert!(Noise::Rounding { bits: 513 }.variance().is_finite());
+        assert_eq!(Noise::Rounding { bits: 514 }.variance(), f64::INFINITY);
+
+        Noise::Rounding { bits: 1 }.validate();
+        Noise::Rounding { bits: 16 }.check_encryption(17);
+        Noise::ENCRYPTION.check_encryption(1);
+        let positive = "invalid noise: rounding width must be positive";
+        let drawn = "invalid noise: a rounding is not drawn";
+        let refusals: [(fn(), &str); 7] = [
+            (|| Noise::Rounding { bits: 0 }.validate(), positive),
+            (|| Noise::Rounding { bits: 0 }.check_encryption(17), positive),
+            (
+                || Noise::Rounding { bits: 17 }.check_encryption(17),
+                "invalid noise: rounding width outside the precision",
+            ),
+            (
+                || Noise::CenteredBinomial { eta: 33 }.check_encryption(17),
+                "invalid noise: binomial eta must be in 1..=32",
+            ),
+            (|| Noise::Rounding { bits: 0 }.assert_valid_for(17, 160), positive),
+            (|| Noise::Rounding { bits: 4 }.assert_valid_for(17, 160), drawn),
+            // The rounding is refused before the radix is read.
+            (|| Noise::Rounding { bits: 4 }.assert_valid_for(63, 160), drawn),
+        ];
+        for (call, message) in refusals {
+            let refusal = std::panic::catch_unwind(call).unwrap_err();
+            assert_eq!(refusal.downcast_ref::<&str>(), Some(&message));
+        }
     }
 }

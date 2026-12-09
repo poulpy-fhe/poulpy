@@ -6,7 +6,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, GetDistributionMut,
+    GetDistribution, GetDistributionMut, Noise,
     api::GLWESwitchingKeyPreparedFactory,
     layouts::{
         GGLWEInfos, GGLWEPreparedToBackendMut, GGLWEToBackendMut, GGLWEToBackendRef, GLWECIEmbedKey, GLWECIEmbedKeyPrepared,
@@ -84,6 +84,7 @@ pub trait GLWECITrace<BE: Backend> {
 /// of degree `N` and a standard secret `sk` of degree `2N`, on a module of degree at least
 /// `2N`; `sk_ci` is embedded into the scratch, which is wiped over
 /// [`glwe_ci_key_encrypt_sk_tmp_bytes`](Self::glwe_ci_key_encrypt_sk_tmp_bytes) before returning.
+/// `noise` makes the error of every row as [`GLWEEncryptSk`](crate::api::GLWEEncryptSk) states.
 #[allow(clippy::too_many_arguments)]
 pub trait GLWECIKeyEncryptSk<BE: Backend> {
     /// Scratch bytes of [`Self::glwe_ci_embed_key_encrypt_sk`] and
@@ -97,12 +98,14 @@ pub trait GLWECIKeyEncryptSk<BE: Backend> {
     /// # Panics
     /// Before writing `res` or embedding `sk_ci`, when twice the degree of `sk_ci` or the degree of `sk` exceeds the
     /// key's, the rank of `sk_ci` differs from the key's input rank, the rank of `sk` from its output rank, `sk` has
-    /// the `NONE` distribution or the scratch is below [`Self::glwe_ci_key_encrypt_sk_tmp_bytes`].
+    /// the `NONE` distribution, [`Noise::check_encryption`] refuses `noise` at the key's `k`, or the scratch is below
+    /// [`Self::glwe_ci_key_encrypt_sk_tmp_bytes`].
     fn glwe_ci_embed_key_encrypt_sk<D, S1, S2>(
         &self,
         res: &mut GLWECIEmbedKey<D, BE::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -117,12 +120,14 @@ pub trait GLWECIKeyEncryptSk<BE: Backend> {
     /// # Panics
     /// Before writing `res` or embedding `sk_ci`, when twice the degree of `sk_ci` or the degree of `sk` exceeds the
     /// key's, the rank of `sk_ci` differs from the key's output rank, the rank of `sk` from its input rank, `sk_ci` has
-    /// the `NONE` distribution or the scratch is below [`Self::glwe_ci_key_encrypt_sk_tmp_bytes`].
+    /// the `NONE` distribution, [`Noise::check_encryption`] refuses `noise` at the key's `k`, or the scratch is below
+    /// [`Self::glwe_ci_key_encrypt_sk_tmp_bytes`].
     fn glwe_ci_trace_key_encrypt_sk<D, S1, S2>(
         &self,
         res: &mut GLWECITraceKey<D, BE::ZnxWord>,
         sk_ci: &S1,
         sk: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,

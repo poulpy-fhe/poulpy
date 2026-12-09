@@ -21,7 +21,7 @@ use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_ggsw};
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
-    GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
+    GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk, Noise,
     api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWEPlaintextAlloc, GLWESecretAlloc,
@@ -179,6 +179,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
         &mut ct_lwe,
         &pt_lwe,
         &sk_lwe,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -251,6 +252,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
         &mut ct_glwe,
         &pt_glwe,
         &sk_glwe_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -415,6 +417,7 @@ pub fn test_circuit_bootstrapping_to_constant<
         &mut ct_lwe,
         &pt_lwe,
         &sk_lwe,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),
@@ -479,6 +482,7 @@ pub fn test_circuit_bootstrapping_to_constant<
         &mut ct_glwe,
         &pt_glwe,
         &sk_glwe_prepared,
+        Noise::ENCRYPTION,
         &mut source_xe,
         &mut source_xa,
         &mut scratch.borrow(),

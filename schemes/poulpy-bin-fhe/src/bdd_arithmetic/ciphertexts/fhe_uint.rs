@@ -1,7 +1,7 @@
 use poulpy_core::layouts::prepared::GGLWEPreparedBackendRef;
 use poulpy_core::{
     GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub, GLWETrace,
-    LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
+    LWEFromGLWE, Noise, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
         Base2K, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc,
         GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
@@ -167,7 +167,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         let mut pt = module.glwe_plaintext_alloc_from_infos(&pt_infos);
 
         pt.encode_vec_i64(&data_bits, TorusPrecision(2));
-        module.glwe_encrypt_sk(&mut self.bits, &pt, sk_glwe, source_xe, source_xa, scratch);
+        module.glwe_encrypt_sk(&mut self.bits, &pt, sk_glwe, Noise::ENCRYPTION, source_xe, source_xa, scratch);
     }
 
     pub fn encrypt_sk_tmp_bytes<M, BE: Backend>(&self, module: &M) -> usize

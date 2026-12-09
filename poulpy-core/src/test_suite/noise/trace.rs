@@ -14,7 +14,7 @@ use crate::api::GLWESecretSampling;
 use crate::test_suite::noise::glwe_decrypt_checked;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWETrace,
+    GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWETrace, Noise,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -109,6 +109,7 @@ where
             &mut glwe_out,
             &pt_input,
             &sk_dft,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
@@ -127,6 +128,7 @@ where
                 &mut tmp,
                 *gal_el,
                 &sk_backend,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -293,6 +295,7 @@ where
             &mut key,
             gal_el,
             &sk_backend,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
@@ -335,6 +338,7 @@ where
             &mut ct,
             &upload_glwe_plaintext(module, &pt),
             &sk_dft,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),

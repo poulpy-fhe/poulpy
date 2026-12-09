@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
 use poulpy_core::{
-    GGSWEncryptSk, GLWEDecrypt, GLWEEncryptSk,
+    GGSWEncryptSk, GLWEDecrypt, GLWEEncryptSk, Noise,
     api::{GGSWPreparedFactory, GLWESecretPreparedFactory},
     layouts::{
         Base2K, Dnum, GGSWLayout, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecretPrepared, Rank,
@@ -102,6 +102,7 @@ where
                 &mut ct,
                 &pt,
                 sk_glwe_prep,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.borrow(),

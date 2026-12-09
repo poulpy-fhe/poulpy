@@ -20,7 +20,7 @@ use poulpy_ckks::SlotsKind;
 use poulpy_ckks::prelude::*;
 use poulpy_core::api::GLWESecretSampling;
 use poulpy_core::{
-    GLWETensorKeyEncryptSk,
+    GLWETensorKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::{GLWELayout, GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, Rank},
 };
@@ -89,7 +89,14 @@ fn main() -> Result<()> {
     let mut scratch = ScratchOwned::<BackendImpl>::alloc(module.ckks_all_ops_tmp_bytes(&ct_infos, &ct_infos, &tsk_layout()));
 
     let mut tsk = module.glwe_tensor_key_alloc_from_infos(&tsk_layout());
-    module.glwe_tensor_key_encrypt_sk(&mut tsk, &sk_raw, &mut source_xa, &mut source_xe, &mut scratch.borrow());
+    module.glwe_tensor_key_encrypt_sk(
+        &mut tsk,
+        &sk_raw,
+        Noise::ENCRYPTION,
+        &mut source_xa,
+        &mut source_xe,
+        &mut scratch.borrow(),
+    );
     let mut tsk_prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_layout());
     module.glwe_tensor_key_prepare(&mut tsk_prepared, &tsk, &mut scratch.borrow());
 

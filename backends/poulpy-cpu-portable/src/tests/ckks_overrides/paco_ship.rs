@@ -19,7 +19,7 @@ use poulpy_ckks::{
     },
 };
 use poulpy_core::{
-    GLWEFill,
+    GLWEFill, Noise,
     layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos},
 };
 use poulpy_cpu_oracle::FFT64Oracle;
@@ -436,16 +436,32 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     let mut rotation_keys = HashMap::new();
     for element in plan.galois_elements() {
         let mut atk = module_ref.glwe_automorphism_key_alloc_from_infos(&params.atk_layout());
-        module_ref.glwe_automorphism_key_encrypt_sk(&mut atk, element, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+        module_ref.glwe_automorphism_key_encrypt_sk(
+            &mut atk,
+            element,
+            &sk_dense_raw,
+            Noise::ENCRYPTION,
+            &mut xe,
+            &mut xa,
+            &mut scratch.borrow(),
+        );
         rotation_keys.insert(element, atk);
     }
     let mut tensor_key = module_ref.glwe_tensor_key_alloc_from_infos(&params.tsk_layout());
-    module_ref.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense_raw, &mut xe, &mut xa, &mut scratch.borrow());
+    module_ref.glwe_tensor_key_encrypt_sk(
+        &mut tensor_key,
+        &sk_dense_raw,
+        Noise::ENCRYPTION,
+        &mut xe,
+        &mut xa,
+        &mut scratch.borrow(),
+    );
     let mut dense_to_paco = module_ref.glwe_switching_key_alloc_from_infos(&params.ksk_layout(k_in));
     module_ref.glwe_switching_key_encrypt_sk(
         &mut dense_to_paco,
         &sk_dense_raw,
         &sk_paco_raw,
+        Noise::ENCRYPTION,
         &mut xe,
         &mut xa,
         &mut scratch.borrow(),

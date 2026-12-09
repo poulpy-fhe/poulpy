@@ -258,7 +258,7 @@ where
         {
             let (mut pt, mut scratch_1) = scratch.borrow().take_glwe_plaintext_scratch(&infos);
             self.glwe_copy(&mut pt, secret, &mut scratch_1);
-            self.glwe_compressed_encrypt_sk(res, &pt, sk, seed, source_xe, &mut scratch_1);
+            self.glwe_compressed_encrypt_sk(res, &pt, sk, Noise::ENCRYPTION, seed, source_xe, &mut scratch_1);
         }
         scratch.wipe(tmp_bytes);
     }

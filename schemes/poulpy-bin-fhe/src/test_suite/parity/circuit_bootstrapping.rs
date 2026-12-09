@@ -12,7 +12,7 @@ use crate::{
 };
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{
-    LWEEncryptSk, TransferInto,
+    LWEEncryptSk, Noise, TransferInto,
     api::{
         GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretSampling,
         LWESecretSampling,
@@ -201,6 +201,7 @@ where
                 &mut input_ref,
                 &plain,
                 &sk_lwe,
+                Noise::ENCRYPTION,
                 &mut Source::new([29; 32]),
                 &mut Source::new([31; 32]),
                 s,

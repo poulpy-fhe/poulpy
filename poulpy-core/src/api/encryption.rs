@@ -6,7 +6,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GetDistribution, GetDistributionMut,
+    GetDistribution, GetDistributionMut, Noise,
     layouts::{
         GGLWEInfos, GGLWEToBackendMut, GGSWAtViewMut, GGSWCompressedSeedMut, GGSWCompressedToBackendMut, GGSWInfos,
         GGSWToBackendMut, GLWECompressedSeedMut, GLWECompressedToBackendMut, GLWEInfos, GLWEPublicKeyToBackendMut,
@@ -52,9 +52,14 @@ pub trait LWEFillMask<BE: Backend, Rg: Ring = Standard> {
         R: LWEToBackendMut<BE, Rg>;
 }
 
+/// Secret-key encryption of an LWE: the body is `pt - <mask, sk> + e`, the mask uniform at the output's `k`.
+/// `noise` makes the error `e` as [`GLWEEncryptSk`] states: a law is drawn at `k`, and a rounding gives the body
+/// `pt - <mask, sk>` rounded at the precision `k - bits`.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn lwe_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -65,6 +70,7 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -74,9 +80,31 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: LWESecretToBackendRef<BE, Rg>;
 }
 
+/// Secret-key encryption of a GLWE: `(pt - Sum_i a_i s_i + e, a_1, .., a_r)`, the masks `a_i` uniform at the
+/// output's `k`.
+///
+/// # Noise
+///
+/// `noise` makes the error `e`, in one of two ways.
+///
+/// - A law, [`Noise::Gaussian`], [`Noise::Uniform`] or [`Noise::CenteredBinomial`], is drawn at `k` from one child
+///   seed of `source_xe` and added to the body. [`Noise::ENCRYPTION`] is the law [`security`](crate::security) is
+///   stated for.
+/// - [`Noise::Rounding`] draws nothing and leaves `source_xe` unread: the body is `pt - Sum_i a_i s_i` rounded to the
+///   nearest multiple of `2^-(k - bits)`, the even one of two, so it is canonical at the precision `k - bits` while
+///   the masks keep `k`. The error is what the rounding drops, at most `2^(bits - 1)` in units of `2^-k`, and the
+///   ciphertext is a function of its masks, its message and the secret.
+///
+/// The estimate the output records has the body variance [`Noise::variance`], which for a rounding is that of a
+/// residue uniform modulo `2^bits`. Under a secret of the zero law the residue is the message's, and the estimate is
+/// the square of the bound, `4^(bits - 1)`. Whether an error protects the secret is not judged: a law other than
+/// [`Noise::ENCRYPTION`], and a rounding, whose secrecy is that of learning with rounding, are the caller's to
+/// assess.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`, an invalid law or a rounding of no bit or of `k` bits or more.
 pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -87,6 +115,7 @@ pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -99,6 +128,7 @@ pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -107,7 +137,7 @@ pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 
     /// Encrypts `pt` under `sk` over the mask columns already in `res`, which
-    /// are kept: the body becomes `pt - Sum_k mask_k s_k + e`. The masks must be
+    /// are kept: the body becomes `pt - Sum_k mask_k s_k + e`, `e` made by `noise`. The masks must be
     /// uniform, and two encryptions over the same masks under the same secret
     /// reveal the difference of their plaintexts. `pt` must be normalized.
     /// Scratch is [`glwe_encrypt_sk_tmp_bytes`](Self::glwe_encrypt_sk_tmp_bytes).
@@ -116,6 +146,7 @@ pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -205,12 +236,18 @@ pub trait GLWEPublicKeyGenerate<BE: Backend, Rg: Ring = Standard> {
     /// Generate a public key using caller-owned scratch. The arena may contain
     /// arbitrary bytes and must meet [`Self::glwe_public_key_generate_tmp_bytes`].
     /// The `rank` entries are generated in order, each a normalized encryption of
-    /// zero under `sk` (mask from `source_xa`, error from `source_xe`), and the
+    /// zero under `sk` (mask from `source_xa`, error made by `noise` as
+    /// [`GLWEEncryptSk`] states, a law drawing from `source_xe`), and the
     /// key takes the secret's distribution.
+    ///
+    /// # Panics
+    ///
+    /// Before any draw or write, when [`Noise::check_encryption`] refuses `noise` at the key's `k`.
     fn glwe_public_key_generate<R, S>(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -227,12 +264,17 @@ pub trait GLWEPublicKeyCompressedGenerate<BE: Backend, Rg: Ring = Standard> {
 
     /// Generates the compressed form of [`GLWEPublicKeyGenerate::glwe_public_key_generate`]:
     /// entry `l` is the body of a normalized encryption of zero under `sk`
-    /// whose mask is drawn from the `l`-th seed derived from `seed`, and the key
+    /// whose mask is drawn from the `l`-th seed derived from `seed` and whose error `noise` makes, and the key
     /// takes the secret's distribution.
+    ///
+    /// # Panics
+    ///
+    /// Before any draw or write, when [`Noise::check_encryption`] refuses `noise` at the key's `k`.
     fn glwe_public_key_compressed_generate<R, S>(
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -241,9 +283,14 @@ pub trait GLWEPublicKeyCompressedGenerate<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg> + GetDistribution;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output. The error of a rounding reaches `2^(bits - 1 - k)`: with `bits` above the auxiliary guard `k_aux`, that
+/// is the unit of the lowest row's message.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GGLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn gglwe_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -254,6 +301,7 @@ pub trait GGLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -263,9 +311,13 @@ pub trait GGLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GGSWEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn ggsw_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -276,6 +328,7 @@ pub trait GGSWEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -312,7 +365,7 @@ pub trait GLWEEncryptPkSmudged<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         pk: &K,
-        flood: crate::Noise,
+        flood: Noise,
         source_xu: &mut Source,
         source_xe: &mut Source,
         source_smudge: &mut Source,
@@ -356,9 +409,13 @@ pub trait GGSWEncryptPk<BE: Backend, Rg: Ring = Standard> {
         K: GLWEPublicKeyPreparedToBackendRef<BE, Rg> + GLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWESwitchingKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_switching_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -369,6 +426,7 @@ pub trait GLWESwitchingKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -378,9 +436,13 @@ pub trait GLWESwitchingKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S2: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWETensorKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_tensor_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -390,6 +452,7 @@ pub trait GLWETensorKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -398,9 +461,13 @@ pub trait GLWETensorKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWEToLWEKeyEncryptSk<BE: Backend> {
     fn glwe_to_lwe_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -411,6 +478,7 @@ pub trait GLWEToLWEKeyEncryptSk<BE: Backend> {
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -420,9 +488,13 @@ pub trait GLWEToLWEKeyEncryptSk<BE: Backend> {
         R: GGLWEToBackendMut<BE> + GGLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait LWESwitchingKeyEncryptSk<BE: Backend> {
     fn lwe_switching_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -433,6 +505,7 @@ pub trait LWESwitchingKeyEncryptSk<BE: Backend> {
         res: &mut R,
         sk_lwe_in: &S1,
         sk_lwe_out: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -442,9 +515,13 @@ pub trait LWESwitchingKeyEncryptSk<BE: Backend> {
         S2: LWESecretToBackendRef<BE>;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait LWEToGLWEKeyEncryptSk<BE: Backend> {
     fn lwe_to_glwe_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -455,6 +532,7 @@ pub trait LWEToGLWEKeyEncryptSk<BE: Backend> {
         res: &mut R,
         sk_lwe: &S1,
         sk_glwe: &S2,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -464,9 +542,13 @@ pub trait LWEToGLWEKeyEncryptSk<BE: Backend> {
         R: GGLWEToBackendMut<BE> + GGLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWEAutomorphismKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_automorphism_key_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -477,6 +559,7 @@ pub trait GLWEAutomorphismKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -485,9 +568,12 @@ pub trait GLWEAutomorphismKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos;
 }
 
+/// `noise` makes the error as [`GLWEEncryptSk`] states.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at the output's `k`.
 pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -498,6 +584,7 @@ pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -513,6 +600,7 @@ pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -521,9 +609,13 @@ pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GGLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn gglwe_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -534,6 +626,7 @@ pub trait GGLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -543,9 +636,13 @@ pub trait GGLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GGSWCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn ggsw_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -556,6 +653,7 @@ pub trait GGSWCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -565,9 +663,13 @@ pub trait GGSWCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWESwitchingKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_switching_key_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -578,6 +680,7 @@ pub trait GLWESwitchingKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> 
         res: &mut R,
         sk_in: &S1,
         sk_out: &S2,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -587,9 +690,13 @@ pub trait GLWESwitchingKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> 
         S2: GLWESecretToBackendRef<BE, Rg> + GetDistribution + GLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWEAutomorphismKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -600,6 +707,7 @@ pub trait GLWEAutomorphismKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standar
         res: &mut R,
         p: i64,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -608,9 +716,13 @@ pub trait GLWEAutomorphismKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standar
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos;
 }
 
+/// `noise` makes the error of every row as [`GLWEEncryptSk`] states, each row a GLWE at the precision `k` of the
+/// output.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Before any draw or write: when the encrypting secret has the `NONE` distribution, and when
+/// [`Noise::check_encryption`] refuses `noise` at `k`.
 pub trait GLWETensorKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
     fn glwe_tensor_key_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
     where
@@ -620,6 +732,7 @@ pub trait GLWETensorKeyCompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         seed_xa: PublicSeed,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,

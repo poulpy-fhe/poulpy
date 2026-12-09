@@ -9,7 +9,7 @@ use crate::api::GLWESecretSampling;
 use crate::layouts::prepared::GGLWEPreparedToBackendRef;
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GGLWECopy, GGLWEKeyswitch, GGLWENoise, GLWESwitchingKeyEncryptSk,
+    GGLWECopy, GGLWEKeyswitch, GGLWENoise, GLWESwitchingKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -123,6 +123,7 @@ pub fn test_gglwe_switching_key_keyswitch<BE: crate::test_suite::noise::TestBack
                         &mut gglwe_s0s1,
                         &sk0,
                         &sk1,
+                        Noise::ENCRYPTION,
                         &mut source_xe,
                         &mut source_xa,
                         &mut scratch_enc.arena(),
@@ -133,6 +134,7 @@ pub fn test_gglwe_switching_key_keyswitch<BE: crate::test_suite::noise::TestBack
                         &mut gglwe_s1s2,
                         &sk1,
                         &sk2,
+                        Noise::ENCRYPTION,
                         &mut source_xe,
                         &mut source_xa,
                         &mut scratch_enc.arena(),
@@ -297,6 +299,7 @@ pub fn test_gglwe_switching_key_keyswitch_assign<BE: crate::test_suite::noise::T
                     &mut gglwe_s0s1,
                     &sk0,
                     &sk1,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch_enc.arena(),
@@ -307,6 +310,7 @@ pub fn test_gglwe_switching_key_keyswitch_assign<BE: crate::test_suite::noise::T
                     &mut gglwe_s1s2,
                     &sk1,
                     &sk2,
+                    Noise::ENCRYPTION,
                     &mut source_xe,
                     &mut source_xa,
                     &mut scratch_enc.arena(),
@@ -433,6 +437,7 @@ pub fn test_gglwe_switching_key_keyswitch_own_layout<BE: crate::test_suite::nois
             &mut s0s1,
             &sks[0],
             &sks[1],
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.arena(),
@@ -441,6 +446,7 @@ pub fn test_gglwe_switching_key_keyswitch_own_layout<BE: crate::test_suite::nois
             &mut s1s2,
             &sks[1],
             &sks[2],
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.arena(),

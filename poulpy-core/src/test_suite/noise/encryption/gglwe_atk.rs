@@ -10,7 +10,7 @@ use crate::api::GLWESecretSampling;
 use crate::test_suite::poisoned_scratch;
 use crate::{
     GGLWEKeyswitch, GLWEAutomorphismKeyCompressedEncryptSk, GLWEAutomorphismKeyDecompress, GLWEAutomorphismKeyEncryptSk,
-    GLWESwitchingKeyCompressedEncryptSk, GLWESwitchingKeyEncryptSk,
+    GLWESwitchingKeyCompressedEncryptSk, GLWESwitchingKeyEncryptSk, Noise,
     api::GLWESecretPreparedFactory,
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -76,6 +76,7 @@ pub fn test_gglwe_automorphism_key_encrypt_sk<
                 &mut atk,
                 p,
                 &sk,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut poisoned_scratch::<BE>(module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&atk_infos)).borrow(),
@@ -179,6 +180,7 @@ pub fn test_gglwe_automorphism_key_compressed_encrypt_sk<BE: crate::test_suite::
                 &mut atk_compressed,
                 p,
                 &sk,
+                Noise::ENCRYPTION,
                 seed_xa.into(),
                 &mut source_xe,
                 &mut poisoned_scratch::<BE>(module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&atk_infos)).borrow(),

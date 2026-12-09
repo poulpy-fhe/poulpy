@@ -79,6 +79,7 @@ pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -91,6 +92,7 @@ pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -103,6 +105,7 @@ pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -148,6 +151,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -156,7 +160,6 @@ where
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let res = &mut res.to_backend_mut();
             let pt_backend = pt.to_backend_ref();
@@ -168,6 +171,7 @@ where
             );
             operand_degree(self.n(), &[res.n(), sk_ref.n(), pt_backend.n()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
@@ -183,11 +187,13 @@ where
                 &mut res.data,
                 Some((pt_backend, 0)),
                 sk,
+                noise,
                 source_xe,
                 scratch,
             );
             scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
         res.set_canonical(true);
     }
@@ -196,6 +202,7 @@ where
         &self,
         res: &mut R,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
@@ -203,7 +210,6 @@ where
         R: GLWEToBackendMut<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let res = &mut res.to_backend_mut();
             let sk_ref = sk.to_backend_ref();
@@ -214,6 +220,7 @@ where
             );
             operand_degree(self.n(), &[res.n(), sk_ref.n()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
@@ -229,13 +236,16 @@ where
                 &mut res.data,
                 None,
                 sk,
+                noise,
                 source_xe,
                 scratch,
             );
             scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
-        res.set_canonical(false);
+        // A drawn error is added without a normalization; a rounding is one.
+        res.set_canonical(matches!(noise, Noise::Rounding { .. }));
     }
 
     fn glwe_encrypt_sk_with_mask_reference<R, P, S>(
@@ -243,6 +253,7 @@ where
         res: &mut R,
         pt: &P,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -250,7 +261,6 @@ where
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
         {
             let res = &mut res.to_backend_mut();
             let pt_backend = pt.to_backend_ref();
@@ -262,6 +272,7 @@ where
             );
             operand_degree(self.n(), &[res.n(), sk_ref.n(), pt_backend.n()]);
             crate::layouts::assert_secret_set(&sk_ref.dist);
+            noise.check_encryption(res.k().as_usize());
             assert!(
                 scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
                 "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
@@ -273,11 +284,13 @@ where
                 &mut res.data,
                 Some((pt_backend, 0)),
                 sk,
+                noise,
                 source_xe,
                 scratch,
             );
             scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
         }
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref(), noise);
         res.set_noise(metadata);
         res.set_canonical(true);
     }
@@ -589,6 +602,7 @@ pub(crate) trait GLWEEncryptSkInternal<BE: Backend, Rg: Ring> {
         res: &mut VecZnx<BE::BufMut<'_>, BE::ZnxWord, Rg>,
         pt: GLWEEncryptSkPlaintext<'pt, BE, Rg>,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -625,6 +639,7 @@ where
         res: &mut VecZnx<BE::BufMut<'_>, BE::ZnxWord, Rg>,
         pt: GLWEEncryptSkPlaintext<'pt, BE, Rg>,
         sk: &S,
+        noise: Noise,
         source_xe: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
@@ -633,6 +648,7 @@ where
         let sk = sk.to_backend_ref();
 
         crate::layouts::assert_secret_set(&sk.dist);
+        noise.check_encryption(k);
         assert!(
             res.cols() == sk.rank().as_usize() + 1,
             "GLWE encryption expects a full ciphertext with pre-sampled mask columns"
@@ -690,22 +706,25 @@ where
             self.vec_znx_sub_assign(&mut c0, 0, &ci.to_backend_ref(), 0);
         }
 
-        // c[0] += e
-        self.vec_znx_add_noise(
-            base2k,
-            k,
-            &mut c0.to_backend_mut(),
-            0,
-            Noise::ENCRYPTION,
-            &source_xe.new_private_seed(),
-        );
+        let body_pt = pt.as_ref().filter(|(_, col)| *col == 0).map(|(pt, _)| pt);
+        match noise {
+            // c[0] = rnd(c[0] + m, k - bits), m only if col = 0: what the rounding drops is the error.
+            Noise::Rounding { bits } => {
+                if let Some(pt) = body_pt {
+                    self.vec_znx_add_assign(&mut c0.to_backend_mut(), 0, &pt.data, 0);
+                }
+                self.vec_znx_normalize_assign(base2k, k - bits, 0, &mut c0.to_backend_mut(), 0, &mut scratch_2.borrow());
+            }
+            law => {
+                // c[0] += e
+                self.vec_znx_add_noise(base2k, k, &mut c0.to_backend_mut(), 0, law, &source_xe.new_private_seed());
 
-        // c[0] += m if col = 0
-        if let Some((pt, col)) = &pt
-            && *col == 0
-        {
-            self.vec_znx_add_assign(&mut c0.to_backend_mut(), 0, &pt.data, 0);
-            self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0.to_backend_mut(), 0, &mut scratch_2.borrow());
+                // c[0] += m if col = 0
+                if let Some(pt) = body_pt {
+                    self.vec_znx_add_assign(&mut c0.to_backend_mut(), 0, &pt.data, 0);
+                    self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0.to_backend_mut(), 0, &mut scratch_2.borrow());
+                }
+            }
         }
         self.vec_znx_copy(res, 0, &c0.to_backend_ref(), 0);
     }

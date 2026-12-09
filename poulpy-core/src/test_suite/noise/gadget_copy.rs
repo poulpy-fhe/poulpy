@@ -7,7 +7,7 @@ use poulpy_hal::{
 
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    Distribution, GGLWECopy, GGLWENoise, GGSWCopy, GGSWEncryptSk, GGSWNoise, GLWECopy, GLWESwitchingKeyEncryptSk,
+    Distribution, GGLWECopy, GGLWENoise, GGSWCopy, GGSWEncryptSk, GGSWNoise, GLWECopy, GLWESwitchingKeyEncryptSk, Noise,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
@@ -74,6 +74,7 @@ where
                 &mut key,
                 &sk_in,
                 &sk_out,
+                Noise::ENCRYPTION,
                 &mut source_xe,
                 &mut source_xa,
                 &mut scratch.arena(),
@@ -195,6 +196,7 @@ where
             &mut ggsw,
             &pt_scalar,
             &sk_prepared,
+            Noise::ENCRYPTION,
             &mut source_xe,
             &mut source_xa,
             &mut scratch.borrow(),
