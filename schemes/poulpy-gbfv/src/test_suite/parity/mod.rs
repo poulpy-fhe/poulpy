@@ -13,10 +13,10 @@ mod bootstrapping;
 mod bootstrapping_setup;
 mod encoding;
 mod encryption;
-mod inner_product;
 mod linear_transformation;
 mod mod_raise;
 mod mod_switch;
+mod mod_up;
 mod mul;
 mod polynomial_evaluation;
 mod scaled_trace;
@@ -27,10 +27,10 @@ pub use bootstrapping::*;
 pub use bootstrapping_setup::*;
 pub use encoding::*;
 pub use encryption::*;
-pub use inner_product::*;
 pub use linear_transformation::*;
 pub use mod_raise::*;
 pub use mod_switch::*;
+pub use mod_up::*;
 pub use mul::*;
 pub use polynomial_evaluation::*;
 pub use scaled_trace::*;
@@ -51,8 +51,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_mod_raise() {
-                $crate::test_suite::parity::test_gbfv_mod_raise_parity(
+            fn gbfv_mod_up() {
+                $crate::test_suite::parity::test_gbfv_mod_up_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );
@@ -123,8 +123,8 @@ macro_rules! gbfv_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_inner_product() {
-                $crate::test_suite::parity::test_gbfv_inner_product_parity(
+            fn gbfv_mod_raise() {
+                $crate::test_suite::parity::test_gbfv_mod_raise_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

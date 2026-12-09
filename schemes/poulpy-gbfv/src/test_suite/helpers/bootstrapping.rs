@@ -16,8 +16,8 @@ use poulpy_hal::layouts::{Backend, CopyFromHost, CopyToHost, Module};
 
 use crate::{
     api::{
-        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
-        GBFVLinearTransformationPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
+        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
+        GBFVLinearTransformationPreparedFactory, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
         GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{GBFVBootstrappingCalibration, polynomial::LutSymmetry},
@@ -43,7 +43,7 @@ use crate::{
 
 /// Operations the bootstrapping tests run: those of [`GBFVEncryptionTestModule`], the host
 /// encoding of linear transformations, their preparation and evaluation, the polynomial
-/// evaluation and its preparation, the products, the scaled trace, the inner product, the
+/// evaluation and its preparation, the products, the scaled trace, the mod raise, the
 /// modulus switch and bootstrapping. A bound of the bootstrapping suite functions,
 /// blanket-implemented for every module implementing those operations.
 pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64>>:
@@ -55,7 +55,7 @@ pub trait GBFVBootstrappingTestModule<BE: GBFVEncodingImpl<ZnxWord = i64>>:
     + GBFVPolynomialPreparedFactory<BE>
     + GBFVMulOps<BE>
     + GBFVScaledTraceOps<BE>
-    + GBFVInnerProductOps<BE>
+    + GBFVModRaiseOps<BE>
     + GBFVModSwitchOps<BE>
     + GBFVBootstrappingOps<BE>
     + GBFVPlaintextAlloc<BE>
@@ -71,7 +71,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>, M> GBFVBootstrappingTestModule<BE> for
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVScaledTraceOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVModSwitchOps<BE>
         + GBFVBootstrappingOps<BE>
         + GBFVPlaintextAlloc<BE>
@@ -565,7 +565,7 @@ where
         match step {
             SlotToCoeff(i) if i < self.prepared.stc_deferred() => levels.deferred_k[i],
             SlotToCoeff(_) => levels.leading_k,
-            InnerProduct => self.layout.k,
+            ModRaise => self.layout.k,
             CoeffToSlot(i) => levels.cts_k[i],
             Polynomial => levels.poly_k,
             StcMultiplier | ScaledTrace | CtsMultiplier => cur.k(),
@@ -627,22 +627,16 @@ where
                 })
                 .unwrap();
             }
-            InnerProduct => {
+            ModRaise => {
                 let sparse_k: TorusPrecision = self.sparse_k.into();
                 let (dense_to_sparse, sparse_to_dense) = (
                     keys.dense_to_sparse().to_backend_ref(),
                     keys.sparse_to_dense().to_backend_ref(),
                 );
-                let bytes: usize = module.gbfv_inner_product_tmp_bytes(
-                    sparse_k,
-                    &out,
-                    input,
-                    setup.mod_raise(),
-                    &dense_to_sparse,
-                    &sparse_to_dense,
-                );
+                let bytes: usize =
+                    module.gbfv_mod_raise_tmp_bytes(sparse_k, &out, input, setup.mod_raise(), &dense_to_sparse, &sparse_to_dense);
                 with_scratch::<BE, _>(bytes, |s| {
-                    module.gbfv_inner_product(
+                    module.gbfv_mod_raise(
                         sparse_k,
                         &mut out,
                         input,
@@ -694,13 +688,13 @@ pub(crate) struct ReplayedStep<BE: Backend> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GBFVBootstrappingStep {
     /// The SlotToCoeff stage of the setup's map `i`
-    /// ([`GBFVBootstrappingSetupPrepared::stc_maps`]): before the inner product from the number
+    /// ([`GBFVBootstrappingSetupPrepared::stc_maps`]): before the mod raise from the number
     /// of deferred stages on, after the polynomial below it.
     SlotToCoeff(usize),
     /// The field multiplier of a field setup without SlotToCoeff stages.
     StcMultiplier,
-    /// The inner product with the sparse secret, its mod raise included.
-    InnerProduct,
+    /// The mod raise with the sparse secret, its mod up included.
+    ModRaise,
     /// The scaled trace to the slots' subring.
     ScaledTrace,
     /// The CoeffToSlot stage of the setup's map `i`
@@ -717,7 +711,7 @@ impl std::fmt::Display for GBFVBootstrappingStep {
         match self {
             Self::SlotToCoeff(i) => write!(f, "stc{i}"),
             Self::StcMultiplier => write!(f, "stc_multiplier"),
-            Self::InnerProduct => write!(f, "inner_product"),
+            Self::ModRaise => write!(f, "mod_raise"),
             Self::ScaledTrace => write!(f, "scaled_trace"),
             Self::CoeffToSlot(i) => write!(f, "cts{i}"),
             Self::CtsMultiplier => write!(f, "cts_multiplier"),
@@ -736,7 +730,7 @@ impl GBFVBootstrappingStep {
         if !ring && setup.stc_maps().is_empty() {
             steps.push(StcMultiplier);
         }
-        steps.extend([InnerProduct, ScaledTrace]);
+        steps.extend([ModRaise, ScaledTrace]);
         steps.extend((0..setup.cts_maps().len()).map(CoeffToSlot));
         if setup.cts_maps().is_empty() {
             steps.push(CtsMultiplier);
@@ -747,13 +741,13 @@ impl GBFVBootstrappingStep {
     }
 
     /// The steps of [`GBFVBootstrappingRun::n14`] for `ring`, without building it: the SlotToCoeff
-    /// stage after the two deferred ones, the inner product, the trace, the three CoeffToSlot
+    /// stage after the two deferred ones, the mod raise, the trace, the three CoeffToSlot
     /// stages, the polynomial and the two deferred stages for ring bootstrapping, the three
     /// SlotToCoeff stages first for field bootstrapping.
     pub fn n14(ring: bool) -> Vec<Self> {
         use GBFVBootstrappingStep::*;
         let middle = [
-            InnerProduct,
+            ModRaise,
             ScaledTrace,
             CoeffToSlot(0),
             CoeffToSlot(1),
@@ -900,7 +894,7 @@ where
         &self.boot.keys_layout
     }
 
-    /// The precision of the sparse ciphertext of the inner product.
+    /// The precision of the sparse ciphertext of the mod raise.
     pub fn sparse_k(&self) -> TorusPrecision {
         self.boot.sparse_k.into()
     }

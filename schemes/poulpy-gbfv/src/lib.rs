@@ -16,14 +16,14 @@
 //!
 //! | Module | Role |
 //! |--------|------|
-//! | [`api`] | The operations on `Module`: encoding, encryption, decryption, addition, multiplication, automorphism, modulus switch, mod raise, inner product, scaled trace, linear transformation, polynomial evaluation and bootstrapping, and the factories of the prepared operands |
+//! | [`api`] | The operations on `Module`: encoding, encryption, decryption, addition, multiplication, automorphism, modulus switch, mod up, mod raise, scaled trace, linear transformation, polynomial evaluation and bootstrapping, and the factories of the prepared operands |
 //! | [`bootstrapping`] | The calibration of the precision schedule of bootstrapping, and its host setup: the constants, the factorized SlotToCoeff and CoeffToSlot maps and the digit removal and lookup table polynomials the setup builds |
 //! | [`encoding`] | Host encodings of plaintext operands: sparse slot matrices and the linear transformations precomputed from them |
 //! | [`layouts`] | The plaintext modulus and its prepared form, the batch encoder, the plaintext with its scaled and prepared forms, the slot residues, the ciphertext and its prepared form, the mod raise to an integer modulus, the linear transformation and the polynomial with their prepared forms, and the bootstrapping moduli, setup and keys |
 //! | [`oep`] | The backend extension points |
 //! | [`prelude`] | One-stop imports for the encode, encrypt, evaluate, decrypt, decode loop |
 //! | [`presets`] | Ready-to-use parameter sets of bootstrapping |
-//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, mod raise, inner product, scaled trace and linear transformation; and polynomial evaluation and bootstrapping, composed of the GBFV operations |
+//! | [`mod@reference`] | The reference bodies composed of core operations: encryption and decryption, addition, multiplication, automorphism, modulus switch, mod up, mod raise, scaled trace and linear transformation; and polynomial evaluation and bootstrapping, composed of the GBFV operations |
 //! | `test_suite` | Backend-generic conformance suites, behind the `test-utils` feature: `noise`, one backend against the model, and `parity`, two backends against each other |
 //!
 //! The batch encoder runs a negacyclic transform over `Z/p^e` behind

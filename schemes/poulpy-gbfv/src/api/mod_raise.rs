@@ -1,51 +1,69 @@
-//! Public mod raise of GBFV ciphertexts to an integer plaintext modulus.
+//! Public mod raise of GBFV bootstrapping.
 
 use anyhow::Result;
-use poulpy_core::layouts::GLWEInfos;
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared};
 
-/// The mod raise of a GBFV ciphertext to an integer modulus `M`, its rounding to the grid
-/// `(1 / M) Z`: the core of the inner product of bootstrapping
-/// ([`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps)), a modulus switch to `M` followed
-/// by a scaling back to the ciphertext precision.
+/// The mod raise of GBFV bootstrapping: a ciphertext of `m` under the BFV modulus `p` becomes a
+/// nearly noiseless one of `p m + e'` under `M = p^2` (ring bootstrapping) or of `m + e'` under
+/// `M = p` (field bootstrapping), `M` the modulus of `mod_raise`, with `e'` the small rounding
+/// error of a sparse secret.
 ///
-/// Every coefficient `x` of the ciphertext, on the torus, becomes `round(M x) / M`, rounded to the
-/// precision of the destination. A ciphertext of phase `c_0 + c_1 s = m / p + e` becomes one of
-/// phase `(p m + e') / M` modulo 1 under `M = p^2` (or `(m + e') / M` under `M = p`): the rounding
-/// errors of the coefficients, times the secret, form `e'`, and the multiple of `M` that
-/// `M (c_0 + c_1 s)` carries becomes an integer and disappears modulo 1. So `e'` is small when the
-/// secret is sparse, the reason for the sparse-secret encapsulation around it. The result records
-/// `M`, canonical and with no noise estimate.
+/// It runs three steps with the sparse-secret encapsulation keys `dense_to_sparse` and
+/// `sparse_to_dense` of
+/// [`GBFVBootstrappingSetup::generate_keys`](crate::layouts::GBFVBootstrappingSetup::generate_keys):
+/// 1. the switch of `a` with `dense_to_sparse` into a sparse ciphertext of precision `sparse_k`,
+///    a modulus switch to `2^sparse_k` and a key switch, the core key switch after the
+///    normalization of `a` at `sparse_k`;
+/// 2. its mod up to `M` into `res`, its rounding to the grid `(1 / M) Z`, a modulus switch to
+///    `M` and a scaling back, which records `M` ([`GBFVModUpOps`](crate::api::GBFVModUpOps));
+/// 3. the switch of `res` back to the dense secret with `sparse_to_dense`.
 ///
-/// The rounding is two core products by the constants of the mod raise, through
-/// [`GBFVModRaiseImpl`](crate::oep::GBFVModRaiseImpl), whose reference derives the result: at a tie
-/// of `M x`, `x` is its centred representative. The products accumulate digit products as every
-/// GBFV product does, so the ciphertext's `base2k` keeps them exact on the backend
-/// (`Module::max_base2k`).
+/// The rounding multiplies the error of the sparse ciphertext by `M`, so `sparse_k` must exceed
+/// `log2(M)` with the margin of that error, and `res` must be wide enough for the switch back.
+/// The result records `M` and has no noise estimate.
 ///
 /// # Errors
 ///
 /// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext
-/// modulus or is of another `base2k` than the mod raise's, the destination and the ciphertext
-/// differ in degree, `base2k` or rank or exceed the module degree, the destination is below the
-/// backend's minimum degree or more precise than the mod raise's precision, or `scratch` is below
-/// [`Self::gbfv_mod_raise_tmp_bytes`].
+/// modulus or one that is not an integer `p` with `M = p` or `M = p^2`, the destination and the
+/// ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below the
+/// backend's minimum degree, the ciphertext's `base2k` is not the mod raise's, the destination is
+/// more precise than the mod raise, `sparse_k` is zero, a key does not cover its input
+/// (`dense_to_sparse` the ciphertext at the smaller of its precision and `sparse_k`,
+/// `sparse_to_dense` the destination) or has another degree, `base2k` or rank than the ciphertext,
+/// or `scratch` is below [`Self::gbfv_mod_raise_tmp_bytes`].
 pub trait GBFVModRaiseOps<BE: Backend> {
-    /// Scratch of [`Self::gbfv_mod_raise`] for a destination of the layout of `res_infos` and
-    /// a ciphertext of the layout of `a_infos`.
-    fn gbfv_mod_raise_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A, mod_raise: &GBFVModRaisePrepared<BE>) -> usize
+    /// Scratch of [`Self::gbfv_mod_raise`] for a destination of the layout of `res_infos`, a
+    /// ciphertext of the layout of `a_infos`, the sparse precision `sparse_k` and keys of the
+    /// layouts of `dense_to_sparse_infos` and `sparse_to_dense_infos`.
+    fn gbfv_mod_raise_tmp_bytes<R, A, K1, K2>(
+        &self,
+        sparse_k: TorusPrecision,
+        res_infos: &R,
+        a_infos: &A,
+        mod_raise: &GBFVModRaisePrepared<BE>,
+        dense_to_sparse_infos: &K1,
+        sparse_to_dense_infos: &K2,
+    ) -> usize
     where
         R: GLWEInfos,
-        A: GLWEInfos;
+        A: GLWEInfos,
+        K1: GGLWEInfos,
+        K2: GGLWEInfos;
 
-    /// Writes `a` raised to the modulus of `mod_raise` into `res`.
+    /// Writes the mod raise of `a` into `res`.
+    #[allow(clippy::too_many_arguments)]
     fn gbfv_mod_raise<D, A>(
         &self,
+        sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
         mod_raise: &GBFVModRaisePrepared<BE>,
+        dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
+        sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where

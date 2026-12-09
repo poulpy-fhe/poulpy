@@ -27,9 +27,9 @@ use crate::{
 /// 1. the switch of the ciphertext to the BFV modulus `p`, which only changes the plaintext
 ///    modulus it records ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod));
 /// 2. the SlotToCoeff stages from [`stc_deferred`](GBFVBootstrappingSetupPrepared::stc_deferred) on;
-/// 3. the inner product with the mod raise to `p^2` with the encapsulation keys, at the sparse
+/// 3. the mod raise to `p^2` with the encapsulation keys, at the sparse
 ///    precision `sparse_k` of the schedule
-///    ([`GBFVInnerProductOps`](crate::api::GBFVInnerProductOps)): the result encrypts `p m + e`
+///    ([`GBFVModRaiseOps`](crate::api::GBFVModRaiseOps)): the result encrypts `p m + e`
 ///    under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
 ///    whose factor `n / nb_slots` the post-multiplier compensates;
@@ -49,7 +49,7 @@ use crate::{
 ///    product by it ([`stc_multiplier`](GBFVBootstrappingSetupPrepared::stc_multiplier)),
 ///    which scales the slots by `floor(p / aux)`, multiplies by `beta^-1` modulo `t` and
 ///    compensates the trace;
-/// 3. the inner product with the mod raise to `p`: the result encrypts `floor(p / aux) m + e` under
+/// 3. the mod raise to `p`: the result encrypts `floor(p / aux) m + e` under
 ///    `p`;
 /// 4. the scaled trace onto the subring of the slots;
 /// 5. the CoeffToSlot stages, `beta` folded into the last, or without any the product by `beta`;
@@ -64,7 +64,7 @@ use crate::{
 /// [`GBFVBootstrappingLevels`](crate::layouts::GBFVBootstrappingLevels)). `a`, of
 /// the degree, `base2k` and rank of the setup's layout and any precision, is first switched to
 /// `leading_k` ([`GBFVModSwitchOps`](crate::api::GBFVModSwitchOps)) into the arena and is only
-/// read; the leading SlotToCoeff stages run at `leading_k`, the inner product and the trace at
+/// read; the leading SlotToCoeff stages run at `leading_k`, the mod raise and the trace at
 /// the setup's precision, each CoeffToSlot stage writes its output at its precision of `cts_k`,
 /// the polynomial runs at `poly_k` with the drop `poly_level_drop`, and each deferred SlotToCoeff
 /// stage writes its output at its precision of `deferred_k`. `res` has the degree, `base2k` and

@@ -7,7 +7,7 @@
 //!   stages and those of the scaled trace;
 //! - a **tensor (relinearization) key** for the products of the polynomial evaluation;
 //! - the **sparse-secret encapsulation** key-switching keys `(denseToSparse, sparseToDense)` of
-//!   the inner product (<https://eprint.iacr.org/2022/024>), whose sparse ephemeral secret is
+//!   the mod raise (<https://eprint.iacr.org/2022/024>), whose sparse ephemeral secret is
 //!   sampled inside [`GBFVBootstrappingSetup::generate_keys`] and never leaves it.
 //!
 //! ## Layout, unprepared and prepared
@@ -72,7 +72,7 @@ use crate::{api::GBFVScaledTraceOps, layouts::GBFVBootstrappingSetup, oep::GBFVE
 /// As a [`GetAutomorphismKey`] it answers with the automorphism keys of the stages and of the
 /// scaled trace, and as a [`GetTensorKey`] with the tensor key of the polynomial evaluation, so
 /// the linear transformations, the scaled trace and the polynomial evaluation take these keys
-/// directly; the encapsulation keys of the inner product come from its own lookups, a required
+/// directly; the encapsulation keys of the mod raise come from its own lookups, a required
 /// `lookup_*` and a provided `get_*` that checks the answer covers the input, as core's key
 /// sources split them. The switching key type is associated, so an implementation may back it
 /// with any representation and prepare it on the fly. [`GBFVBootstrappingKeysPrepared`] is the
@@ -119,11 +119,11 @@ pub struct GBFVBootstrappingKeysLayout {
     /// The layout of the tensor key of the polynomial evaluation, which must cover the widest
     /// product it relinearizes.
     pub tensor_key: GLWETensorKeyLayout,
-    /// The layout of the encapsulation key of the inner product from the dense secret to the
-    /// sparse one, sized at the precision the inner product switches at.
+    /// The layout of the encapsulation key of the mod raise from the dense secret to the
+    /// sparse one, sized at the precision the mod raise switches at.
     pub dense_to_sparse: GLWESwitchingKeyLayout,
     /// The layout of the encapsulation key from the sparse secret back to the dense one, which
-    /// must cover the output of the inner product.
+    /// must cover the output of the mod raise.
     pub sparse_to_dense: GLWESwitchingKeyLayout,
 }
 

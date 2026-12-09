@@ -25,15 +25,17 @@ use super::{
 /// degree 1 on the backend, each on the whole digits of the balanced width of its value,
 /// uploaded once.
 ///
-/// [`GBFVModRaiseOps::gbfv_mod_raise`](crate::api::GBFVModRaiseOps::gbfv_mod_raise) rounds
+/// [`GBFVModUpOps::gbfv_mod_up`](crate::api::GBFVModUpOps::gbfv_mod_up) rounds
 /// every coefficient of a ciphertext to the grid `(1 / M) Z` with two products by them, a
 /// modulus switch to `M` and a scaling back, and records `M` as the plaintext modulus of the
-/// result.
+/// result; [`GBFVModRaiseOps::gbfv_mod_raise`](crate::api::GBFVModRaiseOps::gbfv_mod_raise), the
+/// mod raise of bootstrapping, runs that mod up between the two switches of the sparse-secret
+/// encapsulation.
 pub struct GBFVModRaisePrepared<BE: Backend> {
     modulus: GBFVPlaintextModulus,
     /// The identifiers of the integer plaintext moduli `p` and `-p` whose first or second power
-    /// is `M`, of the ciphertexts the inner product raises to `M`.
-    inner_product_sources: Vec<GBFVPlaintextModulusId>,
+    /// is `M`, of the ciphertexts the mod raise accepts.
+    sources: Vec<GBFVPlaintextModulusId>,
     k: TorusPrecision,
     switch: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
     scale: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
@@ -87,7 +89,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
             pt
         };
         let root: UBig = m.sqrt();
-        let inner_product_sources: Vec<GBFVPlaintextModulusId> = [Some(m.clone()), (&root * &root == *m).then_some(root)]
+        let sources: Vec<GBFVPlaintextModulusId> = [Some(m.clone()), (&root * &root == *m).then_some(root)]
             .into_iter()
             .flatten()
             .flat_map(|p| {
@@ -100,7 +102,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
             .collect();
         Ok(Self {
             modulus: modulus.clone(),
-            inner_product_sources,
+            sources,
             k,
             switch: constant(m),
             scale: constant(&c),
@@ -116,9 +118,9 @@ impl<BE: Backend> GBFVModRaisePrepared<BE> {
     }
 
     /// Whether `id` identifies an integer plaintext modulus `p` whose first or second power is
-    /// `M`, of a ciphertext the inner product raises to `M`.
-    pub(crate) fn rounds_inner_products_of(&self, id: GBFVPlaintextModulusId) -> bool {
-        self.inner_product_sources.contains(&id)
+    /// `M`, of a ciphertext the mod raise accepts.
+    pub(crate) fn raises_from(&self, id: GBFVPlaintextModulusId) -> bool {
+        self.sources.contains(&id)
     }
 
     /// The `base2k` of the ciphertexts the mod raise rounds.

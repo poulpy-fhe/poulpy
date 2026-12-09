@@ -1,5 +1,5 @@
 use anyhow::Result;
-use poulpy_core::layouts::GLWEInfos;
+use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, TorusPrecision, prepared::GGLWEPreparedBackendRef};
 use poulpy_hal::layouts::{Module, ScratchArena};
 
 use crate::{
@@ -9,25 +9,46 @@ use crate::{
 };
 
 impl<BE: GBFVModRaiseImpl> GBFVModRaiseOps<BE> for Module<BE> {
-    fn gbfv_mod_raise_tmp_bytes<R, A>(&self, res_infos: &R, a_infos: &A, mod_raise: &GBFVModRaisePrepared<BE>) -> usize
+    fn gbfv_mod_raise_tmp_bytes<R, A, K1, K2>(
+        &self,
+        sparse_k: TorusPrecision,
+        res_infos: &R,
+        a_infos: &A,
+        mod_raise: &GBFVModRaisePrepared<BE>,
+        dense_to_sparse_infos: &K1,
+        sparse_to_dense_infos: &K2,
+    ) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
+        K1: GGLWEInfos,
+        K2: GGLWEInfos,
     {
-        BE::gbfv_mod_raise_tmp_bytes(self, res_infos, a_infos, mod_raise)
+        BE::gbfv_mod_raise_tmp_bytes(
+            self,
+            sparse_k,
+            res_infos,
+            a_infos,
+            mod_raise,
+            dense_to_sparse_infos,
+            sparse_to_dense_infos,
+        )
     }
 
     fn gbfv_mod_raise<D, A>(
         &self,
+        sparse_k: TorusPrecision,
         res: &mut D,
         a: &A,
         mod_raise: &GBFVModRaisePrepared<BE>,
+        dense_to_sparse: &GGLWEPreparedBackendRef<'_, BE>,
+        sparse_to_dense: &GGLWEPreparedBackendRef<'_, BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
         D: GBFVCiphertextToBackendMut<BE>,
         A: GBFVCiphertextToBackendRef<BE>,
     {
-        BE::gbfv_mod_raise(self, res, a, mod_raise, scratch)
+        BE::gbfv_mod_raise(self, sparse_k, res, a, mod_raise, dense_to_sparse, sparse_to_dense, scratch)
     }
 }

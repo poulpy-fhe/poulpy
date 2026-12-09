@@ -43,8 +43,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVInnerProductOps,
-        GBFVLinearTransformationOps, GBFVLinearTransformationPreparedFactory, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
+        GBFVBootstrappingOps, GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVLinearTransformationOps,
+        GBFVLinearTransformationPreparedFactory, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVNoiseHostOps,
         GBFVPlaintextModulusPreparedFactory, GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory,
         GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
@@ -80,7 +80,7 @@ pub struct GBFVBootstrappingCalibration {
     /// from: the noise, and so the schedule, depends on it. Pass the distribution the
     /// application's secret records (`SecretDescription::from(&sk).dist`).
     pub dense: Distribution,
-    /// The sparse precision of the inner product the bootstrapping runs with.
+    /// The sparse precision of the mod raise the bootstrapping runs with.
     pub sparse_k: TorusPrecision,
 }
 
@@ -122,8 +122,8 @@ struct CalibrationSecret<BE: GBFVEncryptionImpl> {
 /// `-1 - log2(tail_factor(n) sigma)` for a noise of standard deviation `sigma` in the phase.
 #[derive(Default)]
 struct Measured {
-    /// At the input of the inner product.
-    inner_product: f64,
+    /// At the input of the mod raise.
+    mod_raise_input: f64,
     /// At the output of each CoeffToSlot stage.
     cts: Vec<f64>,
     /// At the input of the polynomial.
@@ -167,7 +167,7 @@ where
         let level: f64 = budget + log2_norm(t);
         let measured: &mut Measured = &mut self.measured;
         match point {
-            GBFVBootstrapPoint::InnerProductInput => measured.inner_product = level,
+            GBFVBootstrapPoint::ModRaiseInput => measured.mod_raise_input = level,
             GBFVBootstrapPoint::CoeffToSlot(_) => measured.cts.push(level),
             GBFVBootstrapPoint::PolynomialInput => {
                 measured.poly = level;
@@ -196,7 +196,7 @@ fn log2_norm(t: &GBFVPlaintextModulus) -> f64 {
 }
 
 /// The lowest leading precision of a schedule for the ciphertexts of `layout`: the whole limbs
-/// covering the sparse precision `sparse_k` the inner product reads, at most the precision of
+/// covering the sparse precision `sparse_k` the mod raise reads, at most the precision of
 /// `layout`.
 fn leading_floor(layout: &GLWELayout, sparse_k: TorusPrecision) -> TorusPrecision {
     let limb: u32 = layout.base2k.as_u32();
@@ -206,7 +206,7 @@ fn leading_floor(layout: &GLWELayout, sparse_k: TorusPrecision) -> TorusPrecisio
 /// The precision the calibration switches its encryptions down to, for the sparse precision
 /// `sparse_k`: the whole limbs halfway between the lowest leading precision
 /// ([`leading_floor`]) and the precision of `layout`, rounded down. Its rounding error, through
-/// the stages before the inner product, lies far above their key-switch noise, which follows the
+/// the stages before the mod raise, lies far above their key-switch noise, which follows the
 /// keys' precision, and far below an error the budget under `p` can no longer measure, which
 /// that of the floor reaches in field bootstrapping.
 fn probe_k(layout: &GLWELayout, sparse_k: TorusPrecision) -> TorusPrecision {
@@ -223,7 +223,7 @@ where
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVMulOps<BE>
         + GBFVModSwitchOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVPlaintextModulusPreparedFactory<BE>
         + GBFVRightOperandPreparedFactory<BE>
         + GBFVPlaintextAlloc<BE>
@@ -402,13 +402,13 @@ where
     /// - each CoeffToSlot stage and each deferred SlotToCoeff stage, below the noise of its output;
     /// - the polynomial, below the noise of its input, at most the precision of that input;
     /// - the leading precision, no lower than the whole limbs covering the sparse precision the
-    ///   inner product reads, below the rounding of the inner product by its mod raise to `M`,
+    ///   mod raise reads, below the rounding of the mod raise to `M`,
     ///   `p^2` for ring bootstrapping and `p` for field bootstrapping, of variance
     ///   `(1 + h) / (12 M^2)` per coefficient against the sparse secret of weight `h`. Each
     ///   secret's ciphertext is switched down, before its bootstrapping, to a probe precision, the
     ///   whole limbs halfway between that floor and the ciphertexts' precision, so that its noise
-    ///   at the inner product's input is the rounding error of the probe through the SlotToCoeff
-    ///   stages or the multiplier before the inner product, measured, far above the stages'
+    ///   at the mod raise's input is the rounding error of the probe through the SlotToCoeff
+    ///   stages or the multiplier before the mod raise, measured, far above the stages'
     ///   key-switch noise and below an error the budget under `p` saturates at, which the floor
     ///   reaches in field bootstrapping. That error scales as `2^-k` with the leading precision
     ///   `k`, and the rounding of each of those `s` stages, at the leading precision too, counts as
@@ -641,14 +641,14 @@ where
             .collect();
         let poly_k: TorusPrecision = below(&|m: &Measured| m.poly).min(cts_k.last().copied().unwrap_or(k));
         // The leading precision: the level of the mod raise's rounding error against the sparse
-        // secret, and the largest error the probe left at the inner product's input, scaled to the
-        // leading precision, of the input's rounding and that of each stage before the inner
-        // product.
+        // secret, and the largest error the probe left at the mod raise's input, scaled to the
+        // leading precision, of the input's rounding and that of each stage before the mod
+        // raise.
         let mod_raise: f64 = log2_norm(prepared.mod_raise().modulus())
             - 1.0
             - rounding(Distribution::TernaryFixed(self.params().sparse_hamming_weight));
         let stages: f64 = (self.stc_maps().len() - self.stc_deferred()) as f64;
-        let probe_noise: f64 = measured.iter().map(|m| m.inner_product).fold(f64::INFINITY, f64::min);
+        let probe_noise: f64 = measured.iter().map(|m| m.mod_raise_input).fold(f64::INFINITY, f64::min);
         let leading_k: TorusPrecision = whole_limbs(
             f64::from(probe.as_u32()) + mod_raise + margin + 0.5 * (1.0 + stages).log2() - probe_noise,
             leading_floor(&layout, calibration.sparse_k),

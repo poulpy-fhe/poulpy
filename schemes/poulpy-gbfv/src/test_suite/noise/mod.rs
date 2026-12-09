@@ -14,10 +14,10 @@ pub mod bootstrapping_moduli;
 pub mod bootstrapping_setup;
 pub mod encoding;
 pub mod encryption;
-pub mod inner_product;
 pub mod linear_transformation;
 pub mod mod_raise;
 pub mod mod_switch;
+pub mod mod_up;
 pub mod mul;
 #[expect(
     clippy::module_inception,

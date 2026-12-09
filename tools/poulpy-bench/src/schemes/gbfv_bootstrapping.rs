@@ -1,15 +1,14 @@
 //! GBFV bootstrapping at the `N = 2^14` parameter sets of `poulpy-gbfv` ([`GBFVBootstrappingPreset`]).
 //!
-//! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set,
-//! and each step they are built from, on the input the bootstrapping computes for it
+//! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set, and
+//! each step they are built from, on the input the bootstrapping computes for it
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
-//! (`gbfv_linear_transformation_eval`), the inner product with its mod raise
-//! (`gbfv_inner_product`), the scaled trace (`gbfv_scaled_trace_assign`) and the polynomial
-//! (`gbfv_eval_poly`). The precision and plaintext-modulus switches between the steps
-//! are not timed. A point builds the setup, the keys of a seeded secret and an encryption once,
-//! on the benchmarked backend ([`OnBackend`]) or, with the secret, keys and encryption on a client
-//! backend and only the work on the benchmarked one timed ([`WithClient`]), and a bootstrapping is
-//! verified before it is timed.
+//! (`gbfv_linear_transformation_eval`), the mod raise (`gbfv_mod_raise`), the scaled trace
+//! (`gbfv_scaled_trace_assign`) and the polynomial (`gbfv_eval_poly`). The precision and
+//! plaintext-modulus switches between the steps are not timed. A point builds the setup, the keys
+//! of a seeded secret and an encryption once, on the benchmarked backend ([`OnBackend`]) or, with
+//! the secret, keys and encryption on a client backend and only the work on the benchmarked one
+//! timed ([`WithClient`]), and a bootstrapping is verified before it is timed.
 
 use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
@@ -20,7 +19,7 @@ use criterion::{
 use poulpy_core::layouts::{Degree, GGLWEPreparedToBackendRef, GLWELayout};
 use poulpy_gbfv::{
     api::{
-        GBFVBootstrappingOps, GBFVInnerProductOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps,
+        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVModRaiseOps,
         GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
@@ -88,7 +87,7 @@ pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
     + GBFVPolynomialEvaluationOps<BE>
     + GBFVPolynomialPreparedFactory<BE>
     + GBFVBootstrappingOps<BE>
-    + GBFVInnerProductOps<BE>
+    + GBFVModRaiseOps<BE>
     + GBFVScaledTraceOps<BE>
     + GBFVBootstrappingTestModule<BE>
 {
@@ -104,7 +103,7 @@ impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
         + GBFVPolynomialEvaluationOps<BE>
         + GBFVPolynomialPreparedFactory<BE>
         + GBFVBootstrappingOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVBootstrappingTestModule<BE>
 {
@@ -328,9 +327,9 @@ where
     });
 }
 
-/// `gbfv_inner_product` of the point, on the input the bootstrapping computes for it: needs a
-/// point whose step is the inner product.
-pub fn runner_gbfv_inner_product<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+/// `gbfv_mod_raise` of the point, on the input the bootstrapping computes for it: needs a
+/// point whose step is the mod raise.
+pub fn runner_gbfv_mod_raise<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
 where
     BE: GBFVBenchBackend,
     B: GBFVRunBuilder<BE>,
@@ -339,12 +338,12 @@ where
     M: Measurement,
 {
     // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
-    timed::<BE, M, _>(bencher, "gbfv_inner_product", params, || {
+    timed::<BE, M, _>(bencher, "gbfv_mod_raise", params, || {
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
         let bytes: usize = {
             let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
-            module.gbfv_inner_product_tmp_bytes(
+            module.gbfv_mod_raise_tmp_bytes(
                 run.sparse_k(),
                 &out_layout,
                 &input,
@@ -357,7 +356,7 @@ where
         let mut call = move || {
             let (dense_to_sparse, sparse_to_dense) = (run.keys().dense_to_sparse(), run.keys().sparse_to_dense());
             module
-                .gbfv_inner_product(
+                .gbfv_mod_raise(
                     run.sparse_k(),
                     &mut dst,
                     &input,
@@ -477,8 +476,8 @@ where
         },
         BenchOp {
             layer: "gbfv",
-            name: "gbfv_inner_product",
-            runner: runner_gbfv_inner_product::<BE, B, M>,
+            name: "gbfv_mod_raise",
+            runner: runner_gbfv_mod_raise::<BE, B, M>,
         },
         BenchOp {
             layer: "gbfv",
@@ -500,7 +499,7 @@ fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
     match params.step {
         None => "gbfv_bootstrap",
         Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_transformation_eval",
-        Some(InnerProduct) => "gbfv_inner_product",
+        Some(ModRaise) => "gbfv_mod_raise",
         Some(ScaledTrace) => "gbfv_scaled_trace_assign",
         Some(Polynomial) => "gbfv_eval_poly",
         Some(step @ (StcMultiplier | CtsMultiplier)) => panic!("{step} is not a step of the swept sets"),

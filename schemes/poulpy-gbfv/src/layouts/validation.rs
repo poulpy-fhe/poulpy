@@ -1,5 +1,5 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
-//! automorphism, modulus switch, inner product and scaled trace operations.
+//! automorphism, modulus switch, mod up, mod raise and scaled trace operations.
 
 use std::ops::Range;
 
@@ -655,12 +655,12 @@ pub(crate) fn check_linear_transformation_prepare_operands<BE: Backend>(
     Ok(())
 }
 
-/// Refuses the operands of the mod raise of the ciphertext `a` by `mod_raise` into `res`: a
+/// Refuses the operands of the mod up of the ciphertext `a` by `mod_raise` into `res`: a
 /// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
 /// destination below the backend's minimum degree, which the mod raise's products cannot serve, a
 /// ciphertext without a plaintext modulus or of another `base2k` than the mod raise's, or a
 /// destination of a higher precision than the mod raise's.
-pub(crate) fn check_mod_raise_operands<BE, D, A>(
+pub(crate) fn check_mod_up_operands<BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -697,13 +697,13 @@ where
     Ok(())
 }
 
-/// Refuses the operands of the inner product of the ciphertext `a` into `res` with `mod_raise`: a
+/// Refuses the operands of the mod raise of the ciphertext `a` into `res` by `mod_raise`: a
 /// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
 /// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
 /// second power is the mod raise's modulus `M`, a zero sparse precision, and a ciphertext and
-/// destination the mod raise does not round, as [`check_mod_raise_operands`] refuses them. Returns
+/// destination the mod raise does not round, as [`check_mod_up_operands`] refuses them. Returns
 /// the plaintext modulus of the ciphertext otherwise.
-pub(crate) fn check_inner_product_operands<BE, D, A>(
+pub(crate) fn check_mod_raise_operands<BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
@@ -722,7 +722,7 @@ where
         .ptxt_mod_id()
         .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(
-        mod_raise.rounds_inner_products_of(recorded),
+        mod_raise.raises_from(recorded),
         "{op}: the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
     );
     ensure!(sparse_k.as_usize() > 0, "{op}: the sparse precision must be positive");

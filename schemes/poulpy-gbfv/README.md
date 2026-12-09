@@ -87,14 +87,14 @@ The crate currently exposes:
 - `GBFVLinearTransformationOps`: homomorphic evaluation of the precomputed linear transformations
   (`GBFVLinearTransformationPrepared`) with core's BSGS evaluator, through the extension point
   `GBFVLinearTransformationImpl` and its reference implementation in `reference`;
-- `GBFVModRaiseOps`: the mod raise of a ciphertext to an integer modulus `M`
-  (`GBFVModRaisePrepared`), its rounding to the grid `(1 / M) Z`, the core of the inner
-  product of bootstrapping, through the extension point `GBFVModRaiseImpl`, whose reference
-  in `reference` is two core products by the constants of the mod raise;
-- `GBFVInnerProductOps`: the inner product of bootstrapping, the mod raise to `p` or `p^2`
-  inside the sparse-secret encapsulation, through the extension point
-  `GBFVInnerProductImpl`, whose reference in `reference` composes the core key switch, on the
-  sparse-secret encapsulation keys, and the mod raise;
+- `GBFVModUpOps`: the mod up of a ciphertext to an integer modulus `M`
+  (`GBFVModRaisePrepared`), its rounding to the grid `(1 / M) Z`, the core of the mod raise
+  of bootstrapping, through the extension point `GBFVModUpImpl`, whose reference in
+  `reference` is two core products by the constants of the mod raise;
+- `GBFVModRaiseOps`: the mod raise of bootstrapping, named as CKKS names its own, the mod up
+  to `p` or `p^2` inside the sparse-secret encapsulation, through the extension point
+  `GBFVModRaiseImpl`, whose reference in `reference` composes the core key switch, on the
+  sparse-secret encapsulation keys, and the mod up;
 - `GBFVScaledTraceOps`: the scaled trace onto a subring, the trace divided by the degree of
   the extension, the division interleaved with the trace, through the extension point `GBFVScaledTraceImpl` and
   its reference implementation in `reference`;

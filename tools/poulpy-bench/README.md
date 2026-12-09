@@ -173,8 +173,8 @@ cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enabl
 bootstrapping at an `N = 2^14` parameter set of `poulpy-gbfv`, named by the marker `S`
 (`GBFVN14Base2K17Set`, or `GBFVN14Base2K47Set` on an NTT backend; ids end in `,params=` and the set's name), each without
 a schedule and on the schedule preset of the set (`schedule=off`, `schedule=on`), and each step of each on the input the
-bootstrapping computes for it (`step=stc2`, `step=inner_product`, ...): `gbfv_bootstrap`
-(`variant=ring`, `variant=field`), `gbfv_linear_transformation_eval`, `gbfv_inner_product`,
+bootstrapping computes for it (`step=stc2`, `step=mod_raise`, ...): `gbfv_bootstrap`
+(`variant=ring`, `variant=field`), `gbfv_linear_transformation_eval`, `gbfv_mod_raise`,
 `gbfv_scaled_trace_assign` and `gbfv_eval_poly`. A bootstrapping checks its first call
 decrypts to the expected slots and prints its noise budget before timing. It runs under
 `gbfv_criterion_config` (ten samples) from the `gbfv_bootstrapping` binary of every backend crate

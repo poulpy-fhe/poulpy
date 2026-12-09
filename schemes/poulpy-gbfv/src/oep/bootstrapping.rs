@@ -12,7 +12,7 @@ use crate::{
 
 /// Backend contract of [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps).
 ///
-/// The reference composes the modulus switch, the linear transformations, the inner product,
+/// The reference composes the modulus switch, the linear transformations, the mod raise,
 /// the scaled trace, the product by a plaintext and the polynomial evaluation through the
 /// selected backend;
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)

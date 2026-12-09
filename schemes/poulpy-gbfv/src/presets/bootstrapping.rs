@@ -7,7 +7,7 @@
 //! 1 bit, from the fixed source of the calibration tests, measured on 2026-12-09, with the lowest
 //! noise budget its secrets left without a schedule
 //! ([`GBFVBootstrappingPreset::worst_case_budget`]). The leading precision of each schedule is the
-//! floor of the calibration, the whole limbs covering the bits the inner product reads.
+//! floor of the calibration, the whole limbs covering the bits the mod raise reads.
 
 use anyhow::{Context, Result};
 use poulpy_core::{
@@ -86,7 +86,7 @@ pub struct GBFVBootstrappingPreset {
 impl GBFVBootstrappingPreset {
     /// The whole ring of degree `2^14` under `t = X^2048 - 4`, on 17-bit digits, which every
     /// backend takes at this degree at a failure probability of `2^-128`. The sparse ciphertext
-    /// of the inner product is 50 bits wide, as the mod raise to `p^2 ~ 2^32`
+    /// of the mod raise is 50 bits wide, as the mod up to `p^2 ~ 2^32`
     /// multiplies its error, about `2^-42`, and its key takes digits narrower than its guard, so
     /// that their key-switch noise stays below that of digits as wide as it.
     pub const N14_BASE2K_17: Self = Self {
@@ -264,7 +264,7 @@ impl GBFVBootstrappingPreset {
         self.base2k
     }
 
-    /// The precision of the sparse ciphertext of the inner product.
+    /// The precision of the sparse ciphertext of the mod raise.
     pub fn sparse_k(&self) -> TorusPrecision {
         TorusPrecision(self.sparse_k as u32)
     }
@@ -428,7 +428,7 @@ mod tests {
     use crate::bootstrapping::LutSymmetry;
 
     /// Each set keeps 128 bits of security at its key shapes, and its schedules stay within the
-    /// precision of its ciphertexts, above the bits the inner product reads.
+    /// precision of its ciphertexts, above the bits the mod raise reads.
     #[test]
     fn presets_are_secure_and_scheduled_within_their_precision() {
         for preset in [

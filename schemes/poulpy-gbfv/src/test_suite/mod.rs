@@ -102,13 +102,23 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_mod_raise() {
-                noise::mod_raise::test_gbfv_mod_raise(&module());
+            fn gbfv_mod_up() {
+                noise::mod_up::test_gbfv_mod_up(&module());
             }
 
             #[test]
-            fn gbfv_mod_raise_decrypts() {
-                noise::mod_raise::test_gbfv_mod_raise_decrypts(&module());
+            fn gbfv_mod_up_decrypts() {
+                noise::mod_up::test_gbfv_mod_up_decrypts(&module());
+            }
+
+            #[test]
+            fn gbfv_mod_up_rejects_invalid_operands() {
+                noise::mod_up::test_gbfv_mod_up_rejects_invalid_operands(&module());
+            }
+
+            #[test]
+            fn gbfv_mod_raise() {
+                noise::mod_raise::test_gbfv_mod_raise(&module());
             }
 
             #[test]
@@ -117,18 +127,8 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_inner_product() {
-                noise::inner_product::test_gbfv_inner_product(&module());
-            }
-
-            #[test]
-            fn gbfv_inner_product_rejects_invalid_operands() {
-                noise::inner_product::test_gbfv_inner_product_rejects_invalid_operands(&module());
-            }
-
-            #[test]
-            fn gbfv_inner_product_rejects_operands_its_mod_raise_refuses() {
-                noise::inner_product::test_gbfv_inner_product_rejects_operands_its_mod_raise_refuses(&module());
+            fn gbfv_mod_raise_rejects_operands_its_mod_up_refuses() {
+                noise::mod_raise::test_gbfv_mod_raise_rejects_operands_its_mod_up_refuses(&module());
             }
 
             #[test]

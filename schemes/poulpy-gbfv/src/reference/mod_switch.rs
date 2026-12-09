@@ -5,7 +5,7 @@
 //! rounded to the precision of the destination, its phase, and so the message `m / t`, kept up
 //! to that rounding. Switching to a lower precision makes the ciphertext cheaper to compute with
 //! while its noise stays above the rounding. The narrowing is the normalization at the
-//! destination's precision with which the GBFV automorphism and inner product narrow their
+//! destination's precision with which the GBFV automorphism and mod raise narrow their
 //! input, bit for bit.
 
 use anyhow::{Result, ensure};

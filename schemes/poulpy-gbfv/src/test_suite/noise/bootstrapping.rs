@@ -85,7 +85,7 @@ where
 /// encrypts random slots, bootstraps and decrypts them back, `lut[m]` for field bootstrapping.
 ///
 /// The ciphertexts have 323 bits of precision and every key under the dense secret at most 408,
-/// with 5 gadget digits; the sparse ciphertext of the inner product 51 bits and its key 68. The
+/// with 5 gadget digits; the sparse ciphertext of the mod raise 51 bits and its key 68. The
 /// encryption noise is core's, of deviation 3.2. The ciphertexts and every key are within the
 /// 128-bit bounds of their secrets, 424 bits for the dense secret and 77 for the sparse one, which
 /// the test validates against core's `RlweParams` table, as the CKKS presets do.
@@ -105,7 +105,7 @@ where
 /// increasing size, two bits at a time, until the result no longer decrypts to the expected
 /// slots. That threshold covers both what the next bootstrapping needs before its digit
 /// extraction (the leading SlotToCoeff stages) and the headroom that keeps the noise inside the
-/// domain the polynomial interpolates (`|e| <= K` after the inner product). The output budget
+/// domain the polynomial interpolates (`|e| <= K` after the mod raise). The output budget
 /// less the threshold is what computation may spend between two bootstraps, which the test
 /// prints and asserts positive.
 ///
@@ -410,13 +410,7 @@ where
         &mut keys.sparse_to_dense,
         module.glwe_switching_key_prepared_alloc_from_infos(&narrow),
     );
-    refused(
-        &boot,
-        &layout,
-        &ct,
-        0,
-        "the sparse-to-dense key does not cover the inner product",
-    );
+    refused(&boot, &layout, &ct, 0, "the sparse-to-dense key does not cover the mod raise");
     boot.keys.as_mut().unwrap().sparse_to_dense = full;
 
     refused(&boot, &layout, &ct, bytes - 1, "scratch below its query");
@@ -451,7 +445,7 @@ where
             let expected: Vec<GBFVBootstrappingStep> = match (four, &variant) {
                 (true, GBFVBootstrappingVariant::Ring { stc_first: false }) => vec![
                     SlotToCoeff(2),
-                    InnerProduct,
+                    ModRaise,
                     ScaledTrace,
                     CoeffToSlot(0),
                     CoeffToSlot(1),
@@ -464,15 +458,15 @@ where
                     SlotToCoeff(0),
                     SlotToCoeff(1),
                     SlotToCoeff(2),
-                    InnerProduct,
+                    ModRaise,
                     ScaledTrace,
                     CoeffToSlot(0),
                     CoeffToSlot(1),
                     CoeffToSlot(2),
                     Polynomial,
                 ],
-                (false, GBFVBootstrappingVariant::Ring { .. }) => vec![InnerProduct, ScaledTrace, CtsMultiplier, Polynomial],
-                (false, _) => vec![StcMultiplier, InnerProduct, ScaledTrace, CtsMultiplier, Polynomial],
+                (false, GBFVBootstrappingVariant::Ring { .. }) => vec![ModRaise, ScaledTrace, CtsMultiplier, Polynomial],
+                (false, _) => vec![StcMultiplier, ModRaise, ScaledTrace, CtsMultiplier, Polynomial],
             };
             let levels: GBFVBootstrappingLevels = boot.levels(preset);
             for scheduled in [false, true] {
@@ -521,7 +515,7 @@ where
 /// Bootstrapping with one slot, at small parameters: `t = X^32 - 2` of degree 16 and the setup
 /// in the subring of degree 16, so no SlotToCoeff or CoeffToSlot factor. Ring bootstrapping then
 /// multiplies by `beta^2` after the trace and field bootstrapping by the field multiplier before
-/// the inner product and by `beta` after the trace, with the multipliers
+/// the mod raise and by `beta` after the trace, with the multipliers
 /// the preparation holds. The result decrypts to the slot, `lut[m]` for field bootstrapping, and
 /// lives in the subring of degree 16.
 pub fn test_gbfv_bootstrap_one_slot<BE>(module: &Module<BE>)

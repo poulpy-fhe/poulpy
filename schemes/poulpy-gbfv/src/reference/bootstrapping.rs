@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        GBFVInnerProductOps, GBFVLinearTransformationOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
+        GBFVLinearTransformationOps, GBFVModRaiseOps, GBFVModSwitchOps, GBFVMulOps, GBFVPolynomialEvaluationOps,
         GBFVScaledTraceOps,
     },
     layouts::{
@@ -47,7 +47,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         A: GLWEInfos,
         Self: GBFVModSwitchOps<BE>
             + GBFVLinearTransformationOps<BE>
-            + GBFVInnerProductOps<BE>
+            + GBFVModRaiseOps<BE>
             + GBFVScaledTraceOps<BE>
             + GBFVMulOps<BE>
             + GBFVPolynomialEvaluationOps<BE>
@@ -67,7 +67,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// into the arena, the relabeling to `p`
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup
-    /// without any, the product by its multiplier), the inner product with the mod raise to `p^2`
+    /// without any, the product by its multiplier), the mod raise to `p^2`
     /// (ring) or `p` (field), the scaled trace in place, the CoeffToSlot stages (or the product
     /// by `beta^2`, `beta` for a field setup, without any), the switch to `t^2` (ring) or `t`
     /// (field), the modulus switch to `poly_k` when the precision differs, the polynomial
@@ -90,7 +90,7 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
         K: GBFVBootstrappingKeySource<BE>,
         Self: GBFVModSwitchOps<BE>
             + GBFVLinearTransformationOps<BE>
-            + GBFVInnerProductOps<BE>
+            + GBFVModRaiseOps<BE>
             + GBFVScaledTraceOps<BE>
             + GBFVMulOps<BE>
             + GBFVPolynomialEvaluationOps<BE>
@@ -112,9 +112,9 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingReference<BE> for Mod
 /// current ciphertext.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GBFVBootstrapPoint {
-    /// The input of the inner product, under `p`: the input switched to the leading precision,
-    /// after the SlotToCoeff stages before the inner product or the field multiplier.
-    InnerProductInput,
+    /// The input of the mod raise, under `p`: the input switched to the leading precision,
+    /// after the SlotToCoeff stages before the mod raise or the field multiplier.
+    ModRaiseInput,
     /// The output of the CoeffToSlot stage of this index, under the modulus of the mod raise.
     CoeffToSlot(usize),
     /// The input of the polynomial, at its precision and under its modulus, `t^2` or `t`.
@@ -164,7 +164,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>
@@ -198,7 +198,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64>,
     M: GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>
@@ -220,7 +220,7 @@ where
 /// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
 /// into a destination of the layout of `res_infos`, each step at the layouts it reads and writes on
 /// the setup's schedule: the switch of the input down to the leading precision, the SlotToCoeff
-/// stages before the inner product (or the field multiplier) at that precision, the inner product
+/// stages before the mod raise (or the field multiplier) at that precision, the mod raise
 /// from it to the setup's precision, the trace there, each CoeffToSlot stage from the precision of
 /// its input to its own (or the folded constant), the switch to the polynomial's precision when it
 /// differs, the polynomial and each deferred SlotToCoeff stage, the last step into the
@@ -237,7 +237,7 @@ where
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>,
@@ -264,7 +264,7 @@ where
     if let (true, Some(multiplier)) = (!ring && setup.stc_maps().is_empty(), setup.stc_multiplier()) {
         bytes = bytes.max(module.gbfv_mul_pt_tmp_bytes(&leading, &leading, multiplier));
     }
-    bytes = bytes.max(module.gbfv_inner_product_tmp_bytes(
+    bytes = bytes.max(module.gbfv_mod_raise_tmp_bytes(
         levels.sparse_k,
         &layout,
         &leading,
@@ -308,7 +308,7 @@ where
 }
 
 /// The keys of a bootstrapping its checks resolved, which its steps use as resolved: the
-/// encapsulation keys of the inner product.
+/// encapsulation keys of the mod raise.
 struct ResolvedKeys<'k, BE: Backend + 'k, K: GBFVBootstrappingKeySource<BE>> {
     dense_to_sparse: &'k K::SwitchingKey,
     sparse_to_dense: &'k K::SwitchingKey,
@@ -355,7 +355,7 @@ where
     );
     let sparse_k: TorusPrecision = levels.sparse_k;
     // The keys of every step: the automorphisms of the stages and of the trace, the tensor key of
-    // the polynomial evaluation and the encapsulation keys of the inner product. No step reads
+    // the polynomial evaluation and the encapsulation keys of the mod raise. No step reads
     // the input but its switch down to the leading precision, and none writes above the setup's
     // precision.
     let stages_k: TorusPrecision = layout.k;
@@ -372,7 +372,7 @@ where
     })?;
     let sparse_to_dense = keys
         .get_sparse_to_dense_key(inner_k)
-        .map_err(|e| anyhow::Error::new(e).context(format!("{op}: the sparse-to-dense key does not cover the inner product")))?;
+        .map_err(|e| anyhow::Error::new(e).context(format!("{op}: the sparse-to-dense key does not cover the mod raise")))?;
     check_keyswitch_key(op, &layout_at(res, sparse_k), dense_to_sparse, sparse_input_k)?;
     check_keyswitch_key(op, &layout_at(res, inner_k), sparse_to_dense, inner_k)?;
     ensure!(
@@ -393,7 +393,7 @@ where
 /// Bootstrapping on the setup's precision schedule, ring (`ring`) or field bootstrapping, each
 /// step at its precision: a copy of `a` switched down to
 /// `levels.leading_k`, which is switched to `p` (`a` is neither written nor relabeled), the
-/// SlotToCoeff stages before the inner product at that precision, the inner product and the
+/// SlotToCoeff stages before the mod raise at that precision, the mod raise and the
 /// trace at the setup's precision, each CoeffToSlot stage at its precision, the polynomial at
 /// `levels.poly_k` (its input switched to it if needed) and each deferred SlotToCoeff stage at
 /// its precision. The steps alternate between two ciphertexts carved at the setup's layout and
@@ -416,7 +416,7 @@ where
     M: ?Sized
         + GBFVModSwitchOps<BE>
         + GBFVLinearTransformationOps<BE>
-        + GBFVInnerProductOps<BE>
+        + GBFVModRaiseOps<BE>
         + GBFVScaledTraceOps<BE>
         + GBFVMulOps<BE>
         + GBFVPolynomialEvaluationOps<BE>,
@@ -499,7 +499,7 @@ where
     module.gbfv_mod_switch(&mut buf_a, a, &mut rest)?;
     assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
 
-    // SlotToCoeff before the inner product, or the field multiplier without any stage.
+    // SlotToCoeff before the mod raise, or the field multiplier without any stage.
     let deferred: usize = setup.stc_deferred();
     for map in &setup.stc_maps()[deferred..] {
         step!(levels.leading_k, false, |out, inp| module
@@ -509,10 +509,10 @@ where
         let multiplier = setup.stc_multiplier().expect("checked by the caller");
         assign!(|cur| module.gbfv_mul_pt_assign(cur, multiplier, &mut rest));
     }
-    observe!(GBFVBootstrapPoint::InnerProductInput);
+    observe!(GBFVBootstrapPoint::ModRaiseInput);
 
-    // Inner product and trace, at the setup's precision.
-    step!(layout.k, false, |out, inp| module.gbfv_inner_product(
+    // Mod raise and trace, at the setup's precision.
+    step!(layout.k, false, |out, inp| module.gbfv_mod_raise(
         levels.sparse_k,
         out,
         inp,

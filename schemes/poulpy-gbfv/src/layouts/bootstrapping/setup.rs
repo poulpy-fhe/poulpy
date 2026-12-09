@@ -99,25 +99,25 @@ pub struct GBFVBootstrappingParams {
 
 /// A precision schedule for bootstrapping, the torus counterpart of the modulus switches of a
 /// leveled scheme: the precision each step writes its result at, below the precision `k` of the
-/// ciphertexts the setup is prepared for, which the inner product and the scaled trace keep.
+/// ciphertexts the setup is prepared for, which the mod raise and the scaled trace keep.
 ///
 /// A ciphertext keeps its noise budget at any precision above its noise plus the rounding of a
 /// switch, about `2^-k` times the norm of the secret, and every operation on fewer limbs costs
 /// less, a key switch included: it reads fewer limbs and gadget digits of the same keys. Each
 /// precision is therefore best set a few bits above the noise of the step's result, which grows
-/// from the inner product on. [`GBFVBootstrappingSetup::prepare`] takes a schedule:
+/// from the mod raise on. [`GBFVBootstrappingSetup::prepare`] takes a schedule:
 /// [`GBFVBootstrappingSetup::full_levels`], every step at the precision `k` with no drop, or one
 /// [`GBFVBootstrappingSetup::calibrate_levels`] measures during the precomputation from the setup
 /// prepared on the full schedule, or any schedule of the caller's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingLevels {
-    /// The precision of the sparse ciphertext of the inner product, of modulus `2^sparse_k`: it
-    /// must exceed `log2(M)`, `M` the modulus the inner product rounds to, with
+    /// The precision of the sparse ciphertext of the mod raise, of modulus `2^sparse_k`: it
+    /// must exceed `log2(M)`, `M` the modulus the mod raise rounds to, with
     /// the margin of the error of the sparse ciphertext, and the `dense_to_sparse` key covers it.
     pub sparse_k: TorusPrecision,
     /// The precision the input is switched down to first, at which the SlotToCoeff stages
-    /// before the inner product run: the switch to `2^sparse_k`, moved before them. The inner
-    /// product reads only `sparse_k` bits of its input.
+    /// before the mod raise run: the switch to `2^sparse_k`, moved before them. The mod
+    /// raise reads only `sparse_k` bits of its input.
     pub leading_k: TorusPrecision,
     /// The precision of the output of each CoeffToSlot stage, in evaluation order.
     pub cts_k: Vec<TorusPrecision>,
@@ -445,7 +445,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     }
 
     /// The schedule of every step at the precision `k`, with no drop, the sparse ciphertext of
-    /// the inner product at the precision `sparse_k`: the setup [`Self::calibrate_levels`]
+    /// the mod raise at the precision `sparse_k`: the setup [`Self::calibrate_levels`]
     /// calibrates from, and the bootstrapping at full precision.
     pub fn full_levels(&self, k: TorusPrecision, sparse_k: TorusPrecision) -> GBFVBootstrappingLevels {
         GBFVBootstrappingLevels {
@@ -613,8 +613,8 @@ where
     /// [`gbfv_polynomial_prepare_host`](crate::api::GBFVPolynomialPreparedFactory::gbfv_polynomial_prepare_host)
     /// and the drop `levels.poly_level_drop`, `el` at its degree, each unfolded constant as the
     /// multiplier of the ciphertexts under its modulus (see
-    /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the mod raise of the inner product
-    /// (`p^2` for ring bootstrapping, `p` for field bootstrapping) and the Galois elements of
+    /// [`GBFVBootstrappingSetupPrepared::cts_multiplier`]), the mod raise
+    /// (to `p^2` for ring bootstrapping, `p` for field bootstrapping) and the Galois elements of
     /// [`Self::galois_elements`].
     ///
     /// # Errors
@@ -737,7 +737,7 @@ where
 }
 
 /// A [`GBFVBootstrappingSetup`] prepared for the ciphertexts of one layout: the stages, the
-/// polynomial and its plaintext modulus on the backend, and the mod raise of the inner product,
+/// polynomial and its plaintext modulus on the backend, and the mod raise,
 /// with the moduli, shared with the setup, and the Galois elements of the automorphism keys
 /// the bootstrapping needs at that degree.
 pub struct GBFVBootstrappingSetupPrepared<BE: GBFVEncodingImpl> {
@@ -785,8 +785,8 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetupPrepared<BE> {
         &self.params
     }
 
-    /// The layout of the ciphertexts the setup is prepared for, at whose precision the inner
-    /// product and the scaled trace run.
+    /// The layout of the ciphertexts the setup is prepared for, at whose precision the mod
+    /// raise and the scaled trace run.
     pub fn layout(&self) -> &GLWELayout {
         &self.layout
     }
@@ -802,7 +802,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetupPrepared<BE> {
         self.nb_slots
     }
 
-    /// The mod raise of the inner product, to `p^2` for ring bootstrapping, `p` for field
+    /// The mod raise, to `p^2` for ring bootstrapping, `p` for field
     /// bootstrapping.
     pub fn mod_raise(&self) -> &GBFVModRaisePrepared<BE> {
         &self.mod_raise

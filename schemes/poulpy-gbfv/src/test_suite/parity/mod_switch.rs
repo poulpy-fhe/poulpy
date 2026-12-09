@@ -7,8 +7,8 @@ use crate::{
     layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus},
     oep::GBFVModSwitchImpl,
     test_suite::helpers::{
-        BASE2K, HostCiphertext, encoding::binomial_modulus, encryption::CiphertextState, mod_raise::ModRaiseTestOps,
-        mod_switch::ModSwitchTestOps,
+        BASE2K, HostCiphertext, encoding::binomial_modulus, encryption::CiphertextState, mod_switch::ModSwitchTestOps,
+        mod_up::ModUpTestOps,
     },
 };
 
