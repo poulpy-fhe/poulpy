@@ -231,13 +231,18 @@ impl Noise {
     /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff, and the
     /// rounding's, `(4^bits + 2) / 12`, is that of the residue it drops when that residue is uniform modulo `2^bits`.
     pub fn variance(self) -> f64 {
+        // `4^bits / 16` from its biased exponent `2 bits - 4 + 1023`, exact where `exp2` and `powi`
+        // promise no exactness (Miri perturbs them). Dividing by 16 before the last factor keeps
+        // widths such as 512 bits finite whenever the final f64 fits.
+        let pow4_over_16 = |bits: usize| match bits.checked_mul(2) {
+            Some(twice) if twice < 1028 => f64::from_bits(((twice + 1019) as u64) << 52),
+            _ => f64::INFINITY,
+        };
         match self {
             Self::Gaussian { sigma } => sigma * sigma,
-            // Divide before the last power of two so widths such as 512 bits
-            // keep a finite variance whenever the final f64 fits.
-            Self::Uniform { bits } => (2.0 * bits as f64 - 4.0).exp2() * (16.0 / 12.0) - 1.0 / 12.0,
+            Self::Uniform { bits } => pow4_over_16(bits) * (16.0 / 12.0) - 1.0 / 12.0,
             Self::CenteredBinomial { eta } => eta as f64 / 2.0,
-            Self::Rounding { bits } => (2.0 * bits as f64 - 4.0).exp2() * (16.0 / 12.0) + 1.0 / 6.0,
+            Self::Rounding { bits } => pow4_over_16(bits) * (16.0 / 12.0) + 1.0 / 6.0,
         }
     }
 
