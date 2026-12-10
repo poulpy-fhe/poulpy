@@ -22,23 +22,6 @@ pub trait GBFVResiduesInfos {
     fn limbs(&self) -> usize;
 }
 
-/// The shape of a [`GBFVResidues`]: `n` residues of `limbs` words.
-#[derive(PartialEq, Eq, Copy, Clone, Debug)]
-pub struct GBFVResiduesLayout {
-    pub n: usize,
-    pub limbs: usize,
-}
-
-impl GBFVResiduesInfos for GBFVResiduesLayout {
-    fn n(&self) -> usize {
-        self.n
-    }
-
-    fn limbs(&self) -> usize {
-        self.limbs
-    }
-}
-
 /// `n` slot values modulo `q` in backend storage, `limbs` little-endian 64-bit words each.
 ///
 /// Allocated by [`GBFVResiduesAlloc`], zero, or carved from a [`ScratchArena`] with
@@ -160,15 +143,6 @@ pub trait GBFVResiduesAlloc<BE: Backend> {
             limbs,
         )
     }
-
-    /// Allocates the zero residues of the shape of `infos`.
-    ///
-    /// # Panics
-    ///
-    /// When the size overflows `usize`.
-    fn gbfv_residues_alloc_from_infos<A: GBFVResiduesInfos>(&self, infos: &A) -> GBFVResiduesOwned<BE> {
-        self.gbfv_residues_alloc(infos.n(), infos.limbs())
-    }
 }
 
 impl<BE: Backend> GBFVResiduesAlloc<BE> for Module<BE> {}
@@ -182,15 +156,6 @@ pub trait GBFVResiduesBytesOf<BE: Backend> {
     /// When the size overflows `usize`.
     fn gbfv_residues_bytes_of(&self, n: usize, limbs: usize) -> usize {
         GBFVResidues::<BE::OwnedBuf>::bytes_of(n, limbs)
-    }
-
-    /// Bytes of the residues of the shape of `infos`.
-    ///
-    /// # Panics
-    ///
-    /// When the size overflows `usize`.
-    fn gbfv_residues_bytes_of_from_infos<A: GBFVResiduesInfos>(&self, infos: &A) -> usize {
-        self.gbfv_residues_bytes_of(infos.n(), infos.limbs())
     }
 }
 
@@ -336,10 +301,9 @@ mod tests {
     #[test]
     fn allocation_is_zero_and_its_views_carry_it() {
         let module: Module<HostBytesBackend> = Module::new(8);
-        let layout: GBFVResiduesLayout = GBFVResiduesLayout { n: 4, limbs: 3 };
-        let mut residues: GBFVResiduesOwned<HostBytesBackend> = module.gbfv_residues_alloc_from_infos(&layout);
+        let mut residues: GBFVResiduesOwned<HostBytesBackend> = module.gbfv_residues_alloc(4, 3);
         assert_eq!((residues.n(), residues.limbs()), (4, 3));
-        assert!(residues.data().len() >= module.gbfv_residues_bytes_of_from_infos(&layout));
+        assert!(residues.data().len() >= module.gbfv_residues_bytes_of(4, 3));
         assert!(residues.data().iter().all(|&b| b == 0), "a fresh allocation is not zero");
         let top: UBig = (UBig::ONE << 192) - UBig::ONE;
         GBFVResidues::<&mut [u8]>::write_residue(
