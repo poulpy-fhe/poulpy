@@ -441,6 +441,23 @@ pub unsafe trait GLWETensoringImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// The columns of a sum of prepared products at once: `diag` and `cross` receive what
+    /// [`Self::glwe_mul_columns`] gives for the first pair with those of every later pair added in the transform domain,
+    /// bit for bit. Returns `false`, writing nothing, when the backend has no such form for these pairs, and the caller
+    /// then forms them pair by pair; the default has none. Within the scratch of [`Self::glwe_mul_relinearize_sum`].
+    #[allow(clippy::type_complexity)]
+    fn glwe_mul_columns_sum(
+        module: &Module<Self>,
+        cnv_offset_hi: usize,
+        diag: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        cross: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        pairs: &[(CnvPVecLBackendRef<'_, Self, Rg>, CnvPVecRBackendRef<'_, Self, Rg>)],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> bool {
+        let _ = (module, cnv_offset_hi, diag, cross, pairs, scratch);
+        false
+    }
+
     /// Scratch bound of [`Self::glwe_mul_relinearize_sum`], whatever the number of pairs; may report less than the
     /// reference, never less than the body takes.
     fn glwe_mul_relinearize_sum_tmp_bytes<R, B>(

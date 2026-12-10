@@ -15,8 +15,8 @@ use crate::{
     NTT4x30Gpu,
     module::handle,
     ntt4x30::{
-        DftColumn, DftTerm, Substitution, combine, convolution, convolution_pairwise, convolution_sum, convolution_tensor,
-        forward,
+        DftColumn, DftTerm, Substitution, TensorPair, combine, convolution, convolution_pairwise, convolution_sum,
+        convolution_tensor, convolution_tensor_sum, convolution_tensor_sum_fits, forward,
     },
     runtime::GpuRuntime,
     znx::{Term, convolution_by_const, lincomb},
@@ -78,6 +78,50 @@ pub(crate) fn glwe_mul_columns<RT: GpuRuntime, R: Ring>(
         &b1,
         cnv_offset,
     );
+}
+
+/// [`glwe_mul_columns`] of every pair, summed into `diag` and `cross` in
+/// launches of several pairs, when the pairs share one shape: `false`, with
+/// nothing written, when they do not.
+// The body of the core hook `GLWETensoringImpl::glwe_mul_columns_sum`.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+#[allow(clippy::type_complexity)]
+pub(crate) fn glwe_mul_columns_sum<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cnv_offset: usize,
+    diag: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    cross: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    pairs: &[(
+        CnvPVecLBackendRef<'_, NTT4x30Gpu<RT>, R>,
+        CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
+    )],
+) -> bool {
+    let column = |column: Option<DftColumn>| column.expect("glwe_mul_columns_sum: an operand holds no storage");
+    for (a, b) in pairs {
+        check_mul_columns(module, diag, cross, a, b);
+    }
+    let columns: Vec<TensorPair> = pairs
+        .iter()
+        .map(|(a, b)| {
+            [
+                column(cnv_left_column(a, 0)),
+                column(cnv_left_column(a, 1)),
+                column(cnv_right_column(b, 0)),
+                column(cnv_right_column(b, 1)),
+            ]
+        })
+        .collect();
+    if !convolution_tensor_sum_fits(&columns) {
+        return false;
+    }
+    convolution_tensor_sum::<RT>(
+        &column(dft_column_mut(diag, 0)),
+        &column(dft_column_mut(diag, 1)),
+        &column(dft_column_mut(cross, 0)),
+        &columns,
+        cnv_offset,
+    );
+    true
 }
 
 /// The checks of `cnv_pvec_self_prepare`, then its left form alone, `None` when

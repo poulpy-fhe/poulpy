@@ -1031,6 +1031,21 @@ macro_rules! impl_tensoring {
                 crate::hal_impl::glwe_mul_columns(module, cnv_offset_hi, diag, cross, a, b, false)
             }
 
+            // The pairs of a sum come in launches of several pairs, each adding to the columns.
+            fn glwe_mul_columns_sum(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset_hi: usize,
+                diag: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                cross: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                pairs: &[(
+                    ::poulpy_hal::layouts::CnvPVecLBackendRef<'_, $be, $ring>,
+                    ::poulpy_hal::layouts::CnvPVecRBackendRef<'_, $be, $ring>,
+                )],
+                _scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) -> bool {
+                crate::hal_impl::glwe_mul_columns_sum(module, cnv_offset_hi, diag, cross, pairs)
+            }
+
             fn glwe_mul_relinearize_sum_tmp_bytes<R, B>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,

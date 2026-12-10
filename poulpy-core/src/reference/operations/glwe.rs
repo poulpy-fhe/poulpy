@@ -2210,7 +2210,7 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
     res_k: TorusPrecision,
     left: MulLeft<'_, A, AP>,
     right: MulRight<'_, B, BP>,
-    rest: MulRest<'_, '_, '_, A, B, AP, BP>,
+    mut rest: MulRest<'_, '_, '_, A, B, AP, BP>,
     tsk: &H,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -2385,7 +2385,21 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
     // `diag` holds d0 = a0 * b0 and d2 = a1 * b1, `cross` holds d1.
     let (mut diag, scratch) = scratch.take_vec_znx_dft_scratch(n, 2, dft_size);
     let (mut cross, mut scratch) = scratch.take_vec_znx_dft_scratch(n, 1, dft_size);
-    {
+    // The prepared pairs after the first, which the backend may form with it at once.
+    let mut later: Vec<(&AP, &BP)> = Vec::new();
+    let mut fused = false;
+    if let MulRest::Pairs { pairs, .. } = &mut rest {
+        later.extend(&mut **pairs);
+        if let (MulLeft::Prepared { prep: a, .. }, MulRight::Prepared { prep: b, .. }) = (&left, &right)
+            && !later.is_empty()
+        {
+            let all: Vec<_> = std::iter::once((a.to_backend_ref(), b.to_backend_ref()))
+                .chain(later.iter().map(|(a, b)| (a.to_backend_ref(), b.to_backend_ref())))
+                .collect();
+            fused = BE::glwe_mul_columns_sum(module, cnv_offset_hi, &mut diag, &mut cross, &all, &mut scratch.borrow());
+        }
+    }
+    if !fused {
         let a_prep = match &left {
             MulLeft::Prepared { prep, .. } => prep.to_backend_ref(),
             _ => a_prep.to_backend_ref(),
@@ -2445,9 +2459,11 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
                 add_columns!(&a_prep.to_backend_ref(), &b_prep.to_backend_ref());
             }
         }
-        MulRest::Pairs { pairs, .. } => {
-            for (a, b) in pairs {
-                add_columns!(&a.to_backend_ref(), &b.to_backend_ref());
+        MulRest::Pairs { .. } => {
+            if !fused {
+                for (a, b) in &later {
+                    add_columns!(&a.to_backend_ref(), &b.to_backend_ref());
+                }
             }
         }
     }
