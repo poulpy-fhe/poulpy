@@ -3522,7 +3522,6 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
- "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-hal",
  "rand_chacha 0.10.0",

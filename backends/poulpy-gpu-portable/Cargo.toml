@@ -40,8 +40,6 @@ pollster = {workspace = true}
 [dev-dependencies]
 # Shared test helpers and the portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-blas"]}
-# The scalar oracle the transform parity test compares the device with, and its core compositions.
-poulpy-cpu-oracle = {workspace = true, features = ["enable-core"]}
 poulpy-core = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
