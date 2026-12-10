@@ -17,9 +17,9 @@
 //! limbs once into registers, then walks the matrix limbs once for every
 //! output column and computes each result limb whole: limb `j` reads matrix
 //! limbs `j + limb_offset .. j + limb_offset + dsize` of every lane
-//! `(row, input column)`, so the thread keeps, per lane, a window of the last
-//! matrix words it loaded, some ahead of the limbs that read them (see
-//! [`product_inverse_kernel`]). Each matrix element is read exactly once.
+//! `(row, input column)`, so the thread keeps, per lane, a window of the
+//! matrix words those limbs read, some loaded ahead of them (see
+//! [`product_inverse_kernel`]). Each matrix element is loaded once.
 //! Accumulators are `u64` sums of products of canonical residues, folded every
 //! [`FOLD_TERMS`] terms.
 //!
@@ -181,12 +181,13 @@ fn refresh(xs: &Sequence<u32>, jb: u32, #[comptime] count: u32) -> Sequence<u32>
 }
 
 /// Result limb `j` of source `s` before its reduction, at step `ts` of an iteration of the walk
-/// (see [`product_inverse_kernel`]): matrix limb `h` of the window is in slot `h mod slots`, and
-/// a slot past the matrix holds zero (see [`key_word`]).
+/// (see [`product_inverse_kernel`]): matrix limb `j - ts + p` of lane `l` is in cell
+/// `l * cells + p` of the window, and a cell past the matrix holds zero (see [`key_word`]).
 ///
 /// Unchecked, every digit contributes. Checked, digit `di >= 1` contributes while
 /// `j + dropped - di`, `dropped = dsize - product_limbs`, stays below `key_size` (see
-/// [`digit_product`]).
+/// [`digit_product`]): its matrix words are selected to zero past that, not branched around,
+/// so that the products stay one block.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 fn limb_sum(
@@ -197,7 +198,7 @@ fn limb_sum(
     dropped: u32,
     r: u32,
     #[comptime] t: Terms,
-    #[comptime] slots: u32,
+    #[comptime] cells: u32,
     #[comptime] s: u32,
     #[comptime] ts: u32,
     #[comptime] checked: bool,
@@ -222,12 +223,13 @@ fn limb_sum(
                 let x = *xs.index(comptime!(
                     ((s * t.limbs + dsize - 1 - di + row * dsize) * cols_in + col) as usize
                 ));
-                let kw = window
-                    .index(comptime!(((row * cols_in + col) * slots + (ts + di) % slots) as usize))
+                let mut kw = window
+                    .index(comptime!(((row * cols_in + col) * cells + ts + di) as usize))
                     .read();
-                if live {
-                    acc += u64::cast_from(x) * u64::cast_from(kw);
+                if comptime!(checked && di > 0) {
+                    kw = select(live, kw, 0u32);
                 }
+                acc += u64::cast_from(x) * u64::cast_from(kw);
             }
         }
     }
@@ -292,6 +294,7 @@ fn product_kernel(
         let rows = comptime!(t.rows());
         let m = k.sources;
         let slots = k.slots;
+        let cells = comptime!(k.cells());
 
         // Where the thread stores: its own word, or the word whose slot the
         // automorphism reads this one from.
@@ -334,7 +337,7 @@ fn product_kernel(
         // Slot `p` of lane `(row, col)` is cell `(row * cols_in + col) * slots + p`.
         let mut window = Sequence::<RuntimeCell<u32>>::new();
         #[unroll]
-        for _ in 0..comptime!(rows * t.cols_in * k.slots) {
+        for _ in 0..comptime!(rows * t.cols_in * k.cells()) {
             window.push(RuntimeCell::<u32>::new(0u32));
         }
 
@@ -347,7 +350,7 @@ fn product_kernel(
                     #[unroll]
                     for p in 0..slots {
                         window
-                            .index(comptime!(((row * cols_in + col) * slots + p) as usize))
+                            .index(comptime!(((row * cols_in + col) * cells + p) as usize))
                             .store(key_word(
                                 key,
                                 lane,
@@ -364,73 +367,86 @@ fn product_kernel(
             let mut jb = 0u32;
             while jb < first {
                 let xr = refresh(&xs, jb, comptime!(m * t.limbs * t.cols_in));
-                // See `product_inverse_kernel`: a span whose limbs all take every digit, with at most
-                // its look-ahead of limbs past the result, runs straight.
-                let straight = min(jb + k.span, first) <= edge && jb + k.span <= first + comptime!(k.slots - t.dsize);
+                // See `product_inverse_kernel`: a span whose limbs all take every digit runs straight.
+                let straight = min(jb + k.span, first) <= edge;
                 #[unroll]
                 for version in 0..2u32 {
                     let checked = comptime!(version == 1);
-                    let mut run = straight;
-                    if comptime!(checked) {
-                        run = !straight;
-                    }
-                    if run {
-                        #[unroll]
-                        for ts in 0..k.span {
-                            let j = jb + ts;
-                            let mut wanted = true;
+                    if comptime!(if checked { k.checked } else { k.straight }) {
+                        let mut run = true;
+                        if comptime!(k.straight && k.checked) {
+                            run = straight;
                             if comptime!(checked) {
-                                wanted = j < first;
+                                run = !straight;
                             }
-                            if wanted {
+                        }
+                        if run {
+                            #[unroll]
+                            for ts in 0..k.span {
+                                let j = jb + ts;
+                                let mut wanted = true;
+                                if comptime!(checked) {
+                                    wanted = j < first;
+                                }
+                                if wanted {
+                                    #[unroll]
+                                    for s in 0..m {
+                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let mut value = barrett60(fold64(acc, r), q, mu);
+                                        if j < first {
+                                            if comptime!(t.addend & 1 == 1) {
+                                                if d == 0u32 && j < add0_size {
+                                                    let add_base = pick4(add0_base0, add0_base1, add0_base2, add0_base3, s);
+                                                    let sum = value + add0[(add_base + j * add0_stride + word) as usize];
+                                                    value = min(sum, sum - q);
+                                                }
+                                            }
+                                            if comptime!(t.addend >> 1 & 1 == 1) {
+                                                if d == 1u32 && j < add1_size {
+                                                    let sum = value + add1[(add1_base + j * add1_stride + word) as usize];
+                                                    value = min(sum, sum - q);
+                                                }
+                                            }
+                                            let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                                            let index = res_base + ((j * comptime!(t.cols_out) + d) << log_block) + out;
+                                            if accumulate {
+                                                let sum = value + res[index as usize];
+                                                value = min(sum, sum - q);
+                                            }
+                                            res[index as usize] = value;
+                                        }
+                                    }
+                                }
+                                // The window takes matrix limb `j + slots`, which the limbs from `j + 1` on read.
                                 #[unroll]
-                                for s in 0..m {
-                                    let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, slots, s, ts, checked);
-                                    let mut value = barrett60(fold64(acc, r), q, mu);
-                                    if j < first {
-                                        if comptime!(t.addend & 1 == 1) {
-                                            if d == 0u32 && j < add0_size {
-                                                let add_base = pick4(add0_base0, add0_base1, add0_base2, add0_base3, s);
-                                                let sum = value + add0[(add_base + j * add0_stride + word) as usize];
-                                                value = min(sum, sum - q);
-                                            }
-                                        }
-                                        if comptime!(t.addend >> 1 & 1 == 1) {
-                                            if d == 1u32 && j < add1_size {
-                                                let sum = value + add1[(add1_base + j * add1_stride + word) as usize];
-                                                value = min(sum, sum - q);
-                                            }
-                                        }
-                                        let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-                                        let index = res_base + ((j * comptime!(t.cols_out) + d) << log_block) + out;
-                                        if accumulate {
-                                            let sum = value + res[index as usize];
-                                            value = min(sum, sum - q);
-                                        }
-                                        res[index as usize] = value;
+                                for row in 0..rows {
+                                    #[unroll]
+                                    for col in 0..cols_in {
+                                        window
+                                            .index(comptime!(((row * cols_in + col) * cells + slots + ts) as usize))
+                                            .store(key_word(
+                                                key,
+                                                lane,
+                                                limb_offset + j + slots,
+                                                key_size,
+                                                key_end,
+                                                log_block,
+                                                comptime!(row * cols_in + col),
+                                                t.cols_out,
+                                            ));
                                     }
                                 }
                             }
-                            // No later limb reads matrix limb `j`: its slot takes limb `j + slots`.
-                            #[unroll]
-                            for row in 0..rows {
-                                #[unroll]
-                                for col in 0..cols_in {
-                                    window
-                                        .index(comptime!(((row * cols_in + col) * slots + ts % slots) as usize))
-                                        .store(key_word(
-                                            key,
-                                            lane,
-                                            limb_offset + j + slots,
-                                            key_size,
-                                            key_end,
-                                            log_block,
-                                            comptime!(row * cols_in + col),
-                                            t.cols_out,
-                                        ));
-                                }
-                            }
                         }
+                    }
+                }
+                // The window moves on `span` limbs: cell `p` takes the word of cell `p + span`.
+                #[unroll]
+                for lane_cells in 0..comptime!(rows * t.cols_in) {
+                    #[unroll]
+                    for p in 0..slots {
+                        let kept = window.index(comptime!((lane_cells * cells + p + k.span) as usize)).read();
+                        window.index(comptime!((lane_cells * cells + p) as usize)).store(kept);
                     }
                 }
                 jb += k.span;
@@ -559,7 +575,9 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
     let (mul, shift) = tail.automorphism.map_or((1, 1), Substitution::scatter);
     let units = block;
     let first = res.size.min(pmat.size - limb_offset);
-    let walk = Walk::new(&terms, 1, false).bound(limb_offset + first + dsize - 1, pmat.size);
+    let walk = Walk::new(&terms, 1, false)
+        .bound(limb_offset + first + dsize - 1, pmat.size)
+        .copies(first, pmat.size, dsize, product_limbs);
     let key_limbs = pmat.size.min(res.size + dsize - 1);
     let words = limbs * pmat.cols_in
         + pmat.cols_out * (terms.rows() as usize * pmat.cols_in * key_limbs + res.size * (1 + accumulate as usize))
@@ -693,7 +711,9 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
     let key_limbs = pmat.size.min(res[0].size + dsize - 1);
     let words = pmat.cols_out * terms.rows() as usize * pmat.cols_in * key_limbs
         + m * (limbs * pmat.cols_in + pmat.cols_out * res[0].size * (1 + accumulate as usize) + add_size);
-    let walk = Walk::new(&terms, narrow(m), false).bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size);
+    let walk = Walk::new(&terms, narrow(m), false)
+        .bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(res[0].size.min(pmat.size), pmat.size, dsize, product_limbs);
     // No addend on output column 1: the sources stand in for it.
     launch!(
         RT, if accumulate { Label::VmpDigitProductsAdd } else { Label::VmpDigitProducts }, block * 4 * words, product_kernel, (block, RT::GROUP, RT::GROUP);
@@ -758,18 +778,33 @@ const PASS_TILES: u32 = 4;
 /// rows (n = 2^16, 24 limbs into 26).
 const AHEAD_LOADS: u32 = 4;
 
+/// Result limbs one iteration of a product walk unrolls, for one source and for several, before
+/// its window moves on. A walk that unrolls whole cycles of its window moves no word between
+/// registers, but its code grows with the digit size and the sources, and compiling it took
+/// the time of hundreds of bootstraps.
+///
+/// Measured on CUDA (CubeCL 0.11.3, the driver's cache off) against whole cycles of the window, up
+/// to 28 limbs per iteration: the first `n16_d35_k733_p20_s2c` bootstrap of a process (n = 2^16)
+/// in 10.3 s against 21.1 s (8.8 s for the former kernel), and the bootstraps after it in 47.5 ms
+/// against 47.5 ms (medians of 23, two runs each). The fused product of four sources at digit size
+/// 24 (one row, 24 limbs into 26) compiled in 0.35 s against 15.1 s and ran in 0.63 ms against
+/// 0.73 ms; at digit size 8 (3 rows, 24 limbs into 26), 0.35 s against 3.0 s and 0.68 ms against
+/// 0.77 ms.
+const SPAN_LIMBS: u32 = 4;
+const SPAN_LIMBS_MANY: u32 = 2;
+
 /// How a product walks the matrix, fixed at compile time.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Walk {
     /// Sources against the matrix.
     sources: u32,
-    /// Slots of the window of one lane `(row, input column)`: the digit size and the limbs
-    /// loaded ahead.
+    /// Matrix words of one lane `(row, input column)` the window holds when an iteration starts:
+    /// the digit size and the limbs loaded ahead.
     slots: u32,
     /// Result limbs of one output column per pass through the inverse stages; 1 without them.
     steps: u32,
-    /// Result limbs one iteration of the walk unrolls: a multiple of `slots` and of `steps`, so
-    /// that the slot of every matrix word and the tile of every result are known at compile time.
+    /// Result limbs one iteration of the walk unrolls (see [`SPAN_LIMBS`]): a multiple of `steps`,
+    /// so that the tile of every result is known at compile time.
     span: u32,
     /// Whether the products of the result read fewer matrix limbs than the matrix has, so that
     /// the loads stop at the last limb they read, `key_end`: the window takes the limbs from
@@ -784,6 +819,9 @@ struct Walk {
     /// bound in every launch cost 218 against 213 us at digit size 8, 24 limbs into 26, where the
     /// products read the whole matrix: hence a flag the launch sets.
     bounded: bool,
+    /// Whether the walk emits its straight copy, its checked copy, or both (see [`Walk::copies`]).
+    straight: bool,
+    checked: bool,
 }
 
 impl Walk {
@@ -798,21 +836,32 @@ impl Walk {
             u32::from(passes && t.dsize == 1)
         };
         let steps = if passes { (PASS_TILES / sources).max(1) } else { 1 };
-        let mut slots = t.dsize + ahead;
-        if steps <= slots {
-            slots = slots.next_multiple_of(steps);
-        }
-        let (mut x, mut y) = (slots, steps);
-        while y != 0 {
-            (x, y) = (y, x % y);
-        }
+        let span = if sources == 1 { SPAN_LIMBS } else { SPAN_LIMBS_MANY };
         Self {
             sources,
-            slots,
+            slots: t.dsize + ahead,
             steps,
-            span: slots / x * steps,
+            span: span.next_multiple_of(steps),
             bounded: false,
+            straight: true,
+            checked: true,
         }
+    }
+
+    /// Window cells of one lane: the words of `slots`, and one more for each limb of an iteration.
+    fn cells(&self) -> u32 {
+        self.slots + self.span
+    }
+
+    /// The walk emitting the copies a launch of `filled` result limbs runs: the straight one while
+    /// its spans end at or below `edge`, where the last digit stops contributing (see
+    /// [`product_inverse_kernel`]), and the checked one for a span past it. One copy alone needs
+    /// no test between them.
+    fn copies(mut self, filled: usize, key_size: usize, dsize: usize, product_limbs: usize) -> Self {
+        let edge = (key_size + 1 + product_limbs.min(dsize)).saturating_sub(dsize);
+        self.straight = (self.span as usize).min(filled) <= edge;
+        self.checked = filled > edge;
+        self
     }
 
     /// The walk with its loads bounded when the products of the result read the matrix limbs
@@ -841,11 +890,12 @@ impl Walk {
 ///
 /// A thread computes the result limbs at its own point one output column after the other, each
 /// limb whole: limb `j` reads key limbs `j .. j + dsize` of every lane `(row, input column)`, and
-/// the thread keeps, per lane, a window of `slots` key words, those limbs and the next
-/// `slots - dsize`, loaded ahead of the limbs that read them. The walk unrolls `span` limbs per
-/// iteration, so that key limb `h` sits in slot `h mod slots` at an index fixed at compile time:
-/// no word moves between registers, and the products hold the source limbs, the window and one
-/// accumulator. Every `steps` limbs, the workgroup passes the results of those limbs of every
+/// the thread keeps, per lane, a window of the key words of the limbs of one iteration of the
+/// walk: `slots` words from its first limb on, those it reads and the next `slots - dsize`, loaded
+/// ahead of the limbs that read them, then one more for each of its `span` limbs. Every word sits
+/// at an index fixed at compile time, and the products hold the source limbs, the window and one
+/// accumulator. After an iteration the window moves `span` limbs on, `slots` words per lane
+/// (see [`SPAN_LIMBS`]). Every `steps` limbs, the workgroup passes the results of those limbs of every
 /// source through shared memory, one barrier per stage, and stores the lanes the inverse launch
 /// would have stored.
 #[cube(launch_unchecked)]
@@ -888,6 +938,7 @@ fn product_inverse_kernel(
     let rows = comptime!(t.rows());
     let m = k.sources;
     let slots = k.slots;
+    let cells = comptime!(k.cells());
     let steps = k.steps;
     let tiles = comptime!(k.steps * k.sources);
     // Tile `step * sources + s` holds limb `step` of the pass of source `s`.
@@ -953,7 +1004,7 @@ fn product_inverse_kernel(
         // Slot `p` of lane `(row, col)` is cell `(row * cols_in + col) * slots + p`.
         let mut window = Sequence::<RuntimeCell<u32>>::new();
         #[unroll]
-        for _ in 0..comptime!(rows * t.cols_in * k.slots) {
+        for _ in 0..comptime!(rows * t.cols_in * k.cells()) {
             window.push(RuntimeCell::<u32>::new(0u32));
         }
 
@@ -966,7 +1017,7 @@ fn product_inverse_kernel(
                     #[unroll]
                     for p in 0..slots {
                         window
-                            .index(comptime!(((row * cols_in + col) * slots + p) as usize))
+                            .index(comptime!(((row * cols_in + col) * cells + p) as usize))
                             .store(key_word(
                                 key,
                                 lane,
@@ -1011,137 +1062,154 @@ fn product_inverse_kernel(
             let mut jb = 0u32;
             while jb < filled {
                 let xr = refresh(&xs, jb, comptime!(m * t.limbs * t.cols_in));
-                // A span whose limbs all take every digit, with at most its look-ahead of limbs past
-                // the result, runs straight: no test between two limbs, the limbs past the result
-                // computed for nothing, not stored, and passed through the stages for nothing when a
-                // pass holds a limb of the result. The others test every limb and every digit.
-                let straight = min(jb + k.span, filled) <= edge && jb + k.span <= filled + comptime!(k.slots - t.dsize);
+                // A span whose limbs all take every digit runs straight: no test between two limbs,
+                // its limbs past the result computed for nothing, not stored, and passed through the
+                // stages for nothing when a pass holds a limb of the result. The others test every
+                // limb and every digit. A launch emits the copies its spans take (see `Walk::copies`).
+                let straight = min(jb + k.span, filled) <= edge;
                 #[unroll]
                 for version in 0..2u32 {
                     let checked = comptime!(version == 1);
-                    let mut run = straight;
-                    if comptime!(checked) {
-                        run = !straight;
-                    }
-                    if run {
-                        #[unroll]
-                        for ts in 0..k.span {
-                            let j = jb + ts;
-                            let mut wanted = true;
+                    if comptime!(if checked { k.checked } else { k.straight }) {
+                        let mut run = true;
+                        if comptime!(k.straight && k.checked) {
+                            run = straight;
                             if comptime!(checked) {
-                                wanted = j < filled;
+                                run = !straight;
                             }
-                            if wanted {
-                                // The addend of limb `j`, zero past the addend, whose cell takes
-                                // that of limb `j + steps`. Only a single source takes addends.
-                                let mut y = 0u32;
-                                if comptime!(t.addend != 0) {
-                                    let cell = ahead.index(comptime!((ts % steps) as usize));
-                                    y = cell.read();
-                                    cell.store(addend_word(
-                                        add0,
-                                        add1,
-                                        d,
-                                        j + steps,
-                                        add0_base,
-                                        add0_stride,
-                                        add0_size,
-                                        add1_base,
-                                        add1_stride,
-                                        add1_size,
-                                        word,
-                                        t.addend,
-                                    ));
-                                }
-                                #[unroll]
-                                for s in 0..m {
-                                    let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, slots, s, ts, checked);
-                                    let mut value = barrett60(fold64(acc, r), q, mu);
-                                    if comptime!(t.addend != 0) {
-                                        let sum = value + y;
-                                        value = min(sum, sum - q);
-                                    }
-                                    sh[((comptime!((ts % steps) * m + s) << mt) + u) as usize] = value;
-                                }
-                            }
-                            // No later limb reads key limb `j`: its slot takes limb `j + slots`.
+                        }
+                        if run {
                             #[unroll]
-                            for row in 0..rows {
-                                #[unroll]
-                                for col in 0..cols_in {
-                                    window
-                                        .index(comptime!(((row * cols_in + col) * slots + ts % slots) as usize))
-                                        .store(key_word(
-                                            key,
-                                            lane,
-                                            j + slots,
-                                            key_size,
-                                            key_end,
-                                            log_block,
-                                            comptime!(row * cols_in + col),
-                                            t.cols_out,
-                                        ));
+                            for ts in 0..k.span {
+                                let j = jb + ts;
+                                let mut wanted = true;
+                                if comptime!(checked) {
+                                    wanted = j < filled;
                                 }
-                            }
-                            if comptime!((ts + 1) % steps == 0) {
-                                let start = jb + comptime!(ts + 1 - steps);
-                                // A pass of limbs all past the result is skipped, also in a
-                                // straight span: the test is one per pass, and the same for the
-                                // workgroup. Measured on CUDA (CubeCL 0.11.3) with the 59 fused
-                                // products of one `n16_d35_k733_p20_s2c` bootstrap, each replayed
-                                // alone: 10.28 ms in all against 10.52 ms with every pass of a
-                                // straight span run (10.74 ms for the former kernel), and 12.9
-                                // against 20.5 us for a key switch of 2 limbs into 4 at digit size
-                                // 4 (7 rows, a 33-limb key), whose span of 8 limbs held one pass of
-                                // the result. A test per limb in a straight span as well took 12.24
-                                // ms in all.
-                                if start < filled {
-                                    // Tiles that hold a result limb; the others are skipped. A
-                                    // straight span passes them all.
-                                    let mut held = tiles.runtime();
-                                    if comptime!(checked) {
-                                        held = min(filled - start, steps) * m;
+                                if wanted {
+                                    // The addend of limb `j`, zero past the addend, whose cell takes
+                                    // that of limb `j + steps`. Only a single source takes addends.
+                                    let mut y = 0u32;
+                                    if comptime!(t.addend != 0) {
+                                        let cell = ahead.index(comptime!((ts % steps) as usize));
+                                        y = cell.read();
+                                        cell.store(addend_word(
+                                            add0,
+                                            add1,
+                                            d,
+                                            j + steps,
+                                            add0_base,
+                                            add0_stride,
+                                            add0_size,
+                                            add1_base,
+                                            add1_stride,
+                                            add1_size,
+                                            word,
+                                            t.addend,
+                                        ));
                                     }
-                                    sync_cube();
                                     #[unroll]
-                                    for e in 0..mt {
-                                        let half = comptime!(1u32 << e);
-                                        let low = ((pair_index >> e) << comptime!(e + 1)) | (pair_index & comptime!(half - 1));
-                                        let wq = *wqs.index(e as usize);
-                                        let w = wq.mul_hi(q) + 1u32;
-                                        #[unroll]
-                                        for pair in 0..comptime!(tiles.div_ceil(2)) {
-                                            let b = pair * 2u32 + parity;
-                                            // An even count of tiles pairs every thread with one.
-                                            let mut owned = true;
-                                            if comptime!(checked || tiles % 2 == 1) {
-                                                owned = b < held;
-                                            }
-                                            if owned {
-                                                let i0 = ((b << mt) + low) as usize;
-                                                let i1 = i0 + half as usize;
-                                                let out = gs(sh[i0], sh[i1], wq, w, nq, nq2);
-                                                sh[i0] = out.0;
-                                                sh[i1] = out.1;
-                                            }
+                                    for s in 0..m {
+                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let mut value = barrett60(fold64(acc, r), q, mu);
+                                        if comptime!(t.addend != 0) {
+                                            let sum = value + y;
+                                            value = min(sum, sum - q);
+                                        }
+                                        sh[((comptime!((ts % steps) * m + s) << mt) + u) as usize] = value;
+                                    }
+                                }
+                                // The window takes key limb `j + slots`, which the limbs from `j + 1` on read.
+                                #[unroll]
+                                for row in 0..rows {
+                                    #[unroll]
+                                    for col in 0..cols_in {
+                                        window
+                                            .index(comptime!(((row * cols_in + col) * cells + slots + ts) as usize))
+                                            .store(key_word(
+                                                key,
+                                                lane,
+                                                j + slots,
+                                                key_size,
+                                                key_end,
+                                                log_block,
+                                                comptime!(row * cols_in + col),
+                                                t.cols_out,
+                                            ));
+                                    }
+                                }
+                                if comptime!((ts + 1) % steps == 0) {
+                                    let start = jb + comptime!(ts + 1 - steps);
+                                    // A pass of limbs all past the result is skipped, also in a
+                                    // straight span: the test is one per pass, and the same for the
+                                    // workgroup. Measured on CUDA (CubeCL 0.11.3) with the 59 fused
+                                    // products of one `n16_d35_k733_p20_s2c` bootstrap, each replayed
+                                    // alone: 10.28 ms in all against 10.52 ms with every pass of a
+                                    // straight span run (10.74 ms for the former kernel), and 12.9
+                                    // against 20.5 us for a key switch of 2 limbs into 4 at digit size
+                                    // 4 (7 rows, a 33-limb key), whose span of 8 limbs held one pass of
+                                    // the result. A test per limb in a straight span as well took 12.24
+                                    // ms in all.
+                                    if start < filled {
+                                        // Tiles that hold a result limb; the others are skipped. A
+                                        // straight span passes them all.
+                                        let mut held = tiles.runtime();
+                                        if comptime!(checked) {
+                                            held = min(filled - start, steps) * m;
                                         }
                                         sync_cube();
-                                    }
-                                    #[unroll]
-                                    for step in 0..steps {
-                                        let jj = start + step;
-                                        if jj < filled {
+                                        #[unroll]
+                                        for e in 0..mt {
+                                            let half = comptime!(1u32 << e);
+                                            let low =
+                                                ((pair_index >> e) << comptime!(e + 1)) | (pair_index & comptime!(half - 1));
+                                            let wq = *wqs.index(e as usize);
+                                            let w = wq.mul_hi(q) + 1u32;
                                             #[unroll]
-                                            for s in 0..m {
-                                                let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-                                                res[(res_base + ((jj * comptime!(t.cols_out) + d) << log_block) + word)
-                                                    as usize] = sh[((comptime!(step * m + s) << mt) + u) as usize];
+                                            for pair in 0..comptime!(tiles.div_ceil(2)) {
+                                                let b = pair * 2u32 + parity;
+                                                // An even count of tiles pairs every thread with one.
+                                                let i0 = ((b << mt) + low) as usize;
+                                                let i1 = i0 + half as usize;
+                                                if comptime!(checked || tiles % 2 == 1) {
+                                                    if b < held {
+                                                        let out = gs(sh[i0], sh[i1], wq, w, nq, nq2);
+                                                        sh[i0] = out.0;
+                                                        sh[i1] = out.1;
+                                                    }
+                                                } else {
+                                                    let out = gs(sh[i0], sh[i1], wq, w, nq, nq2);
+                                                    sh[i0] = out.0;
+                                                    sh[i1] = out.1;
+                                                }
+                                            }
+                                            sync_cube();
+                                        }
+                                        #[unroll]
+                                        for step in 0..steps {
+                                            let jj = start + step;
+                                            if jj < filled {
+                                                #[unroll]
+                                                for s in 0..m {
+                                                    let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                                                    res[(res_base + ((jj * comptime!(t.cols_out) + d) << log_block) + word)
+                                                        as usize] = sh[((comptime!(step * m + s) << mt) + u) as usize];
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+                // The window moves on `span` limbs: cell `p` takes the word of cell `p + span`.
+                #[unroll]
+                for lane_cells in 0..comptime!(rows * t.cols_in) {
+                    #[unroll]
+                    for p in 0..slots {
+                        let kept = window.index(comptime!((lane_cells * cells + p + k.span) as usize)).read();
+                        window.index(comptime!((lane_cells * cells + p) as usize)).store(kept);
                     }
                 }
                 jb += k.span;
@@ -1215,7 +1283,14 @@ pub(crate) fn digit_product_inverse<RT: GpuRuntime>(
         + pmat.cols_out * (terms.rows() as usize * pmat.cols_in * key_limbs + res.size)
         + add0_size
         + add1_size;
-    let walk = Walk::new(&terms, 1, true).bound(res.size.min(pmat.size) + dsize - 1, pmat.size);
+    let walk = Walk::new(&terms, 1, true)
+        .bound(res.size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(
+            res.size.min(pmat.size).max(add0_size).max(add1_size),
+            pmat.size,
+            dsize,
+            product_limbs,
+        );
     walk.assert_fits::<RT>(mt);
     launch!(
         RT, Label::VmpDigitProductInverse, block * 4 * words, product_inverse_kernel, (block, 1 << mt, 1 << mt);
@@ -1309,7 +1384,9 @@ pub(crate) fn digit_products_inverse<RT: GpuRuntime>(
     let key_limbs = pmat.size.min(res[0].size + dsize - 1);
     let words = pmat.cols_out * terms.rows() as usize * pmat.cols_in * key_limbs
         + m * (limbs * pmat.cols_in + pmat.cols_out * res[0].size);
-    let walk = Walk::new(&terms, narrow(m), true).bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size);
+    let walk = Walk::new(&terms, narrow(m), true)
+        .bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(res[0].size.min(pmat.size), pmat.size, dsize, product_limbs);
     walk.assert_fits::<RT>(mt);
     // No addend: the sources stand in for both.
     launch!(
