@@ -21,8 +21,8 @@ use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 use super::{
     GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
     GBFVModRaisePrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared,
-    linear_transformation_prepared::constant_width,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialCoefficient, GBFVPolynomialPrepared, GBFVResiduesInfos,
+    GBFVRightOperandPrepared, linear_transformation_prepared::constant_width,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -879,6 +879,19 @@ pub(crate) fn check_polynomial_coefficients<'a, BE: Backend>(
     Ok((prepared, degree))
 }
 
+/// Whether the coefficient `c` of a prepared polynomial is zero or of the layout `ptxt_mod`
+/// prepares.
+fn polynomial_coefficient_serves<BE: Backend>(
+    c: &GBFVPolynomialCoefficient<BE>,
+    ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
+) -> bool {
+    match c {
+        GBFVPolynomialCoefficient::Zero => true,
+        GBFVPolynomialCoefficient::Constant(scaled) => scaled.lwe_layout() == ptxt_mod.scaled_layout().lwe_layout(),
+        GBFVPolynomialCoefficient::Term(multiplier) => multiplier.lwe_layout() == ptxt_mod.t_layout().lwe_layout(),
+    }
+}
+
 /// Refuses a prepared polynomial `res` that was not allocated for the coefficients `coeffs`, of
 /// degree `degree`, and the layout of `ptxt_mod`: another degree, a coefficient allocated where
 /// `coeffs` has a zero or missing where it has none, or a scaled or prepared coefficient of
@@ -890,17 +903,10 @@ pub(crate) fn check_polynomial_prepare_operands<BE: Backend>(
     degree: usize,
     ptxt_mod: &GBFVPlaintextModulusPrepared<BE>,
 ) -> Result<()> {
-    let non_zero = |index: usize| coeffs[index] != IBig::ZERO;
-    let scaled = ptxt_mod.scaled_layout().lwe_layout();
-    let multiplier = ptxt_mod.t_layout().lwe_layout();
     let matches: bool = res.degree() == degree
-        && res.baby_steps().iter().map(|block| block.len()).sum::<usize>() == degree + 1
-        && res.baby_steps().iter().zip(res.block_starts()).all(|(block, start)| {
-            block.constant().is_some() == non_zero(start)
-                && block.constant().is_none_or(|c| c.lwe_layout() == scaled)
-                && (1..block.len()).all(|i| {
-                    block.term(i).is_some() == non_zero(start + i) && block.term(i).is_none_or(|c| c.lwe_layout() == multiplier)
-                })
+        && res.baby_steps().iter().flatten().zip(coeffs).all(|(prepared, c)| {
+            matches!(prepared, GBFVPolynomialCoefficient::Zero) == (*c == IBig::ZERO)
+                && polynomial_coefficient_serves(prepared, ptxt_mod)
         });
     ensure!(
         matches,
@@ -949,12 +955,11 @@ where
         poly.ptxt_mod_id() == Some(recorded),
         "{op}: the polynomial is precomputed for another plaintext modulus"
     );
-    let (scaled, multiplier) = (ptxt_mod.scaled_layout().lwe_layout(), ptxt_mod.t_layout().lwe_layout());
     ensure!(
-        poly.baby_steps().iter().all(|block| {
-            block.constant().is_none_or(|c| c.lwe_layout() == scaled)
-                && (1..block.len()).all(|i| block.term(i).is_none_or(|c| c.lwe_layout() == multiplier))
-        }),
+        poly.baby_steps()
+            .iter()
+            .flatten()
+            .all(|c| polynomial_coefficient_serves(c, ptxt_mod)),
         "{op}: the polynomial is prepared for another degree, base2k or width than the plaintext modulus"
     );
     Ok(recorded)

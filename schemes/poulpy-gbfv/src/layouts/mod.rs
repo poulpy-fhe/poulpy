@@ -35,7 +35,7 @@ pub use plaintext_scaled::{
     GBFVPlaintextScaled, GBFVPlaintextScaledAlloc, GBFVPlaintextScaledBytesOf, GBFVPlaintextScaledToBackendMut,
     GBFVPlaintextScaledToBackendRef, GBFVPlaintextScaledViewMut, ScratchArenaTakeGBFVPlaintextScaled,
 };
-pub use polynomial_prepared::{GBFVPolynomialBabyStep, GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
+pub use polynomial_prepared::{GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
 pub use residues::*;
 pub use right_operand_prepared::GBFVRightOperandPrepared;
 

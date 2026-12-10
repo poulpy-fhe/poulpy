@@ -66,8 +66,8 @@ pub trait GBFVPolynomialEvaluationReference<BE: Backend<ZnxWord = i64>>: ModuleN
 
     /// Precomputes `el f(x) = sum_i (el coeffs[i]) x^i` into `res`, allocated for `coeffs`, for its
     /// evaluation under the plaintext modulus of `ptxt_mod`, `el = 1` when absent, on the backend.
-    /// Its coefficients are split into baby steps of `2^log_split` powers. `el` is scaled once onto
-    /// the torus with `gbfv_scale_pt`, `y_el = round_k(el tau)`, the message `el / t` as
+    /// Its coefficients are split into the baby steps of core's `BSGSPolynomial`. `el` is scaled
+    /// once onto the torus with `gbfv_scale_pt`, `y_el = round_k(el tau)`, the message `el / t` as
     /// encryption scales it, `1` and every non-zero coefficient uploaded into the arena in one
     /// transfer beforehand. For each non-zero coefficient `c`, its message `y_c = c y_el`,
     /// `c el / t` on the torus, is the core `glwe_mul_plain` of `y_el` by `c`, staged as a constant
@@ -257,8 +257,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
 
         let offset: usize = constant.k.as_usize();
         let (mut y_c, mut scratch) = scratch.take_gbfv_plaintext_scaled_scratch(ptxt_mod);
-        for block in res.baby_steps.iter_mut() {
-            for coeff in block.coeffs.iter_mut() {
+        for block in res.bsgs.baby_steps_mut() {
+            for coeff in block {
                 if matches!(coeff, GBFVPolynomialCoefficient::Zero) {
                     continue;
                 }
@@ -355,13 +355,12 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
         // The baby powers the weighted sums read, prepared once beside the powers, then the
         // temporaries and the prepared giant powers of the program, each carved at the layout of
         // `a`, so the query holds whatever drop the polynomial is set to after it.
-        let (temporaries, prepared, summed): (usize, usize, usize) = poly.program().map_or((0, 0, 0), |bsgs| {
-            let program: &FactoredPolynomial = bsgs.program();
-            (program.temporaries(), program.prepared_operands(), weighted_sums(program).0)
-        });
-        let steps: Option<usize> = prepared
+        let program: &FactoredPolynomial = poly.program().program();
+        let (summed, _): (usize, usize) = weighted_sums(program);
+        let steps: Option<usize> = program
+            .prepared_operands()
             .checked_mul(giant)
-            .zip(temporaries.checked_mul(product))
+            .zip(program.temporaries().checked_mul(product))
             .and_then(|(giants, values)| giants.checked_add(values))
             .and_then(|live| live.checked_add(steps));
         let evaluation: Option<usize> = summed
@@ -409,10 +408,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
             self.gbfv_eval_poly_tmp_bytes_reference(&*res, a, poly, ptxt_mod, &key),
             scratch.available(),
         )?;
-        // A prepared polynomial has degree at least 1, so a program.
-        let bsgs: &BSGSProgram = poly
-            .program()
-            .ok_or_else(|| anyhow::anyhow!("{OP}: a constant polynomial has no evaluation"))?;
+        let bsgs: &BSGSProgram = poly.program();
         // The powers of `a` the program reads, at its layout.
         let (mut a_copy, mut scratch) = scratch.borrow().take_gbfv_ciphertext_scratch(&a.glwe_layout());
         self.glwe_lsh(&mut a_copy, a, 0, &mut scratch);
@@ -481,7 +477,7 @@ impl<BE: Backend<ZnxWord = i64>> GBFVPolynomialEvaluationReference<BE> for Modul
                     .expect("the power basis holds the powers of the program")
             })
             .collect();
-        let encoded = program.bind(poly.baby_steps().iter().map(|block| block.coefficients()).collect())?;
+        let encoded = program.bind(poly.baby_steps().iter().map(Vec::as_slice).collect())?;
         let ops: GBFVFactoredOps<'_, '_, BE> = GBFVFactoredOps {
             ptxt_mod,
             t: recorded,
@@ -881,8 +877,7 @@ fn weighted_sums(program: &FactoredPolynomial) -> (usize, usize) {
 /// `power_basis_gen_count`. Past the entries it tracks, every power below the base and the
 /// giant powers bound the count.
 fn stored_powers<BE: Backend>(poly: &GBFVPolynomialPrepared<BE>) -> usize {
-    let powers: &[usize] = poly.program().map_or(&[], |bsgs| bsgs.powers());
-    1 + power_basis_gen_count(powers.iter().copied(), power_factors, Basis::Monomial)
+    1 + power_basis_gen_count(poly.program().powers().iter().copied(), power_factors, Basis::Monomial)
         .unwrap_or(poly.base() + usize::BITS as usize)
 }
 

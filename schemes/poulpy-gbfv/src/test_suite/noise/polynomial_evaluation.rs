@@ -133,7 +133,7 @@ fn polynomial_noise<BE: Backend>(
     errors: f64,
     multipliers: &[Vec<Vec<f64>>],
 ) -> ModelNoise {
-    let program: &BSGSProgram = poly.program().expect("a polynomial of degree at least 1 has a program");
+    let program: &BSGSProgram = poly.program();
     let mut powers: BTreeMap<usize, ModelNoise> = BTreeMap::from([(1, x.clone())]);
     fn power(model: &NoiseModel, powers: &mut BTreeMap<usize, ModelNoise>, p: usize, k: usize, errors: f64) -> ModelNoise {
         if let Some(noise) = powers.get(&p) {
@@ -656,7 +656,7 @@ where
             let allocated: usize = poly
                 .baby_steps()
                 .iter()
-                .flat_map(|block| block.coefficients())
+                .flatten()
                 .map(|coeff| match coeff {
                     GBFVPolynomialCoefficient::Zero => 0,
                     GBFVPolynomialCoefficient::Constant(scaled) => {
