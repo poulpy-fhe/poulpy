@@ -577,9 +577,10 @@ pub trait GLWEMulRelinearizeSum<BE: Backend, Rg: Ring = Standard> {
         B: GGLWEInfos;
 
     /// `res = relinearize(Σ_i a[i] * b[i])`, in one pass, under the conditions of
-    /// [`GLWETensoring::glwe_mul_relinearize`]: rank 1, one `base2k` across `res`, the operands and the tensor key,
-    /// and `cnv_offset >= base2k`. Every pair shares the first one's layouts; the tensor key is looked up at the
-    /// larger operand `k` and the product resolved as in [`GLWETensoring::glwe_mul_relinearize`].
+    /// [`GLWETensoring::glwe_mul_relinearize`] but its offset: rank 1 and one `base2k` across `res`, the operands and
+    /// the tensor key. Every pair shares the first one's layouts; the tensor key is looked up at the larger operand
+    /// `k` and the product resolved as in [`GLWETensoring::glwe_mul_relinearize`]. At `cnv_offset < base2k` the pairs
+    /// are still summed in the transform domain, and the sum takes the tensor path.
     ///
     /// The result is written at width `res_k`, canonical: the caller sets the width of `res` afterwards.
     ///
@@ -599,8 +600,9 @@ pub trait GLWEMulRelinearizeSum<BE: Backend, Rg: Ring = Standard> {
     /// # Panics
     ///
     /// Before writing `res`, if `a` is empty or `b` is not as long, if a pair does not share the first one's
-    /// layouts, if `res` or an operand is not of rank 1 or of `res`'s `base2k`, if `cnv_offset < base2k`, if `tsk`
-    /// has no key at the larger operand `k` or one of another `base2k`, or if `scratch` holds less than the call needs.
+    /// layouts, if `res` or an operand is not of rank 1 or of `res`'s `base2k`, if `cnv_offset < base2k` for a single
+    /// pair, if `tsk` has no key at the larger operand `k` or one of another `base2k`, or if `scratch` holds less than
+    /// the call needs.
     #[expect(
         clippy::too_many_arguments,
         reason = "the two operand slices of a sum beside the product's operands"

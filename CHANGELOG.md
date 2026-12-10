@@ -170,6 +170,11 @@
   Out-of-tree backends: an override of `GLWETensoringImpl` forms its cross columns the same way to keep reproducing the reference.
 - Add `BSGSPolynomial::baby_steps_mut`, the coefficients of every baby step to write in place.
 - Add `gadget::cnv_product_terms` and `gadget::normalize_input_limb_bound_guarded`, and the backend tests `test_glwe_tensor_window_rounding` and `test_glwe_tensor_window_midpoint` to `core_backend_test_suite!`. `test_glwe_tensor_parity` also compares products into a result as wide as the operands.
+- **Behaviour:** `glwe_mul_relinearize_sum` and `glwe_mul_prepared_relinearize_sum` take two pairs or more at `cnv_offset < base2k`: the pairs are summed in the transform domain as at any offset, and the sum takes the tensor route that `one_pass_shape` already chose there. A single pair still needs `cnv_offset >= base2k`.
+
+### `poulpy-ckks`
+
+- **Performance:** `ckks_dot_product` and `ckks_dot_product_prepared` sum their pairs in the transform domain whatever `cnv_offset` is, as soon as core can (rank 1 and one `base2k`). Below one limb, operands narrower than a limb into a destination that keeps the whole product, they formed each pair's tensor in the coefficient domain before the sum: 3.7 times slower at 512 pairs of `n = 2^15` on `NTT4x30Portable`, about 10 times on `NTT4x30Cuda`. The output is bit-identical.
 
 ## [0.11.0] - 2026-12-05
 
