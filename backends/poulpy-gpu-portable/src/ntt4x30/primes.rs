@@ -46,6 +46,14 @@ pub(crate) struct Consts {
     pub(crate) q: [u32; 4],
     /// `2 * q`.
     pub(crate) q2: [u32; 4],
+    /// `-q` and `-2q` modulo `2^32`. A kernel that selects its prime at run time adds them where
+    /// it would subtract `q` and `2q`: ptxas folds an added constant of its own into the
+    /// instruction that uses it, but negates a subtracted one at every use. Measured on CUDA
+    /// (CubeCL 0.11.3), the transforms of 32 limbs at degree `2^16` against `q` and `2q`
+    /// subtracted: forward 11% and inverse 4% faster, each launch with 18% to 26% fewer IMAD; at
+    /// `2^12` the forward 8% to 15% faster, the inverse 2% to 7% slower.
+    pub(crate) nq: [u32; 4],
+    pub(crate) nq2: [u32; 4],
     /// `2^32 mod q`.
     pub(crate) r: [u32; 4],
     /// `-2^63 mod q`: undoes the bias that makes the high word of an `i64` unsigned.
@@ -94,6 +102,8 @@ impl Consts {
         Self {
             q,
             q2: q.map(|q| 2 * q),
+            nq: q.map(|q| q.wrapping_neg()),
+            nq2: q.map(|q| (2 * q).wrapping_neg()),
             r,
             c63: q.map(|q| ((q as u64 - (1u64 << 63) % q as u64) % q as u64) as u32),
             mu61: q.map(|q| u32::try_from((1u64 << 61) / q as u64).expect("2^61 / q fits a word")),
@@ -127,11 +137,12 @@ pub(crate) fn sel4(k: u32, #[comptime] c: [u32; 4]) -> u32 {
 }
 
 /// Lazy product `x * w mod q` in `[0, 2q)` for any 32-bit `x`, from the
-/// companion `wq = floor(w * 2^32 / q)` of a nonzero `w`.
+/// companion `wq = floor(w * 2^32 / q)` of a nonzero `w`; `nq` is `-q` modulo
+/// `2^32` (see [`Consts::nq`]).
 #[cube]
-pub(crate) fn mul_lazy(x: u32, wq: u32, q: u32) -> u32 {
+pub(crate) fn mul_lazy(x: u32, wq: u32, q: u32, nq: u32) -> u32 {
     let w = wq.mul_hi(q) + 1u32;
-    x * w - x.mul_hi(wq) * q
+    x * w + x.mul_hi(wq) * nq
 }
 
 /// Terms a product accumulator takes between two folds: a folded value and

@@ -20,6 +20,9 @@ mod ckks;
 #[cfg(feature = "enable-core")]
 mod core;
 mod local;
+// The oracle's core compositions are registered with `enable-core`.
+#[cfg(feature = "enable-core")]
+mod ntt_parity;
 mod replay;
 #[cfg(feature = "enable-ckks")]
 mod shaping;

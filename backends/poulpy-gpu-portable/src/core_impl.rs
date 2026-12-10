@@ -287,7 +287,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     }
 
     // At rank 1 and the kernel's radices, the product runs the first inverse launch of its
-    // result; each column then takes the remaining launches and the normalization.
+    // result and one launch the remaining ones of both columns; each column then takes the
+    // normalization.
     fn gglwe_product_idft_normalize(
         module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, R>,
@@ -338,8 +339,12 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
             );
         }
+        // The remaining inverse launches of both columns are one. Measured on CUDA (CubeCL 0.11.3) with the
+        // replayed key switch of 24 limbs at degree `2^16`: 1.068 ms at digit size 1 and 0.390 ms at 7,
+        // against 1.075 and 0.396 ms with one launch per column.
+        crate::hal_impl::idft_tail(module, res_dft);
         for col in 0..res_dft.cols() {
-            crate::hal_impl::idft_tail_normalize(
+            crate::hal_impl::idft_normalize_after_tail(
                 module,
                 res,
                 res_base2k,
@@ -355,8 +360,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     }
 
     // The sources of one key in launches of up to `MANY_SOURCES` that read the key once and run
-    // the first inverse launch; each column then takes the remaining launches and the
-    // normalization.
+    // the first inverse launch; each result then takes one launch for the remaining ones of both
+    // its columns, and each column the normalization.
     fn gglwe_products_idft_normalize(
         module: &Module<Self>,
         res: &mut [VecZnxBackendMut<'_, Self, R>],
@@ -427,8 +432,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 );
             if launched {
                 for i in start..end {
+                    // One launch per result, not one for the group: the results of four sources outgrow the L2,
+                    // and after one launch over them all their normalizations read them back from DRAM. Measured
+                    // on CUDA (CubeCL 0.11.3) with the replayed step of four sources at degree `2^16` and 25
+                    // limbs: 1.751 ms, against 1.866 ms with one launch for the group and 1.756 ms with one
+                    // per column; two sources of 16 limbs gain 1.7% from one for the group.
+                    crate::hal_impl::idft_tail(module, &mut res_dft[i]);
                     for col in 0..res_dft[i].cols() {
-                        crate::hal_impl::idft_tail_normalize(
+                        crate::hal_impl::idft_normalize_after_tail(
                             module,
                             &mut res[i],
                             res_base2k,

@@ -16,6 +16,11 @@
   Out-of-tree backends: an override of `GLWETensoringImpl` forms its cross columns the same way to keep reproducing the reference.
 - Add `gadget::cnv_product_terms` and `gadget::normalize_input_limb_bound_guarded`, and the backend tests `test_glwe_tensor_window_rounding` and `test_glwe_tensor_window_midpoint` to `core_backend_test_suite!`. `test_glwe_tensor_parity` also compares products into a result as wide as the operands.
 
+### `poulpy-gpu-portable`
+
+- Transforms and gadget products are faster, with unchanged results. The transforms exchange lanes through shared memory without bank conflicts and share twiddles between the limbs of a prime; the gadget product forms each limb of its result whole and reads every key word once, which gains most on keys of few rows (large digits).
+- A rank-1 key switch finishes the inverse transforms of both columns in one launch, which makes 6 launches instead of 7 from degree `2^13`.
+
 ## [0.11.0] - 2026-12-05
 
 The ring moves from the backend to the operand ([#537](https://github.com/poulpy-fhe/poulpy/issues/537)): one module and one backend type serve both rings, and serialized data carries its ring, so 0.10.0 streams do not read. Ciphertexts carry an opaque `Statement`, and their streams carry their `k`. CKKS gains the replicated slot layout of [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), with shaped arithmetic, conversions, bootstrapping and presets. Polynomials run on a factored-program evaluator, constants are plaintexts of their natural degree, and each bootstrap step runs alone. Linear transformations name automorphisms by Galois element. Secrets and noise are drawn from a seed by sampling laws that `poulpy-hal` fixes, so a seed gives the same values on every backend, the GPU included, and the encryption error becomes a centered binomial of `eta = 21` ([#578](https://github.com/poulpy-fhe/poulpy/issues/578)). CKKS bootstrapping keys serialize. `poulpy-core` adds opt-in 128-bit security validation and refuses secret operations before any scratch write, `poulpy-hal` adds `Z/q` arithmetic, and `poulpy-libm` serves both rings. New unpublished examples: `poulpy-resnet20` and `poulpy-keccak`.

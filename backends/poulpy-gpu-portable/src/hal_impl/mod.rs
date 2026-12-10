@@ -18,7 +18,7 @@ pub(crate) use convolution::{cnv_pvec_self_prepare_left, glwe_mul_columns};
 pub(crate) use operand::{cnv_left_column, cnv_right_column, column_mut, column_ref, dft_column_mut};
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
-pub(crate) use vec_znx_dft::idft_tail_normalize;
+pub(crate) use vec_znx_dft::{idft_normalize_after_tail, idft_tail};
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use vmp::{gglwe_product_digits_strided, gglwe_product_fused, gglwe_products_fused};

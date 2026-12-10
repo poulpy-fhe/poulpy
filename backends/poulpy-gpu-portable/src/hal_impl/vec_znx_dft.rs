@@ -7,12 +7,13 @@ use poulpy_hal::{
     oep::HalVecZnxDftImpl,
 };
 
-use super::operand::{big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like};
+use super::operand::{all_dft_blocks, big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like};
 use crate::{
     NTT4x30Gpu,
     module::handle,
     ntt4x30::{
-        AutomorphismPlan, DftColumn, DftTerm, Substitution, automorphism, combine, forward, inverse, to_big, to_big_clearing,
+        AutomorphismPlan, DftColumn, DftTerm, Substitution, automorphism, combine, forward, inverse, inverse_tail, to_big,
+        to_big_clearing,
     },
     runtime::GpuRuntime,
     znx::{Column, KERNEL_RADIX, Term, lincomb, normalize, normalize_residues},
@@ -49,12 +50,27 @@ fn zero_from<RT: GpuRuntime>(res: &DftColumn, first: usize) {
     combine::<RT>(&tail, tail.size, DftTerm::zero(&tail), DftTerm::zero(&tail));
 }
 
-/// `vec_znx_idft_normalize` of a column whose first inverse launch
-/// has already run (`gglwe_product_digits_strided_inverse`): the remaining
-/// launches, then the normalization.
+/// The launches after the first of the inverse transform of every column of
+/// `a`, in place, whose first launch has already run
+/// (`gglwe_product(s)_digits_strided_inverse`): one launch for all the
+/// columns, which are adjacent blocks of four planes, each transformed alone.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) fn idft_tail<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+) {
+    check_degree::<NTT4x30Gpu<RT>>(module.n(), a.n());
+    let Some(column0) = dft_column_mut(a, 0) else { return };
+    let blocks = all_dft_blocks(&column0, column0.size);
+    inverse_tail::<RT>(handle(module).tables::<R>(), &blocks, blocks.size);
+}
+
+/// `vec_znx_idft_normalize` of a column whose inverse transform has run, its
+/// first launch in the product that wrote it and the others in [`idft_tail`]:
+/// the normalization alone.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn idft_tail_normalize<RT: GpuRuntime, R: Ring>(
+pub(crate) fn idft_normalize_after_tail<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
     res_base2k: usize,
@@ -74,7 +90,6 @@ pub(crate) fn idft_tail_normalize<RT: GpuRuntime, R: Ring>(
         assert!(addend.n() == a.n, "vec_znx_idft_normalize: addend.n() != a.n()");
         column_ref(addend, col)
     });
-    crate::ntt4x30::inverse_tail::<RT>(handle(module).tables::<R>(), &a, a.size);
     normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
 }
 
