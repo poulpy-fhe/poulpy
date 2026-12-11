@@ -76,14 +76,6 @@ impl NttGeometry {
     /// Measured on an RTX 5090 (CUDA, CubeCL 0.11.3) with the replayed bootstrap
     /// of `n16_d35_k685_p19_s2c_ffr_ci+pow2` at degree `2^16`: 28.2 ms, against
     /// 28.7 ms with 8 tiles; 32 tiles take 1.5 ms more.
-    ///
-    /// Measured again on another card (CUDA, CubeCL 0.11.3) once shared memory
-    /// had no bank conflicts, with the forward and inverse transforms of 32
-    /// limbs at degree `2^16`: 39.0 and 35.7 µs, against 40.1 and 40.9 µs with
-    /// 8 tiles, and 3% more over degrees `2^12` to `2^16` and 1 to 64 limbs. 32
-    /// tiles need `2^13` shared lanes: 41.5 and 36.6 µs, and the transforms of
-    /// degree `2^12`, whose workgroups then hold two tiles, up to 1.5 times as
-    /// long.
     pub const CUDA: Self = Self {
         log_strided_tiles: 4,
         ..Self::GPU

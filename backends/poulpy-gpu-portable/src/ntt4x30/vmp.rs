@@ -166,9 +166,7 @@ fn addend_word(
 ///
 /// A source word is the same at every iteration, and LLVM loads it zero-extended to 64 bits once
 /// before the walk. An `or` with `jb >> 31`, zero, ties the words to the iteration at one
-/// instruction each. Measured on CUDA (CubeCL 0.11.3 through LLVM) with the fused product of a
-/// rank-1 key switch at digit size 24 (n = 2^16, base2k 52, k 1248): 173 us with the `or`, 225 to
-/// 230 us without, though ptxas then takes 172 registers against 234.
+/// instruction each: the walk runs faster than with the words held from before it.
 #[cube]
 fn refresh(xs: &Sequence<u32>, jb: u32, #[comptime] count: u32) -> Sequence<u32> {
     let zero = jb >> 31u32;
@@ -759,10 +757,6 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
 /// Tiles of `2^mt` lanes [`product_inverse_kernel`] passes through the inverse stages at once:
 /// result limbs of one output column, of every source. Two butterflies per thread and stage
 /// with four of them.
-///
-/// Measured on CUDA (CubeCL 0.11.3) with the fused product of a rank-1 key switch (n = 2^16, base2k
-/// 52, k 1248) at digit sizes 24, 12 and 8: 173, 214 and 238 us with four tiles, 219, 232 and 252
-/// us with two, 183, 223 and 235 us with eight.
 const PASS_TILES: u32 = 4;
 
 /// Matrix words a thread keeps in flight ahead of the products that read them: with one matrix
@@ -770,26 +764,12 @@ const PASS_TILES: u32 = 4;
 /// loads none ahead: the words of its last digit arrive while it multiplies those of the others.
 /// At digit size 1 it has no other digit, and with the inverse stages, whose barriers make a
 /// workgroup wait for its slowest load, it loads one limb ahead.
-///
-/// Measured as [`PASS_TILES`]: 181, 211 and 243 us with eight words, 206, 220 and 237 us with
-/// sixteen. At digit size 1, with fused products replayed alone: 342, 203 and 203 us with no limb,
-/// one and two limbs ahead for the key switch of the `n15_d35_k180_p18_c2s` bootstrap (n = 2^15, 15
-/// rows, 15 limbs into 17), against 213 us for the former kernel, and 985, 938 and 958 us for 24
-/// rows (n = 2^16, 24 limbs into 26).
 const AHEAD_LOADS: u32 = 4;
 
 /// Result limbs one iteration of a product walk unrolls, for one source and for several, before
 /// its window moves on. A walk that unrolls whole cycles of its window moves no word between
 /// registers, but its code grows with the digit size and the sources, and compiling it took
-/// the time of hundreds of bootstraps.
-///
-/// Measured on CUDA (CubeCL 0.11.3, the driver's cache off) against whole cycles of the window, up
-/// to 28 limbs per iteration: the first `n16_d35_k733_p20_s2c` bootstrap of a process (n = 2^16)
-/// in 10.3 s against 21.1 s (8.8 s for the former kernel), and the bootstraps after it in 47.5 ms
-/// against 47.5 ms (medians of 23, two runs each). The fused product of four sources at digit size
-/// 24 (one row, 24 limbs into 26) compiled in 0.35 s against 15.1 s and ran in 0.63 ms against
-/// 0.73 ms; at digit size 8 (3 rows, 24 limbs into 26), 0.35 s against 3.0 s and 0.68 ms against
-/// 0.77 ms.
+/// the time of hundreds of bootstraps. These spans compile in a fraction of it and run as fast.
 const SPAN_LIMBS: u32 = 4;
 const SPAN_LIMBS_MANY: u32 = 2;
 
@@ -810,14 +790,8 @@ struct Walk {
     /// the loads stop at the last limb they read, `key_end`: the window takes the limbs from
     /// the next one on as zero, through loads clamped to that last limb. Without it the walk
     /// loads limbs up to the end of the matrix, `span + slots` past the last result limb of a
-    /// span (see [`key_word`]).
-    ///
-    /// Measured on CUDA (CubeCL 0.11.3) with the fused products of the `n16_d35_k733_p20_s2c`
-    /// bootstrap (n = 2^16), each replayed alone: 370 us against 390 us at digit size 4 (a key of 7
-    /// rows and 33 limbs, 26 limbs into 28), 194 against 218 us at digit size 8 with two addends (3
-    /// rows, 33 limbs, 17 limbs into 19), and 10.29 against 10.59 ms for the 59 of one bootstrap. A
-    /// bound in every launch cost 218 against 213 us at digit size 8, 24 limbs into 26, where the
-    /// products read the whole matrix: hence a flag the launch sets.
+    /// span (see [`key_word`]). A bound in every launch slows the products that read the whole
+    /// matrix: hence a flag the launch sets.
     bounded: bool,
     /// Whether the walk emits its straight copy, its checked copy, or both (see [`Walk::copies`]).
     straight: bool,
@@ -1034,11 +1008,7 @@ fn product_inverse_kernel(
             // Addend `j` of the output column sits in cell `j mod steps` of a window filled `steps`
             // limbs ahead of the limb that adds it, as the key words are: loaded after the
             // products of its limb, its latency stalls the whole workgroup, one per multiprocessor
-            // at the registers the walk takes. Measured on CUDA (CubeCL 0.11.3) with the
-            // relinearizations of the `n16_d35_k733_p20_s2c` bootstrap (n = 2^16, digit size 8, a
-            // key of 3 rows and 33 limbs, two addends), each replayed alone: 246 and 194 us at 24
-            // limbs into 26 and 17 into 19, against 416 and 289 us with the addends loaded after
-            // the products, and 293 and 193 us for the former kernel.
+            // at the registers the walk takes.
             let mut ahead = Sequence::<RuntimeCell<u32>>::new();
             if comptime!(t.addend != 0) {
                 #[unroll]
@@ -1142,14 +1112,7 @@ fn product_inverse_kernel(
                                     let start = jb + comptime!(ts + 1 - steps);
                                     // A pass of limbs all past the result is skipped, also in a
                                     // straight span: the test is one per pass, and the same for the
-                                    // workgroup. Measured on CUDA (CubeCL 0.11.3) with the 59 fused
-                                    // products of one `n16_d35_k733_p20_s2c` bootstrap, each replayed
-                                    // alone: 10.28 ms in all against 10.52 ms with every pass of a
-                                    // straight span run (10.74 ms for the former kernel), and 12.9
-                                    // against 20.5 us for a key switch of 2 limbs into 4 at digit size
-                                    // 4 (7 rows, a 33-limb key), whose span of 8 limbs held one pass of
-                                    // the result. A test per limb in a straight span as well took 12.24
-                                    // ms in all.
+                                    // workgroup.
                                     if start < filled {
                                         // Tiles that hold a result limb; the others are skipped. A
                                         // straight span passes them all.

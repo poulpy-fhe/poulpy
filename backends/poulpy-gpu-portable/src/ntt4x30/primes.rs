@@ -48,10 +48,7 @@ pub(crate) struct Consts {
     pub(crate) q2: [u32; 4],
     /// `-q` and `-2q` modulo `2^32`. A kernel that selects its prime at run time adds them where
     /// it would subtract `q` and `2q`: ptxas folds an added constant of its own into the
-    /// instruction that uses it, but negates a subtracted one at every use. Measured on CUDA
-    /// (CubeCL 0.11.3), the transforms of 32 limbs at degree `2^16` against `q` and `2q`
-    /// subtracted: forward 11% and inverse 4% faster, each launch with 18% to 26% fewer IMAD; at
-    /// `2^12` the forward 8% to 15% faster, the inverse 2% to 7% slower.
+    /// instruction that uses it, but negates a subtracted one at every use.
     pub(crate) nq: [u32; 4],
     pub(crate) nq2: [u32; 4],
     /// `2^32 mod q`.

@@ -148,13 +148,9 @@ impl Tile {
         // whose threads reach several blocks: with `k1 = 4`, their rows differ
         // only above the three bits of `h`.
         //
-        // Measured on CUDA (CubeCL 0.11.3) with the forward transform of 32
-        // limbs at degree `2^16`: 39.0 µs, against 46.7 µs with the lanes in
-        // order, which took 12 and 3 times the passes its two launches need.
-        // Padding the rows and the tiles instead spares the XOR of an access, 1
-        // to 2% faster there and 4 to 5% on the inverse, but from degree `2^9`
-        // a single launch then takes more than `2^12` words, the 16 KiB WebGPU
-        // guarantees.
+        // Padding the rows and the tiles instead would spare the XOR of an
+        // access, but from degree `2^9` a single launch would then take more
+        // than `2^12` words, the 16 KiB WebGPU guarantees.
         let (grain, tiles, tiles_up) = if strided {
             let lw = log_w.min(5);
             (5 - lw, (1 << lw) - 1, 0)
@@ -184,10 +180,7 @@ impl Tile {
             blocks_up,
             tiles,
             tiles_up,
-            // Runs of 16 lanes or more. Measured on CUDA (CubeCL 0.11.3) with
-            // the inverse transform of 32 limbs: 35.7 µs against 48.1 µs at
-            // degree `2^16` and 3.98 against 4.40 µs at `2^12`; with runs of 8
-            // lanes, at `2^14` and `2^15`, 1 to 2% slower.
+            // Runs of 16 lanes or more.
             gather: inverse && !strided && nsubs > 1 && radix(nsubs - 1) >= 4,
         }
     }
@@ -361,11 +354,7 @@ fn slot(w: usize, e: usize, #[comptime] g: Tile) -> usize {
 /// its runs of adjacent lanes stay vector accesses.
 ///
 /// The XOR is left out where it flips nothing, and [`slot`] masks `h` before
-/// the shift. Written with an XOR at every access and the mask after the
-/// shift, the same slots made the forward transform of 32 limbs at degree
-/// `2^16` take 41.2 µs, against 39.0 µs, on CUDA (CubeCL 0.11.3): its launch on
-/// contiguous tiles ran as many instructions but read 107 MB from L2, against
-/// 72 MB.
+/// the shift.
 #[cube]
 fn slot_from(at: usize, #[comptime] lane: usize, #[comptime] g: Tile) -> usize {
     let flip = comptime!(g.flip(lane));
@@ -450,17 +439,10 @@ fn tile_pass<S: Int>(
     // depend on its prime and its block alone, so the tiles are numbered limb
     // first, then block, then prime. A workgroup then holds the same block of
     // consecutive limbs, or a few adjacent blocks, and its threads share their
-    // twiddles in place of loading `2^log_w` disjoint runs of them. Measured
-    // on CUDA (CubeCL 0.11.3) at degree `2^16`, replayed graphs: the inverse
-    // transform of 32 limbs 46.7 us against 48.9 us, of 64 limbs 89.1 us
-    // against 97.9 us; on 32 limbs its first launch reads 77 MB from the L2
-    // against 123 MB, and the last forward launch 38 MB against 76 MB (Nsight
-    // Compute).
+    // twiddles in place of loading `2^log_w` disjoint runs of them.
     if comptime!(g.by_limb) {
-        // `tile / limbs` by the multiplier of `limb_div`: with a division
-        // instead, ahead of every load, the inverse transform of 8 to 32 limbs
-        // at degree `2^12`, a single launch, took 3% to 4% longer; the two are
-        // even at degree `2^16`.
+        // `tile / limbs` by the multiplier of `limb_div`, cheaper than a
+        // division ahead of every load.
         let t = u32::cast_from(tile);
         let high = t.mul_hi(limb_magic);
         let near = min(limb_log, 1u32);
@@ -514,9 +496,8 @@ fn tile_pass<S: Int>(
     // The first sub-pass of an inverse launch on contiguous tiles starts on
     // adjacent lanes, the mirror of the regroup: a thread would load a run of
     // them, and the threads of a warp runs apart. With runs of 16 lanes, the
-    // warp misses L1 again on lines it has fetched: on CUDA (CubeCL 0.11.3), at
-    // degree `2^16` and 32 limbs, the launch read 207 MB from L2, against 91 MB
-    // when its lanes are loaded lane-major into shared memory first, as here.
+    // warp misses L1 again on lines it has fetched, so the lanes are loaded
+    // lane-major into shared memory first.
     if comptime!(g.gather) {
         if active {
             let at = slot(w, r, g);
@@ -536,10 +517,9 @@ fn tile_pass<S: Int>(
         let lanes = 1usize << kj;
         // log2 of the groups of `2^kj` lanes of the sub-pass: a thread takes
         // `2^(span - ltp)` of them, or one when the tile has more threads. The
-        // test of a sub-pass with as many groups as threads is always true;
-        // without it, ptxas laid out the launches on contiguous blocks of
-        // degree `2^16` differently, and the inverse of 32 limbs took 1.6%
-        // longer (measured as [`BUSY_TILES`]).
+        // test of a sub-pass with as many groups as threads is always true,
+        // and kept: without it, ptxas lays out the launches on contiguous
+        // blocks of degree `2^16` less well.
         let span = mt - kj as usize;
         if step > 0u32 {
             sync_cube();
@@ -660,12 +640,7 @@ struct Span<'a> {
 /// sub-passes of 4 and 3 stages. They then run 36% to 38% fewer warp
 /// instructions, on paths a fourth longer per thread: a large batch spends
 /// fewer cycles, a small one, which keeps few warps on each core, waits
-/// longer for its slowest. Measured on CUDA (CubeCL 0.11.3), the forward and
-/// inverse transforms against threads sized by the smallest sub-pass: at degree
-/// `2^15`, 64 limbs (`2^16` tiles) 9.8% and 9.4% faster, 32 limbs 3.4% and
-/// 4.4%, 8 limbs (`2^13` tiles) 3.0% and 0.4%; 4 limbs 3.8% and 8.6% slower, 1
-/// limb 7.5% and 14%; at `2^14`, 64 limbs 4.5% and 5.0% faster, 16 limbs
-/// (`2^13` tiles) 2.1% faster and 0.4% slower, 8 limbs 4.7% and 8.9% slower.
+/// longer for its slowest.
 const BUSY_TILES: usize = 1 << 13;
 
 /// A launch of `tile_pass` whose source holds words `S`: `u64` for the
@@ -706,10 +681,8 @@ fn launch<RT: GpuRuntime, S: Int>(
         (true, false, true) => Label::NttInverseStrided,
         (true, false, false) => Label::NttInverseContiguous,
     };
-    // The numbering leaves the tiles of a single limb in place, and its index
-    // arithmetic, ahead of every load, made the forward and inverse
-    // transforms of one limb at degree `2^16` 7.5% and 6.2% slower: one limb
-    // goes without it.
+    // The numbering leaves the tiles of a single limb in place: one limb goes
+    // without its index arithmetic, which runs ahead of every load.
     let tile = Tile {
         by_limb: source == SOURCE_RESIDUES && tile.first + tile.mt == tile.log_n && limbs > 1,
         ..tile
