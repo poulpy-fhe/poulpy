@@ -13,6 +13,8 @@
 //! [`ZqOracle`] is the direct negacyclic NTT over `Z/q` behind `ZqNTT`, `ZqINTT` and `ZqNew`, and
 //! [`ZqModulusOracle`] the exact modular arithmetic of `UBig` residues behind `ZqAdd`, `ZqSub`,
 //! `ZqMul`, `ZqFromIBig`, `ZqToIBig` and `ZqModulusNew`.
+//! `enable-gbfv` registers the `poulpy-gbfv` encoding hooks over [`ZqOracle`] and every reference family
+//! (`impl_gbfv_reference_full!`), on both oracle types.
 
 mod backend;
 #[cfg(feature = "enable-bin-fhe")]
@@ -32,6 +34,8 @@ mod core_impl;
 mod embed;
 mod family;
 mod fft;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv;
 mod hal;
 mod limbs;
 #[cfg(feature = "enable-mhe")]

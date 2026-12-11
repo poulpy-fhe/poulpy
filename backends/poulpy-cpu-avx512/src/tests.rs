@@ -3,6 +3,8 @@ mod blas_tests;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 mod core_emulated_tensor;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_tests;
 #[cfg(feature = "enable-rayon")]
 mod idft_normalize_parity;
 #[cfg(feature = "enable-ckks")]

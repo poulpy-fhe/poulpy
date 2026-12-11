@@ -75,6 +75,8 @@ fn prepared(key: &GLWETensorKeyPrepared<AlignedBuf, NTT4x30Portable>) { accepts_
 //!   comparison.
 //! - `enable-ckks`: implies `enable-core` and adds the `poulpy-ckks` layer.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
+//! - `enable-gbfv`: registers the `poulpy-gbfv` encoding hooks and every reference family (`impl_gbfv_reference_full!`) on [`FFT64Portable`] and
+//!   [`NTT4x30Portable`], and implies `enable-core`.
 //!
 //! # Platform support
 //!
@@ -99,6 +101,10 @@ pub mod ckks_ship;
 #[doc(hidden)]
 pub mod core_impl;
 pub mod fft64;
+#[cfg(feature = "enable-gbfv")]
+pub mod gbfv_encoding;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_impl;
 pub mod hal_defaults;
 mod hal_impl;
 #[cfg(feature = "enable-mhe")]
@@ -116,6 +122,12 @@ pub mod test_suite;
 mod tests;
 
 pub use poulpy_hal::cast_mut;
+
+/// Re-exports for the crate's macros. Not a stable API.
+#[doc(hidden)]
+pub mod __private {
+    pub use ::dashu_int;
+}
 
 pub mod api {
     pub use poulpy_hal::api::*;

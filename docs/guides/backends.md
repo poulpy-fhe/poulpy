@@ -73,10 +73,10 @@ The `*Rayon` types use the same arithmetic subfamily and storage formats as thei
 
 The AVX and AVX-512 backends check the required CPU features at runtime in `Module::new` and panic if they are missing.
 They also require the matching `target-feature` flags at compile time.
-The `*Neon` backends need no `target-feature` flags and build only on `aarch64`.
-In `poulpy-cpu-rayon`, the `enable-core`, `enable-ckks`, `enable-bin-fhe` and `enable-mhe` features wire the scheme layers into the portable Rayon backends, as the features of the same names do in `poulpy-cpu-portable`.
-In `poulpy-cpu-avx`, `enable-rayon` implies `enable-avx`.
-In `poulpy-cpu-avx512`, `enable-rayon` implies `enable-avx512f`, but it must be combined with `enable-ifma` to expose `NTT3x42IfmaRayon`.
+The `*Neon` backends need no `target-feature` flags and build only on `aarch64`; in `poulpy-cpu-arm`, `enable-gbfv` wires `poulpy-gbfv` into the NEON backends and, with `enable-rayon`, their Rayon variants.
+In `poulpy-cpu-rayon`, the `enable-core`, `enable-ckks`, `enable-bin-fhe`, `enable-mhe` and `enable-gbfv` features wire the scheme layers into the portable Rayon backends, as the features of the same names do in `poulpy-cpu-portable`.
+In `poulpy-cpu-avx`, `enable-rayon` implies `enable-avx`, and `enable-gbfv` wires `poulpy-gbfv` into the AVX backends and, with `enable-rayon`, their Rayon variants.
+In `poulpy-cpu-avx512`, `enable-rayon` implies `enable-avx512f`, but it must be combined with `enable-ifma` to expose `NTT3x42IfmaRayon`; `enable-gbfv` wires `poulpy-gbfv` into every AVX-512 backend the other features expose.
 
 ## GPU backends
 
@@ -90,7 +90,7 @@ The implementation is written once, and each CubeCL runtime has its own backend 
 | `NTT4x30Hip` | HIP | AMD | `enable-hip` |
 | `NTT4x30Wgpu` | wgpu | Metal on Apple, Vulkan, other wgpu targets | `enable-metal`, `enable-vulkan`, `enable-wgpu` |
 
-Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks` and `enable-blas` add the scheme layers.
+Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas` and `enable-gbfv` add the scheme layers.
 A backend type owns one device for the life of the process: the first device of its runtime, or the one chosen with `GpuRuntime::select_device` before the first module or buffer of that runtime is created.
 
 Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
@@ -98,7 +98,8 @@ Operations are queued; `Module::synchronize` returns once they have completed, a
 CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
-Scheme operations are the reference bodies of `poulpy-core` and `poulpy-ckks`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
+GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
+Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:
 
@@ -186,6 +187,7 @@ Within a chosen subfamily, prefer the most accelerated backend your CPU and buil
 Choose a `*Rayon` variant when one operation should use several CPU cores, especially for large dimensions or batches.
 Choose its serial counterpart when the application already parallelizes independent operations or when the workload is too small to repay scheduling overhead.
 Rayon variants fall back to serial execution when the active pool has one thread or the work is below their internal parallelization threshold.
+Rayon's global pool takes one thread per logical CPU by default; cap it with `RAYON_NUM_THREADS` or `rayon::ThreadPoolBuilder` in the application, at the size a benchmark of the workload measures fastest on the machine, for instance GBFV bootstrapping under several `RAYON_NUM_THREADS`: `RAYON_NUM_THREADS=16 cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrapping -- 'FFT64PortableRayon/gbfv/gbfv_bootstrap/'`.
 
 ## CKKS encoding
 

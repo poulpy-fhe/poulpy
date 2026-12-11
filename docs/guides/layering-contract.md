@@ -1,7 +1,7 @@
 # Layering contract
 
 Every library crate (poulpy-hal, poulpy-core, poulpy-ckks, poulpy-bin-fhe,
-poulpy-mhe, poulpy-blas) dispatches its operations through the same layers.
+poulpy-gbfv, poulpy-mhe, poulpy-blas) dispatches its operations through the same layers.
 This file states them once. Each crate's contracts doc lists its families and
 its own rules, and links here.
 
@@ -48,7 +48,9 @@ per family and ring:
   umbrella, `impl_<crate>_reference_full!`, that expands to its family macros;
   those of poulpy-core and poulpy-ckks cover the families serving both rings
   that their docs list, the backend adding the rest (the scalar-generic CKKS
-  families) and the standard-only and cross-ring ones.
+  families) and the standard-only and cross-ring ones; poulpy-gbfv's forwards
+  every family to its reference, polynomial evaluation and bootstrapping
+  included, but its encoding hooks, which the backend implements beside it.
 - **A hand-written `unsafe impl` of the family.** It implements the methods it
   replaces, forwards the other required methods and their `_tmp_bytes` queries
   to the reference, and keeps the derived defaults.
@@ -117,5 +119,6 @@ macro is named after its OEP family (`GLWEAddImpl`:
 | poulpy-core | the API name | `<Trait>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_core_reference_full!` |
 | poulpy-ckks | the API name; hooks: keyed `ckks_{rotate,conjugate}_with_key_*`, encoding `ckks_{quantize,dequantize}_coeffs_into`, `ckks_encoding_buffer_{slots_to_coeffs,coeffs_to_slots}_assign_with_plan`, `ckks_encoding_plan_cache` and `ckks_encoding_plans_create`, ModUp `ckks_encapsulated_mod_up` and `ckks_mod_up_first_factor`, PaCo `ckks_slot_{trace,product}_assign`, SHIP `ckks_ship_{masking_accumulate,mux_rotate}` | `CKKS<Family>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_ckks_reference_full!` (both-ring families) |
 | poulpy-bin-fhe | the API name | `<Trait>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, group umbrellas `impl_<group>_reference_full!`, `impl_bin_fhe_reference_full!` |
+| poulpy-gbfv | the API name; hooks without a reference, defined by their contract blocks: encoding `gbfv_encoding_plans_create`, `gbfv_encoding_with_plan_tmp_bytes`, `gbfv_{encode,decode}_slots_with_plan` | `GBFV<Family>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_gbfv_reference_full!` |
 | poulpy-mhe | the API name | `MHE<Thing>ProtocolReference<BE>`, `MHE<Pat>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_mhe_reference_full!` |
 | poulpy-blas | the API name; hooks `blas_<hook>` | `BlasMat<Family>Reference<BE, Rg>`, `BlasJklsReference<BE, Rg>`, `BlasEncodingReference<BE, Rg>` | `pub(crate) fn blas_<op>_derived` | `impl_<family>_reference_full!`, `impl_blas_reference_full!` |

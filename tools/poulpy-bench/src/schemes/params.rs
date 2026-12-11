@@ -1,7 +1,10 @@
 use std::fmt::Display;
 
 use poulpy_ckks::SlotsKind;
+use poulpy_gbfv::test_suite::GBFVBootstrappingStep;
 use serde::{Deserialize, Serialize};
+
+use crate::schemes::suites::GBFVBootstrappingPreset;
 
 /// One point of the CKKS benchmark sweep.
 ///
@@ -203,4 +206,59 @@ pub fn default_bench_params_circuit_bootstrapping() -> Vec<CircuitBootstrappingB
         log_domain: 1,
         extension_factor: 1,
     }]
+}
+
+/// One point of the GBFV bootstrapping benchmarks, at the parameters of the `N = 2^14` tests of
+/// `poulpy-gbfv`: a parameter set, ring or field bootstrapping, without a schedule or on the
+/// schedule preset of the set, and the bootstrapping itself or one of its steps.
+#[derive(Clone, Copy, Debug)]
+pub struct GbfvBootstrappingBenchParams {
+    /// The parameter set: digit width, precision and key gadgets.
+    pub set: GBFVBootstrappingPreset,
+    pub ring: bool,
+    pub scheduled: bool,
+    pub step: Option<GBFVBootstrappingStep>,
+}
+
+impl Display for GbfvBootstrappingBenchParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let variant: &str = if self.ring { "ring" } else { "field" };
+        let schedule: &str = if self.scheduled { "on" } else { "off" };
+        write!(f, "(variant={variant},schedule={schedule}")?;
+        if let Some(step) = self.step {
+            write!(f, ",step={step}")?;
+        }
+        write!(f, ",params={})", self.set.name())
+    }
+}
+
+/// Ring and field bootstrapping on each parameter set ([`GBFVBootstrappingPreset::N14_BASE2K_17`] and
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`]), each without and with the schedule, and each step of each. A target
+/// runs the points of one set, which its marker names (`GBFVBenchSet`).
+pub fn default_bench_params_gbfv_bootstrapping() -> Vec<GbfvBootstrappingBenchParams> {
+    // Public as every sweep: the GBFV bootstrapping targets filter it by parameter set.
+    let mut sweep: Vec<GbfvBootstrappingBenchParams> = Vec::new();
+    for set in [GBFVBootstrappingPreset::N14_BASE2K_17, GBFVBootstrappingPreset::N14_BASE2K_47] {
+        for ring in [true, false] {
+            for scheduled in [false, true] {
+                sweep.push(GbfvBootstrappingBenchParams {
+                    set,
+                    ring,
+                    scheduled,
+                    step: None,
+                });
+                sweep.extend(
+                    GBFVBootstrappingStep::n14(ring)
+                        .into_iter()
+                        .map(|step| GbfvBootstrappingBenchParams {
+                            set,
+                            ring,
+                            scheduled,
+                            step: Some(step),
+                        }),
+                );
+            }
+        }
+    }
+    sweep
 }

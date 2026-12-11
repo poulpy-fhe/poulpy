@@ -19,6 +19,7 @@ This crate implements the Poulpy HAL extension traits and can be used by:
 - [`poulpy-core`](../../poulpy-core)
 - [`poulpy-ckks`](../../schemes/poulpy-ckks) (backend wiring opt-in via `enable-ckks`)
 - [`poulpy-blas`](../../libs/poulpy-blas) (backend wiring opt-in via `enable-blas`, which implies `enable-ckks`)
+- [`poulpy-gbfv`](../../schemes/poulpy-gbfv) (backend wiring opt-in via `enable-gbfv`, with the encoding kernels of `poulpy-cpu-portable`)
 - [`poulpy-bin-fhe`](../../schemes/poulpy-bin-fhe) (backend wiring opt-in via `enable-bin-fhe`; its parity and reference suites are instantiated here with `bin_fhe_parity_test_suite!` and `bin_fhe_reference_test_suite!`)
 
 ## 🚩 Safety and Requirements

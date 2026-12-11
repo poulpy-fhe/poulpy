@@ -4,6 +4,7 @@ members = [
     "poulpy-core",
     "poulpy-mhe",
     "schemes/poulpy-ckks",
+    "schemes/poulpy-gbfv",
     "schemes/poulpy-bin-fhe",
     "libs/poulpy-blas",
     "libs/poulpy-libm",
@@ -15,6 +16,7 @@ members = [
     "backends/poulpy-cpu-oracle",
     "backends/poulpy-gpu-portable",
     "tools/poulpy-bench",
+    "examples/gbfv-hello",
     "examples/keccak",
     "examples/resnet20",
 ]
@@ -25,6 +27,7 @@ default-members = [
     "poulpy-core",
     "poulpy-mhe",
     "schemes/poulpy-ckks",
+    "schemes/poulpy-gbfv",
     "schemes/poulpy-bin-fhe",
     "libs/poulpy-blas",
     "libs/poulpy-libm",
@@ -58,6 +61,7 @@ poulpy-hal = {path = "poulpy-hal", version = "0.11.0"}
 poulpy-core = {path = "poulpy-core", version = "0.11.0"}
 poulpy-mhe = {path = "poulpy-mhe", version = "0.11.0"}
 poulpy-ckks = {path = "schemes/poulpy-ckks", version = "0.11.0"}
+poulpy-gbfv = {path = "schemes/poulpy-gbfv", version = "0.11.0"}
 poulpy-bin-fhe = {path = "schemes/poulpy-bin-fhe", version = "0.11.0"}
 poulpy-blas = {path = "libs/poulpy-blas", version = "0.11.0"}
 poulpy-libm = {path = "libs/poulpy-libm", version = "0.11.0"}
@@ -84,6 +88,7 @@ num-traits = "0.2.19"
 itertools = "0.15.0"
 criterion = "0.8.2"
 byteorder = "1.5.0"
+sha2 = "0.10.9"
 once_cell = "1.21.4"
 # The GPU backend pins CubeCL: its kernels and launch geometry follow this release.
 # Default features enable the on-disk autotune cache and its turso database.

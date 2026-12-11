@@ -15,12 +15,15 @@ enable-core = []
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-ckks = ["dep:poulpy-ckks", "enable-core"]
 enable-mhe = ["dep:poulpy-mhe", "enable-core"]
+# Registers the GBFV encoding hooks and every reference family on the portable backend types.
+enable-gbfv = ["dep:poulpy-gbfv", "enable-core"]
 
 [dependencies]
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 anyhow = {workspace = true}
 poulpy-ckks = {workspace = true, optional = true}
+poulpy-gbfv = {workspace = true, optional = true}
 poulpy-mhe = {workspace = true, optional = true}
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
@@ -97,9 +100,10 @@ required-features = ["enable-blas"]
 [dev-dependencies]
 dashu-float = {workspace = true}
 once_cell = {workspace = true}
-poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas"]}
+poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas", "enable-gbfv"]}
 paste = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
@@ -134,3 +138,8 @@ required-features = ["enable-core"]
 [[bench]]
 name = "noise"
 harness = false
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-gbfv"]

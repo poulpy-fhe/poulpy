@@ -130,6 +130,8 @@
 //! - `enable-rayon` (optional): exports `FFT64NeonRayon` and `NTT4x30NeonRayon`.
 //! - `enable-ckks` (optional): wires the CKKS scheme OEP impls for enabled backends.
 //! - `enable-blas` (optional): implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
+//! - `enable-gbfv` (optional): wires the enabled backends into `poulpy-gbfv`, with the encoding
+//!   kernels of `poulpy-cpu-portable`.
 //!
 //! # Platform support
 //!
@@ -162,6 +164,11 @@
 #[cfg(all(feature = "enable-neon", not(target_arch = "aarch64")))]
 compile_error!("feature `enable-neon` requires target_arch = \"aarch64\".");
 
+#[cfg(all(feature = "enable-gbfv", not(feature = "enable-neon")))]
+compile_error!(
+    "feature `enable-gbfv` requires feature `enable-neon` (without it nothing is built and test runs are silently empty)."
+);
+
 #[cfg(all(feature = "enable-neon", feature = "enable-blas"))]
 mod blas_impl;
 #[cfg(all(feature = "enable-neon", feature = "enable-ckks"))]
@@ -170,6 +177,8 @@ mod ckks_impl;
 mod core_impl;
 #[cfg(feature = "enable-neon")]
 mod fft64;
+#[cfg(all(feature = "enable-neon", feature = "enable-gbfv"))]
+mod gbfv_impl;
 #[cfg(feature = "enable-neon")]
 mod hal_impl;
 #[cfg(all(feature = "enable-neon", target_arch = "aarch64"))]

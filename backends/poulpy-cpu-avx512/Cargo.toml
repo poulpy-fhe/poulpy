@@ -18,11 +18,13 @@ enable-avx512f = ["poulpy-cpu-avx/enable-avx"]
 enable-ifma = ["enable-avx512f"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks", "poulpy-cpu-avx/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
+enable-gbfv = ["dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv", "poulpy-cpu-avx/enable-gbfv"]
 # Enable backend-owned Rayon scheduling. Concrete parallel backends are
 # available when their corresponding SIMD feature is enabled as well.
 enable-rayon = ["enable-avx512f", "poulpy-cpu-avx/enable-rayon", "dep:rayon", "dep:poulpy-cpu-rayon", "dep:libc"]
 
 [dependencies]
+poulpy-gbfv = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 bytemuck = {workspace = true}
@@ -47,6 +49,7 @@ poulpy-cpu-oracle = {workspace = true, features = ["enable-core", "enable-blas"]
 poulpy-cpu-portable = {workspace = true, features = ["enable-core"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
+poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
 poulpy-bench = {workspace = true}
@@ -90,3 +93,8 @@ required-features = ["enable-avx512f"]
 name = "blas_scale"
 harness = false
 required-features = ["enable-avx512f", "enable-blas"]
+
+[[bench]]
+name = "gbfv_bootstrapping"
+harness = false
+required-features = ["enable-avx512f", "enable-gbfv"]

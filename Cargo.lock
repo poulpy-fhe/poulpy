@@ -3308,6 +3308,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
@@ -3388,6 +3389,7 @@ dependencies = [
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
@@ -3411,6 +3413,7 @@ dependencies = [
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
@@ -3438,6 +3441,7 @@ dependencies = [
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
@@ -3458,6 +3462,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
  "rand_distr",
@@ -3480,6 +3485,7 @@ dependencies = [
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-oracle",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "poulpy-mhe",
@@ -3502,9 +3508,39 @@ dependencies = [
  "poulpy-core",
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
  "rayon",
+]
+
+[[package]]
+name = "poulpy-gbfv"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "dashu-int",
+ "poulpy-core",
+ "poulpy-hal",
+ "sha2",
+]
+
+[[package]]
+name = "poulpy-gbfv-hello"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "dashu-int",
+ "poulpy-core",
+ "poulpy-cpu-arm",
+ "poulpy-cpu-avx",
+ "poulpy-cpu-avx512",
+ "poulpy-cpu-portable",
+ "poulpy-cpu-rayon",
+ "poulpy-gbfv",
+ "poulpy-gpu-portable",
+ "poulpy-hal",
+ "rand 0.10.3",
 ]
 
 [[package]]
@@ -3516,6 +3552,7 @@ dependencies = [
  "criterion",
  "cubecl",
  "cubecl-environment",
+ "dashu-int",
  "once_cell",
  "pollster",
  "poulpy-bench",
@@ -3523,6 +3560,7 @@ dependencies = [
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
+ "poulpy-gbfv",
  "poulpy-hal",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",

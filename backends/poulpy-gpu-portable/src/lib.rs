@@ -13,11 +13,13 @@
 //!   the Metal, Vulkan or WebGPU shader compiler.
 //! - `enable-core`, `enable-ckks`: the `poulpy-core` and `poulpy-ckks` families on every backend type.
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
+//! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type, the encoding computed by
+//!   the kernels of `poulpy-cpu-portable`, staged through the host.
 //!
 //! # Fused steps
 //!
-//! Scheme operations are the reference bodies of `poulpy-core` and
-//! `poulpy-ckks`; with `enable-core`, the backend implements their step
+//! Scheme operations are the reference bodies of `poulpy-core`,
+//! `poulpy-ckks` and `poulpy-gbfv`; with `enable-core`, the backend implements their step
 //! hooks with fused launches: the gadget product adds, rotates and
 //! accumulates as it stores, or runs the first launch of its inverse
 //! transform, the products of several sources against one key share a launch
@@ -43,6 +45,8 @@ mod ckks_round;
 mod core_impl;
 #[cfg(feature = "enable-core")]
 mod core_linear_transformation;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_impl;
 mod hal_impl;
 mod module;
 mod ntt4x30;
