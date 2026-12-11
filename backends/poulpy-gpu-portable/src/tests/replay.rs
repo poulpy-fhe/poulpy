@@ -210,6 +210,21 @@ fn a_closure_that_panics_leaves_the_device_usable() {
     assert_eq!(read(&res), want);
 }
 
+/// A buffer a thread-local holds drops when its thread exits, after the parking list a later drop
+/// set up on that thread is gone: it is released without parking and the thread exits cleanly.
+#[test]
+fn a_buffer_dropped_at_thread_exit_is_released() {
+    thread_local! {
+        static HELD: RefCell<Option<crate::runtime::GpuBuf<Runtime>>> = const { RefCell::new(None) };
+    }
+    std::thread::spawn(|| {
+        HELD.with_borrow_mut(|held| *held = Some(crate::runtime::GpuBuf::<Runtime>::from_host(&[7; 64])));
+        drop(crate::runtime::GpuBuf::<Runtime>::from_host(&[0; 64]));
+    })
+    .join()
+    .expect("the thread's locals released the buffer");
+}
+
 #[test]
 #[should_panic(expected = "cannot start inside another one")]
 fn a_recording_does_not_nest() {

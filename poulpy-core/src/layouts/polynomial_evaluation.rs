@@ -1131,6 +1131,11 @@ impl<C> BSGSPolynomial<C> {
         &self.baby_steps
     }
 
+    /// Returns the encoded coefficients of every baby step, to write in place.
+    pub fn baby_steps_mut(&mut self) -> impl Iterator<Item = &mut [C]> {
+        self.baby_steps.iter_mut().map(Vec::as_mut_slice)
+    }
+
     /// Returns the encoded coefficients of one baby step.
     ///
     /// # Panics

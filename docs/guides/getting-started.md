@@ -16,6 +16,7 @@ poulpy-mhe                 multiparty homomorphic encryption
 schemes/
   poulpy-ckks              leveled CKKS evaluator
   poulpy-bin-fhe           binary and gate-level FHE
+  poulpy-gbfv              GBFV, BFV over a ring-element plaintext modulus
 libs/
   poulpy-blas              encrypted matrix arithmetic on CKKS
   poulpy-libm              libm-style math functions on CKKS
@@ -122,6 +123,12 @@ A plaintext integer is packed bit by bit into a single GLWE (`FheUint`), each bi
 Addition, subtraction, logical and arithmetic shifts, signed and unsigned comparison, and bitwise and, or, and xor over `u32` come out of the box, alongside an oblivious `GLWEBlindSelection` that picks one ciphertext from many by an encrypted index.
 Key preparation and circuit evaluation both offer multi-threaded variants, and the keys are `Sync`.
 
+### poulpy-gbfv
+
+The GBFV (generalized BFV) scheme built on core, whose plaintext modulus `t` is a ring element rather than an integer.
+A ciphertext records its `t`, the batch encoder packs slots modulo `p^e` through a negacyclic transform the backend implements, and the operations cover encryption, addition, multiplication, automorphisms, linear transformations, polynomial evaluation and ring and field bootstrapping.
+The rules its backends follow are in [implementing GBFV operations](../../schemes/poulpy-gbfv/docs/gbfv-contracts.md).
+
 ### poulpy-mhe
 
 Multiparty homomorphic encryption built on core.
@@ -147,7 +154,7 @@ It is an internal crate and is not published.
 
 ## Inside a crate: api, oep, reference, delegates
 
-Every library crate (`poulpy-hal`, `poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-mhe`, `poulpy-blas`) follows the same internal four-folder shape, as the [layering contract](layering-contract.md) states.
+Every library crate (`poulpy-hal`, `poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-gbfv`, `poulpy-mhe`, `poulpy-blas`) follows the same internal four-folder shape, as the [layering contract](layering-contract.md) states.
 
 | Folder | Role |
 |--------|------|

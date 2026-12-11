@@ -133,6 +133,8 @@
 //! - `enable-rayon`: exports `FFT64AvxRayon`, `NTT4x30AvxRayon`, and their crate-owned executor.
 //! - `enable-ckks`: wires the enabled backends into `poulpy-ckks`.
 //! - `enable-blas`: implies `enable-ckks` and wires the enabled backends into `poulpy-blas`.
+//! - `enable-gbfv`: wires the enabled backends into `poulpy-gbfv`, with the encoding kernels of
+//!   `poulpy-cpu-portable`.
 //!
 //! # Platform support
 //!
@@ -167,6 +169,11 @@
 #[cfg(all(feature = "enable-avx", not(docsrs), not(target_arch = "x86_64")))]
 compile_error!("feature `enable-avx` requires target_arch = \"x86_64\".");
 
+#[cfg(all(feature = "enable-gbfv", not(feature = "enable-avx")))]
+compile_error!(
+    "feature `enable-gbfv` requires feature `enable-avx` (without it nothing is built and test runs are silently empty)."
+);
+
 #[cfg(all(feature = "enable-ckks", not(feature = "enable-avx")))]
 compile_error!(
     "feature `enable-ckks` requires feature `enable-avx` (without it nothing is built and test runs are silently empty)."
@@ -190,6 +197,8 @@ mod ckks_impl;
 mod core_impl;
 #[cfg(feature = "enable-avx")]
 mod fft64;
+#[cfg(all(feature = "enable-avx", feature = "enable-gbfv"))]
+mod gbfv_impl;
 #[cfg(feature = "enable-avx")]
 mod hal_impl;
 #[cfg(feature = "enable-avx")]

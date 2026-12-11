@@ -559,3 +559,14 @@ backend_test_suite! {
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
 }
+
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_tests {
+    poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64portablerayon, backend = crate::FFT64PortableRayon);
+    poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_fft64portablerayon, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64PortableRayon);
+    poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_fft64portablerayon_encryption, backend_ref = poulpy_cpu_portable::FFT64Portable, backend_test = crate::FFT64PortableRayon);
+
+    poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_ntt4x30portablerayon, backend = crate::NTT4x30PortableRayon, base2k_47);
+    poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity_ntt4x30portablerayon, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30PortableRayon);
+    poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_parity_ntt4x30portablerayon_encryption, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::NTT4x30PortableRayon);
+}

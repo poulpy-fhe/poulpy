@@ -1,0 +1,571 @@
+//! GBFV bootstrapping at the `N = 2^14` parameter sets of `poulpy-gbfv` ([`GBFVBootstrappingPreset`]).
+//!
+//! Ring and field bootstrapping, each without a schedule and on the schedule preset of the set, and
+//! each step they are built from, on the input the bootstrapping computes for it
+//! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
+//! (`gbfv_linear_transformation_eval`), the mod raise (`gbfv_mod_raise`), the scaled trace
+//! (`gbfv_scaled_trace_assign`) and the polynomial (`gbfv_eval_poly`). The precision and
+//! plaintext-modulus switches between the steps are not timed. A point builds the setup, the keys
+//! of a seeded secret and an encryption once, on the benchmarked backend ([`OnBackend`]) or, with
+//! the secret, keys and encryption on a client backend and only the work on the benchmarked one
+//! timed ([`WithClient`]), and a bootstrapping is verified before it is timed.
+
+use std::{cell::RefCell, marker::PhantomData, rc::Rc};
+
+use criterion::{
+    Bencher, BenchmarkId, Criterion,
+    measurement::{Measurement, WallTime},
+};
+use poulpy_core::layouts::{Degree, GLWELayout};
+use poulpy_gbfv::{
+    api::{
+        GBFVBootstrappingOps, GBFVLinearTransformationHostOps, GBFVLinearTransformationOps, GBFVPolynomialEvaluationOps,
+        GBFVPolynomialPreparedFactory, GBFVScaledTraceOps,
+    },
+    layouts::{GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVLinearTransformationPrepared},
+    oep::{GBFVBootstrappingImpl, GBFVEncryptionImpl, GBFVPolynomialEvaluationImpl},
+    test_suite::{GBFVBootstrappingRun, GBFVBootstrappingStep, GBFVBootstrappingTestModule, GBFVEncryptionTestModule},
+};
+use poulpy_hal::{
+    api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{HostStaged, Module, ScratchOwned},
+};
+
+use crate::{
+    BenchOp, backend_name, bench_ops,
+    schemes::{
+        params::{GbfvBootstrappingBenchParams, default_bench_params_gbfv_bootstrapping},
+        suites::GBFVBootstrappingPreset,
+    },
+    timed,
+};
+
+/// The degree of the `N = 2^14` parameters.
+const N: usize = 1 << 14;
+
+/// A parameter set of the GBFV bootstrapping targets, as a marker type: a target runs the points
+/// of [`default_bench_params_gbfv_bootstrapping`] on `SET`.
+pub trait GBFVBenchSet: 'static {
+    /// The parameter set.
+    const SET: GBFVBootstrappingPreset;
+}
+
+/// [`GBFVBootstrappingPreset::N14_BASE2K_17`], of 17-bit digits, which every backend takes.
+pub struct GBFVN14Base2K17Set;
+
+impl GBFVBenchSet for GBFVN14Base2K17Set {
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_BASE2K_17;
+}
+
+/// [`GBFVBootstrappingPreset::N14_BASE2K_47`], of 47-bit digits, for a backend serving them at
+/// degree `2^14`.
+pub struct GBFVN14Base2K47Set;
+
+impl GBFVBenchSet for GBFVN14Base2K47Set {
+    const SET: GBFVBootstrappingPreset = GBFVBootstrappingPreset::N14_BASE2K_47;
+}
+
+/// The backend a GBFV bootstrapping runner asks for.
+pub trait GBFVBenchBackend:
+    GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
+{
+}
+
+impl<BE> GBFVBenchBackend for BE where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
+{
+}
+
+/// The module a GBFV bootstrapping runner asks for.
+pub trait GBFVBenchModule<BE: GBFVBenchBackend>:
+    ModuleNew<BE>
+    + ModuleSynchronize<BE>
+    + GBFVCiphertextAlloc<BE>
+    + GBFVEncryptionTestModule<BE>
+    + GBFVLinearTransformationHostOps<BE>
+    + GBFVLinearTransformationOps<BE>
+    + GBFVPolynomialEvaluationOps<BE>
+    + GBFVPolynomialPreparedFactory<BE>
+    + GBFVBootstrappingOps<BE>
+    + GBFVScaledTraceOps<BE>
+    + GBFVBootstrappingTestModule<BE>
+{
+}
+
+impl<BE: GBFVBenchBackend, M> GBFVBenchModule<BE> for M where
+    M: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GBFVCiphertextAlloc<BE>
+        + GBFVEncryptionTestModule<BE>
+        + GBFVLinearTransformationHostOps<BE>
+        + GBFVLinearTransformationOps<BE>
+        + GBFVPolynomialEvaluationOps<BE>
+        + GBFVPolynomialPreparedFactory<BE>
+        + GBFVBootstrappingOps<BE>
+        + GBFVScaledTraceOps<BE>
+        + GBFVBootstrappingTestModule<BE>
+{
+}
+
+/// How a point builds its [`GBFVBootstrappingRun`]: on the evaluated backend alone
+/// ([`OnBackend`]), or with a client backend that holds the secret ([`WithClient`]).
+pub trait GBFVRunBuilder<BE: GBFVBenchBackend>: 'static {
+    /// The run of the point `params` for `module`.
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE>;
+}
+
+/// The evaluated backend generates the keys, encrypts and decrypts:
+/// [`GBFVBootstrappingRun::n14_with_params`].
+pub struct OnBackend;
+
+impl<BE: GBFVBenchBackend> GBFVRunBuilder<BE> for OnBackend
+where
+    Module<BE>: GBFVBenchModule<BE>,
+{
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
+        GBFVBootstrappingRun::n14_with_params(module, params.ring, params.scheduled, &params.set)
+    }
+}
+
+/// The client backend `BC` samples the secret, generates the keys, encrypts and decrypts, and
+/// the evaluated backend receives the keys and the input:
+/// [`GBFVBootstrappingRun::n14_with_client`].
+pub struct WithClient<BC>(PhantomData<fn() -> BC>);
+
+impl<BE: GBFVBenchBackend + HostStaged, BC: GBFVBenchBackend + HostStaged> GBFVRunBuilder<BE> for WithClient<BC>
+where
+    Module<BE>: GBFVBenchModule<BE>,
+    Module<BC>: GBFVBenchModule<BC>,
+{
+    fn build(module: &Module<BE>, params: &GbfvBootstrappingBenchParams) -> GBFVBootstrappingRun<BE> {
+        GBFVBootstrappingRun::n14_with_client(
+            module,
+            Module::<BC>::new(N as u64),
+            params.ring,
+            params.scheduled,
+            &params.set,
+        )
+    }
+}
+
+/// `gbfv_bootstrap` of the point, ring or field as its variant, its result verified before it is
+/// timed: needs a point without a step.
+pub fn runner_gbfv_bootstrap<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
+    bootstrap::<BE, B, M>(bencher, params, "gbfv_bootstrap", None);
+}
+
+/// Records the queued bootstrapping it receives, for the benchmark named by the backend and the
+/// point's id, and returns what reruns it.
+type Record<'a> = &'a dyn Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>;
+
+/// What a point's bootstrapping binds, shared by the timed call and, with a recording, the
+/// recorded body.
+struct BootstrapPoint<BE: GBFVBenchBackend> {
+    module: Module<BE>,
+    run: GBFVBootstrappingRun<BE>,
+    dst: GBFVCiphertextOwned<BE>,
+    scratch: ScratchOwned<BE>,
+}
+
+/// The bootstrapping of the point, timed as `op` and built once: with `record`, the timed call
+/// reruns a recording of it. The first call is verified, decrypted where the run's secret is,
+/// before any is timed.
+fn bootstrap<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams, op: &str, record: Option<Record<'_>>)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    let params: GbfvBootstrappingBenchParams = *params;
+    timed::<BE, M, _>(bencher, op, &params, move || {
+        let backend: String = backend_name::<BE>();
+        let module: Module<BE> = Module::<BE>::new(N as u64);
+        let run: GBFVBootstrappingRun<BE> = B::build(&module, &params);
+        let (dst, scratch) = bootstrap_buffers(&module, &run);
+        let point = Rc::new(RefCell::new(BootstrapPoint {
+            module,
+            run,
+            dst,
+            scratch,
+        }));
+        let body = point.clone();
+        let mut call: Box<dyn FnMut()> = Box::new(move || {
+            let point = &mut *body.borrow_mut();
+            bootstrap_once(&point.module, &point.run, &mut point.dst, &mut point.scratch);
+        });
+        if let Some(record) = record {
+            call = record(&backend, &params.to_string(), call);
+        }
+        call();
+        {
+            let point = point.borrow();
+            point.module.synchronize();
+            let budget: f64 = point.run.check(&point.module, &point.dst);
+            println!("PRECISION backend={backend} op={op} params={params} noise_budget={budget:.1}b");
+        }
+        Box::new(move || {
+            call();
+            point.borrow().module.synchronize();
+        })
+    });
+}
+
+/// The output and the scratch arena of a bootstrapping of `run`.
+fn bootstrap_buffers<BE>(module: &Module<BE>, run: &GBFVBootstrappingRun<BE>) -> (GBFVCiphertextOwned<BE>, ScratchOwned<BE>)
+where
+    BE: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let out_layout: GLWELayout = run.output_layout();
+    let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());
+    (dst, ScratchOwned::<BE>::alloc(bytes))
+}
+
+/// One bootstrapping of `run`'s input into `dst`.
+fn bootstrap_once<BE>(
+    module: &Module<BE>,
+    run: &GBFVBootstrappingRun<BE>,
+    dst: &mut GBFVCiphertextOwned<BE>,
+    scratch: &mut ScratchOwned<BE>,
+) where
+    BE: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let scratch = &mut scratch.borrow();
+    module
+        .gbfv_bootstrap(dst, run.input(), run.setup(), run.keys(), scratch)
+        .unwrap();
+}
+
+/// The module, the bootstrapping, the input of the point's step and the layout of its output.
+fn step_point<BE, B>(
+    params: &GbfvBootstrappingBenchParams,
+) -> (
+    Module<BE>,
+    GBFVBootstrappingRun<BE>,
+    GBFVCiphertextOwned<BE>,
+    GLWELayout,
+    GBFVBootstrappingStep,
+)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+{
+    let step: GBFVBootstrappingStep = params.step.expect("a step runner takes a point with a step");
+    let module: Module<BE> = Module::<BE>::new(N as u64);
+    let run: GBFVBootstrappingRun<BE> = B::build(&module, params);
+    let (input, out_layout) = run.step_input(&module, step);
+    (module, run, input, out_layout, step)
+}
+
+/// The map of the SlotToCoeff or CoeffToSlot stage `step` of `run`.
+fn linear_transformation<BE>(run: &GBFVBootstrappingRun<BE>, step: GBFVBootstrappingStep) -> &GBFVLinearTransformationPrepared<BE>
+where
+    BE: GBFVBenchBackend,
+    Module<BE>: GBFVBenchModule<BE>,
+{
+    match step {
+        GBFVBootstrappingStep::SlotToCoeff(i) => &run.setup().stc_maps()[i],
+        GBFVBootstrappingStep::CoeffToSlot(i) => &run.setup().cts_maps()[i],
+        _ => panic!("{step} is not a linear transformation"),
+    }
+}
+
+/// `gbfv_linear_transformation_eval` of the point's SlotToCoeff or CoeffToSlot stage, on the input
+/// the bootstrapping computes for it: needs a point with such a step.
+pub fn runner_gbfv_linear_transformation_eval<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
+    timed::<BE, M, _>(bencher, "gbfv_linear_transformation_eval", params, || {
+        let (module, run, input, out_layout, step) = step_point::<BE, B>(params);
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+        let bytes: usize = run
+            .keys_layout()
+            .automorphism_key_layouts()
+            .map(|key| {
+                module.gbfv_linear_transformation_eval_tmp_bytes(&out_layout, &input, linear_transformation(&run, step), key)
+            })
+            .max()
+            .unwrap_or(0);
+        let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+        let mut call = move || {
+            module
+                .gbfv_linear_transformation_eval(
+                    &mut dst,
+                    &input,
+                    linear_transformation(&run, step),
+                    run.keys(),
+                    &mut scratch.borrow(),
+                )
+                .unwrap();
+            module.synchronize();
+        };
+        call();
+        Box::new(call)
+    });
+}
+
+/// `gbfv_mod_raise` of the point, on the input the bootstrapping computes for it: needs a
+/// point whose step is the mod raise.
+pub fn runner_gbfv_mod_raise<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
+    timed::<BE, M, _>(bencher, "gbfv_mod_raise", params, || {
+        let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+        let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&out_layout, &input, run.setup(), run.keys_layout());
+        let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+        let mut call = move || {
+            module
+                .gbfv_mod_raise(&mut dst, &input, run.setup(), run.keys(), &mut scratch.borrow())
+                .unwrap();
+            module.synchronize();
+        };
+        call();
+        Box::new(call)
+    });
+}
+
+/// `gbfv_scaled_trace_assign` of the point, in place on the input the bootstrapping computes for
+/// it and then on its own output: needs a point whose step is the scaled trace.
+pub fn runner_gbfv_scaled_trace_assign<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
+    timed::<BE, M, _>(bencher, "gbfv_scaled_trace_assign", params, || {
+        let (module, run, mut input, _, _) = step_point::<BE, B>(params);
+        let bytes: usize = run
+            .keys_layout()
+            .automorphism_key_layouts()
+            .map(|key| module.gbfv_scaled_trace_tmp_bytes(&input, &input, key))
+            .max()
+            .unwrap_or(0);
+        let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+        let subring_n: Degree = Degree(run.setup().nb_slots() as u32);
+        Box::new(move || {
+            module
+                .gbfv_scaled_trace_assign(subring_n, &mut input, run.keys(), &mut scratch.borrow())
+                .unwrap();
+            module.synchronize();
+        })
+    });
+}
+
+/// `gbfv_eval_poly` of the point's digit-extraction polynomial, on the input the
+/// bootstrapping computes for it: needs a point whose step is the polynomial.
+pub fn runner_gbfv_eval_poly<BE, B, M>(bencher: &mut Bencher<'_, M>, params: &GbfvBootstrappingBenchParams)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    M: Measurement,
+{
+    // Public as every runner: `bench_gbfv_bootstrapping` and its client form time it through their tables.
+    timed::<BE, M, _>(bencher, "gbfv_eval_poly", params, || {
+        let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
+        let bytes: usize = module.gbfv_eval_poly_tmp_bytes(
+            &out_layout,
+            &input,
+            run.setup().polynomial(),
+            run.setup().polynomial_ptxt_mod(),
+            run.keys().tensor_key(),
+        );
+        let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
+        let mut call = move || {
+            let setup = run.setup();
+            module
+                .gbfv_eval_poly(
+                    &mut dst,
+                    &input,
+                    setup.polynomial(),
+                    setup.polynomial_ptxt_mod(),
+                    run.keys().tensor_key(),
+                    &mut scratch.borrow(),
+                )
+                .unwrap();
+            module.synchronize();
+        };
+        call();
+        Box::new(call)
+    });
+}
+
+/// The bootstrapping operation, on the runs built by `B`, for the points without a step.
+fn bootstrap_ops<BE, B, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 1]
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    [BenchOp {
+        layer: "gbfv",
+        name: "gbfv_bootstrap",
+        runner: runner_gbfv_bootstrap::<BE, B, M>,
+    }]
+}
+
+/// The operations of the bootstrapping's steps, on the runs built by `B`, each for the points of
+/// its steps.
+fn step_ops<BE, B, M: Measurement>() -> [BenchOp<M, GbfvBootstrappingBenchParams>; 4]
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    [
+        BenchOp {
+            layer: "gbfv",
+            name: "gbfv_linear_transformation_eval",
+            runner: runner_gbfv_linear_transformation_eval::<BE, B, M>,
+        },
+        BenchOp {
+            layer: "gbfv",
+            name: "gbfv_mod_raise",
+            runner: runner_gbfv_mod_raise::<BE, B, M>,
+        },
+        BenchOp {
+            layer: "gbfv",
+            name: "gbfv_scaled_trace_assign",
+            runner: runner_gbfv_scaled_trace_assign::<BE, B, M>,
+        },
+        BenchOp {
+            layer: "gbfv",
+            name: "gbfv_eval_poly",
+            runner: runner_gbfv_eval_poly::<BE, B, M>,
+        },
+    ]
+}
+
+/// The operation that times a point: the bootstrapping without a step, else its step's
+/// operation.
+fn op_of(params: &GbfvBootstrappingBenchParams) -> &'static str {
+    use GBFVBootstrappingStep::*;
+    match params.step {
+        None => "gbfv_bootstrap",
+        Some(SlotToCoeff(_) | CoeffToSlot(_)) => "gbfv_linear_transformation_eval",
+        Some(ModRaise) => "gbfv_mod_raise",
+        Some(ScaledTrace) => "gbfv_scaled_trace_assign",
+        Some(Polynomial) => "gbfv_eval_poly",
+        Some(step @ (StcMultiplier | CtsMultiplier)) => panic!("{step} is not a step of the swept sets"),
+    }
+}
+
+/// The GBFV bootstrapping benchmarks on `BE`, on the parameter set `S` ([`GBFVN14Base2K17Set`], or
+/// [`GBFVN14Base2K47Set`] on a backend serving its digits): `gbfv_bootstrap` and the operation of each of its steps,
+/// each over the points of [`default_bench_params_gbfv_bootstrapping`] on `S` it times.
+pub fn bench_gbfv_bootstrapping<BE, S>(c: &mut Criterion<WallTime>)
+where
+    BE: GBFVBenchBackend,
+    S: GBFVBenchSet,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    // Called by the `gbfv_bootstrapping` bench binaries of the CPU backend crates.
+    bench_with::<BE, OnBackend>(c, S::SET);
+}
+
+/// [`bench_gbfv_bootstrapping`] for an evaluated backend `BE` whose secret, keys and encryptions
+/// come from the client backend `BC`, which also decrypts the checked results
+/// ([`GBFVBootstrappingRun::n14_with_client`]): only the work on `BE` is timed, and `BE` never
+/// holds the secret.
+pub fn bench_gbfv_bootstrapping_with_client<BE, BC, S>(c: &mut Criterion<WallTime>)
+where
+    BE: GBFVBenchBackend + HostStaged,
+    BC: GBFVBenchBackend + HostStaged,
+    S: GBFVBenchSet,
+    Module<BE>: GBFVBenchModule<BE>,
+    Module<BC>: GBFVBenchModule<BC>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    // Called by the `gbfv_bootstrapping` bench binary of the GPU backend crate.
+    bench_with::<BE, WithClient<BC>>(c, S::SET);
+}
+
+fn bench_with<BE, B>(c: &mut Criterion<WallTime>, set: GBFVBootstrappingPreset)
+where
+    BE: GBFVBenchBackend,
+    B: GBFVRunBuilder<BE>,
+    Module<BE>: GBFVBenchModule<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping()
+        .into_iter()
+        .filter(|params| params.set == set)
+        .collect();
+    let bootstrap = bootstrap_ops::<BE, B, WallTime>();
+    let steps = step_ops::<BE, B, WallTime>();
+    for op in bootstrap.iter().chain(&steps) {
+        let points = sweep.iter().copied().filter(|params| op_of(params) == op.name);
+        bench_ops(PhantomData::<BE>, [op], points, c);
+    }
+}
+
+/// [`bench_gbfv_bootstrapping_with_client`]'s ring and field bootstrapping, without and on the
+/// schedule preset of the set `S`, timing replays of a bootstrapping recorded once, as an
+/// application that repeats a bootstrapping on the same buffers runs it: `record` receives the
+/// backend name, the point's id and its queued bootstrapping once, and returns what reruns it. A
+/// first rerun is checked, decrypted on the client, then every iteration is a rerun,
+/// synchronized. The group is that of the plain bootstrapping with `_replayed`
+/// (`<backend>/gbfv/gbfv_bootstrap_replayed`), with its ids.
+pub fn bench_gbfv_bootstrapping_replayed_with_client<BE, BC, S>(
+    c: &mut Criterion<WallTime>,
+    record: impl Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>,
+) where
+    BE: GBFVBenchBackend + HostStaged,
+    BC: GBFVBenchBackend + HostStaged,
+    S: GBFVBenchSet,
+    Module<BE>: GBFVBenchModule<BE>,
+    Module<BC>: GBFVBenchModule<BC>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    // Called by the `gbfv_bootstrapping` bench binary of the GPU backend crate, which records.
+    let backend: String = backend_name::<BE>();
+    let sweep: Vec<GbfvBootstrappingBenchParams> = default_bench_params_gbfv_bootstrapping()
+        .into_iter()
+        .filter(|params| params.set == S::SET && params.step.is_none())
+        .collect();
+    let name: &str = "gbfv_bootstrap_replayed";
+    let mut group = c.benchmark_group(format!("{backend}/gbfv/{name}"));
+    group.sample_size(10);
+    for params in &sweep {
+        group.bench_function(BenchmarkId::from_parameter(params), |bencher| {
+            bootstrap::<BE, WithClient<BC>, WallTime>(bencher, params, name, Some(&record));
+        });
+    }
+    group.finish();
+}

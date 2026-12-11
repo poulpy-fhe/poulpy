@@ -1,3 +1,6 @@
+use std::marker::PhantomData;
+
+use criterion::{Criterion, measurement::WallTime};
 use poulpy_bin_fhe::{
     blind_rotation::{
         BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookupTableFactory,
@@ -18,16 +21,11 @@ use poulpy_core::{
     },
     layouts::ModuleCoreAlloc,
 };
-use poulpy_hal::AlignedBuf;
-use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
-    api::{CnvPVecAlloc, ModuleN, ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxRotateAssign},
+    AlignedBuf,
+    api::{CnvPVecAlloc, ModuleN, ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxRotateAssign},
     layouts::{Backend, HostBackend, Module, ScratchOwned},
 };
-
-use std::marker::PhantomData;
-
-use criterion::{Criterion, measurement::WallTime};
 
 use crate::{
     BenchOp, bench_ops,
@@ -40,9 +38,17 @@ use crate::{
     },
 };
 
-pub use super::ckks_bootstrapping::{
-    bench_ckks_bootstrapping, bench_ckks_bootstrapping_replayed_with_client, bench_ckks_bootstrapping_with_client,
+pub use super::{
+    ckks_bootstrapping::{
+        bench_ckks_bootstrapping, bench_ckks_bootstrapping_replayed_with_client, bench_ckks_bootstrapping_with_client,
+    },
+    gbfv_bootstrapping::{
+        GBFVBenchSet, GBFVN14Base2K17Set, GBFVN14Base2K47Set, bench_gbfv_bootstrapping,
+        bench_gbfv_bootstrapping_replayed_with_client, bench_gbfv_bootstrapping_with_client,
+    },
 };
+/// The parameter sets of the GBFV bootstrapping benchmarks.
+pub use poulpy_gbfv::presets::GBFVBootstrappingPreset;
 
 // Op tables for each CKKS capability group, one per `poulpy-ckks` API trait.
 // Each function returns the raw [`BenchOp`] table for that group only,

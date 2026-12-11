@@ -19,6 +19,8 @@ mod blas;
 mod ckks;
 #[cfg(feature = "enable-core")]
 mod core;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv;
 mod local;
 mod replay;
 #[cfg(feature = "enable-ckks")]
@@ -36,6 +38,11 @@ pub(crate) use crate::runtime::Hip as Runtime;
 pub(crate) use crate::runtime::Wgpu as Runtime;
 
 type Gpu = crate::NTT4x30Gpu<Runtime>;
+
+/// Serializes the full-size tests: each takes gigabytes of device memory, and the launch
+/// counters the replay tests assert are global to the process.
+#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv"))]
+pub(crate) static FULL_SIZE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 cross_backend_test_suite! {
     mod vec_znx,

@@ -34,6 +34,7 @@ Higher-level backend wiring is feature-gated:
 - `enable-core` wires the portable backends into the `poulpy-core` reference implementations.
 - `enable-ckks` wires the portable backends into the `poulpy-ckks` reference implementations and also enables core support.
 - `enable-blas` wires the portable backends into the `poulpy-blas` reference implementations and also enables CKKS support.
+- `enable-gbfv` registers the `poulpy-gbfv` encoding hooks and every reference family (`impl_gbfv_reference_full!`) on `FFT64Portable` and `NTT4x30Portable` and also enables core support.
 
 Useful test commands:
 

@@ -1,0 +1,22 @@
+[package]
+name = "poulpy-gbfv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+description = "A backend-agnostic crate implementing the GBFV FHE scheme"
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/poulpy-gbfv"
+
+[features]
+# Compile the backend-generic conformance suite (`poulpy_gbfv::test_suite`).
+# Backend crates enable this from their dev-dependencies.
+test-utils = []
+
+[dependencies]
+poulpy-core = {workspace = true}
+poulpy-hal = {workspace = true}
+anyhow = {workspace = true}
+dashu-int = {workspace = true}
+sha2 = {workspace = true}
