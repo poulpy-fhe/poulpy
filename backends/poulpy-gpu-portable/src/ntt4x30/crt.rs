@@ -105,12 +105,13 @@ fn half_difference(x: u32, y: u32, #[comptime] c: Consts, #[comptime] k: u32) ->
 #[cube]
 fn residue_pair(dft: &[u32], basis: &[u32], block: u32, i: u32, n: u32, #[comptime] c: Consts, #[comptime] k: u32) -> (u32, u32) {
     let q = comptime!(c.q[k as usize]);
+    let nq = comptime!(c.nq[k as usize]);
     let plane = block + k * n;
     let j = (n - i) & (n - 1u32);
     let x = dft[(plane + i) as usize];
     let y = dft[(plane + j) as usize];
-    let u = mul_lazy(x, basis[(k * n + j) as usize], q);
-    let v = mul_lazy(y, basis[(k * n + i) as usize], q);
+    let u = mul_lazy(x, basis[(k * n + j) as usize], q, nq);
+    let v = mul_lazy(y, basis[(k * n + i) as usize], q, nq);
     let first = i == 0u32;
     (
         select(first, x, half_difference(u, v, c, k)),

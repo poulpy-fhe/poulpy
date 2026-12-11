@@ -235,6 +235,8 @@ fn gglwe_product_digits_strided_matches_reference() {
         (11, 3, 4, 3, 1, 9, 2, 0),
         // More than one fold per result limb.
         (40, 2, 20, 2, 2, 5, 4, 1),
+        // Digits lost from the third result limb on: the walk's checked copy alone.
+        (12, 6, 2, 1, 2, 6, 6, 1),
     ];
     for (a_size, dsize, rows, cols_in, cols_out, key_size, res_size, product_limbs) in cases {
         digits_case::<Standard>(
@@ -256,9 +258,9 @@ fn gglwe_product_digits_strided_matches_reference() {
 }
 
 /// The product that runs the first inverse launch of its result itself,
-/// completed column by column, against the product followed by the whole
-/// inverse transform and the normalization: the same coefficients, without
-/// and with addends and a body.
+/// completed by one launch over both columns and normalized column by column,
+/// against the product followed by the whole inverse transform and the
+/// normalization: the same coefficients, without and with addends and a body.
 #[test]
 fn product_with_fused_inverse_matches_product_then_inverse() {
     // (a_size, dsize, rows, key_size, res_size, product_limbs)
@@ -270,6 +272,12 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
         (2, 3, 4, 6, 5, 1),
         (11, 3, 4, 9, 2, 0),
         (40, 2, 20, 5, 9, 1),
+        // Addends past the last limb of the key, in an inverse pass of their own.
+        (8, 2, 4, 4, 9, 1),
+        // A result as wide as the key: its last limbs lose digits one by one.
+        (24, 8, 3, 26, 26, 3),
+        // Digits lost from the third result limb on: the walk's checked copy alone.
+        (12, 6, 2, 6, 6, 1),
     ];
     for log_n in [13usize, 16] {
         let n = 1usize << log_n;
@@ -332,6 +340,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                     &pmat.to_backend_ref(),
                     addends,
                 ));
+                crate::hal_impl::idft_tail(&module, &mut have_dft.to_backend_mut());
                 for col in 0..2 {
                     let body = if extras && col == 0 { Some((&body_ref, 0)) } else { None };
                     module.vec_znx_idft_normalize(
@@ -346,7 +355,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         body,
                         &mut scratch.arena(),
                     );
-                    crate::hal_impl::idft_tail_normalize(
+                    crate::hal_impl::idft_normalize_after_tail(
                         &module,
                         &mut vec_znx_backend_mut::<Gpu, Standard>(&mut have),
                         52,
@@ -363,6 +372,127 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                     download_vec_znx::<Gpu, Standard>(&want) == download_vec_znx::<Gpu, Standard>(&have),
                     "fused inverse differs: log_n={log_n} a_size={a_size} dsize={dsize} rows={rows} key_size={key_size} \
                      res_size={res_size} product_limbs={product_limbs} extras={extras}"
+                );
+            }
+        }
+    }
+}
+
+/// The products of one to four sources with the first inverse launch fused in, each result
+/// completed by one launch over both its columns, also when it is a limb range of a longer
+/// slice, and normalized column by column with a body on column 0: the product followed by the
+/// whole inverse transform and the normalization.
+#[test]
+fn inverse_tails_of_many_source_products_match_the_whole_transform() {
+    use poulpy_hal::{api::ScratchArenaTakeVecZnxDft, layouts::VecZnxDftBackendMut};
+
+    use crate::runtime::{Label, Tracer};
+    let n = 1 << 13;
+    let module = Module::<Gpu>::new(n as u64);
+    let (a_size, dsize, rows, key_size, res_size, product_limbs) = (14, 7, 2, 20, 16, 3);
+    let mut seed = 0x7a11_5eed_u64;
+    let matrix = MatZnx::from_data(
+        Gpu::from_host_bytes(&coefficients(n * rows * 2 * key_size, &mut seed)),
+        n,
+        rows,
+        1,
+        2,
+        key_size,
+    );
+    let mut pmat = module.vmp_pmat_alloc(n, rows, 1, 2, key_size, PrepareHint::Reuse);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 24);
+    module.vmp_pmat_prepare(
+        &mut pmat.to_backend_mut(),
+        &poulpy_hal::layouts::MatZnxToBackendRef::<Gpu>::to_backend_ref(&matrix),
+        &mut scratch.arena(),
+    );
+    let normalize_size = res_size - 1;
+    for m in [1usize, 2, 4] {
+        let sources: Vec<_> = (0..m)
+            .map(|_| transformed::<Standard>(&module, n, 1, a_size, &mut seed))
+            .collect();
+        // The sources of one launch share an allocation.
+        let mut sources_owned = ScratchOwned::<Gpu>::alloc(m * 16 * n * a_size + (1 << 20));
+        let (mut sources_laid, _) = sources_owned.arena().take_vec_znx_dft_slice_scratch(n, m, 1, a_size);
+        for (laid, source) in sources_laid.iter_mut().zip(&sources) {
+            module.vec_znx_dft_copy(1, 0, &mut laid.to_backend_mut(), 0, &source.to_backend_ref(), 0);
+        }
+        let bodies: Vec<_> = (0..m).map(|_| vector::<Standard>(n, 1, res_size, &mut seed)).collect();
+        let wants: Vec<_> = (0..m)
+            .map(|i| {
+                let mut want_dft = transformed::<Standard>(&module, n, 2, res_size, &mut seed);
+                let mut want = vector::<Standard>(n, 2, normalize_size, &mut seed);
+                crate::hal_impl::gglwe_product_digits_strided(
+                    &mut want_dft.to_backend_mut(),
+                    &sources[i].to_backend_ref(),
+                    dsize,
+                    product_limbs,
+                    &pmat.to_backend_ref(),
+                );
+                for col in 0..2 {
+                    let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
+                    module.vec_znx_idft_normalize(
+                        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut want),
+                        52,
+                        normalize_size * 52,
+                        0,
+                        col,
+                        &mut want_dft.to_backend_mut(),
+                        col,
+                        52,
+                        (col == 0).then_some((&body, 0)),
+                        &mut scratch.arena(),
+                    );
+                }
+                download_vec_znx::<Gpu, Standard>(&want)
+            })
+            .collect();
+        // Whole slices, then the leading limbs of slices one limb longer.
+        for spare in [0usize, 1] {
+            let mut arena_owned = ScratchOwned::<Gpu>::alloc(m * 32 * n * (res_size + spare) + (1 << 20));
+            let (slices, _) = arena_owned.arena().take_vec_znx_dft_slice_scratch(n, m, 2, res_size + spare);
+            let mut slices: Vec<VecZnxDftBackendMut<'_, Gpu>> = slices.into_iter().map(|slice| slice.into_inner()).collect();
+            let mut res_dft: Vec<VecZnxDftBackendMut<'_, Gpu>> = slices
+                .iter_mut()
+                .map(|slice| slice.with_limb_range_mut(0, res_size))
+                .collect();
+            let a_refs: Vec<_> = sources_laid.iter().map(|source| source.to_backend_ref()).collect();
+            assert!(crate::hal_impl::gglwe_products_digits_strided_inverse(
+                &module,
+                &mut res_dft,
+                &a_refs,
+                dsize,
+                product_limbs,
+                &pmat.to_backend_ref(),
+            ));
+            for (i, res_dft) in res_dft.iter_mut().enumerate() {
+                let tracer = Tracer::start(false);
+                crate::hal_impl::idft_tail(&module, res_dft);
+                let (trace, _) = tracer.finish();
+                assert!(
+                    trace.launches.len() == 1 && trace.launches[0].0 == Label::NttInverseStrided,
+                    "{} launches of the tail of result {i} of {m}",
+                    trace.launches.len()
+                );
+                let mut have = vector::<Standard>(n, 2, normalize_size, &mut seed);
+                for col in 0..2 {
+                    let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
+                    crate::hal_impl::idft_normalize_after_tail(
+                        &module,
+                        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut have),
+                        52,
+                        normalize_size * 52,
+                        0,
+                        col,
+                        res_dft,
+                        col,
+                        52,
+                        (col == 0).then_some((&body, 0)),
+                    );
+                }
+                assert!(
+                    download_vec_znx::<Gpu, Standard>(&have) == wants[i],
+                    "tails differ: result {i} of {m}, slices {spare} limbs longer"
                 );
             }
         }
@@ -1674,130 +1804,137 @@ fn const_mul_plain_sum_matches_reference() {
     );
 }
 
-/// The products of two and four sources against one key in one launch equal one launch per
-/// source, bit for bit, at the full degree the fused inverse launch needs and at the widest
-/// CoeffsToSlots shape: the product with the first inverse launch of the baby-step doubling,
-/// and the product added, rotated and stored or accumulated of the giant-step tree.
+/// The products of two to four sources against one key in one launch equal one launch per
+/// source, bit for bit, at the full degree the fused inverse launch needs, at the widest
+/// CoeffsToSlots shape and at shapes whose last limbs lose digits: the product with the first
+/// inverse launch of the baby-step doubling, and the product added, rotated and stored or
+/// accumulated of the giant-step tree.
 #[test]
 fn many_source_products_match_one_launch_each_at_full_degree() {
     use poulpy_hal::api::ScratchArenaTakeVecZnxDft;
     let n = 1 << 16;
     let module = Module::<Gpu>::new(n as u64);
-    let (a_size, dsize, rows, key_size, res_size, product_limbs) = (27, 4, 7, 33, 29, 3);
-    let mut seed = 0x0dd5_0dd5_u64;
-    let matrix = MatZnx::from_data(
-        Gpu::from_host_bytes(&coefficients(n * rows * 2 * key_size, &mut seed)),
-        n,
-        rows,
-        1,
-        2,
-        key_size,
-    );
-    let mut pmat = module.vmp_pmat_alloc(n, rows, 1, 2, key_size, PrepareHint::Reuse);
-    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 24);
-    module.vmp_pmat_prepare(
-        &mut pmat.to_backend_mut(),
-        &poulpy_hal::layouts::MatZnxToBackendRef::<Gpu>::to_backend_ref(&matrix),
-        &mut scratch.arena(),
-    );
-    // Both sides read through a copy, the scratch views as the owned vectors.
-    let host = |module: &Module<Gpu>, view: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Gpu>, cols: usize| {
-        let mut owned = module.vec_znx_dft_alloc(n, cols, view.size());
-        for col in 0..cols {
-            module.vec_znx_dft_copy(1, 0, &mut owned.to_backend_mut(), col, view, col);
-        }
-        DataView::data(&owned).to_host()
-    };
-    let plan = crate::ntt4x30::Substitution::new(n, 5, false);
-    for m in [2usize, 3, 4] {
-        let sources: Vec<_> = (0..m).map(|_| transformed(&module, n, 1, a_size, &mut seed)).collect();
-        let bodies: Vec<_> = (0..m).map(|_| transformed(&module, n, 2, res_size, &mut seed)).collect();
-        let starts: Vec<_> = (0..m).map(|_| transformed(&module, n, 2, res_size, &mut seed)).collect();
-        let mut arena_owned = ScratchOwned::<Gpu>::alloc(m * n * 16 * (a_size + 4 * res_size) + (1 << 20));
-        let arena = arena_owned.arena();
-        let (mut a, arena) = arena.take_vec_znx_dft_slice_scratch(n, m, 1, a_size);
-        let (mut res, arena) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
-        let (mut add, _) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
-        for i in 0..m {
-            module.vec_znx_dft_copy(1, 0, &mut a[i].to_backend_mut(), 0, &sources[i].to_backend_ref(), 0);
-            for col in 0..2 {
-                module.vec_znx_dft_copy(1, 0, &mut add[i].to_backend_mut(), col, &bodies[i].to_backend_ref(), col);
+    // (a_size, dsize, rows, key_size, res_size, product_limbs): the widest CoeffsToSlots shape, a
+    // result as wide as the key, whose last limbs lose digits, and one that loses them from its third
+    // limb on, which the walk takes in its checked copy alone.
+    for (a_size, dsize, rows, key_size, res_size, product_limbs) in
+        [(27, 4, 7, 33, 29, 3), (24, 8, 3, 26, 26, 3), (12, 6, 2, 6, 6, 0)]
+    {
+        let mut seed = 0x0dd5_0dd5_u64 ^ ((a_size * 131 + dsize * 17 + res_size) as u64);
+        let matrix = MatZnx::from_data(
+            Gpu::from_host_bytes(&coefficients(n * rows * 2 * key_size, &mut seed)),
+            n,
+            rows,
+            1,
+            2,
+            key_size,
+        );
+        let mut pmat = module.vmp_pmat_alloc(n, rows, 1, 2, key_size, PrepareHint::Reuse);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 24);
+        module.vmp_pmat_prepare(
+            &mut pmat.to_backend_mut(),
+            &poulpy_hal::layouts::MatZnxToBackendRef::<Gpu>::to_backend_ref(&matrix),
+            &mut scratch.arena(),
+        );
+        // Both sides read through a copy, the scratch views as the owned vectors.
+        let host = |module: &Module<Gpu>, view: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Gpu>, cols: usize| {
+            let mut owned = module.vec_znx_dft_alloc(n, cols, view.size());
+            for col in 0..cols {
+                module.vec_znx_dft_copy(1, 0, &mut owned.to_backend_mut(), col, view, col);
             }
-        }
-        let a_refs: Vec<_> = a.iter().map(|a| a.to_backend_ref()).collect();
-
-        // The product with the first inverse launch.
-        {
-            let mut res_mut: Vec<_> = res.iter_mut().map(|res| res.to_backend_mut()).collect();
-            assert!(crate::hal_impl::gglwe_products_digits_strided_inverse(
-                &module,
-                &mut res_mut,
-                &a_refs,
-                dsize,
-                product_limbs,
-                &pmat.to_backend_ref(),
-            ));
-        }
-        for i in 0..m {
-            let mut want = module.vec_znx_dft_alloc(n, 2, res_size);
-            assert!(crate::hal_impl::gglwe_product_digits_strided_inverse(
-                &module,
-                &mut want.to_backend_mut(),
-                &sources[i].to_backend_ref(),
-                dsize,
-                product_limbs,
-                &pmat.to_backend_ref(),
-                [None, None],
-            ));
-            assert!(
-                host(&module, &res[i].to_backend_ref(), 2) == host(&module, &want.to_backend_ref(), 2),
-                "product with the inverse launch, source {i} of {m}"
-            );
-        }
-
-        // The product added, rotated and stored or accumulated.
-        for accumulate in [true, false] {
+            DataView::data(&owned).to_host()
+        };
+        let plan = crate::ntt4x30::Substitution::new(n, 5, false);
+        for m in [2usize, 3, 4] {
+            let sources: Vec<_> = (0..m).map(|_| transformed(&module, n, 1, a_size, &mut seed)).collect();
+            let bodies: Vec<_> = (0..m).map(|_| transformed(&module, n, 2, res_size, &mut seed)).collect();
+            let starts: Vec<_> = (0..m).map(|_| transformed(&module, n, 2, res_size, &mut seed)).collect();
+            let mut arena_owned = ScratchOwned::<Gpu>::alloc(m * n * 16 * (a_size + 4 * res_size) + (1 << 20));
+            let arena = arena_owned.arena();
+            let (mut a, arena) = arena.take_vec_znx_dft_slice_scratch(n, m, 1, a_size);
+            let (mut res, arena) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
+            let (mut add, _) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
             for i in 0..m {
+                module.vec_znx_dft_copy(1, 0, &mut a[i].to_backend_mut(), 0, &sources[i].to_backend_ref(), 0);
                 for col in 0..2 {
-                    module.vec_znx_dft_copy(1, 0, &mut res[i].to_backend_mut(), col, &starts[i].to_backend_ref(), col);
+                    module.vec_znx_dft_copy(1, 0, &mut add[i].to_backend_mut(), col, &bodies[i].to_backend_ref(), col);
                 }
             }
+            let a_refs: Vec<_> = a.iter().map(|a| a.to_backend_ref()).collect();
+
+            // The product with the first inverse launch.
             {
-                let add_refs: Vec<_> = add.iter().map(|add| add.to_backend_ref()).collect();
-                let add_refs: Vec<_> = add_refs.iter().collect();
                 let mut res_mut: Vec<_> = res.iter_mut().map(|res| res.to_backend_mut()).collect();
-                assert!(crate::hal_impl::gglwe_products_fused(
+                assert!(crate::hal_impl::gglwe_products_digits_strided_inverse(
+                    &module,
                     &mut res_mut,
-                    res_size,
                     &a_refs,
                     dsize,
                     product_limbs,
                     &pmat.to_backend_ref(),
-                    Some(&add_refs),
-                    Some(&plan),
-                    accumulate,
                 ));
             }
             for i in 0..m {
                 let mut want = module.vec_znx_dft_alloc(n, 2, res_size);
-                for col in 0..2 {
-                    module.vec_znx_dft_copy(1, 0, &mut want.to_backend_mut(), col, &starts[i].to_backend_ref(), col);
-                }
-                crate::hal_impl::gglwe_product_fused(
+                assert!(crate::hal_impl::gglwe_product_digits_strided_inverse(
+                    &module,
                     &mut want.to_backend_mut(),
-                    res_size,
                     &sources[i].to_backend_ref(),
                     dsize,
                     product_limbs,
                     &pmat.to_backend_ref(),
-                    [Some((&bodies[i].to_backend_ref(), 0)), None],
-                    Some(&plan),
-                    accumulate,
-                );
+                    [None, None],
+                ));
                 assert!(
                     host(&module, &res[i].to_backend_ref(), 2) == host(&module, &want.to_backend_ref(), 2),
-                    "product added, rotated, accumulate={accumulate}, source {i} of {m}"
+                    "product with the inverse launch, source {i} of {m}, dsize {dsize}, {res_size} limbs"
                 );
+            }
+
+            // The product added, rotated and stored or accumulated.
+            for accumulate in [true, false] {
+                for i in 0..m {
+                    for col in 0..2 {
+                        module.vec_znx_dft_copy(1, 0, &mut res[i].to_backend_mut(), col, &starts[i].to_backend_ref(), col);
+                    }
+                }
+                {
+                    let add_refs: Vec<_> = add.iter().map(|add| add.to_backend_ref()).collect();
+                    let add_refs: Vec<_> = add_refs.iter().collect();
+                    let mut res_mut: Vec<_> = res.iter_mut().map(|res| res.to_backend_mut()).collect();
+                    assert!(crate::hal_impl::gglwe_products_fused(
+                        &mut res_mut,
+                        res_size,
+                        &a_refs,
+                        dsize,
+                        product_limbs,
+                        &pmat.to_backend_ref(),
+                        Some(&add_refs),
+                        Some(&plan),
+                        accumulate,
+                    ));
+                }
+                for i in 0..m {
+                    let mut want = module.vec_znx_dft_alloc(n, 2, res_size);
+                    for col in 0..2 {
+                        module.vec_znx_dft_copy(1, 0, &mut want.to_backend_mut(), col, &starts[i].to_backend_ref(), col);
+                    }
+                    crate::hal_impl::gglwe_product_fused(
+                        &mut want.to_backend_mut(),
+                        res_size,
+                        &sources[i].to_backend_ref(),
+                        dsize,
+                        product_limbs,
+                        &pmat.to_backend_ref(),
+                        [Some((&bodies[i].to_backend_ref(), 0)), None],
+                        Some(&plan),
+                        accumulate,
+                    );
+                    assert!(
+                        host(&module, &res[i].to_backend_ref(), 2) == host(&module, &want.to_backend_ref(), 2),
+                        "product added, rotated, accumulate={accumulate}, source {i} of {m}, dsize {dsize}, {res_size} limbs"
+                    );
+                }
             }
         }
     }

@@ -540,10 +540,11 @@ pub(crate) fn host_event(event: HostEvent, id: u64) {
 /// `$per`, with workgroups of `$dim` threads, and accounts for it under
 /// `$label` as moving `$bytes`. The kernel takes its buffers first, then its
 /// scalars, then its compile-time arguments; each is written once here and
-/// reaches both the kernel and the trace.
+/// reaches both the kernel and the trace. A generic kernel is named with its
+/// type arguments, `kernel::<T>`.
 macro_rules! launch {
     (
-        $rt:ty, $label:expr, $bytes:expr, $kernel:ident, ($units:expr, $per:expr, $dim:expr);
+        $rt:ty, $label:expr, $bytes:expr, $kernel:ident $(::<$($generic:ty),+>)?, ($units:expr, $per:expr, $dim:expr);
         [$($binding:expr => $word:ty),* $(,)?];
         [$($scalar:expr),* $(,)?];
         [$($comptime:expr),* $(,)?]
@@ -559,7 +560,7 @@ macro_rules! launch {
         // its kernel forms from the scalar arguments lie inside the bound
         // views; views that may overlap are passed as one buffer.
         unsafe {
-            $kernel::launch_unchecked(
+            $kernel::launch_unchecked$(::<$($generic),+>)?(
                 client,
                 $crate::runtime::cubes(client, units, per),
                 cubecl::prelude::CubeDim::new_1d(dim),

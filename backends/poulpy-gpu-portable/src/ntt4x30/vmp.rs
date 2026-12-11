@@ -15,14 +15,16 @@
 //! where digit `di` contributes to the result limbs `j < w_di` only (see
 //! [`digit_product`]). One thread per (prime, coefficient) loads the source
 //! limbs once into registers, then walks the matrix limbs once for every
-//! output column: matrix limb `h` contributes through digit `di` to result limb
-//! `h - limb_offset - di`, so the thread keeps a window of `dsize`
-//! accumulators per output column, stores the oldest after each matrix limb
-//! and shifts the window. Each matrix element is read exactly once. Accumulators are `u64`
-//! sums of products of canonical residues, folded every [`FOLD_TERMS`] terms.
+//! output column and computes each result limb whole: limb `j` reads matrix
+//! limbs `j + limb_offset .. j + limb_offset + dsize` of every lane
+//! `(row, input column)`, so the thread keeps, per lane, a window of the
+//! matrix words those limbs read, some loaded ahead of them (see
+//! [`product_inverse_kernel`]). Each matrix element is loaded once.
+//! Accumulators are `u64` sums of products of canonical residues, folded every
+//! [`FOLD_TERMS`] terms.
 //!
-//! The kernel is specialized for the terms of one result limb: the number of
-//! source limbs it reads, the input and output columns and the digit size.
+//! The kernels are specialized for the terms of one result limb: the number of
+//! source limbs they read, the input and output columns and the digit size.
 
 use cubecl::prelude::*;
 
@@ -93,34 +95,152 @@ impl Terms {
         (self.limbs + di) / self.dsize
     }
 
-    /// Whether the accumulator is folded before term `(di, row, col)`.
-    ///
-    /// An accumulator meets the digits in order, but not all of them: a
-    /// digit past its width contributes nothing, and the folds scheduled
-    /// inside it do not happen. The schedule therefore tracks the most
-    /// products an accumulator can hold unfolded whichever digits were
-    /// skipped, and folds before the term that would be the sixteenth.
-    fn fold_before(&self, di: u32, row: u32, col: u32) -> bool {
-        let mut pending = 0;
-        for digit in 0..self.dsize {
-            let mut inside = pending;
-            for term in 0..self.digit_rows(digit) * self.cols_in {
-                let fold = inside == FOLD_TERMS;
-                if fold {
-                    inside = 0;
-                }
-                if digit == di && term == row * self.cols_in + col {
-                    return fold;
-                }
-                inside += 1;
-            }
-            // A skipped digit leaves what was pending before it.
-            pending = pending.max(inside);
-        }
-        false
+    /// Position of term `(di, row, col)` in the sum of one result limb, the
+    /// digits in order.
+    fn term(&self, di: u32, row: u32, col: u32) -> u32 {
+        ((0..di).map(|digit| self.digit_rows(digit)).sum::<u32>() + row) * self.cols_in + col
+    }
+
+    /// Whether an accumulator that takes every term of a result limb in turn,
+    /// from zero, is folded before term `index`: after the sixteenth product,
+    /// then every [`FOLD_TERMS`].
+    fn fold_at(index: u32) -> bool {
+        index > FOLD_TERMS && (index - FOLD_TERMS - 1).is_multiple_of(FOLD_TERMS)
     }
 }
 
+/// Matrix limb `limb` of lane `index`, `row * cols_in + col`, of the output column whose lane 0
+/// starts at word `lane`, or zero from limb `key_end` on, `key_end` at most `key_size`: the
+/// products past it vanish without a test, and the load, clamped to limb `key_end - 1`, stays
+/// inside the matrix and, past the limbs the products read, on a word the thread has just loaded
+/// (see [`Walk::bounded`]).
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn key_word(
+    key: &[u32],
+    lane: u32,
+    limb: u32,
+    key_size: u32,
+    key_end: u32,
+    log_block: u32,
+    #[comptime] index: u32,
+    #[comptime] cols_out: u32,
+) -> u32 {
+    let block = (index * key_size + min(limb, key_end - 1u32)) * cols_out;
+    select(limb < key_end, key[(lane + (block << log_block)) as usize], 0u32)
+}
+
+/// Word `word` of limb `j` of the addend on output column `d`, `add0` on column 0 and `add1` on
+/// column 1 as `addend` has them, or zero past the limbs of that addend.
+#[cube]
+#[allow(clippy::too_many_arguments, clippy::collapsible_if)]
+fn addend_word(
+    add0: &[u32],
+    add1: &[u32],
+    d: u32,
+    j: u32,
+    add0_base: u32,
+    add0_stride: u32,
+    add0_size: u32,
+    add1_base: u32,
+    add1_stride: u32,
+    add1_size: u32,
+    word: u32,
+    #[comptime] addend: u32,
+) -> u32 {
+    let mut y = 0u32;
+    if comptime!(addend & 1 == 1) {
+        if d == 0u32 && j < add0_size {
+            y = add0[(add0_base + j * add0_stride + word) as usize];
+        }
+    }
+    if comptime!(addend >> 1 & 1 == 1) {
+        if d == 1u32 && j < add1_size {
+            y = add1[(add1_base + j * add1_stride + word) as usize];
+        }
+    }
+    y
+}
+
+/// The `count` source words `xs`, as values of the iteration of the walk at limb `jb`.
+///
+/// A source word is the same at every iteration, and LLVM loads it zero-extended to 64 bits once
+/// before the walk. An `or` with `jb >> 31`, zero, ties the words to the iteration at one
+/// instruction each: the walk runs faster than with the words held from before it.
+#[cube]
+fn refresh(xs: &Sequence<u32>, jb: u32, #[comptime] count: u32) -> Sequence<u32> {
+    let zero = jb >> 31u32;
+    let mut xr = Sequence::<u32>::new();
+    #[unroll]
+    for i in 0..count {
+        xr.push(*xs.index(i as usize) | zero);
+    }
+    xr
+}
+
+/// Result limb `j` of source `s` before its reduction, at step `ts` of an iteration of the walk
+/// (see [`product_inverse_kernel`]): matrix limb `j - ts + p` of lane `l` is in cell
+/// `l * cells + p` of the window, and a cell past the matrix holds zero (see [`key_word`]).
+///
+/// Unchecked, every digit contributes. Checked, digit `di >= 1` contributes while
+/// `j + dropped - di`, `dropped = dsize - product_limbs`, stays below `key_size` (see
+/// [`digit_product`]): its matrix words are selected to zero past that, not branched around,
+/// so that the products stay one block.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn limb_sum(
+    xs: &Sequence<u32>,
+    window: &Sequence<RuntimeCell<u32>>,
+    j: u32,
+    key_size: u32,
+    dropped: u32,
+    r: u32,
+    #[comptime] t: Terms,
+    #[comptime] cells: u32,
+    #[comptime] s: u32,
+    #[comptime] ts: u32,
+    #[comptime] checked: bool,
+) -> u64 {
+    let dsize = t.dsize;
+    let cols_in = t.cols_in;
+    let shifted = j + dropped;
+    let mut acc = 0u64;
+    #[unroll]
+    for di in 0..dsize {
+        let mut live = true;
+        if comptime!(checked && di > 0) {
+            live = shifted < key_size + di;
+        }
+        #[unroll]
+        for row in 0..comptime!(t.digit_rows(di)) {
+            #[unroll]
+            for col in 0..cols_in {
+                if comptime!(Terms::fold_at(t.term(di, row, col))) {
+                    acc = fold64(acc, r);
+                }
+                let x = *xs.index(comptime!(
+                    ((s * t.limbs + dsize - 1 - di + row * dsize) * cols_in + col) as usize
+                ));
+                let mut kw = window
+                    .index(comptime!(((row * cols_in + col) * cells + ts + di) as usize))
+                    .read();
+                if comptime!(checked && di > 0) {
+                    kw = select(live, kw, 0u32);
+                }
+                acc += u64::cast_from(x) * u64::cast_from(kw);
+            }
+        }
+    }
+    acc
+}
+
+/// The product of up to [`MANY_SOURCES`] sources by one key into every output column of their
+/// results, stored through an automorphism or not, with addends, stored or accumulated. Source
+/// `s` reads `a` from word `a_base{s}`, an addend on output column 0 from `add0_base{s}` and
+/// stores from `res_base{s}`; a single source may take an addend on output column 1 as well.
+///
+/// The thread walks the key as [`product_inverse_kernel`] does and stores each result limb as it
+/// completes.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
 fn product_kernel(
@@ -130,14 +250,12 @@ fn product_kernel(
     add0: &[u32],
     add1: &[u32],
     log_n: u32,
-    res_base: u32,
     res_size: u32,
-    a_base: u32,
     key_base: u32,
     key_size: u32,
     limb_offset: u32,
     product_limbs: u32,
-    add0_base: u32,
+    cols_out: u32,
     add0_stride: u32,
     add0_size: u32,
     add1_base: u32,
@@ -145,8 +263,21 @@ fn product_kernel(
     add1_size: u32,
     mul: u32,
     shift: u32,
+    res_base0: u32,
+    res_base1: u32,
+    res_base2: u32,
+    res_base3: u32,
+    a_base0: u32,
+    a_base1: u32,
+    a_base2: u32,
+    a_base3: u32,
+    add0_base0: u32,
+    add0_base1: u32,
+    add0_base2: u32,
+    add0_base3: u32,
     #[comptime] c: Consts,
     #[comptime] t: Terms,
+    #[comptime] k: Walk,
     #[comptime] accumulate: bool,
 ) {
     let log_block = log_n + 2u32;
@@ -157,9 +288,11 @@ fn product_kernel(
         let r = sel4(plane, c.r);
         let mu = sel4(plane, c.mu60);
         let cols_in = t.cols_in;
-        let cols_out = t.cols_out;
         let dsize = t.dsize;
         let rows = comptime!(t.rows());
+        let m = k.sources;
+        let slots = k.slots;
+        let cells = comptime!(k.cells());
 
         // Where the thread stores: its own word, or the word whose slot the
         // automorphism reads this one from.
@@ -172,138 +305,189 @@ fn product_kernel(
             out = (plane << log_n) + ((exponent >> shift).reverse_bits() >> up);
         }
 
-        // Source limb `l` of input column `col` is register `l * cols_in + col`.
+        // Source limb `l` of input column `col` of source `s` is register `(s * limbs + l) * cols_in + col`.
         let mut xs = Sequence::<u32>::new();
         #[unroll]
-        for l in 0..t.limbs {
+        for s in 0..m {
+            let a_base = pick4(a_base0, a_base1, a_base2, a_base3, s);
             #[unroll]
-            for col in 0..cols_in {
-                xs.push(a[(a_base + ((l * cols_in + col) << log_block) + word) as usize]);
+            for l in 0..t.limbs {
+                #[unroll]
+                for col in 0..cols_in {
+                    xs.push(a[(a_base + ((l * cols_in + col) << log_block) + word) as usize]);
+                }
             }
         }
 
-        // Result limbs each digit contributes to.
         let reach = key_size - min(key_size, limb_offset);
         let first = min(res_size, reach);
-        let mut widths = Sequence::<u32>::new();
-        widths.push(first);
+        // The limbs the products of the result read end at `key_end` (see `Walk::bounded`).
+        let mut key_end = key_size;
+        if comptime!(k.bounded) {
+            key_end = min(key_size, limb_offset + first + dsize - 1u32);
+        }
+        // Every digit contributes below `edge`, where `j + dropped - 1` reaches `key_size` for
+        // digit 1; the matrix limbs past the reach are zero (see `key_word`).
+        let clip = key_size + 1u32 + product_limbs;
+        let edge = clip - min(clip, dsize);
+        let dropped = dsize - product_limbs;
+
+        // Slot `p` of lane `(row, col)` is cell `(row * cols_in + col) * slots + p`.
+        let mut window = Sequence::<RuntimeCell<u32>>::new();
         #[unroll]
-        for di in 1..dsize {
-            let span = dsize - di;
-            let omitted = span - min(span, product_limbs);
-            let kept = key_size - min(key_size, omitted);
-            widths.push(min(min(res_size, kept), reach - min(reach, di)));
+        for _ in 0..comptime!(rows * t.cols_in * k.cells()) {
+            window.push(RuntimeCell::<u32>::new(0u32));
         }
 
-        // While matrix limb `step + limb_offset` is walked, window slot `k`
-        // of output column `d` (cell `d * dsize + k`) holds result limb
-        // `step - (dsize - 1) + k` of that column.
-        let mut window = Sequence::<RuntimeCell<u64>>::new();
-        #[unroll]
-        for _ in 0..comptime!(dsize * cols_out) {
-            window.push(RuntimeCell::<u64>::new(0u64));
-        }
-
-        for step in 0..first + dsize - 1u32 {
-            let mut live = Sequence::<bool>::new();
-            let mut any = false;
+        for d in 0..cols_out {
+            let lane = key_base + (d << log_block) + word;
             #[unroll]
-            for di in 0..dsize {
-                // A wrapped difference is above every width.
-                let reached = step - di < *widths.index(di as usize);
-                live.push(reached);
-                any = any || reached;
-            }
-            if any {
-                let h = step + limb_offset;
+            for row in 0..rows {
                 #[unroll]
-                for d in 0..cols_out {
-                    let mut ks = Sequence::<u32>::new();
+                for col in 0..cols_in {
                     #[unroll]
-                    for row in 0..rows {
-                        #[unroll]
-                        for col in 0..cols_in {
-                            let block = ((row * cols_in + col) * key_size + h) * cols_out + d;
-                            ks.push(key[(key_base + (block << log_block) + word) as usize]);
-                        }
+                    for p in 0..slots {
+                        window
+                            .index(comptime!(((row * cols_in + col) * cells + p) as usize))
+                            .store(key_word(
+                                key,
+                                lane,
+                                limb_offset + p,
+                                key_size,
+                                key_end,
+                                log_block,
+                                comptime!(row * cols_in + col),
+                                t.cols_out,
+                            ));
                     }
-                    #[unroll]
-                    for di in 0..dsize {
-                        if *live.index(di as usize) {
-                            let slot = window.index((d * dsize + dsize - 1 - di) as usize);
-                            let mut acc = slot.read();
+                }
+            }
+            let mut jb = 0u32;
+            while jb < first {
+                let xr = refresh(&xs, jb, comptime!(m * t.limbs * t.cols_in));
+                // See `product_inverse_kernel`: a span whose limbs all take every digit runs straight.
+                let straight = min(jb + k.span, first) <= edge;
+                #[unroll]
+                for version in 0..2u32 {
+                    let checked = comptime!(version == 1);
+                    if comptime!(if checked { k.checked } else { k.straight }) {
+                        let mut run = true;
+                        if comptime!(k.straight && k.checked) {
+                            run = straight;
+                            if comptime!(checked) {
+                                run = !straight;
+                            }
+                        }
+                        if run {
                             #[unroll]
-                            for row in 0..comptime!(t.digit_rows(di)) {
-                                #[unroll]
-                                for col in 0..cols_in {
-                                    if comptime!(t.fold_before(di, row, col)) {
-                                        acc = fold64(acc, r);
+                            for ts in 0..k.span {
+                                let j = jb + ts;
+                                let mut wanted = true;
+                                if comptime!(checked) {
+                                    wanted = j < first;
+                                }
+                                if wanted {
+                                    #[unroll]
+                                    for s in 0..m {
+                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let mut value = barrett60(fold64(acc, r), q, mu);
+                                        if j < first {
+                                            if comptime!(t.addend & 1 == 1) {
+                                                if d == 0u32 && j < add0_size {
+                                                    let add_base = pick4(add0_base0, add0_base1, add0_base2, add0_base3, s);
+                                                    let sum = value + add0[(add_base + j * add0_stride + word) as usize];
+                                                    value = min(sum, sum - q);
+                                                }
+                                            }
+                                            if comptime!(t.addend >> 1 & 1 == 1) {
+                                                if d == 1u32 && j < add1_size {
+                                                    let sum = value + add1[(add1_base + j * add1_stride + word) as usize];
+                                                    value = min(sum, sum - q);
+                                                }
+                                            }
+                                            let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                                            let index = res_base + ((j * comptime!(t.cols_out) + d) << log_block) + out;
+                                            if accumulate {
+                                                let sum = value + res[index as usize];
+                                                value = min(sum, sum - q);
+                                            }
+                                            res[index as usize] = value;
+                                        }
                                     }
-                                    let x = *xs.index(((dsize - 1 - di + row * dsize) * cols_in + col) as usize);
-                                    let k = *ks.index((row * cols_in + col) as usize);
-                                    acc += u64::cast_from(x) * u64::cast_from(k);
+                                }
+                                // The window takes matrix limb `j + slots`, which the limbs from `j + 1` on read.
+                                #[unroll]
+                                for row in 0..rows {
+                                    #[unroll]
+                                    for col in 0..cols_in {
+                                        window
+                                            .index(comptime!(((row * cols_in + col) * cells + slots + ts) as usize))
+                                            .store(key_word(
+                                                key,
+                                                lane,
+                                                limb_offset + j + slots,
+                                                key_size,
+                                                key_end,
+                                                log_block,
+                                                comptime!(row * cols_in + col),
+                                                t.cols_out,
+                                            ));
+                                    }
                                 }
                             }
-                            slot.store(acc);
                         }
                     }
                 }
-            }
-            #[unroll]
-            for d in 0..cols_out {
-                if step >= dsize - 1u32 {
-                    let j = step - (dsize - 1u32);
-                    let index = res_base + ((j * cols_out + d) << log_block) + out;
-                    let mut value = barrett60(fold64(window.index((d * dsize) as usize).read(), r), q, mu);
-                    if comptime!(t.addend >> d & 1 == 1) {
-                        let mut y = 0u32;
-                        if comptime!(d == 0) {
-                            if j < add0_size {
-                                y = add0[(add0_base + j * add0_stride + word) as usize];
-                            }
-                        } else if j < add1_size {
-                            y = add1[(add1_base + j * add1_stride + word) as usize];
-                        }
-                        let sum = value + y;
-                        value = min(sum, sum - q);
-                    }
-                    if accumulate {
-                        let sum = value + res[index as usize];
-                        value = min(sum, sum - q);
-                    }
-                    res[index as usize] = value;
-                }
+                // The window moves on `span` limbs: cell `p` takes the word of cell `p + span`.
                 #[unroll]
-                for k in 1..dsize {
-                    window
-                        .index((d * dsize + k - 1) as usize)
-                        .store(window.index((d * dsize + k) as usize).read());
+                for lane_cells in 0..comptime!(rows * t.cols_in) {
+                    #[unroll]
+                    for p in 0..slots {
+                        let kept = window.index(comptime!((lane_cells * cells + p + k.span) as usize)).read();
+                        window.index(comptime!((lane_cells * cells + p) as usize)).store(kept);
+                    }
                 }
-                window.index((d * dsize + dsize - 1) as usize).store(0u64);
+                jb += k.span;
             }
-        }
-        // Past the product: the addend alone, or zero.
-        #[unroll]
-        for d in 0..cols_out {
-            let added = comptime!(t.addend >> d & 1 == 1);
-            if comptime!(added || !accumulate) {
-                for j in first..res_size {
-                    let index = res_base + ((j * cols_out + d) << log_block) + out;
-                    let mut value = 0u32;
-                    if added {
-                        if comptime!(d == 0) {
-                            if j < add0_size {
-                                value = add0[(add0_base + j * add0_stride + word) as usize];
+            // Past the product: the addend alone, or zero.
+            let mut write = false;
+            if comptime!(!accumulate) {
+                write = true;
+            }
+            if comptime!(t.addend & 1 == 1) {
+                if d == 0u32 {
+                    write = true;
+                }
+            }
+            if comptime!(t.addend >> 1 & 1 == 1) {
+                if d == 1u32 {
+                    write = true;
+                }
+            }
+            if write {
+                #[unroll]
+                for s in 0..m {
+                    let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                    for j in first..res_size {
+                        let index = res_base + ((j * comptime!(t.cols_out) + d) << log_block) + out;
+                        let mut value = 0u32;
+                        if comptime!(t.addend & 1 == 1) {
+                            if d == 0u32 && j < add0_size {
+                                let add_base = pick4(add0_base0, add0_base1, add0_base2, add0_base3, s);
+                                value = add0[(add_base + j * add0_stride + word) as usize];
                             }
-                        } else if j < add1_size {
-                            value = add1[(add1_base + j * add1_stride + word) as usize];
                         }
+                        if comptime!(t.addend >> 1 & 1 == 1) {
+                            if d == 1u32 && j < add1_size {
+                                value = add1[(add1_base + j * add1_stride + word) as usize];
+                            }
+                        }
+                        if accumulate {
+                            let sum = value + res[index as usize];
+                            value = min(sum, sum - q);
+                        }
+                        res[index as usize] = value;
                     }
-                    if accumulate {
-                        let sum = value + res[index as usize];
-                        value = min(sum, sum - q);
-                    }
-                    res[index as usize] = value;
                 }
             }
         }
@@ -388,6 +572,10 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
         .map(|addend| addend.map_or((a, 0), |addend| (addend, addend.size.min(res.size))));
     let (mul, shift) = tail.automorphism.map_or((1, 1), Substitution::scatter);
     let units = block;
+    let first = res.size.min(pmat.size - limb_offset);
+    let walk = Walk::new(&terms, 1, false)
+        .bound(limb_offset + first + dsize - 1, pmat.size)
+        .copies(first, pmat.size, dsize, product_limbs);
     let key_limbs = pmat.size.min(res.size + dsize - 1);
     let words = limbs * pmat.cols_in
         + pmat.cols_out * (terms.rows() as usize * pmat.cols_in * key_limbs + res.size * (1 + accumulate as usize))
@@ -404,14 +592,12 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
         ];
         [
             n.ilog2(),
-            res.base,
             narrow(res.size),
-            a.base,
             pmat.base,
             narrow(pmat.size),
             narrow(limb_offset),
             narrow(product_limbs.min(dsize)),
-            add0.base,
+            narrow(pmat.cols_out),
             add0.stride,
             narrow(add0_size),
             add1.base,
@@ -419,8 +605,20 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
             narrow(add1_size),
             mul,
             shift,
+            res.base,
+            res.base,
+            res.base,
+            res.base,
+            a.base,
+            a.base,
+            a.base,
+            a.base,
+            add0.base,
+            add0.base,
+            add0.base,
+            add0.base,
         ];
-        [Consts::get(), terms, accumulate]
+        [Consts::get(), terms, walk, accumulate]
     );
 }
 
@@ -441,205 +639,6 @@ fn pick4(b0: u32, b1: u32, b2: u32, b3: u32, #[comptime] s: u32) -> u32 {
         base = b2;
     }
     base
-}
-
-/// [`product_kernel`] for `m` sources against one key, at most [`MANY_SOURCES`]: source `s`
-/// reads `a` from word `a_base{s}`, an addend on output column 0 from `add_base{s}` and stores
-/// from `res_base{s}`, every other argument shared. Each matrix word is loaded once for all
-/// the sources.
-#[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments, clippy::collapsible_if)]
-fn product_many_kernel(
-    res: &mut [u32],
-    a: &[u32],
-    key: &[u32],
-    add: &[u32],
-    log_n: u32,
-    res_size: u32,
-    key_base: u32,
-    key_size: u32,
-    product_limbs: u32,
-    add_stride: u32,
-    add_size: u32,
-    mul: u32,
-    shift: u32,
-    res_base0: u32,
-    res_base1: u32,
-    res_base2: u32,
-    res_base3: u32,
-    a_base0: u32,
-    a_base1: u32,
-    a_base2: u32,
-    a_base3: u32,
-    add_base0: u32,
-    add_base1: u32,
-    add_base2: u32,
-    add_base3: u32,
-    #[comptime] c: Consts,
-    #[comptime] t: Terms,
-    #[comptime] m: u32,
-    #[comptime] accumulate: bool,
-) {
-    let log_block = log_n + 2u32;
-    let word = ABSOLUTE_POS as u32;
-    if word < (1u32 << log_block) {
-        let plane = word >> log_n;
-        let q = sel4(plane, c.q);
-        let r = sel4(plane, c.r);
-        let mu = sel4(plane, c.mu60);
-        let cols_in = t.cols_in;
-        let cols_out = t.cols_out;
-        let dsize = t.dsize;
-        let rows = comptime!(t.rows());
-
-        let mut out = word;
-        if comptime!(t.permute) {
-            let slot = word - (plane << log_n);
-            let up = 32u32 - log_n;
-            let point = slot.reverse_bits() >> up;
-            let exponent = (mul * ((point << shift) + 1u32)) & ((1u32 << (log_n + shift)) - 1u32);
-            out = (plane << log_n) + ((exponent >> shift).reverse_bits() >> up);
-        }
-
-        // Source limb `l` of input column `col` of source `s` is register `(s * limbs + l) * cols_in + col`.
-        let mut xs = Sequence::<u32>::new();
-        #[unroll]
-        for s in 0..m {
-            let a_base = pick4(a_base0, a_base1, a_base2, a_base3, s);
-            #[unroll]
-            for l in 0..t.limbs {
-                #[unroll]
-                for col in 0..cols_in {
-                    xs.push(a[(a_base + ((l * cols_in + col) << log_block) + word) as usize]);
-                }
-            }
-        }
-
-        let first = min(res_size, key_size);
-        let mut widths = Sequence::<u32>::new();
-        widths.push(first);
-        #[unroll]
-        for di in 1..dsize {
-            let span = dsize - di;
-            let omitted = span - min(span, product_limbs);
-            let kept = key_size - min(key_size, omitted);
-            widths.push(min(min(res_size, kept), key_size - min(key_size, di)));
-        }
-
-        // Window slot `k` of output column `d` of source `s` is cell `(s * cols_out + d) * dsize + k`.
-        let mut window = Sequence::<RuntimeCell<u64>>::new();
-        #[unroll]
-        for _ in 0..comptime!(m * t.dsize * t.cols_out) {
-            window.push(RuntimeCell::<u64>::new(0u64));
-        }
-
-        for step in 0..first + dsize - 1u32 {
-            let mut live = Sequence::<bool>::new();
-            let mut any = false;
-            #[unroll]
-            for di in 0..dsize {
-                let reached = step - di < *widths.index(di as usize);
-                live.push(reached);
-                any = any || reached;
-            }
-            if any {
-                #[unroll]
-                for d in 0..cols_out {
-                    let mut ks = Sequence::<u32>::new();
-                    #[unroll]
-                    for row in 0..rows {
-                        #[unroll]
-                        for col in 0..cols_in {
-                            let block = ((row * cols_in + col) * key_size + step) * cols_out + d;
-                            ks.push(key[(key_base + (block << log_block) + word) as usize]);
-                        }
-                    }
-                    #[unroll]
-                    for s in 0..m {
-                        #[unroll]
-                        for di in 0..dsize {
-                            if *live.index(di as usize) {
-                                let slot = window.index(((s * cols_out + d) * dsize + dsize - 1 - di) as usize);
-                                let mut acc = slot.read();
-                                #[unroll]
-                                for row in 0..comptime!(t.digit_rows(di)) {
-                                    #[unroll]
-                                    for col in 0..cols_in {
-                                        if comptime!(t.fold_before(di, row, col)) {
-                                            acc = fold64(acc, r);
-                                        }
-                                        let x =
-                                            *xs.index(((s * t.limbs + dsize - 1 - di + row * dsize) * cols_in + col) as usize);
-                                        let k = *ks.index((row * cols_in + col) as usize);
-                                        acc += u64::cast_from(x) * u64::cast_from(k);
-                                    }
-                                }
-                                slot.store(acc);
-                            }
-                        }
-                    }
-                }
-            }
-            #[unroll]
-            for s in 0..m {
-                let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-                let add_base = pick4(add_base0, add_base1, add_base2, add_base3, s);
-                #[unroll]
-                for d in 0..cols_out {
-                    let w0 = (s * cols_out + d) * dsize;
-                    if step >= dsize - 1u32 {
-                        let j = step - (dsize - 1u32);
-                        let index = res_base + ((j * cols_out + d) << log_block) + out;
-                        let mut value = barrett60(fold64(window.index(w0 as usize).read(), r), q, mu);
-                        if comptime!(d == 0 && t.addend & 1 == 1) {
-                            if j < add_size {
-                                let sum = value + add[(add_base + j * add_stride + word) as usize];
-                                value = min(sum, sum - q);
-                            }
-                        }
-                        if accumulate {
-                            let sum = value + res[index as usize];
-                            value = min(sum, sum - q);
-                        }
-                        res[index as usize] = value;
-                    }
-                    #[unroll]
-                    for k in 1..dsize {
-                        window
-                            .index((w0 + k - 1) as usize)
-                            .store(window.index((w0 + k) as usize).read());
-                    }
-                    window.index((w0 + dsize - 1) as usize).store(0u64);
-                }
-            }
-        }
-        // Past the product: the addend alone, or zero.
-        #[unroll]
-        for s in 0..m {
-            let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-            let add_base = pick4(add_base0, add_base1, add_base2, add_base3, s);
-            #[unroll]
-            for d in 0..cols_out {
-                let added = comptime!(d == 0 && t.addend & 1 == 1);
-                if comptime!(added || !accumulate) {
-                    for j in first..res_size {
-                        let index = res_base + ((j * cols_out + d) << log_block) + out;
-                        let mut value = 0u32;
-                        if added {
-                            if j < add_size {
-                                value = add[(add_base + j * add_stride + word) as usize];
-                            }
-                        }
-                        if accumulate {
-                            let sum = value + res[index as usize];
-                            value = min(sum, sum - q);
-                        }
-                        res[index as usize] = value;
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// [`digit_product`] with no limb offset for the sources `a` against one key, at most
@@ -688,7 +687,10 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
         assert_eq!(plan.n(), n, "vector-matrix products: automorphism plan of another degree");
     }
     let limbs = a[0].size.min(pmat.rows * dsize);
-    assert!(limbs != 0 && res[0].size != 0, "vector-matrix products: no product");
+    assert!(
+        limbs != 0 && res[0].size != 0 && pmat.size != 0,
+        "vector-matrix products: no product"
+    );
     let narrow = |value: usize| u32::try_from(value).expect("vector-matrix product beyond the 32-bit range");
     narrow(pmat.base as usize + pmat.blocks().size * block);
     let terms = Terms {
@@ -707,22 +709,32 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
     let key_limbs = pmat.size.min(res[0].size + dsize - 1);
     let words = pmat.cols_out * terms.rows() as usize * pmat.cols_in * key_limbs
         + m * (limbs * pmat.cols_in + pmat.cols_out * res[0].size * (1 + accumulate as usize) + add_size);
+    let walk = Walk::new(&terms, narrow(m), false)
+        .bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(res[0].size.min(pmat.size), pmat.size, dsize, product_limbs);
+    // No addend on output column 1: the sources stand in for it.
     launch!(
-        RT, if accumulate { Label::VmpDigitProductsAdd } else { Label::VmpDigitProducts }, block * 4 * words, product_many_kernel, (block, RT::GROUP, RT::GROUP);
+        RT, if accumulate { Label::VmpDigitProductsAdd } else { Label::VmpDigitProducts }, block * 4 * words, product_kernel, (block, RT::GROUP, RT::GROUP);
         [
             res[0].binding => u32,
             a[0].binding => u32,
             pmat.binding => u32,
             add.binding => u32,
+            a[0].binding => u32,
         ];
         [
             n.ilog2(),
             narrow(res[0].size),
             pmat.base,
             narrow(pmat.size),
+            0u32,
             narrow(product_limbs.min(dsize)),
+            narrow(pmat.cols_out),
             add.stride,
             narrow(add_size),
+            0u32,
+            0u32,
+            0u32,
             mul,
             shift,
             base(res, 0),
@@ -738,19 +750,130 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
             add_base(2),
             add_base(3),
         ];
-        [Consts::get(), terms, narrow(m), accumulate]
+        [Consts::get(), terms, walk, accumulate]
     );
 }
 
-/// [`product_kernel`] of one source without a tail, followed by the first
-/// launch of the inverse transform of every result limb: its last `mt`
-/// stages, on the contiguous block of `2^mt` lanes a workgroup owns in one
-/// plane. A thread computes the product at its own point, as
-/// `product_kernel` does; every time a result limb is complete the workgroup
-/// passes it through shared memory, one barrier per stage, and stores the
-/// lanes the inverse launch would have stored. The key has two output columns.
+/// Tiles of `2^mt` lanes [`product_inverse_kernel`] passes through the inverse stages at once:
+/// result limbs of one output column, of every source. Two butterflies per thread and stage
+/// with four of them.
+const PASS_TILES: u32 = 4;
+
+/// Matrix words a thread keeps in flight ahead of the products that read them: with one matrix
+/// row, four limbs ahead. A result limb that reads at least twice as many words, one per lane,
+/// loads none ahead: the words of its last digit arrive while it multiplies those of the others.
+/// At digit size 1 it has no other digit, and with the inverse stages, whose barriers make a
+/// workgroup wait for its slowest load, it loads one limb ahead.
+const AHEAD_LOADS: u32 = 4;
+
+/// Result limbs one iteration of a product walk unrolls, for one source and for several, before
+/// its window moves on. A walk that unrolls whole cycles of its window moves no word between
+/// registers, but its code grows with the digit size and the sources, and compiling it took
+/// the time of hundreds of bootstraps. These spans compile in a fraction of it and run as fast.
+const SPAN_LIMBS: u32 = 4;
+const SPAN_LIMBS_MANY: u32 = 2;
+
+/// How a product walks the matrix, fixed at compile time.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Walk {
+    /// Sources against the matrix.
+    sources: u32,
+    /// Matrix words of one lane `(row, input column)` the window holds when an iteration starts:
+    /// the digit size and the limbs loaded ahead.
+    slots: u32,
+    /// Result limbs of one output column per pass through the inverse stages; 1 without them.
+    steps: u32,
+    /// Result limbs one iteration of the walk unrolls (see [`SPAN_LIMBS`]): a multiple of `steps`,
+    /// so that the tile of every result is known at compile time.
+    span: u32,
+    /// Whether the products of the result read fewer matrix limbs than the matrix has, so that
+    /// the loads stop at the last limb they read, `key_end`: the window takes the limbs from
+    /// the next one on as zero, through loads clamped to that last limb. Without it the walk
+    /// loads limbs up to the end of the matrix, `span + slots` past the last result limb of a
+    /// span (see [`key_word`]). A bound in every launch slows the products that read the whole
+    /// matrix: hence a flag the launch sets.
+    bounded: bool,
+    /// Whether the walk emits its straight copy, its checked copy, or both (see [`Walk::copies`]).
+    straight: bool,
+    checked: bool,
+}
+
+impl Walk {
+    /// The walk of `sources` sources for the terms `t`, with passes through the inverse stages
+    /// or without.
+    fn new(t: &Terms, sources: u32, passes: bool) -> Self {
+        // Matrix words a result limb reads, one per lane.
+        let lanes = t.rows() * t.cols_in;
+        let ahead = if lanes < 2 * AHEAD_LOADS {
+            AHEAD_LOADS.div_ceil(lanes)
+        } else {
+            u32::from(passes && t.dsize == 1)
+        };
+        let steps = if passes { (PASS_TILES / sources).max(1) } else { 1 };
+        let span = if sources == 1 { SPAN_LIMBS } else { SPAN_LIMBS_MANY };
+        Self {
+            sources,
+            slots: t.dsize + ahead,
+            steps,
+            span: span.next_multiple_of(steps),
+            bounded: false,
+            straight: true,
+            checked: true,
+        }
+    }
+
+    /// Window cells of one lane: the words of `slots`, and one more for each limb of an iteration.
+    fn cells(&self) -> u32 {
+        self.slots + self.span
+    }
+
+    /// The walk emitting the copies a launch of `filled` result limbs runs: the straight one while
+    /// its spans end at or below `edge`, where the last digit stops contributing (see
+    /// [`product_inverse_kernel`]), and the checked one for a span past it. One copy alone needs
+    /// no test between them.
+    fn copies(mut self, filled: usize, key_size: usize, dsize: usize, product_limbs: usize) -> Self {
+        let edge = (key_size + 1 + product_limbs.min(dsize)).saturating_sub(dsize);
+        self.straight = (self.span as usize).min(filled) <= edge;
+        self.checked = filled > edge;
+        self
+    }
+
+    /// The walk with its loads bounded when the products of the result read the matrix limbs
+    /// below `key_end` alone, fewer than the `key_size` it has.
+    fn bound(mut self, key_end: usize, key_size: usize) -> Self {
+        self.bounded = key_end < key_size;
+        self
+    }
+
+    /// Panics unless the tiles the passes hold, `steps * sources` of `2^mt` lanes, fit the
+    /// runtime's workgroup memory: `inverse_head` admits `mt` for the blocks of the result
+    /// columns, which is not that count.
+    fn assert_fits<RT: GpuRuntime>(&self, mt: u32) {
+        assert!(
+            (self.steps * self.sources) << mt <= 1 << RT::NTT.log_shared_lanes,
+            "fused product: the inverse passes take more workgroup memory than the runtime has"
+        );
+    }
+}
+
+/// The product of up to [`MANY_SOURCES`] sources by a key of two output columns, each followed
+/// by the first launch of the inverse transform of its result: its last `mt` stages, on the
+/// contiguous block of `2^mt` lanes a workgroup owns in one plane. Source `s` reads `a` from word
+/// `a_base{s}` and stores from `res_base{s}`; a single source may take addends on its two output
+/// columns.
+///
+/// A thread computes the result limbs at its own point one output column after the other, each
+/// limb whole: limb `j` reads key limbs `j .. j + dsize` of every lane `(row, input column)`, and
+/// the thread keeps, per lane, a window of the key words of the limbs of one iteration of the
+/// walk: `slots` words from its first limb on, those it reads and the next `slots - dsize`, loaded
+/// ahead of the limbs that read them, then one more for each of its `span` limbs. Every word sits
+/// at an index fixed at compile time, and the products hold the source limbs, the window and one
+/// accumulator. After an iteration the window moves `span` limbs on, `slots` words per lane
+/// (see [`SPAN_LIMBS`]). Every `steps` limbs, the workgroup passes the results of those limbs of every
+/// source through shared memory, one barrier per stage, and stores the lanes the inverse launch
+/// would have stored.
 #[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments, clippy::collapsible_if)]
+#[allow(clippy::too_many_arguments, clippy::collapsible_if, clippy::collapsible_else_if)]
 fn product_inverse_kernel(
     res: &mut [u32],
     a: &[u32],
@@ -759,184 +882,308 @@ fn product_inverse_kernel(
     add0: &[u32],
     add1: &[u32],
     log_n: u32,
-    res_base: u32,
     res_size: u32,
-    a_base: u32,
     key_base: u32,
     key_size: u32,
-    limb_offset: u32,
     product_limbs: u32,
+    cols_out: u32,
     add0_base: u32,
     add0_stride: u32,
     add0_size: u32,
     add1_base: u32,
     add1_stride: u32,
     add1_size: u32,
+    res_base0: u32,
+    res_base1: u32,
+    res_base2: u32,
+    res_base3: u32,
+    a_base0: u32,
+    a_base1: u32,
+    a_base2: u32,
+    a_base3: u32,
     #[comptime] c: Consts,
     #[comptime] t: Terms,
     #[comptime] mt: u32,
+    #[comptime] k: Walk,
 ) {
     let log_block = log_n + 2u32;
     let cols_in = t.cols_in;
-    let cols_out = t.cols_out;
     let dsize = t.dsize;
     let rows = comptime!(t.rows());
-    let mut sh = Shared::<[u32]>::new_slice(comptime!((t.cols_out as usize) << mt));
+    let m = k.sources;
+    let slots = k.slots;
+    let cells = comptime!(k.cells());
+    let steps = k.steps;
+    let tiles = comptime!(k.steps * k.sources);
+    // Tile `step * sources + s` holds limb `step` of the pass of source `s`.
+    let mut sh = Shared::<[u32]>::new_slice(comptime!((tiles as usize) << mt));
     let u = UNIT_POS;
     let tile = CUBE_POS as u32;
     let word = (tile << mt) + u;
-    // Threads past the planes take the barriers and touch no memory.
-    let active = word < (1u32 << log_block);
-    let plane = min(word >> log_n, 3u32);
-    let q = sel4(plane, c.q);
-    let r = sel4(plane, c.r);
-    let mu = sel4(plane, c.mu60);
-    // The block of the workgroup in its plane, and its twiddle entry at the
-    // first of the stages: see `tile_pass`.
-    let block = tile - (plane << (log_n - mt));
-    let tile_tb = (1u32 << (log_n - mt)) + block;
-    let toff = (plane << log_n) + (4u32 << log_n);
-
-    let mut xs = Sequence::<u32>::new();
-    #[unroll]
-    for l in 0..t.limbs {
+    // Workgroups past the planes have nothing to do. The test reads the workgroup alone, so
+    // that the barriers inside stay in uniform control flow.
+    if tile < (1u32 << (log_block - mt)) {
+        let plane = word >> log_n;
+        let q = sel4(plane, c.q);
+        let nq = sel4(plane, c.nq);
+        let nq2 = sel4(plane, c.nq2);
+        let r = sel4(plane, c.r);
+        let mu = sel4(plane, c.mu60);
+        // The block of the workgroup in its plane, and its twiddle entry at the first of the
+        // stages: see `tile_pass`.
+        let block = tile - (plane << (log_n - mt));
+        let tile_tb = (1u32 << (log_n - mt)) + block;
+        let toff = (plane << log_n) + (4u32 << log_n);
+        // Stage `mt - 1 - e` of a tile pairs lanes `2^e` apart. Thread `u` runs butterfly
+        // `u mod 2^(mt-1)` of every tile of the parity of `u >> (mt - 1)`, with one twiddle per
+        // stage for all of them and every pass.
+        let pair_index = u & comptime!((1u32 << (mt - 1)) - 1);
+        let parity = u >> comptime!(mt - 1);
+        let mut wqs = Sequence::<u32>::new();
         #[unroll]
-        for col in 0..cols_in {
-            let mut x = 0u32;
-            if active {
-                x = a[(a_base + ((l * cols_in + col) << log_block) + word) as usize];
-            }
-            xs.push(x);
+        for e in 0..mt {
+            wqs.push(tw[(toff + tile_tb * comptime!(1u32 << (mt - 1 - e)) + (pair_index >> e)) as usize]);
         }
-    }
 
-    let reach = key_size - min(key_size, limb_offset);
-    let first = min(res_size, reach);
-    let mut widths = Sequence::<u32>::new();
-    widths.push(first);
-    #[unroll]
-    for di in 1..dsize {
-        let span = dsize - di;
-        let omitted = span - min(span, product_limbs);
-        let kept = key_size - min(key_size, omitted);
-        widths.push(min(min(res_size, kept), reach - min(reach, di)));
-    }
-
-    let mut window = Sequence::<RuntimeCell<u64>>::new();
-    #[unroll]
-    for _ in 0..comptime!(dsize * cols_out) {
-        window.push(RuntimeCell::<u64>::new(0u64));
-    }
-
-    // Result limbs that are not zero: those of the product and of the addends.
-    let filled = max(first, max(add0_size, add1_size));
-    for step in 0..filled + dsize - 1u32 {
-        let mut live = Sequence::<bool>::new();
-        let mut any = false;
+        // Source limb `l` of input column `col` of source `s` is register `(s * limbs + l) * cols_in + col`.
+        let mut xs = Sequence::<u32>::new();
         #[unroll]
-        for di in 0..dsize {
-            let reached = step - di < *widths.index(di as usize);
-            live.push(reached);
-            any = any || reached;
-        }
-        if any && active {
-            let h = step + limb_offset;
+        for s in 0..m {
+            let a_base = pick4(a_base0, a_base1, a_base2, a_base3, s);
             #[unroll]
-            for d in 0..cols_out {
-                let mut ks = Sequence::<u32>::new();
+            for l in 0..t.limbs {
                 #[unroll]
-                for row in 0..rows {
+                for col in 0..cols_in {
+                    xs.push(a[(a_base + ((l * cols_in + col) << log_block) + word) as usize]);
+                }
+            }
+        }
+
+        let first = min(res_size, key_size);
+        // The limbs the products of the result read end at `key_end` (see `Walk::bounded`): a
+        // limb past `first` that an addend fills reads none, `first` being then `key_size`.
+        let mut key_end = key_size;
+        if comptime!(k.bounded) {
+            key_end = min(key_size, first + dsize - 1u32);
+        }
+        // Result limbs that are not zero: those of the product and of the addends.
+        let filled = max(first, max(add0_size, add1_size));
+        // Every digit contributes below `edge`, where `j + dropped - 1` reaches `key_size` for
+        // digit 1; the matrix limbs past the matrix are zero (see `key_word`), and so are the
+        // products of the limbs past `first`.
+        let clip = key_size + 1u32 + product_limbs;
+        let edge = clip - min(clip, dsize);
+        let dropped = dsize - product_limbs;
+
+        // Slot `p` of lane `(row, col)` is cell `(row * cols_in + col) * slots + p`.
+        let mut window = Sequence::<RuntimeCell<u32>>::new();
+        #[unroll]
+        for _ in 0..comptime!(rows * t.cols_in * k.cells()) {
+            window.push(RuntimeCell::<u32>::new(0u32));
+        }
+
+        for d in 0..cols_out {
+            let lane = key_base + (d << log_block) + word;
+            #[unroll]
+            for row in 0..rows {
+                #[unroll]
+                for col in 0..cols_in {
                     #[unroll]
-                    for col in 0..cols_in {
-                        let block = ((row * cols_in + col) * key_size + h) * cols_out + d;
-                        ks.push(key[(key_base + (block << log_block) + word) as usize]);
+                    for p in 0..slots {
+                        window
+                            .index(comptime!(((row * cols_in + col) * cells + p) as usize))
+                            .store(key_word(
+                                key,
+                                lane,
+                                p,
+                                key_size,
+                                key_end,
+                                log_block,
+                                comptime!(row * cols_in + col),
+                                t.cols_out,
+                            ));
                     }
                 }
+            }
+            // Addend `j` of the output column sits in cell `j mod steps` of a window filled `steps`
+            // limbs ahead of the limb that adds it, as the key words are: loaded after the
+            // products of its limb, its latency stalls the whole workgroup, one per multiprocessor
+            // at the registers the walk takes.
+            let mut ahead = Sequence::<RuntimeCell<u32>>::new();
+            if comptime!(t.addend != 0) {
                 #[unroll]
-                for di in 0..dsize {
-                    if *live.index(di as usize) {
-                        let slot = window.index((d * dsize + dsize - 1 - di) as usize);
-                        let mut acc = slot.read();
-                        #[unroll]
-                        for row in 0..comptime!(t.digit_rows(di)) {
-                            #[unroll]
-                            for col in 0..cols_in {
-                                if comptime!(t.fold_before(di, row, col)) {
-                                    acc = fold64(acc, r);
-                                }
-                                let x = *xs.index(((dsize - 1 - di + row * dsize) * cols_in + col) as usize);
-                                let k = *ks.index((row * cols_in + col) as usize);
-                                acc += u64::cast_from(x) * u64::cast_from(k);
+                for p in 0..steps {
+                    ahead.push(RuntimeCell::<u32>::new(addend_word(
+                        add0,
+                        add1,
+                        d,
+                        p,
+                        add0_base,
+                        add0_stride,
+                        add0_size,
+                        add1_base,
+                        add1_stride,
+                        add1_size,
+                        word,
+                        t.addend,
+                    )));
+                }
+            }
+            let mut jb = 0u32;
+            while jb < filled {
+                let xr = refresh(&xs, jb, comptime!(m * t.limbs * t.cols_in));
+                // A span whose limbs all take every digit runs straight: no test between two limbs,
+                // its limbs past the result computed for nothing, not stored, and passed through the
+                // stages for nothing when a pass holds a limb of the result. The others test every
+                // limb and every digit. A launch emits the copies its spans take (see `Walk::copies`).
+                let straight = min(jb + k.span, filled) <= edge;
+                #[unroll]
+                for version in 0..2u32 {
+                    let checked = comptime!(version == 1);
+                    if comptime!(if checked { k.checked } else { k.straight }) {
+                        let mut run = true;
+                        if comptime!(k.straight && k.checked) {
+                            run = straight;
+                            if comptime!(checked) {
+                                run = !straight;
                             }
                         }
-                        slot.store(acc);
-                    }
-                }
-            }
-        }
-        // No limb is complete before step `dsize - 1`: the same for every thread.
-        if step >= dsize - 1u32 {
-            // The complete limb of every output column, to the workgroup.
-            let j = step - (dsize - 1u32);
-            #[unroll]
-            for d in 0..cols_out {
-                let mut value = barrett60(fold64(window.index((d * dsize) as usize).read(), r), q, mu);
-                if comptime!(t.addend >> d & 1 == 1) {
-                    let mut y = 0u32;
-                    if comptime!(d == 0) {
-                        if j < add0_size && active {
-                            y = add0[(add0_base + j * add0_stride + word) as usize];
+                        if run {
+                            #[unroll]
+                            for ts in 0..k.span {
+                                let j = jb + ts;
+                                let mut wanted = true;
+                                if comptime!(checked) {
+                                    wanted = j < filled;
+                                }
+                                if wanted {
+                                    // The addend of limb `j`, zero past the addend, whose cell takes
+                                    // that of limb `j + steps`. Only a single source takes addends.
+                                    let mut y = 0u32;
+                                    if comptime!(t.addend != 0) {
+                                        let cell = ahead.index(comptime!((ts % steps) as usize));
+                                        y = cell.read();
+                                        cell.store(addend_word(
+                                            add0,
+                                            add1,
+                                            d,
+                                            j + steps,
+                                            add0_base,
+                                            add0_stride,
+                                            add0_size,
+                                            add1_base,
+                                            add1_stride,
+                                            add1_size,
+                                            word,
+                                            t.addend,
+                                        ));
+                                    }
+                                    #[unroll]
+                                    for s in 0..m {
+                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let mut value = barrett60(fold64(acc, r), q, mu);
+                                        if comptime!(t.addend != 0) {
+                                            let sum = value + y;
+                                            value = min(sum, sum - q);
+                                        }
+                                        sh[((comptime!((ts % steps) * m + s) << mt) + u) as usize] = value;
+                                    }
+                                }
+                                // The window takes key limb `j + slots`, which the limbs from `j + 1` on read.
+                                #[unroll]
+                                for row in 0..rows {
+                                    #[unroll]
+                                    for col in 0..cols_in {
+                                        window
+                                            .index(comptime!(((row * cols_in + col) * cells + slots + ts) as usize))
+                                            .store(key_word(
+                                                key,
+                                                lane,
+                                                j + slots,
+                                                key_size,
+                                                key_end,
+                                                log_block,
+                                                comptime!(row * cols_in + col),
+                                                t.cols_out,
+                                            ));
+                                    }
+                                }
+                                if comptime!((ts + 1) % steps == 0) {
+                                    let start = jb + comptime!(ts + 1 - steps);
+                                    // A pass of limbs all past the result is skipped, also in a
+                                    // straight span: the test is one per pass, and the same for the
+                                    // workgroup.
+                                    if start < filled {
+                                        // Tiles that hold a result limb; the others are skipped. A
+                                        // straight span passes them all.
+                                        let mut held = tiles.runtime();
+                                        if comptime!(checked) {
+                                            held = min(filled - start, steps) * m;
+                                        }
+                                        sync_cube();
+                                        #[unroll]
+                                        for e in 0..mt {
+                                            let half = comptime!(1u32 << e);
+                                            let low =
+                                                ((pair_index >> e) << comptime!(e + 1)) | (pair_index & comptime!(half - 1));
+                                            let wq = *wqs.index(e as usize);
+                                            let w = wq.mul_hi(q) + 1u32;
+                                            #[unroll]
+                                            for pair in 0..comptime!(tiles.div_ceil(2)) {
+                                                let b = pair * 2u32 + parity;
+                                                // An even count of tiles pairs every thread with one.
+                                                let i0 = ((b << mt) + low) as usize;
+                                                let i1 = i0 + half as usize;
+                                                if comptime!(checked || tiles % 2 == 1) {
+                                                    if b < held {
+                                                        let out = gs(sh[i0], sh[i1], wq, w, nq, nq2);
+                                                        sh[i0] = out.0;
+                                                        sh[i1] = out.1;
+                                                    }
+                                                } else {
+                                                    let out = gs(sh[i0], sh[i1], wq, w, nq, nq2);
+                                                    sh[i0] = out.0;
+                                                    sh[i1] = out.1;
+                                                }
+                                            }
+                                            sync_cube();
+                                        }
+                                        #[unroll]
+                                        for step in 0..steps {
+                                            let jj = start + step;
+                                            if jj < filled {
+                                                #[unroll]
+                                                for s in 0..m {
+                                                    let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                                                    res[(res_base + ((jj * comptime!(t.cols_out) + d) << log_block) + word)
+                                                        as usize] = sh[((comptime!(step * m + s) << mt) + u) as usize];
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    } else if j < add1_size && active {
-                        y = add1[(add1_base + j * add1_stride + word) as usize];
                     }
-                    let sum = value + y;
-                    value = min(sum, sum - q);
                 }
-                sh[((d << mt) + u) as usize] = value;
-            }
-            sync_cube();
-            // Stage `mt - 1 - e` of the block pairs lanes `2^e` apart. Every
-            // thread runs one butterfly of a stage of the two output columns:
-            // thread `u` that of index `u mod 2^(mt-1)` in column `u >> (mt - 1)`.
-            #[unroll]
-            for e in 0..mt {
-                let half = comptime!(1u32 << e);
-                if active {
-                    let pair_index = u & comptime!((1u32 << (mt - 1)) - 1);
-                    let low = ((pair_index >> e) << comptime!(e + 1)) | (pair_index & comptime!(half - 1));
-                    let wq = tw[(toff + tile_tb * comptime!(1u32 << (mt - 1 - e)) + (low >> comptime!(e + 1))) as usize];
-                    let w = wq.mul_hi(q) + 1u32;
-                    let i0 = (((u >> comptime!(mt - 1)) << mt) + low) as usize;
-                    let i1 = i0 + half as usize;
-                    let pair = gs(sh[i0], sh[i1], wq, w, q);
-                    sh[i0] = pair.0;
-                    sh[i1] = pair.1;
+                // The window moves on `span` limbs: cell `p` takes the word of cell `p + span`.
+                #[unroll]
+                for lane_cells in 0..comptime!(rows * t.cols_in) {
+                    #[unroll]
+                    for p in 0..slots {
+                        let kept = window.index(comptime!((lane_cells * cells + p + k.span) as usize)).read();
+                        window.index(comptime!((lane_cells * cells + p) as usize)).store(kept);
+                    }
                 }
-                sync_cube();
+                jb += k.span;
             }
-        }
-        #[unroll]
-        for d in 0..cols_out {
-            if step >= dsize - 1u32 && active {
-                let j = step - (dsize - 1u32);
-                res[(res_base + ((j * cols_out + d) << log_block) + word) as usize] = sh[((d << mt) + u) as usize];
-            }
+            // Past the product and the addends the result is zero, and so is its transform.
             #[unroll]
-            for k in 1..dsize {
-                window
-                    .index((d * dsize + k - 1) as usize)
-                    .store(window.index((d * dsize + k) as usize).read());
-            }
-            window.index((d * dsize + dsize - 1) as usize).store(0u64);
-        }
-    }
-    // Past the product and the addends the result is zero, and so is its transform.
-    if active {
-        #[unroll]
-        for d in 0..cols_out {
-            for j in filled..res_size {
-                res[(res_base + ((j * cols_out + d) << log_block) + word) as usize] = 0u32;
+            for s in 0..m {
+                let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
+                for jj in filled..res_size {
+                    res[(res_base + ((jj * comptime!(t.cols_out) + d) << log_block) + word) as usize] = 0u32;
+                }
             }
         }
     }
@@ -970,7 +1217,10 @@ pub(crate) fn digit_product_inverse<RT: GpuRuntime>(
         "fused product: no such inverse launch"
     );
     let limbs = a.size.min(pmat.rows * dsize);
-    assert!(limbs != 0 && res.size != 0, "fused product: nothing to multiply");
+    assert!(
+        limbs != 0 && res.size != 0 && pmat.size != 0,
+        "fused product: nothing to multiply"
+    );
     let narrow = |value: usize| u32::try_from(value).expect("vector-matrix product beyond the 32-bit range");
     narrow(pmat.base as usize + pmat.blocks().size * block);
     let terms = Terms {
@@ -996,6 +1246,15 @@ pub(crate) fn digit_product_inverse<RT: GpuRuntime>(
         + pmat.cols_out * (terms.rows() as usize * pmat.cols_in * key_limbs + res.size)
         + add0_size
         + add1_size;
+    let walk = Walk::new(&terms, 1, true)
+        .bound(res.size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(
+            res.size.min(pmat.size).max(add0_size).max(add1_size),
+            pmat.size,
+            dsize,
+            product_limbs,
+        );
+    walk.assert_fits::<RT>(mt);
     launch!(
         RT, Label::VmpDigitProductInverse, block * 4 * words, product_inverse_kernel, (block, 1 << mt, 1 << mt);
         [
@@ -1008,216 +1267,28 @@ pub(crate) fn digit_product_inverse<RT: GpuRuntime>(
         ];
         [
             n.ilog2(),
-            res.base,
             narrow(res.size),
-            a.base,
             pmat.base,
             narrow(pmat.size),
-            0u32,
             narrow(product_limbs.min(dsize)),
+            narrow(pmat.cols_out),
             add0.base,
             add0.stride,
             narrow(add0_size),
             add1.base,
             add1.stride,
             narrow(add1_size),
+            res.base,
+            res.base,
+            res.base,
+            res.base,
+            a.base,
+            a.base,
+            a.base,
+            a.base,
         ];
-        [Consts::get(), terms, mt]
+        [Consts::get(), terms, mt, walk]
     );
-}
-
-/// [`product_inverse_kernel`] without addends for `m` sources against one key, at most
-/// [`MANY_SOURCES`]: source `s` reads `a` from word `a_base{s}` and stores from `res_base{s}`,
-/// each with its own block of shared memory, the barriers shared. Each matrix word is loaded
-/// once for all the sources.
-#[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments, clippy::collapsible_if)]
-fn product_inverse_many_kernel(
-    res: &mut [u32],
-    a: &[u32],
-    key: &[u32],
-    tw: &[u32],
-    log_n: u32,
-    res_size: u32,
-    key_base: u32,
-    key_size: u32,
-    product_limbs: u32,
-    res_base0: u32,
-    res_base1: u32,
-    res_base2: u32,
-    res_base3: u32,
-    a_base0: u32,
-    a_base1: u32,
-    a_base2: u32,
-    a_base3: u32,
-    #[comptime] c: Consts,
-    #[comptime] t: Terms,
-    #[comptime] mt: u32,
-    #[comptime] m: u32,
-) {
-    let log_block = log_n + 2u32;
-    let cols_in = t.cols_in;
-    let cols_out = t.cols_out;
-    let dsize = t.dsize;
-    let rows = comptime!(t.rows());
-    // Block `s * cols_out + d` of `2^mt` lanes holds output column `d` of source `s`.
-    let mut sh = Shared::<[u32]>::new_slice(comptime!(((m * t.cols_out) as usize) << mt));
-    let u = UNIT_POS;
-    let tile = CUBE_POS as u32;
-    let word = (tile << mt) + u;
-    let active = word < (1u32 << log_block);
-    let plane = min(word >> log_n, 3u32);
-    let q = sel4(plane, c.q);
-    let r = sel4(plane, c.r);
-    let mu = sel4(plane, c.mu60);
-    let block = tile - (plane << (log_n - mt));
-    let tile_tb = (1u32 << (log_n - mt)) + block;
-    let toff = (plane << log_n) + (4u32 << log_n);
-
-    let mut xs = Sequence::<u32>::new();
-    #[unroll]
-    for s in 0..m {
-        let a_base = pick4(a_base0, a_base1, a_base2, a_base3, s);
-        #[unroll]
-        for l in 0..t.limbs {
-            #[unroll]
-            for col in 0..cols_in {
-                let mut x = 0u32;
-                if active {
-                    x = a[(a_base + ((l * cols_in + col) << log_block) + word) as usize];
-                }
-                xs.push(x);
-            }
-        }
-    }
-
-    let first = min(res_size, key_size);
-    let mut widths = Sequence::<u32>::new();
-    widths.push(first);
-    #[unroll]
-    for di in 1..dsize {
-        let span = dsize - di;
-        let omitted = span - min(span, product_limbs);
-        let kept = key_size - min(key_size, omitted);
-        widths.push(min(min(res_size, kept), key_size - min(key_size, di)));
-    }
-
-    let mut window = Sequence::<RuntimeCell<u64>>::new();
-    #[unroll]
-    for _ in 0..comptime!(m * t.dsize * t.cols_out) {
-        window.push(RuntimeCell::<u64>::new(0u64));
-    }
-
-    for step in 0..first + dsize - 1u32 {
-        let mut live = Sequence::<bool>::new();
-        let mut any = false;
-        #[unroll]
-        for di in 0..dsize {
-            let reached = step - di < *widths.index(di as usize);
-            live.push(reached);
-            any = any || reached;
-        }
-        if any && active {
-            #[unroll]
-            for d in 0..cols_out {
-                let mut ks = Sequence::<u32>::new();
-                #[unroll]
-                for row in 0..rows {
-                    #[unroll]
-                    for col in 0..cols_in {
-                        let block = ((row * cols_in + col) * key_size + step) * cols_out + d;
-                        ks.push(key[(key_base + (block << log_block) + word) as usize]);
-                    }
-                }
-                #[unroll]
-                for s in 0..m {
-                    #[unroll]
-                    for di in 0..dsize {
-                        if *live.index(di as usize) {
-                            let slot = window.index(((s * cols_out + d) * dsize + dsize - 1 - di) as usize);
-                            let mut acc = slot.read();
-                            #[unroll]
-                            for row in 0..comptime!(t.digit_rows(di)) {
-                                #[unroll]
-                                for col in 0..cols_in {
-                                    if comptime!(t.fold_before(di, row, col)) {
-                                        acc = fold64(acc, r);
-                                    }
-                                    let x = *xs.index(((s * t.limbs + dsize - 1 - di + row * dsize) * cols_in + col) as usize);
-                                    let k = *ks.index((row * cols_in + col) as usize);
-                                    acc += u64::cast_from(x) * u64::cast_from(k);
-                                }
-                            }
-                            slot.store(acc);
-                        }
-                    }
-                }
-            }
-        }
-        if step >= dsize - 1u32 {
-            #[unroll]
-            for s in 0..m {
-                #[unroll]
-                for d in 0..cols_out {
-                    let value = barrett60(fold64(window.index(((s * cols_out + d) * dsize) as usize).read(), r), q, mu);
-                    sh[(((s * cols_out + d) << mt) + u) as usize] = value;
-                }
-            }
-            sync_cube();
-            #[unroll]
-            for e in 0..mt {
-                let half = comptime!(1u32 << e);
-                if active {
-                    let pair_index = u & comptime!((1u32 << (mt - 1)) - 1);
-                    let low = ((pair_index >> e) << comptime!(e + 1)) | (pair_index & comptime!(half - 1));
-                    let wq = tw[(toff + tile_tb * comptime!(1u32 << (mt - 1 - e)) + (low >> comptime!(e + 1))) as usize];
-                    let w = wq.mul_hi(q) + 1u32;
-                    #[unroll]
-                    for s in 0..m {
-                        let i0 = (((s * 2u32 + (u >> comptime!(mt - 1))) << mt) + low) as usize;
-                        let i1 = i0 + half as usize;
-                        let pair = gs(sh[i0], sh[i1], wq, w, q);
-                        sh[i0] = pair.0;
-                        sh[i1] = pair.1;
-                    }
-                }
-                sync_cube();
-            }
-        }
-        #[unroll]
-        for s in 0..m {
-            let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-            #[unroll]
-            for d in 0..cols_out {
-                let w0 = (s * cols_out + d) * dsize;
-                if step >= dsize - 1u32 && active {
-                    let j = step - (dsize - 1u32);
-                    res[(res_base + ((j * cols_out + d) << log_block) + word) as usize] =
-                        sh[(((s * cols_out + d) << mt) + u) as usize];
-                }
-                #[unroll]
-                for k in 1..dsize {
-                    window
-                        .index((w0 + k - 1) as usize)
-                        .store(window.index((w0 + k) as usize).read());
-                }
-                window.index((w0 + dsize - 1) as usize).store(0u64);
-            }
-        }
-    }
-    // Past the product the result is zero, and so is its transform.
-    if active {
-        #[unroll]
-        for s in 0..m {
-            let res_base = pick4(res_base0, res_base1, res_base2, res_base3, s);
-            #[unroll]
-            for d in 0..cols_out {
-                for j in first..res_size {
-                    res[(res_base + ((j * cols_out + d) << log_block) + word) as usize] = 0u32;
-                }
-            }
-        }
-    }
 }
 
 /// [`digit_product_inverse`] without addends for the sources `a` against one key, at most
@@ -1257,7 +1328,10 @@ pub(crate) fn digit_products_inverse<RT: GpuRuntime>(
         "fused products: no such inverse launch"
     );
     let limbs = a[0].size.min(pmat.rows * dsize);
-    assert!(limbs != 0 && res[0].size != 0, "fused products: nothing to multiply");
+    assert!(
+        limbs != 0 && res[0].size != 0 && pmat.size != 0,
+        "fused products: nothing to multiply"
+    );
     let narrow = |value: usize| u32::try_from(value).expect("vector-matrix product beyond the 32-bit range");
     narrow(pmat.base as usize + pmat.blocks().size * block);
     let terms = Terms {
@@ -1273,13 +1347,20 @@ pub(crate) fn digit_products_inverse<RT: GpuRuntime>(
     let key_limbs = pmat.size.min(res[0].size + dsize - 1);
     let words = pmat.cols_out * terms.rows() as usize * pmat.cols_in * key_limbs
         + m * (limbs * pmat.cols_in + pmat.cols_out * res[0].size);
+    let walk = Walk::new(&terms, narrow(m), true)
+        .bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size)
+        .copies(res[0].size.min(pmat.size), pmat.size, dsize, product_limbs);
+    walk.assert_fits::<RT>(mt);
+    // No addend: the sources stand in for both.
     launch!(
-        RT, Label::VmpDigitProductsInverse, block * 4 * words, product_inverse_many_kernel, (block, 1 << mt, 1 << mt);
+        RT, Label::VmpDigitProductsInverse, block * 4 * words, product_inverse_kernel, (block, 1 << mt, 1 << mt);
         [
             res[0].binding => u32,
             a[0].binding => u32,
             pmat.binding => u32,
             twiddles => u32,
+            a[0].binding => u32,
+            a[0].binding => u32,
         ];
         [
             n.ilog2(),
@@ -1287,6 +1368,13 @@ pub(crate) fn digit_products_inverse<RT: GpuRuntime>(
             pmat.base,
             narrow(pmat.size),
             narrow(product_limbs.min(dsize)),
+            narrow(pmat.cols_out),
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
             base(res, 0),
             base(res, 1),
             base(res, 2),
@@ -1296,7 +1384,7 @@ pub(crate) fn digit_products_inverse<RT: GpuRuntime>(
             base(a, 2),
             base(a, 3),
         ];
-        [Consts::get(), terms, mt, narrow(m)]
+        [Consts::get(), terms, mt, walk]
     );
 }
 
