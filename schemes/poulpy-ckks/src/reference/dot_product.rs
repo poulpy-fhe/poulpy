@@ -26,7 +26,7 @@ use crate::{
     },
     mul_pt_params_raw,
     reference::mul::{
-        MulStamp, StampOrder, TensorKeyAtLeast, check_prepared_layout, is_replicated, mul_one_pass, round_into, tensor_key_at,
+        MulStamp, StampOrder, TensorKeyAtLeast, check_prepared_layout, is_replicated, mul_in_dft, round_into, tensor_key_at,
         tensor_mul_core, with_shaped_bytes,
     },
     shaping::{product_depth, take_wide},
@@ -651,8 +651,9 @@ fn share_layout<C: CKKSCtBounds>(cts: &[&C]) -> bool {
 /// `dst = Σ a[i] · b[i]` with one relinearization, for pairs that share one ct × ct rule: `ckks_mul_into`'s
 /// [`tensor_mul_core`], with `one_pass` and `tensor` forming the products of every pair.
 ///
-/// Checks the tensor key and the rule before writing `dst`. Where `ckks_mul_into` takes its one-pass product, the
-/// sum is `one_pass(out, cnv_offset, res_k, tsk)`, which adds the products in the transform domain. Otherwise
+/// Checks the tensor key and the rule before writing `dst`. Where core can sum the products in the transform domain
+/// ([`mul_in_dft`]), whatever `cnv_offset` for two pairs or more, the sum is `one_pass(out, cnv_offset, res_k, tsk)`,
+/// which adds them there and relinearizes once, in one pass or as a tensor. Otherwise
 /// `tensor(t, i, cnv_offset)` writes pair `i`'s tensor product into `t`, canonical at the tensor width, and the terms
 /// are added without normalizing, as other lazy additions: the sum is exact, and it is normalized once, right before
 /// the relinearization reads it through a DFT. One pair is no sum: one tensor, not normalized, as in `ckks_mul_into`.
@@ -769,9 +770,12 @@ where
         k: tensor_intermediate_k(tensor_k, stamp.log_budget + stamp.log_delta),
         rank: out.rank(),
     };
-    let one_pass = mul_one_pass(out, &[a[0].base2k(), b[0].base2k()], tensor_k, cnv_offset, tsk).then_some(
-        |out: &mut Out, res_k, s: &mut ScratchArena<'_, BE>| one_pass(&mut out.to_backend_mut(), cnv_offset, res_k, tsk, s),
-    );
+    // A sum below one limb is still summed in the transform domain: core relinearizes it as a tensor there.
+    let in_dft =
+        (a.len() > 1 || cnv_offset >= out.base2k().as_usize()) && mul_in_dft(out, &[a[0].base2k(), b[0].base2k()], tensor_k, tsk);
+    let one_pass = in_dft.then_some(|out: &mut Out, res_k, s: &mut ScratchArena<'_, BE>| {
+        one_pass(&mut out.to_backend_mut(), cnv_offset, res_k, tsk, s)
+    });
     tensor_mul_core(
         module,
         out,

@@ -2237,7 +2237,13 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
     let n = res.n().as_usize();
     let base2k = res.base2k().as_usize();
     assert_eq!(res.rank().as_usize(), 1, "rank 1 only");
-    assert!(cnv_offset >= base2k, "one-pass product needs cnv_offset >= base2k");
+    // Below one limb a sum still adds its pairs in the transform domain, and `one_pass_shape` relinearizes the summed
+    // columns as a tensor. A single product keeps to the one-pass offsets.
+    let summed = match &rest {
+        MulRest::Operands(rest_a, _) => !rest_a.is_empty(),
+        MulRest::Pairs { summed, .. } => *summed,
+    };
+    assert!(summed || cnv_offset >= base2k, "one-pass product needs cnv_offset >= base2k");
 
     let (left_k, a_size) = match &left {
         MulLeft::Res => {

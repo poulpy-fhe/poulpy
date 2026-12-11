@@ -710,8 +710,8 @@ where
 
 /// Whether a product of width `tensor_k` takes the one-pass product and relinearization.
 ///
-/// The one-pass path needs rank 1, one `base2k` across `dst`, the operands other than `dst` and the
-/// tensor key, and `cnv_offset >= base2k`. Other products go through the tensor intermediate.
+/// The one-pass path needs the conditions of [`mul_in_dft`] and `cnv_offset >= base2k`. Other products go through
+/// the tensor intermediate.
 pub(crate) fn mul_one_pass<BE, Dst, T, Rg: Ring>(
     dst: &Dst,
     operands_base2k: &[poulpy_core::layouts::Base2K],
@@ -724,8 +724,24 @@ where
     Dst: GLWEInfos,
     T: GetTensorKey<BE, Rg>,
 {
+    cnv_offset >= dst.base2k().as_usize() && mul_in_dft(dst, operands_base2k, tensor_k, tsk)
+}
+
+/// Whether core can sum products of width `tensor_k` in the transform domain and relinearize the sum: rank 1 and one
+/// `base2k` across `dst`, the operands other than `dst` and the tensor key. Core then relinearizes in one pass at
+/// `cnv_offset >= base2k`, and as a tensor below.
+pub(crate) fn mul_in_dft<BE, Dst, T, Rg: Ring>(
+    dst: &Dst,
+    operands_base2k: &[poulpy_core::layouts::Base2K],
+    tensor_k: TorusPrecision,
+    tsk: &T,
+) -> bool
+where
+    BE: Backend,
+    Dst: GLWEInfos,
+    T: GetTensorKey<BE, Rg>,
+{
     dst.rank().as_usize() == 1
-        && cnv_offset >= dst.base2k().as_usize()
         && operands_base2k.iter().all(|&base2k| base2k == dst.base2k())
         && tsk.get_tensor_key(tensor_k).is_ok_and(|key| key.base2k() == dst.base2k())
 }
