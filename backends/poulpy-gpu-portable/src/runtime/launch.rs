@@ -171,6 +171,7 @@ labels! {
     CnvScaleAdd => "cnv.scale_add",
     CnvPairwise => "cnv.pairwise",
     CnvTensor => "cnv.tensor",
+    CnvTensorSum => "cnv.tensor_sum",
     CnvByConst => "cnv.by_const",
     CnvByConstAdd => "cnv.by_const_add",
     DftZero => "dft.zero",

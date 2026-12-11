@@ -13,7 +13,7 @@ mod vmp;
 // Without the core registration only the device tests reach the two core products.
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
-pub(crate) use convolution::{cnv_pvec_self_prepare_left, glwe_mul_columns};
+pub(crate) use convolution::{cnv_pvec_self_prepare_left, glwe_mul_columns, glwe_mul_columns_sum};
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{cnv_left_column, cnv_right_column, column_mut, column_ref, dft_column_mut};
 #[cfg(any(test, feature = "enable-core"))]

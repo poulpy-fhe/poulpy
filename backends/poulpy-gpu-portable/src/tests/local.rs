@@ -650,6 +650,138 @@ fn glwe_mul_columns_matches_reference() {
     mul_columns_case::<ConjugateInvariant>(&MODULE, N, 16, 6, 5, 8, 8, 3);
 }
 
+/// `pairs` products of one shape summed by `glwe_mul_columns_sum` against
+/// `glwe_mul_columns` of each pair added in the transform domain.
+#[cfg(feature = "enable-core")]
+#[allow(clippy::too_many_arguments)]
+fn mul_columns_sum_case<R: Ring>(
+    module: &Module<Gpu>,
+    pairs: usize,
+    n: usize,
+    b_n: usize,
+    a_size: usize,
+    b_size: usize,
+    diag_size: usize,
+    cross_size: usize,
+    offset: usize,
+) {
+    use poulpy_hal::{api::VecZnxDftAddAssign, layouts::vec_znx_dft_backend_ref_from_mut};
+    let mut seed = 0x5eed_0f5a_17a1_2b3cu64 ^ ((pairs * 131 + a_size * 31 + b_size * 7 + diag_size * 3 + offset) as u64);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        [
+            <Module<Gpu> as CnvOps<Gpu, R>>::cnv_pvec_left_prepare_tmp_bytes(module, a_size, a_size),
+            <Module<Gpu> as CnvOps<Gpu, R>>::cnv_pvec_right_prepare_tmp_bytes(module, b_size, b_size),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0),
+    );
+    let mut lefts = Vec::new();
+    let mut rights = Vec::new();
+    for _ in 0..pairs {
+        let (a, b) = (vector::<R>(n, 2, a_size, &mut seed), vector::<R>(b_n, 2, b_size, &mut seed));
+        let mut left = module.cnv_pvec_left_alloc(n, 2, a_size, PrepareHint::Reuse);
+        let mut right = module.cnv_pvec_right_alloc(b_n, 2, b_size, PrepareHint::Reuse);
+        module.cnv_pvec_left_prepare(
+            &mut poulpy_hal::layouts::CnvPVecLToBackendMut::to_backend_mut(&mut left),
+            &vec_znx_backend_ref::<Gpu, R>(&a),
+            &mut scratch.arena(),
+        );
+        module.cnv_pvec_right_prepare(
+            &mut poulpy_hal::layouts::CnvPVecRToBackendMut::to_backend_mut(&mut right),
+            &vec_znx_backend_ref::<Gpu, R>(&b),
+            &mut scratch.arena(),
+        );
+        lefts.push(left);
+        rights.push(right);
+    }
+    let refs: Vec<_> = lefts
+        .iter()
+        .zip(&rights)
+        .map(|(a, b)| {
+            (
+                poulpy_hal::layouts::CnvPVecLToBackendRef::to_backend_ref(a),
+                poulpy_hal::layouts::CnvPVecRToBackendRef::to_backend_ref(b),
+            )
+        })
+        .collect();
+
+    let mut diag_want = transformed::<R>(module, n, 2, diag_size, &mut seed);
+    let mut cross_want = transformed::<R>(module, n, 1, cross_size, &mut seed);
+    let mut diag_pair = transformed::<R>(module, n, 2, diag_size, &mut seed);
+    let mut cross_pair = transformed::<R>(module, n, 1, cross_size, &mut seed);
+    for (i, (a, b)) in refs.iter().enumerate() {
+        let (diag, cross) = if i == 0 {
+            (&mut diag_want, &mut cross_want)
+        } else {
+            (&mut diag_pair, &mut cross_pair)
+        };
+        crate::hal_impl::glwe_mul_columns(
+            module,
+            offset,
+            &mut diag.to_backend_mut(),
+            &mut cross.to_backend_mut(),
+            a,
+            b,
+            false,
+        );
+        if i > 0 {
+            let mut diag = diag_want.to_backend_mut();
+            let mut cross = cross_want.to_backend_mut();
+            let pair_diag = diag_pair.to_backend_mut();
+            let pair_cross = cross_pair.to_backend_mut();
+            for col in 0..2 {
+                module.vec_znx_dft_add_assign(&mut diag, col, &vec_znx_dft_backend_ref_from_mut(&pair_diag), col);
+            }
+            module.vec_znx_dft_add_assign(&mut cross, 0, &vec_znx_dft_backend_ref_from_mut(&pair_cross), 0);
+        }
+    }
+    let mut diag_have = transformed::<R>(module, n, 2, diag_size, &mut seed);
+    let mut cross_have = transformed::<R>(module, n, 1, cross_size, &mut seed);
+    assert!(crate::hal_impl::glwe_mul_columns_sum(
+        module,
+        offset,
+        &mut diag_have.to_backend_mut(),
+        &mut cross_have.to_backend_mut(),
+        &refs,
+    ));
+    let shape = format!(
+        "pairs={pairs} n={n} b_n={b_n} a_size={a_size} b_size={b_size} diag={diag_size} cross={cross_size} offset={offset}"
+    );
+    assert!(
+        diag_want == diag_have,
+        "summed diagonal products differ from the pairs': {shape}"
+    );
+    assert!(
+        cross_want == cross_have,
+        "summed cross products differ from the pairs': {shape}"
+    );
+}
+
+#[cfg(feature = "enable-core")]
+#[test]
+fn glwe_mul_columns_sum_matches_the_pairs() {
+    // (pairs, n, b_n, a_size, b_size, diag_size, cross_size, offset)
+    let cases = [
+        // One launch, partly filled, full, and launches that add to the columns.
+        (1, 16, 16, 5, 3, 7, 7, 1),
+        (3, 16, 16, 5, 3, 7, 7, 1),
+        (4, 16, 16, 1, 1, 2, 2, 0),
+        (9, 16, 16, 1, 1, 2, 2, 0),
+        // Columns of different widths, either way.
+        (6, 16, 16, 4, 6, 9, 5, 0),
+        (5, 16, 16, 4, 6, 3, 9, 2),
+        // More terms per launch than one fold block.
+        (4, 16, 16, 12, 11, 8, 8, 6),
+        // A right operand of smaller degree.
+        (7, N, 16, 2, 2, 3, 3, 1),
+    ];
+    for (pairs, n, b_n, a_size, b_size, diag_size, cross_size, offset) in cases {
+        mul_columns_sum_case::<Standard>(&MODULE, pairs, n, b_n, a_size, b_size, diag_size, cross_size, offset);
+    }
+    mul_columns_sum_case::<ConjugateInvariant>(&MODULE, 5, N, 16, 2, 2, 3, 3, 1);
+}
+
 /// The fused tensor product refuses what its reference composition refuses
 /// before writing either destination: here a right operand below `MIN_DEGREE`.
 #[test]
