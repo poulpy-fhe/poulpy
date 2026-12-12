@@ -28,6 +28,8 @@ pub(crate) use automorphism::automorphism;
 pub(crate) use cnv::{CAPACITY_STEP, convolution, convolution_pairwise, convolution_sum, convolution_tensor};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use cnv::{MANY_LEFTS, MANY_PRODUCTS, MANY_TERMS, Schedule, scale_many};
+#[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
+pub(crate) use cnv::{TensorPair, convolution_tensor_sum, convolution_tensor_sum_fits};
 pub(crate) use crt::{crt_at, crt_pair_at, to_big, to_big_clearing};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use elementwise::gather;

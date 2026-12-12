@@ -441,6 +441,26 @@ pub unsafe trait GLWETensoringImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// The columns of a sum of prepared products at once: `diag` and `cross` receive what
+    /// [`Self::glwe_mul_columns`] gives for `first` with those of every pair of `rest` added in the transform domain,
+    /// bit for bit. The pairs of `rest` have the degree and sizes of `first`. Returns `false`, writing nothing and
+    /// reading nothing from `rest`, when the backend has no such form, and the caller then forms the pairs one by one;
+    /// the default has none. Returning `true`, it has read `rest` to its end. Within the scratch of
+    /// [`Self::glwe_mul_relinearize_sum`].
+    #[allow(clippy::type_complexity)]
+    fn glwe_mul_columns_sum<'p>(
+        module: &Module<Self>,
+        cnv_offset_hi: usize,
+        diag: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        cross: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        first: (CnvPVecLBackendRef<'p, Self, Rg>, CnvPVecRBackendRef<'p, Self, Rg>),
+        rest: &mut dyn Iterator<Item = (CnvPVecLBackendRef<'p, Self, Rg>, CnvPVecRBackendRef<'p, Self, Rg>)>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> bool {
+        let _ = (module, cnv_offset_hi, diag, cross, first, rest, scratch);
+        false
+    }
+
     /// Scratch bound of [`Self::glwe_mul_relinearize_sum`], whatever the number of pairs; may report less than the
     /// reference, never less than the body takes.
     fn glwe_mul_relinearize_sum_tmp_bytes<R, B>(

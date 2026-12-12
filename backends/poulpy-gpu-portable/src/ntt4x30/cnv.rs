@@ -325,6 +325,211 @@ fn tensor_kernel(
     }
 }
 
+/// Pairs one launch of [`convolution_tensor_sum`] sums: the width of the
+/// signature of [`tensor_sum_kernel`], which binds the operands of each pair as
+/// buffers of their own (`a0..a3`, `b0..b3`).
+pub(crate) const TENSOR_SUM_PAIRS: usize = 4;
+
+/// Loads residue `index` of left operand `pair` of [`tensor_sum_kernel`].
+#[cube]
+#[allow(unused_assignments)]
+fn tensor_sum_load(a0: &[u32], a1: &[u32], a2: &[u32], a3: &[u32], index: u32, #[comptime] pair: u32) -> u32 {
+    let mut x = 0u32;
+    if comptime!(pair == 0) {
+        x = a0[index as usize];
+    } else if comptime!(pair == 1) {
+        x = a1[index as usize];
+    } else if comptime!(pair == 2) {
+        x = a2[index as usize];
+    } else {
+        x = a3[index as usize];
+    }
+    x
+}
+
+/// [`tensor_kernel`] summed over `pairs` pairs of one shape, at most
+/// [`TENSOR_SUM_PAIRS`]: `res = sum_p a_p * b_p`, `res2 = sum_p a2_p * b2_p`
+/// and `cross = sum_p (a_p + a2_p) * (b_p + b2_p) - res - res2`, added to what
+/// they hold when `accumulate`. Pair `p` binds its operands as `a{p}` and
+/// `b{p}`, their second columns at `a_base2[p]` and `b_base2[p]`.
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments, unused_assignments)]
+fn tensor_sum_kernel(
+    res: &mut [u32],
+    cross: &mut [u32],
+    a0: &[u32],
+    a1: &[u32],
+    a2: &[u32],
+    a3: &[u32],
+    b0: &[u32],
+    b1: &[u32],
+    b2: &[u32],
+    b3: &[u32],
+    log_n: u32,
+    res_base: u32,
+    res2_base: u32,
+    res_stride: u32,
+    cross_base: u32,
+    cross_stride: u32,
+    a_base0: u32,
+    a_base1: u32,
+    a_base2: u32,
+    a_base3: u32,
+    a2_base0: u32,
+    a2_base1: u32,
+    a2_base2: u32,
+    a2_base3: u32,
+    a_stride: u32,
+    b_base0: u32,
+    b_base1: u32,
+    b_base2: u32,
+    b_base3: u32,
+    b2_base0: u32,
+    b2_base1: u32,
+    b2_base2: u32,
+    b2_base3: u32,
+    b_stride: u32,
+    b_gap: u32,
+    #[comptime] c: Consts,
+    #[comptime] s: TensorShape,
+    #[comptime] pairs: u32,
+    #[comptime] accumulate: bool,
+) {
+    let word = ABSOLUTE_POS as u32;
+    if word < (4u32 << log_n) {
+        let plane = word >> log_n;
+        let slot = word - (plane << log_n);
+        let b_word = (plane << (log_n - b_gap)) + (slot >> b_gap);
+        let q = sel4(plane, c.q);
+        let r = sel4(plane, c.r);
+        let mu = sel4(plane, c.mu60);
+
+        // The residues of every pair, pair `p`'s limb `t` at `p * len + t`.
+        let mut x = Sequence::<u32>::new();
+        let mut x2 = Sequence::<u32>::new();
+        let mut xs = Sequence::<u32>::new();
+        let mut y = Sequence::<u32>::new();
+        let mut y2 = Sequence::<u32>::new();
+        let mut ys = Sequence::<u32>::new();
+        #[unroll]
+        for p in 0..pairs {
+            let a_base = if comptime!(p == 0) {
+                a_base0
+            } else if comptime!(p == 1) {
+                a_base1
+            } else if comptime!(p == 2) {
+                a_base2
+            } else {
+                a_base3
+            };
+            let a2_base = if comptime!(p == 0) {
+                a2_base0
+            } else if comptime!(p == 1) {
+                a2_base1
+            } else if comptime!(p == 2) {
+                a2_base2
+            } else {
+                a2_base3
+            };
+            let b_base = if comptime!(p == 0) {
+                b_base0
+            } else if comptime!(p == 1) {
+                b_base1
+            } else if comptime!(p == 2) {
+                b_base2
+            } else {
+                b_base3
+            };
+            let b2_base = if comptime!(p == 0) {
+                b2_base0
+            } else if comptime!(p == 1) {
+                b2_base1
+            } else if comptime!(p == 2) {
+                b2_base2
+            } else {
+                b2_base3
+            };
+            #[unroll]
+            for t in 0..s.a_len {
+                let index = (s.a_first + t) * a_stride + word;
+                let first = tensor_sum_load(a0, a1, a2, a3, a_base + index, p);
+                let second = tensor_sum_load(a0, a1, a2, a3, a2_base + index, p);
+                let sum = first + second;
+                x.push(first);
+                x2.push(second);
+                xs.push(min(sum, sum - q));
+            }
+            #[unroll]
+            for t in 0..s.b_len {
+                let index = (s.b_first + t) * b_stride + b_word;
+                let first = tensor_sum_load(b0, b1, b2, b3, b_base + index, p);
+                let second = tensor_sum_load(b0, b1, b2, b3, b2_base + index, p);
+                let sum = first + second;
+                y.push(first);
+                y2.push(second);
+                ys.push(min(sum, sum - q));
+            }
+        }
+
+        #[unroll]
+        for j in 0..s.limbs {
+            let start = comptime!(s.terms(j).0);
+            let end = comptime!(s.terms(j).1);
+            let top = comptime!(j + s.offset);
+            let count = comptime!(end.saturating_sub(start));
+            let mut acc = 0u64;
+            let mut acc2 = 0u64;
+            let mut acc_sum = 0u64;
+            #[unroll]
+            for p in 0..pairs {
+                #[unroll]
+                for i in 0..count {
+                    let v = comptime!(start + i);
+                    let u = comptime!((p * s.a_len + top - v - s.a_first) as usize);
+                    let w = comptime!((p * s.b_len + v - s.b_first) as usize);
+                    let at = comptime!(p * count + i);
+                    if comptime!(at > 0 && at % FOLD_TERMS == 0) {
+                        acc = fold64(acc, r);
+                        acc2 = fold64(acc2, r);
+                        acc_sum = fold64(acc_sum, r);
+                    }
+                    acc += u64::cast_from(*x.index(u)) * u64::cast_from(*y.index(w));
+                    acc2 += u64::cast_from(*x2.index(u)) * u64::cast_from(*y2.index(w));
+                    acc_sum += u64::cast_from(*xs.index(u)) * u64::cast_from(*ys.index(w));
+                }
+            }
+            let mut value = barrett60(fold64(acc, r), q, mu);
+            let mut value2 = barrett60(fold64(acc2, r), q, mu);
+            let mut middle = barrett60(fold64(acc_sum, r), q, mu);
+            if comptime!(j < s.res_size) {
+                // `middle - value - value2` on canonical residues, before the sums are added to.
+                let sum = value + value2;
+                let both = min(sum, sum - q);
+                let difference = middle - both;
+                middle = min(difference, difference + q);
+                let index = (res_base + j * res_stride + word) as usize;
+                let index2 = (res2_base + j * res_stride + word) as usize;
+                if comptime!(accumulate) {
+                    let sum = value + res[index];
+                    value = min(sum, sum - q);
+                    let sum = value2 + res[index2];
+                    value2 = min(sum, sum - q);
+                }
+                res[index] = value;
+                res[index2] = value2;
+            }
+            if comptime!(j < s.cross_size) {
+                let index = (cross_base + j * cross_stride + word) as usize;
+                if comptime!(accumulate) {
+                    let sum = middle + cross[index];
+                    middle = min(sum, sum - q);
+                }
+                cross[index] = middle;
+            }
+        }
+    }
+}
+
 /// Terms one launch of the sum sums: the width of the signatures of
 /// `convolution_sum_kernel` and `convolution_scale_kernel`, which bind the
 /// operands of each term as buffers of their own (`a0..a3`, `b0..b3`).
@@ -1127,6 +1332,129 @@ pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
         Operands { a, a2, b, b2, b_plan },
         step,
     );
+}
+
+/// One pair of [`convolution_tensor_sum`]: the two columns of its left and
+/// of its right operand.
+pub(crate) type TensorPair = [DftColumn; 4];
+
+/// [`convolution_tensor`] of every pair, summed: `diag0 = sum a0 * b0`,
+/// `diag1 = sum a1 * b1` and `cross = sum (a0 + a1) * (b0 + b1) - diag0 -
+/// diag1`, in launches of [`TENSOR_SUM_PAIRS`] pairs, each after the first
+/// adding to the columns. The pairs share their limb counts, degrees and
+/// strides, which [`convolution_tensor_sum_fits`] tells.
+pub(crate) fn convolution_tensor_sum<RT: GpuRuntime>(
+    diag0: &DftColumn,
+    diag1: &DftColumn,
+    cross: &DftColumn,
+    pairs: &[TensorPair],
+    offset: usize,
+) {
+    assert!(cross.n == diag0.n, "tensor columns of different degrees");
+    assert!(diag0.size == diag1.size, "the diagonal products are columns of one vector");
+    assert!(convolution_tensor_sum_fits(pairs), "pairs of different shapes");
+    let [a0, _, b0, _] = &pairs[0];
+    let limbs = cross.size.max(diag0.size);
+    if limbs == 0 {
+        return;
+    }
+    for [a, a2, b, b2] in pairs {
+        Operands {
+            a,
+            a2,
+            b,
+            b2,
+            b_plan: Substitution::new(b.n, 1, false),
+        }
+        .check(diag0.n);
+    }
+    let n = diag0.n;
+    let offset = offset.min(a0.size + b0.size);
+    let ranges = Ranges::new(limbs, offset, a0.size, b0.size);
+    let narrow = |value: usize| value as u32;
+    let shape = TensorShape {
+        limbs: narrow(limbs),
+        offset: narrow(offset),
+        a_size: narrow(a0.size),
+        a_first: narrow(ranges.a_first),
+        a_len: narrow(ranges.a_len),
+        b_size: narrow(b0.size),
+        b_first: narrow(ranges.b_first),
+        b_len: narrow(ranges.b_len),
+        res_size: narrow(diag0.size),
+        cross_size: narrow(cross.size),
+        square: false,
+    };
+    let units = 4 * n;
+    let group = RT::GROUP;
+    for (launch_index, chunk) in pairs.chunks(TENSOR_SUM_PAIRS).enumerate() {
+        let accumulate = launch_index > 0;
+        // Unused slots repeat the first pair, which the kernel does not read.
+        let pair = |p: usize| chunk.get(p).unwrap_or(&chunk[0]);
+        let written = (2 * diag0.size + cross.size) * if accumulate { 2 } else { 1 };
+        let bytes = 4 * (units * (chunk.len() * (ranges.a_len + ranges.b_len) * 2 + written));
+        launch!(
+            RT, Label::CnvTensorSum, bytes, tensor_sum_kernel, (units, group, group);
+            [
+                diag0.binding => u32,
+                cross.binding => u32,
+                pair(0)[0].binding => u32,
+                pair(1)[0].binding => u32,
+                pair(2)[0].binding => u32,
+                pair(3)[0].binding => u32,
+                pair(0)[2].binding => u32,
+                pair(1)[2].binding => u32,
+                pair(2)[2].binding => u32,
+                pair(3)[2].binding => u32,
+            ];
+            [
+                n.ilog2(),
+                diag0.base,
+                diag1.base,
+                diag0.stride,
+                cross.base,
+                cross.stride,
+                pair(0)[0].base,
+                pair(1)[0].base,
+                pair(2)[0].base,
+                pair(3)[0].base,
+                pair(0)[1].base,
+                pair(1)[1].base,
+                pair(2)[1].base,
+                pair(3)[1].base,
+                a0.stride,
+                pair(0)[2].base,
+                pair(1)[2].base,
+                pair(2)[2].base,
+                pair(3)[2].base,
+                pair(0)[3].base,
+                pair(1)[3].base,
+                pair(2)[3].base,
+                pair(3)[3].base,
+                b0.stride,
+                (n / b0.n).ilog2(),
+            ];
+            [Consts::get(), shape, chunk.len() as u32, accumulate]
+        );
+    }
+}
+
+/// Whether [`convolution_tensor_sum`] takes `pairs`: at least one, and all of
+/// the first one's limb counts, degrees and strides, each operand's second
+/// column in the buffer of its first.
+pub(crate) fn convolution_tensor_sum_fits(pairs: &[TensorPair]) -> bool {
+    let Some([a0, _, b0, _]) = pairs.first() else {
+        return false;
+    };
+    pairs.iter().all(|[a, a2, b, b2]| {
+        let like = |x: &DftColumn, first: &DftColumn| x.size == first.size && x.n == first.n && x.stride == first.stride;
+        like(a, a0)
+            && like(a2, a0)
+            && like(b, b0)
+            && like(b2, b0)
+            && (a.binding.id, a.binding.offset) == (a2.binding.id, a2.binding.offset)
+            && (b.binding.id, b.binding.offset) == (b2.binding.id, b2.binding.offset)
+    })
 }
 
 /// The three products of a rank-1 tensor: `diag0 = a0 * b0`, `diag1 = a1 * b1`
