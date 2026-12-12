@@ -442,19 +442,22 @@ pub unsafe trait GLWETensoringImpl<Rg: Ring = Standard>: Backend {
     );
 
     /// The columns of a sum of prepared products at once: `diag` and `cross` receive what
-    /// [`Self::glwe_mul_columns`] gives for the first pair with those of every later pair added in the transform domain,
-    /// bit for bit. Returns `false`, writing nothing, when the backend has no such form for these pairs, and the caller
-    /// then forms them pair by pair; the default has none. Within the scratch of [`Self::glwe_mul_relinearize_sum`].
+    /// [`Self::glwe_mul_columns`] gives for `first` with those of every pair of `rest` added in the transform domain,
+    /// bit for bit. The pairs of `rest` have the degree and sizes of `first`. Returns `false`, writing nothing and
+    /// reading nothing from `rest`, when the backend has no such form, and the caller then forms the pairs one by one;
+    /// the default has none. Returning `true`, it has read `rest` to its end. Within the scratch of
+    /// [`Self::glwe_mul_relinearize_sum`].
     #[allow(clippy::type_complexity)]
-    fn glwe_mul_columns_sum(
+    fn glwe_mul_columns_sum<'p>(
         module: &Module<Self>,
         cnv_offset_hi: usize,
         diag: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         cross: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        pairs: &[(CnvPVecLBackendRef<'_, Self, Rg>, CnvPVecRBackendRef<'_, Self, Rg>)],
+        first: (CnvPVecLBackendRef<'p, Self, Rg>, CnvPVecRBackendRef<'p, Self, Rg>),
+        rest: &mut dyn Iterator<Item = (CnvPVecLBackendRef<'p, Self, Rg>, CnvPVecRBackendRef<'p, Self, Rg>)>,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> bool {
-        let _ = (module, cnv_offset_hi, diag, cross, pairs, scratch);
+        let _ = (module, cnv_offset_hi, diag, cross, first, rest, scratch);
         false
     }
 

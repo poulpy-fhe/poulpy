@@ -2385,19 +2385,21 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
     // `diag` holds d0 = a0 * b0 and d2 = a1 * b1, `cross` holds d1.
     let (mut diag, scratch) = scratch.take_vec_znx_dft_scratch(n, 2, dft_size);
     let (mut cross, mut scratch) = scratch.take_vec_znx_dft_scratch(n, 1, dft_size);
-    // The prepared pairs after the first, which the backend may form with it at once.
-    let mut later: Vec<(&AP, &BP)> = Vec::new();
+    // The backend may form the prepared pairs of a sum at once; it declines before reading the later ones.
     let mut fused = false;
-    if let MulRest::Pairs { pairs, .. } = &mut rest {
-        later.extend(&mut **pairs);
-        if let (MulLeft::Prepared { prep: a, .. }, MulRight::Prepared { prep: b, .. }) = (&left, &right)
-            && !later.is_empty()
-        {
-            let all: Vec<_> = std::iter::once((a.to_backend_ref(), b.to_backend_ref()))
-                .chain(later.iter().map(|(a, b)| (a.to_backend_ref(), b.to_backend_ref())))
-                .collect();
-            fused = BE::glwe_mul_columns_sum(module, cnv_offset_hi, &mut diag, &mut cross, &all, &mut scratch.borrow());
-        }
+    if let (MulLeft::Prepared { prep: a, .. }, MulRight::Prepared { prep: b, .. }, MulRest::Pairs { pairs, summed: true }) =
+        (&left, &right, &mut rest)
+    {
+        let mut later = pairs.map(|(a, b)| (a.to_backend_ref(), b.to_backend_ref()));
+        fused = BE::glwe_mul_columns_sum(
+            module,
+            cnv_offset_hi,
+            &mut diag,
+            &mut cross,
+            (a.to_backend_ref(), b.to_backend_ref()),
+            &mut later,
+            &mut scratch.borrow(),
+        );
     }
     if !fused {
         let a_prep = match &left {
@@ -2459,9 +2461,9 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
                 add_columns!(&a_prep.to_backend_ref(), &b_prep.to_backend_ref());
             }
         }
-        MulRest::Pairs { .. } => {
+        MulRest::Pairs { pairs, .. } => {
             if !fused {
-                for (a, b) in &later {
+                for (a, b) in pairs {
                     add_columns!(&a.to_backend_ref(), &b.to_backend_ref());
                 }
             }

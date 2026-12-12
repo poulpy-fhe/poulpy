@@ -738,12 +738,15 @@ fn mul_columns_sum_case<R: Ring>(
     }
     let mut diag_have = transformed::<R>(module, n, 2, diag_size, &mut seed);
     let mut cross_have = transformed::<R>(module, n, 1, cross_size, &mut seed);
+    let mut refs = refs.into_iter();
+    let first = refs.next().expect("at least one pair");
     assert!(crate::hal_impl::glwe_mul_columns_sum(
         module,
         offset,
         &mut diag_have.to_backend_mut(),
         &mut cross_have.to_backend_mut(),
-        &refs,
+        first,
+        &mut refs,
     ));
     let shape = format!(
         "pairs={pairs} n={n} b_n={b_n} a_size={a_size} b_size={b_size} diag={diag_size} cross={cross_size} offset={offset}"

@@ -171,7 +171,7 @@
 - Add `BSGSPolynomial::baby_steps_mut`, the coefficients of every baby step to write in place.
 - Add `gadget::cnv_product_terms` and `gadget::normalize_input_limb_bound_guarded`, and the backend tests `test_glwe_tensor_window_rounding` and `test_glwe_tensor_window_midpoint` to `core_backend_test_suite!`. `test_glwe_tensor_parity` also compares products into a result as wide as the operands.
 - **Behaviour:** `glwe_mul_relinearize_sum` and `glwe_mul_prepared_relinearize_sum` take two pairs or more at `cnv_offset < base2k`: the pairs are summed in the transform domain as at any offset, and the sum takes the tensor route that `one_pass_shape` already chose there. A single pair still needs `cnv_offset >= base2k`.
-- Add `GLWETensoringImpl::glwe_mul_columns_sum`: a backend may form the columns of a sum of prepared products at once, bit for bit what `glwe_mul_columns` of each pair added in the transform domain gives. `glwe_mul_prepared_relinearize_sum` calls it for two pairs or more; the default declines, and the pairs are then formed one by one as before.
+- Add `GLWETensoringImpl::glwe_mul_columns_sum`: a backend may form the columns of a sum of prepared products at once, bit for bit what `glwe_mul_columns` of each pair added in the transform domain gives. It takes the first pair and an iterator over the others, which it reads only when it accepts, so a declining backend streams the pairs as before. `glwe_mul_prepared_relinearize_sum` calls it for two pairs or more; the default declines.
 
 ### `poulpy-ckks`
 

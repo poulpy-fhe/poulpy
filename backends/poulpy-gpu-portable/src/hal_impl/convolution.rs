@@ -80,40 +80,47 @@ pub(crate) fn glwe_mul_columns<RT: GpuRuntime, R: Ring>(
     );
 }
 
-/// [`glwe_mul_columns`] of every pair, summed into `diag` and `cross` in
-/// launches of several pairs, when the pairs share one shape: `false`, with
-/// nothing written, when they do not.
+/// [`glwe_mul_columns`] of `first` and of every pair of `rest`, summed into
+/// `diag` and `cross` in launches of several pairs, which share the shape of
+/// `first`: `false`, with nothing written and `rest` unread, when `first` has
+/// no such form.
 // The body of the core hook `GLWETensoringImpl::glwe_mul_columns_sum`.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 #[allow(clippy::type_complexity)]
-pub(crate) fn glwe_mul_columns_sum<RT: GpuRuntime, R: Ring>(
+pub(crate) fn glwe_mul_columns_sum<'p, RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     cnv_offset: usize,
     diag: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
     cross: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
-    pairs: &[(
-        CnvPVecLBackendRef<'_, NTT4x30Gpu<RT>, R>,
-        CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
-    )],
+    first: (
+        CnvPVecLBackendRef<'p, NTT4x30Gpu<RT>, R>,
+        CnvPVecRBackendRef<'p, NTT4x30Gpu<RT>, R>,
+    ),
+    rest: &mut dyn Iterator<
+        Item = (
+            CnvPVecLBackendRef<'p, NTT4x30Gpu<RT>, R>,
+            CnvPVecRBackendRef<'p, NTT4x30Gpu<RT>, R>,
+        ),
+    >,
 ) -> bool {
     let column = |column: Option<DftColumn>| column.expect("glwe_mul_columns_sum: an operand holds no storage");
-    for (a, b) in pairs {
-        check_mul_columns(module, diag, cross, a, b);
-    }
-    let columns: Vec<TensorPair> = pairs
-        .iter()
-        .map(|(a, b)| {
-            [
-                column(cnv_left_column(a, 0)),
-                column(cnv_left_column(a, 1)),
-                column(cnv_right_column(b, 0)),
-                column(cnv_right_column(b, 1)),
-            ]
-        })
-        .collect();
+    let columns_of = |(a, b): (
+        CnvPVecLBackendRef<'p, NTT4x30Gpu<RT>, R>,
+        CnvPVecRBackendRef<'p, NTT4x30Gpu<RT>, R>,
+    )| {
+        check_mul_columns(module, diag, cross, &a, &b);
+        [
+            column(cnv_left_column(&a, 0)),
+            column(cnv_left_column(&a, 1)),
+            column(cnv_right_column(&b, 0)),
+            column(cnv_right_column(&b, 1)),
+        ]
+    };
+    let mut columns: Vec<TensorPair> = vec![columns_of(first)];
     if !convolution_tensor_sum_fits(&columns) {
         return false;
     }
+    columns.extend(rest.map(columns_of));
     convolution_tensor_sum::<RT>(
         &column(dft_column_mut(diag, 0)),
         &column(dft_column_mut(diag, 1)),
