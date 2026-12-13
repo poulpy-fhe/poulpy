@@ -55,8 +55,8 @@ impl ModRaisePlan {
         self.first_factor_on_raise
     }
 
-    /// `log2` of the gap of the plaintexts, see
-    /// [`BootstrappingPlan::with_log_gap`](crate::layouts::BootstrappingPlan::with_log_gap).
+    /// Logarithm of the coefficient stride to retain after the inbound switch. This implements either
+    /// a plaintext gap or the highest levels of a replicated CoeffsToSlots trace. Zero keeps all coefficients.
     pub fn log_gap(&self) -> usize {
         self.log_gap
     }

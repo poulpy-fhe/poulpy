@@ -285,7 +285,7 @@ where
 /// `factor` holds one giant step per diagonal, the diagonal rotated back by
 /// its own index and no baby step. `keys` gives the dense-to-sparse key under
 /// encapsulation and one first-factor key per rotation group, all of one layout.
-/// Only a plaintext gap projects the ciphertext onto the subring.
+/// A plaintext gap or a replicated trace projection selects the coefficients in the subring.
 #[expect(
     clippy::too_many_arguments,
     reason = "the raise takes its scale, the first factor and the gap beside its operands"

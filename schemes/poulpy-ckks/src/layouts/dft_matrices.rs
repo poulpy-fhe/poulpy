@@ -834,8 +834,8 @@ mod tests {
 
     #[test]
     fn split_raise_preserves_the_first_matrix_and_every_paid_factor() {
-        use crate::presets::bootstrapping::n16_d35_k685_p19_s2c_ffr_ci;
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+        use crate::presets::bootstrapping::n16_d35_k685_p19_s2c_ffr_ci_subring;
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let logical = preset.plan().coeffs_to_slots();
         let physical = preset.plan().c2s_for_compilation();
         assert_eq!(logical.schedule().depths(), [5, 3, 3, 4]);

@@ -122,6 +122,8 @@ pub struct DFTPlan {
     pub(crate) first_factor_on_raise: bool,
     /// Compilation only. The first two matrices share the logical first factor's normalization.
     pub(crate) split_raise: bool,
+    /// Highest normalized trace levels already projected by a replicated CoeffsToSlots raise.
+    pub(crate) projected_trace_levels: usize,
     /// The factors switch with the keys of power-of-two rotations only. Set via
     /// [`Self::with_power_of_two_keys`].
     pub(crate) power_of_two_keys: bool,
@@ -320,6 +322,7 @@ impl DFTPlan {
             last_factor_log_delta: None,
             first_factor_on_raise: false,
             split_raise: false,
+            projected_trace_levels: 0,
             power_of_two_keys: false,
             fitted_giant_steps: false,
         };
@@ -407,6 +410,9 @@ impl DFTPlan {
     /// on period `k`, whose diagonals commute with the trace onto that period, so the raise applies it before the trace
     /// ([`Self::with_first_factor_on_raise`]).
     pub fn with_slot_layout(mut self, slot_layout: SlotLayout) -> Self {
+        if slot_layout == SlotLayout::Full {
+            self.projected_trace_levels = 0;
+        }
         self.coeffs_meta.meta.slot_layout = slot_layout;
         self
     }
@@ -493,7 +499,9 @@ impl DFTPlan {
             return None;
         };
         let period = self.log_slots() + if self.kind == DFTType::Decode { layout.log_r() } else { 0 };
-        Some(period + 1..log_n.max(period + 1))
+        // The raise has already averaged the highest levels by coefficient selection.
+        // Keep the original start even for an empty trace, as it sets the output sparsity.
+        Some(period + 1..log_n.saturating_sub(self.projected_trace_levels).max(period + 1))
     }
 
     /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: the

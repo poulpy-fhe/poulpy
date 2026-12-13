@@ -52,7 +52,7 @@ use crate::{
     polynomial::SplitStrategy,
     presets::bootstrapping::{
         BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c,
-        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored, paper_eval_mod_spec, paper_spec,
+        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored_subring, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
@@ -273,7 +273,7 @@ where
             Self::roundtrip_keys(client, &keys);
         }
         let context = compile_context::<BE, f64>(module, preset.base2k().into(), plan);
-        if plan.log_group_size() > 0 {
+        if plan.log_secret_gap() > plan.log_gap() {
             let expected = compiled_key_rotations(&context, 2 * preset.n() as i64).1;
             assert_eq!(key_set_shape(&keys).1, expected);
         }
@@ -622,8 +622,11 @@ pub fn preset_label(preset: &BootstrappingPreset) -> String {
 }
 
 /// Every replicated preset, in a stable order.
-const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] =
-    [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored];
+const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] = [
+    n14_d20_k109_p22_s2c,
+    n15_d20_k389_p21_s2c,
+    n16_d20_k763_p22_s2c_ffr_factored_subring,
+];
 
 /// Every replicated preset, for `layout`, in a stable order.
 fn all_replicated(layout: ReplicatedLayout) -> anyhow::Result<Vec<BootstrappingPreset>> {
@@ -646,6 +649,7 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
         c2s_log_delta: preset.spec.c2s_last_log_delta.unwrap_or(preset.spec.c2s_log_delta),
         c2s_last_log_delta: None,
         c2s_first_factor_on_raise: false,
+        log_secret_gap: 0,
         ..preset.spec
     };
     let s2c_bits = build("with_dense_maps", spec)?.plan().slots_to_coeffs().consumed_bits();
@@ -658,10 +662,10 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
     )
 }
 
-/// The levels of `n16_d20_k763_p22_s2c_ffr_factored` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
+/// The levels of `n16_d20_k763_p22_s2c_ffr_factored_subring` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
 /// bits of precision. It measures 22.98 bits at least, on `2^10` values of `U32_45`.
 fn n16_d20_k673_p22_s2c(layout: ReplicatedLayout) -> anyhow::Result<BootstrappingPreset> {
-    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_ffr_factored(layout)?)?;
+    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_ffr_factored_subring(layout)?)?;
     build(
         "n16_d20_k673_p22_s2c",
         PresetSpec {
@@ -701,7 +705,7 @@ pub fn replicated_presets(fixture_base2k: usize) -> Vec<BootstrappingPreset> {
     let layout = |log_k| ShapingUnit::U32_45.layout(log_k).unwrap();
     let mut presets = [4, 6].map(|log_k| all_replicated(layout(log_k)).unwrap()).concat();
     for log_k in [8, 10] {
-        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout(log_k)).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout(log_k)).unwrap();
         presets.extend([factored, n16_d20_k673_p22_s2c(layout(log_k)).unwrap()]);
     }
     let capped = presets.iter().map(|p| preset_with_max_base2k(p, fixture_base2k).unwrap());
@@ -2798,7 +2802,7 @@ mod tests {
                     Some((666, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 219, 34])),
                     Some((
                         1148,
-                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 208, 224)],
+                        [(3, 416, 432), (2, 520, 536), (9, 6, 8), (1, 208, 224)],
                         [120, 219, 142],
                     )),
                 ],
@@ -2810,7 +2814,7 @@ mod tests {
                     Some((714, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 267, 34])),
                     Some((
                         1196,
-                        [(3, 416, 432), (3, 364, 380), (1, 52, 68), (1, 208, 224)],
+                        [(3, 416, 432), (3, 364, 380), (9, 6, 8), (1, 208, 224)],
                         [120, 267, 142],
                     )),
                 ],
@@ -2874,7 +2878,7 @@ mod tests {
         let preset = &replicated(ShapingUnit::U32_45)[1];
         assert!(preset.with_dsizes(7, 1).is_ok() && preset.with_output_k(preset.output_k() - 20).is_ok());
         for err in [preset.with_power_of_two_keys(), preset.with_eval_round_plus(30, 50)].map(Result::unwrap_err) {
-            let reason = "a replicated preset re-derives its radix, its key digits and its output width only";
+            let reason = "a replicated preset re-derives only its radix, key digits, output width and factored trace projection";
             assert_eq!(err.to_string(), reason);
         }
         let err = with_dense_maps(&n15_d35_k180_p18_c2s().unwrap());
@@ -2882,16 +2886,16 @@ mod tests {
     }
 
     /// With dense maps, the logN16 replicated preset on `2^10` values keeps its levels on a narrower input: 69 rotation
-    /// keys and a raised width of 950 bits, against 81 and 1148 factored, without a name or an advertised precision
+    /// keys and a raised width of 950 bits, against 80 and 1148 factored, without a name or an advertised precision
     /// unless named as `n16_d20_k673_p22_s2c`.
     #[test]
-    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_ffr_factored() {
+    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_ffr_factored_subring() {
         let layout = ShapingUnit::U32_45.layout(10).unwrap();
-        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap();
         let derived = with_dense_maps(&factored).unwrap();
         let named = n16_d20_k673_p22_s2c(layout).unwrap();
         for (preset, rotation_keys, raised, precision) in [
-            (&factored, 81, 1148, Some(22)),
+            (&factored, 80, 1148, Some(22)),
             (&derived, 69, 950, None),
             (&named, 69, 950, Some(22)),
         ] {

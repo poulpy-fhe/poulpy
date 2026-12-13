@@ -174,14 +174,18 @@
 
 ### `poulpy-ckks`
 
-- `BootstrappingPlan::with_log_secret_gap` and `BootstrappingPreset::with_log_secret_gap` group first-factor switches under a subring secret with all plaintext slots preserved.
-- `n16_d35_k685_p19_s2c_ffr_ci` now applies the first five layers of CoeffsToSlots in two passes of four and fifteen diagonals with eight return switches.
-  It checks the 62-bit inbound key at degree 16,384.
-  The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,383 MiB at the same radix of 52.
-  Regenerate evaluation keys for this preset.
+- **Breaking preset renames.** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
+  Regenerate evaluation keys and recompile contexts when migrating from the full-degree ephemeral secrets.
+  Both presets keep radix 52 and their batch sizes and check the 62-bit inbound key against the degree-16,384 bound.
+- `BootstrappingPlan::with_log_secret_gap` and `BootstrappingPreset::with_log_secret_gap` group first-factor switches on full slots and project the highest CoeffsToSlots trace levels on factored replicated slots.
+  Zero restores the full-degree ephemeral secret.
+- The CI preset applies the first five CoeffsToSlots layers in two passes of four and fifteen diagonals with eight return switches.
+  The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,383 MiB.
+- The factored replicated preset projects both ciphertext components onto the subring after the inbound switch, replacing two wide CoeffsToSlots trace rotations.
+  On 1,024 values of `U32_45`, the key coefficients drop from 4,986 to 4,834 MiB with the same 1,148-bit raise and 30 usable levels.
 - **Breaking for custom backends.** Both `CKKSModUpFirstFactorImpl` hooks and their reference implementations take `&ModRaisePlan` in place of `log_gap`.
   The hooks, `CKKSModRaiseInfos::first_factor` and `BootstrappingContextPrepared::coeffs_to_slots_first_factor` use `ModRaiseFirstFactor`.
-  Only `log_gap()` projects the plaintext.
+  Use `ModRaisePlan::log_gap()` for the coefficient projection, including the replicated trace levels.
   Apply the optional `prefix()` without keys and sum each of `groups()` before switching.
 - **Performance:** `ckks_dot_product` and `ckks_dot_product_prepared` sum their pairs in the transform domain whatever `cnv_offset` is, as soon as core can (rank 1 and one `base2k`). Below one limb, operands narrower than a limb into a destination that keeps the whole product, they formed each pair's tensor in the coefficient domain before the sum: 3.7 times slower at 512 pairs of `n = 2^15` on `NTT4x30Portable`, about 10 times on `NTT4x30Cuda`. The output is bit-identical.
 

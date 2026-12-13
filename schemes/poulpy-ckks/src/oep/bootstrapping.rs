@@ -228,7 +228,8 @@ pub unsafe trait CKKSModUpFirstFactorImpl: Backend {
     /// bit for bit, within [`Self::ckks_mod_up_first_factor_tmp_bytes`]; free in kernels and scratch use. It honors the
     /// key layouts of the reference composition.
     ///
-    /// `log_gap` is the plaintext gap of `raise`. Above 0 the sparse secret lies in `Z[X^(2^log_gap)]`: the body refuses keys without
+    /// `raise.log_gap()` covers a plaintext gap or the highest levels of a replicated CoeffsToSlots trace.
+    /// Above 0 the sparse secret lies in `Z[X^(2^log_gap)]`. The body refuses keys without
     /// encapsulation before any write, and after the dense-to-sparse switch it zeroes the coefficients of `src` off the
     /// multiples of `2^log_gap`, so the overflow of the raise stays in the subring. At 0 `src` keeps every coefficient.
     /// Evaluate `factor.prefix()`, when present, as a keyless sum and prepare its normalized result.

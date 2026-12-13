@@ -21,7 +21,7 @@ Every measurement reports its parameters, its modulus, its setup time, the time 
 
 ### Bootstrapping
 
-The release set is three presets at `N = 2^16`: `n16_d35_k636_p20_c2s`, `n16_d35_k733_p20_s2c` and the fastest, `n16_d35_k685_p19_s2c_ffr_ci`.
+The release set is three presets at `N = 2^16`: `n16_d35_k636_p20_c2s`, `n16_d35_k733_p20_s2c` and the fastest, `n16_d35_k685_p19_s2c_ffr_ci_subring`.
 Each one is measured with the rotation keys the preset derives and with power-of-two rotation keys (`pow2_keys` in the record), at the radix `preset_for_backend` selects for a failure probability of `2^-128`.
 
 A measurement sets the preset up with the shared `BootstrappingPresetRun` driver, runs 3 warm-up bootstraps and 20 timed ones, then decrypts the last output and measures its precision.

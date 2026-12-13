@@ -192,7 +192,7 @@ cargo bench -p poulpy-cpu-rayon --features enable-gbfv --bench gbfv_bootstrappin
 `poulpy_ckks::presets::bootstrapping::all()`, including
 `n15_d35_k180_p18_c2s` (four recovered levels, 18-bit minimum precision)
 and the logN16 presets. The reference, AVX and AVX-512 `full` binaries register this runner.
-Each preset runs twice: as defined, and with the keys of power-of-two rotations only (`BootstrappingPreset::with_power_of_two_keys`), labelled with a `+pow2` suffix (`n16_d35_k685_p19_s2c_ffr_ci+pow2`).
+Each preset runs twice: as defined, and with the keys of power-of-two rotations only (`BootstrappingPreset::with_power_of_two_keys`), labelled with a `+pow2` suffix (`n16_d35_k685_p19_s2c_ffr_ci_subring+pow2`).
 A filter on a preset name selects both.
 Each row of `poulpy_ckks::test_suite::presets::replicated_presets` follows, once, at its own radix, on a backend whose model selects at least that radix for every preset of the full layout (the NTT backends),
 its id marked with its maps, batch, period and output `k` (`n14_d20_k109_p22_s2c[dense,k=16,R=16,output_k=109]`).
@@ -211,8 +211,8 @@ cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ck
 # Run the logN15 preset on the portable NTT backend, with both key sets
 cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ckks,enable-bin-fhe -- 'NTT4x30Portable/ckks/ckks_bootstrapping/n15_d35_k180_p18_c2s'
 
-# Run n16_d35_k685_p19_s2c_ffr_ci with the keys of power-of-two rotations only
-cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ckks,enable-bin-fhe -- 'NTT4x30Portable/ckks/ckks_bootstrapping/n16_d35_k685_p19_s2c_ffr_ci\+pow2'
+# Run n16_d35_k685_p19_s2c_ffr_ci_subring with the keys of power-of-two rotations only
+cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ckks,enable-bin-fhe -- 'NTT4x30Portable/ckks/ckks_bootstrapping/n16_d35_k685_p19_s2c_ffr_ci_subring\+pow2'
 ```
 
 ### libm benchmarks

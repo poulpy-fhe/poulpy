@@ -18,20 +18,20 @@
 //! - `p`: guaranteed output precision in bits (see [`BootstrappingPreset::log2_precision`]);
 //! - `circuit`: `c2s` (C2S-first) or `s2c` (S2C-first), followed by a suffix per further
 //!   technique: `ffr` for the first CoeffsToSlots factor on the raise, `ci` for EvalMod
-//!   on the conjugate-invariant ring, and
-//!   `factored` for the factored maps of a replicated layout.
+//!   on the conjugate-invariant ring, `factored` for the factored maps of a replicated layout,
+//!   and `subring` for a lower-degree ephemeral secret.
 //!
 //! `n16_d35_k636_p20_c2s` is thus the C2S-first preset at `N = 2^16` for inputs at
 //! scale `2^35`, producing 636-bit ciphertexts at scale `2^35` with at least 20 bits of precision.
 //!
 //! ## Replicated layouts
 //!
-//! [`n14_d20_k109_p22_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_ffr_factored`] bootstrap the caller's
+//! [`n14_d20_k109_p22_s2c`], [`n15_d20_k389_p21_s2c`] and [`n16_d20_k763_p22_s2c_ffr_factored_subring`] bootstrap the caller's
 //! [replicated layout](crate::SlotLayout::Replicated) with the circuit of
 //! [ePrint 2026/2513](https://eprint.iacr.org/2026/2513) ([`BootstrappingPlan::with_slot_layout`]), whose input and output
 //! widths do not depend on the layout, and whose raised modulus and keys follow the unit's EvalMod scale, the tensor key
 //! covering the result of EvalMod's widest product, computed its shaping depth under the scale. They refuse a unit whose
-//! suppression is less than 8 bits above their precision, and re-derive their radix, key digits and output width only.
+//! suppression is less than 8 bits above their precision, and re-derive their radix, key digits and output width. Factored maps also take a secret gap.
 //!
 //! ## Security
 //!
@@ -51,7 +51,7 @@
 //! [`CKKSCompositionError::SecurityLevelNotMet`]. The values are estimates against
 //! the attacks of the estimators rlwe-params runs, not proofs.
 //!
-//! For a grouped raise, key generation also checks the inbound key under the ephemeral secret.
+//! For a grouped raise or a replicated trace projection, key generation also checks the inbound key under the ephemeral secret.
 //! A caller drawing another dense secret validates the preset under it,
 //! `preset.validate_security_128(&sk)`: a ternary
 //! secret of weight 192 at `N = 2^16` is bounded below the keys of the logN16
@@ -156,7 +156,7 @@ pub(crate) struct PresetSpec {
     pub(crate) input_headroom: usize,
     /// `log2` of the gap of the plaintexts, see [`BootstrappingPlan::with_log_gap`].
     pub(crate) log_gap: usize,
-    /// Extra log gap of the secret for a full-slot grouped first factor.
+    /// Log gap for full-slot grouping or a replicated trace projection.
     pub(crate) log_secret_gap: usize,
     pub(crate) eval_mod: EvalModSpec,
     /// The layout of the messages, see [`BootstrappingPlan::with_slot_layout`].
@@ -375,12 +375,11 @@ impl BootstrappingPreset {
         build("with_base2k", PresetSpec { base2k, ..self.spec })
     }
 
-    /// `spec` built from this preset, which a replicated preset refuses: it re-derives its radix, key digits and output
-    /// width only.
+    /// Rebuild with settings available only on full slots. Shared settings use `build` directly.
     fn rederive(&self, op: &'static str, spec: PresetSpec) -> Result<Self> {
         ensure!(
             self.spec.slot_layout == SlotLayout::Full,
-            "a replicated preset re-derives its radix, its key digits and its output width only"
+            "a replicated preset re-derives only its radix, key digits, output width and factored trace projection"
         );
         build(op, spec)
     }
@@ -574,11 +573,12 @@ impl BootstrappingPreset {
         )
     }
 
-    /// Re-derives a full-slot preset with grouped return switches on the raise.
+    /// Re-derives a preset with grouped return switches on full slots or a projected CoeffsToSlots
+    /// trace on factored replicated slots. Zero restores the full-degree ephemeral secret.
     /// The dense-to-sparse key takes the 128-bit bound of degree `N >> log_secret_gap`.
     /// See [`BootstrappingPlan::with_log_secret_gap`].
     pub fn with_log_secret_gap(&self, log_secret_gap: usize) -> Result<Self> {
-        self.rederive(
+        build(
             "with_log_secret_gap",
             PresetSpec {
                 log_secret_gap,
@@ -1087,11 +1087,11 @@ pub(crate) fn insecure_n11_d35_k100_p17_c2s() -> Result<BootstrappingPreset> {
 ///
 /// The weight-32 ephemeral secret lives in degree `2^14`. Its 62-bit inbound switch uses
 /// eight 6-bit digits with a 14-bit guard. Regenerate evaluation keys for this schedule.
-pub fn n16_d35_k685_p19_s2c_ffr_ci() -> Result<BootstrappingPreset> {
+pub fn n16_d35_k685_p19_s2c_ffr_ci_subring() -> Result<BootstrappingPreset> {
     build(
-        "n16_d35_k685_p19_s2c_ffr_ci",
+        "n16_d35_k685_p19_s2c_ffr_ci_subring",
         PresetSpec {
-            name: "n16_d35_k685_p19_s2c_ffr_ci",
+            name: "n16_d35_k685_p19_s2c_ffr_ci_subring",
             output_k: 685,
             log2_precision: 19,
             derived: false,
@@ -1118,7 +1118,7 @@ pub fn all() -> Result<Vec<BootstrappingPreset>> {
         n16_d35_k636_p20_c2s,
         n16_d35_k733_p20_s2c,
         n15_d35_k180_p18_c2s,
-        n16_d35_k685_p19_s2c_ffr_ci,
+        n16_d35_k685_p19_s2c_ffr_ci_subring,
     ];
     PRESETS.iter().map(|build| build()).collect()
 }
@@ -1159,23 +1159,26 @@ pub fn n15_d20_k389_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 /// is factored into two DFT factors and two placement factors, the `SlotsToCoeffs` diagonals at `2^30` and the inner
 /// `CoeffsToSlots` ones at `2^54`, the first `CoeffsToSlots` factor on the raise, whose keys replace the return key, for
 /// batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are 153 and 1148 bits, 1196 on `U8_40`.
-/// It measures 22.27 bits at least, on `2^10` values of `U32_45` (23.07 on 64 values of `U8_40`), the units it was
-/// measured on: the other units of 30 bits of suppression or more that its check
-/// admits, and the batch sizes the precision test does not run, are not measured.
+/// The weight-32 ephemeral secret is `u(X^4)`. Projecting both columns at the raise replaces the top two levels
+/// of the CoeffsToSlots trace without changing the batch or the placement factors. At radix 52 the inbound key
+/// uses nine 6-bit digits and eight auxiliary bits, meeting the 62-bit bound at degree 16,384.
+/// On the reference test vector the minimum measured precision is 22.34 bits on 1,024 values of `U32_45`
+/// and 23.03 bits on 64 values of `U8_40`. The precision tests cover a subset of admitted layouts.
 ///
 /// # Errors
 ///
 /// When the unit of `layout` suppresses fewer than 30 bits, `layout` holds fewer than the 4 values two placement
 /// factors take, the plan refuses `layout` at `N = 2^16` ([`BootstrappingPlan::with_slot_layout`]), or the keys exceed
 /// the modulus bounds of the secrets.
-pub fn n16_d20_k763_p22_s2c_ffr_factored(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
-    let paper = paper_spec("n16_d20_k763_p22_s2c_ffr_factored", 16, 763, 22, layout);
+pub fn n16_d20_k763_p22_s2c_ffr_factored_subring(layout: ReplicatedLayout) -> Result<BootstrappingPreset> {
+    let paper = paper_spec("n16_d20_k763_p22_s2c_ffr_factored_subring", 16, 763, 22, layout);
     build(
-        "n16_d20_k763_p22_s2c_ffr_factored",
+        "n16_d20_k763_p22_s2c_ffr_factored_subring",
         PresetSpec {
             transform_factors: 2,
             placement_factors: 2,
             c2s_first_factor_on_raise: true,
+            log_secret_gap: 2,
             c2s_log_delta: 54,
             c2s_last_log_delta: Some(paper.c2s_log_delta),
             s2c_log_delta: 30,
@@ -1411,8 +1414,8 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
     let plan = plan
         .with_eval_mod_ring(spec.eval_mod_ring)?
         .with_log_gap(spec.log_gap)?
-        .with_log_secret_gap(spec.log_secret_gap)?
         .with_slot_layout(spec.slot_layout, spec.log_n)?
+        .with_log_secret_gap(spec.log_secret_gap)?
         .with_working_bits(spec.working_bits)?
         .with_s2c_guard_bits(spec.s2c_guard_bits)?;
     finish(op, spec, n, plan)
@@ -1615,7 +1618,7 @@ mod tests {
     fn with_log_n_takes_the_bounds_of_its_degree() {
         const C2S: &[(usize, usize)] = &[(3, 1), (3, 1024), (3, 128), (3, 16), (2, 2)];
         const S2C: &[(usize, usize)] = &[(4, 4), (4, 64), (6, 2048)];
-        let wide = n16_d35_k685_p19_s2c_ffr_ci()
+        let wide = n16_d35_k685_p19_s2c_ffr_ci_subring()
             .unwrap()
             .with_log_secret_gap(0)
             .unwrap()
@@ -1705,8 +1708,8 @@ mod tests {
     }
 
     #[test]
-    fn n16_d35_k685_p19_s2c_ffr_ci_is_composable_and_within_bounds() {
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+    fn n16_d35_k685_p19_s2c_ffr_ci_subring_is_composable_and_within_bounds() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
 
         assert_eq!(preset.plan().pipeline(), BootstrappingPipeline::S2CFirst);
         assert_eq!(preset.plan().eval_mod().eval_mod_type, EvalModType::CosHKEven);
@@ -1884,10 +1887,15 @@ mod tests {
     fn shaped_first_factor_has_distinct_restrictions_but_two_trace_rotations_fix_the_subring() {
         use poulpy_core::layouts::galois_rotation;
         let layout = crate::shaping::ShapingUnit::U32_45.layout(10).unwrap();
-        let preset = n16_d20_k763_p22_s2c_ffr_factored(layout).unwrap();
+        let preset = n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap();
         let plan = preset.plan();
         assert!(!plan.splits_first_factor());
-        assert!(preset.with_log_secret_gap(2).is_err());
+        assert_eq!((plan.log_gap(), plan.log_secret_gap(), plan.log_group_size()), (0, 2, 0));
+        assert_eq!(plan.mod_raise().log_gap(), 2);
+        assert_eq!(preset.max_sparse_modulus(), 62);
+        assert_eq!(preset.sparse_secret().n, 1 << 14);
+        assert_eq!(plan.secrets(preset.dense_secret()).sparse, preset.sparse_secret());
+        preset.validate_security_128(preset.dense_secret()).unwrap();
         let rotations: Vec<_> = plan
             .first_factor_galois(16)
             .into_iter()
@@ -1900,12 +1908,74 @@ mod tests {
             .unwrap()
             .map(|level| 1usize << (level - 1))
             .collect();
-        assert_eq!(trace, [1024, 2048, 4096, 8192, 16384]);
+        assert_eq!(trace, [1024, 2048, 4096]);
+        let original = preset.with_log_secret_gap(0).unwrap();
+        let base = original.plan();
+        assert_eq!(base.coeffs_to_slots().trace_levels(16), Some(11..16));
+        assert_eq!(
+            plan.slots_to_coeffs().trace_levels(16),
+            base.slots_to_coeffs().trace_levels(16)
+        );
+        assert_eq!(plan.first_factor_galois(16), base.first_factor_galois(16));
+        assert_eq!(plan.consumed_bits(), base.consumed_bits());
+        assert_eq!(original.keys_layout().rotation_keys.len(), 81);
+        assert_eq!(key_set_bytes(&original).iter().sum::<usize>() >> 20, 4986);
+        assert_eq!(key_set_bytes(&preset).iter().sum::<usize>() >> 20, 4834);
+        let widths = plan.key_widths(16, preset.bootstrap_k(), preset.input_k(), preset.log_delta());
+        let rotation = |r| crate::galois_element(r, 2 * preset.n() as i64);
+        assert!(!widths.rotation_keys.contains_key(&rotation(8192)));
+        // Packing still uses the half rotation after EvalMod.
+        assert_eq!(widths.rotation_keys[&rotation(16384)], 779);
+        assert!(preset.with_log_secret_gap(3).is_err());
+        assert!(preset.with_log_secret_gap(usize::MAX).is_err());
+        assert!(plan.clone().with_log_gap(1).is_err());
+        assert!(
+            original
+                .keys_layout()
+                .validate_security_128(plan.secrets(preset.dense_secret()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn replicated_projection_is_limited_by_the_trace_and_the_inbound_key() {
+        let layout = crate::shaping::ShapingUnit::U32_45.layout(6).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap();
+        let half = factored.with_log_secret_gap(1).unwrap();
+        assert_eq!(half.plan().coeffs_to_slots().trace_levels(16), Some(7..15));
+        assert_eq!(half.plan().mod_raise().log_gap(), 1);
+        assert_eq!(half.max_sparse_modulus(), 128);
+        assert_eq!(half.keys_layout().encapsulation.unwrap().dense_to_sparse.k().as_usize(), 120);
+        for dense in [n14_d20_k109_p22_s2c(layout).unwrap(), n15_d20_k389_p21_s2c(layout).unwrap()] {
+            assert!(dense.with_log_secret_gap(1).is_err());
+        }
+        let smaller = |log_n, log_secret_gap| {
+            build(
+                "factored",
+                PresetSpec {
+                    log_n,
+                    log_secret_gap,
+                    output_k: 389,
+                    derived: true,
+                    ..factored.spec
+                },
+            )
+        };
+        let n15 = smaller(15, 1).unwrap();
+        n15.validate_security_128(n15.dense_secret()).unwrap();
+        assert_eq!(n15.max_sparse_modulus(), 62);
+        assert!(smaller(15, 2).is_err());
+        assert_eq!(bound(SecretDescription::new(1 << 13, Distribution::TernaryFixed(32))), 31);
+        // Both trace levels of a maximal R=4 batch can be projected, leaving an empty trace.
+        let full = crate::shaping::ShapingUnit::U8_40.layout(13).unwrap();
+        let plan = n16_d20_k763_p22_s2c_ffr_factored_subring(full).unwrap();
+        assert_eq!(plan.plan().coeffs_to_slots().trace_levels(16), Some(14..14));
+        assert!(plan.plan().clone().with_log_secret_gap(3).is_err());
     }
 
     #[test]
     fn full_slots_group_switches_only_on_the_ephemeral_subring() {
-        let grouped = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+        let grouped = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let base = grouped.with_log_secret_gap(0).unwrap();
         assert_eq!(grouped.base2k(), 52);
         assert!(grouped.plan().splits_first_factor());
@@ -1955,7 +2025,7 @@ mod tests {
 
     #[test]
     fn grouped_raise_checks_the_inbound_key_at_the_smaller_degree() {
-        let grouped = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+        let grouped = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let secrets = grouped.plan().secrets(grouped.dense_secret());
         assert_eq!(secrets.sparse, grouped.sparse_secret());
         grouped.validate_security_128(secrets.dense).unwrap();
@@ -2118,8 +2188,12 @@ mod tests {
     #[test]
     fn presets_validate_the_raised_ciphertext_and_every_key() {
         let layout = crate::shaping::ShapingUnit::U32_45.layout(4).unwrap();
-        let replicated =
-            [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored].map(|build| build(layout).unwrap());
+        let replicated = [
+            n14_d20_k109_p22_s2c,
+            n15_d20_k389_p21_s2c,
+            n16_d20_k763_p22_s2c_ffr_factored_subring,
+        ]
+        .map(|build| build(layout).unwrap());
         for preset in all().unwrap().into_iter().chain(replicated) {
             assert_eq!(
                 (preset.dense_secret_hamming_weight(), preset.sparse_secret_hamming_weight()),
@@ -2194,10 +2268,15 @@ mod tests {
     }
 
     #[test]
-    fn a_circuit_trims_n16_d35_k685_p19_s2c_ffr_ci_to_what_it_spends() {
+    fn a_circuit_trims_n16_d35_k685_p19_s2c_ffr_ci_subring_to_what_it_spends() {
         // The extra headroom brings the switch to 68 bits. Use a larger secret subring.
-        assert!(n16_d35_k685_p19_s2c_ffr_ci().unwrap().with_input_headroom(20).is_err());
-        let preset = n16_d35_k685_p19_s2c_ffr_ci()
+        assert!(
+            n16_d35_k685_p19_s2c_ffr_ci_subring()
+                .unwrap()
+                .with_input_headroom(20)
+                .is_err()
+        );
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring()
             .unwrap()
             .with_slots_to_coeffs(&S2C_SCHEDULE)
             .unwrap()
@@ -2233,8 +2312,8 @@ mod tests {
     }
 
     #[test]
-    fn n16_d35_k685_p19_s2c_ffr_ci_runs_eval_mod_on_the_ci_ring() {
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+    fn n16_d35_k685_p19_s2c_ffr_ci_subring_runs_eval_mod_on_the_ci_ring() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         assert_eq!((preset.input_k(), preset.output_k(), preset.bootstrap_k()), (160, 685, 1383));
         assert_eq!(preset.plan().eval_mod_ring().consumed_bits(), 84);
         // The tensor key is of the CI ring of degree N, the conversion keys of degree 2N.
@@ -2247,8 +2326,8 @@ mod tests {
     }
 
     #[test]
-    fn folding_u_narrows_n16_d35_k685_p19_s2c_ffr_ci() {
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+    fn folding_u_narrows_n16_d35_k685_p19_s2c_ffr_ci_subring() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let folded = preset
             .with_eval_mod_ring(EvalModRing::ConjugateInvariant {
                 pre: CIConversion::Folded,
@@ -2263,8 +2342,8 @@ mod tests {
     }
 
     #[test]
-    fn power_of_two_keys_reduce_the_rotation_keys_of_n16_d35_k685_p19_s2c_ffr_ci() {
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+    fn power_of_two_keys_reduce_the_rotation_keys_of_n16_d35_k685_p19_s2c_ffr_ci_subring() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let powers = preset.with_power_of_two_keys().unwrap();
         let count = |p: &BootstrappingPreset| p.plan().galois_elements(p.log_n(), 2 * p.n() as i64).len();
         // Fewer keys per paid factor: 20 rotation keys against 36, 2336 MiB against 3768,
@@ -2275,7 +2354,7 @@ mod tests {
     }
 
     #[test]
-    fn n16_d35_k685_p19_s2c_ffr_ci_has_a_smaller_key_set() {
+    fn n16_d35_k685_p19_s2c_ffr_ci_subring_has_a_smaller_key_set() {
         let mib = |bytes: usize| {
             assert!(bytes.is_multiple_of(1 << 20));
             bytes >> 20
@@ -2284,7 +2363,7 @@ mod tests {
         assert_eq!(key_set_bytes(&n16_d35_k733_p20_s2c().unwrap()).map(mib), [6961, 99, 32, 0, 0]);
         // 36 rotation keys and no conjugation, the CI tensor key, the dense-to-sparse key,
         // eight first-factor keys and the trace and embed keys of degree 2N: 4383 MiB.
-        let preset = n16_d35_k685_p19_s2c_ffr_ci().unwrap();
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         assert_eq!(key_set_bytes(&preset).map(mib), [3768, 99, 16, 240, 260]);
         // The five-factor comparison uses the full-degree secret with an ordinary return switch.
         let without = build(
@@ -2311,7 +2390,7 @@ mod tests {
                 "n16_d35_k636_p20_c2s",
                 "n16_d35_k733_p20_s2c",
                 "n15_d35_k180_p18_c2s",
-                "n16_d35_k685_p19_s2c_ffr_ci",
+                "n16_d35_k685_p19_s2c_ffr_ci_subring",
             ]
         );
     }

@@ -97,8 +97,8 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// - `log_gap` ([`Self::with_log_gap`], S2C-first): plaintexts in a subring, whose transforms fill fewer slots and whose
 ///   raise projects on the subring, on the standard ring, with the first CoeffsToSlots factor on the raise and a sparse
 ///   secret.
-/// - [`Self::with_log_secret_gap`] keeps all slots and shares return keys among rotations of the
-///   ephemeral secret that coincide on its subring.
+/// - [`Self::with_log_secret_gap`] keeps the batch size. Full slots share return keys among rotations that
+///   coincide on the ephemeral subring. Replicated slots project the highest CoeffsToSlots trace levels on the raise.
 ///
 /// The raise follows [`Self::mod_raise`].
 ///
@@ -346,7 +346,8 @@ impl BootstrappingPlan {
     ///
     /// A [replicated layout](SlotLayout::Replicated) of `k` values of period `R <= k`, the small-batch bootstrapping of
     /// [ePrint 2026/2513](https://eprint.iacr.org/2026/2513), takes an S2C-first plan with a real EvalMod, or the complex
-    /// exponential of a functional plan, on the standard ring, without gap or EvalRound+, a degree whose slots hold `kR` values, twice as many packed, and transforms
+    /// exponential of a functional plan, on the standard ring, without a plaintext gap or EvalRound+, a degree
+    /// whose slots hold `kR` values, twice as many packed, and transforms
     /// on its `k` values with the settings [`DFTPlan::with_slot_layout`] lists, each starting with the normalized trace
     /// onto the period its first factor reads. SlotsToCoeffs runs at scaling 1, which this sets, on a copy of the input, not doubled,
     /// lifted by [`Self::with_s2c_guard_bits`] and [`Self::with_working_bits`], the raise reads the working bits and lifts
@@ -432,7 +433,7 @@ impl BootstrappingPlan {
                 self.eval_mod.packed && self.functional_message_modulus.is_some(),
                 "LUT on a packed EvalMod",
             ),
-            (self.log_secret_gap() > 0, "gap"),
+            (self.log_gap > 0 || self.log_group_size > 0, "gap"),
             (self.techniques.eval_round_plus.is_some(), "EvalRound+ bypass"),
         ];
         if let Some((_, setting)) = refused.into_iter().find(|&(refused, _)| refused) {
@@ -450,6 +451,8 @@ impl BootstrappingPlan {
             format!("bootstrapping needs the period {r} to divide the batch size {k}")
         } else if self.coeffs_to_slots.log_slots() != layout.log_k() {
             format!("CoeffsToSlots runs on the {k} values of the layout, packed EvalMod or not")
+        } else if self.coeffs_to_slots.projected_trace_levels > log_n.saturating_sub(layout.log_k() + 1) {
+            "the projection exceeds the CoeffsToSlots trace".to_string()
         } else if self.working_bits > self.c2s_guard_bits {
             "the working bits exceed the guard bits of the raise".to_string()
         } else if self
@@ -590,39 +593,48 @@ impl BootstrappingPlan {
         self.log_gap
     }
 
-    /// Keeps every plaintext coefficient and samples the ephemeral secret as `u(X^g)` for
-    /// `g = 2^log_secret_gap`. The first CoeffsToSlots factor groups rotations that agree on this
-    /// subring and switches their sum once. Zero restores the ordinary full-slot raise.
+    /// Samples the ephemeral secret as `u(X^g)` for `g = 2^log_secret_gap` without reducing the batch.
+    /// On full slots, rotations of the first factor that agree on this subring switch their sum once.
+    /// On a replicated layout, the raise projects both columns onto the subring after the inbound switch.
+    /// This replaces the highest `log_secret_gap` levels of the normalized CoeffsToSlots trace, which
+    /// commute with the first factor on period `k`. Zero restores the full-degree secret and trace.
     ///
     /// # Errors
     ///
-    /// A nonzero gap requires full slots, sparse encapsulation and a non-bit-reversed first factor
-    /// on the raise with at least this many layers. It excludes a LUT and a plaintext gap.
+    /// A nonzero gap requires sparse encapsulation and a non-bit-reversed first factor on the raise,
+    /// without a LUT or plaintext gap. It must fit the first factor depth on full slots or the trace
+    /// depth on a replicated layout. Set the replicated layout before requesting the projection.
     pub fn with_log_secret_gap(mut self, log_secret_gap: usize) -> Result<Self> {
         if log_secret_gap > 0 {
             let dft = self.coeffs_to_slots();
             if self.log_gap != 0
                 || self.functional_message_modulus.is_some()
-                || dft.slot_layout() != SlotLayout::Full
                 || !dft.first_factor_on_raise()
                 || dft.bit_reversed()
                 || self.sparse_secret_hamming_weight().is_none()
             {
                 return Err(invalid_plan(
-                    "a secret-only gap requires full slots, no LUT, sparse encapsulation and a non-bit-reversed first factor on the raise",
+                    "a subring secret requires no plaintext gap or LUT, sparse encapsulation and a non-bit-reversed first factor on the raise",
                 ));
             }
-            if log_secret_gap > dft.schedule().depths()[0] || log_secret_gap >= usize::BITS as usize {
+        }
+        if self.log_n.is_some() {
+            self.coeffs_to_slots.projected_trace_levels = log_secret_gap;
+            self.check_layout()?;
+        } else {
+            if log_secret_gap > 0
+                && (log_secret_gap > self.coeffs_to_slots.schedule().depths()[0] || log_secret_gap >= usize::BITS as usize)
+            {
                 return Err(invalid_plan("the secret-only gap exceeds the first factor depth"));
             }
+            self.log_group_size = log_secret_gap;
         }
-        self.log_group_size = log_secret_gap;
         Ok(self)
     }
 
     /// The actual logarithmic gap of the ephemeral secret, including a plaintext gap if present.
     pub fn log_secret_gap(&self) -> usize {
-        self.log_gap + self.log_group_size
+        self.log_gap + self.log_group_size + self.coeffs_to_slots.projected_trace_levels
     }
 
     /// Logarithm of the number of rotated terms sharing one return key.
@@ -687,7 +699,7 @@ impl BootstrappingPlan {
             c2s_guard_bits: self.c2s_guard_bits - self.working_bits,
             sparse_secret_hamming_weight: self.sparse_secret_hamming_weight(),
             first_factor_on_raise: self.coeffs_to_slots.first_factor_on_raise(),
-            log_gap: self.log_gap,
+            log_gap: self.log_gap + self.coeffs_to_slots.projected_trace_levels,
             log_group_size: self.log_group_size,
         }
     }

@@ -742,7 +742,7 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// law, or a module of another degree than twice the secret's. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
     /// before any draw for a secret of another degree than the one the plan's transforms fill or its replicated layout
     /// states. An error, before any draw or scratch write, for a layout of other keys than the recipe's or an arena
-    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`]. A grouped raise returns
+    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`]. A grouped raise or a replicated trace projection returns
     /// [`SecurityLevelNotMet`](crate::CKKSCompositionError::SecurityLevelNotMet) if the inbound key
     /// exceeds the 128-bit bound for the subring secret or that bound is unavailable.
     #[expect(
@@ -781,7 +781,7 @@ impl BootstrappingPlan {
     /// [`BootstrappingContextPrepared::generate_keys`] from the plan alone, for a key
     /// owner that does not compile the context: the client of an evaluation on
     /// another backend. The keys are those the compiled context generates.
-    /// For a grouped raise the inbound key must fit the subring secret's 128-bit bound.
+    /// For a grouped raise or a replicated trace projection the inbound key must fit the subring secret's 128-bit bound.
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -816,7 +816,7 @@ impl BootstrappingPlan {
         let recipe = self.key_recipe(n, order)?;
         // A full-degree layout can have exactly the right shapes and expose too many bits
         // under the subring secret. Refuse it before sampling the ephemeral key.
-        if self.log_group_size() > 0
+        if self.log_secret_gap() > self.log_gap()
             && let Some(encaps) = &layout.encapsulation
         {
             let sparse = self.secrets(SecretDescription::new(n, *sk_dense.dist())).sparse;
