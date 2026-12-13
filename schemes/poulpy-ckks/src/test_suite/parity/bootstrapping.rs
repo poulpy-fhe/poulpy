@@ -254,6 +254,7 @@ type FixtureEncapsulationKeys<BE, Rg> = (FixtureSwitchingKey<BE, Rg>, Option<Fix
 /// Fixture key store of the bootstrapping parity tests: identical coefficients
 /// on every backend, each preparing its own representation.
 pub struct FixtureKeys<BE: Backend, Rg: Ring = Standard> {
+    log_secret_gap: usize,
     rotation_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg>>,
     tensor_key: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg>,
     encapsulation_keys: Option<FixtureEncapsulationKeys<BE, Rg>>,
@@ -281,6 +282,10 @@ where
     GGLWEPrepared<BE::OwnedBuf, BE>: GGLWEPreparedToBackendRef<BE> + GGLWEInfos,
 {
     type SwitchingKey = GGLWEPrepared<BE::OwnedBuf, BE>;
+
+    fn log_secret_gap(&self) -> usize {
+        self.log_secret_gap
+    }
 
     fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
         self.encapsulation_keys.as_ref().map(|(d2s, s2d)| (d2s, s2d.as_ref()))
@@ -324,17 +329,17 @@ fn plan(
     log_slots: usize,
     encapsulate: bool,
     eval_round: bool,
-    first_factor_on_raise: bool,
+    first_depth: Option<usize>,
 ) -> BootstrappingPlan {
     let meta = CoeffsMeta::from_delta_budget;
     let dft = |kind, log_delta| {
-        DFTPlan::new(
-            kind,
-            vec![(1, 2); log_slots],
-            DFTOutputFormat::SplitRealAndImag,
-            meta(log_delta, 2),
-        )
-        .unwrap()
+        let mut schedule = vec![(1, 2); log_slots];
+        if kind == DFTType::Encode
+            && let Some(depth) = first_depth
+        {
+            schedule.splice(..depth, [(depth, 1)]);
+        }
+        DFTPlan::new(kind, schedule, DFTOutputFormat::SplitRealAndImag, meta(log_delta, 2)).unwrap()
     };
     let s2c_first = pipeline == BootstrappingPipeline::S2CFirst;
     let plan = BootstrappingPlan::new(
@@ -345,7 +350,7 @@ fn plan(
                 coeffs_to_slots_bypass: dft(DFTType::Encode, 20),
             }),
         },
-        if first_factor_on_raise {
+        if first_depth.is_some() {
             dft(DFTType::Encode, 14).with_first_factor_on_raise()
         } else {
             dft(DFTType::Encode, 14)
@@ -439,6 +444,7 @@ where
         .map(|p| (p, prepared_automorphism_key(module, atk, p, (p as u8).wrapping_add(71))))
         .collect();
     FixtureKeys {
+        log_secret_gap: plan.log_secret_gap(),
         rotation_keys,
         tensor_key: prepared_tensor_key(module, atk, 73),
         encapsulation_keys: plan.sparse_secret_hamming_weight().map(|_| {
@@ -525,7 +531,7 @@ where
         SplitStrategy::MinDepth,
     )
     .unwrap();
-    let mut plan = plan(pipeline, log_slots, encapsulate, eval_round, false);
+    let mut plan = plan(pipeline, log_slots, encapsulate, eval_round, None);
     if functional {
         plan = plan.with_functional_bootstrap(&lut).unwrap();
     }
@@ -836,6 +842,7 @@ where
     });
     let elements = widths.rotation_keys.keys().copied().collect::<Vec<_>>();
     let keys = FixtureKeys {
+        log_secret_gap: plan.log_secret_gap(),
         rotation_keys: elements
             .iter()
             .map(|&p| (p, prepared_automorphism_key(module, &atk, p, (p as u8).wrapping_add(71))))
@@ -1092,11 +1099,14 @@ where
     let log_delta = 12;
     let log_modulus_in = log_delta + LOG_MSG_RATIO;
     let mut results = Vec::new();
-    for (log_gap, log_subring_gap) in [(0, 0), (1, 0), (0, 1)] {
-        let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, true)
+    for (log_gap, log_subring_gap, split) in [(0, 0, false), (1, 0, false), (0, 1, false), (0, 1, true)] {
+        let depth = if log_subring_gap == 0 { 1 } else { 2 };
+        let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, Some(depth))
             .with_log_gap(log_gap)
             .unwrap()
             .with_log_secret_gap(log_subring_gap)
+            .unwrap()
+            .with_split_first_factor(split)
             .unwrap();
         let k_in = plan.input_k(log_modulus_in);
         let k_boot = plan.bootstrap_k(log_modulus_in + 2 * b, log_delta).next_multiple_of(b);
@@ -1116,6 +1126,7 @@ where
         let elements = plan.key_widths(log_n, k_boot, k_in, log_delta).rotation_keys.into_keys();
         let layout = keys_layout(elements, &atk, &d2s, &d2s, Some(&first), true);
         let ctx = compile_context::<BE, F>(module, b.into(), &plan);
+        assert_eq!(ctx.coeffs_to_slots_first_factor().unwrap().prefix().is_some(), split);
         let keys = fixture_keys(module, &plan, &atk, &d2s, &d2s, Some(&first));
 
         let keep: Vec<bool> = (0..n).map(|j| j < n / 2 && j.is_multiple_of(1 << (log_gap + 1))).collect();
@@ -1152,7 +1163,7 @@ where
             });
             assert!(
                 result.is_ok(),
-                "log_gap {log_gap}, log_subring_gap {log_subring_gap}: {result:?}"
+                "log_gap {log_gap}, log_subring_gap {log_subring_gap}, split {split}: {result:?}"
             );
             results.push((
                 result.map_err(|e| e.to_string()),
@@ -1201,7 +1212,7 @@ where
         });
         assert!(
             result.is_ok(),
-            "log_gap {log_gap}, log_subring_gap {log_subring_gap}: {result:?}"
+            "log_gap {log_gap}, log_subring_gap {log_subring_gap}, split {split}: {result:?}"
         );
         results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&running)]));
     }

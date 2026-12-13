@@ -29,7 +29,7 @@ use crate::{
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingLinearKeys, BootstrappingPipeline, CKKSCiphertextOwned,
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTPlan, DFTType,
-        EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor,
+        EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor, ModRaisePlan,
         dft::{charge_factor_keys, charge_key, trace_galois_element},
         slots::{OneCoeffs, one_coeffs},
     },
@@ -474,19 +474,20 @@ where
 }
 
 /// `InvalidOperand` for `op` unless `keys` carry the encapsulation switches exactly when the recipe encapsulates.
-pub(crate) fn ensure_encapsulation<BE, K>(
-    op: &'static str,
-    keys: &K,
-    sparse_secret_hamming_weight: Option<usize>,
-) -> CKKSResult<()>
+pub(crate) fn ensure_encapsulation<BE, K>(op: &'static str, keys: &K, raise: &ModRaisePlan) -> CKKSResult<()>
 where
     BE: Backend,
     K: BootstrappingLinearKeys<BE>,
 {
     ckks_ensure_operand!(
         op,
-        keys.encapsulation_keys().is_some() == sparse_secret_hamming_weight.is_some(),
+        keys.encapsulation_keys().is_some() == raise.sparse_secret_hamming_weight().is_some(),
         "bootstrapping key encapsulation does not match the compiled recipe"
+    );
+    ckks_ensure_operand!(
+        op,
+        keys.log_secret_gap() == raise.log_secret_gap(),
+        "the encapsulation keys do not match the secret gap"
     );
     Ok(())
 }
@@ -621,7 +622,7 @@ where
     ensure_one_degree(OP, module.n(), a, res)?;
     ensure_bootstrap_degree(OP, ctx, a)?;
     ensure_one_base2k(OP, a, res)?;
-    ensure_encapsulation(OP, keys, ctx.sparse_secret_hamming_weight())?;
+    ensure_encapsulation(OP, keys, ctx.mod_raise_plan())?;
     // A C2S-first raise lifts `a` itself.
     ctx.mod_raise_plan().scale_ups(OP, a.k().as_usize(), a.log_delta())?;
     let stages = ctx.stage_widths();
@@ -683,7 +684,7 @@ where
     ensure_lut_batch(OP, module.n(), a, res, luts, &ctx.run(a.meta()))?;
     ensure_bootstrap_degree(OP, ctx, a)?;
     let log_msg_ratio = luts[0].log_msg_ratio();
-    ensure_encapsulation(OP, keys, ctx.sparse_secret_hamming_weight())?;
+    ensure_encapsulation(OP, keys, ctx.mod_raise_plan())?;
     let tensor_key = required_tensor_key(OP, keys.tensor_key())?;
     ensure_functional_message_ratio(OP, a, ctx.slots_to_coeffs().consumed_bits(), log_msg_ratio)?;
     ckks_ensure_operand!(
@@ -1337,16 +1338,6 @@ where
                     .all(|step| galois_is_identity(restriction(step.galois))),
             "the first pass must fix the ephemeral secret"
         );
-        // A key set for a smaller gap can include all the representatives but none
-        // of the negative rotations in the second pass. Check the prefix as well.
-        ckks_ensure_operand!(
-            op,
-            prefix
-                .giant_steps
-                .iter()
-                .all(|step| galois_is_identity(step.galois) || keys.first_factor_key(step.galois).is_none()),
-            "the first-factor rotations or keys do not match the secret gap"
-        );
     } else {
         ckks_ensure_operand!(op, steps.len().is_multiple_of(group_size), "incomplete first-factor group");
     }
@@ -1373,8 +1364,8 @@ where
         for giant in &group[1..] {
             ckks_ensure_operand!(
                 op,
-                restriction(giant.galois) == restriction(rep) && keys.first_factor_key(giant.galois).is_none(),
-                "the first-factor rotations or keys do not match the secret gap"
+                restriction(giant.galois) == restriction(rep),
+                "the first-factor rotations do not match the secret gap"
             );
         }
     }

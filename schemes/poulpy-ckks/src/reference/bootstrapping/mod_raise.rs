@@ -116,7 +116,7 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         ensure_rank_one(OP, a, res)?;
         ensure_one_degree(OP, module.n(), a, res)?;
         ensure_one_base2k(OP, a, res)?;
-        ensure_encapsulation(OP, keys, raise.sparse_secret_hamming_weight)?;
+        ensure_encapsulation(OP, keys, raise)?;
         ckks_ensure_operand!(
             OP,
             !raise.first_factor_on_raise || plan.first_factor().is_some(),

@@ -934,6 +934,10 @@ where
 {
     type SwitchingKey = K::SwitchingKey;
 
+    fn log_secret_gap(&self) -> usize {
+        self.keys.log_secret_gap()
+    }
+
     fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
         self.keys.encapsulation_keys()
     }

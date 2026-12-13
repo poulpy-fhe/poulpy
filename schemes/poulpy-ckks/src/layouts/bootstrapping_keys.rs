@@ -95,6 +95,10 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     /// The prepared key-switching key type for sparse-secret encapsulation.
     type SwitchingKey: GGLWEPreparedToBackendRef<BE> + GGLWEInfos;
 
+    /// Logarithmic gap of the secret used to generate the encapsulation and return keys.
+    /// Report zero for a full-degree secret or no encapsulation. Extra return keys are allowed.
+    fn log_secret_gap(&self) -> usize;
+
     /// Sparse-secret encapsulation keys `(denseToSparse, sparseToDense)`, or
     /// `None` when the trick is disabled. There is no `sparseToDense` key when
     /// the first `CoeffsToSlots` factor is applied on the raise, whose keys
@@ -104,8 +108,8 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     /// Key of the diagonal of Galois element `galois` (see [`poulpy_core::layouts::galois_parts`]) of a
     /// first `CoeffsToSlots` factor left to the modulus raise: a switching key with a
     /// row offset from the rotated raise secret to the dense one (see
-    /// [`BootstrappingKeysLayout::first_factor_key`]). With a grouped raise only the representatives
-    /// in [`BootstrappingPlan::first_factor_galois`] have a key. None by default.
+    /// [`BootstrappingKeysLayout::first_factor_key`]). A grouped raise requests only the representatives
+    /// in [`BootstrappingPlan::first_factor_galois`]. None by default.
     fn first_factor_key(&self, _galois: i64) -> Option<&Self::SwitchingKey> {
         None
     }
@@ -158,6 +162,7 @@ pub type EncapsulationKeys<K> = (K, Option<K>);
 /// [`BootstrappingKeysPrepared`] the pipeline consumes, or prepare individual keys
 /// on the fly.
 pub struct BootstrappingKeySet<D: Data, W: ZnxWord> {
+    log_secret_gap: usize,
     /// Rotation keys indexed by Galois element (the engine-wide convention),
     /// conjugation (`−1`) among them.
     pub rotation_keys: HashMap<i64, GLWEAutomorphismKey<D, W>>,
@@ -183,6 +188,7 @@ pub struct BootstrappingKeySet<D: Data, W: ZnxWord> {
 /// eagerly by [`BootstrappingKeySet::prepare`]. The plan's ring says which tensor key a
 /// run reads: a single generic impl cannot serve both rings otherwise.
 pub struct BootstrappingKeysPrepared<D: Data, BE: Backend> {
+    log_secret_gap: usize,
     /// Prepared rotation keys indexed by Galois element, conjugation among them.
     pub rotation_keys: HashMap<i64, GLWEAutomorphismKeyPrepared<D, BE>>,
     /// Prepared relinearization (tensor) key for EvalMod on the standard ring, covering its
@@ -257,6 +263,10 @@ where
 {
     type SwitchingKey = GLWESwitchingKeyPrepared<D, BE>;
 
+    fn log_secret_gap(&self) -> usize {
+        self.log_secret_gap
+    }
+
     fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
         self.encapsulation_keys.as_ref().map(|(d2s, s2d)| (d2s, s2d.as_ref()))
     }
@@ -298,6 +308,11 @@ where
 }
 
 impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
+    /// The [`BootstrappingPlan::log_secret_gap`] these keys were allocated for.
+    pub fn log_secret_gap(&self) -> usize {
+        self.log_secret_gap
+    }
+
     /// Preprocesses every key into a [`BootstrappingKeysPrepared`] bundle: the conversion
     /// keys at degree `2N` and the tensor key of the set's ring.
     ///
@@ -375,6 +390,7 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
         });
 
         let mut keys = BootstrappingKeysPrepared {
+            log_secret_gap: self.log_secret_gap,
             rotation_keys,
             tensor_key,
             ci_tensor_key,
@@ -395,9 +411,13 @@ fn write_presence<Wr: Write>(present: bool, writer: &mut Wr) -> io::Result<()> {
 
 /// Reads the tag of [`write_presence`], refusing another than the receiver's `present`.
 fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
+    read_tag(u8::from(present), reader)
+}
+
+fn read_tag<R: Read>(expected: u8, reader: &mut R) -> io::Result<()> {
     let mut tag = 0u8;
     reader.read_exact(std::slice::from_mut(&mut tag))?;
-    if tag != u8::from(present) {
+    if tag != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the serialized bootstrapping keys are not the receiver's",
@@ -406,17 +426,34 @@ fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
     Ok(())
 }
 
+impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
+    // A legacy tag of 1 cannot distinguish a plaintext gap from a full-degree secret.
+    fn encapsulation_tag(&self) -> io::Result<u8> {
+        match &self.encapsulation_keys {
+            None if self.log_secret_gap == 0 => Ok(0),
+            Some((_, Some(_))) if self.log_secret_gap == 0 => Ok(1),
+            Some((_, None)) if self.log_secret_gap < usize::BITS as usize => Ok(2 + self.log_secret_gap as u8),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "inconsistent encapsulation secret gap",
+            )),
+        }
+    }
+}
+
 impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
     /// Serialises the keys in little-endian binary format, each in its own: the rotation keys, the tensor key, that of
     /// the conjugate-invariant ring, the encapsulation keys, the first-factor keys, then the conversion keys. A map of
     /// keys is its count (`u64`), then its `(Galois element, key)` pairs (`i64`, key) in ascending order of the
-    /// element, and an optional key a `u8` tag, 0 or 1, then the key: the encapsulation keys are a tag, the
+    /// element, and an optional key a `u8` tag, 0 or 1, then the key: the encapsulation tag is 0 for none, 1 with a
+    /// sparse-to-dense key or `2 + log_secret_gap` with first-factor keys. It precedes the
     /// dense-to-sparse key, then the optional sparse-to-dense key, and the conversion keys a tag, the trace key, then
     /// the embedding key.
     ///
     /// A rotation key whose Galois element differs from its entry's is [`std::io::ErrorKind::InvalidInput`], writing
     /// nothing. A key its own writer refuses is refused as the stream reaches it, after the keys before it.
     fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
+        let encapsulation_tag = self.encapsulation_tag()?;
         check_automorphism_key_map(&self.rotation_keys)?;
         write_galois_map(&self.rotation_keys, writer)?;
         write_presence(self.tensor_key.is_some(), writer)?;
@@ -427,7 +464,7 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
         if let Some(key) = &self.ci_tensor_key {
             key.write_to(writer)?;
         }
-        write_presence(self.encapsulation_keys.is_some(), writer)?;
+        writer.write_all(&[encapsulation_tag])?;
         if let Some((dense_to_sparse, sparse_to_dense)) = &self.encapsulation_keys {
             dense_to_sparse.write_to(writer)?;
             write_presence(sparse_to_dense.is_some(), writer)?;
@@ -447,7 +484,7 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
 
 impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
     /// Reads the format of [`WriterTo::write_to`] into a set of the same keys, which [`BootstrappingPlan::alloc_keys`]
-    /// allocates. A stream of other keys than the receiver's, by presence or by the Galois elements of a map, which
+    /// allocates. A stream of other keys than the receiver's, by presence, secret gap or the Galois elements of a map, which
     /// are the receiver's in ascending order, is [`std::io::ErrorKind::InvalidData`], as is a rotation key whose Galois
     /// element differs from its entry's, before that key is read. A refusal leaves the keys read before it in place.
     fn read_from<R: Read>(&mut self, reader: &mut R) -> io::Result<()> {
@@ -460,7 +497,7 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
         if let Some(key) = &mut self.ci_tensor_key {
             key.read_from(reader)?;
         }
-        read_presence(self.encapsulation_keys.is_some(), reader)?;
+        read_tag(self.encapsulation_tag()?, reader)?;
         if let Some((dense_to_sparse, sparse_to_dense)) = &mut self.encapsulation_keys {
             dense_to_sparse.read_from(reader)?;
             read_presence(sparse_to_dense.is_some(), reader)?;
@@ -739,12 +776,11 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) before any draw: with
     /// EvalMod on the standard ring, for conversion key layouts, and on the conjugate-invariant
     /// ring, for missing conversion key layouts, a dense secret not of fixed-weight ternary
-    /// law, or a module of another degree than twice the secret's. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
+    /// law, or a module of another degree than twice the secret's. Either ring refuses a sparse
+    /// secret whose weight exceeds its degree. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
     /// before any draw for a secret of another degree than the one the plan's transforms fill or its replicated layout
     /// states. An error, before any draw or scratch write, for a layout of other keys than the recipe's or an arena
-    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`]. Any plan with a subring secret returns
-    /// [`SecurityLevelNotMet`](crate::CKKSCompositionError::SecurityLevelNotMet) if the inbound key
-    /// exceeds the 128-bit bound for the subring secret or that bound is unavailable.
+    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`].
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -781,7 +817,8 @@ impl BootstrappingPlan {
     /// [`BootstrappingContextPrepared::generate_keys`] from the plan alone, for a key
     /// owner that does not compile the context: the client of an evaluation on
     /// another backend. The keys are those the compiled context generates.
-    /// For any nonzero secret gap the inbound key must fit the subring secret's 128-bit bound.
+    /// Security validation is separate. Use `layout.validate_security_128(plan.secrets(dense))`
+    /// to check the keys at the degrees of both secrets before generation.
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -814,20 +851,6 @@ impl BootstrappingPlan {
         let order = crate::operand_cyclotomic_order::<_, Standard>("generate_keys", module, sk_dense.n().as_usize())?;
         let n = sk_dense.n().as_usize();
         let recipe = self.key_recipe(n, order)?;
-        // A full-degree layout can have exactly the right shapes and expose too many bits
-        // under the subring secret. Refuse it before sampling the ephemeral key.
-        if self.log_secret_gap() > 0
-            && let Some(encaps) = &layout.encapsulation
-        {
-            let sparse = self.secrets(SecretDescription::new(n, *sk_dense.dist())).sparse;
-            let inbound = Modulus::of("dense-to-sparse key", sparse, &encaps.dense_to_sparse);
-            poulpy_core::security::validate(128, &poulpy_core::security::RlweParams, &[inbound]).map_err(|source| {
-                CKKSCompositionError::SecurityLevelNotMet {
-                    op: "generate_keys",
-                    source,
-                }
-            })?;
-        }
         recipe.generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
     }
 
@@ -948,6 +971,11 @@ impl KeyRecipe {
             }
             .into()
         };
+        if let Some(weight) = self.sparse_secret_hamming_weight
+            && weight > (sk_dense.n().as_usize() >> self.log_secret_gap)
+        {
+            return Err(refuse("the sparse secret weight exceeds its subring degree"));
+        }
         let ci_hamming_weight = if self.eval_mod_ring == EvalModRing::Standard {
             None
         } else {
@@ -1053,6 +1081,7 @@ impl KeyRecipe {
         let standard = self.eval_mod_ring == EvalModRing::Standard;
         let switching_key = |key: &GLWESwitchingKeyLayout| module.glwe_switching_key_alloc_from_infos(key);
         BootstrappingKeySet {
+            log_secret_gap: self.log_secret_gap,
             rotation_keys: layout
                 .rotation_keys
                 .iter()
@@ -1275,6 +1304,7 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
         });
 
         let mut keys = BootstrappingKeysPrepared {
+            log_secret_gap: self.log_secret_gap,
             rotation_keys,
             tensor_key,
             ci_tensor_key,
@@ -1503,32 +1533,6 @@ impl ValidateSecurity for CKKSFoldKeysLayout {
         }
         moduli
     }
-}
-
-/// The insecure toy's degree is outside the security table. Exercise its arithmetic
-/// directly through the recipe. Public key generation must refuse this plan.
-#[cfg(feature = "test-utils")]
-pub(crate) fn toy_subring_keys<BE>(
-    module: &Module<BE>,
-    preset: &crate::presets::bootstrapping::BootstrappingPreset,
-    sk: &BackendGLWESecret<BE>,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>
-where
-    BE: crate::test_suite::helpers::TestContextBackend,
-    Module<BE>: crate::test_suite::helpers::TestContextModule<BE>
-        + GLWECIKeyEncryptSk<BE>
-        + crate::test_suite::helpers::TestContextSharedModule<BE, ConjugateInvariant>,
-{
-    assert_eq!(
-        (preset.log_n(), preset.plan().log_gap(), preset.plan().log_secret_gap()),
-        (11, 1, 1)
-    );
-    let recipe = preset.plan().key_recipe(preset.n(), 2 * preset.n() as i64).unwrap();
-    let (mut xs, mut xe, mut xa) = (Source::new([7; 32]), Source::new([2; 32]), Source::new([1; 32]));
-    recipe
-        .generate_keys(module, sk, preset.keys_layout(), &mut xs, &mut xe, &mut xa, scratch)
-        .unwrap()
 }
 
 #[cfg(test)]

@@ -160,6 +160,7 @@ pub struct BootstrappingPlan {
     c2s_guard_bits: usize,
     log_gap: usize,
     log_group_size: usize,
+    split_first_factor: bool,
     pub(super) functional_message_modulus: Option<usize>,
     /// Whether the LUT a functional plan was configured with runs EvalMod, which sets its tensor key.
     functional_eval_mod: bool,
@@ -326,6 +327,7 @@ impl BootstrappingPlan {
             c2s_guard_bits: 0,
             log_gap: 0,
             log_group_size: 0,
+            split_first_factor: false,
             functional_message_modulus: None,
             functional_eval_mod: true,
             eval_mod_ring: EvalModRing::Standard,
@@ -604,6 +606,8 @@ impl BootstrappingPlan {
     /// A nonzero gap requires sparse encapsulation and a non-bit-reversed first factor on the raise,
     /// without a LUT or plaintext gap. It must fit the first factor depth on full slots or the trace
     /// depth on a replicated layout. Set the replicated layout before requesting the projection.
+    /// With a [split first factor](Self::with_split_first_factor), the gap must stay strictly
+    /// between zero and the first factor depth.
     pub fn with_log_secret_gap(mut self, log_secret_gap: usize) -> Result<Self> {
         if log_secret_gap > 0 {
             let dft = self.coeffs_to_slots();
@@ -629,6 +633,7 @@ impl BootstrappingPlan {
             }
             self.log_group_size = log_secret_gap;
         }
+        self.check_split_first_factor()?;
         Ok(self)
     }
 
@@ -768,22 +773,38 @@ impl BootstrappingPlan {
         &self.slots_to_coeffs
     }
 
-    /// Splitting adds a rounding step. Use it only for the measured CI schedule and scales.
-    pub(crate) fn splits_first_factor(&self) -> bool {
-        let dft = &self.coeffs_to_slots;
-        self.log_group_size == 2
-            && matches!(self.eval_mod_ring, EvalModRing::ConjugateInvariant { .. })
-            && dft.log_slots() == 15
-            && dft.schedule.steps.iter().map(|step| step.depth).eq([5, 3, 3, 4])
-            && dft.scaling() == Some(1.0 / 16.0)
-            && dft.coeffs_meta.log_delta() == 48
+    /// Run the first `log_secret_gap` layers without keys, then switch the remaining
+    /// layers of the first factor. The default is one merged pass. Splitting adds a
+    /// rounding step, so remeasure precision and recompute the key layouts.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) unless a split has a full-slot
+    /// [secret gap](Self::with_log_secret_gap) strictly between zero and the first factor depth.
+    pub fn with_split_first_factor(mut self, split: bool) -> Result<Self> {
+        self.split_first_factor = split;
+        self.check_split_first_factor()?;
+        Ok(self)
+    }
+
+    fn check_split_first_factor(&self) -> Result<()> {
+        if self.split_first_factor && !(1..self.coeffs_to_slots.schedule.steps[0].depth).contains(&self.log_group_size) {
+            return Err(invalid_plan(
+                "a split raise needs a positive secret gap smaller than the first factor depth",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether the raise applies a [keyless prefix](Self::with_split_first_factor).
+    pub fn splits_first_factor(&self) -> bool {
+        self.split_first_factor
     }
 
     /// The physical matrices for compilation. Both passes of a split first factor stay on the raise.
     pub(crate) fn c2s_for_compilation(&self) -> DFTPlan {
         let mut dft = self.coeffs_to_slots.clone();
         if self.splits_first_factor() {
-            // The logical first matrix carries 2^-5, exactly the product of 1/4 and 1/8.
             let mut prefix = dft.schedule.steps[0];
             prefix.depth = self.log_group_size;
             dft.schedule.steps[0].depth -= prefix.depth;

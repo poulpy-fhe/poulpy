@@ -51,8 +51,7 @@
 //! [`CKKSCompositionError::SecurityLevelNotMet`]. The values are estimates against
 //! the attacks of the estimators rlwe-params runs, not proofs.
 //!
-//! For any nonzero secret gap, key generation also checks the inbound key under the ephemeral secret.
-//! A caller drawing another dense secret validates the preset under it,
+//! Key generation leaves security validation to the caller. A caller drawing another dense secret validates the preset under it,
 //! `preset.validate_security_128(&sk)`: a ternary
 //! secret of weight 192 at `N = 2^16` is bounded below the keys of the logN16
 //! presets and does not validate.
@@ -140,6 +139,7 @@ pub(crate) struct PresetSpec {
     pub(crate) c2s_schedule: &'static [(usize, usize)],
     /// The first CoeffsToSlots factor is applied by the raise, for no modulus.
     pub(crate) c2s_first_factor_on_raise: bool,
+    pub(crate) split_first_factor: bool,
     /// The transforms switch with the keys of power-of-two rotations only.
     pub(crate) power_of_two_keys: bool,
     pub(crate) eval_mod_ring: EvalModRing,
@@ -376,11 +376,15 @@ impl BootstrappingPreset {
     }
 
     /// Rebuild with settings available only on full slots.
-    fn rederive(&self, op: &'static str, spec: PresetSpec) -> Result<Self> {
+    fn rederive(&self, op: &'static str, mut spec: PresetSpec) -> Result<Self> {
         ensure!(
             self.spec.slot_layout == SlotLayout::Full,
             "a replicated preset re-derives only its radix, key digits, output width and factored trace projection"
         );
+        // A new schedule or scale invalidates the precision measurement of the split.
+        spec.split_first_factor &= spec.c2s_schedule == self.spec.c2s_schedule
+            && spec.c2s_log_delta == self.spec.c2s_log_delta
+            && spec.eval_mod.interval == self.spec.eval_mod.interval;
         build(op, spec)
     }
 
@@ -582,6 +586,24 @@ impl BootstrappingPreset {
             "with_log_secret_gap",
             PresetSpec {
                 log_secret_gap,
+                split_first_factor: self.spec.split_first_factor && log_secret_gap == self.spec.log_secret_gap,
+                derived: true,
+                ..self.spec
+            },
+        )
+    }
+
+    /// Refit the keys for [`BootstrappingPlan::with_split_first_factor`] at the same scales.
+    /// Changing the schedule, secret gap, CoeffsToSlots scale or EvalMod interval resets this choice.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the plan cannot split or the new keys exceed their modulus bounds.
+    pub fn with_split_first_factor(&self, split: bool) -> Result<Self> {
+        self.rederive(
+            "with_split_first_factor",
+            PresetSpec {
+                split_first_factor: split,
                 derived: true,
                 ..self.spec
             },
@@ -874,6 +896,7 @@ pub fn n16_d35_k636_p20_c2s() -> Result<BootstrappingPreset> {
             log_msg_ratio: 6,
             c2s_schedule: &C2S_SCHEDULE,
             c2s_first_factor_on_raise: false,
+            split_first_factor: false,
             power_of_two_keys: false,
             eval_mod_ring: EvalModRing::Standard,
             c2s_guard_bits: 0,
@@ -927,6 +950,7 @@ pub fn n16_d35_k733_p20_s2c() -> Result<BootstrappingPreset> {
             log_msg_ratio: 13,
             c2s_schedule: &C2S_SCHEDULE,
             c2s_first_factor_on_raise: false,
+            split_first_factor: false,
             power_of_two_keys: false,
             eval_mod_ring: EvalModRing::Standard,
             c2s_guard_bits: 6,
@@ -976,6 +1000,7 @@ pub fn n15_d35_k180_p18_c2s() -> Result<BootstrappingPreset> {
             log_msg_ratio: 5,
             c2s_schedule: &[(7, 2048), (7, 16)],
             c2s_first_factor_on_raise: false,
+            split_first_factor: false,
             power_of_two_keys: false,
             eval_mod_ring: EvalModRing::Standard,
             c2s_guard_bits: 0,
@@ -1032,6 +1057,7 @@ pub(crate) fn insecure_n11_d35_k180_p20_s2c() -> Result<BootstrappingPreset> {
             log_msg_ratio: 13,
             c2s_schedule: &[(4, 4), (3, 4), (3, 4)],
             c2s_first_factor_on_raise: false,
+            split_first_factor: false,
             power_of_two_keys: false,
             eval_mod_ring: EvalModRing::Standard,
             c2s_guard_bits: 6,
@@ -1098,6 +1124,7 @@ pub fn n16_d35_k685_p19_s2c_ffr_ci_subring() -> Result<BootstrappingPreset> {
             log2_precision: 19,
             derived: false,
             log_secret_gap: 2,
+            split_first_factor: true,
             c2s_schedule: &[(5, 1), (3, 512), (3, 64), (4, 4)],
             c2s_first_factor_on_raise: true,
             power_of_two_keys: false,
@@ -1216,6 +1243,7 @@ pub(crate) fn paper_spec(
         log_msg_ratio: 13,
         c2s_schedule: &[],
         c2s_first_factor_on_raise: false,
+        split_first_factor: false,
         power_of_two_keys: false,
         eval_mod_ring: EvalModRing::Standard,
         c2s_guard_bits: 14,
@@ -1416,6 +1444,7 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
         .with_log_gap(spec.log_gap)?
         .with_slot_layout(spec.slot_layout, spec.log_n)?
         .with_log_secret_gap(spec.log_secret_gap)?
+        .with_split_first_factor(spec.split_first_factor)?
         .with_working_bits(spec.working_bits)?
         .with_s2c_guard_bits(spec.s2c_guard_bits)?;
     finish(op, spec, n, plan)
@@ -2031,6 +2060,32 @@ mod tests {
     }
 
     #[test]
+    fn split_raise_is_an_explicit_choice_at_fixed_scales() {
+        let split = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
+        let merged = split.with_split_first_factor(false).unwrap();
+        assert!(!merged.plan().splits_first_factor());
+        assert_eq!(merged.bootstrap_k(), split.bootstrap_k());
+        assert_eq!(merged.plan().first_factor_galois(16), split.plan().first_factor_galois(16));
+        assert_eq!(merged.keys_layout().first_factor_key.unwrap().k_digit.as_usize(), 104);
+        let again = merged.with_split_first_factor(true).unwrap();
+        assert!(again.plan().splits_first_factor());
+        assert_eq!(again.keys_layout().first_factor_key, split.keys_layout().first_factor_key);
+        for gap in [0, 5] {
+            let err = merged
+                .plan()
+                .clone()
+                .with_log_secret_gap(gap)
+                .unwrap()
+                .with_split_first_factor(true)
+                .unwrap_err();
+            assert!(
+                matches!(err.downcast_ref::<CKKSCompositionError>(), Some(CKKSCompositionError::InvalidPlan {plan: "BootstrappingPlan", reason}) if reason.contains("split raise"))
+            );
+            assert!(split.plan().clone().with_log_secret_gap(gap).is_err());
+        }
+    }
+
+    #[test]
     fn split_raise_falls_back_when_the_first_factor_scaling_changes() {
         let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
         let depths = |p: &BootstrappingPreset| p.plan().c2s_for_compilation().schedule().depths();
@@ -2249,6 +2304,21 @@ mod tests {
             preset.spec.sparse_secret(1 << 15)
         );
         assert_eq!(gapped.validate_security_128(gapped.dense_secret()), Ok(()));
+        let secrets = gapped.plan().secrets(gapped.dense_secret());
+        let mut keys = gapped.keys_layout().clone();
+        let inbound = &mut keys.encapsulation.as_mut().unwrap().dense_to_sparse;
+        let limit = gapped.max_sparse_modulus();
+        inbound.k_aux.0 += (limit + 1 - inbound.k().as_usize()) as u32;
+        assert_eq!(
+            keys.validate_security_128(secrets),
+            Err(CoreError::SecurityBoundExceeded {
+                target_bits: 128,
+                secret: secrets.sparse,
+                what: "dense-to-sparse key".into(),
+                log_q: limit + 1,
+                max_log_q: limit,
+            })
+        );
     }
 
     #[test]
@@ -2396,6 +2466,7 @@ mod tests {
                 log_secret_gap: 0,
                 c2s_schedule: &[(3, 8), (3, 2048), (3, 256), (3, 32), (3, 4)],
                 c2s_first_factor_on_raise: false,
+                split_first_factor: false,
                 power_of_two_keys: false,
                 ..preset.spec
             },

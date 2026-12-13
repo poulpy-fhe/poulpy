@@ -17,7 +17,7 @@
 //! sparse one, and these switches replace the sparse-to-dense one.
 
 use poulpy_core::{
-    GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
+    GLWEAdd, GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
     ScratchArenaTakeGLWE, gglwe_product_accumulation_output_size, glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes,
     layouts::{
         GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, galois_at,
@@ -37,7 +37,7 @@ use crate::{
     CKKSCtBounds, CKKSResult as Result, GLWEPlaintextMeta, Scale, SetCKKSInfos, ckks_ensure_operand,
     layouts::{
         BootstrappingLinearKeys, CKKSRightOperandPrepared, ModRaiseFirstFactor, ModRaisePlan,
-        validation::{FirstFactorRaise, check_first_factor_raise, first_factor_key, small_limbs},
+        validation::{FirstFactorRaise, check_first_factor_raise, ensure_encapsulation, first_factor_key, small_limbs},
     },
     presets::first_factor::first_factor_work,
 };
@@ -96,7 +96,8 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
         key_infos: &K,
     ) -> usize
     where
-        Module<BE>: GLWEKeyswitch<BE>
+        Module<BE>: GLWECopy<BE>
+            + GLWEKeyswitch<BE>
             + GLWEMulPreparedPlainSum<BE>
             + GLWEShift<BE>
             + GLWENormalize<BE>
@@ -126,7 +127,8 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Module<BE>: GLWECopy<BE>
+        Module<BE>: GLWEAdd<BE>
+            + GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
             + GLWESwitchDegree<BE>
@@ -156,7 +158,8 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         key_infos: &K,
     ) -> usize
     where
-        Module<BE>: GLWEKeyswitch<BE>
+        Module<BE>: GLWECopy<BE>
+            + GLWEKeyswitch<BE>
             + GLWEMulPreparedPlainSum<BE>
             + GLWEShift<BE>
             + GLWENormalize<BE>
@@ -185,7 +188,8 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Module<BE>: GLWECopy<BE>
+        Module<BE>: GLWEAdd<BE>
+            + GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
             + GLWESwitchDegree<BE>
@@ -221,7 +225,8 @@ pub fn ckks_mod_up_first_factor_tmp_bytes_reference<BE, Dst, Src, D2S, K>(
 ) -> usize
 where
     BE: Backend,
-    Module<BE>: GLWEKeyswitch<BE>
+    Module<BE>: GLWECopy<BE>
+        + GLWEKeyswitch<BE>
         + GLWEMulPreparedPlainSum<BE>
         + GLWEShift<BE>
         + GLWENormalize<BE>
@@ -270,6 +275,8 @@ where
     let product = module.glwe_mul_prepared_plain_sum_tmp_bytes(&small_layout, small, diagonal_size);
     let ops = glwe_left_operand_prepare_tmp_bytes(module, small, &small_layout)
         .max(product)
+        .max(module.glwe_copy_tmp_bytes(&small_layout, src_infos))
+        .max(module.glwe_copy_tmp_bytes(&small_layout, &small_layout))
         .max(module.glwe_normalize_tmp_bytes())
         .max(module.glwe_keyswitch_dft_add_tmp_bytes(acc_size, &small_layout, key_infos))
         .max(module.glwe_shift_tmp_bytes(small))
@@ -302,7 +309,8 @@ pub fn ckks_mod_up_first_factor_reference<BE, Dst, Src, K>(
 ) -> Result<()>
 where
     BE: Backend,
-    Module<BE>: GLWECopy<BE>
+    Module<BE>: GLWEAdd<BE>
+        + GLWECopy<BE>
         + GLWEShift<BE>
         + GLWEKeyswitch<BE>
         + GLWESwitchDegree<BE>
@@ -334,6 +342,7 @@ where
         (raise.log_gap == 0 && raise.log_group_size == 0) || keys.encapsulation_keys().is_some(),
         "a gap needs the sparse secret of the subring"
     );
+    ensure_encapsulation(OP, keys, raise)?;
     // The dense-to-sparse switch leaves `src.k()` as it is: every check runs
     // before any work.
     let k_small: usize = src.k().as_usize();
@@ -431,20 +440,15 @@ where
                 };
 
                 if group.len() > 1 {
-                    let t = term.to_backend_ref();
-                    let mut sum = grouped.to_backend_mut();
-                    for col in 0..2 {
-                        if i == 0 {
-                            module.vec_znx_copy(sum.data_mut(), col, t.data(), col);
-                        } else {
-                            module.vec_znx_add_assign(sum.data_mut(), col, t.data(), col);
-                        }
+                    if i == 0 {
+                        module.glwe_copy(&mut grouped, term, &mut scratch.borrow());
+                    } else {
+                        module.glwe_add_assign(&mut grouped, term);
                     }
                 }
             }
             let representative = group[0].galois;
             let term = if group.len() > 1 {
-                grouped.set_canonical(false);
                 module.glwe_normalize_assign(&mut grouped, &mut scratch.borrow());
                 &grouped
             } else if galois_is_identity(representative) {

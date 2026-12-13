@@ -67,6 +67,11 @@ impl ModRaisePlan {
         self.log_group_size
     }
 
+    /// [`BootstrappingPlan::log_secret_gap`](crate::layouts::BootstrappingPlan::log_secret_gap) required of the keys.
+    pub fn log_secret_gap(&self) -> usize {
+        self.log_gap + self.log_group_size
+    }
+
     /// The bits the raise of an input of `k` bits at scale `log_delta` lifts it by in place, and the bits fused into
     /// the shift of ModUp, or the refusal of `op` when the input cannot reach the lifts.
     pub(crate) fn scale_ups(&self, op: &'static str, k: usize, log_delta: usize) -> CKKSResult<(usize, usize)> {

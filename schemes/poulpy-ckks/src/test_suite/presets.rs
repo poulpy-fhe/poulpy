@@ -46,7 +46,7 @@ use crate::{
         BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc,
         CKKSCiphertextOwned, CKKSDFTFactors, CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared,
         CoeffsMaskPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan,
-        EvalModRing, ModRaisePlan, ModRaisePrepared, Split, bootstrapping_keys::toy_subring_keys,
+        EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
     },
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
@@ -269,6 +269,7 @@ where
                 &mut ScratchOwned::<BC>::alloc(bytes).borrow(),
             )
             .unwrap();
+        assert_eq!(keys.log_secret_gap(), plan.log_secret_gap());
         if roundtrip_keys {
             Self::roundtrip_keys(client, &keys);
         }
@@ -835,6 +836,17 @@ where
         post: CIConversion::Product { log_delta: 38 },
     };
     let preset = powers_of_two.with_eval_mod_ring(ci).unwrap();
+    let grouped = preset
+        .with_first_factor_on_raise(&[(5, 1), (3, 4), (2, 2)])
+        .unwrap()
+        .with_log_secret_gap(2)
+        .unwrap();
+    for split in [false, true] {
+        let p = grouped.with_split_first_factor(split).unwrap();
+        let (re, im) = BootstrappingPresetRun::<BE>::setup(p).precision();
+        let precision = re.min_log2_prec.min(im.min_log2_prec);
+        assert!(precision >= 19.0, "CI raise split={split} measured {precision} bits");
+    }
     BootstrappingPresetRun::<BE>::setup(preset).check(backend);
     // The radix model does not cover the maps of a replicated layout.
     let layout = ShapingUnit::U16_40.layout(3).unwrap();
@@ -1097,8 +1109,9 @@ where
     };
     let ci = standard.with_eval_mod_ring(folded).unwrap();
     let n = standard.n() as u64;
+    let grouped = on_raise.with_log_secret_gap(2).unwrap();
     let mut sets = Vec::new();
-    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n)] {
+    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n), (&grouped, n)] {
         let label = preset_label(preset);
         let module = Module::<BE>::new(degree);
         let (sk_raw, _) = dense_secret(&module, preset);
@@ -1125,6 +1138,23 @@ where
         read.read_from(&mut stream).unwrap();
         assert!(stream.is_empty(), "{label}: bytes left in the stream");
         assert_same_keys(&label, &read, &keys);
+        if plan.log_secret_gap() != 0 {
+            let mut other = on_raise.plan().alloc_keys(&module, layout).unwrap();
+            let mut stream = bytes.as_slice();
+            assert_eq!(
+                other.read_from(&mut stream).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            // The tag precedes the inbound key. Legacy streams marked only its presence.
+            let tag = bytes.len() - stream.len() - 1;
+            assert_eq!(bytes[tag], 4);
+            bytes[tag] = 1;
+            assert_eq!(
+                read.read_from(&mut bytes.as_slice()).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            continue;
+        }
         sets.push((keys, bytes));
     }
     let Ok([(mut keys, stream), (_, on_raise_stream), _]) = <[_; 3]>::try_from(sets) else {
@@ -1221,6 +1251,7 @@ fn assert_same_keys<D: HostDataRef, W: ZnxWord>(
     read: &BootstrappingKeySet<D, W>,
     written: &BootstrappingKeySet<D, W>,
 ) {
+    assert_eq!(read.log_secret_gap(), written.log_secret_gap());
     assert!(read.rotation_keys == written.rotation_keys, "{label}: rotation keys");
     assert!(read.tensor_key == written.tensor_key, "{label}: tensor key");
     assert!(read.ci_tensor_key == written.ci_tensor_key, "{label}: CI tensor key");
@@ -1534,7 +1565,7 @@ where
         },
     );
     let keys_for = |layout: &BootstrappingKeysLayout| {
-        prepare_preset_keys(&module, &generate_ci_keys(&module, &context, &sk_raw, layout), layout)
+        prepare_keys_ci(&module, &generate_ci_keys(&module, &context, &sk_raw, layout), layout)
     };
     let keys = keys_for(preset.keys_layout());
     // A trace key, then an embed key, one digit narrower than the bootstrap needs.
@@ -1815,16 +1846,7 @@ where
     fn new(preset: BootstrappingPreset) -> Self {
         let module = Module::<BE>::new(preset.n() as u64);
         let (sk_raw, sk) = dense_secret(&module, &preset);
-        let (context, keys) = if (preset.log_n(), preset.plan().log_gap()) == (11, 1) {
-            let context = compile_context::<BE, f64>(&module, preset.base2k().into(), preset.plan());
-            let layout = preset.keys_layout();
-            let raw = with_scratch::<BE, _>(layout.generate_tmp_bytes(&module), |s| {
-                toy_subring_keys(&module, &preset, &sk_raw, s)
-            });
-            (context, prepare_preset_keys(&module, &raw, layout))
-        } else {
-            BootstrappingPresetRun::<BE>::compile_with_keys(&module, &module, &preset, &sk_raw, false)
-        };
+        let (context, keys) = BootstrappingPresetRun::<BE>::compile_with_keys(&module, &module, &preset, &sk_raw, false);
         let client_bytes = bootstrap_setup_tmp_bytes(&module, &preset.bootstrap_layout(), preset.plan(), preset.keys_layout());
         Self {
             preset,
@@ -2248,7 +2270,19 @@ where
 
     // Key generation leaves nothing of the secret of the subring in its arena: every byte is wiped or was never carved.
     let mut scratch = poisoned_scratch::<BE>(keys_layout.generate_tmp_bytes(module));
-    toy_subring_keys(module, &run.preset, &run.sk_raw, &mut scratch.arena());
+    let (mut xs, mut xe, mut xa) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    run.preset
+        .plan()
+        .generate_keys(
+            module,
+            &run.sk_raw,
+            keys_layout,
+            &mut xs,
+            &mut xe,
+            &mut xa,
+            &mut scratch.arena(),
+        )
+        .unwrap();
     assert!(
         BE::to_host_bytes(&scratch.data).iter().all(|&byte| byte == 0 || byte == 0xA5),
         "key generation left data in its scratch"
@@ -2566,36 +2600,92 @@ where
         "a refused bootstrap wrote its output"
     );
 
-    // A complete set of independent return keys contains the representatives as well.
-    // Accepting it for a grouped raise would silently switch sums under different secrets.
-    let independent = StepsRun::<BE>::new(preset.with_first_factor_on_raise(&[(4, 1), (3, 4), (3, 4)]).unwrap());
+    // Filtering the full-degree keys down to the requested rotations leaves the wrong secret.
+    let mut independent = StepsRun::<BE>::new(preset.with_first_factor_on_raise(&[(4, 1), (3, 4), (3, 4)]).unwrap());
     let grouped = independent.preset.with_log_secret_gap(2).unwrap();
     let grouped_context = compile(grouped.plan());
+    let mut techniques = grouped.plan().techniques().clone();
+    techniques.sparse_secret_encapsulation.as_mut().unwrap().hamming_weight = n / 4 + 1;
+    let overweight = BootstrappingPlan::new(
+        grouped.plan().pipeline(),
+        techniques,
+        grouped.plan().coeffs_to_slots().clone(),
+        *grouped.plan().eval_mod(),
+        grouped.plan().slots_to_coeffs().clone(),
+    )
+    .unwrap()
+    .with_log_secret_gap(2)
+    .unwrap();
+    assert_refused(
+        "a weight above the subring degree",
+        with_scratch::<BE, _>(0, |s| {
+            overweight.generate_keys(module, &run.sk_raw, grouped.keys_layout(), &mut xs, &mut xe, &mut xa, s)
+        }),
+        "generate_keys",
+        "weight exceeds its subring degree",
+    );
+    let representatives = grouped.plan().first_factor_galois(grouped.log_n());
+    let extra = independent
+        .keys
+        .first_factor_keys
+        .extract_if(|g, _| !representatives.contains(g))
+        .collect::<Vec<_>>();
+    assert_eq!(independent.keys.first_factor_keys.len(), representatives.len());
     let mut res = fixture_ciphertext(module, &grouped.bootstrap_layout(), 6);
     let mut a = fixture_ciphertext(module, &grouped.input_layout(), 7);
     a.set_k(grouped.log_modulus().into());
     assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
         module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &independent.keys, s)
     });
-    // Both grouping and a plaintext gap put the ephemeral secret below the table.
-    // Even an empty arena must report the missing bound before sampling the secret.
-    for plan in [grouped.plan(), subring_run.preset.plan()] {
-        let refused = with_scratch::<BE, _>(0, |s| {
-            plan.generate_keys(
-                module,
-                &run.sk_raw,
-                independent.preset.keys_layout(),
-                &mut xs,
-                &mut xe,
-                &mut xa,
-                s,
-            )
-        });
-        assert!(matches!(
-            refused.err().unwrap().downcast_ref::<CKKSCompositionError>(),
-            Some(CKKSCompositionError::SecurityLevelNotMet { op: "generate_keys", .. })
-        ));
-    }
+    // A source can also supply extra rotations. None may change the result.
+    let mut matching = StepsRun::<BE>::new(grouped);
+    let bytes = module.ckks_mod_raise_tmp_bytes(&res, &a, grouped_context.mod_raise(), matching.preset.keys_layout());
+    let mut copy = fixture_ciphertext(module, &matching.preset.input_layout(), 7);
+    copy.set_k(matching.preset.log_modulus().into());
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_mod_raise(&mut res, &mut copy, grouped_context.mod_raise(), &matching.keys, s)
+    })
+    .unwrap();
+    let expected = snapshot::<BE, _, Standard>(&res);
+    matching.keys.first_factor_keys.extend(extra);
+    let mut other = fixture_ciphertext(module, &matching.preset.bootstrap_layout(), 9);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_mod_raise(&mut other, &mut a, grouped_context.mod_raise(), &matching.keys, s)
+    })
+    .unwrap();
+    assert_eq!(snapshot::<BE, _, Standard>(&other), expected);
+
+    // A replicated trace projection has the same first-factor representatives as the full trace.
+    let paper = insecure_n11_d20_k109_p23_s2c(ShapingUnit::U16_40.layout(4).unwrap()).unwrap();
+    let full = StepsRun::<BE>::new(
+        build(
+            "test",
+            PresetSpec {
+                transform_factors: 2,
+                placement_factors: 2,
+                c2s_first_factor_on_raise: true,
+                c2s_log_delta: 54,
+                c2s_last_log_delta: Some(paper.spec.c2s_log_delta),
+                s2c_log_delta: 30,
+                output_k: 180,
+                ..paper.spec
+            },
+        )
+        .unwrap(),
+    );
+    let projected = full.preset.with_log_secret_gap(2).unwrap();
+    let ctx = compile(projected.plan());
+    let input = fixture_ciphertext(module, &projected.input_layout(), 9);
+    let mut output = fixture_ciphertext(module, &projected.bootstrap_layout(), 11);
+    let before = snapshot::<BE, _, Standard>(&output);
+    let err = with_scratch::<BE, _>(0, |s| module.ckks_bootstrap(&mut output, &input, &ctx, &full.keys, s)).unwrap_err();
+    assert_invalid_operand(
+        "full-degree keys on a projected trace",
+        &err,
+        "ckks_bootstrap",
+        "do not match the secret gap",
+    );
+    assert_eq!(snapshot::<BE, _, Standard>(&output), before);
 
     // A raise whose plan claims a gap without the rest of what a gap reads.
     let (mut res, mut a) = (
@@ -2690,7 +2780,7 @@ where
 
 /// [`BootstrappingKeySet::prepare`](crate::layouts::BootstrappingKeySet::prepare) of `keys`, generated for
 /// `layout`, on an arena of exactly its query.
-fn prepare_preset_keys<BE>(
+fn prepare_keys_ci<BE>(
     module: &Module<BE>,
     keys: &crate::layouts::BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>,
     layout: &BootstrappingKeysLayout,
