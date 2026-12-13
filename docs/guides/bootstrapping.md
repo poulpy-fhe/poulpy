@@ -326,9 +326,10 @@ The presets of the full layout take inputs at scale `2^35` and use an optimized 
 | `n15_d35_k180_p18_c2s` | C2S-first | 40 | 180 | 18 bits | 140 (4) | 780 |
 | `n16_d35_k636_p20_c2s` | C2S-first | 41 | 636 | 20 bits | 595 (17) | 1381 |
 | `n16_d35_k733_p20_s2c` | S2C-first | 138 | 733 | 20 bits | 595 (17) | 1353 |
-| `n16_d35_k685_p19_s2c_ffr_ci_subring` | S2C-first, grouped return switches, CI EvalMod | 160 | 685 | 19 bits | 525 (15) | 1383 |
+| `n16_d35_k685_p19_s2c_ffr_ci_subring` | S2C-first, EvalMod on the CI ring | 160 | 685 | 19 bits | 525 (15) | 1383 |
 
-The CI preset trades one bit of precision and two levels relative to `n16_d35_k733_p20_s2c` for a smaller key set and faster bootstrapping.
+`n16_d35_k685_p19_s2c_ffr_ci_subring` is the fastest preset.
+Against `n16_d35_k733_p20_s2c` it gives up one bit of precision and two levels for faster bootstrapping and a smaller key set.
 
 The logN15 preset merges each transform into two seven-layer factors: C2S uses `[(7, 2048), (7, 16)]` at matrix scale `2^50`, and S2C uses the reversed schedule at scale `2^29`. EvalMod keeps the degree-30, interval-16 Han–Ki polynomial, three range-reduction steps, and coefficient scale `2^42`, with evaluation scale `2^53`. C2S, EvalMod, and S2C consume 100, 424, and 58 bits; restoring scale `2^35` consumes another 18 bits. Thus `780 - 100 - 424 - 58 - 18 = 180`, leaving four 35-bit levels above the 40-bit input width.
 
@@ -343,7 +344,7 @@ The bound of each secret, the largest modulus any object under it may use, comes
 The values are estimates against the attacks of the estimators rlwe-params runs, not proofs.
 The bounds shape the keys. `BootstrappingPreset`, `BootstrappingKeysLayout` and `CKKSFoldKeysLayout` implement `ValidateSecurity`, listing the raised ciphertext and every key, auxiliary and offset bits included, under the secret its samples are encrypted with (`BootstrappingPlan::secrets`), and building a preset validates it under its own secrets.
 Validate the actual dense secret with `preset.validate_security_128(&sk)`.
-For a grouped raise or a replicated trace projection, key generation also checks the inbound key under the smaller ephemeral secret before drawing it.
+For any nonzero secret gap, including a plaintext gap, key generation also checks the inbound key under the smaller ephemeral secret before drawing it.
 A key's digit count comes from `GGLWELayout::dnum_for_input` (`⌈k / k_digit⌉`), the same rounding the key-switch operations apply. Behind its digits a key keeps a guard `k_aux` of one digit plus `log2(N)` bits, or what the bound leaves when that is less, but never less than one digit (`k_aux >= k_digit`), and its precision exceeds the input and one digit by a 2-bit margin.
 Each high-modulus key takes the whole-limb digit of fewest rows its use admits, and at that row count the narrowest. Only when no whole-limb digit fits its bound does a key take the digit of fewest rows of any width, off a limb boundary, which costs its key switches the digit layout of their input. At the nominal radix of 52 bits, the logN16 keys used at the raised width have 7 digits of 208 bits; the rotation keys of the later CoeffsToSlots factors, the keys only giant steps use and the conjugation key have wider digits and fewer rows, and EvalMod relinearizes with a tensor key shaped for its widest product. LogN15 keeps 15 digits of 52 bits at the raised width. At logN16 with a full-degree ephemeral secret, the dense-to-sparse key keeps one 52-bit digit plus 68 auxiliary bits.
 A plan knows how far below the start of each stage a rotation key is used: factor `i` of a transform starts `i` factor scales down, its baby rotations switch there, and its giant rotations switch the product, one factor scale lower. `BootstrappingPlan::key_widths` applies those offsets to a working width and an input width, giving the widest ciphertext each key switches, against which `ckks_bootstrap` checks the keys before any work. `BootstrappingKeyPolicy::keys_layout` shapes the keys from those widths, under the digit cap and modulus bounds of the policy, and `BootstrappingPreset::key_policy` gives the one of a preset. `BootstrappingKeysLayout::rotation_keys` holds the layout of each rotation key.
@@ -353,60 +354,26 @@ The widest accumulations are the giant-step passes of the transforms: an output 
 The test and benchmark runner takes, for a failure probability of `2^-128` per bootstrap, radix 53 on NTT4x30, 56 on NTT3x42 and 17 on FFT64, and for a preset with EvalMod on the CI ring 52 on NTT4x30 and 14 on FFT64. At 56 the logN15 preset's high-modulus keys reach its dense-secret bound exactly. Below the nominal radix it caps the high-modulus digits at 7 limbs: at FFT64's radix the keys of the raised width take digits of 2 limbs for logN15 and 7 for logN16, and the dense-to-sparse key of a full-degree secret takes a digit of 1 limb.
 A plan can leave the first CoeffsToSlots factor to the modulus raise (`DFTPlan::with_first_factor_on_raise`, `BootstrappingPreset::with_first_factor_on_raise`). A raised ciphertext is small until its first key switch, so a plaintext product followed by a division keeps it at the same precision: the factor consumes no modulus, and the raised width drops by one CoeffsToSlots scale. By default each diagonal's term is rotated with no key and switched to the dense secret by a switching key of its own, from the rotated raise secret, whose rows sit under the term's few limbs and end at the width the raise works at, at least 16 guard bits above the raised width and rounded up to a limb (`k_offset`); the sparse-to-dense switch is not used and its key is not generated (`EncapsulationKeysLayout::sparse_to_dense` is `None`). The switches are summed in the transform domain and rounded once. The technique follows ePrint 2025/1403.
 Applied to `n16_d35_k636_p20_c2s` with the CoeffsToSlots schedule `[(3, 1), (6, 512), (6, 8)]`, it lowers the raised width by 51 bits, from 1381 to 1330, but its eight first-factor keys and the 60 rotation keys of two six-layer factors grow the key set only from 7380 to 7388 MiB, and a bootstrap takes about 6% longer on the NEON Rayon backend.
-`n16_d35_k685_p19_s2c_ffr_ci_subring` uses four SlotsToCoeffs factors at scale `2^28` and the CoeffsToSlots schedule `[(5, 1), (3, 512), (3, 64), (4, 4)]`.
-The raise evaluates the first five layers in two passes of two and three layers with grouped return switches.
-The three remaining factors consume `3 × 48 = 144` bits.
-EvalMod on the CI ring consumes 464 bits with another 84 for `u` and `v` at scales `2^46` and `2^38`.
+`n16_d35_k685_p19_s2c_ffr_ci_subring` combines it with EvalMod on the CI ring, three CoeffsToSlots factors of 3, 3 and 4 layers at scale `2^48` after the raise, `u` and `v` at `2^46` and `2^38`, and four SlotsToCoeffs factors at `2^28`.
+The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,391 MiB.
+
+With `with_log_secret_gap(s)` on full slots, first-factor rotations that agree on the ephemeral secret `u(X^(2^s))` share a return key (ePrint 2026/3333).
+The raise sums both columns of each group and normalizes at the small width before switching.
+The CI preset uses `s = 2` and keeps all 32,768 slots.
+Its 48-bit inbound switch uses eight 6-bit digits and a 14-bit guard, meeting the 62-bit bound for a weight-32 secret at degree 16,384.
+The table gives estimates for individual sample distributions, without a joint security proof for related evaluation keys.
+The first two layers use four rotations that fix the secret, so the raise prepares their normalized sum without switching.
+The next three layers switch the identity and seven pairs of rotations differing by 8,192 slots, for 19 products and eight switches overall.
+The two passes need `54 + 21 + 2 × (16 + 4 + 2) + 2 + 1 = 122` bits for the lift, guard, products and group sums, rounded to three 52-bit limbs.
+Changing the CoeffsToSlots scale or EvalMod interval restores a merged pass with 32 products and eight switches and requires a new precision measurement.
+On [factored replicated layouts](replicated.md#bootstrapping), the secret gap instead removes trace rotations.
+
 `with_power_of_two_keys` re-derives a preset with its transforms evaluated with the keys of power-of-two rotations only (`DFTPlan::with_power_of_two_keys`, the `BsgsPowersOfTwo` schedule of [Linear transformations](linear_transformation.md#split-strategies)), at the same widths.
 Each kept key switches the rotations of one pass together, and a product goes through more key switches.
-`n16_d35_k685_p19_s2c_ffr_ci_subring` then takes 20 rotation keys occupying 2,336 MiB, down from 36 keys occupying 3,768 MiB.
+`n16_d35_k685_p19_s2c_ffr_ci_subring` then takes 20 rotation keys instead of 36, 2336 MiB of them instead of 3768.
 Power-of-two keys are usually slower on the CPU backends and faster on the GPU backends: use them on a GPU, and keep the preset's own keys on a CPU.
 The test and benchmark runners run every preset both ways, the power-of-two variant under the preset's name with a `+pow2` suffix.
 The advertised precision is the minimum slot-wise precision measured on the reference vector at the nominal shape with `f64` DFT matrices; `test_suite::presets::bootstrapping_presets_meet_precision` (registered as an ignored test by the backend crates) and the `ckks_bootstrapping` benchmark assert the measurement against it on exact backends.
-
-### Grouped return switches at full capacity.
-
-The preset `n16_d35_k685_p19_s2c_ffr_ci_subring()` keeps all 32,768 complex slots and samples the weight-32 ephemeral secret as `u(X^4)`.
-This adapts the subring observation of ePrint 2026/3333 to Poulpy's integer first-factor products.
-The application secret stays at degree 65,536 and weight 1024.
-The weight stays the same, so the subring alone gives no reduction in the worst-case coefficient overflow that EvalMod must handle.
-Regenerate evaluation keys when migrating from the previous CI preset.
-To recover the previous schedule and full-degree ephemeral secret, apply `with_log_secret_gap(0)?.with_first_factor_on_raise(&[(3, 1), (3, 2048), (3, 256), (3, 32), (3, 4)])?`.
-
-For other full-slot plans, apply `with_log_secret_gap(s)` after `with_first_factor_on_raise`.
-Both 17-level presets take `with_first_factor_on_raise(&[(5, 1), (5, 256), (5, 8)])?.with_log_secret_gap(2)`.
-At degree 32,768 use `with_first_factor_on_raise(&[(7, 1), (7, 16)])?.with_log_secret_gap(1)` to keep the ephemeral secret at degree 16,384.
-This requires sparse encapsulation and a first factor in ordinary rotation order with at least `s` layers.
-Full-slot grouping works with either pipeline and excludes LUTs and plaintext gaps.
-The raise retains every coefficient on this path.
-On [factored replicated layouts](replicated.md#bootstrapping), the same setting moves the highest CoeffsToSlots trace levels onto the raise.
-
-For a first factor of depth `f`, the rotations have stride `N / 2^(f+1)`.
-On a secret of degree `N / 2^s` they agree every `N / 2^(s+1)` rotations.
-For a merged first factor the raise rotates all terms at the ciphertext degree, sums both columns within each group of `2^s` terms, normalizes with `s` extra bits of headroom and switches once per group.
-This leaves `2^(f-s)` return keys.
-
-The CI preset evaluates the same five layers with 19 plaintext products in place of 32.
-The first two layers have four diagonals at multiples of 8,192 slots, so each rotation fixes `u(X^4)`.
-The raise sums both ciphertext components, normalizes at the small width and prepares this intermediate once, preserving the lifted integer part.
-The next three layers have fifteen diagonals at multiples of 1,024 slots from −7,168 through 7,168.
-The identity switches alone and the other fourteen diagonals switch in seven pairs whose rotations differ by 8,192.
-The two matrices carry factors of `1/4` and `1/8`, preserving the single logical factor's `1/32` and the scaling of every paid matrix.
-The split uses the same eight return keys as the merged five-layer factor with the subring secret.
-Recompile the context to pick up the split.
-See [replicated layouts](replicated.md#bootstrapping) for the different rotation distances in shaped presets.
-The previous five-factor schedule also used eight return keys but paid for four factors after the raise.
-Dropping one paid factor reduces the raised width from 1,431 to 1,383 bits.
-At radix 52 the unprepared key coefficients occupy 4,383 MiB, down from 5,351 MiB.
-
-The dense-to-sparse key exposes four degree-16,384 samples per degree-65,536 sample.
-At weight 32 the 128-bit table permits 62 bits at that degree.
-The 48-bit inbound switch uses eight 6-bit digits and a 14-bit guard, exactly 62 bits.
-The earlier 120-bit inbound key was sized for a full-degree ephemeral secret and would exceed this smaller bound.
-The return keys are encrypted under the dense secret and take its 1,707-bit bound.
-The table estimates security for the individual sample distributions and gives no joint security proof for the related evaluation keys.
-
-### Evaluation keys.
 
 The keys are generated by `generate_keys`, which returns the unprepared `BootstrappingKeySet`, the GPU-resident form, and a `prepare` step preprocesses the whole set for evaluation. The set serializes: `WriterTo` writes it, and `ReaderFrom` reads it into the set `BootstrappingPlan::alloc_keys` allocates for the same plan and key layouts, so that a process other than the one that generated the keys evaluates with them.
 Four key roles are used:

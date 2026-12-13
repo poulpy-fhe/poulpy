@@ -46,7 +46,7 @@ use crate::{
         BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc,
         CKKSCiphertextOwned, CKKSDFTFactors, CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared,
         CoeffsMaskPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan,
-        EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
+        EvalModRing, ModRaisePlan, ModRaisePrepared, Split, bootstrapping_keys::toy_subring_keys,
     },
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
@@ -1534,7 +1534,7 @@ where
         },
     );
     let keys_for = |layout: &BootstrappingKeysLayout| {
-        prepare_keys_ci(&module, &generate_ci_keys(&module, &context, &sk_raw, layout), layout)
+        prepare_preset_keys(&module, &generate_ci_keys(&module, &context, &sk_raw, layout), layout)
     };
     let keys = keys_for(preset.keys_layout());
     // A trace key, then an embed key, one digit narrower than the bootstrap needs.
@@ -1815,7 +1815,16 @@ where
     fn new(preset: BootstrappingPreset) -> Self {
         let module = Module::<BE>::new(preset.n() as u64);
         let (sk_raw, sk) = dense_secret(&module, &preset);
-        let (context, keys) = BootstrappingPresetRun::<BE>::compile_with_keys(&module, &module, &preset, &sk_raw, false);
+        let (context, keys) = if (preset.log_n(), preset.plan().log_gap()) == (11, 1) {
+            let context = compile_context::<BE, f64>(&module, preset.base2k().into(), preset.plan());
+            let layout = preset.keys_layout();
+            let raw = with_scratch::<BE, _>(layout.generate_tmp_bytes(&module), |s| {
+                toy_subring_keys(&module, &preset, &sk_raw, s)
+            });
+            (context, prepare_preset_keys(&module, &raw, layout))
+        } else {
+            BootstrappingPresetRun::<BE>::compile_with_keys(&module, &module, &preset, &sk_raw, false)
+        };
         let client_bytes = bootstrap_setup_tmp_bytes(&module, &preset.bootstrap_layout(), preset.plan(), preset.keys_layout());
         Self {
             preset,
@@ -2239,19 +2248,7 @@ where
 
     // Key generation leaves nothing of the secret of the subring in its arena: every byte is wiped or was never carved.
     let mut scratch = poisoned_scratch::<BE>(keys_layout.generate_tmp_bytes(module));
-    let (mut xs, mut xe, mut xa) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
-    run.preset
-        .plan()
-        .generate_keys(
-            module,
-            &run.sk_raw,
-            keys_layout,
-            &mut xs,
-            &mut xe,
-            &mut xa,
-            &mut scratch.arena(),
-        )
-        .unwrap();
+    toy_subring_keys(module, &run.preset, &run.sk_raw, &mut scratch.arena());
     assert!(
         BE::to_host_bytes(&scratch.data).iter().all(|&byte| byte == 0 || byte == 0xA5),
         "key generation left data in its scratch"
@@ -2580,21 +2577,25 @@ where
     assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
         module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &independent.keys, s)
     });
-    let refused = with_scratch::<BE, _>(0, |s| {
-        grouped.plan().generate_keys(
-            module,
-            &run.sk_raw,
-            independent.preset.keys_layout(),
-            &mut xs,
-            &mut xe,
-            &mut xa,
-            s,
-        )
-    });
-    assert!(matches!(
-        refused.err().unwrap().downcast_ref::<CKKSCompositionError>(),
-        Some(CKKSCompositionError::SecurityLevelNotMet { op: "generate_keys", .. })
-    ));
+    // Both grouping and a plaintext gap put the ephemeral secret below the table.
+    // Even an empty arena must report the missing bound before sampling the secret.
+    for plan in [grouped.plan(), subring_run.preset.plan()] {
+        let refused = with_scratch::<BE, _>(0, |s| {
+            plan.generate_keys(
+                module,
+                &run.sk_raw,
+                independent.preset.keys_layout(),
+                &mut xs,
+                &mut xe,
+                &mut xa,
+                s,
+            )
+        });
+        assert!(matches!(
+            refused.err().unwrap().downcast_ref::<CKKSCompositionError>(),
+            Some(CKKSCompositionError::SecurityLevelNotMet { op: "generate_keys", .. })
+        ));
+    }
 
     // A raise whose plan claims a gap without the rest of what a gap reads.
     let (mut res, mut a) = (
@@ -2688,8 +2689,8 @@ where
 }
 
 /// [`BootstrappingKeySet::prepare`](crate::layouts::BootstrappingKeySet::prepare) of `keys`, generated for
-/// `layout` with EvalMod on the CI ring, on an arena of exactly its query.
-fn prepare_keys_ci<BE>(
+/// `layout`, on an arena of exactly its query.
+fn prepare_preset_keys<BE>(
     module: &Module<BE>,
     keys: &crate::layouts::BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>,
     layout: &BootstrappingKeysLayout,

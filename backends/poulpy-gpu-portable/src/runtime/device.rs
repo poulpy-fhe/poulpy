@@ -74,7 +74,7 @@ impl NttGeometry {
     /// [`Self::GPU`] with 16 tiles at least on strided columns.
     ///
     /// Measured on an RTX 5090 (CUDA, CubeCL 0.11.3) with the replayed bootstrap
-    /// of `n16_d35_k685_p19_s2c_ffr_ci+pow2` at degree `2^16`: 28.2 ms, against
+    /// of the former CI preset with power-of-two keys at degree `2^16`: 28.2 ms, against
     /// 28.7 ms with 8 tiles; 32 tiles take 1.5 ms more.
     pub const CUDA: Self = Self {
         log_strided_tiles: 4,

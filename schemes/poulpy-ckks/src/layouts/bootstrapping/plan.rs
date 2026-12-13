@@ -768,8 +768,7 @@ impl BootstrappingPlan {
         &self.slots_to_coeffs
     }
 
-    /// The tested full CI geometry. With a fourfold secret gap the first two layers
-    /// fix the secret, leaving fifteen signed diagonals for the next three layers.
+    /// Splitting adds a rounding step. Use it only for the measured CI schedule and scales.
     pub(crate) fn splits_first_factor(&self) -> bool {
         let dft = &self.coeffs_to_slots;
         self.log_group_size == 2

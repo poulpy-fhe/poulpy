@@ -233,7 +233,8 @@ pub unsafe trait CKKSModUpFirstFactorImpl: Backend {
     /// encapsulation before any write, and after the dense-to-sparse switch it zeroes the coefficients of `src` off the
     /// multiples of `2^log_gap`, so the overflow of the raise stays in the subring. At 0 `src` keeps every coefficient.
     /// Evaluate `factor.prefix()`, when present, as a keyless sum and prepare its normalized result.
-    /// For each of `factor.groups()`, sum the terms before switching with the first rotation's key.
+    /// For each group in `factor.groups()` with more than one term, sum both columns and
+    /// normalize the sum at the small width. Switch each group once with its first rotation's key.
     #[expect(
         clippy::too_many_arguments,
         reason = "the raise takes its scale, the first factor and the gap beside its operands"

@@ -82,26 +82,12 @@ The presets run EvalMod at the least `d >= 28` for which every guard stays below
 - factored: each map is the DFT on period `k` in the factors of its schedule and the move between consecutive slots and the data slots in `placement_factors` factors of 0/1 masks, each factor a BSGS transform, the DFT factors on the giant steps of the schedule and the placement factors on a square-root one, unless `DFTPlan::with_optimal_bsgs` fits every factor's to its offsets, as the factored preset does. Every `SlotsToCoeffs` factor consumes the scale of its plan. The last `CoeffsToSlots` factor is quantized with shaping at `with_last_factor_log_delta` bits and the others plainly at the scale of its plan. Factored maps take at least `2^f` values for `f` factors. The first factor of a factored `CoeffsToSlots`, the DFT on period `k`, can run on the raise (`DFTPlan::with_first_factor_on_raise`), before the normalized trace, with which it commutes: it consumes no modulus, and its keys replace the return key of the raise. On 8 values of `U16_40` at `N = 2^11` (`test_ckks_bootstrap_replicated`), it measures 23.27 bits at least, against 22.85 for the factored maps alone.
 
 A packed EvalMod needs its two batches to fit the ring, `4kR <= N`, which `with_slot_layout` checks with the other settings the layout takes.
+Factoring trades levels and rotation keys for fewer diagonals.
 At `N = 2^16` and `k = 2^10`, the dense maps take 69 rotation keys at a raised width of 950 bits.
-The factored maps of `n16_d20_k763_p22_s2c_ffr_factored_subring` take 80 rotation keys at 1,148 bits for the same number of levels.
-
-The [full-slot CI split](bootstrapping.md#grouped-return-switches-at-full-capacity) depends on the rotation period of the ephemeral secret.
-Shaping changes the plaintext layout and the rounding of the data and guard slots.
-At `N = 65,536` and `k = 1,024`, the first five layers of the factored preset use rotations `0, 32, …, 992`.
-All 32 rotations are distinct modulo 8,192, so a secret of the form `u(X^4)` would give no grouping in this factor.
-The factored preset uses that secret to replace the normalized CoeffsToSlots trace rotations by 8,192 and 16,384.
-For the projection `P` retaining every fourth coefficient, `P(b + a·u(X^4)) = P(b) + P(a)·u(X^4)`.
-The raise selects those coefficients in both columns after the dense-to-sparse switch, while the ciphertext is still small.
-The first factor has period `k`, so it commutes with the projection.
-The remaining trace rotates by 1,024, 2,048 and 4,096.
-The packed EvalMod still uses the 16,384 rotation at 779 bits, down from 1,148 bits.
-The SlotsToCoeffs trace and the 32 first-factor switches are unchanged.
-
-The inbound switch at 51 bits takes nine 6-bit digits and eight auxiliary bits, reaching the 62-bit bound for a weight-32 secret at degree 16,384.
-Regenerate the evaluation keys and recompile the context when migrating from the earlier factored preset.
-Use `with_log_secret_gap(0)` to restore the full-degree secret and the complete trace.
-The two dense replicated presets keep their existing secrets and traces.
-
+The factored maps of `n16_d20_k763_p22_s2c_ffr_factored_subring` take 80 rotation keys at 1148 bits for the same number of levels.
+The 32 first-factor rotations are distinct on `u(X^4)`, so they still need 32 switches.
+Keeping every fourth coefficient in both columns after the inbound switch replaces the CoeffsToSlots trace rotations by 8,192 and 16,384 slots.
+Use `with_log_secret_gap(0)` to restore the full-degree secret and complete trace.
 `BootstrappingContextPrepared::compile` compiles the plan on a module of at least its degree `2^log_n`, which the bootstrap takes its ciphertexts at: the transforms through `ckks_dft_matrix_new` and the masked EvalMod constants through `ckks_eval_mod_compile`, as on the full layout.
 `BootstrappingPlan::galois_elements` lists the keys of the plan's traces, maps and packed rotation, and `key_widths` the `k` at which a bootstrapping uses each, its widest use, from the index-only replay of the transforms, which shares the generator's geometry. The entry check reads these `k`, `BootstrappingKeyPolicy::keys_layout` shapes keys from them with the digits of fewest rows under the caller's modulus bounds, and `generate_keys` generates them, from the plan or the compiled context.
 
@@ -130,10 +116,9 @@ The sparse-to-dense key covers the 57-bit lifted ModUp input, with a row offset 
 
 The logN14 and logN16 presets advertise 22 bits of precision on the data slots, and the logN15 preset advertises 21 bits.
 The precision test checks these floors on `U32_45` and, at logN15 and logN16, on `U8_40`.
-On the reference vector at radix 52, the logN16 preset measures 22.94 bits at `k = 2^8` and 22.34 bits at `k = 2^10` on `U32_45`.
-On `U64_60` it measures 22.66 bits at `k = 2^10` with unpacked EvalMod.
-These measurements cover a subset of the admitted layouts.
-The dense comparison preset `n16_d20_k673_p22_s2c` keeps the full-degree ephemeral secret and the same number of levels, measuring 23.02 and 22.98 bits on those two `U32_45` batches.
+On the rows of `replicated_presets`, with its own keys, the logN16 preset measures 22.94 bits at `k = 2^8` and 22.34 bits at `k = 2^10`, against 23.02 and 22.98 bits with dense maps. The test covers these rows with offset and offset-free return keys where present, and `U8_40` at `k = 64`.
+The dense rows of `replicated_presets`, `n16_d20_k673_p22_s2c` in the test suite, keep the levels of the logN16 preset and advertise 22 bits, measured at 22.98.
+Replicated presets accept changes to the radix, key digits and output `k`, and the factored preset also accepts `with_log_secret_gap`.
 
 With `U8_40`, EvalMod at `2^34` raises the modulus by 48 bits, and the logN14 preset refuses it, its keys over the modulus bound:
 

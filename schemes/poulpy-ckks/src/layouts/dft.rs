@@ -1413,8 +1413,9 @@ impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
 }
 
 impl<BE: Backend, Dir, Fmt, P> DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>> {
-    /// Remove the matrices evaluated outside the DFT. Restore the logical schedule so that
-    /// the two passes on the raise consume no extra level and leave the paid factors unchanged.
+    /// The first factor when `first` asks for it, and the matrix of the factors left once it and, when `last` asks for
+    /// it, the last one are taken out: the factors a bootstrap evaluates outside the matrix.
+    /// Both passes of a split raise count as one logical factor.
     pub(crate) fn split_off(
         self,
         logical: &DFTPlan,

@@ -33,7 +33,7 @@ use crate::{
         dft::{charge_factor_keys, charge_key, trace_galois_element},
         slots::{OneCoeffs, one_coeffs},
     },
-    presets::first_factor::{first_factor_small_bits, first_factor_work},
+    presets::first_factor::{first_factor_raise_bits, first_factor_work},
     shaping::product_depth,
 };
 
@@ -1379,7 +1379,15 @@ where
         }
     }
     let small = small_limbs(op, base2k, k_large, &key_layout)?;
-    let needed = first_factor_small_bits(base2k, log_n, k_large, raised, growth) + log_group_size;
+    let needed = first_factor_raise_bits(
+        base2k,
+        log_n,
+        k_large,
+        raised,
+        growth,
+        log_group_size,
+        factor.prefix().is_some(),
+    );
     ckks_ensure_operand!(
         op,
         needed <= small * base2k,

@@ -51,7 +51,7 @@
 //! [`CKKSCompositionError::SecurityLevelNotMet`]. The values are estimates against
 //! the attacks of the estimators rlwe-params runs, not proofs.
 //!
-//! For a grouped raise or a replicated trace projection, key generation also checks the inbound key under the ephemeral secret.
+//! For any nonzero secret gap, key generation also checks the inbound key under the ephemeral secret.
 //! A caller drawing another dense secret validates the preset under it,
 //! `preset.validate_security_128(&sk)`: a ternary
 //! secret of weight 192 at `N = 2^16` is bounded below the keys of the logN16
@@ -375,7 +375,7 @@ impl BootstrappingPreset {
         build("with_base2k", PresetSpec { base2k, ..self.spec })
     }
 
-    /// Rebuild with settings available only on full slots. Shared settings use `build` directly.
+    /// Rebuild with settings available only on full slots.
     fn rederive(&self, op: &'static str, spec: PresetSpec) -> Result<Self> {
         ensure!(
             self.spec.slot_layout == SlotLayout::Full,
@@ -558,6 +558,8 @@ impl BootstrappingPreset {
     /// raise's input.
     ///
     /// Fails on a C2S-first preset, which has no such place.
+    /// If the CI subring preset's inbound key exceeds its bound, call
+    /// `with_log_secret_gap(1)?` or `with_log_secret_gap(0)?` first.
     pub fn with_input_headroom(&self, bits: usize) -> Result<Self> {
         ensure!(
             self.spec.pipeline == BootstrappingPipeline::S2CFirst,
@@ -573,10 +575,8 @@ impl BootstrappingPreset {
         )
     }
 
-    /// Re-derives a preset with grouped return switches on full slots or a projected CoeffsToSlots
-    /// trace on factored replicated slots. Zero restores the full-degree ephemeral secret.
-    /// The dense-to-sparse key takes the 128-bit bound of degree `N >> log_secret_gap`.
-    /// See [`BootstrappingPlan::with_log_secret_gap`].
+    /// Re-derives the preset with [`BootstrappingPlan::with_log_secret_gap`], fitting the inbound key
+    /// to the 128-bit bound at degree `N >> log_secret_gap`.
     pub fn with_log_secret_gap(&self, log_secret_gap: usize) -> Result<Self> {
         build(
             "with_log_secret_gap",
@@ -618,6 +618,8 @@ impl BootstrappingPreset {
     /// dense secret of that degree and the sparse secret of the subring of its gap, to whose modulus bounds at the
     /// preset's level every key is re-fitted. Fails when the level has no bound for a secret at that degree, or when the
     /// preset's widths exceed the bounds, so a preset this narrows must be narrow by then.
+    /// Before shrinking the CI subring preset to `log_n = 15`, call `with_log_secret_gap(1)?`
+    /// or `with_log_secret_gap(0)?` to fit the inbound key. The dense keys must also fit the new degree.
     pub fn with_log_n(
         &self,
         log_n: usize,
@@ -1078,15 +1080,15 @@ pub(crate) fn insecure_n11_d35_k100_p17_c2s() -> Result<BootstrappingPreset> {
     )
 }
 
-/// Full-slot S2C-first bootstrap with 685-bit outputs, 15 usable levels and at least 19 bits
-/// of precision on the reference vector. The raise applies two keyless CoeffsToSlots
-/// layers with four diagonals, then three layers with fifteen diagonals and eight
-/// return keys. Three factors of 3, 3 and 4 layers follow.
-/// EvalMod runs once on the conjugate-invariant ring with 84 bits of conversions.
-/// The raised width is 1383 bits at the unchanged radix of 52.
+/// [`n16_d35_k733_p20_s2c`] tuned for speed: 685-bit ciphertexts with at least
+/// 19 bits of precision (19.5 measured, the minimum over the slots), 15 usable levels. The first CoeffsToSlots factor is
+/// applied by the raise, three factors of 3, 3 and 4 layers follow, EvalMod runs once
+/// on the conjugate-invariant ring ([`EvalModRing::ConjugateInvariant`], 84 bits
+/// of conversions), and SlotsToCoeffs has four factors. The raised width is 1383 bits.
 ///
-/// The weight-32 ephemeral secret lives in degree `2^14`. Its 62-bit inbound switch uses
-/// eight 6-bit digits with a 14-bit guard. Regenerate evaluation keys for this schedule.
+/// The split uses 19 products and eight switches for `u(X^4)` at CoeffsToSlots scaling `1/16` and `log_delta = 48`.
+/// Changing the CoeffsToSlots scale or EvalMod interval restores a merged pass with 32 products
+/// and eight switches. Measure precision again after deriving a preset.
 pub fn n16_d35_k685_p19_s2c_ffr_ci_subring() -> Result<BootstrappingPreset> {
     build(
         "n16_d35_k685_p19_s2c_ffr_ci_subring",
@@ -1159,11 +1161,9 @@ pub fn n15_d20_k389_p21_s2c(layout: ReplicatedLayout) -> Result<BootstrappingPre
 /// is factored into two DFT factors and two placement factors, the `SlotsToCoeffs` diagonals at `2^30` and the inner
 /// `CoeffsToSlots` ones at `2^54`, the first `CoeffsToSlots` factor on the raise, whose keys replace the return key, for
 /// batches of `2^4` to `2^10` values with `R = 16`. The input and raised widths are 153 and 1148 bits, 1196 on `U8_40`.
-/// The weight-32 ephemeral secret is `u(X^4)`. Projecting both columns at the raise replaces the top two levels
-/// of the CoeffsToSlots trace without changing the batch or the placement factors. At radix 52 the inbound key
-/// uses nine 6-bit digits and eight auxiliary bits, meeting the 62-bit bound at degree 16,384.
-/// On the reference test vector the minimum measured precision is 22.34 bits on 1,024 values of `U32_45`
-/// and 23.03 bits on 64 values of `U8_40`. The precision tests cover a subset of admitted layouts.
+/// The ephemeral secret `u(X^4)` lets the raise project the two highest CoeffsToSlots trace levels.
+/// It measures 22.34 bits at least, on `2^10` values of `U32_45` (23.03 on 64 values of `U8_40`).
+/// The precision tests cover a subset of admitted layouts.
 ///
 /// # Errors
 ///
@@ -1744,11 +1744,18 @@ mod tests {
         );
         assert_eq!(key_shapes([&keys.tensor_key]), [(416, 3)]);
         assert!(keys.tensor_key.gglwe_layout().max_input_k().as_usize() >= 1248);
+        // A 54-bit lift and 21 guard bits, then 22 bits per product and 2 and 1 bits for the sums.
+        assert_eq!(
+            preset
+                .plan()
+                .first_factor_raise_bits(52, 16, preset.bootstrap_k(), preset.log_modulus()),
+            122
+        );
         // The first factor's keys: one row each, below the raised width.
         let first = keys.first_factor_key.unwrap();
         assert_eq!(
             (first.k_digit.as_usize(), first.dnum.as_usize(), first.k_offset.as_usize()),
-            (104, 1, 1300)
+            (156, 1, 1248)
         );
         // The trace key switches the raised CoeffsToSlots output, the embed key the EvalMod output.
         let (trace, embed) = keys.conversion_keys.unwrap();
@@ -2008,7 +2015,7 @@ mod tests {
             (6, 8, 14)
         );
         assert_eq!(key_set_bytes(&base).iter().sum::<usize>() >> 20, 5090);
-        assert_eq!(key_set_bytes(&grouped).iter().sum::<usize>() >> 20, 4383);
+        assert_eq!(key_set_bytes(&grouped).iter().sum::<usize>() >> 20, 4391);
         let short = grouped
             .with_first_factor_on_raise(&[(3, 1), (3, 2048), (3, 256), (3, 32), (3, 4)])
             .unwrap();
@@ -2021,6 +2028,23 @@ mod tests {
         assert_eq!(previous.plan().first_factor_galois(16).len(), reps.len());
         assert_eq!(previous.bootstrap_k() - grouped.bootstrap_k(), 48);
         assert_eq!(key_set_bytes(&previous).iter().sum::<usize>() >> 20, 5351);
+    }
+
+    #[test]
+    fn split_raise_falls_back_when_the_first_factor_scaling_changes() {
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
+        let depths = |p: &BootstrappingPreset| p.plan().c2s_for_compilation().schedule().depths();
+        assert_eq!(depths(&preset), [2, 3, 3, 3, 4]);
+        let mut scales = preset.scales();
+        scales.c2s_log_delta = 47;
+        for merged in [
+            preset.with_scales(scales).unwrap(),
+            preset.with_eval_mod_polynomial(8, 30, 3).unwrap(),
+        ] {
+            assert_eq!(depths(&merged), [5, 3, 3, 4]);
+            assert_eq!(merged.plan().first_factor_galois(16).len(), 8);
+            assert_eq!(merged.log2_precision(), None);
+        }
     }
 
     #[test]
@@ -2337,8 +2361,8 @@ mod tests {
         // The product by `u` no longer takes its 46 bits.
         assert_eq!((folded.input_k(), folded.output_k(), folded.bootstrap_k()), (160, 685, 1337));
         assert_eq!(folded.plan().eval_mod_ring().consumed_bits(), 38);
-        // The rotation keys follow the narrower raised width: 3599 MiB against 4383.
-        assert_eq!(key_set_bytes(&folded).map(|bytes| bytes >> 20), [2976, 99, 16, 248, 260]);
+        // The rotation keys follow the narrower raised width: 3607 MiB against 4391.
+        assert_eq!(key_set_bytes(&folded).map(|bytes| bytes >> 20), [2976, 99, 16, 256, 260]);
     }
 
     #[test]
@@ -2349,7 +2373,7 @@ mod tests {
         // Fewer keys per paid factor: 20 rotation keys against 36, 2336 MiB against 3768,
         // every width unchanged.
         assert_eq!((count(&preset), count(&powers)), (36, 20));
-        assert_eq!(key_set_bytes(&powers).map(|bytes| bytes >> 20), [2336, 99, 16, 240, 260]);
+        assert_eq!(key_set_bytes(&powers).map(|bytes| bytes >> 20), [2336, 99, 16, 248, 260]);
         assert_eq!((powers.input_k(), powers.output_k(), powers.bootstrap_k()), (160, 685, 1383));
     }
 
@@ -2362,9 +2386,9 @@ mod tests {
         // Rotation keys with conjugation, the tensor key and the encapsulation keys: 7092 MiB.
         assert_eq!(key_set_bytes(&n16_d35_k733_p20_s2c().unwrap()).map(mib), [6961, 99, 32, 0, 0]);
         // 36 rotation keys and no conjugation, the CI tensor key, the dense-to-sparse key,
-        // eight first-factor keys and the trace and embed keys of degree 2N: 4383 MiB.
+        // eight first-factor keys and the trace and embed keys of degree 2N: 4391 MiB.
         let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
-        assert_eq!(key_set_bytes(&preset).map(mib), [3768, 99, 16, 240, 260]);
+        assert_eq!(key_set_bytes(&preset).map(mib), [3768, 99, 16, 248, 260]);
         // The five-factor comparison uses the full-degree secret with an ordinary return switch.
         let without = build(
             "test",

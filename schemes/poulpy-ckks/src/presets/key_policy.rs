@@ -7,7 +7,7 @@ use poulpy_core::layouts::{Base2K, Degree, GGLWELayout, GLWESwitchingKeyLayout, 
 
 use crate::{
     layouts::{BootstrappingKeysLayout, BootstrappingPlan, EncapsulationKeysLayout},
-    presets::first_factor::{first_factor_diagonal_growth, first_factor_small_bits, first_factor_work},
+    presets::first_factor::first_factor_work,
 };
 
 /// Bits a key keeps between its modulus and the input plus one digit.
@@ -126,7 +126,6 @@ impl BootstrappingKeyPolicy {
     fn dense_to_sparse_k_digit(&self, input_k: usize, limit: usize, grouped: bool) -> usize {
         let whole = self.dense_to_sparse_dsize * self.base2k;
         if self.dense_to_sparse_dsize == 1 && !self.key_fits(input_k, whole, limit) {
-            // On a grouped raise prefer a digit contribution of at most four input units RMS.
             // With sigma/sqrt(12) <= 1, sqrt(N * rows) / 2^spare <= 4 suffices. The convolution
             // still spans N, even though the modulus bound is that of the smaller secret.
             if grouped
@@ -186,9 +185,8 @@ impl BootstrappingKeyPolicy {
     }
 
     /// Layout of the keys of a first CoeffsToSlots factor applied by the raise:
-    /// each switches a diagonal's term, the raised ciphertext with the guard of
-    /// the working width ([`first_factor_work`]) below it and the growth of a
-    /// product above it ([`first_factor_small_bits`]), so its rows sit under that
+    /// each switches a group sum, with the guard of the working width below the
+    /// lift and the growth of all products and sums above it. Its rows sit under that
     /// many whole limbs and end at the working width. The digits are those of the
     /// key of fewest rows for that input, under the modulus bound less the offset.
     fn first_factor_key_layout(
@@ -199,9 +197,7 @@ impl BootstrappingKeyPolicy {
         limit: usize,
     ) -> Result<GLWESwitchingKeyLayout> {
         let (work, _) = first_factor_work(self.base2k, bootstrap_k);
-        let raised = plan.raised_window(log_modulus);
-        let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta());
-        let bits = first_factor_small_bits(self.base2k, self.log_n, bootstrap_k, raised, growth) + plan.log_group_size();
+        let bits = plan.first_factor_raise_bits(self.base2k, self.log_n, bootstrap_k, log_modulus);
         let small = bits.div_ceil(self.base2k);
         ensure!(
             small < work,
