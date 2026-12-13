@@ -37,7 +37,7 @@ use crate::runtime::{GpuRuntime, Label, launch};
 /// sets for its device.
 ///
 /// Measured on an Apple M5 Pro (Metal through wgpu, CubeCL 0.11.3) with the
-/// bootstrap of `n16_d35_k685_p19_s2c_ffr_ci+pow2`: steps 4, 8 and 16 take 267
+/// bootstrap of the former CI preset with power-of-two keys: steps 4, 8 and 16 take 267
 /// to 280 ms, within the drift between three alternating rounds.
 pub(crate) const CAPACITY_STEP: usize = 8;
 

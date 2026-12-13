@@ -3276,6 +3276,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
  "rand 0.10.3",
@@ -3406,6 +3407,17 @@ dependencies = [
  "poulpy-cpu-portable",
  "poulpy-hal",
  "rayon",
+]
+
+[[package]]
+name = "poulpy-gbfv"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "dashu-int",
+ "poulpy-core",
+ "poulpy-hal",
+ "sha2",
 ]
 
 [[package]]

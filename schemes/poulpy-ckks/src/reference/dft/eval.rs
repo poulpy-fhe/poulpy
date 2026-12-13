@@ -111,7 +111,7 @@ where
             };
             // The keys of the raise are sized from the `k` of its factor, whose limbs it keeps.
             let coeffs_meta = CoeffsMeta {
-                fewest_limbs: coeffs_meta.fewest_limbs && !(i == 0 && plan.first_factor_on_raise()),
+                fewest_limbs: coeffs_meta.fewest_limbs && !(i <= usize::from(plan.split_raise) && plan.first_factor_on_raise()),
                 ..coeffs_meta
             };
             ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(

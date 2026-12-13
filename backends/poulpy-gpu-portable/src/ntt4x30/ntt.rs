@@ -422,7 +422,7 @@ fn tile_pass<S: Int>(
     // A launch that loads coefficients: the workgroups of the four planes of
     // a limb take the same columns in turn. Measured on an Apple M5 Pro (Metal
     // through wgpu, CubeCL 0.11.3) with the replayed bootstrap of
-    // `n16_d35_k685_p19_s2c_ffr_ci+pow2`: 1.3 ms less; unchanged on an RTX 5090
+    // the former CI preset with power-of-two keys. It saved 1.3 ms on Metal and none on an RTX 5090
     // (CUDA).
     if comptime!(source != SOURCE_RESIDUES && rest >= lw) {
         let cube = CUBE_POS;

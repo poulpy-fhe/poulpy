@@ -6,7 +6,8 @@
 //! consumes no modulus when it runs before any switch
 //! ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise)).
 //! Each diagonal's term is rotated with no key, which leaves it under the
-//! rotated raise secret, then switched to the dense secret by its own key, a
+//! rotated raise secret. Terms under the same secret are summed before
+//! switching to the dense secret with a shared key, a
 //! switching key whose rows sit `k_offset` bits lower
 //! ([`poulpy_core::layouts::GGLWEInfos::k_offset`]): the switch reads the term's
 //! digits as balanced integers and lowers them to the bottom of the raised
@@ -16,11 +17,11 @@
 //! sparse one, and these switches replace the sparse-to-dense one.
 
 use poulpy_core::{
-    GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
+    GLWEAdd, GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
     ScratchArenaTakeGLWE, gglwe_product_accumulation_output_size, glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes,
     layouts::{
-        GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, LinearTransformation,
-        Rank, galois_at, galois_is_identity, prepared::GGLWEPreparedToBackendRef,
+        GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, galois_at,
+        galois_is_identity, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -35,8 +36,8 @@ use poulpy_hal::{
 use crate::{
     CKKSCtBounds, CKKSResult as Result, GLWEPlaintextMeta, Scale, SetCKKSInfos, ckks_ensure_operand,
     layouts::{
-        BootstrappingLinearKeys, CKKSRightOperandPrepared,
-        validation::{FirstFactorRaise, check_first_factor_raise, first_factor_key, small_limbs},
+        BootstrappingLinearKeys, CKKSRightOperandPrepared, ModRaiseFirstFactor, ModRaisePlan,
+        validation::{FirstFactorRaise, check_first_factor_raise, ensure_encapsulation, first_factor_key, small_limbs},
     },
     presets::first_factor::first_factor_work,
 };
@@ -87,15 +88,16 @@ fn diagonal_limbs<P: IntPolyInfos>(diagonal: &P, base2k: usize) -> usize {
 pub trait CKKSModUpFirstFactorReference<BE: Backend> {
     fn ckks_mod_up_first_factor_tmp_bytes_reference<Dst, Src, D2S, K>(
         &self,
-        log_gap: usize,
+        raise: &ModRaisePlan,
         dst_infos: &Dst,
         src_infos: &Src,
-        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+        factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
         d2s_infos: Option<&D2S>,
         key_infos: &K,
     ) -> usize
     where
-        Module<BE>: GLWEKeyswitch<BE>
+        Module<BE>: GLWECopy<BE>
+            + GLWEKeyswitch<BE>
             + GLWEMulPreparedPlainSum<BE>
             + GLWEShift<BE>
             + GLWENormalize<BE>
@@ -117,15 +119,16 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
     fn ckks_mod_up_first_factor_reference<Dst, Src, K>(
         &self,
         scale_up: usize,
-        log_gap: usize,
+        raise: &ModRaisePlan,
         dst: &mut Dst,
         src: &mut Src,
-        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+        factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
         keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Module<BE>: GLWECopy<BE>
+        Module<BE>: GLWEAdd<BE>
+            + GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
             + GLWESwitchDegree<BE>
@@ -147,15 +150,16 @@ pub trait CKKSModUpFirstFactorReference<BE: Backend> {
 impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
     fn ckks_mod_up_first_factor_tmp_bytes_reference<Dst, Src, D2S, K>(
         &self,
-        log_gap: usize,
+        raise: &ModRaisePlan,
         dst_infos: &Dst,
         src_infos: &Src,
-        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+        factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
         d2s_infos: Option<&D2S>,
         key_infos: &K,
     ) -> usize
     where
-        Module<BE>: GLWEKeyswitch<BE>
+        Module<BE>: GLWECopy<BE>
+            + GLWEKeyswitch<BE>
             + GLWEMulPreparedPlainSum<BE>
             + GLWEShift<BE>
             + GLWENormalize<BE>
@@ -170,21 +174,22 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         D2S: GGLWEInfos,
         K: GGLWEInfos,
     {
-        ckks_mod_up_first_factor_tmp_bytes_reference(self, log_gap, dst_infos, src_infos, factor, d2s_infos, key_infos)
+        ckks_mod_up_first_factor_tmp_bytes_reference(self, raise, dst_infos, src_infos, factor, d2s_infos, key_infos)
     }
 
     fn ckks_mod_up_first_factor_reference<Dst, Src, K>(
         &self,
         scale_up: usize,
-        log_gap: usize,
+        raise: &ModRaisePlan,
         dst: &mut Dst,
         src: &mut Src,
-        factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+        factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
         keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
-        Module<BE>: GLWECopy<BE>
+        Module<BE>: GLWEAdd<BE>
+            + GLWECopy<BE>
             + GLWEShift<BE>
             + GLWEKeyswitch<BE>
             + GLWESwitchDegree<BE>
@@ -202,7 +207,7 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
         Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
         Src: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
     {
-        ckks_mod_up_first_factor_reference(self, scale_up, log_gap, dst, src, factor, keys, scratch)
+        ckks_mod_up_first_factor_reference(self, scale_up, raise, dst, src, factor, keys, scratch)
     }
 }
 
@@ -211,16 +216,17 @@ impl<BE: Backend> CKKSModUpFirstFactorReference<BE> for Module<BE> {
 /// first-factor keys.
 pub fn ckks_mod_up_first_factor_tmp_bytes_reference<BE, Dst, Src, D2S, K>(
     module: &Module<BE>,
-    log_gap: usize,
+    raise: &ModRaisePlan,
     dst_infos: &Dst,
     src_infos: &Src,
-    factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+    factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
     d2s_infos: Option<&D2S>,
     key_infos: &K,
 ) -> usize
 where
     BE: Backend,
-    Module<BE>: GLWEKeyswitch<BE>
+    Module<BE>: GLWECopy<BE>
+        + GLWEKeyswitch<BE>
         + GLWEMulPreparedPlainSum<BE>
         + GLWEShift<BE>
         + GLWENormalize<BE>
@@ -235,17 +241,17 @@ where
     D2S: GGLWEInfos,
     K: GGLWEInfos,
 {
-    let Some(diagonal) = factor.first_diagonal_plaintext() else {
+    let Some(diagonal) = factor.switching().first_diagonal_plaintext() else {
         return 0;
     };
     let base2k = dst_infos.base2k().as_usize();
     let k_large = dst_infos.k().as_usize();
     let d2s = d2s_infos
         .map_or(0, |key| module.glwe_keyswitch_tmp_bytes(src_infos, src_infos, key))
-        .max(if log_gap == 0 {
+        .max(if raise.log_gap == 0 {
             0
         } else {
-            BE::scratch_aligned(module.glwe_bytes_of_from_infos(&subring_layout(src_infos, log_gap)))
+            BE::scratch_aligned(module.glwe_bytes_of_from_infos(&subring_layout(src_infos, raise.log_gap)))
         });
     // A key that does not fit the raise makes it fail before it takes more.
     let Ok(small) = small_limbs("ckks_mod_raise", base2k, k_large, key_infos) else {
@@ -257,7 +263,7 @@ where
         &layout(dst_infos, k_large.div_ceil(base2k)),
         &small_layout,
         key_infos,
-        factor.giant_steps.len(),
+        factor.groups().count(),
         0,
     );
     let carved = 3 * BE::scratch_aligned(BE::vec_znx_bytes_of(n, 2, small))
@@ -269,6 +275,9 @@ where
     let product = module.glwe_mul_prepared_plain_sum_tmp_bytes(&small_layout, small, diagonal_size);
     let ops = glwe_left_operand_prepare_tmp_bytes(module, small, &small_layout)
         .max(product)
+        .max(module.glwe_copy_tmp_bytes(&small_layout, src_infos))
+        .max(module.glwe_copy_tmp_bytes(&small_layout, &small_layout))
+        .max(module.glwe_normalize_tmp_bytes())
         .max(module.glwe_keyswitch_dft_add_tmp_bytes(acc_size, &small_layout, key_infos))
         .max(module.glwe_shift_tmp_bytes(small))
         .max(module.vec_znx_normalize_tmp_bytes())
@@ -282,8 +291,8 @@ where
 ///
 /// `factor` holds one giant step per diagonal, the diagonal rotated back by
 /// its own index and no baby step. `keys` gives the dense-to-sparse key under
-/// encapsulation and one first-factor key per diagonal, all of one layout.
-/// `log_gap` is that of the plan: the sparse secret lies in the subring and the raise reads that subring only.
+/// encapsulation and one first-factor key per rotation group, all of one layout.
+/// A plaintext gap or a replicated trace projection selects the coefficients in the subring.
 #[expect(
     clippy::too_many_arguments,
     reason = "the raise takes its scale, the first factor and the gap beside its operands"
@@ -291,16 +300,17 @@ where
 pub fn ckks_mod_up_first_factor_reference<BE, Dst, Src, K>(
     module: &Module<BE>,
     scale_up: usize,
-    log_gap: usize,
+    raise: &ModRaisePlan,
     dst: &mut Dst,
     src: &mut Src,
-    factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+    factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
     keys: &K,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
     BE: Backend,
-    Module<BE>: GLWECopy<BE>
+    Module<BE>: GLWEAdd<BE>
+        + GLWECopy<BE>
         + GLWEShift<BE>
         + GLWEKeyswitch<BE>
         + GLWESwitchDegree<BE>
@@ -329,9 +339,10 @@ where
     );
     ckks_ensure_operand!(
         OP,
-        log_gap == 0 || keys.encapsulation_keys().is_some(),
+        (raise.log_gap == 0 && raise.log_group_size == 0) || keys.encapsulation_keys().is_some(),
         "a gap needs the sparse secret of the subring"
     );
+    ensure_encapsulation(OP, keys, raise)?;
     // The dense-to-sparse switch leaves `src.k()` as it is: every check runs
     // before any work.
     let k_small: usize = src.k().as_usize();
@@ -345,24 +356,16 @@ where
         key_layout,
         small,
         growth,
-    } = check_first_factor_raise(
-        OP,
-        base2k,
-        dst.n().as_usize().ilog2() as usize,
-        k_large,
-        k_small + scale_up,
-        factor,
-        keys,
-    )?;
+    } = check_first_factor_raise(OP, dst, k_small + scale_up, raise.log_group_size, factor, keys)?;
 
     // The raise runs under the sparse secret when the keys encapsulate it.
     if let Some((dense_to_sparse, _)) = keys.encapsulation_keys() {
         module.glwe_keyswitch_assign(src, &dense_to_sparse.to_backend_ref(), scratch);
     }
     // A secret of `Z[X^g]` decrypts the multiples of `g` on their own: dropping the rest keeps the overflow in the subring.
-    if log_gap > 0 {
+    if raise.log_gap > 0 {
         let scratch = scratch.borrow();
-        let (mut subring, _) = scratch.take_glwe_scratch(&subring_layout(&*src, log_gap));
+        let (mut subring, _) = scratch.take_glwe_scratch(&subring_layout(&*src, raise.log_gap));
         module.glwe_switch_degree(&mut subring, &*src);
         module.glwe_switch_degree(src, &subring);
     }
@@ -381,7 +384,7 @@ where
         &layout(dst, k_large.div_ceil(base2k)),
         &small_layout,
         &key_layout,
-        factor.giant_steps.len(),
+        factor.groups().count(),
         0,
     );
     let n = dst.n().as_usize();
@@ -405,35 +408,65 @@ where
             &mut raised,
             &mut scratch.borrow(),
         );
-        // Every diagonal multiplies the same ciphertext: it is prepared once.
+        // The diagonals of a pass multiply the same prepared ciphertext.
         glwe_left_operand_prepare(module, &mut raised_prepared, &raised, small * base2k, &mut scratch.borrow());
 
-        for (index, giant) in factor.giant_steps.iter().enumerate() {
-            // Product and division by the diagonal's scale, at the same width.
-            let diagonal = &giant.diagonals[0].plaintext;
-            module.glwe_mul_prepared_plain_sum(
-                growth,
-                &mut product,
-                &[&raised_prepared],
-                small,
-                &[diagonal],
-                diagonal_limbs(diagonal, base2k),
-                &[1],
-                base2k.into(),
-                &mut scratch.borrow(),
-            );
+        // Preparation has consumed the raised coefficients. Reuse their storage for a group sum.
+        let mut grouped = raised;
+        let prefix = factor.prefix().map(|pass| (None, pass.giant_steps.as_slice()));
+        let switches = factor.groups().enumerate().map(|(i, group)| (Some(i), group));
+        for (index, group) in prefix.into_iter().chain(switches) {
+            for (i, giant) in group.iter().enumerate() {
+                // Product and division by the diagonal's scale, at the same width.
+                let diagonal = &giant.diagonals[0].plaintext;
+                module.glwe_mul_prepared_plain_sum(
+                    growth,
+                    &mut product,
+                    &[&raised_prepared],
+                    small,
+                    &[diagonal],
+                    diagonal_limbs(diagonal, base2k),
+                    &[1],
+                    base2k.into(),
+                    &mut scratch.borrow(),
+                );
 
-            // The rotation needs no key before the switch.
-            let term = if galois_is_identity(giant.galois) {
+                // The rotation needs no key before the switch.
+                let term = if galois_is_identity(giant.galois) {
+                    &product
+                } else {
+                    glwe_automorphism_keyless(module, &mut rotated, galois_at(giant.galois, order), &product);
+                    &rotated
+                };
+
+                if group.len() > 1 {
+                    if i == 0 {
+                        module.glwe_copy(&mut grouped, term, &mut scratch.borrow());
+                    } else {
+                        module.glwe_add_assign(&mut grouped, term);
+                    }
+                }
+            }
+            let representative = group[0].galois;
+            let term = if group.len() > 1 {
+                module.glwe_normalize_assign(&mut grouped, &mut scratch.borrow());
+                &grouped
+            } else if galois_is_identity(representative) {
                 &product
             } else {
-                glwe_automorphism_keyless(module, &mut rotated, galois_at(giant.galois, order), &product);
                 &rotated
+            };
+
+            let Some(index) = index else {
+                // All rotations of the prefix fix the secret. Stay at the small width,
+                // preserving the lifted wrap, and reuse the preparation buffer.
+                glwe_left_operand_prepare(module, &mut raised_prepared, term, small * base2k, &mut scratch.borrow());
+                continue;
             };
 
             // The masked part of the switch joins the others in the transform domain;
             // the bodies are summed limb by limb, their integer part kept.
-            let key = first_factor_key(OP, keys, giant.galois)?.to_backend_ref();
+            let key = first_factor_key(OP, keys, representative)?.to_backend_ref();
             let term_ref = term.to_backend_ref();
             if index == 0 {
                 module.glwe_keyswitch_dft(&mut acc.to_backend_mut(), term, &key, &mut scratch.borrow());

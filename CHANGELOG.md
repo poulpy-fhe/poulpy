@@ -175,6 +175,17 @@
 
 ### `poulpy-ckks`
 
+- **Breaking:** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
+  Regenerate evaluation keys and recompile contexts for both presets.
+- `BootstrappingPlan::with_log_subring_gap` and `BootstrappingPreset::with_log_subring_gap` group return switches on full slots and project trace levels on factored replicated slots.
+  Presets check the inbound key at the subring degree. For custom layouts, call `layout.validate_security_128(plan.secrets(dense))` before key generation.
+- `BootstrappingPlan::with_split_first_factor` and `BootstrappingPreset::with_split_first_factor` select a keyless prefix on a grouped raise. The CI subring preset enables it.
+- **Breaking:** Custom key sources must implement `BootstrappingLinearKeys::log_secret_gap` with the gap used for key generation.
+  `EncapsulationKeys` now carries that gap with the switches. Use `dense_to_sparse` and `sparse_to_dense` in place of tuple fields `.0` and `.1`.
+  Obtain encapsulation keys through `BootstrappingPlan::alloc_keys` or `generate_keys`. Without encapsulation the gap is zero.
+- **Breaking, format:** Regenerate serialized bootstrapping keys that combine sparse encapsulation with a first factor on the raise. Older bundles lack the secret gap required to check them against the plan.
+- **Breaking:** Both `CKKSModUpFirstFactorImpl` hooks and their reference implementations take `&ModRaisePlan` in place of `log_gap`.
+  The hooks, `CKKSModRaiseInfos::first_factor` and `BootstrappingContextPrepared::coeffs_to_slots_first_factor` use `ModRaiseFirstFactor`. The reference implementation uses `GLWECopy` for scratch sizing and `GLWEAdd` to sum each group.
 - **Performance:** `ckks_dot_product` and `ckks_dot_product_prepared` sum their pairs in the transform domain whatever `cnv_offset` is, as soon as core can (rank 1 and one `base2k`). Below one limb, operands narrower than a limb into a destination that keeps the whole product, they formed each pair's tensor in the coefficient domain before the sum: 3.7 times slower at 512 pairs of `n = 2^15` on `NTT4x30Portable`, about 10 times on `NTT4x30Cuda`. The output is bit-identical.
 
 ### `poulpy-gpu-portable`

@@ -8,7 +8,7 @@
 //! - a **conjugation key** (Galois element `−1`) for the split `CoeffsToSlots`;
 //! - a **tensor (relinearization) key** for EvalMod's `ct×ct` squaring, on the ring
 //!   the plan runs EvalMod on;
-//! - optionally, one **first-factor key** per diagonal of the first
+//! - optionally, one **first-factor key** per distinct rotation of the raise secret in the first
 //!   `CoeffsToSlots` factor, when the plan leaves that factor to the modulus
 //!   raise ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise));
 //! - optionally, the **sparse-secret encapsulation** key-switching keys
@@ -95,6 +95,10 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     /// The prepared key-switching key type for sparse-secret encapsulation.
     type SwitchingKey: GGLWEPreparedToBackendRef<BE> + GGLWEInfos;
 
+    /// Logarithmic gap of the secret used to generate the encapsulation and return keys.
+    /// Report zero for a full-degree secret or no encapsulation. Extra return keys are allowed.
+    fn log_secret_gap(&self) -> usize;
+
     /// Sparse-secret encapsulation keys `(denseToSparse, sparseToDense)`, or
     /// `None` when the trick is disabled. There is no `sparseToDense` key when
     /// the first `CoeffsToSlots` factor is applied on the raise, whose keys
@@ -104,7 +108,8 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     /// Key of the diagonal of Galois element `galois` (see [`poulpy_core::layouts::galois_parts`]) of a
     /// first `CoeffsToSlots` factor left to the modulus raise: a switching key with a
     /// row offset from the rotated raise secret to the dense one (see
-    /// [`BootstrappingKeysLayout::first_factor_key`]). None by default.
+    /// [`BootstrappingKeysLayout::first_factor_key`]). A grouped raise requests only the representatives
+    /// in [`BootstrappingPlan::first_factor_galois`]. None by default.
     fn first_factor_key(&self, _galois: i64) -> Option<&Self::SwitchingKey> {
         None
     }
@@ -145,9 +150,30 @@ pub trait BootstrappingKeys<BE: Backend>: BootstrappingLinearKeys<BE> {
     fn conversion_keys(&self) -> Option<(&Self::TraceKey, &Self::EmbedKey)>;
 }
 
-/// Sparse-secret encapsulation keys `(denseToSparse, sparseToDense)`, without
-/// `sparseToDense` when the first `CoeffsToSlots` factor is applied on the raise.
-pub type EncapsulationKeys<K> = (K, Option<K>);
+/// Switching keys for the same ephemeral secret and the gap used to sample it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncapsulationKeys<K> {
+    /// Switches from the dense secret to the sparse secret.
+    pub dense_to_sparse: K,
+    /// Switches back unless the first factor on the raise supplies the return keys.
+    pub sparse_to_dense: Option<K>,
+    log_secret_gap: usize,
+}
+
+impl<K> EncapsulationKeys<K> {
+    /// The [secret gap](BootstrappingPlan::log_secret_gap) used for these keys.
+    pub fn log_secret_gap(&self) -> usize {
+        self.log_secret_gap
+    }
+
+    fn map<T>(&self, mut prepare: impl FnMut(&K) -> T) -> EncapsulationKeys<T> {
+        EncapsulationKeys {
+            dense_to_sparse: prepare(&self.dense_to_sparse),
+            sparse_to_dense: self.sparse_to_dense.as_ref().map(prepare),
+            log_secret_gap: self.log_secret_gap,
+        }
+    }
+}
 
 /// The **unprepared** bootstrapping keys: encrypted but not yet preprocessed.
 ///
@@ -165,8 +191,7 @@ pub struct BootstrappingKeySet<D: Data, W: ZnxWord> {
     /// Relinearization (tensor) key for EvalMod on the conjugate-invariant ring, covering its
     /// widest ciphertext.
     pub ci_tensor_key: Option<GLWETensorKey<D, W, ConjugateInvariant>>,
-    /// `(denseToSparse, sparseToDense)` encapsulation keys, or `None`; no
-    /// `sparseToDense` key with the first factor on the raise.
+    /// Switching keys and secret gap for sparse-secret encapsulation, when enabled.
     pub encapsulation_keys: Option<EncapsulationKeys<GLWESwitchingKey<D, W>>>,
     /// First-factor keys by the Galois element of their diagonal, possibly none: switching keys from
     /// the rotated raise secret (the sparse one under encapsulation) to the
@@ -190,8 +215,7 @@ pub struct BootstrappingKeysPrepared<D: Data, BE: Backend> {
     /// Prepared relinearization (tensor) key for EvalMod on the conjugate-invariant ring,
     /// covering its widest ciphertext.
     pub ci_tensor_key: Option<GLWETensorKeyPrepared<D, BE, ConjugateInvariant>>,
-    /// Prepared `(denseToSparse, sparseToDense)` encapsulation keys, or `None`;
-    /// no `sparseToDense` key with the first factor on the raise.
+    /// Prepared switching keys and secret gap for sparse-secret encapsulation, when enabled.
     pub encapsulation_keys: Option<EncapsulationKeys<GLWESwitchingKeyPrepared<D, BE>>>,
     /// Prepared first-factor keys by the Galois element of their diagonal, possibly none.
     pub first_factor_keys: HashMap<i64, GLWESwitchingKeyPrepared<D, BE>>,
@@ -223,9 +247,9 @@ where
         Some(BootstrappingKeysLayout {
             rotation_keys,
             tensor_key: tensor_key.into(),
-            encapsulation: self.encapsulation_keys.as_ref().map(|(d2s, s2d)| EncapsulationKeysLayout {
-                dense_to_sparse: switching(d2s),
-                sparse_to_dense: s2d.as_ref().map(switching),
+            encapsulation: self.encapsulation_keys.as_ref().map(|keys| EncapsulationKeysLayout {
+                dense_to_sparse: switching(&keys.dense_to_sparse),
+                sparse_to_dense: keys.sparse_to_dense.as_ref().map(switching),
             }),
             first_factor_key: self.first_factor_keys.values().next().map(switching),
             conversion_keys: self
@@ -256,8 +280,14 @@ where
 {
     type SwitchingKey = GLWESwitchingKeyPrepared<D, BE>;
 
+    fn log_secret_gap(&self) -> usize {
+        self.encapsulation_keys.as_ref().map_or(0, EncapsulationKeys::log_secret_gap)
+    }
+
     fn encapsulation_keys(&self) -> Option<(&Self::SwitchingKey, Option<&Self::SwitchingKey>)> {
-        self.encapsulation_keys.as_ref().map(|(d2s, s2d)| (d2s, s2d.as_ref()))
+        self.encapsulation_keys
+            .as_ref()
+            .map(|keys| (&keys.dense_to_sparse, keys.sparse_to_dense.as_ref()))
     }
 
     fn first_factor_key(&self, galois: i64) -> Option<&Self::SwitchingKey> {
@@ -297,6 +327,11 @@ where
 }
 
 impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
+    /// The [secret gap](BootstrappingPlan::log_secret_gap) of the encapsulation keys, or zero without encapsulation.
+    pub fn log_secret_gap(&self) -> usize {
+        self.encapsulation_keys.as_ref().map_or(0, EncapsulationKeys::log_secret_gap)
+    }
+
     /// Preprocesses every key into a [`BootstrappingKeysPrepared`] bundle: the conversion
     /// keys at degree `2N` and the tensor key of the set's ring.
     ///
@@ -347,23 +382,18 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
             prepared
         });
 
-        let encapsulation_keys = self.encapsulation_keys.as_ref().map(|(d2s, s2d)| {
-            let mut d2s_prepared = module.glwe_switching_key_prepared_alloc_from_infos(d2s);
-            module.glwe_switching_key_prepare(&mut d2s_prepared, d2s, scratch);
-            let s2d_prepared = s2d.as_ref().map(|s2d| {
-                let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(s2d);
-                module.glwe_switching_key_prepare(&mut prepared, s2d, scratch);
-                prepared
-            });
-            (d2s_prepared, s2d_prepared)
-        });
-
-        let mut first_factor_keys = HashMap::with_capacity(self.first_factor_keys.len());
-        for (&rotation, key) in &self.first_factor_keys {
+        let mut switching = |key: &GLWESwitchingKey<D, W>| {
             let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(key);
             module.glwe_switching_key_prepare(&mut prepared, key, scratch);
-            first_factor_keys.insert(rotation, prepared);
-        }
+            prepared
+        };
+        let encapsulation_keys = self.encapsulation_keys.as_ref().map(|keys| keys.map(&mut switching));
+
+        let first_factor_keys = self
+            .first_factor_keys
+            .iter()
+            .map(|(&rotation, key)| (rotation, switching(key)))
+            .collect();
 
         let conversion_keys = self.conversion_keys.as_ref().map(|(trace, embed)| {
             let mut trace_key = module.glwe_ci_trace_key_prepared_alloc_from_infos(trace);
@@ -394,9 +424,13 @@ fn write_presence<Wr: Write>(present: bool, writer: &mut Wr) -> io::Result<()> {
 
 /// Reads the tag of [`write_presence`], refusing another than the receiver's `present`.
 fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
+    read_tag(u8::from(present), reader)
+}
+
+fn read_tag<R: Read>(expected: u8, reader: &mut R) -> io::Result<()> {
     let mut tag = 0u8;
     reader.read_exact(std::slice::from_mut(&mut tag))?;
-    if tag != u8::from(present) {
+    if tag != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the serialized bootstrapping keys are not the receiver's",
@@ -405,17 +439,36 @@ fn read_presence<R: Read>(present: bool, reader: &mut R) -> io::Result<()> {
     Ok(())
 }
 
+impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
+    // A legacy tag of 1 cannot distinguish a plaintext gap from a full-degree secret.
+    fn encapsulation_tag(&self) -> io::Result<u8> {
+        match &self.encapsulation_keys {
+            None => Ok(0),
+            Some(keys) if keys.sparse_to_dense.is_some() && keys.log_secret_gap == 0 => Ok(1),
+            Some(keys) if keys.sparse_to_dense.is_none() && keys.log_secret_gap < usize::BITS as usize => {
+                Ok(2 + keys.log_secret_gap as u8)
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "inconsistent encapsulation secret gap",
+            )),
+        }
+    }
+}
+
 impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
     /// Serialises the keys in little-endian binary format, each in its own: the rotation keys, the tensor key, that of
     /// the conjugate-invariant ring, the encapsulation keys, the first-factor keys, then the conversion keys. A map of
     /// keys is its count (`u64`), then its `(Galois element, key)` pairs (`i64`, key) in ascending order of the
-    /// element, and an optional key a `u8` tag, 0 or 1, then the key: the encapsulation keys are a tag, the
+    /// element, and an optional key a `u8` tag, 0 or 1, then the key: the encapsulation tag is 0 for none, 1 with a
+    /// sparse-to-dense key or `2 + log_secret_gap` with first-factor keys. It precedes the
     /// dense-to-sparse key, then the optional sparse-to-dense key, and the conversion keys a tag, the trace key, then
     /// the embedding key.
     ///
     /// A rotation key whose Galois element differs from its entry's is [`std::io::ErrorKind::InvalidInput`], writing
     /// nothing. A key its own writer refuses is refused as the stream reaches it, after the keys before it.
     fn write_to<Wr: Write>(&self, writer: &mut Wr) -> io::Result<()> {
+        let encapsulation_tag = self.encapsulation_tag()?;
         check_automorphism_key_map(&self.rotation_keys)?;
         write_galois_map(&self.rotation_keys, writer)?;
         write_presence(self.tensor_key.is_some(), writer)?;
@@ -426,11 +479,11 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
         if let Some(key) = &self.ci_tensor_key {
             key.write_to(writer)?;
         }
-        write_presence(self.encapsulation_keys.is_some(), writer)?;
-        if let Some((dense_to_sparse, sparse_to_dense)) = &self.encapsulation_keys {
-            dense_to_sparse.write_to(writer)?;
-            write_presence(sparse_to_dense.is_some(), writer)?;
-            if let Some(key) = sparse_to_dense {
+        writer.write_all(&[encapsulation_tag])?;
+        if let Some(keys) = &self.encapsulation_keys {
+            keys.dense_to_sparse.write_to(writer)?;
+            write_presence(keys.sparse_to_dense.is_some(), writer)?;
+            if let Some(key) = &keys.sparse_to_dense {
                 key.write_to(writer)?;
             }
         }
@@ -446,7 +499,7 @@ impl<D: HostDataRef, W: ZnxWord> WriterTo for BootstrappingKeySet<D, W> {
 
 impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
     /// Reads the format of [`WriterTo::write_to`] into a set of the same keys, which [`BootstrappingPlan::alloc_keys`]
-    /// allocates. A stream of other keys than the receiver's, by presence or by the Galois elements of a map, which
+    /// allocates. A stream of other keys than the receiver's, by presence, secret gap or the Galois elements of a map, which
     /// are the receiver's in ascending order, is [`std::io::ErrorKind::InvalidData`], as is a rotation key whose Galois
     /// element differs from its entry's, before that key is read. A refusal leaves the keys read before it in place.
     fn read_from<R: Read>(&mut self, reader: &mut R) -> io::Result<()> {
@@ -459,11 +512,11 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for BootstrappingKeySet<D, W> {
         if let Some(key) = &mut self.ci_tensor_key {
             key.read_from(reader)?;
         }
-        read_presence(self.encapsulation_keys.is_some(), reader)?;
-        if let Some((dense_to_sparse, sparse_to_dense)) = &mut self.encapsulation_keys {
-            dense_to_sparse.read_from(reader)?;
-            read_presence(sparse_to_dense.is_some(), reader)?;
-            if let Some(key) = sparse_to_dense {
+        read_tag(self.encapsulation_tag()?, reader)?;
+        if let Some(keys) = &mut self.encapsulation_keys {
+            keys.dense_to_sparse.read_from(reader)?;
+            read_presence(keys.sparse_to_dense.is_some(), reader)?;
+            if let Some(key) = &mut keys.sparse_to_dense {
                 key.read_from(reader)?;
             }
         }
@@ -547,7 +600,7 @@ pub struct BootstrappingKeysLayout {
     /// Layout of the keys of a first `CoeffsToSlots` factor left to the
     /// modulus raise ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise)),
     /// or `None` when the recipe evaluates it with the others. Each switches a
-    /// diagonal's term, a few limbs at the bottom of the raised width, from the
+    /// diagonal's term or a group sum, a few limbs at the bottom of the raised width, from the
     /// rotated raise secret to the dense one: its rows sit under the term, `k_offset`
     /// bits lower, and reach the width the raise sums its terms at.
     pub first_factor_key: Option<GLWESwitchingKeyLayout>,
@@ -693,7 +746,7 @@ pub struct EncapsulationKeysLayout {
     /// `denseToSparse` key layout (sized at the input modulus).
     pub dense_to_sparse: GLWESwitchingKeyLayout,
     /// `sparseToDense` key layout, or `None` when the first `CoeffsToSlots`
-    /// factor is applied on the raise: its keys switch each diagonal's term to
+    /// factor is applied on the raise. Its keys switch each rotation group to
     /// the dense secret, and this key is unused. With a row offset, its switch
     /// is the raise itself: its rows sit under the raised ciphertext and end at
     /// the bootstrap modulus, so it covers only the raised ciphertext's
@@ -738,7 +791,8 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) before any draw: with
     /// EvalMod on the standard ring, for conversion key layouts, and on the conjugate-invariant
     /// ring, for missing conversion key layouts, a dense secret not of fixed-weight ternary
-    /// law, or a module of another degree than twice the secret's. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
+    /// law, or a module of another degree than twice the secret's. Either ring refuses a sparse
+    /// secret whose weight exceeds its degree. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
     /// before any draw for a secret of another degree than the one the plan's transforms fill or its replicated layout
     /// states. An error, before any draw or scratch write, for a layout of other keys than the recipe's or an arena
     /// below [`BootstrappingKeysLayout::generate_tmp_bytes`].
@@ -778,6 +832,8 @@ impl BootstrappingPlan {
     /// [`BootstrappingContextPrepared::generate_keys`] from the plan alone, for a key
     /// owner that does not compile the context: the client of an evaluation on
     /// another backend. The keys are those the compiled context generates.
+    /// Security validation is separate. Use `layout.validate_security_128(plan.secrets(dense))`
+    /// to check the keys at the degrees of both secrets before generation.
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -808,8 +864,9 @@ impl BootstrappingPlan {
     {
         // The cyclotomic order of the secret's degree, which the module may exceed.
         let order = crate::operand_cyclotomic_order::<_, Standard>("generate_keys", module, sk_dense.n().as_usize())?;
-        self.key_recipe(sk_dense.n().as_usize(), order)?
-            .generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
+        let n = sk_dense.n().as_usize();
+        let recipe = self.key_recipe(n, order)?;
+        recipe.generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
     }
 
     /// The keys [`Self::generate_keys`] returns for `layout`, allocated and unfilled: what a holder of keys generated
@@ -847,18 +904,13 @@ impl BootstrappingPlan {
         for dft in [self.coeffs_to_slots(), self.slots_to_coeffs()] {
             crate::layouts::dft::check_dft_fits(dft, log_n)?;
         }
-        let first_factor_galois = if self.coeffs_to_slots().first_factor_on_raise() {
-            self.coeffs_to_slots().first_factor_galois(log_n)
-        } else {
-            Vec::new()
-        };
         Ok(KeyRecipe::new(
             self.galois_elements(log_n, cyclotomic_order).into_iter().collect(),
-            first_factor_galois,
+            self.first_factor_galois(log_n),
             self.sparse_secret_hamming_weight(),
             self.eval_mod_ring(),
             cyclotomic_order,
-            self.log_gap(),
+            self.log_secret_gap(),
         ))
     }
 }
@@ -874,7 +926,7 @@ pub(crate) struct KeyRecipe {
     sparse_secret_hamming_weight: Option<usize>,
     eval_mod_ring: EvalModRing,
     cyclotomic_order: i64,
-    log_gap: usize,
+    log_secret_gap: usize,
 }
 
 impl KeyRecipe {
@@ -884,7 +936,7 @@ impl KeyRecipe {
         sparse_secret_hamming_weight: Option<usize>,
         eval_mod_ring: EvalModRing,
         cyclotomic_order: i64,
-        log_gap: usize,
+        log_secret_gap: usize,
     ) -> Self {
         // Conjugation, for the split forward transform.
         if eval_mod_ring == EvalModRing::Standard {
@@ -896,7 +948,7 @@ impl KeyRecipe {
             sparse_secret_hamming_weight,
             eval_mod_ring,
             cyclotomic_order,
-            log_gap,
+            log_secret_gap,
         }
     }
 
@@ -934,6 +986,11 @@ impl KeyRecipe {
             }
             .into()
         };
+        if let Some(weight) = self.sparse_secret_hamming_weight
+            && weight > (sk_dense.n().as_usize() >> self.log_secret_gap)
+        {
+            return Err(refuse("the sparse secret weight exceeds its subring degree"));
+        }
         let ci_hamming_weight = if self.eval_mod_ring == EvalModRing::Standard {
             None
         } else {
@@ -1005,7 +1062,7 @@ impl KeyRecipe {
         let first_factor_galois = &self.first_factor_galois;
         anyhow::ensure!(
             first_factor_galois.is_empty() == layout.first_factor_key.is_none(),
-            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor diagonals",
+            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor keys",
             if layout.first_factor_key.is_some() { "a" } else { "no" },
             first_factor_galois.len()
         );
@@ -1047,11 +1104,10 @@ impl KeyRecipe {
             tensor_key: standard.then(|| module.glwe_tensor_key_alloc_from_infos(&layout.tensor_key)),
             ci_tensor_key: (!standard)
                 .then(|| module.glwe_tensor_key_alloc_from_infos::<_, ConjugateInvariant>(&layout.tensor_key)),
-            encapsulation_keys: layout.encapsulation.as_ref().map(|keys| {
-                (
-                    switching_key(&keys.dense_to_sparse),
-                    keys.sparse_to_dense.as_ref().map(switching_key),
-                )
+            encapsulation_keys: layout.encapsulation.as_ref().map(|keys| EncapsulationKeys {
+                dense_to_sparse: switching_key(&keys.dense_to_sparse),
+                sparse_to_dense: keys.sparse_to_dense.as_ref().map(switching_key),
+                log_secret_gap: self.log_secret_gap,
             }),
             first_factor_keys: layout
                 .first_factor_key
@@ -1135,21 +1191,21 @@ impl KeyRecipe {
                 }
                 let key = first_factor_keys
                     .get_mut(&galois)
-                    .expect("the set holds a key per first-factor diagonal");
+                    .expect("the set holds a key per first-factor rotation group");
                 module.glwe_switching_key_encrypt_sk(key, &sk_rotated, sk_dense, source_xe, source_xa, &mut scratch);
             }
         };
 
         // Sparse-secret encapsulation key-switching keys.
         match (self.sparse_secret_hamming_weight, encapsulation_keys) {
-            (Some(hamming_weight), Some((dense_to_sparse, sparse_to_dense))) => {
+            (Some(hamming_weight), Some(keys)) => {
                 let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
-                if self.log_gap == 0 {
+                if keys.log_secret_gap == 0 {
                     module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
                 } else {
                     let rank = sk_dense.rank();
                     // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
-                    let subring = (sk_dense.n().as_usize() >> self.log_gap).into();
+                    let subring = (sk_dense.n().as_usize() >> keys.log_secret_gap).into();
                     {
                         let scratch = scratch.borrow();
                         let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);
@@ -1164,8 +1220,15 @@ impl KeyRecipe {
                 }
                 *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
 
-                module.glwe_switching_key_encrypt_sk(dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, &mut scratch);
-                if let Some(key) = sparse_to_dense {
+                module.glwe_switching_key_encrypt_sk(
+                    &mut keys.dense_to_sparse,
+                    sk_dense,
+                    &sk_sparse,
+                    source_xe,
+                    source_xa,
+                    &mut scratch,
+                );
+                if let Some(key) = &mut keys.sparse_to_dense {
                     module.glwe_switching_key_encrypt_sk(key, &sk_sparse, sk_dense, source_xe, source_xa, &mut scratch);
                 }
                 // The raise runs under the sparse secret: so do the first factor's products.
@@ -1242,10 +1305,7 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
             prepare_moved_switching_key(module, &mut prepared, key, scratch);
             prepared
         };
-        let encapsulation_keys = self
-            .encapsulation_keys
-            .as_ref()
-            .map(|(d2s, s2d)| (switching(d2s), s2d.as_ref().map(&mut switching)));
+        let encapsulation_keys = self.encapsulation_keys.as_ref().map(|keys| keys.map(&mut switching));
         let first_factor_keys = self
             .first_factor_keys
             .iter()

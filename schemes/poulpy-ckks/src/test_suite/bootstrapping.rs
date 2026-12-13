@@ -322,7 +322,7 @@ where
             .coeffs_to_slots_first_factor()
             .expect("the first factor is left to the raise");
         assert_eq!(ctx.coeffs_to_slots().num_factors() + 1, plan.coeffs_to_slots().num_factors());
-        assert!(first.giant_steps.iter().all(|giant| giant.diagonals.len() == 1));
+        assert!(first.switching().giant_steps.iter().all(|giant| giant.diagonals.len() == 1));
         let boot_tmp = module.ckks_bootstrap_tmp_bytes(&boot_spec, &in_spec, &ctx, &keys_layout);
 
         let (sk_raw, sk) = gen_sk_with_raw(&tp, &module, &host_module, next_test_seed(0));
@@ -335,7 +335,7 @@ where
             ctx.generate_keys(&module, &sk_raw, &keys_layout, &mut src_xs, &mut src_xe, &mut src_xa, s)
         })
         .unwrap();
-        assert_eq!(key_set.first_factor_keys.len(), first.giant_steps.len());
+        assert_eq!(key_set.first_factor_keys.len(), first.groups().count());
         let mut bsk = with_scratch::<BE, _>(keys_layout.prepare_tmp_bytes(&module), |s| key_set.prepare(&module, s)).unwrap();
 
         // The raise alone runs on exactly the scratch it advertises.
@@ -380,7 +380,7 @@ where
                 narrow_key.k_digit = k_small.into();
                 assert!(narrow_key.gglwe_layout().max_input_k().as_usize() < lifted_k);
                 let dense_to_sparse = module.glwe_switching_key_prepared_alloc_from_infos(&narrow_key);
-                let wide_keys = bsk.encapsulation_keys.replace((dense_to_sparse, None));
+                let wide_key = std::mem::replace(&mut bsk.encapsulation_keys.as_mut().unwrap().dense_to_sparse, dense_to_sparse);
                 assert_mod_raise_refuses(
                     &mut dst,
                     &mut lifted,
@@ -392,7 +392,7 @@ where
                 let err = with_scratch::<BE, _>(0, |s| module.ckks_bootstrap(&mut dst, &wide_in, &ctx, &bsk, s)).unwrap_err();
                 assert_invalid_operand("raise past the ephemeral key", &err, "ckks_bootstrap", "key's max_input_k");
                 assert_eq!(snapshot::<BE, _, Standard>(&dst), before, "a refused bootstrap wrote res");
-                bsk.encapsulation_keys = wide_keys;
+                bsk.encapsulation_keys.as_mut().unwrap().dense_to_sparse = wide_key;
             }
             let narrow_spec = ckks_spec(n, base2k, log_delta, k_boot - base2k - log_delta);
             assert_mod_raise_refuses(

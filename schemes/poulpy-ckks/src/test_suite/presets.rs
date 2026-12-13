@@ -52,7 +52,7 @@ use crate::{
     polynomial::SplitStrategy,
     presets::bootstrapping::{
         BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c,
-        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored, paper_eval_mod_spec, paper_spec,
+        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored_subring, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
@@ -269,10 +269,15 @@ where
                 &mut ScratchOwned::<BC>::alloc(bytes).borrow(),
             )
             .unwrap();
+        assert_eq!(keys.log_secret_gap(), plan.log_secret_gap());
         if roundtrip_keys {
             Self::roundtrip_keys(client, &keys);
         }
         let context = compile_context::<BE, f64>(module, preset.base2k().into(), plan);
+        if plan.log_secret_gap() > plan.log_gap() {
+            let expected = compiled_key_rotations(&context, 2 * preset.n() as i64).1;
+            assert_eq!(key_set_shape(&keys).1, expected);
+        }
         let bytes = keys_layout.prepare_tmp_bytes(module);
         let keys = keys
             .transfer_and_prepare(module, &mut ScratchOwned::<BE>::alloc(bytes).borrow())
@@ -298,9 +303,10 @@ where
         if let Some(key) = &keys.ci_tensor_key {
             roundtrip(key, module.glwe_tensor_key_alloc_from_infos(key));
         }
-        let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys.as_ref().expect("preset needs encapsulation keys");
+        let encapsulation = keys.encapsulation_keys.as_ref().expect("preset needs encapsulation keys");
+        let dense_to_sparse = &encapsulation.dense_to_sparse;
         roundtrip(dense_to_sparse, module.glwe_switching_key_alloc_from_infos(dense_to_sparse));
-        if let Some(sparse_to_dense) = sparse_to_dense {
+        if let Some(sparse_to_dense) = &encapsulation.sparse_to_dense {
             roundtrip(sparse_to_dense, module.glwe_switching_key_alloc_from_infos(sparse_to_dense));
         }
         for key in keys.first_factor_keys.values() {
@@ -618,8 +624,11 @@ pub fn preset_label(preset: &BootstrappingPreset) -> String {
 }
 
 /// Every replicated preset, in a stable order.
-const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] =
-    [n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored];
+const REPLICATED: [fn(ReplicatedLayout) -> anyhow::Result<BootstrappingPreset>; 3] = [
+    n14_d20_k109_p22_s2c,
+    n15_d20_k389_p21_s2c,
+    n16_d20_k763_p22_s2c_ffr_factored_subring,
+];
 
 /// Every replicated preset, for `layout`, in a stable order.
 fn all_replicated(layout: ReplicatedLayout) -> anyhow::Result<Vec<BootstrappingPreset>> {
@@ -642,6 +651,7 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
         c2s_log_delta: preset.spec.c2s_last_log_delta.unwrap_or(preset.spec.c2s_log_delta),
         c2s_last_log_delta: None,
         c2s_first_factor_on_raise: false,
+        log_secret_gap: 0,
         ..preset.spec
     };
     let s2c_bits = build("with_dense_maps", spec)?.plan().slots_to_coeffs().consumed_bits();
@@ -654,10 +664,10 @@ fn with_dense_maps(preset: &BootstrappingPreset) -> anyhow::Result<Bootstrapping
     )
 }
 
-/// The levels of `n16_d20_k763_p22_s2c_ffr_factored` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
+/// The levels of `n16_d20_k763_p22_s2c_ffr_factored_subring` with dense maps ([`with_dense_maps`]): outputs of 673 bits, at least 22
 /// bits of precision. It measures 22.98 bits at least, on `2^10` values of `U32_45`.
 fn n16_d20_k673_p22_s2c(layout: ReplicatedLayout) -> anyhow::Result<BootstrappingPreset> {
-    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_ffr_factored(layout)?)?;
+    let dense = with_dense_maps(&n16_d20_k763_p22_s2c_ffr_factored_subring(layout)?)?;
     build(
         "n16_d20_k673_p22_s2c",
         PresetSpec {
@@ -697,7 +707,7 @@ pub fn replicated_presets(fixture_base2k: usize) -> Vec<BootstrappingPreset> {
     let layout = |log_k| ShapingUnit::U32_45.layout(log_k).unwrap();
     let mut presets = [4, 6].map(|log_k| all_replicated(layout(log_k)).unwrap()).concat();
     for log_k in [8, 10] {
-        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout(log_k)).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout(log_k)).unwrap();
         presets.extend([factored, n16_d20_k673_p22_s2c(layout(log_k)).unwrap()]);
     }
     let capped = presets.iter().map(|p| preset_with_max_base2k(p, fixture_base2k).unwrap());
@@ -827,6 +837,17 @@ where
         post: CIConversion::Product { log_delta: 38 },
     };
     let preset = powers_of_two.with_eval_mod_ring(ci).unwrap();
+    let grouped = preset
+        .with_first_factor_on_raise(&[(5, 1), (3, 4), (2, 2)])
+        .unwrap()
+        .with_log_subring_gap(2)
+        .unwrap();
+    for split in [false, true] {
+        let p = grouped.with_split_first_factor(split).unwrap();
+        let (re, im) = BootstrappingPresetRun::<BE>::setup(p).precision();
+        let precision = re.min_log2_prec.min(im.min_log2_prec);
+        assert!(precision >= 19.0, "CI raise split={split} measured {precision} bits");
+    }
     BootstrappingPresetRun::<BE>::setup(preset).check(backend);
     // The radix model does not cover the maps of a replicated layout.
     let layout = ShapingUnit::U16_40.layout(3).unwrap();
@@ -1089,8 +1110,9 @@ where
     };
     let ci = standard.with_eval_mod_ring(folded).unwrap();
     let n = standard.n() as u64;
+    let grouped = on_raise.with_log_subring_gap(2).unwrap();
     let mut sets = Vec::new();
-    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n)] {
+    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n), (&grouped, n)] {
         let label = preset_label(preset);
         let module = Module::<BE>::new(degree);
         let (sk_raw, _) = dense_secret(&module, preset);
@@ -1117,6 +1139,27 @@ where
         read.read_from(&mut stream).unwrap();
         assert!(stream.is_empty(), "{label}: bytes left in the stream");
         assert_same_keys(&label, &read, &keys);
+        if plan.log_secret_gap() != 0 {
+            let mut other = on_raise.plan().alloc_keys(&module, layout).unwrap();
+            let mut stream = bytes.as_slice();
+            assert_eq!(
+                other.read_from(&mut stream).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            let encapsulation = read.encapsulation_keys.take();
+            assert_eq!(read.log_secret_gap(), 0);
+            read.encapsulation_keys = encapsulation;
+            assert_eq!(read.log_secret_gap(), plan.log_secret_gap());
+            // The tag precedes the inbound key. Legacy streams marked only its presence.
+            let tag = bytes.len() - stream.len() - 1;
+            assert_eq!(bytes[tag], 4);
+            bytes[tag] = 1;
+            assert_eq!(
+                read.read_from(&mut bytes.as_slice()).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            continue;
+        }
         sets.push((keys, bytes));
     }
     let Ok([(mut keys, stream), (_, on_raise_stream), _]) = <[_; 3]>::try_from(sets) else {
@@ -1213,6 +1256,7 @@ fn assert_same_keys<D: HostDataRef, W: ZnxWord>(
     read: &BootstrappingKeySet<D, W>,
     written: &BootstrappingKeySet<D, W>,
 ) {
+    assert_eq!(read.log_secret_gap(), written.log_secret_gap());
     assert!(read.rotation_keys == written.rotation_keys, "{label}: rotation keys");
     assert!(read.tensor_key == written.tensor_key, "{label}: tensor key");
     assert!(read.ci_tensor_key == written.ci_tensor_key, "{label}: CI tensor key");
@@ -1284,7 +1328,7 @@ fn compiled_key_rotations<BE: Backend, F>(
     }
     let mut first_factor: Vec<i64> = context
         .coeffs_to_slots_first_factor()
-        .map(|factor| factor.giant_steps.iter().map(|giant| giant.galois).collect())
+        .map(|factor| factor.groups().map(|group| group[0].galois).collect())
         .unwrap_or_default();
     first_factor.sort_unstable();
     (elements.into_iter().collect(), first_factor)
@@ -1302,7 +1346,7 @@ fn key_set_shape<D: Data, W: ZnxWord>(
     (
         sorted(keys.rotation_keys.keys().copied().collect()),
         sorted(keys.first_factor_keys.keys().copied().collect()),
-        keys.encapsulation_keys.as_ref().map(|(_, s2d)| s2d.is_some()),
+        keys.encapsulation_keys.as_ref().map(|keys| keys.sparse_to_dense.is_some()),
         keys.conversion_keys.is_some(),
     )
 }
@@ -1456,7 +1500,7 @@ where
         ),
         (
             &first_factor,
-            "bootstrapping key layout has a first-factor key layout, the compiled recipe has 0 first-factor diagonals",
+            "bootstrapping key layout has a first-factor key layout, the compiled recipe has 0 first-factor keys",
         ),
         (
             &no_return,
@@ -2300,7 +2344,7 @@ impl<BE: Backend> CKKSModRaiseInfos<BE> for RaiseWithFactor<'_, BE> {
         &self.plan
     }
 
-    fn first_factor(&self) -> Option<&poulpy_core::layouts::LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&crate::layouts::ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         self.prepared.first_factor()
     }
 }
@@ -2561,6 +2605,107 @@ where
         "a refused bootstrap wrote its output"
     );
 
+    // Filtering the full-degree keys down to the requested rotations leaves the wrong secret.
+    let mut independent = StepsRun::<BE>::new(preset.with_first_factor_on_raise(&[(4, 1), (3, 4), (3, 4)]).unwrap());
+    let grouped = independent.preset.with_log_subring_gap(2).unwrap();
+    let grouped_context = compile(grouped.plan());
+    let mut techniques = grouped.plan().techniques().clone();
+    techniques.sparse_secret_encapsulation.as_mut().unwrap().hamming_weight = n / 4 + 1;
+    let overweight = BootstrappingPlan::new(
+        grouped.plan().pipeline(),
+        techniques,
+        grouped.plan().coeffs_to_slots().clone(),
+        *grouped.plan().eval_mod(),
+        grouped.plan().slots_to_coeffs().clone(),
+    )
+    .unwrap()
+    .with_log_subring_gap(2)
+    .unwrap();
+    assert_refused(
+        "a weight above the subring degree",
+        with_scratch::<BE, _>(0, |s| {
+            overweight.generate_keys(module, &run.sk_raw, grouped.keys_layout(), &mut xs, &mut xe, &mut xa, s)
+        }),
+        "generate_keys",
+        "weight exceeds its subring degree",
+    );
+    let representatives = grouped.plan().first_factor_galois(grouped.log_n());
+    let extra = independent
+        .keys
+        .first_factor_keys
+        .extract_if(|g, _| !representatives.contains(g))
+        .collect::<Vec<_>>();
+    assert_eq!(independent.keys.first_factor_keys.len(), representatives.len());
+    let mut res = fixture_ciphertext(module, &grouped.bootstrap_layout(), 6);
+    let mut a = fixture_ciphertext(module, &grouped.input_layout(), 7);
+    a.set_k(grouped.log_modulus().into());
+    assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
+        module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &independent.keys, s)
+    });
+    // The gap must follow the encapsulation even when the other keys still match the plan.
+    let mut matching = StepsRun::<BE>::new(grouped);
+    std::mem::swap(
+        &mut matching.keys.encapsulation_keys,
+        &mut independent.keys.encapsulation_keys,
+    );
+    assert_eq!(independent.keys.log_secret_gap(), 2);
+    assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
+        module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &matching.keys, s)
+    });
+    std::mem::swap(
+        &mut matching.keys.encapsulation_keys,
+        &mut independent.keys.encapsulation_keys,
+    );
+
+    // A source can also supply extra rotations. None may change the result.
+    let bytes = module.ckks_mod_raise_tmp_bytes(&res, &a, grouped_context.mod_raise(), matching.preset.keys_layout());
+    let mut copy = fixture_ciphertext(module, &matching.preset.input_layout(), 7);
+    copy.set_k(matching.preset.log_modulus().into());
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_mod_raise(&mut res, &mut copy, grouped_context.mod_raise(), &matching.keys, s)
+    })
+    .unwrap();
+    let expected = snapshot::<BE, _, Standard>(&res);
+    matching.keys.first_factor_keys.extend(extra);
+    let mut other = fixture_ciphertext(module, &matching.preset.bootstrap_layout(), 9);
+    with_scratch::<BE, _>(bytes, |s| {
+        module.ckks_mod_raise(&mut other, &mut a, grouped_context.mod_raise(), &matching.keys, s)
+    })
+    .unwrap();
+    assert_eq!(snapshot::<BE, _, Standard>(&other), expected);
+
+    // A replicated trace projection has the same first-factor representatives as the full trace.
+    let paper = insecure_n11_d20_k109_p23_s2c(ShapingUnit::U16_40.layout(4).unwrap()).unwrap();
+    let full = StepsRun::<BE>::new(
+        build(
+            "test",
+            PresetSpec {
+                transform_factors: 2,
+                placement_factors: 2,
+                c2s_first_factor_on_raise: true,
+                c2s_log_delta: 54,
+                c2s_last_log_delta: Some(paper.spec.c2s_log_delta),
+                s2c_log_delta: 30,
+                output_k: 180,
+                ..paper.spec
+            },
+        )
+        .unwrap(),
+    );
+    let projected = full.preset.with_log_subring_gap(2).unwrap();
+    let ctx = compile(projected.plan());
+    let input = fixture_ciphertext(module, &projected.input_layout(), 9);
+    let mut output = fixture_ciphertext(module, &projected.bootstrap_layout(), 11);
+    let before = snapshot::<BE, _, Standard>(&output);
+    let err = with_scratch::<BE, _>(0, |s| module.ckks_bootstrap(&mut output, &input, &ctx, &full.keys, s)).unwrap_err();
+    assert_invalid_operand(
+        "full-degree keys on a projected trace",
+        &err,
+        "ckks_bootstrap",
+        "do not match the secret gap",
+    );
+    assert_eq!(snapshot::<BE, _, Standard>(&output), before);
+
     // A raise whose plan claims a gap without the rest of what a gap reads.
     let (mut res, mut a) = (
         fixture_ciphertext(module, &subring_run.preset.bootstrap_layout(), 6),
@@ -2591,6 +2736,7 @@ where
         ..subring_run.context.mod_raise().mod_raise_plan().clone()
     };
     subring_run.keys.encapsulation_keys = None;
+    assert_eq!(subring_run.keys.log_secret_gap(), 0);
     let (keys, context) = (&subring_run.keys, &subring_run.context);
     let plain = RaiseWithFactor {
         plan: raise_plan,
@@ -2601,7 +2747,7 @@ where
     });
     let factor = context.coeffs_to_slots_first_factor().unwrap();
     assert_mod_raise_refuses(&mut res, &mut a, "a gap needs the sparse secret", |res, a, s| {
-        BE::ckks_mod_up_first_factor(module, 0, 1, res, a, factor, keys, s)
+        BE::ckks_mod_up_first_factor(module, 0, context.mod_raise().mod_raise_plan(), res, a, factor, keys, s)
     });
 }
 
@@ -2653,7 +2799,7 @@ where
 }
 
 /// [`BootstrappingKeySet::prepare`](crate::layouts::BootstrappingKeySet::prepare) of `keys`, generated for
-/// `layout` with EvalMod on the CI ring, on an arena of exactly its query.
+/// `layout`, on an arena of exactly its query.
 fn prepare_keys_ci<BE>(
     module: &Module<BE>,
     keys: &crate::layouts::BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>,
@@ -2767,7 +2913,7 @@ mod tests {
                     Some((666, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 219, 34])),
                     Some((
                         1148,
-                        [(3, 416, 432), (2, 520, 536), (1, 52, 68), (1, 208, 224)],
+                        [(3, 416, 432), (2, 520, 536), (9, 6, 8), (1, 208, 224)],
                         [120, 219, 142],
                     )),
                 ],
@@ -2779,7 +2925,7 @@ mod tests {
                     Some((714, [(7, 104, 119), (7, 104, 119), (1, 52, 67), (1, 104, 119)], [26, 267, 34])),
                     Some((
                         1196,
-                        [(3, 416, 432), (3, 364, 380), (1, 52, 68), (1, 208, 224)],
+                        [(3, 416, 432), (3, 364, 380), (9, 6, 8), (1, 208, 224)],
                         [120, 267, 142],
                     )),
                 ],
@@ -2843,7 +2989,7 @@ mod tests {
         let preset = &replicated(ShapingUnit::U32_45)[1];
         assert!(preset.with_dsizes(7, 1).is_ok() && preset.with_output_k(preset.output_k() - 20).is_ok());
         for err in [preset.with_power_of_two_keys(), preset.with_eval_round_plus(30, 50)].map(Result::unwrap_err) {
-            let reason = "a replicated preset re-derives its radix, its key digits and its output width only";
+            let reason = "a replicated preset re-derives only its radix, key digits, output width and factored trace projection";
             assert_eq!(err.to_string(), reason);
         }
         let err = with_dense_maps(&n15_d35_k180_p18_c2s().unwrap());
@@ -2851,16 +2997,16 @@ mod tests {
     }
 
     /// With dense maps, the logN16 replicated preset on `2^10` values keeps its levels on a narrower input: 69 rotation
-    /// keys and a raised width of 950 bits, against 81 and 1148 factored, without a name or an advertised precision
+    /// keys and a raised width of 950 bits, against 80 and 1148 factored, without a name or an advertised precision
     /// unless named as `n16_d20_k673_p22_s2c`.
     #[test]
-    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_ffr_factored() {
+    fn dense_maps_keep_the_levels_of_n16_d20_k763_p22_s2c_ffr_factored_subring() {
         let layout = ShapingUnit::U32_45.layout(10).unwrap();
-        let factored = n16_d20_k763_p22_s2c_ffr_factored(layout).unwrap();
+        let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap();
         let derived = with_dense_maps(&factored).unwrap();
         let named = n16_d20_k673_p22_s2c(layout).unwrap();
         for (preset, rotation_keys, raised, precision) in [
-            (&factored, 81, 1148, Some(22)),
+            (&factored, 80, 1148, Some(22)),
             (&derived, 69, 950, None),
             (&named, 69, 950, Some(22)),
         ] {

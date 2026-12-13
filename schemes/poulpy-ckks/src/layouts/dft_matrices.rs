@@ -691,10 +691,17 @@ fn apply_scaling<F: DftScalar>(factors: &mut [ComplexDiagonals<F>], literal: &DF
         };
         scaling = scaling / F::from(denom).unwrap();
     }
-    // Spread across the matrices so the product accumulates to `scaling`.
-    let per_factor = nth_root_scalar(scaling, depth);
-
-    for factor in factors.iter_mut() {
+    // The keyless prefix and the switching pass together carry one logical factor's scale.
+    let per_factor = nth_root_scalar(scaling, depth - usize::from(literal.split_raise));
+    let rest = if literal.split_raise {
+        let divisor = F::from((1usize << literal.schedule.steps[0].depth) as f64).unwrap();
+        factors[0].scale(&(F::one() / divisor));
+        factors[1].scale(&(per_factor * divisor));
+        &mut factors[2..]
+    } else {
+        factors
+    };
+    for factor in rest {
         factor.scale(&per_factor);
     }
 }
@@ -823,6 +830,34 @@ mod tests {
             im = i;
         }
         (re, im)
+    }
+
+    #[test]
+    fn split_raise_preserves_the_first_matrix_and_every_paid_factor() {
+        use crate::presets::bootstrapping::n16_d35_k685_p19_s2c_ffr_ci_subring;
+        let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
+        let logical = preset.plan().coeffs_to_slots();
+        let physical = preset.plan().c2s_for_compilation();
+        assert_eq!(logical.schedule().depths(), [5, 3, 3, 4]);
+        assert_eq!(physical.schedule().depths(), [2, 3, 3, 3, 4]);
+        let slots = 1 << logical.log_slots();
+        let merged = ckks_dft_matrices_gen::<f64>(logical, 16);
+        let split = ckks_dft_matrices_gen::<f64>(&physical, 16);
+        assert_eq!((split[0].galois().len(), split[1].galois().len()), (4, 15));
+        assert_eq!((split[0].period(), split[1].period()), (slots, slots / 4));
+        // Distinct values across all four blocks exercise both signs of the rotations.
+        let re: Vec<_> = (0..slots).map(|i| (i % 37) as f64 / 37.0).collect();
+        let im: Vec<_> = (0..slots).map(|i| (i % 53) as f64 / 53.0).collect();
+        for (a, b) in std::iter::once((&merged[..1], &split[..2])).chain(merged[1..].chunks(1).zip(split[2..].chunks(1))) {
+            let (ar, ai) = eval_chain(a, re.clone(), im.clone());
+            let (br, bi) = eval_chain(b, re.clone(), im.clone());
+            assert!(
+                ar.iter()
+                    .chain(&ai)
+                    .zip(br.iter().chain(&bi))
+                    .all(|(x, y)| (x - y).abs() < 1e-12)
+            );
+        }
     }
 
     /// The plan's value-free index replay ([`DFTPlan::diagonal_galois`]) must

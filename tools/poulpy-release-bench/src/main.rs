@@ -26,7 +26,11 @@ use runner::{CaseArgs, RunArgs, direct, run};
 
 /// The presets a release measures: C2S-first and S2C-first at 20 bits, and the
 /// fastest preset.
-const RELEASE_PRESETS: [&str; 3] = ["n16_d35_k636_p20_c2s", "n16_d35_k733_p20_s2c", "n16_d35_k685_p19_s2c_ffr_ci"];
+const RELEASE_PRESETS: [&str; 3] = [
+    "n16_d35_k636_p20_c2s",
+    "n16_d35_k733_p20_s2c",
+    "n16_d35_k685_p19_s2c_ffr_ci_subring",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Parallelism {

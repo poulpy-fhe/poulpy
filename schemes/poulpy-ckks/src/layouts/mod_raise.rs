@@ -25,6 +25,7 @@ pub struct ModRaisePlan {
     pub(crate) sparse_secret_hamming_weight: Option<usize>,
     pub(crate) first_factor_on_raise: bool,
     pub(crate) log_gap: usize,
+    pub(crate) log_group_size: usize,
 }
 
 impl ModRaisePlan {
@@ -54,10 +55,21 @@ impl ModRaisePlan {
         self.first_factor_on_raise
     }
 
-    /// `log2` of the gap of the plaintexts, see
-    /// [`BootstrappingPlan::with_log_gap`](crate::layouts::BootstrappingPlan::with_log_gap).
+    /// Logarithm of the coefficient stride to retain after the inbound switch. This implements either
+    /// a plaintext gap or the highest levels of a replicated CoeffsToSlots trace. Zero keeps all coefficients.
     pub fn log_gap(&self) -> usize {
         self.log_gap
+    }
+
+    /// Logarithm of the group size in the unsplit first factor. See [`ModRaiseFirstFactor::groups`] for the compiled groups.
+    /// This does not project the plaintext.
+    pub fn log_group_size(&self) -> usize {
+        self.log_group_size
+    }
+
+    /// [`BootstrappingPlan::log_secret_gap`](crate::layouts::BootstrappingPlan::log_secret_gap) required of the keys.
+    pub fn log_secret_gap(&self) -> usize {
+        self.log_gap + self.log_group_size
     }
 
     /// The bits the raise of an input of `k` bits at scale `log_delta` lifts it by in place, and the bits fused into
@@ -73,10 +85,39 @@ impl ModRaisePlan {
     }
 }
 
+/// The first CoeffsToSlots factor evaluated on the small ciphertext during a modulus raise.
+/// A prefix, when present, fixes the ephemeral secret. Only the second pass switches keys.
+pub struct ModRaiseFirstFactor<P> {
+    pub(crate) prefix: Option<LinearTransformation<P>>,
+    pub(crate) switching: LinearTransformation<P>,
+    pub(crate) log_group_size: usize,
+}
+
+impl<P> ModRaiseFirstFactor<P> {
+    /// The optional keyless pass. Normalize its sum and prepare it as the input of the switching pass.
+    pub fn prefix(&self) -> Option<&LinearTransformation<P>> {
+        self.prefix.as_ref()
+    }
+
+    /// The pass whose groups each switch to the dense secret.
+    pub fn switching(&self) -> &LinearTransformation<P> {
+        &self.switching
+    }
+
+    /// Diagonals in switch order, with the representative of each restriction first.
+    /// After a fixed prefix, signed rotations pair up except for the identity.
+    pub fn groups(&self) -> impl Iterator<Item = &[LinearTransformationGiantStep<P>]> {
+        let steps = &self.switching.giant_steps;
+        let (single, rest) = steps.split_at(usize::from(self.prefix.is_some()));
+        let size = if self.prefix.is_some() { 2 } else { 1 << self.log_group_size };
+        single.chunks(1).chain(rest.chunks(size))
+    }
+}
+
 /// A [`ModRaisePlan`] with the first CoeffsToSlots factor its raise applies, if the plan leaves it there.
 pub struct ModRaisePrepared<BE: Backend, Rg: Ring = Standard> {
     pub(crate) plan: ModRaisePlan,
-    pub(crate) first_factor: Option<LinearTransformation<CKKSRightOperandPrepared<BE, Rg>>>,
+    pub(crate) first_factor: Option<ModRaiseFirstFactor<CKKSRightOperandPrepared<BE, Rg>>>,
 }
 
 /// Read access to the plan of a modulus raise and to its first factor.
@@ -87,7 +128,7 @@ pub trait CKKSModRaiseInfos<BE: Backend> {
 
     /// The prepared first CoeffsToSlots factor the raise applies, `None` when the plan leaves it to CoeffsToSlots. A
     /// plan with [`ModRaisePlan::first_factor_on_raise`] takes one.
-    fn first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>>;
+    fn first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>>;
 }
 
 impl<BE: Backend> CKKSModRaiseInfos<BE> for ModRaisePlan {
@@ -95,7 +136,7 @@ impl<BE: Backend> CKKSModRaiseInfos<BE> for ModRaisePlan {
         self
     }
 
-    fn first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         None
     }
 }
@@ -105,7 +146,7 @@ impl<BE: Backend> CKKSModRaiseInfos<BE> for ModRaisePrepared<BE> {
         &self.plan
     }
 
-    fn first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         self.first_factor.as_ref()
     }
 }
@@ -115,7 +156,7 @@ impl<BE: Backend, F> CKKSModRaiseInfos<BE> for BootstrappingContextPrepared<BE, 
         self.mod_raise.mod_raise_plan()
     }
 
-    fn first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         self.mod_raise.first_factor()
     }
 }

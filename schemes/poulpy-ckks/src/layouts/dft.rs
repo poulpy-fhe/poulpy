@@ -120,6 +120,10 @@ pub struct DFTPlan {
     /// ciphertext while it is still small. Set via
     /// [`Self::with_first_factor_on_raise`].
     pub(crate) first_factor_on_raise: bool,
+    /// Compilation only. The first two matrices share the logical first factor's normalization.
+    pub(crate) split_raise: bool,
+    /// Highest normalized trace levels already projected by a replicated CoeffsToSlots raise.
+    pub(crate) projected_trace_levels: usize,
     /// The factors switch with the keys of power-of-two rotations only. Set via
     /// [`Self::with_power_of_two_keys`].
     pub(crate) power_of_two_keys: bool,
@@ -317,6 +321,8 @@ impl DFTPlan {
             placement_factors: 0,
             last_factor_log_delta: None,
             first_factor_on_raise: false,
+            split_raise: false,
+            projected_trace_levels: 0,
             power_of_two_keys: false,
             fitted_giant_steps: false,
         };
@@ -404,6 +410,9 @@ impl DFTPlan {
     /// on period `k`, whose diagonals commute with the trace onto that period, so the raise applies it before the trace
     /// ([`Self::with_first_factor_on_raise`]).
     pub fn with_slot_layout(mut self, slot_layout: SlotLayout) -> Self {
+        if slot_layout == SlotLayout::Full {
+            self.projected_trace_levels = 0;
+        }
         self.coeffs_meta.meta.slot_layout = slot_layout;
         self
     }
@@ -490,7 +499,9 @@ impl DFTPlan {
             return None;
         };
         let period = self.log_slots() + if self.kind == DFTType::Decode { layout.log_r() } else { 0 };
-        Some(period + 1..log_n.max(period + 1))
+        // The raise has already averaged the highest levels by coefficient selection.
+        // Keep the original start even for an empty trace, as it sets the output sparsity.
+        Some(period + 1..log_n.saturating_sub(self.projected_trace_levels).max(period + 1))
     }
 
     /// The chain the compiled matrix evaluates at degree `2^log_n`, replayed without generating any diagonal: the
@@ -1404,12 +1415,31 @@ impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
 impl<BE: Backend, Dir, Fmt, P> DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>> {
     /// The first factor when `first` asks for it, and the matrix of the factors left once it and, when `last` asks for
     /// it, the last one are taken out: the factors a bootstrap evaluates outside the matrix.
-    pub(crate) fn split_off(self, first: bool, last: bool) -> (Option<LinearTransformation<P>>, Self) {
-        let DFTMatrixFactors { plan, mut factors, .. } = self.inner;
+    /// Both passes of a split raise count as one logical factor.
+    pub(crate) fn split_off(
+        self,
+        logical: &DFTPlan,
+        last: bool,
+        log_group_size: usize,
+    ) -> (Option<super::ModRaiseFirstFactor<P>>, Self) {
+        let DFTMatrixFactors {
+            mut plan, mut factors, ..
+        } = self.inner;
         if last {
             factors.pop();
         }
-        let head = first.then(|| factors.remove(0));
+        let head = logical.first_factor_on_raise().then(|| {
+            let prefix = plan.split_raise.then(|| factors.remove(0));
+            if plan.split_raise {
+                plan.schedule.clone_from(&logical.schedule);
+                plan.split_raise = false;
+            }
+            super::ModRaiseFirstFactor {
+                prefix,
+                switching: factors.remove(0),
+                log_group_size,
+            }
+        });
         (head, Self::from_factors(DFTMatrixFactors::new(plan, factors)))
     }
 }

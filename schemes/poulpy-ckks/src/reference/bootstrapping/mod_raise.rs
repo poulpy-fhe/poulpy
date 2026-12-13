@@ -4,7 +4,6 @@ use poulpy_core::{
     GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEShift, ScratchArenaTakeGLWE,
     layouts::{
         GGLWEInfos, GLWEInfos, GLWELayout, GLWEPlaintextInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
-        LinearTransformation,
         prepared::{GGLWEPreparedBackendRef, GGLWEPreparedToBackendRef},
     },
 };
@@ -15,7 +14,7 @@ use crate::{
     api::CKKSPow2Ops,
     ckks_ensure, ckks_ensure_operand,
     layouts::{
-        BootstrappingKeysLayout, BootstrappingLinearKeys, CKKSModRaiseInfos, CKKSRightOperandPrepared,
+        BootstrappingKeysLayout, BootstrappingLinearKeys, CKKSModRaiseInfos, CKKSRightOperandPrepared, ModRaiseFirstFactor,
         bootstrapping::bootstrap_layouts,
         validation::{
             check_encapsulated_raise, check_offset_raise, check_raise_widths, ensure_encapsulation, ensure_mod_up_widens,
@@ -59,7 +58,7 @@ where
     if let (Some(factor), Some(key)) = (plan.first_factor(), &keys_layout.first_factor_key) {
         bytes = bytes.max(BE::ckks_mod_up_first_factor_tmp_bytes(
             module,
-            plan.mod_raise_plan().log_gap,
+            plan.mod_raise_plan(),
             boot_layout,
             in_layout,
             factor,
@@ -117,7 +116,6 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         ensure_rank_one(OP, a, res)?;
         ensure_one_degree(OP, module.n(), a, res)?;
         ensure_one_base2k(OP, a, res)?;
-        ensure_encapsulation(OP, keys, raise.sparse_secret_hamming_weight)?;
         ckks_ensure_operand!(
             OP,
             !raise.first_factor_on_raise || plan.first_factor().is_some(),
@@ -129,9 +127,10 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
                 || (raise.lift.is_none() && plan.first_factor().is_some() && raise.sparse_secret_hamming_weight.is_some()),
             "a gap takes an S2C-first raise with the first factor on it and a sparse secret"
         );
+        ensure_encapsulation(OP, keys, raise)?;
         // C2S-first derives both lifts from EvalMod, and the first one writes `a`: the checks run on what it will leave.
         let (lift_bits, scale_up) = raise.scale_ups(OP, a.k().as_usize(), a.log_delta())?;
-        check_raise_widths(OP, res, a, scale_up, plan.first_factor(), keys)?;
+        check_raise_widths(OP, res, a, scale_up, plan, keys)?;
         if let Some(keys_layout) = keys.keys_layout() {
             let bytes = module.ckks_mod_raise_tmp_bytes_reference(res, a, plan, keys_layout);
             ckks_ensure!(
@@ -142,17 +141,7 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         }
         let (slots, log_sparsity) = (a.slots(), a.log_sparsity());
         let log_modulus_in = a.k().as_usize();
-        mod_raise_body(
-            module,
-            res,
-            a,
-            lift_bits,
-            scale_up,
-            plan.first_factor(),
-            raise.log_gap,
-            keys,
-            scratch,
-        )?;
+        mod_raise_body(module, res, a, lift_bits, scale_up, plan.first_factor(), raise, keys, scratch)?;
         let scale = match &raise.lift {
             Some(lift) => res.log_delta() + lift.log_msg_ratio,
             None => log_modulus_in + raise.c2s_guard_bits,
@@ -215,8 +204,8 @@ fn mod_raise_body<BE, Dst, Src, K>(
     src: &mut Src,
     lift_bits: usize,
     scale_up: usize,
-    first_factor: Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>>,
-    log_gap: usize,
+    first_factor: Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>>,
+    raise: &crate::layouts::ModRaisePlan,
     keys: &K,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
@@ -240,7 +229,7 @@ where
     // A first CoeffsToSlots factor left to the raise is applied here, on the
     // raised ciphertext while it is small; its switches replace sparse-to-dense.
     if let Some(factor) = first_factor {
-        return BE::ckks_mod_up_first_factor(module, scale_up, log_gap, dst, src, factor, keys, scratch);
+        return BE::ckks_mod_up_first_factor(module, scale_up, raise, dst, src, factor, keys, scratch);
     }
 
     match keys.encapsulation_keys() {
