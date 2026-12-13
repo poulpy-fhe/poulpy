@@ -1104,7 +1104,7 @@ where
         let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, Some(depth))
             .with_log_gap(log_gap)
             .unwrap()
-            .with_log_secret_gap(log_subring_gap)
+            .with_log_subring_gap(log_subring_gap)
             .unwrap()
             .with_split_first_factor(split)
             .unwrap();

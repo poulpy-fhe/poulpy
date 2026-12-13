@@ -358,7 +358,7 @@ Applied to `n16_d35_k636_p20_c2s` with the CoeffsToSlots schedule `[(3, 1), (6, 
 `n16_d35_k685_p19_s2c_ffr_ci_subring` combines it with EvalMod on the CI ring, three CoeffsToSlots factors of 3, 3 and 4 layers at scale `2^48` after the raise, `u` and `v` at `2^46` and `2^38`, and four SlotsToCoeffs factors at `2^28`.
 The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,391 MiB.
 
-With `with_log_secret_gap(s)` on full slots, first-factor rotations that agree on the ephemeral secret `u(X^(2^s))` share a return key (ePrint 2026/3333).
+With `with_log_subring_gap(s)` on full slots, first-factor rotations that agree on the ephemeral secret `u(X^(2^s))` share a return key (ePrint 2026/3333).
 The raise sums both columns of each group and normalizes at the small width before switching.
 The CI preset uses `s = 2` and keeps all 32,768 slots.
 Its 48-bit inbound switch uses eight 6-bit digits and a 14-bit guard, meeting the 62-bit bound for a weight-32 secret at degree 16,384.

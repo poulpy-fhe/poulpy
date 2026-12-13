@@ -97,7 +97,7 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// - `log_gap` ([`Self::with_log_gap`], S2C-first): plaintexts in a subring, whose transforms fill fewer slots and whose
 ///   raise projects on the subring, on the standard ring, with the first CoeffsToSlots factor on the raise and a sparse
 ///   secret.
-/// - [`Self::with_log_secret_gap`] keeps the batch size. Full slots share return keys among rotations that
+/// - [`Self::with_log_subring_gap`] keeps the batch size. Full slots share return keys among rotations that
 ///   coincide on the ephemeral subring. Replicated slots project the highest CoeffsToSlots trace levels on the raise.
 ///
 /// The raise follows [`Self::mod_raise`].
@@ -608,7 +608,7 @@ impl BootstrappingPlan {
     /// depth on a replicated layout. Set the replicated layout before requesting the projection.
     /// With a [split first factor](Self::with_split_first_factor), the gap must stay strictly
     /// between zero and the first factor depth.
-    pub fn with_log_secret_gap(mut self, log_secret_gap: usize) -> Result<Self> {
+    pub fn with_log_subring_gap(mut self, log_secret_gap: usize) -> Result<Self> {
         if log_secret_gap > 0 {
             let dft = self.coeffs_to_slots();
             if self.log_gap != 0
@@ -780,7 +780,7 @@ impl BootstrappingPlan {
     /// # Errors
     ///
     /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) unless a split has a full-slot
-    /// [secret gap](Self::with_log_secret_gap) strictly between zero and the first factor depth.
+    /// [secret gap](Self::with_log_subring_gap) strictly between zero and the first factor depth.
     pub fn with_split_first_factor(mut self, split: bool) -> Result<Self> {
         self.split_first_factor = split;
         self.check_split_first_factor()?;

@@ -69,7 +69,7 @@ impl Params {
     pub fn new() -> Result<Self> {
         // Keep this network's full-degree ephemeral secret when refitting to N = 2^15.
         let preset = n16_d35_k685_p19_s2c_ffr_ci_subring()?
-            .with_log_secret_gap(0)?
+            .with_log_subring_gap(0)?
             .with_slots_to_coeffs(S2C_SCHEDULE_N16)?
             .with_eval_mod_ring(EvalModRing::Standard)?
             .with_eval_mod_exponential(EVAL_MOD_INTERVAL, EVAL_MOD_DEGREE, EVAL_MOD_SQUARINGS)?

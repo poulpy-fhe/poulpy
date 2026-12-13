@@ -177,7 +177,7 @@
 
 - **Breaking:** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
   Regenerate evaluation keys and recompile contexts for both presets.
-- `BootstrappingPlan::with_log_secret_gap` and `BootstrappingPreset::with_log_secret_gap` group return switches on full slots and project trace levels on factored replicated slots.
+- `BootstrappingPlan::with_log_subring_gap` and `BootstrappingPreset::with_log_subring_gap` group return switches on full slots and project trace levels on factored replicated slots.
   Presets check the inbound key at the subring degree. For custom layouts, call `layout.validate_security_128(plan.secrets(dense))` before key generation.
 - `BootstrappingPlan::with_split_first_factor` and `BootstrappingPreset::with_split_first_factor` select a keyless prefix on a grouped raise. The CI subring preset enables it.
 - **Breaking:** Custom key sources must implement `BootstrappingLinearKeys::log_secret_gap` with the gap used for key generation.

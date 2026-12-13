@@ -395,7 +395,7 @@ impl BootstrappingPreset {
     /// modulus, so the raised width drops by one CoeffsToSlots scale, and the
     /// sparse-to-dense switch is replaced by one key per distinct rotation of the
     /// raise secret. A full transform takes `2^layers` such keys by default, fewer
-    /// with [`Self::with_log_secret_gap`].
+    /// with [`Self::with_log_subring_gap`].
     pub fn with_first_factor_on_raise(&self, c2s_schedule: &'static [(usize, usize)]) -> Result<Self> {
         self.rederive(
             "with_first_factor_on_raise",
@@ -563,7 +563,7 @@ impl BootstrappingPreset {
     ///
     /// Fails on a C2S-first preset, which has no such place.
     /// If the CI subring preset's inbound key exceeds its bound, call
-    /// `with_log_secret_gap(1)?` or `with_log_secret_gap(0)?` first.
+    /// `with_log_subring_gap(1)?` or `with_log_subring_gap(0)?` first.
     pub fn with_input_headroom(&self, bits: usize) -> Result<Self> {
         ensure!(
             self.spec.pipeline == BootstrappingPipeline::S2CFirst,
@@ -579,11 +579,11 @@ impl BootstrappingPreset {
         )
     }
 
-    /// Re-derives the preset with [`BootstrappingPlan::with_log_secret_gap`], fitting the inbound key
+    /// Re-derives the preset with [`BootstrappingPlan::with_log_subring_gap`], fitting the inbound key
     /// to the 128-bit bound at degree `N >> log_secret_gap`.
-    pub fn with_log_secret_gap(&self, log_secret_gap: usize) -> Result<Self> {
+    pub fn with_log_subring_gap(&self, log_secret_gap: usize) -> Result<Self> {
         build(
-            "with_log_secret_gap",
+            "with_log_subring_gap",
             PresetSpec {
                 log_secret_gap,
                 split_first_factor: self.spec.split_first_factor && log_secret_gap == self.spec.log_secret_gap,
@@ -640,8 +640,8 @@ impl BootstrappingPreset {
     /// dense secret of that degree and the sparse secret of the subring of its gap, to whose modulus bounds at the
     /// preset's level every key is re-fitted. Fails when the level has no bound for a secret at that degree, or when the
     /// preset's widths exceed the bounds, so a preset this narrows must be narrow by then.
-    /// Before shrinking the CI subring preset to `log_n = 15`, call `with_log_secret_gap(1)?`
-    /// or `with_log_secret_gap(0)?` to fit the inbound key. The dense keys must also fit the new degree.
+    /// Before shrinking the CI subring preset to `log_n = 15`, call `with_log_subring_gap(1)?`
+    /// or `with_log_subring_gap(0)?` to fit the inbound key. The dense keys must also fit the new degree.
     pub fn with_log_n(
         &self,
         log_n: usize,
@@ -1443,7 +1443,7 @@ pub(crate) fn build(op: &'static str, spec: PresetSpec) -> Result<BootstrappingP
         .with_eval_mod_ring(spec.eval_mod_ring)?
         .with_log_gap(spec.log_gap)?
         .with_slot_layout(spec.slot_layout, spec.log_n)?
-        .with_log_secret_gap(spec.log_secret_gap)?
+        .with_log_subring_gap(spec.log_secret_gap)?
         .with_split_first_factor(spec.split_first_factor)?
         .with_working_bits(spec.working_bits)?
         .with_s2c_guard_bits(spec.s2c_guard_bits)?;
@@ -1649,7 +1649,7 @@ mod tests {
         const S2C: &[(usize, usize)] = &[(4, 4), (4, 64), (6, 2048)];
         let wide = n16_d35_k685_p19_s2c_ffr_ci_subring()
             .unwrap()
-            .with_log_secret_gap(0)
+            .with_log_subring_gap(0)
             .unwrap()
             .with_slots_to_coeffs(&S2C_SCHEDULE)
             .unwrap()
@@ -1945,7 +1945,7 @@ mod tests {
             .map(|level| 1usize << (level - 1))
             .collect();
         assert_eq!(trace, [1024, 2048, 4096]);
-        let original = preset.with_log_secret_gap(0).unwrap();
+        let original = preset.with_log_subring_gap(0).unwrap();
         let base = original.plan();
         assert_eq!(base.coeffs_to_slots().trace_levels(16), Some(11..16));
         assert_eq!(
@@ -1962,8 +1962,8 @@ mod tests {
         assert!(!widths.rotation_keys.contains_key(&rotation(8192)));
         // Packing still uses the half rotation after EvalMod.
         assert_eq!(widths.rotation_keys[&rotation(16384)], 779);
-        assert!(preset.with_log_secret_gap(3).is_err());
-        assert!(preset.with_log_secret_gap(usize::MAX).is_err());
+        assert!(preset.with_log_subring_gap(3).is_err());
+        assert!(preset.with_log_subring_gap(usize::MAX).is_err());
         assert!(plan.clone().with_log_gap(1).is_err());
         assert!(
             original
@@ -1977,13 +1977,13 @@ mod tests {
     fn replicated_projection_is_limited_by_the_trace_and_the_inbound_key() {
         let layout = crate::shaping::ShapingUnit::U32_45.layout(6).unwrap();
         let factored = n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap();
-        let half = factored.with_log_secret_gap(1).unwrap();
+        let half = factored.with_log_subring_gap(1).unwrap();
         assert_eq!(half.plan().coeffs_to_slots().trace_levels(16), Some(7..15));
         assert_eq!(half.plan().mod_raise().log_gap(), 1);
         assert_eq!(half.max_sparse_modulus(), 128);
         assert_eq!(half.keys_layout().encapsulation.unwrap().dense_to_sparse.k().as_usize(), 120);
         for dense in [n14_d20_k109_p22_s2c(layout).unwrap(), n15_d20_k389_p21_s2c(layout).unwrap()] {
-            assert!(dense.with_log_secret_gap(1).is_err());
+            assert!(dense.with_log_subring_gap(1).is_err());
         }
         let smaller = |log_n, log_secret_gap| {
             build(
@@ -2006,13 +2006,13 @@ mod tests {
         let full = crate::shaping::ShapingUnit::U8_40.layout(13).unwrap();
         let plan = n16_d20_k763_p22_s2c_ffr_factored_subring(full).unwrap();
         assert_eq!(plan.plan().coeffs_to_slots().trace_levels(16), Some(14..14));
-        assert!(plan.plan().clone().with_log_secret_gap(3).is_err());
+        assert!(plan.plan().clone().with_log_subring_gap(3).is_err());
     }
 
     #[test]
     fn full_slots_group_switches_only_on_the_ephemeral_subring() {
         let grouped = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
-        let base = grouped.with_log_secret_gap(0).unwrap();
+        let base = grouped.with_log_subring_gap(0).unwrap();
         assert_eq!(grouped.base2k(), 52);
         assert!(grouped.plan().splits_first_factor());
         assert!(grouped.with_power_of_two_keys().unwrap().plan().splits_first_factor());
@@ -2053,7 +2053,7 @@ mod tests {
         assert_eq!(key_set_bytes(&short).map(|bytes| bytes >> 20), [4741, 99, 16, 62, 260]);
 
         // The previous CI preset paid for one more factor but used the same number of return keys.
-        let previous = short.with_log_secret_gap(0).unwrap();
+        let previous = short.with_log_subring_gap(0).unwrap();
         assert_eq!(previous.plan().first_factor_galois(16).len(), reps.len());
         assert_eq!(previous.bootstrap_k() - grouped.bootstrap_k(), 48);
         assert_eq!(key_set_bytes(&previous).iter().sum::<usize>() >> 20, 5351);
@@ -2074,14 +2074,14 @@ mod tests {
             let err = merged
                 .plan()
                 .clone()
-                .with_log_secret_gap(gap)
+                .with_log_subring_gap(gap)
                 .unwrap()
                 .with_split_first_factor(true)
                 .unwrap_err();
             assert!(
                 matches!(err.downcast_ref::<CKKSCompositionError>(), Some(CKKSCompositionError::InvalidPlan {plan: "BootstrappingPlan", reason}) if reason.contains("split raise"))
             );
-            assert!(split.plan().clone().with_log_secret_gap(gap).is_err());
+            assert!(split.plan().clone().with_log_subring_gap(gap).is_err());
         }
     }
 
@@ -2109,7 +2109,7 @@ mod tests {
         assert_eq!(secrets.sparse, grouped.sparse_secret());
         grouped.validate_security_128(secrets.dense).unwrap();
         let mut keys = grouped.keys_layout().clone();
-        let base = grouped.with_log_secret_gap(0).unwrap();
+        let base = grouped.with_log_subring_gap(0).unwrap();
         for log_q in [63, 120] {
             let inbound = &mut keys.encapsulation.as_mut().unwrap().dense_to_sparse;
             if log_q == 63 {
@@ -2128,16 +2128,16 @@ mod tests {
                 })
             );
         }
-        assert!(base.with_log_secret_gap(3).is_err());
-        assert!(base.with_log_secret_gap(usize::MAX).is_err());
+        assert!(base.with_log_subring_gap(3).is_err());
+        assert!(base.with_log_subring_gap(usize::MAX).is_err());
         assert!(grouped.with_dsizes(4, 2).is_err());
         assert!(grouped.with_first_factor_on_raise(&[(1, 1), (7, 128), (7, 1)]).is_err());
         let ordinary = n16_d35_k636_p20_c2s().unwrap();
-        assert!(ordinary.with_log_secret_gap(1).is_err());
+        assert!(ordinary.with_log_subring_gap(1).is_err());
         let c2s = ordinary
             .with_first_factor_on_raise(&[(5, 1), (5, 256), (5, 8)])
             .unwrap()
-            .with_log_secret_gap(2)
+            .with_log_subring_gap(2)
             .unwrap();
         let inbound = c2s.keys_layout().encapsulation.unwrap().dense_to_sparse;
         assert_eq!(
@@ -2150,8 +2150,8 @@ mod tests {
             .unwrap()
             .with_first_factor_on_raise(&[(7, 1), (7, 16)])
             .unwrap();
-        assert!(n15.with_log_secret_gap(2).is_err());
-        let n15 = n15.with_log_secret_gap(1).unwrap();
+        assert!(n15.with_log_subring_gap(2).is_err());
+        let n15 = n15.with_log_subring_gap(1).unwrap();
         assert_eq!(n15.sparse_secret(), secrets.sparse);
         assert_eq!(n15.plan().first_factor_galois(15).len(), 64);
         n15.validate_security_128(n15.dense_secret()).unwrap();
@@ -2374,7 +2374,7 @@ mod tests {
             .unwrap()
             .with_slots_to_coeffs(&S2C_SCHEDULE)
             .unwrap()
-            .with_log_secret_gap(1)
+            .with_log_subring_gap(1)
             .unwrap()
             .with_input_headroom(20)
             .unwrap()

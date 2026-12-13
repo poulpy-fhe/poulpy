@@ -840,7 +840,7 @@ where
     let grouped = preset
         .with_first_factor_on_raise(&[(5, 1), (3, 4), (2, 2)])
         .unwrap()
-        .with_log_secret_gap(2)
+        .with_log_subring_gap(2)
         .unwrap();
     for split in [false, true] {
         let p = grouped.with_split_first_factor(split).unwrap();
@@ -1110,7 +1110,7 @@ where
     };
     let ci = standard.with_eval_mod_ring(folded).unwrap();
     let n = standard.n() as u64;
-    let grouped = on_raise.with_log_secret_gap(2).unwrap();
+    let grouped = on_raise.with_log_subring_gap(2).unwrap();
     let mut sets = Vec::new();
     for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n), (&grouped, n)] {
         let label = preset_label(preset);
@@ -2607,7 +2607,7 @@ where
 
     // Filtering the full-degree keys down to the requested rotations leaves the wrong secret.
     let mut independent = StepsRun::<BE>::new(preset.with_first_factor_on_raise(&[(4, 1), (3, 4), (3, 4)]).unwrap());
-    let grouped = independent.preset.with_log_secret_gap(2).unwrap();
+    let grouped = independent.preset.with_log_subring_gap(2).unwrap();
     let grouped_context = compile(grouped.plan());
     let mut techniques = grouped.plan().techniques().clone();
     techniques.sparse_secret_encapsulation.as_mut().unwrap().hamming_weight = n / 4 + 1;
@@ -2619,7 +2619,7 @@ where
         grouped.plan().slots_to_coeffs().clone(),
     )
     .unwrap()
-    .with_log_secret_gap(2)
+    .with_log_subring_gap(2)
     .unwrap();
     assert_refused(
         "a weight above the subring degree",
@@ -2692,7 +2692,7 @@ where
         )
         .unwrap(),
     );
-    let projected = full.preset.with_log_secret_gap(2).unwrap();
+    let projected = full.preset.with_log_subring_gap(2).unwrap();
     let ctx = compile(projected.plan());
     let input = fixture_ciphertext(module, &projected.input_layout(), 9);
     let mut output = fixture_ciphertext(module, &projected.bootstrap_layout(), 11);
