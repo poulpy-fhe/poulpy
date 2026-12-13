@@ -1464,7 +1464,7 @@ where
         ),
         (
             &first_factor,
-            "bootstrapping key layout has a first-factor key layout, the compiled recipe has 0 first-factor diagonals",
+            "bootstrapping key layout has a first-factor key layout, the compiled recipe has 0 first-factor keys",
         ),
         (
             &no_return,
