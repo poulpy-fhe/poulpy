@@ -144,7 +144,7 @@ impl CKKSTestParams {
             k_boot,
             plan.raised_window(log_modulus_in),
             first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta()),
-        );
+        ) + plan.log_group_size();
         let small = term_bits.div_ceil(self.base2k);
         GLWESwitchingKeyLayout {
             k_offset: TorusPrecision(((work - small) * self.base2k) as u32),

@@ -82,6 +82,14 @@ The presets run EvalMod at the least `d >= 28` for which every guard stays below
 
 A packed EvalMod needs its two batches to fit the ring, `4kR <= N`, which `with_slot_layout` checks with the other settings the layout takes.
 Factoring trades levels and rotation keys for fewer diagonals: at `N = 2^16` and `k = 2^10`, the dense maps take 69 rotation keys and the factored maps of `n16_d20_k763_p22_s2c_ffr_factored`, its first `CoeffsToSlots` factor on the raise, 81, for a raised modulus of 1148 bits against 950 at the same levels.
+
+The [full-slot CI split](bootstrapping.md#grouped-return-switches-at-full-capacity) depends on the rotation period of the ephemeral secret.
+Shaping changes the plaintext layout and the rounding of the data and guard slots.
+At `N = 65,536` and `k = 1,024`, the first five layers of the factored preset use rotations `0, 32, …, 992`.
+All 32 rotations are distinct modulo 8,192, so a secret of the form `u(X^4)` would give no grouping in this factor.
+The normalized CoeffsToSlots trace does contain rotations by 8,192 and 16,384, but it runs after the return to the dense secret.
+The shaped presets keep their full-degree ephemeral secrets and their existing traces.
+
 `BootstrappingContextPrepared::compile` compiles the plan on a module of at least its degree `2^log_n`, which the bootstrap takes its ciphertexts at: the transforms through `ckks_dft_matrix_new` and the masked EvalMod constants through `ckks_eval_mod_compile`, as on the full layout.
 `BootstrappingPlan::galois_elements` lists the keys of the plan's traces, maps and packed rotation, and `key_widths` the `k` at which a bootstrapping uses each, its widest use, from the index-only replay of the transforms, which shares the generator's geometry. The entry check reads these `k`, `BootstrappingKeyPolicy::keys_layout` shapes keys from them with the digits of fewest rows under the caller's modulus bounds, and `generate_keys` generates them, from the plan or the compiled context.
 

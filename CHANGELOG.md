@@ -174,6 +174,15 @@
 
 ### `poulpy-ckks`
 
+- `BootstrappingPlan::with_log_secret_gap` and `BootstrappingPreset::with_log_secret_gap` group first-factor switches under a subring secret with all plaintext slots preserved.
+- `n16_d35_k685_p19_s2c_ffr_ci` now applies the first five layers of CoeffsToSlots in two passes of four and fifteen diagonals with eight return switches.
+  It checks the 62-bit inbound key at degree 16,384.
+  The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,383 MiB at the same radix of 52.
+  Regenerate evaluation keys for this preset.
+- **Breaking for custom backends.** Both `CKKSModUpFirstFactorImpl` hooks and their reference implementations take `&ModRaisePlan` in place of `log_gap`.
+  The hooks, `CKKSModRaiseInfos::first_factor` and `BootstrappingContextPrepared::coeffs_to_slots_first_factor` use `ModRaiseFirstFactor`.
+  Only `log_gap()` projects the plaintext.
+  Apply the optional `prefix()` without keys and sum each of `groups()` before switching.
 - **Performance:** `ckks_dot_product` and `ckks_dot_product_prepared` sum their pairs in the transform domain whatever `cnv_offset` is, as soon as core can (rank 1 and one `base2k`). Below one limb, operands narrower than a limb into a destination that keeps the whole product, they formed each pair's tensor in the coefficient domain before the sum: 3.7 times slower at 512 pairs of `n = 2^15` on `NTT4x30Portable`, about 10 times on `NTT4x30Cuda`. The output is bit-identical.
 
 ### `poulpy-gpu-portable`

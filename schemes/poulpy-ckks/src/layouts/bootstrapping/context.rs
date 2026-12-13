@@ -15,7 +15,7 @@ use crate::{
     },
     layouts::{
         CKKSDFTFactors, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTMatrix, DFTMatrixPrepared, DFTPlan, Decode, Encode,
-        EvalMod, EvalModPlan, ModRaisePrepared, Split, Standard, eval_mod::ckks_eval_mod_compile,
+        EvalMod, EvalModPlan, ModRaiseFirstFactor, ModRaisePrepared, Split, Standard, eval_mod::ckks_eval_mod_compile,
         mod_raise::first_factor_prepare,
     },
 };
@@ -148,7 +148,7 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// First CoeffsToSlots factor, when the modulus raise applies it
     /// ([`DFTPlan::with_first_factor_on_raise`]); [`Self::coeffs_to_slots`]
     /// then holds the remaining factors.
-    pub fn coeffs_to_slots_first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    pub fn coeffs_to_slots_first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         self.mod_raise.first_factor.as_ref()
     }
 
@@ -201,7 +201,7 @@ pub struct BootstrappingContext<BE: Backend, F> {
     plan: BootstrappingPlan,
     log_n: usize,
     coeffs_to_slots: DFTMatrix<BE, Encode, Split>,
-    coeffs_to_slots_first_factor: Option<LinearTransformation<CKKSPlaintextOwned<BE>>>,
+    coeffs_to_slots_first_factor: Option<ModRaiseFirstFactor<CKKSPlaintextOwned<BE>>>,
     coeffs_to_slots_bypass: Option<DFTMatrix<BE, Encode, Split>>,
     slots_to_coeffs: DFTMatrix<BE, Decode, Split>,
     eval_mod: Option<EvalMod<F, CKKSPlaintextOwned<BE>>>,
@@ -229,12 +229,12 @@ impl<BE: Backend, F> BootstrappingContext<BE, F> {
         if let Some(CIPre::Folded(folded)) = self.eval_mod_ci.as_ref().map(|ci| &ci.pre) {
             bytes = bytes.max(module.ckks_dft_matrix_prepare_tmp_bytes(folded));
         }
-        if let Some(diagonal) = self
-            .coeffs_to_slots_first_factor
-            .as_ref()
-            .and_then(|f| f.first_diagonal_plaintext())
-        {
-            bytes = bytes.max(module.ckks_right_operand_prepare_tmp_bytes(diagonal));
+        if let Some(first) = &self.coeffs_to_slots_first_factor {
+            for pass in first.prefix().into_iter().chain([first.switching()]) {
+                if let Some(diagonal) = pass.first_diagonal_plaintext() {
+                    bytes = bytes.max(module.ckks_right_operand_prepare_tmp_bytes(diagonal));
+                }
+            }
         }
         bytes
     }
@@ -273,7 +273,25 @@ impl<BE: Backend, F> BootstrappingContext<BE, F> {
             .transpose()?;
         let eval_mod_ci = eval_mod_ci.map(|ci| ci.prepare(module, scratch)).transpose()?;
         let coeffs_to_slots_first_factor = coeffs_to_slots_first_factor
-            .map(|factor| first_factor_prepare(module, factor, scratch))
+            .map(|mut factor| {
+                if plan.log_group_size() > 0 {
+                    // Group by restriction to the secret, with the least rotation first.
+                    // The module can be wider than the ciphertext degree.
+                    let slots = 1usize << (log_n - 1);
+                    factor.switching.giant_steps.sort_unstable_by_key(|step| {
+                        let r = poulpy_core::layouts::galois_rotation(step.galois, slots) as usize;
+                        (r % (slots >> plan.log_group_size()), r)
+                    });
+                }
+                Ok::<_, anyhow::Error>(ModRaiseFirstFactor {
+                    prefix: factor
+                        .prefix
+                        .map(|pass| first_factor_prepare(module, pass, scratch))
+                        .transpose()?,
+                    switching: first_factor_prepare(module, factor.switching, scratch)?,
+                    log_group_size: factor.log_group_size,
+                })
+            })
             .transpose()?;
         let mod_raise = ModRaisePrepared {
             plan: plan.mod_raise(),
@@ -371,7 +389,7 @@ where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
     {
         let mut bytes = module
-            .ckks_dft_matrix_new_tmp_bytes::<Encode, Split>(&plan.coeffs_to_slots)?
+            .ckks_dft_matrix_new_tmp_bytes::<Encode, Split>(&plan.c2s_for_compilation())?
             .max(module.ckks_dft_matrix_new_tmp_bytes::<Decode, Split>(&plan.slots_to_coeffs)?);
         if let Some(bypass) = plan.coeffs_to_slots_bypass() {
             bytes = bytes.max(module.ckks_dft_matrix_new_tmp_bytes::<Encode, Split>(bypass)?);
@@ -433,7 +451,7 @@ where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
     {
         let log_n = plan.check_log_gap_fits(module.log_n())?;
-        let coeffs_to_slots = module.ckks_dft_matrix_new::<Encode, Split>(base2k, &plan.coeffs_to_slots, scratch)?;
+        let coeffs_to_slots = module.ckks_dft_matrix_new::<Encode, Split>(base2k, &plan.c2s_for_compilation(), scratch)?;
         // A first factor left to the modulus raise is evaluated from its plaintexts, and a last one `u` folds into by
         // the conversions of the conjugate-invariant ring: neither by the matrix.
         let folds_u = matches!(
@@ -444,7 +462,7 @@ where
             }
         );
         let (coeffs_to_slots_first_factor, coeffs_to_slots) =
-            coeffs_to_slots.split_off(plan.coeffs_to_slots.first_factor_on_raise(), folds_u);
+            coeffs_to_slots.split_off(&plan.coeffs_to_slots, folds_u, plan.log_group_size());
         let slots_to_coeffs = module.ckks_dft_matrix_new::<Decode, Split>(base2k, &plan.slots_to_coeffs, scratch)?;
         let eval_mod = match plan.eval_mod_ring() {
             EvalModRing::Standard => Some(ckks_eval_mod_compile::<BE, F, poulpy_hal::layouts::Standard>(

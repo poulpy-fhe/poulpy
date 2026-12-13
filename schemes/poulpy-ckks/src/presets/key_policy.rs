@@ -40,7 +40,8 @@ pub struct BootstrappingKeyPolicy {
     /// Widest digit, in limbs, of the high-modulus keys, `None` leaving them uncapped.
     pub max_dsize: Option<usize>,
     /// Digit, in limbs, of the dense-to-sparse key; at one limb, under a bound a one-limb digit does not fit, the digit
-    /// of fewest rows of any width that does.
+    /// of fewest rows of any width that does. A grouped raise prefers digits keeping the
+    /// estimated digit contribution to at most four input units RMS.
     pub dense_to_sparse_dsize: usize,
 }
 
@@ -75,7 +76,7 @@ impl BootstrappingKeyPolicy {
                     .key_layout(
                         "dense-to-sparse",
                         log_modulus,
-                        self.dense_to_sparse_k_digit(log_modulus, sparse),
+                        self.dense_to_sparse_k_digit(log_modulus, sparse, plan.log_group_size() > 0),
                         sparse,
                     )?
                     .into(),
@@ -120,11 +121,25 @@ impl BootstrappingKeyPolicy {
         })
     }
 
-    /// The digit of the dense-to-sparse key: [`Self::dense_to_sparse_dsize`] limbs, or under a bound a one-limb digit
-    /// does not fit, the digit of fewest rows of any width that does.
-    fn dense_to_sparse_k_digit(&self, input_k: usize, limit: usize) -> usize {
+    /// Selects the dense-to-sparse digit according to [`Self::dense_to_sparse_dsize`],
+    /// including the noise preference for grouped switches under a tight bound.
+    fn dense_to_sparse_k_digit(&self, input_k: usize, limit: usize, grouped: bool) -> usize {
         let whole = self.dense_to_sparse_dsize * self.base2k;
         if self.dense_to_sparse_dsize == 1 && !self.key_fits(input_k, whole, limit) {
+            // On a grouped raise prefer a digit contribution of at most four input units RMS.
+            // With sigma/sqrt(12) <= 1, sqrt(N * rows) / 2^spare <= 4 suffices. The convolution
+            // still spans N, even though the modulus bound is that of the smaller secret.
+            if grouped
+                && let Some(digit) = self.unaligned_k_digit(input_k, |w| {
+                    let rows = input_k.max(1).div_ceil(w);
+                    let gadget = rows * w;
+                    let spare = (gadget + self.key_guard(w, gadget, limit)).saturating_sub(input_k + w);
+                    let log_rows = rows.next_power_of_two().ilog2() as usize;
+                    self.key_fits(input_k, w, limit) && self.log_n + log_rows <= 2 * (spare + 2)
+                })
+            {
+                return digit;
+            }
             return self
                 .unaligned_k_digit(input_k, |k_digit| self.key_fits(input_k, k_digit, limit))
                 .unwrap_or(whole);
@@ -186,7 +201,7 @@ impl BootstrappingKeyPolicy {
         let (work, _) = first_factor_work(self.base2k, bootstrap_k);
         let raised = plan.raised_window(log_modulus);
         let growth = first_factor_diagonal_growth(self.base2k, &plan.coeffs_to_slots().first_factor_coeffs_meta());
-        let bits = first_factor_small_bits(self.base2k, self.log_n, bootstrap_k, raised, growth);
+        let bits = first_factor_small_bits(self.base2k, self.log_n, bootstrap_k, raised, growth) + plan.log_group_size();
         let small = bits.div_ceil(self.base2k);
         ensure!(
             small < work,
@@ -303,8 +318,8 @@ mod tests {
         let one_limb = policy(1);
         // A 40-bit input under 95 bits: a 52-bit digit leaves a 43-bit guard, a 40-bit digit fits in one row.
         assert!(!one_limb.key_fits(40, 52, 95));
-        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 95), 40);
-        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 400), 52);
-        assert_eq!(policy(2).dense_to_sparse_k_digit(40, 95), 104);
+        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 95, false), 40);
+        assert_eq!(one_limb.dense_to_sparse_k_digit(40, 400, false), 52);
+        assert_eq!(policy(2).dense_to_sparse_k_digit(40, 95, false), 104);
     }
 }

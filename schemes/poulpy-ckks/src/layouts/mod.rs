@@ -173,7 +173,7 @@ pub(crate) use encoding_buffer::{
 pub use eval_mod::{CKKSEvalModInfos, EvalMod, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile};
 pub use functional_bootstrapping::EncodedLut;
 pub(crate) use functional_bootstrapping::EncodedLutKind;
-pub use mod_raise::{CKKSModRaiseInfos, ModRaisePlan, ModRaisePrepared};
+pub use mod_raise::{CKKSModRaiseInfos, ModRaiseFirstFactor, ModRaisePlan, ModRaisePrepared};
 #[allow(deprecated)]
 pub use mul::CKKSPreparedRight;
 pub use mul::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared};

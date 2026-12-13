@@ -8,7 +8,7 @@
 //! - a **conjugation key** (Galois element `−1`) for the split `CoeffsToSlots`;
 //! - a **tensor (relinearization) key** for EvalMod's `ct×ct` squaring, on the ring
 //!   the plan runs EvalMod on;
-//! - optionally, one **first-factor key** per diagonal of the first
+//! - optionally, one **first-factor key** per distinct rotation of the raise secret in the first
 //!   `CoeffsToSlots` factor, when the plan leaves that factor to the modulus
 //!   raise ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise));
 //! - optionally, the **sparse-secret encapsulation** key-switching keys
@@ -104,7 +104,8 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     /// Key of the diagonal of Galois element `galois` (see [`poulpy_core::layouts::galois_parts`]) of a
     /// first `CoeffsToSlots` factor left to the modulus raise: a switching key with a
     /// row offset from the rotated raise secret to the dense one (see
-    /// [`BootstrappingKeysLayout::first_factor_key`]). None by default.
+    /// [`BootstrappingKeysLayout::first_factor_key`]). With a grouped raise only the representatives
+    /// in [`BootstrappingPlan::first_factor_galois`] have a key. None by default.
     fn first_factor_key(&self, _galois: i64) -> Option<&Self::SwitchingKey> {
         None
     }
@@ -547,7 +548,7 @@ pub struct BootstrappingKeysLayout {
     /// Layout of the keys of a first `CoeffsToSlots` factor left to the
     /// modulus raise ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise)),
     /// or `None` when the recipe evaluates it with the others. Each switches a
-    /// diagonal's term, a few limbs at the bottom of the raised width, from the
+    /// diagonal's term or a group sum, a few limbs at the bottom of the raised width, from the
     /// rotated raise secret to the dense one: its rows sit under the term, `k_offset`
     /// bits lower, and reach the width the raise sums its terms at.
     pub first_factor_key: Option<GLWESwitchingKeyLayout>,
@@ -693,7 +694,7 @@ pub struct EncapsulationKeysLayout {
     /// `denseToSparse` key layout (sized at the input modulus).
     pub dense_to_sparse: GLWESwitchingKeyLayout,
     /// `sparseToDense` key layout, or `None` when the first `CoeffsToSlots`
-    /// factor is applied on the raise: its keys switch each diagonal's term to
+    /// factor is applied on the raise. Its keys switch each rotation group to
     /// the dense secret, and this key is unused. With a row offset, its switch
     /// is the raise itself: its rows sit under the raised ciphertext and end at
     /// the bootstrap modulus, so it covers only the raised ciphertext's
@@ -741,7 +742,9 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// law, or a module of another degree than twice the secret's. [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan)
     /// before any draw for a secret of another degree than the one the plan's transforms fill or its replicated layout
     /// states. An error, before any draw or scratch write, for a layout of other keys than the recipe's or an arena
-    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`].
+    /// below [`BootstrappingKeysLayout::generate_tmp_bytes`]. A grouped raise returns
+    /// [`SecurityLevelNotMet`](crate::CKKSCompositionError::SecurityLevelNotMet) if the inbound key
+    /// exceeds the 128-bit bound for the subring secret or that bound is unavailable.
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -778,6 +781,7 @@ impl BootstrappingPlan {
     /// [`BootstrappingContextPrepared::generate_keys`] from the plan alone, for a key
     /// owner that does not compile the context: the client of an evaluation on
     /// another backend. The keys are those the compiled context generates.
+    /// For a grouped raise the inbound key must fit the subring secret's 128-bit bound.
     #[expect(
         clippy::too_many_arguments,
         reason = "key generation takes the module, the secret, the layout, three sources and a scratch arena"
@@ -808,8 +812,23 @@ impl BootstrappingPlan {
     {
         // The cyclotomic order of the secret's degree, which the module may exceed.
         let order = crate::operand_cyclotomic_order::<_, Standard>("generate_keys", module, sk_dense.n().as_usize())?;
-        self.key_recipe(sk_dense.n().as_usize(), order)?
-            .generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
+        let n = sk_dense.n().as_usize();
+        let recipe = self.key_recipe(n, order)?;
+        // A full-degree layout can have exactly the right shapes and expose too many bits
+        // under the subring secret. Refuse it before sampling the ephemeral key.
+        if self.log_group_size() > 0
+            && let Some(encaps) = &layout.encapsulation
+        {
+            let sparse = self.secrets(SecretDescription::new(n, *sk_dense.dist())).sparse;
+            let inbound = Modulus::of("dense-to-sparse key", sparse, &encaps.dense_to_sparse);
+            poulpy_core::security::validate(128, &poulpy_core::security::RlweParams, &[inbound]).map_err(|source| {
+                CKKSCompositionError::SecurityLevelNotMet {
+                    op: "generate_keys",
+                    source,
+                }
+            })?;
+        }
+        recipe.generate_keys(module, sk_dense, layout, source_xs, source_xe, source_xa, scratch)
     }
 
     /// The keys [`Self::generate_keys`] returns for `layout`, allocated and unfilled: what a holder of keys generated
@@ -847,18 +866,13 @@ impl BootstrappingPlan {
         for dft in [self.coeffs_to_slots(), self.slots_to_coeffs()] {
             crate::layouts::dft::check_dft_fits(dft, log_n)?;
         }
-        let first_factor_galois = if self.coeffs_to_slots().first_factor_on_raise() {
-            self.coeffs_to_slots().first_factor_galois(log_n)
-        } else {
-            Vec::new()
-        };
         Ok(KeyRecipe::new(
             self.galois_elements(log_n, cyclotomic_order).into_iter().collect(),
-            first_factor_galois,
+            self.first_factor_galois(log_n),
             self.sparse_secret_hamming_weight(),
             self.eval_mod_ring(),
             cyclotomic_order,
-            self.log_gap(),
+            self.log_secret_gap(),
         ))
     }
 }
@@ -874,7 +888,7 @@ pub(crate) struct KeyRecipe {
     sparse_secret_hamming_weight: Option<usize>,
     eval_mod_ring: EvalModRing,
     cyclotomic_order: i64,
-    log_gap: usize,
+    log_secret_gap: usize,
 }
 
 impl KeyRecipe {
@@ -884,7 +898,7 @@ impl KeyRecipe {
         sparse_secret_hamming_weight: Option<usize>,
         eval_mod_ring: EvalModRing,
         cyclotomic_order: i64,
-        log_gap: usize,
+        log_secret_gap: usize,
     ) -> Self {
         // Conjugation, for the split forward transform.
         if eval_mod_ring == EvalModRing::Standard {
@@ -896,7 +910,7 @@ impl KeyRecipe {
             sparse_secret_hamming_weight,
             eval_mod_ring,
             cyclotomic_order,
-            log_gap,
+            log_secret_gap,
         }
     }
 
@@ -1005,7 +1019,7 @@ impl KeyRecipe {
         let first_factor_galois = &self.first_factor_galois;
         anyhow::ensure!(
             first_factor_galois.is_empty() == layout.first_factor_key.is_none(),
-            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor diagonals",
+            "bootstrapping key layout has {} first-factor key layout, the compiled recipe has {} first-factor keys",
             if layout.first_factor_key.is_some() { "a" } else { "no" },
             first_factor_galois.len()
         );
@@ -1135,7 +1149,7 @@ impl KeyRecipe {
                 }
                 let key = first_factor_keys
                     .get_mut(&galois)
-                    .expect("the set holds a key per first-factor diagonal");
+                    .expect("the set holds a key per first-factor rotation group");
                 module.glwe_switching_key_encrypt_sk(key, &sk_rotated, sk_dense, source_xe, source_xa, &mut scratch);
             }
         };
@@ -1144,12 +1158,12 @@ impl KeyRecipe {
         match (self.sparse_secret_hamming_weight, encapsulation_keys) {
             (Some(hamming_weight), Some((dense_to_sparse, sparse_to_dense))) => {
                 let (mut sk_sparse, mut scratch) = scratch.borrow().take_glwe_secret_scratch(sk_dense.n(), sk_dense.rank());
-                if self.log_gap == 0 {
+                if self.log_secret_gap == 0 {
                     module.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, source_xs);
                 } else {
                     let rank = sk_dense.rank();
                     // The secret of the subring, `s(X^g)`: its weight is spent on the subring's coefficients.
-                    let subring = (sk_dense.n().as_usize() >> self.log_gap).into();
+                    let subring = (sk_dense.n().as_usize() >> self.log_secret_gap).into();
                     {
                         let scratch = scratch.borrow();
                         let (mut sk_subring, _) = scratch.take_glwe_secret_scratch(subring, rank);

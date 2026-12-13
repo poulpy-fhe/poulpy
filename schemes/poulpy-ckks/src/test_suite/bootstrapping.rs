@@ -322,7 +322,7 @@ where
             .coeffs_to_slots_first_factor()
             .expect("the first factor is left to the raise");
         assert_eq!(ctx.coeffs_to_slots().num_factors() + 1, plan.coeffs_to_slots().num_factors());
-        assert!(first.giant_steps.iter().all(|giant| giant.diagonals.len() == 1));
+        assert!(first.switching().giant_steps.iter().all(|giant| giant.diagonals.len() == 1));
         let boot_tmp = module.ckks_bootstrap_tmp_bytes(&boot_spec, &in_spec, &ctx, &keys_layout);
 
         let (sk_raw, sk) = gen_sk_with_raw(&tp, &module, &host_module, next_test_seed(0));
@@ -335,7 +335,7 @@ where
             ctx.generate_keys(&module, &sk_raw, &keys_layout, &mut src_xs, &mut src_xe, &mut src_xa, s)
         })
         .unwrap();
-        assert_eq!(key_set.first_factor_keys.len(), first.giant_steps.len());
+        assert_eq!(key_set.first_factor_keys.len(), first.groups().count());
         let mut bsk = with_scratch::<BE, _>(keys_layout.prepare_tmp_bytes(&module), |s| key_set.prepare(&module, s)).unwrap();
 
         // The raise alone runs on exactly the scratch it advertises.

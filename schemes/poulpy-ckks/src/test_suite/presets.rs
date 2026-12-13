@@ -273,6 +273,10 @@ where
             Self::roundtrip_keys(client, &keys);
         }
         let context = compile_context::<BE, f64>(module, preset.base2k().into(), plan);
+        if plan.log_group_size() > 0 {
+            let expected = compiled_key_rotations(&context, 2 * preset.n() as i64).1;
+            assert_eq!(key_set_shape(&keys).1, expected);
+        }
         let bytes = keys_layout.prepare_tmp_bytes(module);
         let keys = keys
             .transfer_and_prepare(module, &mut ScratchOwned::<BE>::alloc(bytes).borrow())
@@ -1284,7 +1288,7 @@ fn compiled_key_rotations<BE: Backend, F>(
     }
     let mut first_factor: Vec<i64> = context
         .coeffs_to_slots_first_factor()
-        .map(|factor| factor.giant_steps.iter().map(|giant| giant.galois).collect())
+        .map(|factor| factor.groups().map(|group| group[0].galois).collect())
         .unwrap_or_default();
     first_factor.sort_unstable();
     (elements.into_iter().collect(), first_factor)
@@ -2300,7 +2304,7 @@ impl<BE: Backend> CKKSModRaiseInfos<BE> for RaiseWithFactor<'_, BE> {
         &self.plan
     }
 
-    fn first_factor(&self) -> Option<&poulpy_core::layouts::LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&crate::layouts::ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         self.prepared.first_factor()
     }
 }
@@ -2561,6 +2565,33 @@ where
         "a refused bootstrap wrote its output"
     );
 
+    // A complete set of independent return keys contains the representatives as well.
+    // Accepting it for a grouped raise would silently switch sums under different secrets.
+    let independent = StepsRun::<BE>::new(preset.with_first_factor_on_raise(&[(4, 1), (3, 4), (3, 4)]).unwrap());
+    let grouped = independent.preset.with_log_secret_gap(2).unwrap();
+    let grouped_context = compile(grouped.plan());
+    let mut res = fixture_ciphertext(module, &grouped.bootstrap_layout(), 6);
+    let mut a = fixture_ciphertext(module, &grouped.input_layout(), 7);
+    a.set_k(grouped.log_modulus().into());
+    assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
+        module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &independent.keys, s)
+    });
+    let refused = with_scratch::<BE, _>(0, |s| {
+        grouped.plan().generate_keys(
+            module,
+            &run.sk_raw,
+            independent.preset.keys_layout(),
+            &mut xs,
+            &mut xe,
+            &mut xa,
+            s,
+        )
+    });
+    assert!(matches!(
+        refused.err().unwrap().downcast_ref::<CKKSCompositionError>(),
+        Some(CKKSCompositionError::SecurityLevelNotMet { op: "generate_keys", .. })
+    ));
+
     // A raise whose plan claims a gap without the rest of what a gap reads.
     let (mut res, mut a) = (
         fixture_ciphertext(module, &subring_run.preset.bootstrap_layout(), 6),
@@ -2601,7 +2632,7 @@ where
     });
     let factor = context.coeffs_to_slots_first_factor().unwrap();
     assert_mod_raise_refuses(&mut res, &mut a, "a gap needs the sparse secret", |res, a, s| {
-        BE::ckks_mod_up_first_factor(module, 0, 1, res, a, factor, keys, s)
+        BE::ckks_mod_up_first_factor(module, 0, context.mod_raise().mod_raise_plan(), res, a, factor, keys, s)
     });
 }
 

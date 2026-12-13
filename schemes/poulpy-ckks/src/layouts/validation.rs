@@ -29,7 +29,7 @@ use crate::{
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingLinearKeys, BootstrappingPipeline, CKKSCiphertextOwned,
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTPlan, DFTType,
-        EncodedLut, EvalMod, EvalModPlan, EvalModType,
+        EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor,
         dft::{charge_factor_keys, charge_key, trace_galois_element},
         slots::{OneCoeffs, one_coeffs},
     },
@@ -831,7 +831,7 @@ where
         },
         meta: GLWEPlaintextMeta::default(),
     };
-    check_raise_widths(op, ct_out, &src, raised - k_small, ctx.coeffs_to_slots_first_factor(), keys)
+    check_raise_widths(op, ct_out, &src, raised - k_small, ctx.mod_raise(), keys)
 }
 
 /// What the raise refuses on widths, labelled `op`: `src`, lifted by `scale_up` fused
@@ -841,7 +841,7 @@ pub(crate) fn check_raise_widths<BE, Dst, Src, K>(
     dst: &Dst,
     src: &Src,
     scale_up: usize,
-    first_factor: Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>>,
+    plan: &impl CKKSModRaiseInfos<BE>,
     keys: &K,
 ) -> CKKSResult<()>
 where
@@ -851,17 +851,16 @@ where
     Src: CKKSCtBounds,
 {
     let (k_large, k_small) = (dst.k().as_usize(), src.k().as_usize());
-    if let Some(factor) = first_factor {
+    if let Some(factor) = plan.first_factor() {
         if let Some((dense_to_sparse, _)) = keys.encapsulation_keys() {
             ensure_encapsulation_key_covers(op, src.k(), dense_to_sparse)?;
         }
         ensure_mod_up_widens(op, k_large, k_small, scale_up)?;
         check_first_factor_raise(
             op,
-            dst.base2k().as_usize(),
-            dst.n().as_usize().ilog2() as usize,
-            k_large,
+            dst,
             k_small + scale_up,
+            plan.mod_raise_plan().log_group_size(),
             factor,
             keys,
         )?;
@@ -1295,46 +1294,92 @@ pub(crate) struct FirstFactorRaise {
 /// Checks that `factor` and the first-factor keys of `keys` serve a raise into
 /// `k_large` bits at radix `base2k` of a ciphertext that fills `raised` bits
 /// once lifted: one diagonal per giant step and no baby step, all diagonals of
-/// one scale and width, and one key per rotation, all of one layout that fits
+/// one scale and width, and one key per rotation group, all of one layout that fits
 /// the raise. The factor's shape is the compiled context's invariant; the keys' presence, layouts and coverage are
 /// `InvalidOperand` for `op`.
 pub(crate) fn check_first_factor_raise<BE, K>(
     op: &'static str,
-    base2k: usize,
-    log_n: usize,
-    k_large: usize,
+    dst: &impl CKKSCtBounds,
     raised: usize,
-    factor: &LinearTransformation<CKKSRightOperandPrepared<BE>>,
+    log_group_size: usize,
+    factor: &ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>,
     keys: &K,
 ) -> CKKSResult<FirstFactorRaise>
 where
     BE: Backend,
     K: BootstrappingLinearKeys<BE>,
 {
-    let Some(diagonal) = factor.first_diagonal_plaintext() else {
+    let Some(diagonal) = factor.switching().first_diagonal_plaintext() else {
         ckks_bail!("{op}: the first factor has no diagonal");
     };
     let (growth, width) = (diagonal_growth(op, diagonal)?, diagonal.encoded_k());
-    let key_layout = first_factor_key(op, keys, factor.giant_steps[0].galois)?.gglwe_layout();
-    for giant in &factor.giant_steps {
-        ckks_ensure!(
-            giant.diagonals.len() == 1 && galois_is_identity(giant.diagonals[0].baby_galois),
-            "{op}: a first factor on the raise has one diagonal per rotation and no baby step"
-        );
-        let diagonal = &giant.diagonals[0].plaintext;
-        ckks_ensure!(
-            diagonal.log_delta() + growth == width.as_usize() && diagonal.encoded_k() == width,
-            "{op}: the diagonals of the first factor differ in scale or width"
-        );
+    let base2k = dst.base2k().as_usize();
+    let log_n = dst.n().as_usize().ilog2() as usize;
+    let k_large = dst.k().as_usize();
+    let steps = &factor.switching().giant_steps;
+    let key_layout = first_factor_key(op, keys, steps[0].galois)?.gglwe_layout();
+    let group_size = 1usize << log_group_size;
+    ckks_ensure_operand!(
+        op,
+        log_group_size < log_n && factor.log_group_size == log_group_size,
+        "the first factor does not fit the secret gap"
+    );
+    let order = 1i64 << (log_n + 1 - log_group_size);
+    let restriction = |galois| poulpy_core::layouts::galois_at(galois, order);
+    if let Some(prefix) = factor.prefix() {
         ckks_ensure_operand!(
             op,
-            first_factor_key(op, keys, giant.galois)?.gglwe_layout() == key_layout,
-            "the first-factor key of the Galois element {} differs in layout from the others",
-            giant.galois
+            prefix.giant_steps.len() == group_size
+                && steps.len() % 2 == 1
+                && prefix
+                    .giant_steps
+                    .iter()
+                    .all(|step| galois_is_identity(restriction(step.galois))),
+            "the first pass must fix the ephemeral secret"
         );
+        // A key set for a smaller gap can include all the representatives but none
+        // of the negative rotations in the second pass. Check the prefix as well.
+        ckks_ensure_operand!(
+            op,
+            prefix
+                .giant_steps
+                .iter()
+                .all(|step| galois_is_identity(step.galois) || keys.first_factor_key(step.galois).is_none()),
+            "the first-factor rotations or keys do not match the secret gap"
+        );
+    } else {
+        ckks_ensure_operand!(op, steps.len().is_multiple_of(group_size), "incomplete first-factor group");
+    }
+    for pass in factor.prefix().into_iter().chain([factor.switching()]) {
+        for giant in &pass.giant_steps {
+            ckks_ensure!(
+                giant.diagonals.len() == 1 && galois_is_identity(giant.diagonals[0].baby_galois),
+                "{op}: a first factor on the raise has one diagonal per rotation and no baby step"
+            );
+            let diagonal = &giant.diagonals[0].plaintext;
+            ckks_ensure!(
+                diagonal.log_delta() + growth == width.as_usize() && diagonal.encoded_k() == width,
+                "{op}: the diagonals of the first factor differ in scale or width"
+            );
+        }
+    }
+    for group in factor.groups() {
+        let rep = group[0].galois;
+        ckks_ensure_operand!(
+            op,
+            first_factor_key(op, keys, rep)?.gglwe_layout() == key_layout,
+            "the first-factor key of the Galois element {rep} differs in layout from the others"
+        );
+        for giant in &group[1..] {
+            ckks_ensure_operand!(
+                op,
+                restriction(giant.galois) == restriction(rep) && keys.first_factor_key(giant.galois).is_none(),
+                "the first-factor rotations or keys do not match the secret gap"
+            );
+        }
     }
     let small = small_limbs(op, base2k, k_large, &key_layout)?;
-    let needed = first_factor_small_bits(base2k, log_n, k_large, raised, growth);
+    let needed = first_factor_small_bits(base2k, log_n, k_large, raised, growth) + log_group_size;
     ckks_ensure_operand!(
         op,
         needed <= small * base2k,

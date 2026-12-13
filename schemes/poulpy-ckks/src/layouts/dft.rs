@@ -120,6 +120,8 @@ pub struct DFTPlan {
     /// ciphertext while it is still small. Set via
     /// [`Self::with_first_factor_on_raise`].
     pub(crate) first_factor_on_raise: bool,
+    /// Compilation only. The first two matrices share the logical first factor's normalization.
+    pub(crate) split_raise: bool,
     /// The factors switch with the keys of power-of-two rotations only. Set via
     /// [`Self::with_power_of_two_keys`].
     pub(crate) power_of_two_keys: bool,
@@ -317,6 +319,7 @@ impl DFTPlan {
             placement_factors: 0,
             last_factor_log_delta: None,
             first_factor_on_raise: false,
+            split_raise: false,
             power_of_two_keys: false,
             fitted_giant_steps: false,
         };
@@ -1402,14 +1405,32 @@ impl<BE: Backend, Dir, Fmt, R> DFTMatrix<BE, Dir, Fmt, R> {
 }
 
 impl<BE: Backend, Dir, Fmt, P> DFTMatrix<BE, Dir, Fmt, LinearTransformation<P>> {
-    /// The first factor when `first` asks for it, and the matrix of the factors left once it and, when `last` asks for
-    /// it, the last one are taken out: the factors a bootstrap evaluates outside the matrix.
-    pub(crate) fn split_off(self, first: bool, last: bool) -> (Option<LinearTransformation<P>>, Self) {
-        let DFTMatrixFactors { plan, mut factors, .. } = self.inner;
+    /// Remove the matrices evaluated outside the DFT. Restore the logical schedule so that
+    /// the two passes on the raise consume no extra level and leave the paid factors unchanged.
+    pub(crate) fn split_off(
+        self,
+        logical: &DFTPlan,
+        last: bool,
+        log_group_size: usize,
+    ) -> (Option<super::ModRaiseFirstFactor<P>>, Self) {
+        let DFTMatrixFactors {
+            mut plan, mut factors, ..
+        } = self.inner;
         if last {
             factors.pop();
         }
-        let head = first.then(|| factors.remove(0));
+        let head = logical.first_factor_on_raise().then(|| {
+            let prefix = plan.split_raise.then(|| factors.remove(0));
+            if plan.split_raise {
+                plan.schedule.clone_from(&logical.schedule);
+                plan.split_raise = false;
+            }
+            super::ModRaiseFirstFactor {
+                prefix,
+                switching: factors.remove(0),
+                log_group_size,
+            }
+        });
         (head, Self::from_factors(DFTMatrixFactors::new(plan, factors)))
     }
 }

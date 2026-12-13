@@ -448,8 +448,7 @@ where
             )
         }),
         first_factor_keys: first.map_or_else(HashMap::new, |key| {
-            plan.coeffs_to_slots()
-                .first_factor_galois(log_n)
+            plan.first_factor_galois(log_n)
                 .into_iter()
                 .map(|galois| (galois, prepared_gglwe(module, key, (galois as u8).wrapping_add(113))))
                 .collect()
@@ -847,8 +846,7 @@ where
             first.is_none().then(|| prepared_gglwe(module, &s2d, 83)),
         )),
         first_factor_keys: first.as_ref().map_or_else(HashMap::new, |key| {
-            plan.coeffs_to_slots()
-                .first_factor_galois(log_n)
+            plan.first_factor_galois(log_n)
                 .into_iter()
                 .map(|galois| (galois, prepared_gglwe(module, key, (galois as u8).wrapping_add(113))))
                 .collect()
@@ -1066,7 +1064,7 @@ where
 }
 
 /// The masked CoeffsToSlots, the merged SlotsToCoeffs factor and the raise of a gap on fixture keys, each composed from
-/// the steps: on the full ring and on the subring of gap 2, with and without a mask.
+/// the steps on the full ring, with a plaintext gap or with a secret-only gap, with and without a mask.
 fn run_coeffs_mask<BE, F>(params: CKKSTestParams, module: &Module<BE>) -> Vec<Outcome>
 where
     BE: Backend<ZnxWord = i64> + CKKSBootstrappingImpl + HostStaged,
@@ -1094,9 +1092,11 @@ where
     let log_delta = 12;
     let log_modulus_in = log_delta + LOG_MSG_RATIO;
     let mut results = Vec::new();
-    for log_gap in [0, 1] {
+    for (log_gap, log_secret_gap) in [(0, 0), (1, 0), (0, 1)] {
         let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, true)
             .with_log_gap(log_gap)
+            .unwrap()
+            .with_log_secret_gap(log_secret_gap)
             .unwrap();
         let k_in = plan.input_k(log_modulus_in);
         let k_boot = plan.bootstrap_k(log_modulus_in + 2 * b, log_delta).next_multiple_of(b);
@@ -1150,7 +1150,10 @@ where
                     BE::ckks_bootstrap_eval_mod(module, &mut out, &z, &run, &keys, scratch)
                 })
             });
-            assert!(result.is_ok(), "log_gap {log_gap}: {result:?}");
+            assert!(
+                result.is_ok(),
+                "log_gap {log_gap}, log_secret_gap {log_secret_gap}: {result:?}"
+            );
             results.push((
                 result.map_err(|e| e.to_string()),
                 vec![transformed, snapshot::<BE, _, Standard>(&out)],
@@ -1196,7 +1199,10 @@ where
                 module.ckks_linear_transformation_eval_assign(&mut running, &babies, factor, &keys.rotation_keys, &mut scratch)
             })
         });
-        assert!(result.is_ok(), "log_gap {log_gap}: {result:?}");
+        assert!(
+            result.is_ok(),
+            "log_gap {log_gap}, log_secret_gap {log_secret_gap}: {result:?}"
+        );
         results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&running)]));
     }
     results

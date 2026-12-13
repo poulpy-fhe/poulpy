@@ -7,7 +7,7 @@ use crate::{
     CKKSResult, GLWEPlaintextMeta, SetCKKSInfos, SlotsKind, ckks_ensure_operand, ckks_log_delta,
     layouts::{
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTMatrixPrepared,
-        DFTPlan, Decode, Encode, EncodedLut, EvalMod, EvalModPlan, ModRaisePlan, Split, Standard,
+        DFTPlan, Decode, Encode, EncodedLut, EvalMod, EvalModPlan, ModRaiseFirstFactor, ModRaisePlan, Split, Standard,
         eval_mod::EvalModType,
         validation::{functional_output_contract, remove_guard_bits},
     },
@@ -96,7 +96,7 @@ impl<BE: Backend, F> CKKSModRaiseInfos<BE> for BootstrappingRun<'_, BE, F> {
         self.context.mod_raise_plan()
     }
 
-    fn first_factor(&self) -> Option<&LinearTransformation<CKKSRightOperandPrepared<BE>>> {
+    fn first_factor(&self) -> Option<&ModRaiseFirstFactor<CKKSRightOperandPrepared<BE>>> {
         CKKSModRaiseInfos::first_factor(self.context)
     }
 }

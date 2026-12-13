@@ -97,6 +97,8 @@ fn invalid_plan(reason: &str) -> anyhow::Error {
 /// - `log_gap` ([`Self::with_log_gap`], S2C-first): plaintexts in a subring, whose transforms fill fewer slots and whose
 ///   raise projects on the subring, on the standard ring, with the first CoeffsToSlots factor on the raise and a sparse
 ///   secret.
+/// - [`Self::with_log_secret_gap`] keeps all slots and shares return keys among rotations of the
+///   ephemeral secret that coincide on its subring.
 ///
 /// The raise follows [`Self::mod_raise`].
 ///
@@ -157,6 +159,7 @@ pub struct BootstrappingPlan {
     pipeline: BootstrappingPipeline,
     c2s_guard_bits: usize,
     log_gap: usize,
+    log_group_size: usize,
     pub(super) functional_message_modulus: Option<usize>,
     /// Whether the LUT a functional plan was configured with runs EvalMod, which sets its tensor key.
     functional_eval_mod: bool,
@@ -322,6 +325,7 @@ impl BootstrappingPlan {
             pipeline,
             c2s_guard_bits: 0,
             log_gap: 0,
+            log_group_size: 0,
             functional_message_modulus: None,
             functional_eval_mod: true,
             eval_mod_ring: EvalModRing::Standard,
@@ -428,7 +432,7 @@ impl BootstrappingPlan {
                 self.eval_mod.packed && self.functional_message_modulus.is_some(),
                 "LUT on a packed EvalMod",
             ),
-            (self.log_gap > 0, "gap"),
+            (self.log_secret_gap() > 0, "gap"),
             (self.techniques.eval_round_plus.is_some(), "EvalRound+ bypass"),
         ];
         if let Some((_, setting)) = refused.into_iter().find(|&(refused, _)| refused) {
@@ -493,7 +497,7 @@ impl BootstrappingPlan {
         if self.techniques.eval_round_plus.is_some() {
             return Err(invalid_plan("the functional bootstrap does not run the EvalRound+ bypass"));
         }
-        if self.log_gap > 0 {
+        if self.log_secret_gap() > 0 {
             return Err(invalid_plan("functional bootstrapping takes a plan without a gap"));
         }
         let q = (1usize << lut.log_msg_ratio()) as f64;
@@ -541,6 +545,9 @@ impl BootstrappingPlan {
                 "a gap takes an S2C-first plan with EvalMod on the standard ring, the first factor on the raise and a sparse secret",
             ));
         }
+        if log_gap > 0 && self.log_group_size > 0 {
+            return Err(invalid_plan("a plaintext gap cannot be combined with a secret-only gap"));
+        }
         self.log_gap = log_gap;
         self.check_layout()?;
         Ok(self)
@@ -583,13 +590,65 @@ impl BootstrappingPlan {
         self.log_gap
     }
 
+    /// Keeps every plaintext coefficient and samples the ephemeral secret as `u(X^g)` for
+    /// `g = 2^log_secret_gap`. The first CoeffsToSlots factor groups rotations that agree on this
+    /// subring and switches their sum once. Zero restores the ordinary full-slot raise.
+    ///
+    /// # Errors
+    ///
+    /// A nonzero gap requires full slots, sparse encapsulation and a non-bit-reversed first factor
+    /// on the raise with at least this many layers. It excludes a LUT and a plaintext gap.
+    pub fn with_log_secret_gap(mut self, log_secret_gap: usize) -> Result<Self> {
+        if log_secret_gap > 0 {
+            let dft = self.coeffs_to_slots();
+            if self.log_gap != 0
+                || self.functional_message_modulus.is_some()
+                || dft.slot_layout() != SlotLayout::Full
+                || !dft.first_factor_on_raise()
+                || dft.bit_reversed()
+                || self.sparse_secret_hamming_weight().is_none()
+            {
+                return Err(invalid_plan(
+                    "a secret-only gap requires full slots, no LUT, sparse encapsulation and a non-bit-reversed first factor on the raise",
+                ));
+            }
+            if log_secret_gap > dft.schedule().depths()[0] || log_secret_gap >= usize::BITS as usize {
+                return Err(invalid_plan("the secret-only gap exceeds the first factor depth"));
+            }
+        }
+        self.log_group_size = log_secret_gap;
+        Ok(self)
+    }
+
+    /// The actual logarithmic gap of the ephemeral secret, including a plaintext gap if present.
+    pub fn log_secret_gap(&self) -> usize {
+        self.log_gap + self.log_group_size
+    }
+
+    /// Logarithm of the number of rotated terms sharing one return key.
+    pub(crate) fn log_group_size(&self) -> usize {
+        self.log_group_size
+    }
+
+    /// Switching-key representatives of the first factor on the raise, in increasing rotation order.
+    /// For a full first factor of depth `f`, the rotations are multiples of `N / 2^(f+1)`.
+    /// They repeat on the smaller secret every `N / (2g)` slots, hence the first `2^f / g` suffice.
+    pub fn first_factor_galois(&self, log_n: usize) -> Vec<i64> {
+        if !self.coeffs_to_slots.first_factor_on_raise() {
+            return Vec::new();
+        }
+        let mut elements = self.coeffs_to_slots.first_factor_galois(log_n);
+        elements.truncate(elements.len() >> self.log_group_size);
+        elements
+    }
+
     /// The secrets of the keys under the dense secret `dense`, as
     /// [`BootstrappingKeysLayout`](crate::layouts::BootstrappingKeysLayout) validates them: `dense`, and the ephemeral
     /// sparse secret of the plan's weight on the subring of its gap, of distribution [`Distribution::NONE`], which
     /// [`RlweParams`](poulpy_core::security::RlweParams) does not bound, without sparse-secret encapsulation.
     pub fn secrets(&self, dense: SecretDescription) -> BootstrappingSecrets {
         let sparse = SecretDescription::new(
-            dense.n >> self.log_gap,
+            dense.n >> self.log_secret_gap(),
             self.sparse_secret_hamming_weight()
                 .map_or(Distribution::NONE, Distribution::TernaryFixed),
         );
@@ -629,6 +688,7 @@ impl BootstrappingPlan {
             sparse_secret_hamming_weight: self.sparse_secret_hamming_weight(),
             first_factor_on_raise: self.coeffs_to_slots.first_factor_on_raise(),
             log_gap: self.log_gap,
+            log_group_size: self.log_group_size,
         }
     }
 
@@ -694,6 +754,32 @@ impl BootstrappingPlan {
     /// SlotsToCoeffs: homomorphic decoding ([`DFTType::Decode`]).
     pub fn slots_to_coeffs(&self) -> &DFTPlan {
         &self.slots_to_coeffs
+    }
+
+    /// The tested full CI geometry. With a fourfold secret gap the first two layers
+    /// fix the secret, leaving fifteen signed diagonals for the next three layers.
+    pub(crate) fn splits_first_factor(&self) -> bool {
+        let dft = &self.coeffs_to_slots;
+        self.log_group_size == 2
+            && matches!(self.eval_mod_ring, EvalModRing::ConjugateInvariant { .. })
+            && dft.log_slots() == 15
+            && dft.schedule.steps.iter().map(|step| step.depth).eq([5, 3, 3, 4])
+            && dft.scaling() == Some(1.0 / 16.0)
+            && dft.coeffs_meta.log_delta() == 48
+    }
+
+    /// The physical matrices for compilation. Both passes of a split first factor stay on the raise.
+    pub(crate) fn c2s_for_compilation(&self) -> DFTPlan {
+        let mut dft = self.coeffs_to_slots.clone();
+        if self.splits_first_factor() {
+            // The logical first matrix carries 2^-5, exactly the product of 1/4 and 1/8.
+            let mut prefix = dft.schedule.steps[0];
+            prefix.depth = self.log_group_size;
+            dft.schedule.steps[0].depth -= prefix.depth;
+            dft.schedule.steps.insert(0, prefix);
+            dft.split_raise = true;
+        }
+        dft
     }
 
     /// The plan with its DFT formats resolved at degree `2^log_n` ([`DFTPlan::resolved_at`]).
