@@ -1092,11 +1092,11 @@ where
     let log_delta = 12;
     let log_modulus_in = log_delta + LOG_MSG_RATIO;
     let mut results = Vec::new();
-    for (log_gap, log_secret_gap) in [(0, 0), (1, 0), (0, 1)] {
+    for (log_gap, log_subring_gap) in [(0, 0), (1, 0), (0, 1)] {
         let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1 - log_gap, true, false, true)
             .with_log_gap(log_gap)
             .unwrap()
-            .with_log_secret_gap(log_secret_gap)
+            .with_log_secret_gap(log_subring_gap)
             .unwrap();
         let k_in = plan.input_k(log_modulus_in);
         let k_boot = plan.bootstrap_k(log_modulus_in + 2 * b, log_delta).next_multiple_of(b);
@@ -1152,7 +1152,7 @@ where
             });
             assert!(
                 result.is_ok(),
-                "log_gap {log_gap}, log_secret_gap {log_secret_gap}: {result:?}"
+                "log_gap {log_gap}, log_subring_gap {log_subring_gap}: {result:?}"
             );
             results.push((
                 result.map_err(|e| e.to_string()),
@@ -1201,7 +1201,7 @@ where
         });
         assert!(
             result.is_ok(),
-            "log_gap {log_gap}, log_secret_gap {log_secret_gap}: {result:?}"
+            "log_gap {log_gap}, log_subring_gap {log_subring_gap}: {result:?}"
         );
         results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&running)]));
     }
