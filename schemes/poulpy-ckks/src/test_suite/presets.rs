@@ -303,9 +303,10 @@ where
         if let Some(key) = &keys.ci_tensor_key {
             roundtrip(key, module.glwe_tensor_key_alloc_from_infos(key));
         }
-        let (dense_to_sparse, sparse_to_dense) = keys.encapsulation_keys.as_ref().expect("preset needs encapsulation keys");
+        let encapsulation = keys.encapsulation_keys.as_ref().expect("preset needs encapsulation keys");
+        let dense_to_sparse = &encapsulation.dense_to_sparse;
         roundtrip(dense_to_sparse, module.glwe_switching_key_alloc_from_infos(dense_to_sparse));
-        if let Some(sparse_to_dense) = sparse_to_dense {
+        if let Some(sparse_to_dense) = &encapsulation.sparse_to_dense {
             roundtrip(sparse_to_dense, module.glwe_switching_key_alloc_from_infos(sparse_to_dense));
         }
         for key in keys.first_factor_keys.values() {
@@ -1145,6 +1146,10 @@ where
                 other.read_from(&mut stream).unwrap_err().kind(),
                 std::io::ErrorKind::InvalidData
             );
+            let encapsulation = read.encapsulation_keys.take();
+            assert_eq!(read.log_secret_gap(), 0);
+            read.encapsulation_keys = encapsulation;
+            assert_eq!(read.log_secret_gap(), plan.log_secret_gap());
             // The tag precedes the inbound key. Legacy streams marked only its presence.
             let tag = bytes.len() - stream.len() - 1;
             assert_eq!(bytes[tag], 4);
@@ -1341,7 +1346,7 @@ fn key_set_shape<D: Data, W: ZnxWord>(
     (
         sorted(keys.rotation_keys.keys().copied().collect()),
         sorted(keys.first_factor_keys.keys().copied().collect()),
-        keys.encapsulation_keys.as_ref().map(|(_, s2d)| s2d.is_some()),
+        keys.encapsulation_keys.as_ref().map(|keys| keys.sparse_to_dense.is_some()),
         keys.conversion_keys.is_some(),
     )
 }
@@ -2637,8 +2642,22 @@ where
     assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
         module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &independent.keys, s)
     });
-    // A source can also supply extra rotations. None may change the result.
+    // The gap must follow the encapsulation even when the other keys still match the plan.
     let mut matching = StepsRun::<BE>::new(grouped);
+    std::mem::swap(
+        &mut matching.keys.encapsulation_keys,
+        &mut independent.keys.encapsulation_keys,
+    );
+    assert_eq!(independent.keys.log_secret_gap(), 2);
+    assert_mod_raise_refuses(&mut res, &mut a, "do not match the secret gap", |res, a, s| {
+        module.ckks_mod_raise(res, a, grouped_context.mod_raise(), &matching.keys, s)
+    });
+    std::mem::swap(
+        &mut matching.keys.encapsulation_keys,
+        &mut independent.keys.encapsulation_keys,
+    );
+
+    // A source can also supply extra rotations. None may change the result.
     let bytes = module.ckks_mod_raise_tmp_bytes(&res, &a, grouped_context.mod_raise(), matching.preset.keys_layout());
     let mut copy = fixture_ciphertext(module, &matching.preset.input_layout(), 7);
     copy.set_k(matching.preset.log_modulus().into());
@@ -2717,6 +2736,7 @@ where
         ..subring_run.context.mod_raise().mod_raise_plan().clone()
     };
     subring_run.keys.encapsulation_keys = None;
+    assert_eq!(subring_run.keys.log_secret_gap(), 0);
     let (keys, context) = (&subring_run.keys, &subring_run.context);
     let plain = RaiseWithFactor {
         plan: raise_plan,

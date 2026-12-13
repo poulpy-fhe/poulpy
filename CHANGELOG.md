@@ -181,7 +181,8 @@
   Presets check the inbound key at the subring degree. For custom layouts, call `layout.validate_security_128(plan.secrets(dense))` before key generation.
 - `BootstrappingPlan::with_split_first_factor` and `BootstrappingPreset::with_split_first_factor` select a keyless prefix on a grouped raise. The CI subring preset enables it.
 - **Breaking:** Custom key sources must implement `BootstrappingLinearKeys::log_secret_gap` with the gap used for key generation.
-  Construct `BootstrappingKeySet` through `BootstrappingPlan::alloc_keys` or `generate_keys` and `BootstrappingKeysPrepared` through `BootstrappingKeySet::prepare`.
+  `EncapsulationKeys` now carries that gap with the switches. Use `dense_to_sparse` and `sparse_to_dense` in place of tuple fields `.0` and `.1`.
+  Obtain encapsulation keys through `BootstrappingPlan::alloc_keys` or `generate_keys`. Without encapsulation the gap is zero.
 - **Breaking, format:** Regenerate serialized bootstrapping keys that combine sparse encapsulation with a first factor on the raise. Older bundles lack the secret gap required to check them against the plan.
 - **Breaking:** Both `CKKSModUpFirstFactorImpl` hooks and their reference implementations take `&ModRaisePlan` in place of `log_gap`.
   The hooks, `CKKSModRaiseInfos::first_factor` and `BootstrappingContextPrepared::coeffs_to_slots_first_factor` use `ModRaiseFirstFactor`. The reference implementation uses `GLWECopy` for scratch sizing and `GLWEAdd` to sum each group.

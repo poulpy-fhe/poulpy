@@ -116,7 +116,6 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
         ensure_rank_one(OP, a, res)?;
         ensure_one_degree(OP, module.n(), a, res)?;
         ensure_one_base2k(OP, a, res)?;
-        ensure_encapsulation(OP, keys, raise)?;
         ckks_ensure_operand!(
             OP,
             !raise.first_factor_on_raise || plan.first_factor().is_some(),
@@ -128,6 +127,7 @@ pub trait CKKSModRaiseReference<BE: Backend>: std::borrow::Borrow<Module<BE>> {
                 || (raise.lift.is_none() && plan.first_factor().is_some() && raise.sparse_secret_hamming_weight.is_some()),
             "a gap takes an S2C-first raise with the first factor on it and a sparse secret"
         );
+        ensure_encapsulation(OP, keys, raise)?;
         // C2S-first derives both lifts from EvalMod, and the first one writes `a`: the checks run on what it will leave.
         let (lift_bits, scale_up) = raise.scale_ups(OP, a.k().as_usize(), a.log_delta())?;
         check_raise_widths(OP, res, a, scale_up, plan, keys)?;
