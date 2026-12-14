@@ -1,7 +1,8 @@
 #![allow(clippy::too_many_arguments)]
 
-use poulpy_hal::layouts::{
-    Backend, Module, Ring, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef,
+use poulpy_hal::{
+    layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
+    oep::HalVecZnxDftImpl,
 };
 
 use crate::layouts::{
@@ -34,7 +35,7 @@ pub fn gglwe_product_digit_output_size(res_size: usize, key_size: usize, dsize: 
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
-pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend {
+pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg> {
     /// Scratch bound of [`Self::gglwe_product_digits_strided`]; may report less than the reference, never less than
     /// the body takes.
     #[allow(clippy::too_many_arguments)]
@@ -88,12 +89,15 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend {
     ///   `product_size` limbs, at most `res.size()`, for `term_count` accumulated products.
     /// - `addends[d]`, when present, is a column `(vector, column)` added to output column `d` over the
     ///   limbs both have. At most `res.cols()` entries.
-    /// - The sum is stored through the automorphism `X -> X^p`, as `vec_znx_dft_automorphism` does.
+    /// - The sum is stored through `automorphism`, the plan of `X -> X^p` that
+    ///   `vec_znx_dft_automorphism_plan` builds for the degree of `res`, as
+    ///   `vec_znx_dft_automorphism_with_plan` does, or as it is when `None`. A caller that twists
+    ///   by the same `p` several times builds the plan once.
     /// - The first `product_size` limbs of every column of `res` are written, the others zeroed;
     ///   with `accumulate`, the first `product_size` limbs are added to and the others unchanged.
     ///
     /// The reference, [`gglwe_product_fused_reference`](crate::reference::keyswitching::GGLWEProductDigitsStridedReference::gglwe_product_fused_reference),
-    /// composes the product, `vec_znx_dft_add_assign` and the automorphism. Overrides must
+    /// composes the product, `vec_znx_dft_add_assign` and the automorphism, or a copy without one. Overrides must
     /// reproduce it bit for bit within [`Self::gglwe_product_fused_tmp_bytes`].
     #[allow(clippy::too_many_arguments)]
     fn gglwe_product_fused(
@@ -104,7 +108,7 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend {
         key: &GGLWEPreparedBackendRef<'_, Self, Rg>,
         term_count: usize,
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Rg>, usize)>],
-        p: i64,
+        automorphism: Option<&<Self as HalVecZnxDftImpl<Rg>>::AutomorphismPlan>,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     );
@@ -261,7 +265,7 @@ macro_rules! impl_gglwe_product_digits_strided_reference {
             key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
             term_count: usize,
             addends: &[Option<(&::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>, usize)>],
-            p: i64,
+            automorphism: Option<&<Self as ::poulpy_hal::oep::HalVecZnxDftImpl<$ring>>::AutomorphismPlan>,
             accumulate: bool,
             scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
@@ -276,7 +280,7 @@ macro_rules! impl_gglwe_product_digits_strided_reference {
                 key,
                 term_count,
                 addends,
-                p,
+                automorphism,
                 accumulate,
                 scratch,
             )

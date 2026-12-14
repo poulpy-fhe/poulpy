@@ -94,12 +94,13 @@ pub(crate) fn ensure_mux_group<BE: Backend>(
 /// Hoisted B-to-1 mux-rotate: `ct <- sum_d beta_d * Rot_{rot_d}(ct)` over the
 /// keys of one digit position. The rank-2 input `(0, a_mask, a_body)` is
 /// DFT'd once and shared by every key; each key adds its product, twisted by
-/// its output automorphism, through the selected `gglwe_product_fused`, and a
-/// single IDFT + normalize closes the position.
+/// its output automorphism under its plan in `plans`, through the selected
+/// `gglwe_product_fused`, and a single IDFT + normalize closes the position.
 pub(crate) fn ship_mux_rotate<BE>(
     module: &Module<BE>,
     ct: &mut CKKSCiphertextOwned<BE>,
     keys: &[HMuxRotKeyPrepared<BE::OwnedBuf, BE>],
+    plans: &super::ShipMuxPlans<BE>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
@@ -112,6 +113,16 @@ where
         + VecZnxGadgetDecompose<BE>,
 {
     ensure_mux_group("ckks_ship_bootstrap_into", ct.k(), ct.base2k(), keys)?;
+    let twists = keys
+        .iter()
+        .map(|key| match key.gal_el {
+            1 => Ok(None),
+            p => plans
+                .get(&p)
+                .map(Some)
+                .ok_or_else(|| anyhow::anyhow!("ckks_ship_bootstrap_into: missing automorphism plan for Galois element {p}")),
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let a_size = ct.size();
     let output_size = gglwe_product_accumulation_output_size(ct, ct, &keys[0].key, keys.len(), 0);
     let base2k = ct.base2k().as_usize();
@@ -149,7 +160,7 @@ where
         for col in 0..2 {
             module.vec_znx_dft_zero(&mut sum_dft_mut, col);
         }
-        for key in keys {
+        for (key, twist) in keys.iter().zip(twists) {
             BE::gglwe_product_fused(
                 module,
                 &mut sum_dft_mut,
@@ -158,7 +169,7 @@ where
                 &key.key.to_backend_ref(),
                 keys.len(),
                 &[],
-                key.gal_el,
+                twist,
                 true,
                 &mut scratch_2.borrow(),
             );

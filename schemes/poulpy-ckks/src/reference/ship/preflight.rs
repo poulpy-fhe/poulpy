@@ -4,13 +4,13 @@ use crate::CKKSResult as Result;
 use anyhow::Context;
 use poulpy_core::{
     GLWEBytesOf, GLWEKeyswitch,
-    layouts::{GLWELayout, LWEInfos, Rank},
+    layouts::{GLWELayout, LWEInfos},
 };
 
 use crate::{CKKSLayout, GLWEPlaintextMeta, Scale, SlotLayout};
 use poulpy_hal::layouts::Module;
 
-use super::bootstrap::{ship_bottom_layout, ship_root_layout, validate_runtime};
+use super::bootstrap::{ship_bottom_layout, ship_pi_layout, ship_root_layout, validate_runtime};
 use crate::SlotsKind;
 use crate::{
     CKKSCtBounds,
@@ -68,11 +68,7 @@ where
 
     // A leaf prepares each `pi` encoding, at the working scale on one limb more, then sums its products by the masks.
     let pi = CKKSLayout {
-        glwe_layout: GLWELayout {
-            k: (plan.log_delta_work() + base2k).into(),
-            rank: Rank(0),
-            ..bottom
-        },
+        glwe_layout: ship_pi_layout(plan, base2k),
         meta: raised.meta,
     };
     let mut tree = module

@@ -73,10 +73,11 @@ pub trait CKKSFoldOps<BE: Backend, R: Ring> {
     /// than it stores, has a radix the backend cannot hold, a rank other than 1, a scale
     /// above its width, or members differing in layout, scale or sparsity, when the fold
     /// degree exceeds the module's, the input sparsity reaches the packed degree, the
-    /// packed degree does not divide the fold degree, or inputs of a smaller degree come
-    /// without `inbound`, when `inbound` has a radix the backend cannot hold, a gadget
-    /// layout its backend view or the fold degree contradicts, or a `max_input_k` below the
-    /// input width, and when `folded` does not hold [`Self::ckks_fold_count`] ciphertexts.
+    /// packed degree does not divide the fold degree, or inputs of a smaller degree or of
+    /// another radix than `folded` come without `inbound`, when `inbound` has a radix the
+    /// backend cannot hold, a gadget layout its backend view or the fold degree
+    /// contradicts, or a `max_input_k` below the input width, and when `folded` does not
+    /// hold [`Self::ckks_fold_count`] ciphertexts.
     /// `folded` is untouched on `Err`.
     fn ckks_fold<S>(
         &self,

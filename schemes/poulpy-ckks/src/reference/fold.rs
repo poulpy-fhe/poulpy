@@ -420,8 +420,14 @@ where
         let degree = folded_degree(OP, folded)?;
         let g = validate_fold(OP, module, ins, degree, inbound.is_some())?;
         let input = &ins[0];
-        if let Some(inbound) = inbound {
-            validate_ring_switch_key(OP, "inbound ring-switch key", inbound, degree, input.k())?;
+        match inbound {
+            Some(inbound) => validate_ring_switch_key(OP, "inbound ring-switch key", inbound, degree, input.k())?,
+            // Only the key switch changes the radix.
+            None => crate::ckks_ensure_operand!(
+                OP,
+                folded.iter().all(|ct| ct.base2k() == input.base2k()),
+                "without inbound, folded must share the radix of the inputs"
+            ),
         }
         let units = R::units(ins);
         // A group fills every coefficient: `g` positions of the bootstrap degree, each

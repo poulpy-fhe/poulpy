@@ -348,8 +348,8 @@ fn gadget_layout(n: usize, base2k: usize, gadget_limbs: usize, stored_limbs: usi
 /// reason on an empty arena, before any check of the arena, `folded` untouched: an empty batch, folded ciphertexts of
 /// two degrees or of rank 2, an input of rank 2, of a scale above its width or claiming more width than it stores,
 /// inputs of two layouts, a sparsity reaching the packed degree, inputs wider than the fold degree, inputs of a smaller
-/// degree without an inbound key, an inbound key whose `max_input_k` is below the input width, and a folded count other
-/// than the batch's.
+/// degree without an inbound key, folded ciphertexts of another radix without an inbound key, an inbound key whose
+/// `max_input_k` is below the input width, and a folded count other than the batch's.
 pub fn test_fold_rejects_invalid_operands<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -481,6 +481,15 @@ pub fn test_fold_rejects_invalid_operands<BE, F, E>(
             vec![complex(n, k_in, 17)],
             no_key,
             "merging inputs of a smaller degree needs ring-switch keys".into(),
+        ),
+        (
+            "folded of another radix without an inbound key",
+            valid_ins(),
+            (21..24)
+                .map(|seed| fixture_ciphertext(module, &fold_layout(n, b - 1, k_in, log_delta, SlotsKind::Complex), seed))
+                .collect(),
+            no_key,
+            "without inbound, folded must share the radix of the inputs".into(),
         ),
         (
             "inbound key narrower than the input",

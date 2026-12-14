@@ -834,11 +834,19 @@ fn dft_scratch_covers_factor_copy_with_working_buffer() {
         dnum: 4usize.into(),
         k_digit: 16usize.into(),
     };
-    let bytes = poulpy_ckks::reference::dft::ckks_dft_tmp_bytes_reference(&module, &ct, &ct, &matrix, &key);
+    // Each factor runs through the selected linear transformation, whose extra the chain's query takes.
+    use super::replicated::{LT_CALLS, LT_EXTRA, LT_EXTRA_RUN};
+    let query = || poulpy_ckks::reference::dft::ckks_dft_tmp_bytes_reference(&module, &ct, &ct, &matrix, &key);
+    super::carry::assert_query_takes_extra("ckks_dft_tmp_bytes", |bytes| LT_EXTRA.set(bytes), query);
+    LT_EXTRA.set(LT_EXTRA_RUN);
+    let bytes = query();
+    LT_CALLS.set(0);
     with_scratch::<OverrideBackend, _>(bytes, |s| {
         poulpy_ckks::reference::dft::ckks_dft_matrix_eval_assign_reference(&module, &mut ct, &matrix, &NoAutomorphismKey, s)
     })
     .unwrap();
+    LT_EXTRA.set(0);
+    assert_eq!(LT_CALLS.get(), 1, "one factor, one selected evaluation");
     assert_eq!(ct.log_budget(), 20);
 }
 

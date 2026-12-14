@@ -126,11 +126,21 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         key: &GGLWEPreparedBackendRef<'_, Self, Standard>,
         term_count: usize,
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Standard>, usize)>],
-        p: i64,
+        automorphism: Option<&<Self as poulpy_hal::oep::HalVecZnxDftImpl>::AutomorphismPlan>,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        module.gglwe_product_fused_reference(res, product_size, a, key, term_count, addends, p, accumulate, scratch)
+        module.gglwe_product_fused_reference(
+            res,
+            product_size,
+            a,
+            key,
+            term_count,
+            addends,
+            automorphism,
+            accumulate,
+            scratch,
+        )
     }
 
     fn gglwe_products_from_dft_tmp_bytes<K>(

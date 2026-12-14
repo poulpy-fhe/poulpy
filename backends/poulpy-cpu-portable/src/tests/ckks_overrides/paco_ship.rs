@@ -348,17 +348,30 @@ unsafe impl poulpy_ckks::oep::CKKSShipImpl for OverrideBackend {
         module: &Module<Self>,
         ct: &mut CKKSCiphertextOwned<Self>,
         keys: &[HMuxRotKeyPrepared<<Self as Backend>::OwnedBuf, Self>],
+        plans: &poulpy_ckks::reference::ship::ShipMuxPlans<Self>,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()> {
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Self: poulpy_hal::oep::HalVecZnxDftImpl,
+    {
         SHIP_MUX_CALLS.fetch_add(1, Relaxed);
-        with_marked_bytes(SHIP_MUX_EXTRA.load(Relaxed), scratch, |rest| {
-            module.ckks_ship_mux_rotate_reference(ct, keys, rest)
-        })
+        super::counted_trace::IN_SHIP_MUX.set(true);
+        let result = with_marked_bytes(SHIP_MUX_EXTRA.load(Relaxed), scratch, |rest| {
+            module.ckks_ship_mux_rotate_reference(ct, keys, plans, rest)
+        });
+        super::counted_trace::IN_SHIP_MUX.set(false);
+        result
     }
 }
 
+thread_local! {
+    pub(super) static DOT_PT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static DOT_PT_EXTRA: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // SHIP masks each leaf through `ckks_dot_product_prepared_pt`, which only SHIP calls on this backend: that method runs
-// behind a marked region its query adds, and the other methods forward to the references.
+// behind a marked region its query adds. `ckks_dot_product_pt` counts its calls on the thread and runs behind the
+// thread's extra, which the factored evaluation's probe sets. The other methods forward to the references.
 unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
     fn ckks_dot_product_tmp_bytes<R: CKKSCtBounds, A: CKKSCtBounds, B: CKKSCtBounds, T: GGLWEInfos>(
         module: &Module<Self>,
@@ -394,7 +407,7 @@ unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
         a: &A,
         b: &P,
     ) -> usize {
-        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_tmp_bytes_reference(module, res, a, b)
+        DOT_PT_EXTRA.get() + CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_tmp_bytes_reference(module, res, a, b)
     }
 
     fn ckks_dot_product_pt<Dst, A, B>(
@@ -409,7 +422,10 @@ unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
         A: GLWEToBackendRef<Self> + CKKSCtBounds,
         B: GLWEToBackendRef<Self> + CKKSCtBounds + IntPolyInfos,
     {
-        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_reference(module, dst, a, b, scratch)
+        DOT_PT_CALLS.set(DOT_PT_CALLS.get() + 1);
+        with_marked_bytes(DOT_PT_EXTRA.get(), scratch, |rest| {
+            CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_reference(module, dst, a, b, rest)
+        })
     }
 
     fn ckks_dot_product_prepared<Dst, H>(
@@ -1007,6 +1023,8 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             "{op}: a refused arena wrote the output"
         );
 
+        let fused = &super::counted_trace::SHIP_MUX_FUSED_CALLS;
+        fused.store(0, Relaxed);
         let (result, calls) = count(hooks, || {
             bootstrap!(&module_test, OverrideBackend, &keys, &mut out, &ct0, bytes)
         });
@@ -1014,6 +1032,14 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
         let halves = if complex { 2 } else { 1 };
         let groups: usize = keys.index_keys().iter().map(|index| index.mux_keys().len()).sum();
         assert_eq!(calls, [halves * keys.index_keys().len(), halves * groups], "{op}: hook calls");
+        // The mux adds each key's product through the selected fused product.
+        let mux_keys: usize = keys
+            .index_keys()
+            .iter()
+            .flat_map(|index| index.mux_keys())
+            .map(|group| group.len())
+            .sum();
+        assert_eq!(fused.load(Relaxed), halves * mux_keys, "{op}: fused products of the mux");
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             snapshot::<FFT64Oracle, _, Standard>(&want),

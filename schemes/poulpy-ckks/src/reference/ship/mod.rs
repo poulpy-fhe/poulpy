@@ -2,7 +2,7 @@
 //! key switch and zero and the mux hook, with their preflight and scratch sizing, and the hook itself: the hoisted base-B
 //! mux blind rotation.
 
-use std::borrow::Borrow;
+use std::{borrow::Borrow, collections::HashMap};
 
 use crate::CKKSResult as Result;
 use poulpy_core::{
@@ -15,6 +15,7 @@ use poulpy_hal::{
         VecZnxDftZero, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
     },
     layouts::{Backend, Module, ScratchArena},
+    oep::HalVecZnxDftImpl,
 };
 
 use crate::{
@@ -43,6 +44,7 @@ pub(super) trait ShipBackend:
     + CKKSConjugateImpl
     + GLWEKeyswitchImpl
     + GLWEZeroImpl
+    + HalVecZnxDftImpl
 {
 }
 
@@ -57,7 +59,32 @@ impl<BE> ShipBackend for BE where
         + CKKSConjugateImpl
         + GLWEKeyswitchImpl
         + GLWEZeroImpl
+        + HalVecZnxDftImpl
 {
+}
+
+/// Automorphism plans of the mux output twists, keyed by Galois element.
+pub type ShipMuxPlans<BE> = HashMap<i64, <BE as HalVecZnxDftImpl>::AutomorphismPlan>;
+
+/// The automorphism plans of every distinct Galois element of `groups` but the identity, for ciphertexts of degree `n`:
+/// the rotation amounts recur across the support slots and both halves, so a bootstrap builds each once.
+pub fn ship_mux_plans<'a, BE>(
+    module: &Module<BE>,
+    n: usize,
+    groups: impl Iterator<Item = &'a [HMuxRotKeyPrepared<BE::OwnedBuf, BE>]>,
+) -> ShipMuxPlans<BE>
+where
+    BE: HalVecZnxDftImpl + 'a,
+{
+    let mut plans = ShipMuxPlans::<BE>::new();
+    for key in groups.flatten() {
+        if key.gal_el != 1 {
+            plans
+                .entry(key.gal_el)
+                .or_insert_with(|| BE::vec_znx_dft_automorphism_plan(module, n, key.gal_el));
+        }
+    }
+    plans
 }
 
 /// Reference bodies of [`CKKSShipImpl`], forwarded by `impl_ckks_ship_reference_full!`. The drivers reach the mux hook
@@ -88,7 +115,8 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSImagImpl
             + CKKSConjugateImpl
             + GLWEKeyswitchImpl
-            + GLWEZeroImpl,
+            + GLWEZeroImpl
+            + HalVecZnxDftImpl,
         F: CKKSShipScalar,
         Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     {
@@ -123,7 +151,8 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSImagImpl
             + CKKSConjugateImpl
             + GLWEKeyswitchImpl
-            + GLWEZeroImpl,
+            + GLWEZeroImpl
+            + HalVecZnxDftImpl,
         F: CKKSShipScalar,
         Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     {
@@ -158,7 +187,8 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSImagImpl
             + CKKSConjugateImpl
             + GLWEKeyswitchImpl
-            + GLWEZeroImpl,
+            + GLWEZeroImpl
+            + HalVecZnxDftImpl,
         F: CKKSShipScalar,
         Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     {
@@ -187,11 +217,12 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
 
     /// `ct ← Σ_d β_d · Rot_{rot_d}(ct)` over the keys of one digit position: the
     /// gadget input shared by every key, the selected `gglwe_product_fused` of
-    /// each key added under its automorphism, one inverse transform and normalization.
+    /// each key added under its automorphism, its plan read from `plans`, one inverse transform and normalization.
     fn ckks_ship_mux_rotate_reference(
         &self,
         ct: &mut CKKSCiphertextOwned<BE>,
         keys: &[HMuxRotKeyPrepared<BE::OwnedBuf, BE>],
+        plans: &ShipMuxPlans<BE>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
     where
@@ -203,7 +234,7 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + VecZnxBigNormalize<BE>
             + VecZnxGadgetDecompose<BE>,
     {
-        mux::ship_mux_rotate(self.borrow(), ct, keys, scratch)
+        mux::ship_mux_rotate(self.borrow(), ct, keys, plans, scratch)
     }
 }
 

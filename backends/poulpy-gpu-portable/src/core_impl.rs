@@ -20,13 +20,14 @@ use poulpy_hal::{
         VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
         vec_znx_dft_backend_ref_from_mut,
     },
+    oep::HalVecZnxDftImpl,
 };
 
 use crate::{
     NTT4x30Gpu,
     hal_impl::{column_mut, column_ref, gglwe_product_digits_strided, gglwe_product_fused, gglwe_products_fused},
     module::handle,
-    ntt4x30::Substitution,
+    ntt4x30::AutomorphismPlan,
     runtime::GpuRuntime,
     znx::{CONST_TERMS, Column, KERNEL_RADIX, normalize_products},
 };
@@ -86,7 +87,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         key: &GGLWEPreparedBackendRef<'_, Self, R>,
         term_count: usize,
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, R>, usize)>],
-        p: i64,
+        automorphism: Option<&AutomorphismPlan<R>>,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
@@ -104,13 +105,21 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         );
         // The kernel takes a dense key, a source to multiply and an addend on each of the first two columns.
         if key.stride() != 1 || a.size() == 0 || addends.len() > 2 {
-            return module.gglwe_product_fused_reference(res, product_size, a, key, term_count, addends, p, accumulate, scratch);
+            return module.gglwe_product_fused_reference(
+                res,
+                product_size,
+                a,
+                key,
+                term_count,
+                addends,
+                automorphism,
+                accumulate,
+                scratch,
+            );
         }
         let dsize = key.dsize().as_usize();
         // One limb per digit is a plain vector-matrix product.
         let product_limbs = if dsize == 1 { 1 } else { gglwe_product_limbs(key, term_count) };
-        // The identity stores without a rotation.
-        let plan = (p != 1).then(|| Substitution::new(res.n(), p, handle(module).tables::<R>().invariant()));
         let addend = |column: usize| addends.get(column).copied().flatten();
         gglwe_product_fused(
             res,
@@ -120,7 +129,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
             product_limbs,
             key.data(),
             [addend(0), addend(1)],
-            plan.as_ref(),
+            automorphism.map(AutomorphismPlan::substitution),
             accumulate,
         );
     }
@@ -227,8 +236,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         let bodies: Vec<VecZnxDftBackendRef<'_, Self, R>> = sources.iter().map(vec_znx_dft_backend_ref_from_mut).collect();
         let dsize = key.dsize().as_usize();
         let product_limbs = if dsize == 1 { 1 } else { gglwe_product_limbs(key, term_count) };
-        // The identity stores without a rotation.
-        let plan = (p != 1).then(|| Substitution::new(n, p, handle(module).tables::<R>().invariant()));
+        // The identity stores without a rotation; one plan serves every source.
+        let plan = (p != 1).then(|| <Self as HalVecZnxDftImpl<R>>::vec_znx_dft_automorphism_plan(module, n, p));
         let mut body_refs: Vec<&VecZnxDftBackendRef<'_, Self, R>> = Vec::with_capacity(crate::ntt4x30::MANY_SOURCES);
         let mut start = 0;
         while start < res.len() {
@@ -244,7 +253,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                     product_limbs,
                     key.data(),
                     Some(&body_refs[..]),
-                    plan.as_ref(),
+                    plan.as_ref().map(AutomorphismPlan::substitution),
                     accumulate[0],
                 );
             if !launched {
@@ -257,7 +266,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                         key,
                         term_count,
                         &[Some((&bodies[i], 0))],
-                        p,
+                        plan.as_ref(),
                         accumulate[i],
                         &mut rest,
                     );

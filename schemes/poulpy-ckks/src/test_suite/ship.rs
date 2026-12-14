@@ -26,6 +26,7 @@ use crate::{
         ship::keyset::{HMuxRotKeyPrepared, hmux_rot_key_encrypt_sk},
     },
     oep::{CKKSEncodingImpl, CKKSShipCoeffEncodingImpl, CKKSShipImpl},
+    reference::ship::ship_mux_plans,
     test_suite::CKKSTestParams,
 };
 
@@ -256,7 +257,7 @@ where
 /// all-zero group yields (an encryption of) zero.
 pub fn test_ship_mux_rotate<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
-    BE: TestContextBackend + CKKSShipImpl,
+    BE: TestContextBackend + CKKSShipImpl + poulpy_hal::oep::HalVecZnxDftImpl,
     Module<BE>: TestContextModule<BE>,
     F: TestScalar,
     E: ReimNew<F>,
@@ -324,6 +325,11 @@ where
                 group.len(),
             )
         };
+        let plans = ship_mux_plans(
+            module,
+            params.n,
+            [group_rot.as_slice(), group_id.as_slice(), group_zero.as_slice()].into_iter(),
+        );
 
         let ct = ckks_encrypt(
             &params,
@@ -342,7 +348,7 @@ where
         let mut out = alloc_ct(&params, module, k);
         with_scratch::<BE, _>(module.ckks_copy_tmp_bytes(&out, &ct), |s| module.ckks_copy(&mut out, &ct, s)).unwrap();
         with_scratch::<BE, _>(mux_bytes(&group_rot), |s| {
-            BE::ckks_ship_mux_rotate(module, &mut out, &group_rot, s)
+            BE::ckks_ship_mux_rotate(module, &mut out, &group_rot, &plans, s)
         })
         .unwrap();
         assert_eq!(out.log_delta(), ct.log_delta());
@@ -366,7 +372,7 @@ where
         })
         .unwrap();
         with_scratch::<BE, _>(mux_bytes(&group_id), |s| {
-            BE::ckks_ship_mux_rotate(module, &mut out_id, &group_id, s)
+            BE::ckks_ship_mux_rotate(module, &mut out_id, &group_id, &plans, s)
         })
         .unwrap();
         assert_decrypt_precision(
@@ -389,7 +395,7 @@ where
         })
         .unwrap();
         with_scratch::<BE, _>(mux_bytes(&group_zero), |s| {
-            BE::ckks_ship_mux_rotate(module, &mut out_zero, &group_zero, s)
+            BE::ckks_ship_mux_rotate(module, &mut out_zero, &group_zero, &plans, s)
         })
         .unwrap();
         assert_decrypt_precision(
@@ -420,7 +426,8 @@ where
             .collect();
         let mut out = dirty(k);
         let before = snapshot::<BE, _, Standard>(&out);
-        let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, s)).unwrap_err();
+        let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
+        let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, &plans, s)).unwrap_err();
         assert_ckks_error(
             label,
             &err,
@@ -440,7 +447,8 @@ where
     let wide_k = group[0].key.gglwe_layout().max_input_k().as_usize() + 1;
     let mut out = dirty(wide_k);
     let before = snapshot::<BE, _, Standard>(&out);
-    let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, s)).unwrap_err();
+    let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
+    let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, &plans, s)).unwrap_err();
     assert_ckks_error(
         "input one bit past its keys",
         &err,

@@ -26,12 +26,12 @@ use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::layouts::{Module, ScratchArena, Standard};
 use std::cell::Cell;
 thread_local! {
-    static LT_CALLS: Cell<usize> = const { Cell::new(0) };
-    static LT_EXTRA: Cell<usize> = const { Cell::new(0) };
+    pub(super) static LT_CALLS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static LT_EXTRA: Cell<usize> = const { Cell::new(0) };
     static INNER_SUM_CALLS: Cell<usize> = const { Cell::new(0) };
     static INNER_SUM_EXTRA: Cell<usize> = const { Cell::new(0) };
 }
-const LT_EXTRA_RUN: usize = 1088;
+pub(super) const LT_EXTRA_RUN: usize = 1088;
 const INNER_SUM_EXTRA_RUN: usize = 1152;
 
 unsafe impl CKKSLinearTransformationImpl<Standard> for OverrideBackend {

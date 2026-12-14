@@ -55,6 +55,8 @@ thread_local! {
 }
 const OVERRIDE_SCRATCH: usize = 256;
 const FACTORED_EXTRA_DEFAULT: usize = 320;
+/// The extra of `ckks_dot_product_pt` while the factored probe runs its weighted sums through it.
+const DOT_PT_EXTRA_RUN: usize = 416;
 const POLY_EXTRA_DEFAULT: usize = 192;
 poulpy_ckks::impl_ckks_plaintext_vec_reference_full!(OverrideBackend);
 const COPY_WORKSPACE: usize = 1 << 20;
@@ -95,7 +97,6 @@ mod replicated;
 mod ring_map;
 poulpy_ckks::impl_ckks_neg_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_pow2_reference_full!(OverrideBackend);
-poulpy_ckks::impl_ckks_imag_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_rotate_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_inner_sum_reference_full!(OverrideBackend, ConjugateInvariant);
 poulpy_ckks::impl_ckks_conjugate_reference_full!(OverrideBackend);
@@ -382,7 +383,9 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
     let core = &counted_trace::CORE_FACTORED_CALLS;
     let calls = || (POLY_CALLS.get(), FACTORED_CALLS.get(), core.get());
     let reset = || [&POLY_CALLS, &FACTORED_CALLS, core].iter().for_each(|counter| counter.set(0));
+    let dot_pt_extra = &paco_ship::DOT_PT_EXTRA;
     for (poly, label) in [(polynomial(), "real constants"), (complex_polynomial(), "complex constants")] {
+        dot_pt_extra.set(DOT_PT_EXTRA_RUN);
         let mut want = fixture_ciphertext(&module_ref, &layout, 62);
         let bytes_ref = <Module<FFT64Oracle> as CKKSPolynomialEvaluationOps<FFT64Oracle, Standard>>::ckks_eval_poly_tmp_bytes(
             &module_ref,
@@ -405,7 +408,11 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
         );
         // The ordinary reference families use less than COPY_WORKSPACE here.
         assert!(bytes >= copy_bytes, "{label}: the query misses the overriding copy's");
-        for (extra, default) in [(&POLY_EXTRA, POLY_EXTRA_DEFAULT), (&FACTORED_EXTRA, FACTORED_EXTRA_DEFAULT)] {
+        for (extra, default) in [
+            (&POLY_EXTRA, POLY_EXTRA_DEFAULT),
+            (&FACTORED_EXTRA, FACTORED_EXTRA_DEFAULT),
+            (dot_pt_extra, DOT_PT_EXTRA_RUN),
+        ] {
             carry::assert_query_takes_extra(
                 label,
                 |bytes| extra.set(bytes),
@@ -422,9 +429,14 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
             extra.set(default);
         }
         reset();
+        paco_ship::DOT_PT_CALLS.set(0);
         with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s))
             .unwrap();
         assert_eq!(calls(), (1, 1, 1), "{label}");
+        assert!(
+            paco_ship::DOT_PT_CALLS.get() > 0,
+            "{label}: the weighted sums skipped the selected dot product"
+        );
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&dst),
             snapshot::<FFT64Oracle, _, Standard>(&want),
@@ -493,6 +505,7 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
             "{label}: a refused evaluation wrote dst"
         );
         assert_eq!(calls(), (0, 0, 0), "{label}: a refused evaluation entered a hook");
+        dot_pt_extra.set(0);
     }
 
     let quadratic = polynomial_of(&[0.125, -0.25, 0.0625]);
