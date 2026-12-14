@@ -11,7 +11,7 @@ use poulpy_core::{
     layouts::{BackendGLWESecret, GGLWEInfos, GLWESecretAlloc, LWEInfos, prepared::GLWESecretPrepared},
 };
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecAlloc, CnvPVecBytesOf, ReimNew, ScratchOwnedBorrow},
+    api::{ReimNew, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
     source::Source,
 };
@@ -475,13 +475,7 @@ fn ship_bootstrap_case<BE, F, E>(
     complex: bool,
 ) where
     BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
-    Module<BE>: TestContextModule<BE>
-        + CKKSShipOps<BE, F>
-        + CKKSEncodingOps<BE, F>
-        + GLWEZero<BE>
-        + CnvOps<BE>
-        + CnvPVecAlloc<BE>
-        + CnvPVecBytesOf,
+    Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
 {
@@ -621,13 +615,7 @@ fn ship_bootstrap_case<BE, F, E>(
 pub fn test_ship_bootstrap<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
     BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
-    Module<BE>: TestContextModule<BE>
-        + CKKSShipOps<BE, F>
-        + CKKSEncodingOps<BE, F>
-        + GLWEZero<BE>
-        + CnvOps<BE>
-        + CnvPVecAlloc<BE>
-        + CnvPVecBytesOf,
+    Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
 {
@@ -641,13 +629,7 @@ where
 pub fn test_ship_bootstrap_complex<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
     BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
-    Module<BE>: TestContextModule<BE>
-        + CKKSShipOps<BE, F>
-        + CKKSEncodingOps<BE, F>
-        + GLWEZero<BE>
-        + CnvOps<BE>
-        + CnvPVecAlloc<BE>
-        + CnvPVecBytesOf,
+    Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
 {
@@ -662,13 +644,7 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
     host_module: &Module<HostBytesBackend>,
 ) where
     BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
-    Module<BE>: TestContextModule<BE>
-        + CKKSShipOps<BE, F>
-        + CKKSEncodingOps<BE, F>
-        + GLWEZero<BE>
-        + CnvOps<BE>
-        + CnvPVecAlloc<BE>
-        + CnvPVecBytesOf,
+    Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
 {

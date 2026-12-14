@@ -5,8 +5,8 @@
 //! dense -> sparse encapsulation key, the tensor key of the product tree, and
 //! the conjugation key. [`ShipKeySet::generate`] derives the whole bundle from
 //! the dense secret and a [`ShipSecretSpec`]; [`ShipKeySet::prepare`] returns
-//! the backend-ready [`ShipKeysPrepared`] with the masks preprocessed as left
-//! convolution operands.
+//! the backend-ready [`ShipKeysPrepared`] with the masks prepared as the left
+//! operands of [`ckks_dot_product_prepared_pt`](crate::api::CKKSDotProductOps::ckks_dot_product_prepared_pt).
 
 use anyhow::{Result, ensure};
 use poulpy_core::{Distribution, GetDistribution, GetDistributionMut};
@@ -26,19 +26,20 @@ use poulpy_core::{
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::{HostStaged, Standard};
 use poulpy_hal::{
-    api::{CnvOps, CnvPVecAlloc, CnvPVecBytesOf},
     layouts::{
-        Backend, CnvPVecL, CnvPVecLToBackendMut, Data, DataViewMut, HostBytesBackend, HostDataMut, HostDataRef, Module,
-        PrepareHint, ScratchArena, ZnxView, ZnxViewMut, ZnxWord, ZnxZero, galois_element,
+        Backend, Data, DataViewMut, HostBytesBackend, HostDataMut, HostDataRef, Module, PrepareHint, ScratchArena, ZnxView,
+        ZnxViewMut, ZnxWord, ZnxZero, galois_element,
     },
     source::Source,
 };
 
 use crate::{
-    CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps, CKKSShipScalar},
+    CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout,
+    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
     encoding::ship::masks::ship_mask_slot_vectors,
-    layouts::{CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextAlloc, CKKSPlaintextOwned},
+    layouts::{
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSLeftOperandPrepared, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+    },
     znx_automorphism_host,
 };
 
@@ -118,12 +119,12 @@ pub struct ShipIndexKeys<D: Data, W: ZnxWord> {
     pub(crate) masks2: Vec<CKKSCiphertext<D, W, Standard>>,
 }
 
-/// Prepared form of [`ShipIndexKeys`]: the masks become left convolution
+/// Prepared form of [`ShipIndexKeys`]: the masks become prepared left
 /// operands.
 pub struct ShipIndexKeysPrepared<D: Data, BE: Backend> {
     pub(crate) mux_keys: Vec<Vec<HMuxRotKeyPrepared<D, BE>>>,
-    pub(crate) masks: Vec<CnvPVecL<D, BE::DftWord, BE>>,
-    pub(crate) masks2: Vec<CnvPVecL<D, BE::DftWord, BE>>,
+    pub(crate) masks: Vec<CKKSLeftOperandPrepared<BE>>,
+    pub(crate) masks2: Vec<CKKSLeftOperandPrepared<BE>>,
 }
 
 impl<D: Data, BE: Backend> ShipIndexKeysPrepared<D, BE> {
@@ -133,13 +134,13 @@ impl<D: Data, BE: Backend> ShipIndexKeysPrepared<D, BE> {
     }
 
     /// The `4*theta` prepared selector masks (first coefficient half).
-    pub fn masks(&self) -> &[CnvPVecL<D, BE::DftWord, BE>] {
+    pub fn masks(&self) -> &[CKKSLeftOperandPrepared<BE>] {
         &self.masks
     }
 
     /// The `omega_2` mask set (second coefficient half), empty unless the
     /// keys were generated with `complex`.
-    pub fn masks2(&self) -> &[CnvPVecL<D, BE::DftWord, BE>] {
+    pub fn masks2(&self) -> &[CKKSLeftOperandPrepared<BE>] {
         &self.masks2
     }
 }
@@ -207,7 +208,7 @@ impl<D: Data, W: ZnxWord> ShipKeySet<D, W> {
     }
 
     /// Prepares every key for `module`: gadget keys are preprocessed and the
-    /// selector masks become left convolution operands. `scratch` must hold
+    /// selector masks become prepared left operands. `scratch` must hold
     /// the per-key prepare scratch, which is validated up front.
     pub fn prepare<BE: Backend<OwnedBuf = D, ZnxWord = W>>(
         &self,
@@ -216,7 +217,7 @@ impl<D: Data, W: ZnxWord> ShipKeySet<D, W> {
     ) -> Result<ShipKeysPrepared<D, BE>>
     where
         D: HostDataRef,
-        CKKSCiphertext<D, W, Standard>: GLWEToBackendRef<BE>,
+        CKKSCiphertext<D, W, Standard>: GLWEToBackendRef<BE> + CKKSCtBounds,
         GLWESwitchingKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
         GLWETensorKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
         GLWEAutomorphismKey<D, W>: GGLWEToBackendRef<BE> + GetGaloisElement + GGLWEInfos,
@@ -224,20 +225,16 @@ impl<D: Data, W: ZnxWord> ShipKeySet<D, W> {
             + GLWESwitchingKeyPreparedFactory<BE>
             + GLWEAutomorphismKeyPreparedFactory<BE>
             + GLWETensorKeyPreparedFactory<BE>
-            + CnvOps<BE>
-            + CnvPVecAlloc<BE>
-            + CnvPVecBytesOf,
+            + CKKSLeftOperandPreparedFactory<BE>,
     {
-        let base2k = self.parameters.base2k;
-        let kk = self.parameters.plan.raised_k(base2k);
-        let mask_size = kk.div_ceil(base2k);
-
         let mut required = module
             .glwe_switching_key_prepare_tmp_bytes(&self.dense_to_sparse)
             .max(module.glwe_tensor_key_prepare_tmp_bytes(&self.tensor_key))
-            .max(module.glwe_automorphism_key_prepare_tmp_bytes(&self.conjugation_key))
-            .max(module.cnv_pvec_left_prepare_tmp_bytes(mask_size, mask_size));
+            .max(module.glwe_automorphism_key_prepare_tmp_bytes(&self.conjugation_key));
         for ik in &self.index_keys {
+            for mask in ik.masks.iter().chain(&ik.masks2) {
+                required = required.max(module.ckks_left_operand_prepare_tmp_bytes(mask));
+            }
             for group in &ik.mux_keys {
                 for mux in group {
                     required = required.max(module.glwe_switching_key_prepare_tmp_bytes(&mux.key));
@@ -250,26 +247,19 @@ impl<D: Data, W: ZnxWord> ShipKeySet<D, W> {
             scratch.available()
         );
 
-        let prepare_masks =
-            |masks: &[CKKSCiphertext<D, W, Standard>], scratch: &mut ScratchArena<'_, BE>| -> Vec<CnvPVecL<D, BE::DftWord, BE>> {
-                masks
-                    .iter()
-                    .map(|ct| {
-                        let mut prep = module.cnv_pvec_left_alloc(ct.n().as_usize(), 2, mask_size, PrepareHint::Reuse);
-                        module.cnv_pvec_left_prepare(
-                            &mut prep.to_backend_mut(),
-                            GLWEToBackendRef::<BE>::to_backend_ref(ct).data(),
-                            scratch,
-                        );
-                        prep
-                    })
-                    .collect()
-            };
+        let prepare_masks = |masks: &[CKKSCiphertext<D, W, Standard>],
+                             scratch: &mut ScratchArena<'_, BE>|
+         -> Result<Vec<CKKSLeftOperandPrepared<BE>>> {
+            masks
+                .iter()
+                .map(|ct| Ok(module.ckks_left_operand_prepare_alloc(ct, PrepareHint::Reuse, scratch)?))
+                .collect()
+        };
 
         let mut index_keys = Vec::with_capacity(self.index_keys.len());
         for ik in &self.index_keys {
-            let masks = prepare_masks(&ik.masks, scratch);
-            let masks2 = prepare_masks(&ik.masks2, scratch);
+            let masks = prepare_masks(&ik.masks, scratch)?;
+            let masks2 = prepare_masks(&ik.masks2, scratch)?;
             let mux_keys = ik
                 .mux_keys
                 .iter()

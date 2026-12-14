@@ -7,13 +7,19 @@ use poulpy_core::{
     GLWEKeyswitch, GLWEZero,
     layouts::{Base2K, GLWEInfos, GLWELayout, GLWEToBackendRef, LWEInfos, Rank, TorusPrecision},
 };
-use poulpy_hal::layouts::{Backend, Module, ScratchArena};
+use poulpy_hal::layouts::{Backend, Module, PrepareHint, ScratchArena};
 
 use super::ship_mux_plans;
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind,
-    api::{CKKSAddOps, CKKSConjugateOps, CKKSImagOps, CKKSMulOps, CKKSShipScalar, CKKSSubOps},
-    layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, ScratchArenaTakeCKKSCiphertext, ShipKeysPrepared, ShipPlan},
+    api::{
+        CKKSAddOps, CKKSConjugateOps, CKKSDotProductOps, CKKSImagOps, CKKSMulOps, CKKSRightOperandPreparedFactory,
+        CKKSShipScalar, CKKSSubOps,
+    },
+    layouts::{
+        CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSLeftOperandPrepared, CKKSRightOperandPrepared,
+        ScratchArenaTakeCKKSCiphertext, ShipKeysPrepared, ShipPlan,
+    },
     oep::CKKSEncodingImpl,
 };
 
@@ -28,7 +34,7 @@ pub(super) fn ship_bottom_layout(plan: &ShipPlan, base2k: usize) -> GLWELayout {
 }
 
 /// The layout of a leaf, a product-tree node or a temporary of the final combination of the roots, at width `k`.
-fn ship_root_layout(plan: &ShipPlan, base2k: Base2K, k: TorusPrecision) -> GLWELayout {
+pub(super) fn ship_root_layout(plan: &ShipPlan, base2k: Base2K, k: TorusPrecision) -> GLWELayout {
     GLWELayout {
         n: (plan.n() as u32).into(),
         base2k,
@@ -185,14 +191,30 @@ where
             .iter()
             .flat_map(|ik| ik.mux_keys().iter().map(Vec::as_slice)),
     );
+    let galois = vec![1; 4 * theta];
+    // Each slot refills the same prepared `pi` operands, used once per half.
+    let hint = if complex { PrepareHint::Reuse } else { PrepareHint::OneShot };
+    let mut pi_prepared: Vec<CKKSRightOperandPrepared<BE>> = enc
+        .pi
+        .first()
+        .map(|pi| {
+            pi.iter()
+                .map(|pt| module.ckks_right_operand_prepared_alloc_from_infos(pt, hint))
+                .collect()
+        })
+        .unwrap_or_default();
     for (slot, ik) in keys.index_keys().iter().enumerate() {
         let pi = &enc.pi[slot];
         ckks_ensure!(pi.len() == 4 * theta, "{op}: malformed pi encodings at slot {slot}");
+        for (res, pt) in pi_prepared.iter_mut().zip(pi) {
+            module.ckks_right_operand_prepare(res, pt, scratch)?;
+        }
+        let pi: Vec<&CKKSRightOperandPrepared<BE>> = pi_prepared.iter().collect();
         for (half, half_leaves) in leaves.iter_mut().enumerate() {
-            let masks = if half == 0 { ik.masks() } else { ik.masks2() };
+            let masks: Vec<&CKKSLeftOperandPrepared<BE>> = if half == 0 { ik.masks() } else { ik.masks2() }.iter().collect();
             let mut acc =
                 module.ckks_ciphertext_alloc_from_glwe_infos(&ship_root_layout(&plan, b2k_t, TorusPrecision(kk as u32)));
-            BE::ckks_ship_masking_accumulate(module, &mut acc, &plan, masks, pi, scratch)?;
+            module.ckks_dot_product_prepared_pt(&mut acc, &masks, &pi, &galois, scratch)?;
             for group in ik.mux_keys() {
                 BE::ckks_ship_mux_rotate(module, &mut acc, group, &plans, scratch)?;
             }

@@ -102,7 +102,7 @@ poulpy_ckks::impl_ckks_conjugate_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_encryption_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_linear_transformation_reference_full!(OverrideBackend, ConjugateInvariant);
-poulpy_ckks::impl_ckks_dot_product_reference_full!(OverrideBackend);
+poulpy_ckks::impl_ckks_dot_product_reference_full!(OverrideBackend, ConjugateInvariant);
 poulpy_ckks::impl_ckks_add_many_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_add_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_affine_derived_full!(OverrideBackend);
