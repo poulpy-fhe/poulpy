@@ -44,10 +44,10 @@ where
     Ok(pt)
 }
 
-/// The rotation amounts of a `Tr_{a→b}` / `Pr_{a→b}` fold
-/// ([`ckks_slot_trace_assign`](crate::oep::CKKSPaCoImpl::ckks_slot_trace_assign),
-/// [`ckks_slot_product_assign`](crate::oep::CKKSPaCoImpl::ckks_slot_product_assign)), in application
-/// order: `a/2, a/4, …, b` (`log(a/b)` entries; empty when `a == b`). Use with
+/// The rotation amounts of a `Pr_{a→b}` fold
+/// ([`ckks_slot_product_assign`](crate::oep::CKKSPaCoImpl::ckks_slot_product_assign)), in application
+/// order: `a/2, a/4, …, b` (`log(a/b)` entries; empty when `a == b`), also those of a `Tr_{a→b}` fold, which
+/// `ckks_inner_sum_assign` applies in the opposite order. Use with
 /// [`galois_elements_from_rotations`](poulpy_hal::layouts::galois_elements_from_rotations)
 /// to enumerate the automorphism keys a fold requires.
 pub(crate) fn fold_rotations(a: usize, b: usize) -> Vec<i64> {

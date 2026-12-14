@@ -63,9 +63,9 @@ worker owns a separately configured backend module handle and scratch arena;
 at most `1 + workers.len()` branches run concurrently, and branches are
 recombined in increasing order.
 
-The PaCo-specific backend hooks are the slot trace and slot product of
-`poulpy_ckks::oep::CKKSPaCoImpl` (`ckks_slot_trace_assign` and
-`ckks_slot_product_assign`, each with its scratch bound) and coefficient encoding, the
+The PaCo-specific backend hooks are the slot product of
+`poulpy_ckks::oep::CKKSPaCoImpl` (`ckks_slot_product_assign`, with its scratch
+bound) and coefficient encoding, the
 input-dependent conversion of public ciphertext residues into the four beta
 plaintexts. A backend opts in to the latter by implementing
 `poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl`, which supplies the scratch
@@ -81,8 +81,11 @@ backend's selected CKKS encoding operations; its host-access bounds do not
 constrain a resident OEP override. Slot permutation and quantization are defined
 in `poulpy_ckks::reference::encoding`, while the backend owns staging, transform
 plans, and caches.
-The rest of PaCo composes existing CKKS multiplication, automorphism,
-trace/fold, linear-transformation, allocation, transfer, and metadata APIs.
+The rest of PaCo composes existing CKKS APIs: the blind rotation is
+`ckks_dot_product_pt` of the four bootstrapping ciphertexts by the beta
+plaintexts, the trace `Tr_{N/2 -> slots}` is `ckks_inner_sum_assign`, and
+multiplication, automorphism, linear-transformation, allocation, transfer, and
+metadata APIs do the rest.
 
 ## Construction outline
 
@@ -231,9 +234,9 @@ bootstrap_scale * (1 + log2(h))
   + stc_factor_count * stc_scale
 ```
 
-The trace and product folds remain small PaCo-specific CKKS compositions. The
-general GLWE trace is not equivalent: PaCo folds a periodic slot layout through
-specific automorphism-add and ciphertext-product schedules. Factor generation
+The product fold remains a small PaCo-specific CKKS composition, a
+ciphertext-product schedule over a periodic slot layout; the trace fold is the
+inner sum of the `N/2 / slots` batches of `slots` slots. Factor generation
 also remains PaCo-specific, while factor evaluation uses the standard BSGS
 linear-transformation engine.
 
@@ -265,7 +268,7 @@ prepared material can be structurally checked with `PaCoKeysPrepared::new`.
 ## Validation
 
 The reusable backend suite covers plan rejection, structured-secret packing,
-coefficient encoding, individual trace/product folds, both linear transforms,
+coefficient encoding, the trace and product folds, both linear transforms,
 direct and encapsulated bootstrap, ordered parallel recombination, and output
 scale/budget/sparsity. Its independent cleartext oracle and intermediate gates
 live in `poulpy_ckks::test_suite`, not in the production operation surface.

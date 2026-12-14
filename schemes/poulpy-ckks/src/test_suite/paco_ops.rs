@@ -1,8 +1,8 @@
 //! Tests for the PaCo slot-fold composites and conjugate rotation.
 //!
-//! - **`Tr_{a→b}`** (`CKKSPaCoImpl::ckks_slot_trace_assign`): fold by
-//!   addition. Checked against the cleartext recurrence (`trace_slots`) for several
-//!   `(a, b)` pairs; consumes **zero** budget.
+//! - **`Tr_{a→b}`** (`ckks_inner_sum_assign` of `a/b` batches of `b` slots):
+//!   fold by addition. Checked against the cleartext recurrence (`trace_slots`) for
+//!   several `(a, b)` pairs; consumes **zero** budget.
 //! - **`Pr_{a→b}`** (`CKKSPaCoImpl::ckks_slot_product_assign`): fold by
 //!   multiplication with tensor-key relinearization — seqPaCo's EvalMod
 //!   replacement. Inputs are unit-circle slot values (as in the real
@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use crate::SlotsKind;
 use crate::{
     CKKSInfos, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    api::CKKSConjugateOps,
+    api::{CKKSConjugateOps, CKKSInnerSumOps},
     layouts::slots::fold_rotations,
     layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextAlloc},
     numerics::cpx::Cpx,
@@ -190,8 +190,9 @@ where
             &mut scratch.borrow(),
         );
         let budget_before = ct.log_budget();
-        with_scratch::<BE, _>(BE::ckks_slot_trace_assign_tmp_bytes(module, &ct, &params.atk_layout()), |s| {
-            BE::ckks_slot_trace_assign(module, &mut ct, a, b, &atks, s)
+        let (log_batch, log_count) = (b.ilog2() as usize, (a / b).ilog2() as usize);
+        with_scratch::<BE, _>(module.ckks_inner_sum_tmp_bytes(&ct, &ct, &params.atk_layout()), |s| {
+            module.ckks_inner_sum_assign(log_batch, log_count, false, &mut ct, &atks, s)
         })
         .unwrap();
         assert_eq!(ct.log_budget(), budget_before, "trace({a}->{b}) must consume no budget");
@@ -403,55 +404,5 @@ pub fn test_slot_product_assign_rejects_missing_later_key<BE, F, E>(
             "slot_product_assign: missing second key: {err}"
         );
         assert_eq!(snapshot::<BE, _, Standard>(&ct), before, "a refused product fold wrote ct");
-    }
-}
-
-/// A fold whose second rotation has no key is `MissingAutomorphismKey` of that rotation before the first
-/// automorphism-add writes `ct`, on an empty arena and on the query.
-pub fn test_slot_trace_assign_rejects_missing_later_key<BE, F, E>(
-    params: CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-) where
-    BE: TestContextBackend + CKKSPaCoImpl,
-    Module<BE>: TestContextModule<BE>,
-    F: TestScalar,
-    E: ReimNew<F>,
-{
-    use super::parity::{
-        helpers::{fixture_ciphertext, snapshot, with_scratch},
-        layout,
-    };
-    use crate::CKKSCompositionError;
-    let m = params.n / 2;
-    let rotations = fold_rotations(m, m / 4);
-    let mut scratch = alloc_scratch(&params, module);
-    let (sk_raw, _) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
-    let first = galois_element(rotations[0], module.cyclotomic_order::<Standard>());
-    let keys = HashMap::from([(first, gen_atk(&params, module, first, &sk_raw, &mut scratch.borrow()))]);
-    let mut ct = fixture_ciphertext(
-        module,
-        &layout(
-            params,
-            params.rank,
-            params.k,
-            params.prec().log_delta(),
-            0,
-            SlotsKind::Complex,
-        ),
-        41,
-    );
-    for bytes in [0, BE::ckks_slot_trace_assign_tmp_bytes(module, &ct, &params.atk_layout())] {
-        let before = snapshot::<BE, _, Standard>(&ct);
-        let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_slot_trace_assign(module, &mut ct, m, m / 4, &keys, s)).unwrap_err();
-        assert!(
-            matches!(
-                err.composition(),
-                Some(CKKSCompositionError::MissingAutomorphismKey { op: "ckks_slot_trace_assign", rotation, .. })
-                    if *rotation == rotations[1]
-            ),
-            "slot_trace_assign: missing second key: {err}"
-        );
-        assert_eq!(snapshot::<BE, _, Standard>(&ct), before, "a refused trace fold wrote ct");
     }
 }

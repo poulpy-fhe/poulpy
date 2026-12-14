@@ -17,7 +17,10 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena, Standard};
 
 use crate::{
     CKKSCompositionError, CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos,
-    api::{CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSLinearTransformationOps, CKKSMulOps, CKKSPaCoScalar, CKKSSubOps},
+    api::{
+        CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps, CKKSMulOps,
+        CKKSPaCoScalar, CKKSSubOps,
+    },
     layouts::{
         CKKSCiphertextOwned, ScratchArenaTakeCKKSCiphertext,
         paco::{
@@ -404,21 +407,18 @@ where
     })?;
 
     // Step 2 — Blind rotation. Assemble the encrypted phase as the inner
-    // product `Σ_t Enc(σ_t)·β_t` over the four structured-secret ciphertexts:
-    // `bsk[0]·β[0]` seeds `output`, and each remaining `bsk[t]·β[t]`
-    // accumulates through `temporary`.
-    module.ckks_mul_pt_into(output, &bsk[0], &beta[0], scratch)?;
-    for index in 1..4 {
-        module.ckks_mul_pt_into(&mut temporary, &bsk[index], &beta[index], scratch)?;
-        module.ckks_add_assign(output, &temporary, scratch)?;
-    }
-    // The blind-rotation multiplies target `output.k()` (= working_k), so the phase is
-    // produced directly at the working width with proper rounding — no relabel needed.
+    // product `Σ_t Enc(σ_t)·β_t` over the four structured-secret ciphertexts,
+    // summed in the transform domain and rounded once at `output.k()`
+    // (= working_k), so no relabel is needed.
+    let bsk: Vec<_> = bsk.iter().collect();
+    let beta: Vec<_> = beta.iter().collect();
+    module.ckks_dot_product_pt(output, &bsk, &beta, scratch)?;
 
     // Step 3 — Homomorphic trace `Tr_{N/2 → slots}`. Collapse the redundant
-    // coefficient-class copies of the phase into the working slot layout. One
-    // fused automorphism-add per level; consumes no budget.
-    BE::ckks_slot_trace_assign(module, output, plan.half_n(), plan.slots(), keys.rotation_keys(), scratch)?;
+    // coefficient-class copies of the phase into the working slot layout: the
+    // inner sum of the `N/2 / slots` batches of `slots` slots; consumes no budget.
+    let (log_slots, log_count) = (plan.slots().ilog2() as usize, (plan.half_n() / plan.slots()).ilog2() as usize);
+    module.ckks_inner_sum_assign(log_slots, log_count, false, output, keys.rotation_keys(), scratch)?;
 
     // Step 4 — CoeffsToSlots (body). Apply the compiled C2S factor chain (one
     // linear transformation per factor matrix), moving the packed coefficients

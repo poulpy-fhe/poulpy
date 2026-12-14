@@ -193,29 +193,6 @@ pub unsafe trait CKKSPaCoImpl: Backend {
         ScratchOwned<Self>: ScratchOwnedBorrow<Self>,
         Src: GLWEToBackendRef<Self> + CKKSCtBounds;
 
-    /// Scratch bound of [`Self::ckks_slot_trace_assign`] under keys laid out like `key_infos`; may report less than the
-    /// reference, never less than the body takes.
-    fn ckks_slot_trace_assign_tmp_bytes<C, K>(module: &Module<Self>, ct_infos: &C, key_infos: &K) -> usize
-    where
-        C: CKKSCtBounds,
-        K: GGLWEInfos;
-
-    /// Hook without an API twin. Reproduces
-    /// [`ckks_slot_trace_assign_reference`](crate::reference::paco::CKKSPaCoReference::ckks_slot_trace_assign_reference)
-    /// bit for bit, within [`Self::ckks_slot_trace_assign_tmp_bytes`] at every key layout of the fold; free in kernels
-    /// and scratch use.
-    fn ckks_slot_trace_assign<Dst, H>(
-        module: &Module<Self>,
-        ct: &mut Dst,
-        a: usize,
-        b: usize,
-        keys: &H,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>
-    where
-        Dst: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos,
-        H: GetAutomorphismKey<Self>;
-
     /// Scratch bound of [`Self::ckks_slot_product_assign`] under rotation keys laid out like `key_infos` and a tensor
     /// key like `tsk_infos`; may report less than the reference, never less than the body takes.
     fn ckks_slot_product_assign_tmp_bytes<C, K, T>(module: &Module<Self>, ct_infos: &C, key_infos: &K, tsk_infos: &T) -> usize
@@ -362,38 +339,6 @@ macro_rules! impl_ckks_paco_reference_full {
                 $crate::reference::paco::CKKSPaCoReference::ckks_paco_bootstrap_parallel_into_reference(
                     module, output, input, context, keys, workers, scratch,
                 )
-            }
-
-            fn ckks_slot_trace_assign_tmp_bytes<C, K>(
-                module: &::poulpy_hal::layouts::Module<Self>,
-                ct_infos: &C,
-                key_infos: &K,
-            ) -> usize
-            where
-                C: $crate::CKKSCtBounds,
-                K: ::poulpy_core::layouts::GGLWEInfos,
-            {
-                $crate::reference::paco::CKKSPaCoReference::ckks_slot_trace_assign_tmp_bytes_reference(
-                    module, ct_infos, key_infos,
-                )
-            }
-
-            fn ckks_slot_trace_assign<Dst, H>(
-                module: &::poulpy_hal::layouts::Module<Self>,
-                ct: &mut Dst,
-                a: usize,
-                b: usize,
-                keys: &H,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::CKKSResult<()>
-            where
-                Dst: ::poulpy_core::layouts::GLWEToBackendMut<Self>
-                    + ::poulpy_core::layouts::GLWEToBackendRef<Self>
-                    + $crate::CKKSCtBounds
-                    + $crate::SetCKKSInfos,
-                H: ::poulpy_core::layouts::GetAutomorphismKey<Self>,
-            {
-                $crate::reference::paco::CKKSPaCoReference::ckks_slot_trace_assign_reference(module, ct, a, b, keys, scratch)
             }
 
             fn ckks_slot_product_assign_tmp_bytes<C, K, T>(
