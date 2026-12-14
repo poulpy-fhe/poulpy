@@ -1,6 +1,6 @@
 //! Reference bodies of the SHIP family: the half-bootstrapping drivers over the selected CKKS operations, poulpy-core's
-//! key switch and zero and the masking and mux hooks, with their preflight and scratch sizing, and the hooks
-//! themselves: the theta-column masking accumulation and the hoisted base-B mux blind rotation.
+//! key switch and zero and the mux hook, with their preflight and scratch sizing, and the hook itself: the hoisted base-B
+//! mux blind rotation.
 
 use std::{borrow::Borrow, collections::HashMap};
 
@@ -12,26 +12,25 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{
-        CnvOps, CnvPVecBytesOf, ModuleN, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign,
-        VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftBytesOf, VecZnxDftZero, VecZnxGadgetDecompose,
+        ModuleN, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftApply,
+        VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftBytesOf, VecZnxDftZero, VecZnxGadgetDecompose,
         VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
     },
-    layouts::{Backend, CnvPVecL, Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
     oep::HalVecZnxDftImpl,
 };
 
 use crate::{
     CKKSCtBounds,
     api::CKKSShipScalar,
-    layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, HMuxRotKeyPrepared, ShipKeysPrepared, ShipPlan},
+    layouts::{CKKSCiphertextOwned, HMuxRotKeyPrepared, ShipKeysPrepared},
     oep::{
-        CKKSAddImpl, CKKSConjugateImpl, CKKSEncodingImpl, CKKSImagImpl, CKKSMulImpl, CKKSShipCoeffEncodingImpl, CKKSShipImpl,
-        CKKSSubImpl,
+        CKKSAddImpl, CKKSConjugateImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSImagImpl, CKKSMulImpl,
+        CKKSShipCoeffEncodingImpl, CKKSShipImpl, CKKSSubImpl,
     },
 };
 
 mod bootstrap;
-pub(crate) mod masking;
 pub(crate) mod mux;
 mod preflight;
 
@@ -40,6 +39,7 @@ pub(super) trait ShipBackend:
     CKKSShipImpl
     + CKKSShipCoeffEncodingImpl
     + CKKSMulImpl
+    + CKKSDotProductImpl
     + CKKSAddImpl
     + CKKSSubImpl
     + CKKSImagImpl
@@ -54,6 +54,7 @@ impl<BE> ShipBackend for BE where
     BE: CKKSShipImpl
         + CKKSShipCoeffEncodingImpl
         + CKKSMulImpl
+        + CKKSDotProductImpl
         + CKKSAddImpl
         + CKKSSubImpl
         + CKKSImagImpl
@@ -90,14 +91,15 @@ where
     plans
 }
 
-/// Reference bodies of [`CKKSShipImpl`], forwarded by `impl_ckks_ship_reference_full!`. The drivers reach the masking
-/// and mux hooks and their queries through the selected [`CKKSShipImpl`] and the coefficient encoding through the
-/// selected [`CKKSShipCoeffEncodingImpl`].
+/// Reference bodies of [`CKKSShipImpl`], forwarded by `impl_ckks_ship_reference_full!`. The drivers reach the mux hook
+/// and its query through the selected [`CKKSShipImpl`], the coefficient encoding through the selected
+/// [`CKKSShipCoeffEncodingImpl`], and the masking through the selected prepared operands and dot product.
 pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
     /// The runtime validation, refusing as the drivers do, then the largest of the encapsulation (the larger of
     /// poulpy-core's `glwe_keyswitch_tmp_bytes` and the coefficient-encoding query, plus the bottom ciphertext it
-    /// carves), the product tree (the add-plaintext, the selected `ckks_ship_masking_accumulate_tmp_bytes`,
-    /// `ckks_ship_mux_rotate_tmp_bytes` of each group at its key count, and `ckks_mul_tmp_bytes` queries) and the final
+    /// carves), the product tree (the add-plaintext, the selected `ckks_right_operand_prepare_tmp_bytes` of a `pi`
+    /// encoding, `ckks_dot_product_prepared_pt_tmp_bytes` of a leaf, `ckks_ship_mux_rotate_tmp_bytes` of each group at
+    /// its key count, and `ckks_mul_tmp_bytes` queries) and the final
     /// combination (its temporaries plus the conjugate, add, sub and multiply-by-`i` queries), the complex combination
     /// counted whenever the keys carry its masks.
     fn ckks_ship_bootstrap_tmp_bytes_reference<F, Src>(
@@ -111,6 +113,7 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSShipCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSImagImpl
@@ -128,8 +131,9 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
     /// `ckks_ship_bootstrap_tmp_bytes`, refuse before any write. Then poulpy-core's `glwe_keyswitch` of `input` into a
     /// carved ciphertext under the dense-to-sparse key (carrying the input's metadata), the selected
     /// `ckks_ship_coeff_encodings`, a leaf 0 (poulpy-core's `glwe_zero` then `ckks_add_assign` of the constant
-    /// encoding), one leaf per index key (the selected `ckks_ship_masking_accumulate` then `ckks_ship_mux_rotate` per
-    /// mux group), and a binary product tree of `ckks_mul_into` under the tensor key, an odd leftover carrying to the
+    /// encoding), one leaf per index key (the selected `ckks_right_operand_prepare_alloc` of each of its `pi` encodings,
+    /// once for both halves, `ckks_dot_product_prepared_pt` of its masks by them, then `ckks_ship_mux_rotate` per mux
+    /// group), and a binary product tree of `ckks_mul_into` under the tensor key, an odd leftover carrying to the
     /// next level, a tree that exhausts the budget being `MultiplicationPrecisionUnderflow`, and
     /// `output = root + conj(root)` with the selected `ckks_conjugate_into` and `ckks_add_into`, the slot kind set to
     /// real.
@@ -145,6 +149,7 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSShipCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSImagImpl
@@ -180,6 +185,7 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             + CKKSShipCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSImagImpl
@@ -195,42 +201,6 @@ pub trait CKKSShipReference<BE: Backend>: Borrow<Module<BE>> + Sized {
             crate::GLWEPlaintextInfos::slot_layout(input),
         )?;
         bootstrap::ckks_ship_bootstrap_complex_into::<BE, F, Src>(self.borrow(), output, input, keys, scratch)
-    }
-
-    /// Scratch of [`Self::ckks_ship_masking_accumulate_reference`].
-    fn ckks_ship_masking_accumulate_tmp_bytes_reference(&self, plan: &ShipPlan, base2k: usize) -> usize
-    where
-        Self: ModuleN
-            + CnvOps<BE>
-            + CnvPVecBytesOf
-            + VecZnxDftBytesOf
-            + VecZnxBigBytesOf
-            + VecZnxBigNormalizeTmpBytes
-            + VecZnxIdftApplyTmpBytes,
-    {
-        masking::ship_masking_tmp_bytes(self, plan, base2k)
-    }
-
-    /// `acc = Σ_i masks[i] · pis[i]`: each plaintext prepared once, the convolutions
-    /// summed in the DFT domain, one inverse transform and normalization per column.
-    fn ckks_ship_masking_accumulate_reference(
-        &self,
-        acc: &mut CKKSCiphertextOwned<BE>,
-        plan: &ShipPlan,
-        masks: &[CnvPVecL<BE::OwnedBuf, BE::DftWord, BE>],
-        pis: &[CKKSPlaintextOwned<BE>],
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        Self: ModuleN
-            + CnvOps<BE>
-            + CnvPVecBytesOf
-            + VecZnxDftBytesOf
-            + VecZnxIdftApply<BE>
-            + VecZnxIdftApplyTmpBytes
-            + VecZnxBigNormalize<BE>,
-    {
-        masking::ship_masking_accumulate(self, acc, plan, masks, pis, scratch)
     }
 
     /// Scratch of [`Self::ckks_ship_mux_rotate_reference`] for `term_count` keys like `key`.

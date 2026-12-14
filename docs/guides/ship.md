@@ -22,7 +22,7 @@ All outputs are caller-allocated:
 - `ckks_ship_bootstrap_complex_into`: `Re(mu)` in the first `N/2` coefficients and `Im(mu)` in the last `N/2` (the slots-to-coeffs layout); requires keys generated with `complex`, which doubles the mask material (the mux keys are shared between the halves).
 - `ckks_ship_bootstrap_tmp_bytes` reports the caller-arena bound, validating the ciphertext and key layouts along the way.
 
-The SHIP-specific backend hooks are the masking accumulation and mux rotation of `poulpy_ckks::oep::CKKSShipImpl` (`ckks_ship_masking_accumulate` and `ckks_ship_mux_rotate`, each with its scratch bound) and the coefficient encoding, the input-dependent conversion of the bottom ciphertext's public residues into `pt0` and the rotated `pi` plaintexts.
+The SHIP-specific backend hooks are the mux rotation of `poulpy_ckks::oep::CKKSShipImpl` (`ckks_ship_mux_rotate`, with its scratch bound) and the coefficient encoding, the input-dependent conversion of the bottom ciphertext's public residues into `pt0` and the rotated `pi` plaintexts.
 A backend opts in to the latter by implementing `poulpy_ckks::oep::CKKSShipCoeffEncodingImpl`.
 The canonical embedding is exported as
 `poulpy_ckks::reference::encoding::ckks_ship_coeff_encodings_host` (also available
@@ -31,7 +31,7 @@ explicit host reference; the resident OEP takes backend-readable ciphertexts
 and has no host-storage bound. Slot permutation and quantization are also
 defined by CKKS reference routines; the backend owns staging and transform
 plans.
-The rest of SHIP composes existing CKKS multiplication, keyswitching, convolution, and DFT APIs.
+The masking of each leaf is `ckks_dot_product_prepared_pt` of its prepared masks by its prepared `pi` encodings, and the rest of SHIP composes existing CKKS multiplication, keyswitching and DFT APIs.
 
 ## Construction outline
 
@@ -64,7 +64,7 @@ Its torus content is `sum_i round(q0 * mu_i / gamma) X^i` — value `mu_i / gamm
 It decrypts under the application's dense secret; the pipeline switches it to the sparse secret internally through the bundle's encapsulation key.
 The output is under the dense secret, at scale `log_delta_work`, with at least `log_budget_out` budget.
 
-The key bundle carries, per support slot, the `4*theta` encrypted selector masks (prepared as left convolution operands; a second `omega_2` set when generated with `complex`) and one hoisted mux key group per mixed-radix digit position.
+The key bundle carries, per support slot, the `4*theta` encrypted selector masks (prepared as `CKKSLeftOperandPrepared` operands; a second `omega_2` set when generated with `complex`) and one hoisted mux key group per mixed-radix digit position.
 A mux key is a rank-2 -> rank-1 switching key whose input secret is `(beta * s, beta)` and whose output secret is `s(X^{g^-1})`, so the output automorphism realizes `beta * Rot_rot` under `s`; the input gadget decomposition is shared across a digit position, so the input DFT is computed once per position.
 The bundle also carries the dense -> sparse encapsulation key — the only object encrypted under the sparse secret, kept at the bottom modulus — plus the product-tree tensor key and the conjugation key, all under the dense secret.
 

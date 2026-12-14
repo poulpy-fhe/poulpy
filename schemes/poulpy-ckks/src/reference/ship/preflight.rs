@@ -4,7 +4,7 @@ use crate::CKKSResult as Result;
 use anyhow::Context;
 use poulpy_core::{
     GLWEBytesOf, GLWEKeyswitch,
-    layouts::{GLWELayout, LWEInfos},
+    layouts::{GLWELayout, LWEInfos, Rank},
 };
 
 use crate::{CKKSLayout, GLWEPlaintextMeta, Scale, SlotLayout};
@@ -14,7 +14,10 @@ use super::bootstrap::{ship_bottom_layout, validate_runtime};
 use crate::SlotsKind;
 use crate::{
     CKKSCtBounds,
-    api::{CKKSAddOps, CKKSConjugateOps, CKKSImagOps, CKKSMulOps, CKKSShipScalar, CKKSSubOps},
+    api::{
+        CKKSAddOps, CKKSConjugateOps, CKKSDotProductOps, CKKSImagOps, CKKSMulOps, CKKSRightOperandPreparedFactory,
+        CKKSShipScalar, CKKSSubOps,
+    },
     layouts::{CKKSCiphertextOwned, ShipKeysPrepared},
     oep::CKKSEncodingImpl,
 };
@@ -63,9 +66,21 @@ where
         .checked_add(BE::scratch_aligned(module.glwe_bytes_of_from_infos(&bottom)))
         .context("SHIP encapsulation scratch size overflows usize")?;
 
+    // A leaf prepares each `pi` encoding, at the working scale on one limb more, then sums its products by the masks.
+    let pi = CKKSLayout {
+        glwe_layout: GLWELayout {
+            k: (plan.log_delta_work() + base2k).into(),
+            rank: Rank(0),
+            ..bottom
+        },
+        meta: raised.meta,
+    };
     let mut tree = module
         .ckks_add_tmp_bytes(raised.size())
-        .max(BE::ckks_ship_masking_accumulate_tmp_bytes(module, plan, base2k));
+        .max(module.ckks_right_operand_prepare_tmp_bytes(&pi));
+    if let Some(mask) = keys.index_keys().first().and_then(|ik| ik.masks().first()) {
+        tree = tree.max(module.ckks_dot_product_prepared_pt_tmp_bytes(&raised, mask, &pi));
+    }
     for ik in keys.index_keys() {
         for group in ik.mux_keys() {
             if let Some(mux) = group.first() {

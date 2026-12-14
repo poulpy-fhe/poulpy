@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEToBackendRef, LWEInfos};
 use poulpy_hal::{
-    layouts::{Backend, CnvPVecL, Module, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
     oep::HalVecZnxDftImpl,
 };
 
 use crate::{
     CKKSCtBounds,
     api::CKKSShipScalar,
-    layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, HMuxRotKeyPrepared, ShipCoeffEncodings, ShipKeysPrepared, ShipPlan},
+    layouts::{CKKSCiphertextOwned, HMuxRotKeyPrepared, ShipCoeffEncodings, ShipKeysPrepared, ShipPlan},
     oep::CKKSEncodingImpl,
 };
 
@@ -117,25 +117,6 @@ pub unsafe trait CKKSShipImpl: Backend {
         Self: CKKSEncodingImpl<F>,
         Src: GLWEToBackendRef<Self> + CKKSCtBounds;
 
-    /// Scratch bound of [`Self::ckks_ship_masking_accumulate`] for `plan` at `base2k`; may report less than the
-    /// reference, never less than the body takes.
-    fn ckks_ship_masking_accumulate_tmp_bytes(module: &Module<Self>, plan: &ShipPlan, base2k: usize) -> usize;
-
-    /// Hook without an API twin. Reproduces
-    /// [`ckks_ship_masking_accumulate_reference`](crate::reference::ship::CKKSShipReference::ckks_ship_masking_accumulate_reference)
-    /// bit for bit, within [`Self::ckks_ship_masking_accumulate_tmp_bytes`]; free in kernels and scratch use. It
-    /// computes `acc = Σ_i masks[i] · pis[i]` at the plan's working scale. Required: the masks are key-generation
-    /// prepared convolution operands with no CKKS metadata, which no CKKS product or dot product takes. The caller, the
-    /// leaf construction of the bootstrap, allocates `acc` and records its metadata.
-    fn ckks_ship_masking_accumulate(
-        module: &Module<Self>,
-        acc: &mut CKKSCiphertextOwned<Self>,
-        plan: &ShipPlan,
-        masks: &[CnvPVecL<Self::OwnedBuf, Self::DftWord, Self>],
-        pis: &[CKKSPlaintextOwned<Self>],
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>;
-
     /// Scratch bound of [`Self::ckks_ship_mux_rotate`] on `ct` for `term_count` keys like `key`; may report less than
     /// the reference, never less than the body takes.
     fn ckks_ship_mux_rotate_tmp_bytes<C, K>(module: &Module<Self>, ct: &C, key: &K, term_count: usize) -> usize
@@ -213,31 +194,6 @@ macro_rules! impl_ckks_ship_reference_full {
             {
                 $crate::reference::ship::CKKSShipReference::ckks_ship_bootstrap_complex_into_reference::<F, Src>(
                     module, output, input, keys, scratch,
-                )
-            }
-
-            fn ckks_ship_masking_accumulate_tmp_bytes(
-                module: &::poulpy_hal::layouts::Module<Self>,
-                plan: &$crate::layouts::ShipPlan,
-                base2k: usize,
-            ) -> usize {
-                $crate::reference::ship::CKKSShipReference::ckks_ship_masking_accumulate_tmp_bytes_reference(module, plan, base2k)
-            }
-
-            fn ckks_ship_masking_accumulate(
-                module: &::poulpy_hal::layouts::Module<Self>,
-                acc: &mut $crate::layouts::CKKSCiphertextOwned<Self>,
-                plan: &$crate::layouts::ShipPlan,
-                masks: &[::poulpy_hal::layouts::CnvPVecL<
-                    <Self as ::poulpy_hal::layouts::Backend>::OwnedBuf,
-                    <Self as ::poulpy_hal::layouts::Backend>::DftWord,
-                    Self,
-                >],
-                pis: &[$crate::layouts::CKKSPlaintextOwned<Self>],
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::CKKSResult<()> {
-                $crate::reference::ship::CKKSShipReference::ckks_ship_masking_accumulate_reference(
-                    module, acc, plan, masks, pis, scratch,
                 )
             }
 

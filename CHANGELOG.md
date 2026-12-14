@@ -187,6 +187,8 @@
 - **Breaking:** Both `CKKSModUpFirstFactorImpl` hooks and their reference implementations take `&ModRaisePlan` in place of `log_gap`.
   The hooks, `CKKSModRaiseInfos::first_factor` and `BootstrappingContextPrepared::coeffs_to_slots_first_factor` use `ModRaiseFirstFactor`. The reference implementation uses `GLWECopy` for scratch sizing and `GLWEAdd` to sum each group.
 - **Performance:** `ckks_dot_product` and `ckks_dot_product_prepared` sum their pairs in the transform domain whatever `cnv_offset` is, as soon as core can (rank 1 and one `base2k`). Below one limb, operands narrower than a limb into a destination that keeps the whole product, they formed each pair's tensor in the coefficient domain before the sum: 3.7 times slower at 512 pairs of `n = 2^15` on `NTT4x30Portable`, about 10 times on `NTT4x30Cuda`. The output is bit-identical.
+- **Breaking:** SHIP computes each leaf's masking with `ckks_dot_product_prepared_pt`, bit for bit as before, and `CKKSShipImpl` loses `ckks_ship_masking_accumulate` and its scratch query, with their reference bodies. A backend that implements `CKKSShipImpl` by hand drops the two methods; one that registers `impl_ckks_ship_reference_full!` also needs `CKKSDotProductImpl`, which `CKKSImpl` already requires.
+  `ShipIndexKeysPrepared::masks` and `masks2` return `CKKSLeftOperandPrepared` operands, which `ShipKeySet::prepare` builds with `ckks_left_operand_prepare_alloc`; the leaf prepares its `pi` encodings once for both coefficient halves. The bootstrap's scratch query no longer counts the prepared encodings.
 
 ### `poulpy-gpu-portable`
 
