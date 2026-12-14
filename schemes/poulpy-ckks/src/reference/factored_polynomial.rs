@@ -90,6 +90,14 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             meta: res.meta(),
         };
         let width = bound.max_size().max(out.max_size());
+        // A selected operation's query need not cover a narrower width from a wider one, so each is also asked at the
+        // widths the evaluation writes: the result's, each input's, and the first input's, which the temporaries take.
+        let at = |ct: &dyn CKKSCtBounds| CKKSLayout {
+            glwe_layout: ct.glwe_layout(),
+            meta: ct.meta(),
+        };
+        let dsts: Vec<CKKSLayout> = vec![bound, out, at(res), at(a[0])];
+        let srcs: Vec<CKKSLayout> = std::iter::once(bound).chain(a.iter().map(|v| at(*v))).collect();
         let program = poly.program();
         let mut nested = self
             .ckks_add_tmp_bytes(width)
@@ -97,15 +105,18 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             .max(self.ckks_mul_pow2_tmp_bytes(width));
         // Only products read the key, so a program without one is sized whatever key layout it is given.
         let products = program_has_products(program);
-        if products {
-            nested = nested.max(self.ckks_right_operand_prepare_tmp_bytes(&bound));
-        }
-        for dst in [&bound, &out] {
-            nested = nested.max(self.ckks_copy_tmp_bytes(dst, &bound));
+        for src in &srcs {
             if products {
-                nested = nested
-                    .max(self.ckks_mul_tmp_bytes(dst, &bound, &bound, tsk))
-                    .max(self.ckks_square_tmp_bytes(dst, &bound, tsk));
+                nested = nested.max(self.ckks_right_operand_prepare_tmp_bytes(src));
+            }
+            for dst in &dsts {
+                nested = nested.max(self.ckks_copy_tmp_bytes(dst, src));
+                if products {
+                    nested = nested.max(self.ckks_square_tmp_bytes(dst, src, tsk));
+                    for other in &srcs {
+                        nested = nested.max(self.ckks_mul_tmp_bytes(dst, src, other, tsk));
+                    }
+                }
             }
         }
         for t in 0..program.table_sizes().len() {
@@ -122,8 +133,8 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
                 },
                 meta: GLWEPlaintextMeta::default(),
             };
-            for dst in [&bound, &out] {
-                nested = nested.max(self.ckks_dot_product_pt_tmp_bytes(dst, &bound, &pt));
+            for (dst, src) in dsts.iter().flat_map(|dst| srcs.iter().map(move |src| (dst, src))) {
+                nested = nested.max(self.ckks_dot_product_pt_tmp_bytes(dst, src, &pt));
             }
             if matches!(widest.slot_layout(), SlotLayout::Replicated(_)) {
                 nested = nested.max(eval_shaped_baby_linear_combination_tmp_bytes::<BE, _, _, Rg>(
@@ -132,10 +143,10 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             }
             for &j in program.coefficients_read(t) {
                 let c = &table[j];
-                for dst in [&bound, &out] {
+                for (dst, src) in dsts.iter().flat_map(|dst| srcs.iter().map(move |src| (dst, src))) {
                     nested = nested
-                        .max(self.ckks_mul_pt_tmp_bytes(dst, &bound, c))
-                        .max(self.ckks_mul_add_pt_tmp_bytes(dst, &bound, c));
+                        .max(self.ckks_mul_pt_tmp_bytes(dst, src, c))
+                        .max(self.ckks_mul_add_pt_tmp_bytes(dst, src, c));
                 }
             }
         }

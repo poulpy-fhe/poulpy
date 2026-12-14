@@ -549,6 +549,79 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
     }
 }
 
+/// A dot product whose query charges its extra only to a destination ending inside a limb: the one-shot evaluation of an
+/// input of 59 bits in a 64-bit allocation into a result of 59 bits, on exactly its query, runs its weighted sum into a
+/// temporary of the input's width behind that extra and gives the oracle's output.
+#[test]
+fn factored_query_sizes_the_dot_product_at_the_widths_it_runs() {
+    let module_ref = Module::<FFT64Oracle>::new(64);
+    let module_test = Module::<OverrideBackend>::new(64);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: 64usize.into(),
+            base2k: 16usize.into(),
+            k: 64usize.into(),
+            rank: 1usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(16),
+            ..Default::default()
+        },
+    };
+    let key_infos = GLWETensorKeyLayout {
+        n: 64usize.into(),
+        base2k: 16usize.into(),
+        k_aux: 16usize.into(),
+        rank: 1usize.into(),
+        dnum: 4usize.into(),
+        k_digit: 16usize.into(),
+    };
+    let poly = polynomial();
+    let mut src = fixture_ciphertext(&module_test, &layout, 61);
+    src.set_k(59usize.into());
+    let mut want = fixture_ciphertext(&module_ref, &layout, 62);
+    want.set_k(59usize.into());
+    let bytes_ref = <Module<FFT64Oracle> as CKKSPolynomialEvaluationOps<FFT64Oracle, Standard>>::ckks_eval_poly_tmp_bytes(
+        &module_ref,
+        &want,
+        &src,
+        &poly,
+        &key_infos,
+    );
+    with_scratch::<FFT64Oracle, _>(bytes_ref, |s| {
+        module_ref.ckks_eval_poly(&mut want, &src, &poly, &NoTensorKey, s)
+    })
+    .unwrap();
+
+    let mut dst = fixture_ciphertext(&module_test, &layout, 62);
+    dst.set_k(59usize.into());
+    // Above the overriding copy's workspace, so that the extra sets the arena.
+    paco_ship::DOT_PT_PARTIAL_ONLY.set(true);
+    paco_ship::DOT_PT_EXTRA.set(8 * COPY_WORKSPACE);
+    let bytes = <Module<OverrideBackend> as CKKSPolynomialEvaluationOps<OverrideBackend, Standard>>::ckks_eval_poly_tmp_bytes(
+        &module_test,
+        &dst,
+        &src,
+        &poly,
+        &key_infos,
+    );
+    paco_ship::DOT_PT_CALLS.set(0);
+    let result =
+        with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s));
+    paco_ship::DOT_PT_EXTRA.set(0);
+    paco_ship::DOT_PT_PARTIAL_ONLY.set(false);
+    result.unwrap();
+    assert!(
+        paco_ship::DOT_PT_CALLS.get() > 0,
+        "the weighted sum skipped the selected dot product"
+    );
+    assert_eq!(
+        snapshot::<OverrideBackend, _, Standard>(&dst),
+        snapshot::<FFT64Oracle, _, Standard>(&want),
+        "ckks_eval_poly into a partial-limb result"
+    );
+}
+
 #[test]
 fn eval_mod_dispatch_uses_its_independent_scratch_query() {
     use poulpy_ckks::layouts::eval_mod::{EvalMod, EvalModPlan, EvalModPoly};

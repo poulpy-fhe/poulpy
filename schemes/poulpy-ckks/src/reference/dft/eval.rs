@@ -431,7 +431,24 @@ where
         dft.factor_plans().len() == dft.factors().count(),
         "ckks_dft_tmp_bytes: one schedule per factor"
     );
-    let layouts = [envelope(dst), envelope(src)];
+    // A selected operation's query need not cover a narrower width from a wider one, so it is also asked at the widths
+    // of `dst` and `src` and at the lift a replicated chain adds, within the allocation.
+    let at = |ct: &dyn CKKSCtBounds, lift: usize| crate::CKKSLayout {
+        glwe_layout: GLWELayout {
+            k: (ct.k().as_usize() + lift).min(ct.max_k().as_usize()).into(),
+            ..ct.glwe_layout()
+        },
+        meta: ct.meta(),
+    };
+    let lift = dft.input_lift();
+    let layouts = [
+        envelope(dst),
+        envelope(src),
+        at(dst, 0),
+        at(src, 0),
+        at(dst, lift),
+        at(src, lift),
+    ];
     let mut bytes = module.ckks_copy_tmp_bytes(dst, src);
     for ct in &layouts {
         bytes = bytes

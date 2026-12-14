@@ -367,6 +367,17 @@ unsafe impl poulpy_ckks::oep::CKKSShipImpl for OverrideBackend {
 thread_local! {
     pub(super) static DOT_PT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static DOT_PT_EXTRA: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// When set, the extra is taken only by a destination whose width ends inside a limb.
+    pub(super) static DOT_PT_PARTIAL_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The extra of `ckks_dot_product_pt` into a destination of `k` bits at radix `base2k`.
+fn dot_pt_extra(k: usize, base2k: usize) -> usize {
+    if DOT_PT_PARTIAL_ONLY.get() && k.is_multiple_of(base2k) {
+        0
+    } else {
+        DOT_PT_EXTRA.get()
+    }
 }
 
 // SHIP masks each leaf through `ckks_dot_product_prepared_pt`, which only SHIP calls on this backend: that method runs
@@ -407,7 +418,8 @@ unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
         a: &A,
         b: &P,
     ) -> usize {
-        DOT_PT_EXTRA.get() + CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_tmp_bytes_reference(module, res, a, b)
+        dot_pt_extra(res.k().as_usize(), res.base2k().as_usize())
+            + CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_tmp_bytes_reference(module, res, a, b)
     }
 
     fn ckks_dot_product_pt<Dst, A, B>(
@@ -423,7 +435,7 @@ unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
         B: GLWEToBackendRef<Self> + CKKSCtBounds + IntPolyInfos,
     {
         DOT_PT_CALLS.set(DOT_PT_CALLS.get() + 1);
-        with_marked_bytes(DOT_PT_EXTRA.get(), scratch, |rest| {
+        with_marked_bytes(dot_pt_extra(dst.k().as_usize(), dst.base2k().as_usize()), scratch, |rest| {
             CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_reference(module, dst, a, b, rest)
         })
     }
