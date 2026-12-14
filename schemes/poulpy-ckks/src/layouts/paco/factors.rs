@@ -42,8 +42,8 @@ use crate::layouts::{
     dft_matrices::ckks_dft_matrices_gen_blockwise,
 };
 use crate::{
-    encoding::paco::cpx::Cpx,
     layouts::paco::plan::{PaCoPlan, PaCoSlotOrder},
+    numerics::cpx::Cpx,
 };
 
 /// The grouped partial-CoeffToSlot **butterfly** factors (seqPaCo line 7), in
@@ -335,6 +335,23 @@ pub(crate) fn conjugate_by_low_bitrev<F: DftScalar>(cd: &ComplexDiagonals<F>, lo
         1usize << log_p
     );
     let p = |x: usize| crate::layouts::slots::ext_bitrev_low(x, log_p);
+    permute_entries(cd, p, p)
+}
+
+/// `M'[r][c] = M[r][bitrev(c)]` — composes a factor with the bit-reversal
+/// permutation on its input side (`M' = M · Π_bitrev`).
+fn bit_reverse_columns<F: DftScalar>(cd: &ComplexDiagonals<F>) -> ComplexDiagonals<F> {
+    let m = cd.slots();
+    permute_entries(cd, |r| r, |c| poulpy_hal::bit_reverse(c, m))
+}
+
+/// `M'[row(r)][col(c)] = M[r][c]` for every nonzero entry of `cd`, `row` and `col` permutations of its slots.
+fn permute_entries<F: DftScalar>(
+    cd: &ComplexDiagonals<F>,
+    row: impl Fn(usize) -> usize,
+    col: impl Fn(usize) -> usize,
+) -> ComplexDiagonals<F> {
+    let m = cd.slots();
     let mut re = poulpy_core::layouts::Diagonals::<F>::new(m);
     let mut im = poulpy_core::layouts::Diagonals::<F>::new(m);
     for g in cd.galois() {
@@ -347,7 +364,7 @@ pub(crate) fn conjugate_by_low_bitrev<F: DftScalar>(cd: &ComplexDiagonals<F>, lo
                 continue;
             }
             let c_old = (r as i64 + i).rem_euclid(m as i64) as usize;
-            let (r_new, c_new) = (p(r), p(c_old));
+            let (r_new, c_new) = (row(r), col(c_old));
             let idx = galois_of_rotation(((c_new + m - r_new) % m) as i64);
             if vre != F::zero() {
                 let mut d = re.get(idx).cloned().unwrap_or_else(|| vec![F::zero(); m]);
@@ -357,38 +374,6 @@ pub(crate) fn conjugate_by_low_bitrev<F: DftScalar>(cd: &ComplexDiagonals<F>, lo
             if vim != F::zero() {
                 let mut d = im.get(idx).cloned().unwrap_or_else(|| vec![F::zero(); m]);
                 d[r_new] = d[r_new] + vim;
-                im.set(idx, d);
-            }
-        }
-    }
-    ComplexDiagonals::new(re, im)
-}
-
-/// `M'[r][c] = M[r][bitrev(c)]` — composes a factor with the bit-reversal
-/// permutation on its input side (`M' = M · Π_bitrev`).
-fn bit_reverse_columns<F: DftScalar>(cd: &ComplexDiagonals<F>) -> ComplexDiagonals<F> {
-    let m = cd.slots();
-    let log_m = m.trailing_zeros();
-    let br = |x: usize| (x as u32).reverse_bits() as usize >> (u32::BITS - log_m);
-    let mut re = poulpy_core::layouts::Diagonals::<F>::new(m);
-    let mut im = poulpy_core::layouts::Diagonals::<F>::new(m);
-    for g in cd.galois() {
-        let i = galois_rotation(g, m);
-        let (dre, dim) = (cd.re.get(g), cd.im.get(g));
-        for r in 0..m {
-            let c_old = (r + i as usize) % m;
-            let c_new = br(c_old);
-            let idx = galois_of_rotation(((c_new + m - r) % m) as i64);
-            let vre = dre.map_or(F::zero(), |d| d[r % d.len()]);
-            let vim = dim.map_or(F::zero(), |d| d[r % d.len()]);
-            if vre != F::zero() {
-                let mut d = re.get(idx).cloned().unwrap_or_else(|| vec![F::zero(); m]);
-                d[r] = d[r] + vre;
-                re.set(idx, d);
-            }
-            if vim != F::zero() {
-                let mut d = im.get(idx).cloned().unwrap_or_else(|| vec![F::zero(); m]);
-                d[r] = d[r] + vim;
                 im.set(idx, d);
             }
         }

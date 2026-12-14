@@ -24,10 +24,9 @@ use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::{
     GLWEBytesOf, GLWEDiagonalProd, GLWELinearTransformationBabyStepsBytesOf, GLWELinearTransformationOps, GLWETrace,
-    ScratchArenaTakeGLWELinearTransformationBabySteps,
     layouts::{
         Base2K, GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
-        LinearTransformation, LinearTransformationPlan,
+        LinearTransformation,
     },
 };
 use poulpy_hal::{
@@ -40,7 +39,7 @@ use crate::{
     CKKSCompositionError, CKKSCtBounds, CoeffsMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
-        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, LtDiagonalMeta,
+        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps,
     },
     encoding::ckks_linear_transformation_encode_from_diagonals,
     layouts::{
@@ -353,41 +352,10 @@ where
     }
     // One factor at a time, in place on `ct`; compact `ct` after each so the next
     // factor's baby-step keyswitches operate on fewer limbs as the budget shrinks.
-    for (factor, plan) in dft.factors().zip(dft.factor_plans()) {
-        eval_factor(module, ct, factor, plan, keys, scratch)?;
+    for factor in dft.factors() {
+        module.ckks_linear_transformation_eval_self_assign(ct, factor, &PlaintextDiagonalKeys(keys), scratch)?;
     }
     ct.set_noise(None);
-    Ok(())
-}
-
-/// Evaluates a single homomorphic-DFT factor in place on `running`: carves from
-/// scratch and prepares the baby rotations of the current operand, then applies the
-/// unified linear-transformation eval. `P` only decides how the factor's RHS is
-/// materialized inside the eval (resident vs streamed).
-fn eval_factor<BE, P, Dst, H>(
-    module: &Module<BE>,
-    running: &mut Dst,
-    factor: &LinearTransformation<P>,
-    plan: &LinearTransformationPlan,
-    keys: &H,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<()>
-where
-    BE: Backend,
-    P: GLWEDiagonalProd<BE> + LtDiagonalMeta,
-    Module<BE>: CKKSLinearTransformationOps<BE>,
-    Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    H: GetAutomorphismKey<BE>,
-{
-    ckks_ensure!(
-        scratch.available() >= module.glwe_linear_transformation_baby_steps_bytes_of(plan, &*running),
-        "ckks_dft_matrix_eval_assign: scratch below its baby-step cache"
-    );
-    let (mut babies, mut scratch) = scratch
-        .borrow()
-        .take_glwe_linear_transformation_baby_steps_scratch(module, plan, &*running);
-    module.ckks_linear_transformation_baby_steps_prepare(&mut babies, running, keys, &mut scratch)?;
-    module.ckks_linear_transformation_eval_assign(running, &babies, factor, &PlaintextDiagonalKeys(keys), &mut scratch)?;
     Ok(())
 }
 
@@ -480,7 +448,7 @@ where
 }
 
 /// Scratch of the evaluation of `dft` in place on a ciphertext of each of `layouts`: the trace of a replicated layout,
-/// and each factor's baby cache beside its preparation, and beside a working ciphertext and its evaluation.
+/// and each factor's working ciphertext and baby cache beside the cache's preparation and beside the evaluation.
 fn eval_tmp_bytes<BE, Dir, Fmt, D>(module: &Module<BE>, layouts: &[impl CKKSCtBounds], dft: &D, key: &impl GGLWEInfos) -> usize
 where
     BE: Backend,
@@ -496,7 +464,9 @@ where
         // doubling and its giant-step tree, beside its baby cache.
         for (factor, plan) in dft.factors().zip(dft.factor_plans()) {
             let babies = module.glwe_linear_transformation_baby_steps_bytes_of(plan, ct);
-            bytes = bytes.max(babies + module.glwe_linear_transformation_baby_steps_prepare_tmp_bytes(ct, plan, key));
+            let working_copy = BE::scratch_aligned(module.glwe_bytes_of_from_infos(ct));
+            bytes =
+                bytes.max(working_copy + babies + module.glwe_linear_transformation_baby_steps_prepare_tmp_bytes(ct, plan, key));
             for pt in factor
                 .giant_steps
                 .iter()
@@ -509,7 +479,7 @@ where
                     .glwe_linear_transformation_eval_unprepared_rhs_tmp_bytes(ct, ct, pt, plan, key, key)
                     .max(module.glwe_linear_transformation_eval_tmp_bytes(ct, ct, pt, plan, key, key))
                     .max(module.ckks_copy_tmp_bytes(ct, ct));
-                bytes = bytes.max(babies + BE::scratch_aligned(module.glwe_bytes_of_from_infos(ct)) + factor_work);
+                bytes = bytes.max(working_copy + babies + factor_work);
             }
         }
     }

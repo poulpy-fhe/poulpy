@@ -348,15 +348,11 @@ unsafe impl poulpy_ckks::oep::CKKSShipImpl for OverrideBackend {
         module: &Module<Self>,
         ct: &mut CKKSCiphertextOwned<Self>,
         keys: &[HMuxRotKeyPrepared<<Self as Backend>::OwnedBuf, Self>],
-        plans: &HashMap<i64, <Self as poulpy_hal::oep::HalVecZnxDftImpl>::AutomorphismPlan>,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> poulpy_ckks::CKKSResult<()>
-    where
-        Self: poulpy_hal::oep::HalVecZnxDftImpl,
-    {
+    ) -> poulpy_ckks::CKKSResult<()> {
         SHIP_MUX_CALLS.fetch_add(1, Relaxed);
         with_marked_bytes(SHIP_MUX_EXTRA.load(Relaxed), scratch, |rest| {
-            module.ckks_ship_mux_rotate_reference(ct, keys, plans, rest)
+            module.ckks_ship_mux_rotate_reference(ct, keys, rest)
         })
     }
 }

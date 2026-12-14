@@ -1,11 +1,6 @@
-use std::collections::HashMap;
-
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::{Base2K, GGLWEInfos, GLWEToBackendRef, LWEInfos};
-use poulpy_hal::{
-    layouts::{Backend, Module, ScratchArena},
-    oep::HalVecZnxDftImpl,
-};
+use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
     CKKSCtBounds,
@@ -127,19 +122,16 @@ pub unsafe trait CKKSShipImpl: Backend {
     /// Hook without an API twin. Reproduces
     /// [`ckks_ship_mux_rotate_reference`](crate::reference::ship::CKKSShipReference::ckks_ship_mux_rotate_reference)
     /// bit for bit, within [`Self::ckks_ship_mux_rotate_tmp_bytes`]; free in kernels and scratch use. It computes the
-    /// hoisted mux rotation `ct ← Σ_d β_d · Rot_{rot_d}(ct)` over one digit position's `keys`, the output automorphisms
-    /// read from `plans`, whose type the HAL DFT family fixes. Required: one gadget decomposition serves every key of
-    /// the group and each product is twisted in the DFT domain before the single normalization, which no core key
-    /// switch or automorphism offers. The caller, the leaf construction of the bootstrap, records the metadata of `ct`.
+    /// hoisted mux rotation `ct ← Σ_d β_d · Rot_{rot_d}(ct)` over one digit position's `keys`. Required: one gadget
+    /// decomposition serves every key of the group and each product is twisted in the DFT domain before the single
+    /// normalization, which no core key switch or automorphism offers. The caller, the leaf construction of the
+    /// bootstrap, records the metadata of `ct`.
     fn ckks_ship_mux_rotate(
         module: &Module<Self>,
         ct: &mut CKKSCiphertextOwned<Self>,
         keys: &[HMuxRotKeyPrepared<Self::OwnedBuf, Self>],
-        plans: &HashMap<i64, <Self as HalVecZnxDftImpl>::AutomorphismPlan>,
         scratch: &mut ScratchArena<'_, Self>,
-    ) -> Result<()>
-    where
-        Self: HalVecZnxDftImpl;
+    ) -> Result<()>;
 }
 
 /// Selects the reference implementation of `CKKSShipImpl` for `$be`, on the standard ring.
@@ -214,13 +206,9 @@ macro_rules! impl_ckks_ship_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct: &mut $crate::layouts::CKKSCiphertextOwned<Self>,
                 keys: &[$crate::layouts::HMuxRotKeyPrepared<<Self as ::poulpy_hal::layouts::Backend>::OwnedBuf, Self>],
-                plans: &::std::collections::HashMap<i64, <Self as ::poulpy_hal::oep::HalVecZnxDftImpl>::AutomorphismPlan>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
-            ) -> $crate::CKKSResult<()>
-            where
-                Self: ::poulpy_hal::oep::HalVecZnxDftImpl,
-            {
-                $crate::reference::ship::CKKSShipReference::ckks_ship_mux_rotate_reference(module, ct, keys, plans, scratch)
+            ) -> $crate::CKKSResult<()> {
+                $crate::reference::ship::CKKSShipReference::ckks_ship_mux_rotate_reference(module, ct, keys, scratch)
             }
         }
     };

@@ -1,4 +1,4 @@
-//! The minimal complex scalar of the PaCo cleartext model.
+//! The minimal complex scalar of the cleartext models: the PaCo slot arithmetic and the DFT butterflies.
 
 use anyhow::{Context, Result};
 use num_traits::{Float, ToPrimitive};

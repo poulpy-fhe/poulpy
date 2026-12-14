@@ -7,46 +7,41 @@ use poulpy_core::{
         Base2K, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision, digits_aligned,
         prepared::GGLWEPreparedToBackendRef,
     },
-    reference::keyswitching::glwe::GGLWEProductReference,
+    oep::GGLWEProductDigitsStridedImpl,
 };
 use poulpy_hal::{
     api::{
         ModuleN, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan,
-        VecZnxDftBytesOf, VecZnxDftZero, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes,
+        VecZnxBigNormalizeTmpBytes, VecZnxDftApply, VecZnxDftBytesOf, VecZnxDftZero, VecZnxGadgetDecompose,
+        VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
     },
     layouts::{
-        Backend, ScratchArena, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
+        Backend, Module, ScratchArena, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
     },
 };
-
-use std::collections::HashMap;
 
 use crate::layouts::{CKKSCiphertextOwned, ship::keyset::HMuxRotKeyPrepared};
 
 /// Scratch bytes for [`ship_mux_rotate`].
-pub(crate) fn ship_mux_rotate_tmp_bytes<BE, M, C, K>(module: &M, ct: &C, key: &K, term_count: usize) -> usize
+pub(crate) fn ship_mux_rotate_tmp_bytes<BE, C, K>(module: &Module<BE>, ct: &C, key: &K, term_count: usize) -> usize
 where
-    BE: Backend,
+    BE: GGLWEProductDigitsStridedImpl,
     C: LWEInfos,
     K: GGLWEInfos,
-    M: ModuleN
+    Module<BE>: ModuleN
         + VecZnxDftBytesOf
         + VecZnxBigBytesOf
         + VecZnxBigNormalizeTmpBytes
         + VecZnxIdftApplyTmpBytes
-        + VecZnxGadgetDecomposeTmpBytes
-        + GGLWEProductReference<BE>,
+        + VecZnxGadgetDecomposeTmpBytes,
 {
     let a_size = ct.size();
     let output_size = gglwe_product_accumulation_output_size(ct, ct, key, term_count, 0);
     let (base2k, k_digit, dnum) = (key.base2k(), key.k_digit(), key.dnum());
     let operand_size = gglwe_gadget_input_size(base2k, k_digit, dnum, ct.k(), a_size);
     let layout = gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, base2k, k_digit, dnum, ct.k(), a_size);
-    let product = module.gglwe_product_dft_tmp_bytes_reference(output_size, operand_size, key);
+    let mux = BE::gglwe_product_fused_tmp_bytes(module, output_size, output_size, operand_size, key);
     let n = ct.n().as_usize();
-    let mux = 2 * module.vec_znx_dft_bytes_of(n, 2, output_size) + product;
     let finalize = module.vec_znx_big_bytes_of(n, 2, output_size)
         + module
             .vec_znx_big_normalize_tmp_bytes()
@@ -98,29 +93,23 @@ pub(crate) fn ensure_mux_group<BE: Backend>(
 
 /// Hoisted B-to-1 mux-rotate: `ct <- sum_d beta_d * Rot_{rot_d}(ct)` over the
 /// keys of one digit position. The rank-2 input `(0, a_mask, a_body)` is
-/// DFT'd once and shared by every key; each key contributes one VMP followed
-/// by its DFT-domain output automorphism, and a single IDFT + normalize
-/// closes the position.
-pub(crate) fn ship_mux_rotate<BE, M>(
-    module: &M,
+/// DFT'd once and shared by every key; each key adds its product, twisted by
+/// its output automorphism, through the selected `gglwe_product_fused`, and a
+/// single IDFT + normalize closes the position.
+pub(crate) fn ship_mux_rotate<BE>(
+    module: &Module<BE>,
     ct: &mut CKKSCiphertextOwned<BE>,
     keys: &[HMuxRotKeyPrepared<BE::OwnedBuf, BE>],
-    plans: &HashMap<i64, <M as VecZnxDftAutomorphismPlan<BE>>::Plan>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: Backend,
-    M: ModuleN
+    BE: GGLWEProductDigitsStridedImpl,
+    Module<BE>: ModuleN
         + VecZnxDftApply<BE>
         + VecZnxDftZero<BE>
-        + VecZnxDftAddAssign<BE>
-        + VecZnxDftAutomorphism<BE>
         + VecZnxIdftApply<BE>
-        + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE>
-        + VecZnxDftBytesOf
-        + VecZnxGadgetDecompose<BE>
-        + GGLWEProductReference<BE>,
+        + VecZnxGadgetDecompose<BE>,
 {
     ensure_mux_group("ckks_ship_bootstrap_into", ct.k(), ct.base2k(), keys)?;
     let a_size = ct.size();
@@ -160,43 +149,19 @@ where
         for col in 0..2 {
             module.vec_znx_dft_zero(&mut sum_dft_mut, col);
         }
-        let (mut prod_dft, scratch_3) = scratch_2.borrow().take_vec_znx_dft_scratch(n, 2, output_size);
-        let (mut rot_dft, mut scratch_4) = scratch_3.take_vec_znx_dft_scratch(n, 2, output_size);
         for key in keys {
-            {
-                let mut prod_dft_mut = prod_dft.to_backend_mut();
-                module.gglwe_product_dft_reference(
-                    &mut prod_dft_mut,
-                    &a_dft_ref,
-                    &key.key.to_backend_ref(),
-                    keys.len(),
-                    &mut scratch_4.borrow(),
-                );
-            }
-            if key.gal_el == 1 {
-                let prod_ref = prod_dft.to_backend_ref();
-                for col in 0..2 {
-                    module.vec_znx_dft_add_assign(&mut sum_dft_mut, col, &prod_ref, col);
-                }
-            } else {
-                let plan = plans.get(&key.gal_el).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "ckks_ship_bootstrap_into: missing automorphism plan for Galois element {}",
-                        key.gal_el
-                    )
-                })?;
-                {
-                    let prod_ref = prod_dft.to_backend_ref();
-                    let mut rot_dft_mut = rot_dft.to_backend_mut();
-                    for col in 0..2 {
-                        module.vec_znx_dft_automorphism_with_plan(plan, &mut rot_dft_mut, col, &prod_ref, col);
-                    }
-                }
-                let rot_ref = rot_dft.to_backend_ref();
-                for col in 0..2 {
-                    module.vec_znx_dft_add_assign(&mut sum_dft_mut, col, &rot_ref, col);
-                }
-            }
+            BE::gglwe_product_fused(
+                module,
+                &mut sum_dft_mut,
+                output_size,
+                &a_dft_ref,
+                &key.key.to_backend_ref(),
+                keys.len(),
+                &[],
+                key.gal_el,
+                true,
+                &mut scratch_2.borrow(),
+            );
         }
     }
 

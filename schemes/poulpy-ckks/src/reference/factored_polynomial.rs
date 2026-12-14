@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use crate::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSLayout, CKKSResult, GLWEPlaintextInfos, Scale, SetCKKSInfos, SlotLayout,
     api::{
-        CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRoundOps,
-        CKKSSubOps,
+        CKKSAddOps, CKKSCopyOps, CKKSDotProductOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory,
+        CKKSRoundOps, CKKSSubOps,
     },
     ckks_bail, ckks_ensure_operand, ckks_offset_unary, ensure_plaintext_degree_embeds,
     error::{checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ensure_base2k_match},
@@ -28,8 +28,8 @@ use poulpy_core::{
     GLWEBytesOf, GLWEFactoredEvaluation, GLWEFactoredOps, GLWEFactoredPrepare, GLWELeftOperandRef, GLWEMulPlain, GLWENormalize,
     GLWEZero, glwe_left_operand_prepare,
     layouts::{
-        GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEPlaintextMeta, GLWEToBackendMut,
-        GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
+        GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
+        IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
     oep::GLWEMulPlainImpl,
     recycled,
@@ -171,7 +171,8 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             + GLWEZero<BE, Rg>
             + GLWENormalize<BE, Rg>
             + CnvOps<BE, Rg>
-            + CKKSRoundOps<BE, Rg>,
+            + CKKSRoundOps<BE, Rg>
+            + CKKSDotProductOps<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
         P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos,
@@ -403,7 +404,8 @@ where
         + GLWEZero<BE, Rg>
         + GLWENormalize<BE, Rg>
         + CnvOps<BE, Rg>
-        + CKKSRoundOps<BE, Rg>,
+        + CKKSRoundOps<BE, Rg>
+        + CKKSDotProductOps<BE, Rg>,
     D: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos,
 {
@@ -762,7 +764,7 @@ fn baby_linear_combination<'a, BE, V, A, P, Rg: Ring>(
 ) -> anyhow::Result<bool>
 where
     BE: GLWEMulPlainImpl<Rg> + 'a,
-    Module<BE>: CnvOps<BE, Rg> + GLWENormalize<BE, Rg> + CKKSRoundOps<BE, Rg>,
+    Module<BE>: CnvOps<BE, Rg> + GLWENormalize<BE, Rg> + CKKSRoundOps<BE, Rg> + CKKSDotProductOps<BE, Rg>,
     V: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     P: CKKSCtBounds + IntPolyInfos + GLWEToBackendRef<BE, Rg>,
@@ -795,40 +797,9 @@ where
     if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
-    let running = || baby_terms(ops.op, terms, indices, coeffs, delta);
-    // The sum's query at the term of largest `k` and the coefficients' largest degree and limbs.
-    let widest = terms.iter().max_by_key(|t| t.k()).expect("checked above");
-    let pt_n = indices
-        .iter()
-        .map(|&i| coeffs[i].n().as_usize())
-        .max()
-        .expect("checked above");
-    let pt_size = indices
-        .iter()
-        .map(|&i| coeffs[i].encoded_k().as_usize().div_ceil(kb))
-        .max()
-        .expect("checked above");
-    let pt = GLWEPlaintextLayout {
-        n: pt_n.into(),
-        base2k: res.base2k(),
-        k: (pt_size * kb).into(),
-    };
-    crate::layouts::validation::ensure_scratch(ops.op, scratch, module.glwe_mul_plain_sum_tmp_bytes(res, widest, &pt))
-        .map_err(lift)?;
-
-    let mut sparsity = seed.log_sparsity();
-    let mut slots = seed.slots();
-    for (t, &i) in terms.iter().zip(indices) {
-        sparsity = sparsity.min(t.log_sparsity()).min(t.log_n() - coeffs[i].log_n());
-        slots = slots.join(t.slots()).join(coeffs[i].slots());
-    }
-    res.set_log_delta(delta);
-    res.set_log_budget(budget);
-    res.set_log_sparsity(sparsity);
-    res.set_slots(slots);
-    res.set_slot_layout(crate::SlotLayout::Full);
-    let terms = running().map(|(t, i, b, _, off)| (t, &coeffs[i], off + b - budget));
-    ops.dot_product(module, res, terms, scratch);
+    let a: Vec<&A> = terms.iter().collect();
+    let b: Vec<&P> = indices.iter().map(|&i| &coeffs[i]).collect();
+    module.ckks_dot_product_pt(res, &a, &b, scratch).map_err(lift)?;
     Ok(true)
 }
 

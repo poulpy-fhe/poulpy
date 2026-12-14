@@ -28,13 +28,13 @@ use crate::{
 
 use std::fmt::Debug;
 
-use super::cpx::Cpx;
 use crate::SlotsKind;
 use crate::layouts::DftScalar;
 use crate::layouts::paco::{
     plan::PaCoPlan,
     secret::{PaCoPackingWorkspace, pack_chunk_into_with},
 };
+use crate::numerics::cpx::Cpx;
 
 /// The circle-group embedding `ψ(a) = exp(2πi·a / 2^log_q)`, computed at the
 /// working precision `F`.

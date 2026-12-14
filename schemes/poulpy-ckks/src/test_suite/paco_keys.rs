@@ -41,10 +41,11 @@ use crate::SlotsKind;
 use crate::{
     CKKSInfos, GLWEPlaintextMeta, SlotLayout,
     api::{CKKSAddOps, CKKSLinearTransformationOps, CKKSMulOps},
-    encoding::paco::{coeff_enc::glwe_column_residues, cpx::Cpx},
+    encoding::paco::coeff_enc::glwe_column_residues,
     layouts::paco::factors::paco_c2s_factors,
     layouts::slots::fold_rotations,
     layouts::{PaCoPlan, PaCoSecretSpec},
+    numerics::cpx::Cpx,
     oep::CKKSPaCoImpl,
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{

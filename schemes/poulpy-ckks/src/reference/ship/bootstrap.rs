@@ -9,7 +9,6 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, Module, PrepareHint, ScratchArena};
 
-use super::ship_mux_plans;
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind,
     api::{
@@ -182,15 +181,7 @@ where
 
     // Leaves 1..=h: theta-column masking then hoisted base-B mux blind
     // rotation over the remaining digits; the pi plaintexts and mux keys are
-    // shared between the halves, the mask sets differ. The mux rotation
-    // amounts recur across slots, so their automorphism plans are built once.
-    let plans = ship_mux_plans(
-        module,
-        plan.n(),
-        keys.index_keys()
-            .iter()
-            .flat_map(|ik| ik.mux_keys().iter().map(Vec::as_slice)),
-    );
+    // shared between the halves, the mask sets differ.
     let galois = vec![1; 4 * theta];
     // Each slot refills the same prepared `pi` operands, used once per half.
     let hint = if complex { PrepareHint::Reuse } else { PrepareHint::OneShot };
@@ -216,7 +207,7 @@ where
                 module.ckks_ciphertext_alloc_from_glwe_infos(&ship_root_layout(&plan, b2k_t, TorusPrecision(kk as u32)));
             module.ckks_dot_product_prepared_pt(&mut acc, &masks, &pi, &galois, scratch)?;
             for group in ik.mux_keys() {
-                BE::ckks_ship_mux_rotate(module, &mut acc, group, &plans, scratch)?;
+                BE::ckks_ship_mux_rotate(module, &mut acc, group, scratch)?;
             }
             half_leaves.push(acc);
         }

@@ -27,9 +27,9 @@ use crate::SlotsKind;
 use crate::{
     CKKSInfos, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::CKKSConjugateOps,
-    encoding::paco::cpx::Cpx,
     layouts::slots::fold_rotations,
     layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextAlloc},
+    numerics::cpx::Cpx,
     oep::CKKSPaCoImpl,
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{

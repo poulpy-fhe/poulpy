@@ -27,8 +27,8 @@ use poulpy_hal::{
 };
 
 use super::{context::PaCoContext, plan::PaCoPlan};
-use crate::encoding::paco::cpx::Cpx;
 use crate::layouts::DftScalar;
+use crate::numerics::cpx::Cpx;
 use crate::{
     api::{CKKSEncodingOps, CKKSPaCoScalar},
     layouts::{
@@ -109,13 +109,12 @@ where
         "PaCo packing workspace does not match C={}",
         p.c(),
     );
-    let log_two_c = two_c.trailing_zeros();
     // The `br` readout cancels the input permutation of the bit-reversed
     // Encode factorization used by the partial C2S. Under `BitRevLow` the
     // gather additionally composes the tiled low-bit reversal `P` — the
     // telescoped chain's input-side permutation, absorbed here at the
     // cleartext boundary for free (see `paco_c2s_factors`).
-    let br = |x: usize| x.reverse_bits() >> (usize::BITS - log_two_c);
+    let br = |x: usize| poulpy_hal::bit_reverse(x, two_c);
     let gather: Box<dyn Fn(usize) -> usize> = match p.slot_order() {
         crate::layouts::PaCoSlotOrder::Natural => Box::new(br),
         crate::layouts::PaCoSlotOrder::BitRevLow => {

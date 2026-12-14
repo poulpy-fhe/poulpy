@@ -199,11 +199,7 @@ where
             scratch.available()
         );
         // Slot `s` holds coefficients `g·bitrev(s)` and `N/2 + g·bitrev(s)`: `-i` moves the second to the real part kept.
-        let bitrev = |s: usize| {
-            s.reverse_bits()
-                .checked_shr(usize::BITS - slots.trailing_zeros())
-                .unwrap_or(0)
-        };
+        let bitrev = |s: usize| poulpy_hal::bit_reverse(s, slots);
         let (mut re, mut im) = (vec![F::zero(); slots], vec![F::zero(); slots]);
         for s in 0..slots {
             let p = gap * bitrev(s);
@@ -333,8 +329,7 @@ where
             })
             .collect::<Result<Vec<_>>>()?;
         // Before the last factor, block `B` holds the coset `bitrev(B)`.
-        let bits = cosets.trailing_zeros();
-        let bitrev = |b: usize| b.reverse_bits().checked_shr(usize::BITS - bits).unwrap_or(0);
+        let bitrev = |b: usize| poulpy_hal::bit_reverse(b, cosets);
         let values: Vec<_> = (0..cosets)
             .map(|b| kernel_values[bitrev(b) % kernels.len()].clone())
             .collect();

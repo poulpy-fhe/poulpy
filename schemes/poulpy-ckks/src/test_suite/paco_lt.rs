@@ -34,7 +34,6 @@ use crate::SlotsKind;
 use crate::{
     CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::{CKKSEncodingOps, CKKSLinearTransformationOps},
-    encoding::paco::cpx::Cpx,
     layouts::ComplexDiagonals,
     layouts::PaCoPlan,
     layouts::paco::factors::{mul_vec_tiled, paco_c2s_factors, paco_stc_factors},
@@ -42,6 +41,7 @@ use crate::{
         CKKSEncodingBuffer, CKKSPlaintextAlloc, ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_reim_host,
         copy_host_into_encoding_buffer,
     },
+    numerics::cpx::Cpx,
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{
         CKKSTestParams,

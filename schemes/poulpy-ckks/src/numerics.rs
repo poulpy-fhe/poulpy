@@ -11,6 +11,7 @@ use num_traits::{Float, FromPrimitive};
 use crate::Quad;
 
 pub(crate) mod astro;
+pub(crate) mod cpx;
 mod roots;
 
 /// Base-2 logarithm of the largest root order read from the checked-in
