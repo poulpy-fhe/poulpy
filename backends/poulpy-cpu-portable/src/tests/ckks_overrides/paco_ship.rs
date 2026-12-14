@@ -1,4 +1,4 @@
-//! The PaCo and SHIP drivers enter the selected coefficient encoding, slot trace and
+//! The PaCo and SHIP drivers enter the selected coefficient encoding, slot trace, masking dot product and
 //! mux hooks, their queries take the hooks' workspaces one for one, and their outputs equal
 //! the oracle's bit for bit on the same keys and inputs.
 use super::OverrideBackend;
@@ -10,8 +10,9 @@ use poulpy_ckks::{
         CKKSCiphertextOwned, CKKSPlaintextOwned, HMuxRotKeyPrepared, PaCoContext, PaCoKeys, PaCoWorker, ShipKeysPrepared,
         ShipPlan,
     },
+    layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared},
     oep::CKKSEncodingImpl,
-    reference::{paco::CKKSPaCoReference, ship::CKKSShipReference},
+    reference::{CKKSDotProductReference, paco::CKKSPaCoReference, ship::CKKSShipReference},
     test_suite::{
         BASE19_PARAMS_F64,
         helpers::{assert_ckks_error, assert_ckks_internal},
@@ -20,12 +21,14 @@ use poulpy_ckks::{
 };
 use poulpy_core::{
     GLWEFill,
-    layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos},
+    layouts::{
+        GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
+    },
 };
 use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
-    layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard, galois_element},
+    layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard, VecZnxDftBackendMut, galois_element},
     source::Source,
 };
 use std::{
@@ -40,12 +43,15 @@ use std::{
 static PROBE: Mutex<()> = Mutex::new(());
 static PACO_ENCODING_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SLOT_TRACE_CALLS: AtomicUsize = AtomicUsize::new(0);
+static SHIP_MASKING_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SHIP_MUX_CALLS: AtomicUsize = AtomicUsize::new(0);
 const PACO_ENCODING_DEFAULT: usize = 4352;
 const SLOT_TRACE_DEFAULT: usize = 5120;
+const SHIP_MASKING_DEFAULT: usize = 4608;
 const SHIP_MUX_DEFAULT: usize = 4864;
 static PACO_ENCODING_EXTRA: AtomicUsize = AtomicUsize::new(PACO_ENCODING_DEFAULT);
 static SLOT_TRACE_EXTRA: AtomicUsize = AtomicUsize::new(SLOT_TRACE_DEFAULT);
+static SHIP_MASKING_EXTRA: AtomicUsize = AtomicUsize::new(SHIP_MASKING_DEFAULT);
 static SHIP_MUX_EXTRA: AtomicUsize = AtomicUsize::new(SHIP_MUX_DEFAULT);
 
 /// Takes the probe and restores its default workspaces.
@@ -53,6 +59,7 @@ fn probe() -> MutexGuard<'static, ()> {
     let guard = PROBE.lock().unwrap_or_else(PoisonError::into_inner);
     PACO_ENCODING_EXTRA.store(PACO_ENCODING_DEFAULT, Relaxed);
     SLOT_TRACE_EXTRA.store(SLOT_TRACE_DEFAULT, Relaxed);
+    SHIP_MASKING_EXTRA.store(SHIP_MASKING_DEFAULT, Relaxed);
     SHIP_MUX_EXTRA.store(SHIP_MUX_DEFAULT, Relaxed);
     guard
 }
@@ -354,6 +361,204 @@ unsafe impl poulpy_ckks::oep::CKKSShipImpl for OverrideBackend {
     }
 }
 
+// SHIP masks each leaf through `ckks_dot_product_prepared_pt`, which only SHIP calls on this backend: that method runs
+// behind a marked region its query adds, and the other methods forward to the references.
+unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
+    fn ckks_dot_product_tmp_bytes<R: CKKSCtBounds, A: CKKSCtBounds, B: CKKSCtBounds, T: GGLWEInfos>(
+        module: &Module<Self>,
+        n: usize,
+        res: &R,
+        a: &A,
+        b: &B,
+        tsk: &T,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_tmp_bytes_reference(module, n, res, a, b, tsk)
+    }
+
+    fn ckks_dot_product<Dst, A, B, H>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        a: &[&A],
+        b: &[&B],
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+        A: GLWEToBackendRef<Self> + CKKSCtBounds,
+        B: GLWEToBackendRef<Self> + CKKSCtBounds,
+        H: GetTensorKey<Self>,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_reference(module, dst, a, b, tsk, scratch)
+    }
+
+    fn ckks_dot_product_pt_tmp_bytes<R: CKKSCtBounds, A: CKKSCtBounds, P: poulpy_ckks::CKKSInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_pt<Dst, A, B>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        a: &[&A],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+        A: GLWEToBackendRef<Self> + CKKSCtBounds,
+        B: GLWEToBackendRef<Self> + CKKSCtBounds + IntPolyInfos,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_pt_reference(module, dst, a, b, scratch)
+    }
+
+    fn ckks_dot_product_prepared<Dst, H>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        a: &[&CKKSLeftOperandPrepared<Self>],
+        b: &[&CKKSRightOperandPrepared<Self>],
+        tsk: &H,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+        H: GetTensorKey<Self>,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_reference(module, dst, a, b, tsk, scratch)
+    }
+
+    fn ckks_dot_product_prepared_pt_tmp_bytes<R: CKKSCtBounds, A: GLWEInfos, P: GLWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        SHIP_MASKING_EXTRA.load(Relaxed)
+            + CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_prepared_pt<Dst>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        a: &[&CKKSLeftOperandPrepared<Self>],
+        b: &[&CKKSRightOperandPrepared<Self>],
+        galois: &[i64],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+    {
+        SHIP_MASKING_CALLS.fetch_add(1, Relaxed);
+        with_marked_bytes(SHIP_MASKING_EXTRA.load(Relaxed), scratch, |rest| {
+            CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_reference(module, dst, a, b, galois, rest)
+        })
+    }
+
+    fn ckks_dot_product_prepared_pt_add_tmp_bytes<R: CKKSCtBounds, A: GLWEInfos, P: GLWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_add_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_prepared_pt_add<R>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &[&CKKSLeftOperandPrepared<Self>],
+        b: &[&CKKSRightOperandPrepared<Self>],
+        galois: &[i64],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        R: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_add_reference(module, res, a, b, galois, scratch)
+    }
+
+    fn ckks_dot_product_prepared_pt_dft_tmp_bytes<R: CKKSCtBounds, A: GLWEInfos, P: GLWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_dft_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_prepared_pt_dft<R>(
+        module: &Module<Self>,
+        acc: &mut VecZnxDftBackendMut<'_, Self>,
+        res: &R,
+        a: &[&CKKSLeftOperandPrepared<Self>],
+        b: &[&CKKSRightOperandPrepared<Self>],
+        galois: &[i64],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        R: CKKSCtBounds,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_dft_reference(
+            module, acc, res, a, b, galois, scratch,
+        )
+    }
+
+    fn ckks_dot_product_prepared_pt_dft_add_tmp_bytes<R: CKKSCtBounds, A: GLWEInfos, P: GLWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_dft_add_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_prepared_pt_dft_add<R>(
+        module: &Module<Self>,
+        acc: &mut VecZnxDftBackendMut<'_, Self>,
+        res: &R,
+        a: &[&CKKSLeftOperandPrepared<Self>],
+        b: &[&CKKSRightOperandPrepared<Self>],
+        galois: &[i64],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        R: CKKSCtBounds,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_dft_add_reference(
+            module, acc, res, a, b, galois, scratch,
+        )
+    }
+
+    fn ckks_dot_product_prepared_pt_from_dft_tmp_bytes<R: CKKSCtBounds, A: GLWEInfos, P: GLWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        a: &A,
+        b: &P,
+    ) -> usize {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_from_dft_tmp_bytes_reference(module, res, a, b)
+    }
+
+    fn ckks_dot_product_prepared_pt_from_dft<Dst>(
+        module: &Module<Self>,
+        res: &mut Dst,
+        acc: &mut VecZnxDftBackendMut<'_, Self>,
+        a: &CKKSLeftOperandPrepared<Self>,
+        b: &CKKSRightOperandPrepared<Self>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + poulpy_ckks::SetCKKSInfos,
+    {
+        CKKSDotProductReference::<Self, Standard>::ckks_dot_product_prepared_pt_from_dft_reference(
+            module, res, acc, a, b, scratch,
+        )
+    }
+}
+
 /// Key material and inputs are built once on the oracle and shared with the probe. Each PaCo driver, sequential and
 /// parallel, direct and encapsulated, enters the coefficient encoding and the slot trace once per branch on its exact
 /// poisoned query, a parallel worker on exactly the branch share, the queries take both hooks' workspaces one for one,
@@ -650,11 +855,12 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
 }
 
 /// Key material and inputs are built once on the probe and shared with the oracle. The real and complex SHIP drivers,
-/// each on its own key layout, enter the mux hook once per digit group, index key and half, on their exact poisoned
-/// query, which takes the hook's workspace one for one, their outputs equal the oracle's bit for bit, and an input
-/// wider than one limb or an arena one byte short is refused before the hook.
+/// each on its own key layout, enter the masking dot product once per index key and coefficient half and the mux hook
+/// once per digit group, index key and half, on their exact poisoned query, which takes both hooks' workspaces one for
+/// one, their outputs equal the oracle's bit for bit, and an input wider than one limb or an arena one byte short is
+/// refused before either hook.
 #[test]
-fn ship_drivers_enter_the_selected_mux() {
+fn ship_drivers_enter_the_selected_masking_and_mux() {
     use poulpy_ckks::layouts::CKKSPlaintextVecHostCodec;
     use poulpy_ckks::{
         CKKSInfos, CKKSModuleInfos, SetCKKSInfos,
@@ -693,7 +899,7 @@ fn ship_drivers_enter_the_selected_mux() {
     sk_raw.transfer_into(&mut sk_host);
     let spec = ShipSecretSpec::sample(&plan, &mut Source::new([9u8; 32]));
     let gamma = 2f64.powi(plan.log_gamma() as i32);
-    let hooks = [&SHIP_MUX_CALLS];
+    let hooks = [&SHIP_MASKING_CALLS, &SHIP_MUX_CALLS];
 
     for complex in [false, true] {
         let op = if complex {
@@ -757,15 +963,20 @@ fn ship_drivers_enter_the_selected_mux() {
         let mut out = alloc_ct(&big, &module_test, kk);
         module_test.glwe_fill_from_source(&mut out, &mut Source::new([5u8; 32]));
         let unchanged = snapshot::<OverrideBackend, _, Standard>(&out);
-        assert_query_takes_extra(
-            &format!("{op}, mux"),
-            |bytes| SHIP_MUX_EXTRA.store(bytes, Relaxed),
-            || CKKSShipOps::<OverrideBackend, f64>::ckks_ship_bootstrap_tmp_bytes(&module_test, &out, &ct0, &keys).unwrap(),
-        );
-        SHIP_MUX_EXTRA.store(SHIP_MUX_DEFAULT, Relaxed);
+        for (label, extra, default) in [
+            ("masking", &SHIP_MASKING_EXTRA, SHIP_MASKING_DEFAULT),
+            ("mux", &SHIP_MUX_EXTRA, SHIP_MUX_DEFAULT),
+        ] {
+            assert_query_takes_extra(
+                &format!("{op}, {label}"),
+                |bytes| extra.store(bytes, Relaxed),
+                || CKKSShipOps::<OverrideBackend, f64>::ckks_ship_bootstrap_tmp_bytes(&module_test, &out, &ct0, &keys).unwrap(),
+            );
+            extra.store(default, Relaxed);
+        }
         let bytes = CKKSShipOps::<OverrideBackend, f64>::ckks_ship_bootstrap_tmp_bytes(&module_test, &out, &ct0, &keys).unwrap();
 
-        // An input wider than one limb is refused before any scratch or mux.
+        // An input wider than one limb is refused before any scratch, masking or mux.
         let wide = alloc_ct(&big, &module_test, 2 * base2k);
         let (result, calls) = count(hooks, || bootstrap!(&module_test, OverrideBackend, &keys, &mut out, &wide, 0));
         assert_ckks_error(
@@ -779,7 +990,7 @@ fn ship_drivers_enter_the_selected_mux() {
                 ),
             },
         );
-        assert_eq!(calls, [0], "{op}: a refused input entered a hook");
+        assert_eq!(calls, [0, 0], "{op}: a refused input entered a hook");
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             unchanged,
@@ -793,7 +1004,7 @@ fn ship_drivers_enter_the_selected_mux() {
             &result.unwrap_err(),
             &format!("{op}: scratch below its query"),
         );
-        assert_eq!(calls, [0], "{op}: a refused arena entered a hook");
+        assert_eq!(calls, [0, 0], "{op}: a refused arena entered a hook");
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             unchanged,
@@ -806,7 +1017,7 @@ fn ship_drivers_enter_the_selected_mux() {
         result.unwrap();
         let halves = if complex { 2 } else { 1 };
         let groups: usize = keys.index_keys().iter().map(|index| index.mux_keys().len()).sum();
-        assert_eq!(calls, [halves * groups], "{op}: hook calls");
+        assert_eq!(calls, [halves * keys.index_keys().len(), halves * groups], "{op}: hook calls");
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             snapshot::<FFT64Oracle, _, Standard>(&want),

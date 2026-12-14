@@ -10,7 +10,7 @@ use poulpy_core::{
 use crate::{CKKSLayout, GLWEPlaintextMeta, Scale, SlotLayout};
 use poulpy_hal::layouts::Module;
 
-use super::bootstrap::{ship_bottom_layout, validate_runtime};
+use super::bootstrap::{ship_bottom_layout, ship_root_layout, validate_runtime};
 use crate::SlotsKind;
 use crate::{
     CKKSCtBounds,
@@ -79,7 +79,12 @@ where
         .ckks_add_tmp_bytes(raised.size())
         .max(module.ckks_right_operand_prepare_tmp_bytes(&pi));
     if let Some(mask) = keys.index_keys().first().and_then(|ik| ik.masks().first()) {
-        tree = tree.max(module.ckks_dot_product_prepared_pt_tmp_bytes(&raised, mask, &pi));
+        // The leaf accumulator is allocated with default metadata, which the dot product then overwrites.
+        let leaf = CKKSLayout {
+            glwe_layout: ship_root_layout(plan, base2k.into(), kk.into()),
+            meta: GLWEPlaintextMeta::default(),
+        };
+        tree = tree.max(module.ckks_dot_product_prepared_pt_tmp_bytes(&leaf, mask, &pi));
     }
     for ik in keys.index_keys() {
         for group in ik.mux_keys() {

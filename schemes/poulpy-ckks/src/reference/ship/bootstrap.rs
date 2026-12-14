@@ -34,7 +34,7 @@ pub(super) fn ship_bottom_layout(plan: &ShipPlan, base2k: usize) -> GLWELayout {
 }
 
 /// The layout of a leaf, a product-tree node or a temporary of the final combination of the roots, at width `k`.
-fn ship_root_layout(plan: &ShipPlan, base2k: Base2K, k: TorusPrecision) -> GLWELayout {
+pub(super) fn ship_root_layout(plan: &ShipPlan, base2k: Base2K, k: TorusPrecision) -> GLWELayout {
     GLWELayout {
         n: (plan.n() as u32).into(),
         base2k,
@@ -192,14 +192,24 @@ where
             .flat_map(|ik| ik.mux_keys().iter().map(Vec::as_slice)),
     );
     let galois = vec![1; 4 * theta];
+    // Each slot refills the same prepared `pi` operands, used once per half.
+    let hint = if complex { PrepareHint::Reuse } else { PrepareHint::OneShot };
+    let mut pi_prepared: Vec<CKKSRightOperandPrepared<BE>> = enc
+        .pi
+        .first()
+        .map(|pi| {
+            pi.iter()
+                .map(|pt| module.ckks_right_operand_prepared_alloc_from_infos(pt, hint))
+                .collect()
+        })
+        .unwrap_or_default();
     for (slot, ik) in keys.index_keys().iter().enumerate() {
         let pi = &enc.pi[slot];
         ckks_ensure!(pi.len() == 4 * theta, "{op}: malformed pi encodings at slot {slot}");
-        let pi = pi
-            .iter()
-            .map(|pt| module.ckks_right_operand_prepare_alloc(pt, PrepareHint::Reuse, scratch))
-            .collect::<Result<Vec<_>>>()?;
-        let pi: Vec<&CKKSRightOperandPrepared<BE>> = pi.iter().collect();
+        for (res, pt) in pi_prepared.iter_mut().zip(pi) {
+            module.ckks_right_operand_prepare(res, pt, scratch)?;
+        }
+        let pi: Vec<&CKKSRightOperandPrepared<BE>> = pi_prepared.iter().collect();
         for (half, half_leaves) in leaves.iter_mut().enumerate() {
             let masks: Vec<&CKKSLeftOperandPrepared<BE>> = if half == 0 { ik.masks() } else { ik.masks2() }.iter().collect();
             let mut acc =
