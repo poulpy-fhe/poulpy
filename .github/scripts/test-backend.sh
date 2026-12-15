@@ -51,7 +51,8 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
     filters+=(ckks_parity bin_fhe_parity gbfv_parity blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
       idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets)
   else
-    filters+=(--skip ::ntt_n)
+    # The bootstrap-degree parity cases, at n = 2^16, run natively only.
+    filters+=(--skip ::ntt_n --skip _full_degree)
     if [[ "$backend" == avx512 ]]; then
       # Large-ring kernel paths have focused cases; exhaustive sweeps remain native.
       filters+=(core_emulated_tensor one_pass_parity::ifma_fallback one_pass_parity::ifma_rayon_fallback
