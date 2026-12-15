@@ -25,6 +25,7 @@ mod conjugate_invariant;
 pub(crate) mod convolution;
 pub(crate) mod mat_vec_avx;
 mod module;
+use module::split_tables;
 mod prim;
 #[cfg(feature = "enable-rayon")]
 mod rayon;

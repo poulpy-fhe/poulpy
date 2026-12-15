@@ -1,11 +1,15 @@
 //! Rayon-scheduled wrapper for the AVX2 NTT4x30 backend.
 
+use std::mem::size_of;
+
 use poulpy_cpu_rayon::RayonTaskExecutor;
-use poulpy_hal::layouts::{
-    ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef,
+use poulpy_hal::{
+    execution::ScratchWorkers,
+    layouts::{ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
 };
 
-use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
+use super::{NTT4x30Avx, NTT4x30AvxRayon, center, convolution, vec_znx_dft, vmp};
+use crate::hal_impl::take_host_typed;
 
 poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, cnv_apply_dft_sum);
 poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers, cnv_apply_dft_sum);
@@ -22,26 +26,12 @@ mod drivers {
     use poulpy_hal::{
         execution::TaskExecutor,
         layouts::{
-            CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, HostDataMut, HostDataRef, Module,
-            Ring, VecZnxBackendRef, VecZnxDftBackendMut,
+            CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, HostDataMut,
+            HostDataRef, Module, Ring, VecZnxBackendRef, VecZnxDftBackendMut,
         },
     };
 
-    /// The fused dot product takes every sum.
-    pub(super) fn cnv_apply_dft_sum<R: Ring, BE: PackedWord, E: TaskExecutor>(
-        offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, R>,
-        col: usize,
-        terms: &[poulpy_hal::layouts::CnvDftAccTerm<'_, BE, R>],
-    ) -> bool
-    where
-        for<'a> BE::BufRef<'a>: HostDataRef,
-        for<'a> BE::BufMut<'a>: HostDataMut,
-    {
-        dot::cnv_apply_dft_sum::<R, BE, E>(offset, res, col, terms);
-        true
-    }
-    use super::super::{dot, split};
+    use super::super::{dot, split, split_tables};
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
@@ -70,8 +60,7 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        let _ = module;
-        vec_znx_dft::dft_limb::<R>(n, dst, src)
+        vec_znx_dft::dft_limb::<R>(module, n, dst, src)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -85,8 +74,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        let _ = module;
-        split::idft_limb::<R>(n, dst, src, tmp)
+        split::idft_limb::<R>(split_tables(module), n, dst, src, tmp)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -99,8 +87,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        let _ = module;
-        split::idft_limb_compact::<R>(n, slot, tmp)
+        split::idft_limb_compact::<R>(split_tables(module), n, slot, tmp)
     }
 
     pub(super) fn cnv_pvec_left_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -114,8 +101,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        let _ = base;
-        convolution::cnv_pvec_left_prepare::<BE, E, R>(module, res, a, tmp)
+        convolution::cnv_pvec_left_prepare::<BE, E, R>(base, module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_right_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -129,8 +115,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        let _ = base;
-        convolution::cnv_pvec_right_prepare::<BE, E, R>(module, res, a, tmp)
+        convolution::cnv_pvec_right_prepare::<BE, E, R>(base, module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_self_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -145,8 +130,24 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        convolution::cnv_pvec_self_prepare::<BE, E, R>(base, module, left, right, a, tmp)
+    }
+
+    /// The fused sum of convolutions, which takes every sum.
+    pub(super) fn cnv_apply_dft_sum<R: Ring, BE: PackedWord, E: TaskExecutor>(
+        base: &Module<NTT4x30Avx>,
+        module: &Module<BE>,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, R>,
+        res_col: usize,
+        terms: &[CnvDftAccTerm<'_, BE, R>],
+        _tmp: &mut [u32],
+    ) where
+        for<'a> BE::BufRef<'a>: HostDataRef,
+        for<'a> BE::BufMut<'a>: HostDataMut,
+    {
         let _ = base;
-        convolution::cnv_pvec_self_prepare::<BE, E, R>(module, left, right, a, tmp)
+        dot::cnv_apply_dft_sum::<R, BE, E>(module, cnv_offset, res, res_col, terms);
     }
 
     pub(super) fn cnv_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -249,18 +250,16 @@ macro_rules! impl_digits_strided {
                 a_cols: usize,
                 a_size: usize,
                 dsize: usize,
-                pmat_rows: usize,
-                pmat_cols_in: usize,
+                _pmat_rows: usize,
+                _pmat_cols_in: usize,
                 _pmat_cols_out: usize,
                 _pmat_size: usize,
             ) -> usize {
-                vmp::vmp_apply_digits_strided_tmp_bytes_avx(
+                center::gadget_product_tmp_bytes(
                     a_cols,
                     a_size,
                     dsize,
-                    pmat_rows,
-                    pmat_cols_in,
-                    poulpy_cpu_rayon::workers(<Self as poulpy_hal::execution::ScratchWorkers>::VMP),
+                    poulpy_cpu_rayon::workers(<Self as ScratchWorkers>::VMP),
                 )
             }
 
@@ -273,8 +272,17 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                let _ = (module, scratch);
-                super::center::gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat);
+                let _ = module;
+                let digits = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 0);
+                let per_worker = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) - digits;
+                let workers = poulpy_cpu_rayon::workers_within(
+                    <Self as ScratchWorkers>::VMP,
+                    per_worker,
+                    scratch.available().saturating_sub(digits),
+                );
+                let words = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
+                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
+                center::gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
             }
 
             ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);
@@ -285,7 +293,9 @@ macro_rules! impl_digits_strided {
 impl_digits_strided!(Standard);
 impl_digits_strided!(ConjugateInvariant);
 
-impl poulpy_hal::execution::ScratchWorkers for NTT4x30AvxRayon {
+impl ScratchWorkers for NTT4x30AvxRayon {
+    /// Six prepare workers, each holding a `4 * n`-word transform buffer: one per thread of the six-thread pools the
+    /// NTT4x30 bootstrap is run on.
     const PREPARE: usize = 6;
     const APPLY: usize = 8;
     const VMP: usize = 8;

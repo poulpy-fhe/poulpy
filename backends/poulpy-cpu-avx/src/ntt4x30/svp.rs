@@ -83,7 +83,12 @@ pub(crate) fn svp_ppol_prepare<R: Ring>(
     check_degree::<NTT4x30Avx>(module.n(), n);
     assert!(a.n() == n, "svp_ppol_prepare: a.n() != res.n()");
     let data: &mut [u32] = cast_slice_mut(res.data_mut());
-    super::split::dft_limb::<R>(n, &mut data[4 * n * res_col..][..4 * n], a.at(a_col, 0));
+    super::split::dft_limb::<R>(
+        super::split_tables(module),
+        n,
+        &mut data[4 * n * res_col..][..4 * n],
+        a.at(a_col, 0),
+    );
 }
 
 pub(crate) fn svp_ppol_copy<R: Ring>(
@@ -141,7 +146,7 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, res_cols, res_col, limb);
         if limb < min_size {
-            super::split::dft_limb_with::<R>(n, dst, b.at(b_col, limb), tmp);
+            super::split::dft_limb_with::<R>(super::split_tables(module), n, dst, b.at(b_col, limb), tmp);
             unsafe { mul_packed_limb_assign(n, dst, factor) };
         } else {
             dst.fill(0);

@@ -333,31 +333,41 @@ pub(crate) unsafe fn b_from_znx64_avx2(nn: usize, res: &mut [u64], x: &[i64]) {
 // c_from_b_avx2
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Reduce a single q120b `__m256i` to the canonical residue in `[0, Q[k])` for each prime.
+/// The canonical residue in `[0, Q[k])` of any `u64` lane, for each prime, in the low 32 bits of the lane.
 ///
-/// Input `x` holds values in `[0, Q[k] << 33)`, so `x < 2^63`.
-/// Returns the residue in the lower 32 bits of each 64-bit lane.
+/// `t = low word + high word * (2^32 mod q)` is below `2^60`; one Barrett quotient of `t` then leaves less than `2q`.
 #[inline(always)]
-pub(crate) unsafe fn reduce_b_to_canonical(x: __m256i, q: __m256i, mu: __m256i, pow32: __m256i) -> __m256i {
+pub(crate) unsafe fn canonical(v: __m256i, q: __m256i, mu: __m256i, pow32: __m256i) -> __m256i {
     unsafe {
-        let mask32 = _mm256_set1_epi64x(u32::MAX as i64);
-        // x_hi = x >> 32 < 2 * Q[k] (since x < Q << 33)
-        let x_hi = _mm256_srli_epi64::<32>(x);
-        let x_lo = _mm256_and_si256(x, mask32);
-        // Reduce x_hi to [0, Q) with one conditional subtract
-        let x_hi_r = cond_sub(x_hi, q);
-        // tmp = x_hi_r * pow32 + x_lo  (<  Q * Q + 2^32 < 2^60 + 2^32 < 2^61)
-        let tmp = _mm256_add_epi64(_mm256_mul_epu32(x_hi_r, pow32), x_lo);
-        // Barrett-reduce tmp to [0, Q)
-        barrett_reduce(tmp, q, mu)
+        let t = _mm256_add_epi64(
+            _mm256_and_si256(v, _mm256_set1_epi64x(u32::MAX as i64)),
+            _mm256_mul_epu32(_mm256_srli_epi64::<32>(v), pow32),
+        );
+        let quo = _mm256_srli_epi64::<33>(_mm256_mul_epu32(_mm256_srli_epi64::<28>(t), mu));
+        cond_sub(_mm256_sub_epi64(t, _mm256_mul_epu32(quo, q)), q)
     }
 }
+
+// The bounds `canonical` rests on, checked by the build for each prime.
+const _: () = {
+    let max = u64::MAX as u128;
+    let mut p = 0;
+    while p < 4 {
+        let (q, mu, pow) = (Q_VEC[p] as u128, BARRETT_MU[p] as u128, POW32[p] as u128);
+        // For any u64, t = low word + high word * (2^32 mod q) and the products fit 64 bits.
+        let t = 0xffff_ffff + (max >> 32) * pow;
+        assert!(t >> 28 < 1 << 32 && mu < 1 << 32 && (t >> 28) * mu <= max && t / q < 1 << 32);
+        // quo falls short of t / q by less than 1 + 2^28 / q + t / 2^61, so t - quo * q < 2q.
+        assert!(q * t < (q - (1 << 28)) << 61);
+        p += 1;
+    }
+};
 
 /// Fused q120b reduce + CRT multiply in a single Barrett pass.
 ///
 /// Computes `t[k] = (x[k] * CRT_CST[k]) mod Q[k]` for all four prime lanes simultaneously,
 /// starting from a q120b value `x[k] < Q[k] << 33`, using **one** Barrett reduction instead
-/// of the two-step `reduce_b_to_canonical` + `barrett(x * CRT)` sequence.
+/// of the two-step `canonical` + `barrett(x * CRT)` sequence.
 ///
 /// The key identity is:
 /// ```text
@@ -429,7 +439,7 @@ pub(crate) unsafe fn c_from_b_avx2(nn: usize, res: &mut [u32], a: &[u64]) {
         for _ in 0..nn {
             let xv = _mm256_loadu_si256(a_ptr);
             // r[k] = xv[k] mod Q[k], in lower 32 bits of each lane
-            let r = reduce_b_to_canonical(xv, q, mu, pow32);
+            let r = canonical(xv, q, mu, pow32);
             // r_shift[k] = r[k] * 2^32 mod Q[k] = (r * pow32) mod Q
             let r_shift = barrett_reduce(_mm256_mul_epu32(r, pow32), q, mu);
             // Pack into q120c: [r[0], r_shift[0], r[1], r_shift[1], r[2], r_shift[2], r[3], r_shift[3]]
@@ -462,11 +472,11 @@ pub(crate) unsafe fn pack_left_1blk_x2_avx2(dst: &mut [u32], a: &[u64], row_coun
 
         for _ in 0..row_count {
             let a0 = _mm256_loadu_si256(a_ptr);
-            let r0 = reduce_b_to_canonical(a0, q, mu, pow32);
+            let r0 = canonical(a0, q, mu, pow32);
             _mm256_storeu_si256(dst_ptr, r0);
 
             let a1 = _mm256_loadu_si256(a_ptr.add(1));
-            let r1 = reduce_b_to_canonical(a1, q, mu, pow32);
+            let r1 = canonical(a1, q, mu, pow32);
             _mm256_storeu_si256(dst_ptr.add(1), r1);
 
             a_ptr = (a_ptr as *const u64).add(row_stride) as *const __m256i;
@@ -528,14 +538,14 @@ pub(crate) unsafe fn pairwise_pack_left_1blk_x2_avx2(
         for _ in 0..row_count {
             let a0 = _mm256_loadu_si256(a_ptr);
             let b0 = _mm256_loadu_si256(b_ptr);
-            let r0 = reduce_b_to_canonical(a0, q, mu, pow32);
-            let s0 = reduce_b_to_canonical(b0, q, mu, pow32);
+            let r0 = canonical(a0, q, mu, pow32);
+            let s0 = canonical(b0, q, mu, pow32);
             _mm256_storeu_si256(dst_ptr, cond_sub(_mm256_add_epi64(r0, s0), q));
 
             let a1 = _mm256_loadu_si256(a_ptr.add(1));
             let b1 = _mm256_loadu_si256(b_ptr.add(1));
-            let r1 = reduce_b_to_canonical(a1, q, mu, pow32);
-            let s1 = reduce_b_to_canonical(b1, q, mu, pow32);
+            let r1 = canonical(a1, q, mu, pow32);
+            let s1 = canonical(b1, q, mu, pow32);
             _mm256_storeu_si256(dst_ptr.add(1), cond_sub(_mm256_add_epi64(r1, s1), q));
 
             a_ptr = (a_ptr as *const u64).add(row_stride) as *const __m256i;
@@ -984,7 +994,7 @@ mod tests {
         assert_eq!(res_avx, res_ref, "vec_mat1col_product_bbb: AVX2 vs ref mismatch");
     }
 
-    /// Fused `reduce_b_and_apply_crt` matches two-step `reduce_b_to_canonical` + barrett.
+    /// Fused `reduce_b_and_apply_crt` matches two-step `canonical` + barrett.
     #[test]
     fn reduce_b_and_apply_crt_vs_two_step() {
         use poulpy_cpu_portable::kernels::ntt4x30::arithmetic::b_from_znx64_portable;
@@ -1005,7 +1015,7 @@ mod tests {
             let mut two_step = [0u64; 4];
             let mut fused = [0u64; 4];
             unsafe {
-                let xk = reduce_b_to_canonical(xv, q, mu, pow32);
+                let xk = canonical(xv, q, mu, pow32);
                 let t = barrett_reduce(_mm256_mul_epu32(xk, crt), q, mu);
                 _mm256_storeu_si256(two_step.as_mut_ptr() as *mut __m256i, t);
                 let t2 = reduce_b_and_apply_crt(xv, q, mu, pow32_crt, pow16_crt, crt);

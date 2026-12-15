@@ -9,6 +9,8 @@ use poulpy_hal::layouts::{
 };
 use std::mem::size_of;
 
+use super::NTT4x30Avx;
+
 const GROUP: usize = 8;
 
 #[inline(always)]
@@ -27,7 +29,9 @@ pub(crate) fn cnv_pvec_prepare_tmp_bytes(n: usize) -> usize {
 }
 
 /// Prepares `a` into `left`, `right`, or both; `right` alone takes `a` of any power-of-two degree dividing its own.
+/// `base` is the module of `NTT4x30Avx` that `module` shares its handle with.
 fn prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx>,
     module: &Module<BE>,
     left: Option<&mut CnvPVecLBackendMut<'_, BE, Rg>>,
     right: Option<&mut CnvPVecRBackendMut<'_, BE, Rg>>,
@@ -58,6 +62,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
     }
     let min_size = size.min(a.size());
+    let tables = super::split_tables(base);
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let mut right = right.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let task_count = cols * size;
@@ -77,7 +82,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_l = left_ptr.map(|ptr| (ptr.get().add(col * stride), limb));
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
-                super::split::forward_ring_embedded::<Rg>(n, a.at(col, limb), tmp);
+                super::split::forward_ring::<Rg>(tables, n, a.at(col, limb), tmp);
                 for (dst, row) in dst_l.into_iter().chain(dst_r) {
                     super::split::pack(dst.add(32 * row), tmp, n, size);
                 }
@@ -97,7 +102,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         let mut dst_l = left.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         let mut dst_r = right.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         for limb in 0..min_size {
-            super::split::forward_ring_embedded::<Rg>(n, a.at(col, limb), tmp);
+            super::split::forward_ring::<Rg>(tables, n, a.at(col, limb), tmp);
             // SAFETY: each column holds `size` rows of 4 * n words; `pack` writes row `row` of every group.
             for (dst, row) in [(dst_l.as_deref_mut(), limb), (dst_r.as_deref_mut(), size - 1 - limb)] {
                 if let Some(dst) = dst {
@@ -121,6 +126,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
 }
 
 pub(crate) fn cnv_pvec_left_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx>,
     module: &Module<BE>,
     res: &mut CnvPVecLBackendMut<'_, BE, Rg>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
@@ -130,10 +136,11 @@ pub(crate) fn cnv_pvec_left_prepare<BE, E: TaskExecutor, Rg: Ring>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, Some(res), None, a, tmp);
+    prepare::<BE, E, Rg>(base, module, Some(res), None, a, tmp);
 }
 
 pub(crate) fn cnv_pvec_right_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx>,
     module: &Module<BE>,
     res: &mut CnvPVecRBackendMut<'_, BE, Rg>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
@@ -143,10 +150,11 @@ pub(crate) fn cnv_pvec_right_prepare<BE, E: TaskExecutor, Rg: Ring>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, None, Some(res), a, tmp);
+    prepare::<BE, E, Rg>(base, module, None, Some(res), a, tmp);
 }
 
 pub(crate) fn cnv_pvec_self_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx>,
     module: &Module<BE>,
     left: &mut CnvPVecLBackendMut<'_, BE, Rg>,
     right: &mut CnvPVecRBackendMut<'_, BE, Rg>,
@@ -157,7 +165,7 @@ pub(crate) fn cnv_pvec_self_prepare<BE, E: TaskExecutor, Rg: Ring>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, Some(left), Some(right), a, tmp);
+    prepare::<BE, E, Rg>(base, module, Some(left), Some(right), a, tmp);
 }
 
 pub(crate) fn cnv_apply_dft_tmp_bytes(_res_size: usize, _a_size: usize, _b_size: usize) -> usize {

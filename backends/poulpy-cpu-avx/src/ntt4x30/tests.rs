@@ -375,13 +375,13 @@ fn test_gglwe_product_digits_strided_rayon_scratch_workers() {
     type BE = crate::NTT4x30AvxRayon;
     let module = Module::<BE>::new(64);
     let dsize = 4;
-    let metadata = 4 * dsize * std::mem::size_of::<u64>();
-    let one_worker = crate::ntt4x30::vmp::vmp_apply_digits_strided_tmp_bytes_avx(1, 28, dsize, 7, 1, 1);
+    let digits = crate::ntt4x30::center::gadget_product_tmp_bytes(1, 28, dsize, 0);
+    let one_worker = crate::ntt4x30::center::gadget_product_tmp_bytes(1, 28, dsize, 1);
     let workers = poulpy_cpu_rayon::workers(<BE as poulpy_hal::execution::ScratchWorkers>::VMP);
     let actual = <BE as GGLWEProductDigitsStridedImpl<Standard>>::gglwe_product_digits_strided_tmp_bytes(
         &module, 28, 1, 28, dsize, 7, 1, 2, 28,
     );
-    assert_eq!(actual, metadata + workers * (one_worker - metadata));
+    assert_eq!(actual, digits + workers * (one_worker - digits));
 }
 
 // Fused-op conformance on Rayon; native degrees cross the parallel-work floors, while emulated CI bounds the degree.
@@ -503,8 +503,7 @@ mod bound_extremes {
     use std::arch::x86_64::__m256i;
 
     use super::super::{
-        arithmetic_avx::{BARRETT_MU, POW32, Q_VEC},
-        center::canonical,
+        arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, canonical},
         split::{FOLD, INVERSE, fold, mul, mul_bound, twiddle},
     };
 
@@ -623,7 +622,7 @@ mod split_parity {
             primes::Primes30,
         },
     };
-    use poulpy_hal::layouts::{ConjugateInvariant, Standard};
+    use poulpy_hal::layouts::{ConjugateInvariant, MAX_RING_DEGREE, Standard};
 
     use super::super::{arithmetic_avx::Q_VEC, split};
 
@@ -637,11 +636,10 @@ mod split_parity {
     macro_rules! check {
         ($ring:ty) => {{
             let mut state = 0x2545_f491_4f6c_dd1d;
-            for log_n in 3..=17 {
+            // One table set serves every degree, as a module of the largest degree does.
+            let tables = split::SplitTables::new(8, MAX_RING_DEGREE as usize);
+            for log_n in 3..=MAX_RING_DEGREE.trailing_zeros() {
                 let n = 1usize << log_n;
-                if !split::supported::<$ring>(n) {
-                    continue;
-                }
                 let forward = NttTable::<Primes30, $ring>::new(n);
                 let inverse = NttTableInv::<Primes30, $ring>::new(n);
                 let mut src: Vec<i64> = (0..n).map(|_| next(&mut state) as i64).collect();
@@ -668,7 +666,7 @@ mod split_parity {
                     }
                     let small = &src[..n / gap];
                     let want = reference(small);
-                    split::forward_ring_embedded::<$ring>(n, small, &mut have);
+                    split::forward_ring::<$ring>(&tables, n, small, &mut have);
                     for (i, (&h, &w)) in have.iter().zip(&want).enumerate() {
                         assert_eq!(
                             (h as i64).rem_euclid(Q_VEC[i % 4] as i64) as u64,
@@ -682,7 +680,7 @@ mod split_parity {
                 // SAFETY: `packed` holds 4 * n words, written at stride one.
                 unsafe { split::pack(packed.as_mut_ptr(), &residues, n, 1) };
                 let mut have_inv = vec![0i128; n];
-                split::idft_limb::<$ring>(n, &mut have_inv, &packed, &mut have);
+                split::idft_limb::<$ring>(&tables, n, &mut have_inv, &packed, &mut have);
                 P::ntt_dft_execute(&inverse, &mut residues);
                 let mut want_inv = vec![0i128; n];
                 P::ntt_to_znx128(&mut want_inv, n, &residues);
@@ -815,13 +813,15 @@ mod portable_parity {
                     1 => m.cnv_apply_dft_add(c.offset, &mut res.to_backend_mut(), 1, &lr, c.a_col, &rr, c.b_col, c.galois, &mut scratch.arena()),
                     2 => m.cnv_pairwise_apply_dft(c.offset, &mut res.to_backend_mut(), 1, &lr, &fr, c.pair.0, c.pair.1, &mut scratch.arena()),
                     _ => {
-                        let all = [
-                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: c.b_col, b_galois: c.galois },
-                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: 1 - c.a_col, b: f.to_backend_ref(), b_col: c.b_col, b_galois: 1 },
-                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: 1 - c.b_col, b_galois: -1 },
-                        ];
-                        let terms = if c.offset == 0 && c.b_size == 1 && c.res_size == c.a_size { &all[..1 + c.terms % 3] } else { &all[..c.terms] };
-                        m.cnv_apply_dft_sum(c.offset, &mut res.to_backend_mut(), 1, terms, &mut scratch.arena())
+                        let term = |t: usize| match t % 3 {
+                            0 => CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: c.b_col, b_galois: c.galois },
+                            1 => CnvDftAccTerm { a: l.to_backend_ref(), a_col: 1 - c.a_col, b: f.to_backend_ref(), b_col: c.b_col, b_galois: 1 },
+                            _ => CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: 1 - c.b_col, b_galois: -1 },
+                        };
+                        // Up to 21 terms, so that a sum spans more than one batch of the fused kernel.
+                        let count = if c.offset == 0 && c.b_size == 1 && c.res_size == c.a_size { 1 + c.terms % 3 } else { 7 * c.terms };
+                        let terms: Vec<_> = (0..count).map(term).collect();
+                        m.cnv_apply_dft_sum(c.offset, &mut res.to_backend_mut(), 1, &terms, &mut scratch.arena())
                     }
                 }
                 let mut big: VecZnxBigOwned<$be, $ring> = m.vec_znx_big_alloc(n, 2, c.res_size);

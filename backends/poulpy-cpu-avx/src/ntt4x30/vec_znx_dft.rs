@@ -76,9 +76,9 @@ pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
 }
 
 /// The packed forward transform of a limb, or zeros without a source.
-pub(crate) fn dft_limb<R: Ring>(n: usize, dst: &mut [u32], src: Option<&[i64]>) {
+pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: Option<&[i64]>) {
     match src {
-        Some(src) => super::split::dft_limb::<R>(n, dst, src),
+        Some(src) => super::split::dft_limb::<R>(super::split_tables(module), n, dst, src),
         None => dst.fill(0),
     }
 }
@@ -208,7 +208,7 @@ pub(crate) fn vec_znx_dft_apply<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, cols, res_col, limb);
         let src_limb = offset + limb * step;
-        dft_limb::<R>(n, dst, (src_limb < a_size).then(|| a.at(a_col, src_limb)));
+        dft_limb::<R>(module, n, dst, (src_limb < a_size).then(|| a.at(a_col, src_limb)));
     }
 }
 
@@ -235,7 +235,13 @@ pub(crate) fn vec_znx_idft_apply<R: Ring>(
     let a_cols = a.cols();
     let a_data: &[u32] = cast_slice(a.data());
     for limb in 0..min_size {
-        super::split::idft_limb::<R>(n, res.at_mut(res_col, limb), packed_limb(a_data, n, a_cols, a_col, limb), tmp);
+        super::split::idft_limb::<R>(
+            super::split_tables(module),
+            n,
+            res.at_mut(res_col, limb),
+            packed_limb(a_data, n, a_cols, a_col, limb),
+            tmp,
+        );
     }
     for limb in min_size..res.size() {
         res.at_mut(res_col, limb).fill(0);
@@ -257,7 +263,12 @@ pub(crate) fn idft_compact_in_place<R: Ring>(
     let size = a.size();
     let data: &mut [u32] = cast_slice_mut(a.data_mut());
     for limb in 0..size {
-        super::split::idft_limb_compact::<R>(n, packed_limb_mut(data, n, cols, a_col, limb), tmp);
+        super::split::idft_limb_compact::<R>(
+            super::split_tables(module),
+            n,
+            packed_limb_mut(data, n, cols, a_col, limb),
+            tmp,
+        );
     }
 }
 

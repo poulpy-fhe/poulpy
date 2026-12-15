@@ -22,7 +22,7 @@ use poulpy_hal::layouts::{
     VmpPMatBackendRef, ZnxView, ZnxViewMut, check_degree,
 };
 
-use super::arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, cond_sub, reduce_b_to_canonical};
+use super::arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, canonical, cond_sub};
 use super::mat_vec_avx::vec_mat1col_product_blkpair_bbc_pm_avx2;
 use super::vec_znx_dft::pack_two_q120;
 use crate::NTT4x30Avx;
@@ -83,7 +83,7 @@ pub(crate) fn vmp_pmat_prepare_avx_pm<R: Ring>(
         for col_i in 0..ncols {
             let pos = n * (row_i * ncols + col_i);
 
-            super::split::dft_limb_canonical::<R>(n, tmp_b, &mat_i64[pos..pos + n]);
+            super::split::dft_limb_canonical::<R>(super::split_tables(module), n, tmp_b, &mat_i64[pos..pos + n]);
 
             for bp in 0..n_block_pairs {
                 let coeff_base = 16 * bp;
@@ -207,8 +207,8 @@ unsafe fn save_blk_overwrite(blk: usize, dst: &mut [u32], src: &[u64]) {
         let q = _mm256_loadu_si256(Q_VEC.as_ptr() as *const __m256i);
         let mu = _mm256_loadu_si256(BARRETT_MU.as_ptr() as *const __m256i);
         let pow32 = _mm256_loadu_si256(POW32.as_ptr() as *const __m256i);
-        let a = reduce_b_to_canonical(_mm256_loadu_si256(src.as_ptr() as *const __m256i), q, mu, pow32);
-        let b = reduce_b_to_canonical(_mm256_loadu_si256(src.as_ptr().add(4) as *const __m256i), q, mu, pow32);
+        let a = canonical(_mm256_loadu_si256(src.as_ptr() as *const __m256i), q, mu, pow32);
+        let b = canonical(_mm256_loadu_si256(src.as_ptr().add(4) as *const __m256i), q, mu, pow32);
         _mm256_storeu_si256(dst.as_mut_ptr().add(off) as *mut __m256i, pack_two_q120(a, b));
     }
 }
@@ -225,8 +225,8 @@ unsafe fn save_blk_add(blk: usize, dst: &mut [u32], src: &[u64]) {
         let packed = _mm256_loadu_si256(dst_ptr);
         let d0 = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(packed));
         let d1 = _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(packed));
-        let s0 = reduce_b_to_canonical(_mm256_loadu_si256(src.as_ptr() as *const __m256i), q, mu, pow32);
-        let s1 = reduce_b_to_canonical(_mm256_loadu_si256(src.as_ptr().add(4) as *const __m256i), q, mu, pow32);
+        let s0 = canonical(_mm256_loadu_si256(src.as_ptr() as *const __m256i), q, mu, pow32);
+        let s1 = canonical(_mm256_loadu_si256(src.as_ptr().add(4) as *const __m256i), q, mu, pow32);
         let r0 = cond_sub(_mm256_add_epi64(d0, s0), q);
         let r1 = cond_sub(_mm256_add_epi64(d1, s1), q);
         _mm256_storeu_si256(dst_ptr, pack_two_q120(r0, r1));
@@ -407,23 +407,6 @@ pub(crate) fn vmp_apply_dft_to_dft_add_avx<R: Ring, E: TaskExecutor>(
             tmp,
         );
     }
-}
-
-pub(crate) fn vmp_apply_digits_strided_tmp_bytes_avx(
-    a_cols: usize,
-    a_size: usize,
-    dsize: usize,
-    b_rows: usize,
-    b_cols_in: usize,
-    workers: usize,
-) -> usize {
-    let nrows = b_rows * b_cols_in;
-    let row_max = (0..dsize)
-        .map(|di| (a_cols * ((a_size + di) / dsize).min(b_rows)).min(nrows))
-        .max()
-        .unwrap_or(0);
-    let rhs_count = dsize.clamp(1, 2);
-    (4 * dsize + workers * rhs_count * 16 * (row_max + 1)) * size_of::<u64>()
 }
 
 #[cfg(test)]

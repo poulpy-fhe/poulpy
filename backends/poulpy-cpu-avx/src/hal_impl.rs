@@ -20,8 +20,9 @@ use poulpy_hal::layouts::Ring;
 use poulpy_hal::{
     execution::SerialTaskExecutor,
     layouts::{
-        DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef,
-        VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef,
+        CnvDftAccTerm, DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut,
+        SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
+        VmpPMatBackendRef,
     },
     oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
 };
@@ -243,7 +244,7 @@ where
     ) {
         let bytes = super::ntt4x30::convolution::cnv_pvec_prepare_tmp_bytes(res.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        super::ntt4x30::convolution::cnv_pvec_left_prepare::<_, SerialTaskExecutor, Rg>(module, res, a, tmp);
+        super::ntt4x30::convolution::cnv_pvec_left_prepare::<_, SerialTaskExecutor, Rg>(module, module, res, a, tmp);
     }
 
     fn cnv_pvec_right_prepare_tmp_bytes(module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -258,7 +259,7 @@ where
     ) {
         let bytes = super::ntt4x30::convolution::cnv_pvec_prepare_tmp_bytes(res.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        super::ntt4x30::convolution::cnv_pvec_right_prepare::<_, SerialTaskExecutor, Rg>(module, res, a, tmp);
+        super::ntt4x30::convolution::cnv_pvec_right_prepare::<_, SerialTaskExecutor, Rg>(module, module, res, a, tmp);
     }
 
     fn cnv_apply_dft_tmp_bytes(
@@ -395,12 +396,11 @@ where
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
-        terms: &[poulpy_hal::layouts::CnvDftAccTerm<'_, Self, Rg>],
+        terms: &[CnvDftAccTerm<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        poulpy_hal::layouts::check_degree::<Self>(module.n(), res.n());
         let _ = scratch;
-        super::ntt4x30::dot::cnv_apply_dft_sum::<Rg, Self, SerialTaskExecutor>(cnv_offset, res, res_col, terms);
+        super::ntt4x30::dot::cnv_apply_dft_sum::<Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -450,7 +450,7 @@ where
     ) {
         let bytes = super::ntt4x30::convolution::cnv_pvec_prepare_tmp_bytes(left.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        super::ntt4x30::convolution::cnv_pvec_self_prepare::<_, SerialTaskExecutor, Rg>(module, left, right, a, tmp);
+        super::ntt4x30::convolution::cnv_pvec_self_prepare::<_, SerialTaskExecutor, Rg>(module, module, left, right, a, tmp);
     }
 }
 

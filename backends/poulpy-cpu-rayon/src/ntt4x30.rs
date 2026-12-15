@@ -199,20 +199,6 @@ pub trait PackedNtt4x30Base<Rg: Ring = Standard>: PackedWord + HalVecZnxDftImpl<
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut;
 
-    /// Optional fused [`Self::cnv_apply_dft_sum`]. Return false to select the generic implementation.
-    fn try_cnv_apply_dft_sum<BE: PackedWord, E: TaskExecutor>(
-        _offset: usize,
-        _res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        _col: usize,
-        _terms: &[CnvDftAccTerm<'_, BE, Rg>],
-    ) -> bool
-    where
-        for<'a> BE::BufRef<'a>: HostDataRef,
-        for<'a> BE::BufMut<'a>: HostDataMut,
-    {
-        false
-    }
-
     /// `res[res_col] = sum of a_t (x) sigma_{b_galois_t}(b_t)` over `terms`.
     ///
     /// The default overwrites with the first term and adds the others, and zeroes the column when `terms` is empty.
@@ -297,7 +283,8 @@ macro_rules! rayon_forward_i128_big {
 ///
 /// The driver module provides, for each method of the trait except `cnv_apply_dft_sum`, a function of the same name and arguments.
 /// The functions that the trait makes generic take the ring first: `<R, E>`, or `<R, BE, E>` for the convolution drivers.
-/// `cnv_apply_dft_sum` keeps the default body of the trait.
+/// `cnv_apply_dft_sum` keeps the default body of the trait, unless a fourth argument names the driver function that
+/// overrides it, with the method's arguments.
 /// The backend owns the module, so its own adaptations stay in its crate.
 #[doc(hidden)]
 #[macro_export]
@@ -306,16 +293,19 @@ macro_rules! impl_packed_ntt4x30_base {
         #[allow(clippy::too_many_arguments)]
         impl $crate::ntt4x30::PackedNtt4x30Base<$ring> for $backend {
             $(
-            fn try_cnv_apply_dft_sum<BE:$crate::ntt4x30::PackedWord,E:$crate::__private::poulpy_hal::execution::TaskExecutor>(
-                offset:usize,
-                res:&mut $crate::__private::poulpy_hal::layouts::VecZnxDftBackendMut<'_,BE,$ring>,
-                col:usize,
-                terms:&[$crate::__private::poulpy_hal::layouts::CnvDftAccTerm<'_,BE,$ring>]
-            )->bool where
+            fn cnv_apply_dft_sum<BE: $crate::ntt4x30::PackedWord, E: $crate::__private::poulpy_hal::execution::TaskExecutor>(
+                base: &$crate::__private::poulpy_hal::layouts::Module<Self>,
+                module: &$crate::__private::poulpy_hal::layouts::Module<BE>,
+                cnv_offset: usize,
+                res: &mut $crate::__private::poulpy_hal::layouts::VecZnxDftBackendMut<'_, BE, $ring>,
+                res_col: usize,
+                terms: &[$crate::__private::poulpy_hal::layouts::CnvDftAccTerm<'_, BE, $ring>],
+                tmp: &mut [u32],
+            ) where
                 for<'a> BE::BufRef<'a>: $crate::__private::poulpy_hal::layouts::HostDataRef,
                 for<'a> BE::BufMut<'a>: $crate::__private::poulpy_hal::layouts::HostDataMut,
             {
-                $drivers::$sum::<$ring,BE,E>(offset,res,col,terms)
+                $drivers::$sum::<$ring, BE, E>(base, module, cnv_offset, res, res_col, terms, tmp)
             }
             )?
             fn idft_tmp_words(n: usize) -> usize {
@@ -1291,10 +1281,6 @@ where
         terms: &[$crate::__private::poulpy_hal::layouts::CnvDftAccTerm<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(),res.n());
-        if <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::try_cnv_apply_dft_sum::<Self,RayonTaskExecutor>(
-            cnv_offset,res,res_col,terms
-        ) {return;}
         let tmp = apply_scratch::<Rg>(res.size(), scratch);
         <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<Self, RayonTaskExecutor>(
             base_module(module),

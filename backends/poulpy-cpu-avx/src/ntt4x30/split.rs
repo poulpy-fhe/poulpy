@@ -1,78 +1,137 @@
-//! Signed 32+32 split with integrated odd-root twists. All four lanes
-//! represent the same coefficient for the pin's four different primes.
-//! Each radix-four block uses three root table entries independent of
-//! coefficient position within its quarters.
-use super::arithmetic_avx::{BARRETT_MU, POW32, Q_VEC};
+//! The NTT4x30 transforms of the AVX2 backend: a radix-4 NTT on signed 32+32-bit lanes, the four lanes of a
+//! coefficient holding its value for each of the four primes. The negacyclic twist is folded into the twiddles,
+//! and each radix-four block reads three of them, the same for every coefficient of its quarters.
+use std::any::TypeId;
+
 use core::arch::x86_64::*;
 use poulpy_cpu_portable::kernels::ntt4x30::{
     ntt::modq_pow_portable,
     primes::{PrimeSet, Primes30},
 };
-use std::sync::OnceLock;
+use poulpy_hal::layouts::{ConjugateInvariant, Ring};
+
+use super::arithmetic_avx::{BARRETT_MU, CRT_VEC, POW32, Q_VEC, canonical};
 type V = __m256i;
 type W = [u64; 4];
 
-pub(super) struct Plan {
-    root: Vec<W>,
-    inv: Vec<W>,
-    scale: W,
-    i: W,
-    basis: Vec<W>,
-    undo: Vec<W>,
-}
 /// Both words of a twiddle, `r` and `r * 2^32 mod q`, centred to within `(q - 1) / 2`.
 pub(super) fn twiddle(r: u64, q: u64) -> u64 {
     let center = |v: u64| if v > q / 2 { v as i64 - q as i64 } else { v as i64 };
     center(r) as u32 as u64 | ((center((r << 32) % q) as u64) << 32)
 }
-impl Plan {
+
+/// The twiddles of the split transform for every degree a module serves, built with the module.
+pub(crate) struct SplitTables {
+    log_min_n: usize,
+    /// Forward and inverse twiddles of the largest degree, bit-reversed: the first `n` are those of degree `n`.
+    root: Vec<W>,
+    inv: Vec<W>,
+    /// A square root of -1, which the conjugate-invariant twist reads.
+    i: W,
+    /// Indexed by `log2(n) - log_min_n`.
+    degrees: Vec<DegreeTables>,
+}
+
+/// The tables of one degree: the inverse scale, `n^-1` times the CRT weight, and the conjugate-invariant twist
+/// `alpha^-j` and its inverse, which carries the scale.
+struct DegreeTables {
+    scale: W,
+    basis: Vec<W>,
+    undo: Vec<W>,
+}
+
+impl DegreeTables {
     fn new(n: usize) -> Self {
-        assert!(n.is_power_of_two() && (8..=1 << Primes30::MAX_LOG_N).contains(&n));
-        let mut p = Self {
-            root: vec![[0; 4]; n],
-            inv: vec![[0; 4]; n],
+        let mut d = Self {
             scale: [0; 4],
-            i: [0; 4],
             basis: vec![[0; 4]; n],
             undo: vec![[0; 4]; n],
         };
         for (l, &q) in Q_VEC.iter().enumerate() {
             let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
-            let order = 1i64 << Primes30::MAX_LOG_N;
-            let omega = Primes30::OMEGA[l];
-            let w = pow(omega, order / n as i64);
-            let wi = pow(omega, -(order / n as i64));
-            let alpha_inv = pow(omega, -(order / 2 / n as i64));
-            let ni = pow(n as u32, q as i64 - 2) * super::arithmetic_avx::CRT_VEC[l] % q;
+            let alpha_inv = pow(Primes30::OMEGA[l], -((1i64 << Primes30::MAX_LOG_N) / 2 / n as i64));
+            let ni = pow(n as u32, q as i64 - 2) * CRT_VEC[l] % q;
             let ni2 = ni * q.div_ceil(2) % q;
-            p.i[l] = twiddle(pow(omega, order / 2), q);
-            p.scale[l] = twiddle(ni, q);
-            let (mut f, mut g, mut a) = (1, 1, 1);
+            d.scale[l] = twiddle(ni, q);
+            let mut a = 1;
             for j in 0..n {
-                let b = j.reverse_bits() >> (usize::BITS - n.trailing_zeros());
-                p.root[b][l] = twiddle(f, q);
-                p.inv[b][l] = twiddle(g, q);
-                p.basis[j][l] = twiddle(a, q);
-                p.undo[j][l] = twiddle(a * ni2 % q, q);
-                f = f * w % q;
-                g = g * wi % q;
+                d.basis[j][l] = twiddle(a, q);
+                d.undo[j][l] = twiddle(a * ni2 % q, q);
                 a = a * alpha_inv % q;
             }
         }
-        p
+        d
     }
 }
-/// The degrees the split transform takes on ring `R`: powers of two from 8, the packed group,
-/// to the largest degree a module takes.
-pub(super) fn supported<R: poulpy_hal::layouts::Ring>(n: usize) -> bool {
-    use poulpy_cpu_portable::kernels::ntt4x30::ntt::max_ntt_degree_portable;
-    let max = max_ntt_degree_portable::<Primes30, R>().min(poulpy_hal::layouts::MAX_RING_DEGREE as usize);
-    n.is_power_of_two() && (8..=max).contains(&n)
+
+impl SplitTables {
+    /// The tables of every power-of-two degree from `min_n` to `max_n`.
+    pub(crate) fn new(min_n: usize, max_n: usize) -> Self {
+        assert!(
+            min_n.is_power_of_two()
+                && max_n.is_power_of_two()
+                && 8 <= min_n
+                && min_n <= max_n
+                && max_n < 1 << Primes30::MAX_LOG_N,
+            "split transform: degrees from 8 to 2^17, the minimum at most the maximum"
+        );
+        let order = 1i64 << Primes30::MAX_LOG_N;
+        let (mut root, mut inv, mut i) = (vec![[0; 4]; max_n], vec![[0; 4]; max_n], [0; 4]);
+        for (l, &q) in Q_VEC.iter().enumerate() {
+            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
+            let omega = Primes30::OMEGA[l];
+            let (w, wi) = (pow(omega, order / max_n as i64), pow(omega, -(order / max_n as i64)));
+            i[l] = twiddle(pow(omega, order / 2), q);
+            let (mut f, mut g) = (1, 1);
+            for j in 0..max_n {
+                let b = j.reverse_bits() >> (usize::BITS - max_n.trailing_zeros());
+                root[b][l] = twiddle(f, q);
+                inv[b][l] = twiddle(g, q);
+                f = f * w % q;
+                g = g * wi % q;
+            }
+        }
+        let degrees = (min_n.trailing_zeros()..=max_n.trailing_zeros())
+            .map(|log_n| DegreeTables::new(1 << log_n))
+            .collect();
+        Self {
+            log_min_n: min_n.trailing_zeros() as usize,
+            root,
+            inv,
+            i,
+            degrees,
+        }
+    }
+
+    /// The tables of degree `n`.
+    fn plan(&self, n: usize) -> Plan<'_> {
+        let k = (n.trailing_zeros() as usize).wrapping_sub(self.log_min_n);
+        assert!(
+            n.is_power_of_two() && k < self.degrees.len(),
+            "split transform: no table of degree {n}"
+        );
+        let d = &self.degrees[k];
+        Plan {
+            root: &self.root[..n],
+            inv: &self.inv[..n],
+            i: self.i,
+            scale: d.scale,
+            basis: &d.basis,
+            undo: &d.undo,
+        }
+    }
 }
-pub(super) fn plan(n: usize) -> &'static Plan {
-    static PLANS: [OnceLock<Plan>; usize::BITS as usize] = [const { OnceLock::new() }; usize::BITS as usize];
-    PLANS[n.trailing_zeros() as usize].get_or_init(|| Plan::new(n))
+
+/// The tables a transform of one degree reads.
+struct Plan<'a> {
+    root: &'a [W],
+    inv: &'a [W],
+    i: W,
+    scale: W,
+    basis: &'a [W],
+    undo: &'a [W],
 }
+
 #[inline(always)]
 unsafe fn load(x: *const W) -> V {
     unsafe { _mm256_loadu_si256(x.cast()) }
@@ -260,14 +319,44 @@ unsafe fn run<const INV: bool>(x: *mut V, n: usize, tw: *const W, block: usize) 
         }
     }
 }
-/// Forward ends in signed q120b. Keep the signs private to this path.
-pub(super) fn forward<const CI: bool, const BLOCK: usize>(src: &[i64], tmp: &mut [u64]) {
-    let n = src.len();
-    let p = plan(n);
-    assert!(matches!(BLOCK, 1024 | 4096) && tmp.len() >= 4 * n);
+/// The forward transform of `src` read at degree `n` under `X -> X^(n / src.len())`, in signed q120b: each
+/// residue within [`FORWARD`] of zero, which [`pack`] and [`dft_limb_canonical`] reduce.
+fn forward<const CI: bool>(p: &Plan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
+    assert!(
+        tmp.len() >= 4 * n && !src.is_empty() && n.is_multiple_of(src.len()),
+        "split transform: the input degree must divide the transform's"
+    );
+    let gap = n / src.len();
+    if gap == 1 {
+        // SAFETY: `j < n`, the length of `src`.
+        load_input::<CI>(p, n, |j| unsafe { *src.get_unchecked(j) }, tmp);
+    } else {
+        let (shift, mask) = (gap.trailing_zeros(), gap - 1);
+        // SAFETY: `j < n`, so `j >> shift` is below `n / gap`, the length of `src`.
+        load_input::<CI>(
+            p,
+            n,
+            |j| {
+                if j & mask == 0 {
+                    unsafe { *src.get_unchecked(j >> shift) }
+                } else {
+                    0
+                }
+            },
+            tmp,
+        );
+    }
+    // SAFETY: `tmp` holds `n` vectors of four lanes.
+    unsafe { run::<false>(tmp.as_mut_ptr().cast(), n, p.root.as_ptr(), BLOCK) };
+}
+
+/// Writes `value(j)` for every `j < n` into `tmp`, folded, through the conjugate-invariant twist with `CI`.
+#[inline(always)]
+fn load_input<const CI: bool>(p: &Plan<'_>, n: usize, value: impl Fn(usize) -> i64, tmp: &mut [u64]) {
+    // SAFETY: `tmp` holds `n` vectors of four lanes, checked by the caller, and the twists `n` vectors each.
     unsafe {
         let x = tmp.as_mut_ptr().cast::<V>();
-        let read = |j| fold(_mm256_set1_epi64x(*src.get_unchecked(j)));
+        let read = |j| fold(_mm256_set1_epi64x(value(j)));
         if CI {
             let i = load(&p.i);
             _mm256_storeu_si256(x, read(0));
@@ -284,7 +373,6 @@ pub(super) fn forward<const CI: bool, const BLOCK: usize>(src: &[i64], tmp: &mut
                 _mm256_storeu_si256(x.add(j), read(j));
             }
         }
-        run::<false>(x, n, p.root.as_ptr(), BLOCK);
     }
 }
 
@@ -293,7 +381,7 @@ unsafe fn packed(l: V, r: V) -> V {
     unsafe {
         let q = load(&Q_VEC);
         let bias = _mm256_slli_epi64::<33>(q);
-        let canon = |v| super::center::canonical(add(v, bias), q, load(&BARRETT_MU), load(&POW32));
+        let canon = |v| canonical(add(v, bias), q, load(&BARRETT_MU), load(&POW32));
         let x = _mm256_blend_epi32::<0xaa>(canon(l), _mm256_slli_epi64::<32>(canon(r)));
         _mm256_permutevar8x32_epi32(x, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7))
     }
@@ -311,11 +399,12 @@ pub(super) unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize) {
         }
     }
 }
-/// CRT weights are included in the inverse scale. Bias within [0,q*2^33).
-pub(super) fn inverse<const CI: bool, const BLOCK: usize>(src: &[u32], tmp: &mut [u64]) {
+/// The inverse transform of a packed limb into `tmp`, scaled by `n^-1` and the CRT weights, each residue
+/// biased into `[0, q * 2^33)` for [`reconstruct`].
+fn inverse<const CI: bool>(p: &Plan<'_>, src: &[u32], tmp: &mut [u64]) {
     let n = src.len() / 4;
-    let p = plan(n);
-    assert!(matches!(BLOCK, 1024 | 4096) && tmp.len() >= 4 * n);
+    assert!(tmp.len() >= 4 * n, "split transform: scratch below 4 * n words");
+    // SAFETY: `src` and `tmp` hold `4 * n` words, and the twists `n` vectors each.
     unsafe {
         super::vec_znx_dft::unpack_limb_q120(n, tmp, src);
         let x = tmp.as_mut_ptr().cast::<V>();
@@ -374,7 +463,7 @@ const _: () = {
 };
 #[inline(always)]
 unsafe fn weights(z: V) -> V {
-    unsafe { super::center::canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32)) }
+    unsafe { canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32)) }
 }
 
 pub(super) fn reconstruct(tmp: &[u64], dst: &mut [i128]) {
@@ -410,50 +499,54 @@ pub(super) fn reconstruct(tmp: &[u64], dst: &mut [i128]) {
     }
 }
 
-pub(super) fn forward_ring<R: poulpy_hal::layouts::Ring>(src: &[i64], tmp: &mut [u64]) {
-    assert!(
-        supported::<R>(src.len()),
-        "split transform: degree {} out of range",
-        src.len()
-    );
-    if R::WIRE_TAG == 1 {
-        forward::<true, 1024>(src, tmp)
+/// Coefficients per cache-local subtree, 32 bytes each: 1024 of them fill a 32 KiB L1 data cache. A power of four,
+/// as [`run`] takes it.
+const BLOCK: usize = 1024;
+const _: () = assert!(BLOCK.is_power_of_two() && BLOCK.trailing_zeros().is_multiple_of(2));
+
+fn is_conjugate_invariant<R: Ring>() -> bool {
+    TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>()
+}
+
+/// The forward transform on ring `R` of `src` read at degree `n` under `X -> X^(n / src.len())`, into `tmp`.
+pub(super) fn forward_ring<R: Ring>(tables: &SplitTables, n: usize, src: &[i64], tmp: &mut [u64]) {
+    let p = tables.plan(n);
+    if is_conjugate_invariant::<R>() {
+        forward::<true>(&p, n, src, tmp)
     } else {
-        forward::<false, 4096>(src, tmp)
+        forward::<false>(&p, n, src, tmp)
     }
 }
-pub(super) fn inverse_ring<R: poulpy_hal::layouts::Ring>(src: &[u32], tmp: &mut [u64]) {
-    assert!(
-        supported::<R>(src.len() / 4),
-        "split transform: degree {} out of range",
-        src.len() / 4
-    );
-    if R::WIRE_TAG == 1 {
-        inverse::<true, 1024>(src, tmp)
+
+fn inverse_ring<R: Ring>(tables: &SplitTables, src: &[u32], tmp: &mut [u64]) {
+    let p = tables.plan(src.len() / 4);
+    if is_conjugate_invariant::<R>() {
+        inverse::<true>(&p, src, tmp)
     } else {
-        inverse::<false, 1024>(src, tmp)
+        inverse::<false>(&p, src, tmp)
     }
 }
 
 /// The packed forward transform of a limb, as a `VecZnxDft` stores it. A smaller-degree `src` is read
 /// at degree `n`.
-pub(super) fn dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64]) {
-    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| dft_limb_with::<R>(n, dst, src, tmp));
+pub(super) fn dft_limb<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64]) {
+    // The q120 form takes twice the destination limb, and `vec_znx_dft_apply` has no scratch.
+    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| dft_limb_with::<R>(tables, n, dst, src, tmp));
 }
 
 /// [`dft_limb`] through the caller's `tmp` of `4 * n` words.
-pub(super) fn dft_limb_with<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
+pub(super) fn dft_limb_with<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
     assert!(dst.len() >= 4 * n);
-    forward_ring_embedded::<R>(n, src, tmp);
+    forward_ring::<R>(tables, n, src, tmp);
     // SAFETY: `dst` holds 4*n words, written at stride one.
     unsafe { pack(dst.as_mut_ptr(), tmp, n, 1) };
 }
 
 /// The forward transform of a limb as canonical residues, one `u64` each, coefficient-major with the four
 /// primes adjacent. A smaller-degree `src` is read at degree `n`.
-pub(super) fn dft_limb_canonical<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u64], src: &[i64]) {
+pub(super) fn dft_limb_canonical<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u64], src: &[i64]) {
     assert!(dst.len() >= 4 * n);
-    forward_ring_embedded::<R>(n, src, dst);
+    forward_ring::<R>(tables, n, src, dst);
     // SAFETY: `dst` holds n vectors of four lanes, each within the forward bound.
     unsafe {
         let q = load(&Q_VEC);
@@ -461,35 +554,21 @@ pub(super) fn dft_limb_canonical<R: poulpy_hal::layouts::Ring>(n: usize, dst: &m
         let x = dst.as_mut_ptr().cast::<V>();
         for j in 0..n {
             let v = add(_mm256_loadu_si256(x.add(j)), bias);
-            _mm256_storeu_si256(x.add(j), super::center::canonical(v, q, load(&BARRETT_MU), load(&POW32)));
+            _mm256_storeu_si256(x.add(j), canonical(v, q, load(&BARRETT_MU), load(&POW32)));
         }
     }
 }
 
 /// The inverse transform of a packed limb into `n` coefficients.
-pub(super) fn idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
+pub(super) fn idft_limb<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
     assert_eq!(src.len(), 4 * n);
-    inverse_ring::<R>(src, tmp);
+    inverse_ring::<R>(tables, src, tmp);
     reconstruct(tmp, &mut dst[..n]);
 }
 
 /// [`idft_limb`] in place: the limb's storage receives its `n` coefficients as `i128`.
-pub(super) fn idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot: &mut [u32], tmp: &mut [u64]) {
+pub(super) fn idft_limb_compact<R: Ring>(tables: &SplitTables, n: usize, slot: &mut [u32], tmp: &mut [u64]) {
     assert_eq!(slot.len(), 4 * n);
-    inverse_ring::<R>(slot, tmp);
+    inverse_ring::<R>(tables, slot, tmp);
     reconstruct(tmp, bytemuck::cast_slice_mut(slot));
-}
-
-/// [`forward_ring`] of `src` read at degree `n` under `X -> X^(n / src.len())`.
-pub(super) fn forward_ring_embedded<R: poulpy_hal::layouts::Ring>(n: usize, src: &[i64], tmp: &mut [u64]) {
-    if src.len() == n {
-        return forward_ring::<R>(src, tmp);
-    }
-    let gap = n / src.len();
-    assert!(n.is_power_of_two() && src.len() * gap == n);
-    let mut full = vec![0i64; n];
-    for (i, &v) in src.iter().enumerate() {
-        full[i * gap] = v;
-    }
-    forward_ring::<R>(&full, tmp)
 }

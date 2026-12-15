@@ -1,22 +1,37 @@
 //! Convolutions and sums of convolutions that reduce each output once. All inputs are in the
 //! packed AVX layout, and every output equals the reference convolution's.
 use super::{
-    arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, cond_sub},
-    center::{CENTERED_TERMS, LAZY, canonical},
+    arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, canonical, cond_sub},
+    center::{CENTERED_TERMS, LAZY},
 };
 use bytemuck::{cast_slice, cast_slice_mut};
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_cpu_portable::kernels::{RightRead, SendPtr, right_read_ntt};
-use poulpy_hal::{execution::TaskExecutor, layouts::*};
+use poulpy_hal::{
+    execution::{TaskExecutor, worker_count},
+    layouts::*,
+};
 use std::arch::x86_64::*;
 type V = __m256i;
 
-/// Runs `task` on every index in one contiguous span per pool thread. `for_each` splits by halves,
-/// which leaves threads idle when their count is not a power of two.
+/// Runs `task` on every index below `count`, one contiguous span of indices per worker of the executor, so that
+/// tasks of equal cost keep a pool of any width busy.
 pub(super) fn spans<E: TaskExecutor>(count: usize, task: impl Fn(usize) + Send + Sync) {
-    let mut slots = [(); 1 << 16];
-    E::for_each_chunked(count, &mut slots, 1, |_, i| task(i));
+    if count == 0 {
+        return;
+    }
+    let workers = worker_count::<E>(count, count);
+    let span = count.div_ceil(workers);
+    E::for_each(workers, |worker| {
+        for index in worker * span..((worker + 1) * span).min(count) {
+            task(index);
+        }
+    });
 }
+
+/// Terms of a sum gathered on the stack for one pass of [`sum`] over the result, about 3 KiB: each further
+/// batch costs one more read and write of the result column.
+const TERMS_PER_PASS: usize = 16;
 #[inline(always)]
 unsafe fn load(q: &[u64; 4]) -> V {
     unsafe { _mm256_loadu_si256(q.as_ptr().cast()) }
@@ -30,9 +45,10 @@ unsafe fn pack(x: V, y: V) -> V {
     }
 }
 /// `cnv_apply_dft_sum`: one-limb diagonals of the result's width at offset 0, four at most, take
-/// [`diag`]; every other sum takes [`sum`]. Each right operand is read through [`right_read_ntt`],
-/// as a convolution reads it.
+/// [`diag`]; every other sum takes [`sum`], [`TERMS_PER_PASS`] terms at a time. Each right operand is read
+/// through [`right_read_ntt`], as a convolution reads it.
 pub(crate) fn cnv_apply_dft_sum<Rg: Ring, BE, E: TaskExecutor>(
+    m: &Module<BE>,
     offset: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     col: usize,
@@ -43,43 +59,42 @@ pub(crate) fn cnv_apply_dft_sum<Rg: Ring, BE, E: TaskExecutor>(
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
     let (n, o, cols) = (res.n(), res.size(), res.cols());
-    assert!(n.is_multiple_of(8));
+    check_degree::<BE>(m.n(), n);
     check_cnv_dft_terms::<BE, Rg>(n, terms);
     assert!(col < cols, "convolution: result column out of range");
-    let reads: Vec<RightRead> = terms
-        .iter()
-        .map(|t| right_read_ntt::<Rg>(n, t.b.n(), t.b_galois, BE::MIN_DEGREE))
-        .collect();
+    let read = |t: &CnvDftAccTerm<'_, BE, Rg>| right_read_ntt::<Rg>(n, t.b.n(), t.b_galois, BE::MIN_DEGREE);
     let fast = offset == 0 && (1..=4).contains(&terms.len()) && terms.iter().all(|t| t.a.size() == o && t.b.size() == 1);
     if !fast {
-        let parts: Vec<Term> = terms
-            .iter()
-            .zip(&reads)
-            .map(|(t, read)| {
-                Term::new(
-                    n,
-                    t.a.raw(),
-                    t.a.size(),
-                    t.a_col,
-                    t.a_col,
-                    t.b.raw(),
-                    t.b.n(),
-                    t.b.size(),
-                    t.b_col,
-                    t.b_col,
-                    *read,
-                )
-            })
-            .collect();
+        let term = |t| Term::of(n, t, read(t));
         let buf = cast_slice_mut::<_, u32>(res.raw_mut());
         assert!(buf.len() >= 4 * n * cols * o);
-        // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
-        unsafe { sum::<E, false, false>(n, SendPtr::new(buf.as_mut_ptr()), cols, col, o, offset, &parts) };
+        let dst = SendPtr::new(buf.as_mut_ptr());
+        if terms.is_empty() {
+            // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
+            unsafe { sum::<E, false, false>(n, dst, cols, col, o, offset, &[]) };
+        }
+        for (pass, batch) in terms.chunks(TERMS_PER_PASS).enumerate() {
+            let mut parts = [term(&batch[0]); TERMS_PER_PASS];
+            for (part, t) in parts.iter_mut().zip(batch) {
+                *part = term(t);
+            }
+            let parts = &parts[..batch.len()];
+            // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
+            unsafe {
+                if pass == 0 {
+                    sum::<E, false, false>(n, dst, cols, col, o, offset, parts)
+                } else {
+                    sum::<E, false, true>(n, dst, cols, col, o, offset, parts)
+                }
+            };
+        }
         return;
     }
+    let mut reads = [RightRead::IDENTITY; 4];
     let mut inputs = [(&[][..], &[][..]); 4];
     let mut lanes = [[[0u8; 8]; 8]; 4];
     for (i, t) in terms.iter().enumerate() {
+        reads[i] = read(t);
         let x = cast_slice::<_, u32>(t.a.raw());
         let y = cast_slice::<_, u32>(t.b.raw());
         let b_n = t.b.n();
@@ -109,6 +124,7 @@ pub(crate) fn cnv_apply_dft_sum<Rg: Ring, BE, E: TaskExecutor>(
 
 /// One term of a sum of convolutions: `a[a0] (+ a[a1])` against `b[b0] (+ b[b1])`, columns of
 /// packed operands, `b` read through `read`.
+#[derive(Clone, Copy)]
 pub(super) struct Term<'a> {
     a0: &'a [u32],
     a1: &'a [u32],
@@ -121,6 +137,27 @@ pub(super) struct Term<'a> {
 }
 
 impl<'a> Term<'a> {
+    /// The term `t` of a sum, `b` read through `read`.
+    fn of<BE, Rg: Ring>(n: usize, t: &'a CnvDftAccTerm<'_, BE, Rg>, read: RightRead) -> Self
+    where
+        BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+        for<'b> BE::BufRef<'b>: HostDataRef,
+    {
+        Self::new(
+            n,
+            t.a.raw(),
+            t.a.size(),
+            t.a_col,
+            t.a_col,
+            t.b.raw(),
+            t.b.n(),
+            t.b.size(),
+            t.b_col,
+            t.b_col,
+            read,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new<W: bytemuck::Pod>(
         n: usize,
@@ -397,12 +434,13 @@ pub(crate) fn convolve<Rg: Ring, BE, E: TaskExecutor, const PAIR: bool, const AC
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
     let (n, o, cols, al, bl) = (res.n(), res.size(), res.cols(), a.size(), b.size());
-    assert!(n.is_multiple_of(8));
-    assert_eq!(a.n(), n, "a.n():{} != res.n():{n}", a.n());
     check_degree::<BE>(m.n(), n);
-    let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
+    check_cnv_dft_term::<BE, Rg>(n, a, i, b, u, b_galois);
+    if PAIR {
+        check_cnv_dft_term::<BE, Rg>(n, a, j, b, v, b_galois);
+    }
     assert!(col < cols, "convolution: result column out of range");
-    assert!(i < a.cols() && j < a.cols() && u < b.cols() && v < b.cols());
+    let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
     let dense_shape = read.is_direct()
         && (1..=CENTERED_TERMS).contains(&al)
         && (2..=CENTERED_TERMS).contains(&bl)
