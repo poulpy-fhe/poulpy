@@ -71,3 +71,12 @@ pub struct NTT4x30AvxRayon;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature="enable-rayon")]
+pub(crate) mod bench;
+
+mod center;
+
+mod split;
+
+mod dot;

@@ -10,8 +10,8 @@ use poulpy_hal::layouts::{
 
 use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
 
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers);
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, diagonal);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers, diagonal);
 
 /// The drivers bound by [`poulpy_cpu_rayon::impl_packed_ntt4x30_base!`], under the names and arguments of `PackedNtt4x30Base`.
 #[allow(clippy::too_many_arguments)]
@@ -32,6 +32,8 @@ mod drivers {
     };
 
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
+    use super::super::{dot,split};
+    pub(super) use super::super::dot::diagonal;
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
     pub(super) use super::vec_znx_dft::{
@@ -59,6 +61,15 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
+        if matches!(n,65536|131072) && let Some(s)=src {
+            assert_eq!(s.len(),n);
+            assert!(dst.len()>=4*n);
+            return poulpy_cpu_portable::kernels::with_thread_buffer(4*n,|tmp|{
+                split::forward_ring::<R>(s,tmp);
+                // SAFETY: exactly 4*n words, stride one.
+                unsafe {split::pack(dst.as_mut_ptr(),tmp,n,1)};
+            });
+        }
         vec_znx_dft::dft_limb(module, n, dst, src)
     }
 
@@ -73,6 +84,11 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
+        if matches!(n,65536|131072) {
+            assert_eq!(src.len(),4*n);
+            split::inverse_ring::<R>(src,tmp);
+            return split::reconstruct::<true>(tmp,&mut dst[..n]);
+        }
         vec_znx_dft::idft_limb(module, n, dst, src, tmp)
     }
 
@@ -86,6 +102,11 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
+        if matches!(n,65536|131072) {
+            assert_eq!(slot.len(),4*n);
+            split::inverse_ring::<R>(slot,tmp);
+            return split::reconstruct::<true>(tmp,bytemuck::cast_slice_mut(slot));
+        }
         vec_znx_dft::idft_compact_limb(module, n, slot, tmp)
     }
 
@@ -154,6 +175,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        if b_galois==1 && dot::try_dense::<R,BE,E,false>(module,cnv_offset,res,res_col,a,a_col,a_col,b,b_col,b_col) {return;}
         unsafe {
             convolution::cnv_apply_dft::<BE, E, R>(
                 module,
@@ -217,6 +239,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        if i!=j && dot::try_dense::<R,BE,E,true>(module,cnv_offset,res,res_col,a,i,j,b,i,j) {return;}
         unsafe {
             convolution::cnv_pairwise_apply_dft::<BE, E, R>(module, base.get_bbc_meta(), cnv_offset, res, res_col, a, b, i, j)
         }
@@ -283,6 +306,16 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
+                if matches!(res.n(),65536|131072) && a.n()==res.n() && pmat.n()==res.n()
+                    && res.cols()==2 && pmat.cols_out()==2 && pmat.cols_in()==1 && a.cols()==1 {
+                    macro_rules! product {
+                        ($tile:expr)=>{super::center::apply::<RayonTaskExecutor,$tile>(
+                            res.n(),pmat.rows(),dsize,a.size(),pmat.size(),res.size(),product_limbs,
+                            bytemuck::cast_slice(a.data()),bytemuck::cast_slice(pmat.data()),bytemuck::cast_slice_mut(res.data_mut())
+                        )}
+                    }
+                    if match pmat.rows(){7=>product!(6),5=>product!(4),_=>product!(2)} {return;}
+                }
                 let metadata_bytes = 4 * dsize * size_of::<u64>();
                 let per_worker =
                     vmp::vmp_apply_digits_strided_tmp_bytes_avx(a.cols(), a.size(), dsize, pmat.rows(), pmat.cols_in(), 1)
@@ -323,7 +356,7 @@ impl_digits_strided!(Standard);
 impl_digits_strided!(ConjugateInvariant);
 
 impl poulpy_hal::execution::ScratchWorkers for NTT4x30AvxRayon {
-    const PREPARE: usize = 4;
+    const PREPARE: usize = 6;
     const APPLY: usize = 8;
     const VMP: usize = 8;
     const IDFT: usize = 8;

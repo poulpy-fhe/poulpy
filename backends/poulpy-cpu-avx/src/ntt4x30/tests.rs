@@ -449,3 +449,110 @@ poulpy_hal::backend_test_suite! {
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
 }
+
+/// The fused one-limb dot product returns the stock per-term sum bit for bit, on right operands stored at every
+/// degree from the floor to `n` and under several Galois elements, mixed across the terms of one sum.
+#[cfg(feature = "enable-rayon")]
+mod diagonal_parity {
+    use poulpy_cpu_rayon::{RayonTaskExecutor, ntt4x30::PackedNtt4x30Base};
+    use poulpy_hal::layouts::*;
+
+    use super::super::{arithmetic_avx::Q_VEC, dot};
+    use crate::NTT4x30Avx;
+
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// Canonical residues, coefficient-major with the four primes adjacent, a fifth of them `q - 1`.
+    fn fill(data: &mut [u32], state: &mut u64) {
+        for (j, v) in data.iter_mut().enumerate() {
+            let q = Q_VEC[j % 4];
+            let r = next(state);
+            *v = if r % 5 == 0 { q - 1 } else { r % q } as u32;
+        }
+    }
+
+    fn check<Rg: Ring>(n: usize, o: usize)
+    where
+        NTT4x30Avx: PackedNtt4x30Base<Rg>,
+    {
+        let module = Module::<NTT4x30Avx>::new(n as u64);
+        let cols = 2;
+        let mut state = 0x9e37_79b9_7f4a_7c15 ^ n as u64;
+        let degrees: Vec<usize> =
+            (0..).map(|g| n >> g).take_while(|&d| d >= <NTT4x30Avx as Backend>::MIN_DEGREE).collect();
+        let galois = [1i64, -1, 3, 5, 25, -77];
+        let mut calls = 0;
+        for (di, &d) in degrees.iter().enumerate() {
+            for (pi, &p) in galois.iter().enumerate() {
+                let count = 1 + (di + pi) % 4;
+                // The first term sweeps (d, p); the others draw theirs.
+                let shapes: Vec<(usize, i64)> = (0..count)
+                    .map(|t| {
+                        if t == 0 {
+                            (d, p)
+                        } else {
+                            let r = next(&mut state) as usize;
+                            (degrees[r % degrees.len()], galois[(r >> 8) % galois.len()])
+                        }
+                    })
+                    .collect();
+                let mut lefts: Vec<CnvPVecLOwned<NTT4x30Avx, Rg>> = Vec::new();
+                let mut rights: Vec<CnvPVecROwned<NTT4x30Avx, Rg>> = Vec::new();
+                for &(b_n, _) in &shapes {
+                    let mut a = CnvPVecLOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o, PrepareHint::Reuse);
+                    let mut b = CnvPVecROwned::<NTT4x30Avx, Rg>::alloc(b_n, cols, 1, PrepareHint::Reuse);
+                    fill(bytemuck::cast_slice_mut(a.data_mut()), &mut state);
+                    fill(bytemuck::cast_slice_mut(b.data_mut()), &mut state);
+                    lefts.push(a);
+                    rights.push(b);
+                }
+                let terms: Vec<CnvDftAccTerm<'_, NTT4x30Avx, Rg>> = (0..count)
+                    .map(|t| CnvDftAccTerm {
+                        a: lefts[t].to_backend_ref(),
+                        a_col: (next(&mut state) % cols as u64) as usize,
+                        b: rights[t].to_backend_ref(),
+                        b_col: (next(&mut state) % cols as u64) as usize,
+                        b_galois: shapes[t].1,
+                    })
+                    .collect();
+                let mut fused = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
+                fill(bytemuck::cast_slice_mut(fused.data_mut()), &mut state);
+                let mut stock = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
+                stock.data_mut().copy_from_slice(fused.data());
+                assert!(
+                    dot::diagonal::<Rg, NTT4x30Avx, RayonTaskExecutor>(0, &mut fused.to_backend_mut(), 1, &terms),
+                    "fused path refused n={n} shapes={shapes:?}"
+                );
+                <NTT4x30Avx as PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<NTT4x30Avx, RayonTaskExecutor>(
+                    &module,
+                    &module,
+                    0,
+                    &mut stock.to_backend_mut(),
+                    1,
+                    &terms,
+                    &mut [],
+                );
+                assert!(fused.data()[..] == stock.data()[..], "parity failed n={n} o={o} shapes={shapes:?}");
+                calls += 1;
+            }
+        }
+        assert_eq!(calls, degrees.len() * galois.len());
+    }
+
+    #[test]
+    fn diagonal_matches_stock_standard() {
+        check::<Standard>(1 << 12, 3);
+        check::<Standard>(1 << 16, 2);
+    }
+
+    #[test]
+    fn diagonal_matches_stock_conjugate_invariant() {
+        check::<ConjugateInvariant>(1 << 12, 3);
+        check::<ConjugateInvariant>(1 << 16, 2);
+    }
+}

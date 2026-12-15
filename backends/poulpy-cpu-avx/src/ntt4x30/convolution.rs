@@ -244,6 +244,13 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_l = left_ptr.map(|ptr| (ptr.get().add(col * stride), limb));
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
+                if matches!(n,65536|131072) {
+                    super::split::forward_ring::<Rg>(a.at(col,limb),tmp);
+                    for (dst,row) in dst_l.into_iter().chain(dst_r) {
+                        super::split::pack(dst.add(32*row),tmp,n,size);
+                    }
+                    return;
+                }
                 dft(n, tmp, a.at(col, limb));
                 for (dst, row) in dst_l.into_iter().chain(dst_r) {
                     pack_prepared_limb(dst, tmp, n, size, row);
