@@ -176,7 +176,7 @@ pub(crate) fn try_dense<Rg:Ring,BE,E:TaskExecutor,const PAIR:bool>(
     for<'a> BE::BufMut<'a>:HostDataMut,
 {
     let (n,o,cols,al,bl)=(res.n(),res.size(),res.cols(),a.size(),b.size());
-    if !matches!(n,65536|131072) || n!=a.n() || n!=b.n() || o==0 || al==0 || bl<2 ||
+    if n%8!=0 || n!=a.n() || n!=b.n() || o==0 || al==0 || bl<2 ||
         al>32 || bl>32 || offset>=al+bl || o>=al+bl-offset {return false;}
     check_degree::<BE>(m.n(),n);
     assert!(i<a.cols() && j<a.cols() && u<b.cols() && v<b.cols());

@@ -450,7 +450,7 @@ poulpy_hal::backend_test_suite! {
     }
 }
 
-// The fused kernels run at degrees 2^16 and 2^17 only: these suites reach them on both backends.
+// The fused kernels at the bootstrap degree, on both backends.
 cross_backend_test_suite! {
     mod vec_znx_dft_full_degree,
     backend_ref = poulpy_cpu_portable::NTT4x30Portable,
@@ -605,5 +605,85 @@ mod diagonal_parity {
     fn diagonal_matches_stock_conjugate_invariant() {
         check::<ConjugateInvariant>(1 << 12, 3);
         check::<ConjugateInvariant>(1 << 16, 2);
+    }
+}
+
+/// The split transform returns the stock transform's residues at every degree it takes, on both rings and at
+/// every block size, forward and inverse.
+mod split_parity {
+    use poulpy_hal::layouts::*;
+
+    use super::super::{arithmetic_avx::Q_VEC, split, vec_znx_dft};
+    use crate::NTT4x30Avx;
+
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    macro_rules! check {
+        ($ring:ty, $ci:expr) => {{
+            let mut state = 0xd1b5_4a32_d192_ed03u64;
+            for log in 3..=17 {
+                let n = 1usize << log;
+                assert!(split::supported(n));
+                let module = Module::<NTT4x30Avx>::new(n as u64);
+                let mut src: Vec<i64> = (0..n).map(|_| (next(&mut state) as i64) >> 12).collect();
+                src[0] = i64::MAX;
+                src[1] = i64::MIN;
+                src[n / 2] = 0;
+                let raw: Vec<u32> = (0..4 * n)
+                    .map(|j| {
+                        let q = Q_VEC[j % 4];
+                        let r = next(&mut state);
+                        (if r % 5 == 0 { q - 1 } else { r % q }) as u32
+                    })
+                    .collect();
+                let mut tmp = vec![0u64; 4 * n];
+                let mut want_fwd = vec![0u32; 4 * n];
+                vec_znx_dft::dft_limb_wide::<$ring>(&module, n, &mut tmp, &src);
+                unsafe { vec_znx_dft::pack_limb_q120(n, &mut want_fwd, &tmp) };
+                let mut want_inv = vec![0i128; n];
+                vec_znx_dft::idft_limb::<$ring>(&module, n, &mut want_inv, &raw, &mut tmp);
+                for (i, block) in [64usize, 256, 1024, 4096, 65536].into_iter().enumerate() {
+                    let mut have_fwd = vec![0u32; 4 * n];
+                    match block {
+                        64 => split::forward::<$ci, 64>(&src, &mut tmp),
+                        256 => split::forward::<$ci, 256>(&src, &mut tmp),
+                        1024 => split::forward::<$ci, 1024>(&src, &mut tmp),
+                        4096 => split::forward::<$ci, 4096>(&src, &mut tmp),
+                        _ => split::forward::<$ci, 65536>(&src, &mut tmp),
+                    }
+                    unsafe { split::pack(have_fwd.as_mut_ptr(), &tmp, n, 1) };
+                    assert!(have_fwd == want_fwd, "forward n={n} block={block}");
+                    let mut have_inv = vec![0i128; n];
+                    match block {
+                        64 => split::inverse::<$ci, 64>(&raw, &mut tmp),
+                        256 => split::inverse::<$ci, 256>(&raw, &mut tmp),
+                        1024 => split::inverse::<$ci, 1024>(&raw, &mut tmp),
+                        4096 => split::inverse::<$ci, 4096>(&raw, &mut tmp),
+                        _ => split::inverse::<$ci, 65536>(&raw, &mut tmp),
+                    }
+                    if i % 2 == 0 {
+                        split::reconstruct::<true>(&tmp, &mut have_inv);
+                    } else {
+                        split::reconstruct::<false>(&tmp, &mut have_inv);
+                    }
+                    assert!(have_inv == want_inv, "inverse n={n} block={block}");
+                }
+            }
+        }};
+    }
+
+    #[test]
+    fn split_matches_stock_standard() {
+        check!(Standard, false);
+    }
+
+    #[test]
+    fn split_matches_stock_conjugate_invariant() {
+        check!(ConjugateInvariant, true);
     }
 }

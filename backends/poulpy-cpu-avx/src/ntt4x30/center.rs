@@ -177,8 +177,8 @@ pub(super) fn apply<E:TaskExecutor,const T:usize>(
     true
 }
 
-/// `gglwe_product_digits_strided` of a rank-one key (one input column, two output columns) at degree
-/// 2^16 or 2^17, through [`apply`]. False on any other shape, which the caller computes.
+/// `gglwe_product_digits_strided` of a rank-one key (one input column, two output columns), through
+/// [`apply`]. False on any other shape, which the caller computes.
 pub(crate) fn try_gadget_product<E,Rg,BE>(
     res:&mut poulpy_hal::layouts::VecZnxDftBackendMut<'_,BE,Rg>,
     a:&poulpy_hal::layouts::VecZnxDftBackendRef<'_,BE,Rg>,
@@ -193,7 +193,7 @@ pub(crate) fn try_gadget_product<E,Rg,BE>(
 {
     use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
     let n=res.n();
-    if !(matches!(n,65536|131072) && a.n()==n && pmat.n()==n
+    if !(a.n()==n && pmat.n()==n
         && res.cols()==2 && pmat.cols_out()==2 && pmat.cols_in()==1 && a.cols()==1) {return false}
     let (rows,a_size,k,o)=(pmat.rows(),a.size(),pmat.size(),res.size());
     let src:&[u32]=bytemuck::cast_slice(a.raw());

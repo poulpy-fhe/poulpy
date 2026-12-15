@@ -225,8 +225,8 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
     }
     let min_size = size.min(a.size());
-    // A full-degree input at 2^16 or 2^17 takes the split transform; an embedded one takes `dft`.
-    let split = matches!(n, 65536 | 131072) && a.n() == n;
+    // A full-degree input takes the split transform; an embedded one takes `dft`.
+    let split = super::split::supported(n) && a.n() == n;
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let mut right = right.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let task_count = cols * size;

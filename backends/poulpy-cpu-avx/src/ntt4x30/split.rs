@@ -23,7 +23,7 @@ fn twiddle(r:u64,q:u64)->u64 {
 }
 impl Plan {
     fn new(n:usize)->Self{
-        assert!(matches!(n,65536|131072));
+        assert!(supported(n));
         let mut p=Self{
             root:vec![[0;4];n],inv:vec![[0;4];n],scale:[0;4],i:[0;4],
             basis:vec![[0;4];n],undo:vec![[0;4];n]
@@ -55,14 +55,15 @@ impl Plan {
         p
     }
 }
+/// The degrees the split transform takes: powers of two from 8, the packed group, to 2^17,
+/// the largest whose conjugate-invariant twist has a root in the primes.
+pub(super) fn supported(n:usize)->bool{
+    n.is_power_of_two() && (8..=1<<(Primes30::MAX_LOG_N-1)).contains(&n)
+}
 pub(super) fn plan(n:usize)-> &'static Plan {
-    static A:OnceLock<Plan>=OnceLock::new();
-    static B:OnceLock<Plan>=OnceLock::new();
-    match n {
-        65536=>A.get_or_init(||Plan::new(n)),
-        131072=>B.get_or_init(||Plan::new(n)),
-        _=>unreachable!()
-    }
+    static PLANS:[OnceLock<Plan>;usize::BITS as usize]=[const {OnceLock::new()};usize::BITS as usize];
+    assert!(supported(n));
+    PLANS[n.trailing_zeros() as usize].get_or_init(||Plan::new(n))
 }
 #[inline(always)]
 unsafe fn load(x:*const W)->V{unsafe{_mm256_loadu_si256(x.cast())}}
@@ -160,38 +161,40 @@ unsafe fn half<const INV:bool>(x:*mut V,n:usize,w:V){
     }
 }
 
-// One cache-local subtree at a time after the upper passes.
+// One cache-local subtree at a time after the upper passes. n is first*4^L, with a
+// radix-two pass first when log2(n) is odd; the subtrees take at most the 4^L part.
 #[inline(never)]
-unsafe fn run<const INV:bool,const BLOCK:usize>(x:*mut V,n:usize,tw:*const W){
+unsafe fn run<const INV:bool>(x:*mut V,n:usize,tw:*const W,block:usize){
     unsafe{
-        let first=if n==65536 {1}else{2};
+        let first=if n.trailing_zeros()%2==0 {1}else{2};
+        let block=block.min(n/first);
         if !INV {
             if first==2 {half::<false>(x,n,load(tw.add(1)))}
             let mut m=first;
-            while m<n/BLOCK {
+            while m<n/block {
                 level::<false>(x,tw,m,0,m,n/(4*m));
                 m*=4;
             }
         }
-        for b in 0..n/BLOCK{
+        for b in 0..n/block{
             if INV {
                 let mut s=1;
-                while s<BLOCK {
-                    let len=BLOCK/(4*s);
+                while s<block {
+                    let len=block/(4*s);
                     level::<true>(x,tw,n/(4*s),b*len,len,s);
                     s*=4;
                 }
             }else{
-                let mut s=BLOCK/4;
+                let mut s=block/4;
                 while s!=0 {
-                    let len=BLOCK/(4*s);
+                    let len=block/(4*s);
                     level::<false>(x,tw,n/(4*s),b*len,len,s);
                     s/=4;
                 }
             }
         }
         if INV {
-            let mut m=n/BLOCK;
+            let mut m=n/block;
             while m>first {
                 m/=4;
                 level::<true>(x,tw,m,0,m,n/(4*m));
@@ -222,7 +225,7 @@ pub(super) fn forward<const CI:bool,const BLOCK:usize>(src:&[i64],tmp:&mut [u64]
         }else{
             for j in 0..n {_mm256_storeu_si256(x.add(j),read(j));}
         }
-        run::<false,BLOCK>(x,n,p.root.as_ptr());
+        run::<false>(x,n,p.root.as_ptr(),BLOCK);
     }
 }
 
@@ -257,7 +260,7 @@ pub(super) fn inverse<const CI:bool,const BLOCK:usize>(src:&[u32],tmp:&mut[u64])
     unsafe{
         super::vec_znx_dft::unpack_limb_q120(n,tmp,src);
         let x=tmp.as_mut_ptr().cast::<V>();
-        run::<true,BLOCK>(x,n,p.inv.as_ptr());
+        run::<true>(x,n,p.inv.as_ptr(),BLOCK);
         let w=load(&p.scale);
         let bias=_mm256_slli_epi64::<32>(load(&Q_VEC));
         if CI {
@@ -344,10 +347,10 @@ pub(super) fn inverse_ring<R:poulpy_hal::layouts::Ring>(src:&[u32],tmp:&mut[u64]
     else {inverse::<false,1024>(src,tmp)}
 }
 
-/// The packed forward transform of a full limb at degree 2^16 or 2^17, as `vec_znx_dft::dft_limb`
-/// writes it. False on any other degree, or a source of another degree, which the caller transforms.
+/// The packed forward transform of a full limb, as `vec_znx_dft::dft_limb` writes it. False on a
+/// degree [`supported`] rejects, or a source of another degree, which the caller transforms.
 pub(super) fn try_dft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [u32],src:&[i64])->bool{
-    if !matches!(n,65536|131072) || src.len()!=n {return false}
+    if !supported(n) || src.len()!=n {return false}
     assert!(dst.len()>=4*n);
     poulpy_cpu_portable::kernels::with_thread_buffer(4*n,|tmp|{
         forward_ring::<R>(src,tmp);
@@ -357,9 +360,9 @@ pub(super) fn try_dft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [u32],s
     true
 }
 
-/// The inverse transform of a packed limb at degree 2^16 or 2^17, as `vec_znx_dft::idft_limb` writes it.
+/// The inverse transform of a packed limb, as `vec_znx_dft::idft_limb` writes it.
 pub(super) fn try_idft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [i128],src:&[u32],tmp:&mut [u64])->bool{
-    if !matches!(n,65536|131072) {return false}
+    if !supported(n) {return false}
     assert_eq!(src.len(),4*n);
     inverse_ring::<R>(src,tmp);
     reconstruct::<true>(tmp,&mut dst[..n]);
@@ -368,7 +371,7 @@ pub(super) fn try_idft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [i128]
 
 /// [`try_idft_limb`] in place, as `vec_znx_dft::idft_compact_limb` writes it.
 pub(super) fn try_idft_limb_compact<R:poulpy_hal::layouts::Ring>(n:usize,slot:&mut [u32],tmp:&mut [u64])->bool{
-    if !matches!(n,65536|131072) {return false}
+    if !supported(n) {return false}
     assert_eq!(slot.len(),4*n);
     inverse_ring::<R>(slot,tmp);
     reconstruct::<true>(tmp,bytemuck::cast_slice_mut(slot));

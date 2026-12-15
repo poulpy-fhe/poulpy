@@ -63,7 +63,7 @@ fn glwe_copy() {
     }
 }
 
-// The fused NTT4x30 gadget product runs at degrees 2^16 and 2^17 only.
+// The fused NTT4x30 gadget product at the bootstrap degree.
 poulpy_core::core_parity_test_suite! {
     mod core_parity_ntt4x30_full_degree,
     backend_ref = poulpy_cpu_portable::NTT4x30Portable,
