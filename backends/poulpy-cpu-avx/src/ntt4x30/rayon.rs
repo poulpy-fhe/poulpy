@@ -61,15 +61,7 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if matches!(n,65536|131072) && let Some(s)=src {
-            assert_eq!(s.len(),n);
-            assert!(dst.len()>=4*n);
-            return poulpy_cpu_portable::kernels::with_thread_buffer(4*n,|tmp|{
-                split::forward_ring::<R>(s,tmp);
-                // SAFETY: exactly 4*n words, stride one.
-                unsafe {split::pack(dst.as_mut_ptr(),tmp,n,1)};
-            });
-        }
+        if let Some(s)=src && split::try_dft_limb::<R>(n,dst,s) {return}
         vec_znx_dft::dft_limb(module, n, dst, src)
     }
 
@@ -84,11 +76,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if matches!(n,65536|131072) {
-            assert_eq!(src.len(),4*n);
-            split::inverse_ring::<R>(src,tmp);
-            return split::reconstruct::<true>(tmp,&mut dst[..n]);
-        }
+        if split::try_idft_limb::<R>(n,dst,src,tmp) {return}
         vec_znx_dft::idft_limb(module, n, dst, src, tmp)
     }
 
@@ -102,11 +90,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if matches!(n,65536|131072) {
-            assert_eq!(slot.len(),4*n);
-            split::inverse_ring::<R>(slot,tmp);
-            return split::reconstruct::<true>(tmp,bytemuck::cast_slice_mut(slot));
-        }
+        if split::try_idft_limb_compact::<R>(n,slot,tmp) {return}
         vec_znx_dft::idft_compact_limb(module, n, slot, tmp)
     }
 
@@ -306,16 +290,7 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                if matches!(res.n(),65536|131072) && a.n()==res.n() && pmat.n()==res.n()
-                    && res.cols()==2 && pmat.cols_out()==2 && pmat.cols_in()==1 && a.cols()==1 {
-                    macro_rules! product {
-                        ($tile:expr)=>{super::center::apply::<RayonTaskExecutor,$tile>(
-                            res.n(),pmat.rows(),dsize,a.size(),pmat.size(),res.size(),product_limbs,
-                            bytemuck::cast_slice(a.data()),bytemuck::cast_slice(pmat.data()),bytemuck::cast_slice_mut(res.data_mut())
-                        )}
-                    }
-                    if match pmat.rows(){7=>product!(6),5=>product!(4),_=>product!(2)} {return;}
-                }
+                if super::center::try_gadget_product::<RayonTaskExecutor,$ring,Self>(res,a,dsize,product_limbs,pmat) {return;}
                 let metadata_bytes = 4 * dsize * size_of::<u64>();
                 let per_worker =
                     vmp::vmp_apply_digits_strided_tmp_bytes_avx(a.cols(), a.size(), dsize, pmat.rows(), pmat.cols_in(), 1)

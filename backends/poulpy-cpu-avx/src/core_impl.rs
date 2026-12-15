@@ -49,6 +49,15 @@ where
         pmat: &VmpPMatBackendRef<'_, Self, Rg>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if super::ntt4x30::center::try_gadget_product::<poulpy_hal::execution::SerialTaskExecutor, Rg, Self>(
+            res,
+            a,
+            dsize,
+            product_limbs,
+            pmat,
+        ) {
+            return;
+        }
         let bytes = Self::gglwe_product_digits_strided_tmp_bytes(
             module,
             res.size(),

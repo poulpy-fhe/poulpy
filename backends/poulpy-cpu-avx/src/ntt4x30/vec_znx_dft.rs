@@ -272,7 +272,13 @@ pub(crate) fn vec_znx_dft_apply<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, cols, res_col, limb);
         let src_limb = offset + limb * step;
-        dft_limb(module, n, dst, (src_limb < a_size).then(|| a.at(a_col, src_limb)));
+        let src = (src_limb < a_size).then(|| a.at(a_col, src_limb));
+        if let Some(s) = src
+            && super::split::try_dft_limb::<R>(n, dst, s)
+        {
+            continue;
+        }
+        dft_limb(module, n, dst, src);
     }
 }
 
@@ -299,13 +305,11 @@ pub(crate) fn vec_znx_idft_apply<R: Ring>(
     let a_cols = a.cols();
     let a_data: &[u32] = cast_slice(a.data());
     for limb in 0..min_size {
-        idft_limb(
-            module,
-            n,
-            res.at_mut(res_col, limb),
-            packed_limb(a_data, n, a_cols, a_col, limb),
-            tmp,
-        );
+        let src = packed_limb(a_data, n, a_cols, a_col, limb);
+        let dst = res.at_mut(res_col, limb);
+        if !super::split::try_idft_limb::<R>(n, dst, src, tmp) {
+            idft_limb(module, n, dst, src, tmp);
+        }
     }
     for limb in min_size..res.size() {
         res.at_mut(res_col, limb).fill(0);
@@ -327,7 +331,10 @@ pub(crate) fn idft_compact_in_place<R: Ring>(
     let size = a.size();
     let data: &mut [u32] = cast_slice_mut(a.data_mut());
     for limb in 0..size {
-        idft_compact_limb(module, n, packed_limb_mut(data, n, cols, a_col, limb), tmp);
+        let slot = packed_limb_mut(data, n, cols, a_col, limb);
+        if !super::split::try_idft_limb_compact::<R>(n, slot, tmp) {
+            idft_compact_limb(module, n, slot, tmp);
+        }
     }
 }
 

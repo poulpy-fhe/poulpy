@@ -21,7 +21,7 @@ unsafe fn pack(x:V,y:V)->V{
 ///
 /// Each right operand is read as the stock convolution reads it, through [`right_read_ntt`]:
 /// a diagonal stored at a smaller degree, or under a Galois element, takes this path too.
-pub(super) fn diagonal<Rg:Ring,BE,E:TaskExecutor>(
+pub(crate) fn diagonal<Rg:Ring,BE,E:TaskExecutor>(
     offset:usize,res:&mut VecZnxDftBackendMut<'_,BE,Rg>,col:usize,terms:&[CnvDftAccTerm<'_,BE,Rg>]
 )->bool where
     BE: Backend<DftWord=CrtWord<Primes30,u32>,ZnxWord=i64>,
@@ -166,7 +166,7 @@ pub(super) fn dense<E:TaskExecutor,const PAIR:bool>(
     });
 }
 
-pub(super) fn try_dense<Rg:Ring,BE,E:TaskExecutor,const PAIR:bool>(
+pub(crate) fn try_dense<Rg:Ring,BE,E:TaskExecutor,const PAIR:bool>(
     m:&Module<BE>,offset:usize,res:&mut VecZnxDftBackendMut<'_,BE,Rg>,col:usize,
     a:&CnvPVecLBackendRef<'_,BE,Rg>,i:usize,j:usize,
     b:&CnvPVecRBackendRef<'_,BE,Rg>,u:usize,v:usize

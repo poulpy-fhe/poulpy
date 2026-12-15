@@ -176,3 +176,32 @@ pub(super) fn apply<E:TaskExecutor,const T:usize>(
     });
     true
 }
+
+/// `gglwe_product_digits_strided` of a rank-one key (one input column, two output columns) at degree
+/// 2^16 or 2^17, through [`apply`]. False on any other shape, which the caller computes.
+pub(crate) fn try_gadget_product<E,Rg,BE>(
+    res:&mut poulpy_hal::layouts::VecZnxDftBackendMut<'_,BE,Rg>,
+    a:&poulpy_hal::layouts::VecZnxDftBackendRef<'_,BE,Rg>,
+    dsize:usize,product_limbs:usize,
+    pmat:&poulpy_hal::layouts::VmpPMatBackendRef<'_,BE,Rg>,
+)->bool where
+    E:TaskExecutor,
+    Rg:poulpy_hal::layouts::Ring,
+    BE:poulpy_hal::layouts::Backend<DftWord=poulpy_hal::layouts::CrtWord<poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30,u32>,ZnxWord=i64>,
+    for<'a> BE::BufRef<'a>:poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>:poulpy_hal::layouts::HostDataMut,
+{
+    use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
+    let n=res.n();
+    if !(matches!(n,65536|131072) && a.n()==n && pmat.n()==n
+        && res.cols()==2 && pmat.cols_out()==2 && pmat.cols_in()==1 && a.cols()==1) {return false}
+    let (rows,a_size,k,o)=(pmat.rows(),a.size(),pmat.size(),res.size());
+    let src:&[u32]=bytemuck::cast_slice(a.raw());
+    let key:&[u32]=bytemuck::cast_slice(pmat.raw());
+    let out:&mut [u32]=bytemuck::cast_slice_mut(res.raw_mut());
+    match rows {
+        7=>apply::<E,6>(n,rows,dsize,a_size,k,o,product_limbs,src,key,out),
+        5=>apply::<E,4>(n,rows,dsize,a_size,k,o,product_limbs,src,key,out),
+        _=>apply::<E,2>(n,rows,dsize,a_size,k,o,product_limbs,src,key,out),
+    }
+}

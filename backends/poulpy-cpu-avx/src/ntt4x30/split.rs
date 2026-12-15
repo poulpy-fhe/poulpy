@@ -343,3 +343,34 @@ pub(super) fn inverse_ring<R:poulpy_hal::layouts::Ring>(src:&[u32],tmp:&mut[u64]
     if R::WIRE_TAG==1 {inverse::<true,1024>(src,tmp)}
     else {inverse::<false,1024>(src,tmp)}
 }
+
+/// The packed forward transform of a full limb at degree 2^16 or 2^17, as `vec_znx_dft::dft_limb`
+/// writes it. False on any other degree, or a source of another degree, which the caller transforms.
+pub(super) fn try_dft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [u32],src:&[i64])->bool{
+    if !matches!(n,65536|131072) || src.len()!=n {return false}
+    assert!(dst.len()>=4*n);
+    poulpy_cpu_portable::kernels::with_thread_buffer(4*n,|tmp|{
+        forward_ring::<R>(src,tmp);
+        // SAFETY: `dst` holds 4*n words, written at stride one.
+        unsafe {pack(dst.as_mut_ptr(),tmp,n,1)};
+    });
+    true
+}
+
+/// The inverse transform of a packed limb at degree 2^16 or 2^17, as `vec_znx_dft::idft_limb` writes it.
+pub(super) fn try_idft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [i128],src:&[u32],tmp:&mut [u64])->bool{
+    if !matches!(n,65536|131072) {return false}
+    assert_eq!(src.len(),4*n);
+    inverse_ring::<R>(src,tmp);
+    reconstruct::<true>(tmp,&mut dst[..n]);
+    true
+}
+
+/// [`try_idft_limb`] in place, as `vec_znx_dft::idft_compact_limb` writes it.
+pub(super) fn try_idft_limb_compact<R:poulpy_hal::layouts::Ring>(n:usize,slot:&mut [u32],tmp:&mut [u64])->bool{
+    if !matches!(n,65536|131072) {return false}
+    assert_eq!(slot.len(),4*n);
+    inverse_ring::<R>(slot,tmp);
+    reconstruct::<true>(tmp,bytemuck::cast_slice_mut(slot));
+    true
+}

@@ -450,12 +450,59 @@ poulpy_hal::backend_test_suite! {
     }
 }
 
-/// The fused one-limb dot product returns the stock per-term sum bit for bit, on right operands stored at every
+// The fused kernels run at degrees 2^16 and 2^17 only: these suites reach them on both backends.
+cross_backend_test_suite! {
+    mod vec_znx_dft_full_degree,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_test = crate::NTT4x30Avx,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
+        test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+cross_backend_test_suite! {
+    mod vec_znx_dft_full_degree_rayon,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_test = crate::NTT4x30AvxRayon,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
+        test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+    }
+}
+
+backend_test_suite! {
+    mod convolution_full_degree,
+    backend = crate::NTT4x30Avx,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
+        test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+backend_test_suite! {
+    mod convolution_full_degree_rayon,
+    backend = crate::NTT4x30AvxRayon,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
+        test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
+    }
+}
+
+/// The fused one-limb dot product, on both executors, returns the stock per-term sum bit for bit, on right operands stored at every
 /// degree from the floor to `n` and under several Galois elements, mixed across the terms of one sum.
 #[cfg(feature = "enable-rayon")]
 mod diagonal_parity {
     use poulpy_cpu_rayon::{RayonTaskExecutor, ntt4x30::PackedNtt4x30Base};
-    use poulpy_hal::layouts::*;
+    use poulpy_hal::{execution::SerialTaskExecutor, layouts::*};
 
     use super::super::{arithmetic_avx::Q_VEC, dot};
     use crate::NTT4x30Avx;
@@ -524,10 +571,13 @@ mod diagonal_parity {
                 fill(bytemuck::cast_slice_mut(fused.data_mut()), &mut state);
                 let mut stock = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
                 stock.data_mut().copy_from_slice(fused.data());
+                let mut serial = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
+                serial.data_mut().copy_from_slice(fused.data());
                 assert!(
                     dot::diagonal::<Rg, NTT4x30Avx, RayonTaskExecutor>(0, &mut fused.to_backend_mut(), 1, &terms),
                     "fused path refused n={n} shapes={shapes:?}"
                 );
+                assert!(dot::diagonal::<Rg, NTT4x30Avx, SerialTaskExecutor>(0, &mut serial.to_backend_mut(), 1, &terms));
                 <NTT4x30Avx as PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<NTT4x30Avx, RayonTaskExecutor>(
                     &module,
                     &module,
@@ -538,6 +588,7 @@ mod diagonal_parity {
                     &mut [],
                 );
                 assert!(fused.data()[..] == stock.data()[..], "parity failed n={n} o={o} shapes={shapes:?}");
+                assert!(serial.data()[..] == stock.data()[..], "serial parity failed n={n} o={o} shapes={shapes:?}");
                 calls += 1;
             }
         }

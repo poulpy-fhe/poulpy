@@ -75,8 +75,8 @@ mod tests;
 #[cfg(feature="enable-rayon")]
 pub(crate) mod bench;
 
-mod center;
+pub(crate) mod center;
 
 mod split;
 
-mod dot;
+pub(crate) mod dot;

@@ -225,6 +225,8 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
     }
     let min_size = size.min(a.size());
+    // A full-degree input at 2^16 or 2^17 takes the split transform; an embedded one takes `dft`.
+    let split = matches!(n, 65536 | 131072) && a.n() == n;
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let mut right = right.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let task_count = cols * size;
@@ -244,7 +246,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_l = left_ptr.map(|ptr| (ptr.get().add(col * stride), limb));
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
-                if matches!(n,65536|131072) {
+                if split {
                     super::split::forward_ring::<Rg>(a.at(col,limb),tmp);
                     for (dst,row) in dst_l.into_iter().chain(dst_r) {
                         super::split::pack(dst.add(32*row),tmp,n,size);
@@ -271,6 +273,16 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         let mut dst_l = left.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         let mut dst_r = right.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         for limb in 0..min_size {
+            if split {
+                super::split::forward_ring::<Rg>(a.at(col, limb), tmp);
+                // SAFETY: each column holds `size` rows of 4 * n words; `pack` writes row `row` of every group.
+                for (dst, row) in [(dst_l.as_deref_mut(), limb), (dst_r.as_deref_mut(), size - 1 - limb)] {
+                    if let Some(dst) = dst {
+                        unsafe { super::split::pack(dst.as_mut_ptr().add(32 * row), tmp, n, size) };
+                    }
+                }
+                continue;
+            }
             dft(n, tmp, a.at(col, limb));
             if let Some(dst) = dst_l.as_deref_mut() {
                 unsafe { pack_prepared_limb(dst.as_mut_ptr(), tmp, n, size, limb) };
