@@ -275,7 +275,7 @@ unsafe fn store_four(dst: *mut u32, c: [V; 4]) {
     }
 }
 
-/// `gglwe_product_digits_strided` for any shape, as the stock product computes it: digit `di` reads
+/// `gglwe_product_digits_strided` for any shape, as the reference product computes it: digit `di` reads
 /// input limb `dsize - 1 - di + (r / a_cols) * dsize`, column `r % a_cols`, against key row `r`, and its
 /// output column `f` reads key column `f + di * cols_out`, over the digit's active output size.
 /// Canonical operands: the sums reduce every [`LAZY`] products.
@@ -366,15 +366,14 @@ pub(crate) fn general<E: TaskExecutor>(
 }
 
 /// `gglwe_product_digits_strided` through [`apply`] for the rank-one shapes it takes, else through
-/// [`general`]. False for operands of another degree or `dsize == 0`, which the stock product handles.
-pub(crate) fn try_gadget_product<E, Rg, BE>(
+/// [`general`]. `dsize == 0` leaves `res` unchanged.
+pub(crate) fn gadget_product<E, Rg, BE>(
     res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, BE, Rg>,
     a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, BE, Rg>,
     dsize: usize,
     product_limbs: usize,
     pmat: &poulpy_hal::layouts::VmpPMatBackendRef<'_, BE, Rg>,
-) -> bool
-where
+) where
     E: TaskExecutor,
     Rg: poulpy_hal::layouts::Ring,
     BE: poulpy_hal::layouts::Backend<
@@ -386,8 +385,14 @@ where
 {
     use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
     let n = res.n();
-    if a.n() != n || pmat.n() != n || dsize == 0 || !n.is_multiple_of(4) {
-        return false;
+    assert!(
+        a.n() == n && pmat.n() == n,
+        "gadget product: a.n() {} and pmat.n() {} must equal res.n() {n}",
+        a.n(),
+        pmat.n()
+    );
+    if dsize == 0 {
+        return;
     }
     let (rows, a_size, k, o) = (pmat.rows(), a.size(), pmat.size(), res.size());
     let (res_cols, a_cols) = (res.cols(), a.cols());
@@ -402,7 +407,7 @@ where
             _ => apply::<E, 2>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
         };
         if fast {
-            return true;
+            return;
         }
     }
     general::<E>(
@@ -421,5 +426,4 @@ where
         cols_out,
         k,
     );
-    true
 }

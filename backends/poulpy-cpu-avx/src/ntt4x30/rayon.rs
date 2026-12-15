@@ -1,11 +1,8 @@
 //! Rayon-scheduled wrapper for the AVX2 NTT4x30 backend.
 
-use std::mem::size_of;
-
 use poulpy_cpu_rayon::RayonTaskExecutor;
 use poulpy_hal::layouts::{
-    ConjugateInvariant, DataView, DataViewMut, Module, ScratchArena, Standard, VecZnxDft, VecZnxDftBackendMut,
-    VecZnxDftBackendRef, VmpPMat, VmpPMatBackendRef,
+    ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef,
 };
 
 use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
@@ -20,7 +17,6 @@ mod drivers {
         NttDFTExecute,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
-        vec_znx_dft::NttMetaHandle,
     };
     use poulpy_cpu_rayon::ntt4x30::PackedWord;
     use poulpy_hal::{
@@ -31,7 +27,20 @@ mod drivers {
         },
     };
 
-    pub(super) use super::super::dot::cnv_apply_dft_sum;
+    /// The fused dot product takes every sum.
+    pub(super) fn cnv_apply_dft_sum<R: Ring, BE: PackedWord, E: TaskExecutor>(
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, R>,
+        col: usize,
+        terms: &[poulpy_hal::layouts::CnvDftAccTerm<'_, BE, R>],
+    ) -> bool
+    where
+        for<'a> BE::BufRef<'a>: HostDataRef,
+        for<'a> BE::BufMut<'a>: HostDataMut,
+    {
+        dot::cnv_apply_dft_sum::<R, BE, E>(offset, res, col, terms);
+        true
+    }
     use super::super::{dot, split};
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
@@ -61,12 +70,8 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if let Some(s) = src
-            && split::try_dft_limb::<R>(n, dst, s)
-        {
-            return;
-        }
-        vec_znx_dft::dft_limb(module, n, dst, src)
+        let _ = module;
+        vec_znx_dft::dft_limb::<R>(n, dst, src)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -80,10 +85,8 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if split::try_idft_limb::<R>(n, dst, src, tmp) {
-            return;
-        }
-        vec_znx_dft::idft_limb(module, n, dst, src, tmp)
+        let _ = module;
+        split::idft_limb::<R>(n, dst, src, tmp)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -96,10 +99,8 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if split::try_idft_limb_compact::<R>(n, slot, tmp) {
-            return;
-        }
-        vec_znx_dft::idft_compact_limb(module, n, slot, tmp)
+        let _ = module;
+        split::idft_limb_compact::<R>(n, slot, tmp)
     }
 
     pub(super) fn cnv_pvec_left_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -113,9 +114,8 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_left_prepare::<BE, E, R>(module, res, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        let _ = base;
+        convolution::cnv_pvec_left_prepare::<BE, E, R>(module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_right_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -129,9 +129,8 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_right_prepare::<BE, E, R>(module, res, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        let _ = base;
+        convolution::cnv_pvec_right_prepare::<BE, E, R>(module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_self_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -146,9 +145,8 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_self_prepare::<BE, E, R>(module, left, right, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        let _ = base;
+        convolution::cnv_pvec_self_prepare::<BE, E, R>(module, left, right, a, tmp)
     }
 
     pub(super) fn cnv_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -167,23 +165,8 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois) {
-            return;
-        }
-        unsafe {
-            convolution::cnv_apply_dft::<BE, E, R>(
-                module,
-                base.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        }
+        let _ = base;
+        dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois);
     }
 
     pub(super) fn cnv_apply_dft_add<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -202,23 +185,8 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if dot::convolve::<R, BE, E, false, true>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois) {
-            return;
-        }
-        unsafe {
-            convolution::cnv_apply_dft_add::<BE, E, R>(
-                module,
-                base.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        }
+        let _ = base;
+        dot::convolve::<R, BE, E, false, true>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois);
     }
 
     pub(super) fn cnv_pairwise_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -236,16 +204,11 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        let fused = if i != j {
+        let _ = base;
+        if i != j {
             dot::convolve::<R, BE, E, true, false>(module, cnv_offset, res, res_col, a, i, j, b, i, j, 1)
         } else {
             dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1)
-        };
-        if fused {
-            return;
-        }
-        unsafe {
-            convolution::cnv_pairwise_apply_dft::<BE, E, R>(module, base.get_bbc_meta(), cnv_offset, res, res_col, a, b, i, j)
         }
     }
 }
@@ -310,38 +273,8 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                if super::center::try_gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat) {
-                    return;
-                }
-                let metadata_bytes = 4 * dsize * size_of::<u64>();
-                let per_worker =
-                    vmp::vmp_apply_digits_strided_tmp_bytes_avx(a.cols(), a.size(), dsize, pmat.rows(), pmat.cols_in(), 1)
-                        - metadata_bytes;
-                let workers = poulpy_cpu_rayon::workers_within(
-                    <Self as poulpy_hal::execution::ScratchWorkers>::VMP,
-                    per_worker,
-                    scratch.available().saturating_sub(metadata_bytes),
-                );
-                let bytes = metadata_bytes + workers * per_worker;
-                let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-                let res_shape = res.shape();
-                vmp::vmp_apply_dft_to_dft_digits_strided_avx::<$ring, RayonTaskExecutor>(
-                    module.reinterpret(),
-                    &mut VecZnxDft::from_shape(&mut **res.data_mut(), res_shape),
-                    &VecZnxDft::from_shape(&**a.data(), a.shape()),
-                    dsize,
-                    product_limbs,
-                    &VmpPMat::from_data(
-                        &**pmat.data(),
-                        pmat.n(),
-                        pmat.rows(),
-                        pmat.cols_in(),
-                        pmat.cols_out(),
-                        pmat.size(),
-                        pmat.hint(),
-                    ),
-                    tmp,
-                );
+                let _ = (module, scratch);
+                super::center::gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat);
             }
 
             ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);

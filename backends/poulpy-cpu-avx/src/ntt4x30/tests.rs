@@ -497,583 +497,6 @@ backend_test_suite! {
     }
 }
 
-/// The fused one-limb dot product, on both executors, returns the stock per-term sum bit for bit, on right operands stored at every
-/// degree from the floor to `n` and under several Galois elements, mixed across the terms of one sum.
-#[cfg(feature = "enable-rayon")]
-mod diagonal_parity {
-    use poulpy_cpu_rayon::{RayonTaskExecutor, ntt4x30::PackedNtt4x30Base};
-    use poulpy_hal::{execution::SerialTaskExecutor, layouts::*};
-
-    use super::super::{arithmetic_avx::Q_VEC, dot};
-    use crate::NTT4x30Avx;
-
-    fn next(state: &mut u64) -> u64 {
-        *state ^= *state << 13;
-        *state ^= *state >> 7;
-        *state ^= *state << 17;
-        *state
-    }
-
-    /// Canonical residues, coefficient-major with the four primes adjacent, a fifth of them `q - 1`.
-    fn fill(data: &mut [u32], state: &mut u64) {
-        for (j, v) in data.iter_mut().enumerate() {
-            let q = Q_VEC[j % 4];
-            let r = next(state);
-            *v = if r.is_multiple_of(5) { q - 1 } else { r % q } as u32;
-        }
-    }
-
-    fn check<Rg: Ring>(n: usize, o: usize)
-    where
-        NTT4x30Avx: PackedNtt4x30Base<Rg>,
-    {
-        let module = Module::<NTT4x30Avx>::new(n as u64);
-        let cols = 2;
-        let mut state = 0x9e37_79b9_7f4a_7c15 ^ n as u64;
-        let degrees: Vec<usize> = (0..)
-            .map(|g| n >> g)
-            .take_while(|&d| d >= <NTT4x30Avx as Backend>::MIN_DEGREE)
-            .collect();
-        let galois = [1i64, -1, 3, 5, 25, -77];
-        let mut calls = 0;
-        for (di, &d) in degrees.iter().enumerate() {
-            for (pi, &p) in galois.iter().enumerate() {
-                let count = 1 + (di + pi) % 4;
-                // The first term sweeps (d, p); the others draw theirs.
-                let shapes: Vec<(usize, i64)> = (0..count)
-                    .map(|t| {
-                        if t == 0 {
-                            (d, p)
-                        } else {
-                            let r = next(&mut state) as usize;
-                            (degrees[r % degrees.len()], galois[(r >> 8) % galois.len()])
-                        }
-                    })
-                    .collect();
-                let mut lefts: Vec<CnvPVecLOwned<NTT4x30Avx, Rg>> = Vec::new();
-                let mut rights: Vec<CnvPVecROwned<NTT4x30Avx, Rg>> = Vec::new();
-                for &(b_n, _) in &shapes {
-                    let mut a = CnvPVecLOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o, PrepareHint::Reuse);
-                    let mut b = CnvPVecROwned::<NTT4x30Avx, Rg>::alloc(b_n, cols, 1, PrepareHint::Reuse);
-                    fill(bytemuck::cast_slice_mut(a.data_mut()), &mut state);
-                    fill(bytemuck::cast_slice_mut(b.data_mut()), &mut state);
-                    lefts.push(a);
-                    rights.push(b);
-                }
-                let terms: Vec<CnvDftAccTerm<'_, NTT4x30Avx, Rg>> = (0..count)
-                    .map(|t| CnvDftAccTerm {
-                        a: lefts[t].to_backend_ref(),
-                        a_col: (next(&mut state) % cols as u64) as usize,
-                        b: rights[t].to_backend_ref(),
-                        b_col: (next(&mut state) % cols as u64) as usize,
-                        b_galois: shapes[t].1,
-                    })
-                    .collect();
-                let mut fused = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
-                fill(bytemuck::cast_slice_mut(fused.data_mut()), &mut state);
-                let mut stock = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
-                stock.data_mut().copy_from_slice(fused.data());
-                let mut serial = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, o);
-                serial.data_mut().copy_from_slice(fused.data());
-                assert!(
-                    dot::cnv_apply_dft_sum::<Rg, NTT4x30Avx, RayonTaskExecutor>(0, &mut fused.to_backend_mut(), 1, &terms),
-                    "fused path refused n={n} shapes={shapes:?}"
-                );
-                assert!(dot::cnv_apply_dft_sum::<Rg, NTT4x30Avx, SerialTaskExecutor>(
-                    0,
-                    &mut serial.to_backend_mut(),
-                    1,
-                    &terms
-                ));
-                <NTT4x30Avx as PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<NTT4x30Avx, RayonTaskExecutor>(
-                    &module,
-                    &module,
-                    0,
-                    &mut stock.to_backend_mut(),
-                    1,
-                    &terms,
-                    &mut [],
-                );
-                assert!(
-                    fused.data()[..] == stock.data()[..],
-                    "parity failed n={n} o={o} shapes={shapes:?}"
-                );
-                assert!(
-                    serial.data()[..] == stock.data()[..],
-                    "serial parity failed n={n} o={o} shapes={shapes:?}"
-                );
-                calls += 1;
-            }
-        }
-        assert_eq!(calls, degrees.len() * galois.len());
-    }
-
-    #[test]
-    fn diagonal_matches_stock_standard() {
-        check::<Standard>(1 << 12, 3);
-        check::<Standard>(1 << 16, 2);
-    }
-
-    #[test]
-    fn diagonal_matches_stock_conjugate_invariant() {
-        check::<ConjugateInvariant>(1 << 12, 3);
-        check::<ConjugateInvariant>(1 << 16, 2);
-    }
-}
-
-/// The split transform returns the stock transform's residues at every degree it takes, on both rings and at
-/// both block sizes the backends use, forward, inverse and forward of an embedded input.
-mod split_parity {
-    use poulpy_hal::layouts::*;
-
-    use super::super::{arithmetic_avx::Q_VEC, split, vec_znx_dft};
-    use crate::NTT4x30Avx;
-
-    fn next(state: &mut u64) -> u64 {
-        *state ^= *state << 13;
-        *state ^= *state >> 7;
-        *state ^= *state << 17;
-        *state
-    }
-
-    macro_rules! check {
-        ($ring:ty, $ci:expr) => {{
-            let mut state = 0xd1b5_4a32_d192_ed03u64;
-            for log in 3..=MAX_RING_DEGREE.trailing_zeros() {
-                let n = 1usize << log;
-                assert!(split::supported::<$ring>(n));
-                let module = Module::<NTT4x30Avx>::new(n as u64);
-                let mut src: Vec<i64> = (0..n).map(|_| (next(&mut state) as i64) >> 12).collect();
-                src[0] = i64::MAX;
-                src[1] = i64::MIN;
-                src[n / 2] = 0;
-                let raw: Vec<u32> = (0..4 * n)
-                    .map(|j| {
-                        let q = Q_VEC[j % 4];
-                        let r = next(&mut state);
-                        (if r % 5 == 0 { q - 1 } else { r % q }) as u32
-                    })
-                    .collect();
-                let mut tmp = vec![0u64; 4 * n];
-                let mut want_fwd = vec![0u32; 4 * n];
-                vec_znx_dft::dft_limb_wide::<$ring>(&module, n, &mut tmp, &src);
-                unsafe { vec_znx_dft::pack_limb_q120(n, &mut want_fwd, &tmp) };
-                let mut want_inv = vec![0i128; n];
-                vec_znx_dft::idft_limb::<$ring>(&module, n, &mut want_inv, &raw, &mut tmp);
-                for gap in [2usize, 4, 16] {
-                    if n / gap < 1 {
-                        continue;
-                    }
-                    let small = &src[..n / gap];
-                    vec_znx_dft::dft_limb_wide::<$ring>(&module, n, &mut tmp, small);
-                    let mut want = vec![0u32; 4 * n];
-                    unsafe { vec_znx_dft::pack_limb_q120(n, &mut want, &tmp) };
-                    split::forward_ring_embedded::<$ring>(n, small, &mut tmp);
-                    let mut have = vec![0u32; 4 * n];
-                    unsafe { split::pack(have.as_mut_ptr(), &tmp, n, 1) };
-                    assert!(have == want, "embedded forward n={n} gap={gap}");
-                }
-                for block in [1024usize, 4096] {
-                    let mut have_fwd = vec![0u32; 4 * n];
-                    match block {
-                        1024 => split::forward::<$ci, 1024>(&src, &mut tmp),
-                        _ => split::forward::<$ci, 4096>(&src, &mut tmp),
-                    }
-                    unsafe { split::pack(have_fwd.as_mut_ptr(), &tmp, n, 1) };
-                    assert!(have_fwd == want_fwd, "forward n={n} block={block}");
-                    let mut have_inv = vec![0i128; n];
-                    match block {
-                        1024 => split::inverse::<$ci, 1024>(&raw, &mut tmp),
-                        _ => split::inverse::<$ci, 4096>(&raw, &mut tmp),
-                    }
-                    split::reconstruct(&tmp, &mut have_inv);
-                    assert!(have_inv == want_inv, "inverse n={n} block={block}");
-                }
-            }
-        }};
-    }
-
-    #[test]
-    fn split_matches_stock_standard() {
-        check!(Standard, false);
-    }
-
-    #[test]
-    fn split_matches_stock_conjugate_invariant() {
-        check!(ConjugateInvariant, true);
-    }
-}
-
-/// The fused convolutions return the stock convolution's residues for every shape: `cnv_apply_dft`,
-/// `cnv_apply_dft_add`, `cnv_pairwise_apply_dft` and sums of any number of terms, on both executors.
-#[cfg(feature = "enable-rayon")]
-mod convolution_parity {
-    use poulpy_cpu_portable::kernels::ntt4x30::vec_znx_dft::NttMetaHandle;
-    use poulpy_cpu_rayon::RayonTaskExecutor;
-    use poulpy_hal::{
-        execution::{SerialTaskExecutor, TaskExecutor},
-        layouts::*,
-    };
-
-    use super::super::{arithmetic_avx::Q_VEC, convolution, dot};
-    use crate::NTT4x30Avx;
-
-    fn next(state: &mut u64) -> u64 {
-        *state ^= *state << 13;
-        *state ^= *state >> 7;
-        *state ^= *state << 17;
-        *state
-    }
-
-    fn fill(data: &mut [u32], state: &mut u64) {
-        for (j, v) in data.iter_mut().enumerate() {
-            let q = Q_VEC[j % 4];
-            let r = next(state);
-            *v = if r.is_multiple_of(5) { q - 1 } else { r % q } as u32;
-        }
-    }
-
-    struct Shape {
-        a_size: usize,
-        b_n: usize,
-        b_size: usize,
-        galois: i64,
-    }
-
-    fn shapes(n: usize, state: &mut u64, count: usize, max_limbs: usize) -> Vec<Shape> {
-        let degrees: Vec<usize> = [n, n / 2, n / 8, 8].into_iter().filter(|&d| d >= 8 && d <= n).collect();
-        (0..count)
-            .map(|_| {
-                let r = next(state) as usize;
-                Shape {
-                    a_size: r % (max_limbs + 1),
-                    b_n: degrees[(r >> 8) % degrees.len()],
-                    b_size: (r >> 16) % (max_limbs + 1),
-                    galois: [1i64, -1, 3, 5][(r >> 24) % 4],
-                }
-            })
-            .collect()
-    }
-
-    fn check<Rg: Ring, E: TaskExecutor>(n: usize, cases: usize, max_limbs: usize)
-    where
-        NTT4x30Avx: poulpy_cpu_rayon::ntt4x30::PackedNtt4x30Base<Rg>,
-    {
-        let module = Module::<NTT4x30Avx>::new(n as u64);
-        let meta = module.get_bbc_meta();
-        let cols = 2;
-        let mut state = 0x2545_f491_4f6c_dd1d ^ n as u64;
-        for case in 0..cases {
-            let shape = &shapes(n, &mut state, 1, max_limbs)[0];
-            let res_size = (next(&mut state) as usize) % (shape.a_size + shape.b_size + 3);
-            let offset = (next(&mut state) as usize) % (shape.a_size + shape.b_size + 3);
-            let mut a = CnvPVecLOwned::<NTT4x30Avx, Rg>::alloc(n, cols, shape.a_size, PrepareHint::Reuse);
-            let mut b = CnvPVecROwned::<NTT4x30Avx, Rg>::alloc(shape.b_n, cols, shape.b_size, PrepareHint::Reuse);
-            fill(bytemuck::cast_slice_mut(a.data_mut()), &mut state);
-            fill(bytemuck::cast_slice_mut(b.data_mut()), &mut state);
-            let mut start = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, res_size);
-            fill(bytemuck::cast_slice_mut(start.data_mut()), &mut state);
-            let label = format!(
-                "n={n} case={case} a={} b={}x{} galois={} res={res_size} offset={offset}",
-                shape.a_size, shape.b_n, shape.b_size, shape.galois
-            );
-            let run = |fused: bool, form: usize| {
-                let mut res = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, res_size);
-                res.data_mut().copy_from_slice(start.data());
-                let (ar, br) = (a.to_backend_ref(), b.to_backend_ref());
-                let mut rm = res.to_backend_mut();
-                unsafe {
-                    match (fused, form) {
-                        (true, 0) => assert!(dot::convolve::<Rg, NTT4x30Avx, E, false, false>(
-                            &module,
-                            offset,
-                            &mut rm,
-                            1,
-                            &ar,
-                            0,
-                            0,
-                            &br,
-                            1,
-                            1,
-                            shape.galois
-                        )),
-                        (true, 1) => assert!(dot::convolve::<Rg, NTT4x30Avx, E, false, true>(
-                            &module,
-                            offset,
-                            &mut rm,
-                            1,
-                            &ar,
-                            1,
-                            1,
-                            &br,
-                            0,
-                            0,
-                            shape.galois
-                        )),
-                        (true, _) => assert!(dot::convolve::<Rg, NTT4x30Avx, E, true, false>(
-                            &module, offset, &mut rm, 1, &ar, 0, 1, &br, 0, 1, 1
-                        )),
-                        (false, 0) => convolution::cnv_apply_dft::<NTT4x30Avx, E, Rg>(
-                            &module,
-                            meta,
-                            offset,
-                            &mut rm,
-                            1,
-                            &ar,
-                            0,
-                            &br,
-                            1,
-                            shape.galois,
-                        ),
-                        (false, 1) => convolution::cnv_apply_dft_add::<NTT4x30Avx, E, Rg>(
-                            &module,
-                            meta,
-                            offset,
-                            &mut rm,
-                            1,
-                            &ar,
-                            1,
-                            &br,
-                            0,
-                            shape.galois,
-                        ),
-                        (false, _) => convolution::cnv_pairwise_apply_dft::<NTT4x30Avx, E, Rg>(
-                            &module, meta, offset, &mut rm, 1, &ar, &br, 0, 1,
-                        ),
-                    }
-                }
-                res.data().to_vec()
-            };
-            for (form, name) in ["apply", "add", "pairwise"].into_iter().enumerate() {
-                assert!(run(true, form) == run(false, form), "{name} {label}");
-            }
-        }
-        // Sums of 0 to 9 terms of mixed shapes.
-        for count in 0..10 {
-            let shapes = shapes(n, &mut state, count, max_limbs);
-            let res_size = (next(&mut state) as usize) % (2 * max_limbs + 2);
-            let offset = (next(&mut state) as usize) % 4;
-            let mut lefts = Vec::new();
-            let mut rights = Vec::new();
-            for s in &shapes {
-                let mut a = CnvPVecLOwned::<NTT4x30Avx, Rg>::alloc(n, cols, s.a_size, PrepareHint::Reuse);
-                let mut b = CnvPVecROwned::<NTT4x30Avx, Rg>::alloc(s.b_n, cols, s.b_size, PrepareHint::Reuse);
-                fill(bytemuck::cast_slice_mut(a.data_mut()), &mut state);
-                fill(bytemuck::cast_slice_mut(b.data_mut()), &mut state);
-                lefts.push(a);
-                rights.push(b);
-            }
-            let terms: Vec<CnvDftAccTerm<'_, NTT4x30Avx, Rg>> = (0..count)
-                .map(|t| CnvDftAccTerm {
-                    a: lefts[t].to_backend_ref(),
-                    a_col: (next(&mut state) % 2) as usize,
-                    b: rights[t].to_backend_ref(),
-                    b_col: (next(&mut state) % 2) as usize,
-                    b_galois: shapes[t].galois,
-                })
-                .collect();
-            let mut fused = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, res_size);
-            fill(bytemuck::cast_slice_mut(fused.data_mut()), &mut state);
-            let mut stock = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols, res_size);
-            stock.data_mut().copy_from_slice(fused.data());
-            assert!(dot::cnv_apply_dft_sum::<Rg, NTT4x30Avx, E>(
-                offset,
-                &mut fused.to_backend_mut(),
-                1,
-                &terms
-            ));
-            {
-                let mut rm = stock.to_backend_mut();
-                match terms.split_first() {
-                    None => {
-                        for limb in 0..res_size {
-                            bytemuck::cast_slice_mut::<_, u32>(rm.at_mut(1, limb)).fill(0);
-                        }
-                    }
-                    Some((first, rest)) => unsafe {
-                        convolution::cnv_apply_dft::<NTT4x30Avx, E, Rg>(
-                            &module,
-                            meta,
-                            offset,
-                            &mut rm,
-                            1,
-                            &first.a,
-                            first.a_col,
-                            &first.b,
-                            first.b_col,
-                            first.b_galois,
-                        );
-                        for t in rest {
-                            convolution::cnv_apply_dft_add::<NTT4x30Avx, E, Rg>(
-                                &module, meta, offset, &mut rm, 1, &t.a, t.a_col, &t.b, t.b_col, t.b_galois,
-                            );
-                        }
-                    },
-                }
-            }
-            assert!(
-                fused.data()[..] == stock.data()[..],
-                "sum n={n} terms={count} res={res_size} offset={offset}"
-            );
-        }
-    }
-
-    fn all<Rg: Ring>()
-    where
-        NTT4x30Avx: poulpy_cpu_rayon::ntt4x30::PackedNtt4x30Base<Rg>,
-    {
-        check::<Rg, SerialTaskExecutor>(8, 60, 40);
-        check::<Rg, RayonTaskExecutor>(64, 200, 40);
-        check::<Rg, SerialTaskExecutor>(64, 100, 6);
-        check::<Rg, RayonTaskExecutor>(1 << 12, 40, 34);
-        check::<Rg, RayonTaskExecutor>(1 << 16, 6, 6);
-    }
-
-    #[test]
-    fn convolutions_match_stock_standard() {
-        all::<Standard>();
-    }
-
-    #[test]
-    fn convolutions_match_stock_conjugate_invariant() {
-        all::<ConjugateInvariant>();
-    }
-}
-
-/// The fused gadget product returns the stock product's residues for every shape: rank, rows, `dsize`,
-/// sizes and `product_limbs`, on both executors.
-#[cfg(feature = "enable-rayon")]
-mod gadget_parity {
-    use poulpy_cpu_rayon::RayonTaskExecutor;
-    use poulpy_hal::{
-        execution::{SerialTaskExecutor, TaskExecutor},
-        layouts::*,
-    };
-
-    use super::super::{arithmetic_avx::Q_VEC, center, vmp};
-    use crate::NTT4x30Avx;
-
-    fn next(state: &mut u64) -> u64 {
-        *state ^= *state << 13;
-        *state ^= *state >> 7;
-        *state ^= *state << 17;
-        *state
-    }
-
-    fn residue(state: &mut u64, prime: usize) -> u32 {
-        let q = Q_VEC[prime];
-        let r = next(state);
-        (if r.is_multiple_of(5) { q - 1 } else { r % q }) as u32
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn case<Rg: Ring, E: TaskExecutor>(
-        n: usize,
-        cols_in: usize,
-        cols_out: usize,
-        rows: usize,
-        dsize: usize,
-        a_size: usize,
-        k: usize,
-        res_size: usize,
-        product_limbs: usize,
-        state: &mut u64,
-    ) {
-        let module = Module::<NTT4x30Avx>::new(n as u64);
-        let mut a = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols_in, a_size);
-        for (j, v) in bytemuck::cast_slice_mut::<_, u32>(a.data_mut()).iter_mut().enumerate() {
-            *v = residue(state, j % 4);
-        }
-        let mut pmat = VmpPMatOwned::<NTT4x30Avx, Rg>::alloc(n, rows, cols_in, cols_out, k, PrepareHint::Reuse);
-        // Plane p of the key packs primes 2p and 2p + 1 in the low and high half of each word.
-        let pair_words = n / 4 * cols_out * k * cols_in * rows * 4;
-        for (j, v) in bytemuck::cast_slice_mut::<_, u32>(pmat.data_mut()).iter_mut().enumerate() {
-            *v = residue(state, 2 * (j / 2 / pair_words) + j % 2);
-        }
-        let mut start = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols_out, res_size);
-        for (j, v) in bytemuck::cast_slice_mut::<_, u32>(start.data_mut()).iter_mut().enumerate() {
-            *v = residue(state, j % 4);
-        }
-        let mut fused = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols_out, res_size);
-        fused.data_mut().copy_from_slice(start.data());
-        let mut stock = VecZnxDftOwned::<NTT4x30Avx, Rg>::alloc(n, cols_out, res_size);
-        stock.data_mut().copy_from_slice(start.data());
-        assert!(center::try_gadget_product::<E, Rg, NTT4x30Avx>(
-            &mut fused.to_backend_mut(),
-            &a.to_backend_ref(),
-            dsize,
-            product_limbs,
-            &pmat.to_backend_ref(),
-        ));
-        let bytes = vmp::vmp_apply_digits_strided_tmp_bytes_avx(cols_in, a_size, dsize, rows, cols_in, 8);
-        let mut tmp = vec![0u64; bytes / 8];
-        vmp::vmp_apply_dft_to_dft_digits_strided_avx::<Rg, E>(
-            &module,
-            &mut stock.to_backend_mut(),
-            &a.to_backend_ref(),
-            dsize,
-            product_limbs,
-            &pmat.to_backend_ref(),
-            &mut tmp,
-        );
-        assert!(
-            fused.data()[..] == stock.data()[..],
-            "n={n} cols {cols_in}->{cols_out} rows={rows} dsize={dsize} a={a_size} k={k} res={res_size} limbs={product_limbs}"
-        );
-    }
-
-    fn sweep<Rg: Ring, E: TaskExecutor>(n: usize, cases: usize, max_limbs: usize) {
-        let mut state = 0x9e37_79b9_7f4a_7c15 ^ (n as u64) << 7;
-        for _ in 0..cases {
-            let r = next(&mut state) as usize;
-            let (cols_in, cols_out) = (1 + r % 3, 1 + (r >> 4) % 3);
-            let rows = 1 + (r >> 8) % 12;
-            let dsize = 1 + (r >> 12) % 20;
-            let a_size = (r >> 20) % (max_limbs + 6);
-            let k = 1 + (r >> 28) % max_limbs;
-            let res_size = (r >> 36) % (k + 4);
-            let product_limbs = (r >> 44) % (dsize + 2);
-            case::<Rg, E>(
-                n,
-                cols_in,
-                cols_out,
-                rows,
-                dsize,
-                a_size,
-                k,
-                res_size,
-                product_limbs,
-                &mut state,
-            );
-        }
-        // Rank-one shapes of the bootstrap kind, which the fast kernel takes.
-        for rows in [1, 3, 5, 7] {
-            for dsize in [1, 2, 4] {
-                let a_size = (dsize * rows).min(max_limbs);
-                let k = (a_size + 2).min(33);
-                case::<Rg, E>(n, 1, 2, rows, dsize, a_size, k, k - dsize + 1, dsize, &mut state);
-            }
-        }
-    }
-
-    fn all<Rg: Ring>() {
-        sweep::<Rg, SerialTaskExecutor>(8, 300, 40);
-        sweep::<Rg, RayonTaskExecutor>(64, 300, 40);
-        sweep::<Rg, RayonTaskExecutor>(1 << 12, 25, 30);
-        sweep::<Rg, RayonTaskExecutor>(1 << 16, 2, 8);
-    }
-
-    #[test]
-    fn gadget_product_matches_stock_standard() {
-        all::<Standard>();
-    }
-
-    #[test]
-    fn gadget_product_matches_stock_conjugate_invariant() {
-        all::<ConjugateInvariant>();
-    }
-}
-
 /// The instruction-level identities the build's bound checks rest on, at the ends of their input ranges:
 /// `canonical` on any u64, `fold` on any i64 and `mul` up to its signed-lane limit, with extreme twiddles.
 mod bound_extremes {
@@ -1187,4 +610,398 @@ mod bound_extremes {
             }
         }
     }
+}
+
+/// The split transform against the portable NTT at every degree it takes, on both rings: the forward residues, the
+/// forward of an embedded input, and the coefficients the inverse reconstructs.
+mod split_parity {
+    use poulpy_cpu_portable::{
+        NTT4x30Portable as P,
+        kernels::ntt4x30::{
+            NttDFTExecute, NttFromZnx64, NttToZnx128,
+            ntt::{NttTable, NttTableInv},
+            primes::Primes30,
+        },
+    };
+    use poulpy_hal::layouts::{ConjugateInvariant, Standard};
+
+    use super::super::{arithmetic_avx::Q_VEC, split};
+
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    macro_rules! check {
+        ($ring:ty) => {{
+            let mut state = 0x2545_f491_4f6c_dd1d;
+            for log_n in 3..=17 {
+                let n = 1usize << log_n;
+                if !split::supported::<$ring>(n) {
+                    continue;
+                }
+                let forward = NttTable::<Primes30, $ring>::new(n);
+                let inverse = NttTableInv::<Primes30, $ring>::new(n);
+                let mut src: Vec<i64> = (0..n).map(|_| next(&mut state) as i64).collect();
+                src[0] = i64::MIN;
+                src[n - 1] = i64::MAX;
+                let reference = |src: &[i64]| {
+                    let mut full = vec![0i64; n];
+                    let gap = n / src.len();
+                    for (i, &v) in src.iter().enumerate() {
+                        full[i * gap] = v;
+                    }
+                    let mut want = vec![0u64; 4 * n];
+                    P::ntt_from_znx64(&mut want, &full);
+                    P::ntt_dft_execute(&forward, &mut want);
+                    for (i, w) in want.iter_mut().enumerate() {
+                        *w %= Q_VEC[i % 4];
+                    }
+                    want
+                };
+                let mut have = vec![0u64; 4 * n];
+                for gap in [1usize, 2, 4, 16] {
+                    if n / gap < 1 {
+                        continue;
+                    }
+                    let small = &src[..n / gap];
+                    let want = reference(small);
+                    split::forward_ring_embedded::<$ring>(n, small, &mut have);
+                    for (i, (&h, &w)) in have.iter().zip(&want).enumerate() {
+                        assert_eq!(
+                            (h as i64).rem_euclid(Q_VEC[i % 4] as i64) as u64,
+                            w,
+                            "forward n={n} gap={gap} at {i}"
+                        );
+                    }
+                }
+                let mut residues = reference(&src);
+                let mut packed = vec![0u32; 4 * n];
+                // SAFETY: `packed` holds 4 * n words, written at stride one.
+                unsafe { split::pack(packed.as_mut_ptr(), &residues, n, 1) };
+                let mut have_inv = vec![0i128; n];
+                split::idft_limb::<$ring>(n, &mut have_inv, &packed, &mut have);
+                P::ntt_dft_execute(&inverse, &mut residues);
+                let mut want_inv = vec![0i128; n];
+                P::ntt_to_znx128(&mut want_inv, n, &residues);
+                assert!(have_inv == want_inv, "inverse n={n}");
+            }
+        }};
+    }
+
+    #[test]
+    fn split_matches_portable_standard() {
+        check!(Standard);
+    }
+
+    #[test]
+    fn split_matches_portable_conjugate_invariant() {
+        check!(ConjugateInvariant);
+    }
+}
+
+/// Both AVX backends against `NTT4x30Portable` through the HAL on random shapes, compared after the inverse transform:
+/// the three convolutions, sums of convolutions, and the gadget product.
+mod portable_parity {
+    use poulpy_core::oep::GGLWEProductDigitsStridedImpl;
+    use poulpy_cpu_portable::NTT4x30Portable as P;
+    use poulpy_hal::{api::*, layouts::*, test_suite::*};
+
+    use crate::NTT4x30Avx as A;
+    #[cfg(feature = "enable-rayon")]
+    use crate::NTT4x30AvxRayon as R;
+
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    fn below(state: &mut u64, bound: usize) -> usize {
+        (next(state) % bound as u64) as usize
+    }
+
+    /// Coefficients of up to 40 bits, a tenth of them at an end of that range.
+    fn fill(data: &mut [u8], state: &mut u64) {
+        for v in bytemuck::cast_slice_mut::<_, i64>(data) {
+            let r = next(state);
+            *v = match r % 10 {
+                0 => (1 << 40) - 1,
+                1 => -(1 << 40),
+                _ => (r as i64) >> 24,
+            };
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct Conv {
+        a_size: usize,
+        b_size: usize,
+        b_n: usize,
+        galois: i64,
+        offset: usize,
+        res_size: usize,
+        a_col: usize,
+        b_col: usize,
+        pair: (usize, usize),
+        terms: usize,
+    }
+
+    impl Conv {
+        /// Every fourth shape is a one-limb diagonal at offset zero, the dot product's fast shape.
+        fn draw(n: usize, max_limbs: usize, case: usize, state: &mut u64) -> Self {
+            let degrees: Vec<usize> = [n, n / 2, n / 8, 8].into_iter().filter(|&d| d >= 8).collect();
+            let a_size = 1 + below(state, max_limbs);
+            let diagonal = case.is_multiple_of(4);
+            let b_size = if diagonal { 1 } else { 1 + below(state, max_limbs) };
+            Self {
+                a_size,
+                b_size,
+                b_n: degrees[below(state, degrees.len())],
+                galois: [1, -1, 3, 5][below(state, 4)],
+                offset: if diagonal { 0 } else { below(state, a_size + b_size + 2) },
+                res_size: if diagonal { a_size } else { 1 + below(state, a_size + b_size) },
+                a_col: below(state, 2),
+                b_col: below(state, 2),
+                pair: (below(state, 2), below(state, 2)),
+                terms: below(state, 4),
+            }
+        }
+    }
+
+    /// The big-word result of each convolution form on backend `$be`, every column of a two-column result whose
+    /// column 1 is written.
+    macro_rules! conv_outputs {
+        ($be:ty, $ring:ty, $n:expr, $c:expr, $ha:expr, $hb:expr, $hf:expr, $hr:expr) => {{
+            let (n, c): (usize, Conv) = ($n, $c);
+            let m = Module::<$be>::new(n as u64);
+            let (xa, xb, xf, xr) = (
+                upload_vec_znx::<$be, $ring>($ha),
+                upload_vec_znx::<$be, $ring>($hb),
+                upload_vec_znx::<$be, $ring>($hf),
+                upload_vec_znx::<$be, $ring>($hr),
+            );
+            let limbs = c.a_size.max(c.b_size).max(c.res_size);
+            let bytes = [
+                CnvOps::<$be, $ring>::cnv_pvec_left_prepare_tmp_bytes(&m, limbs, limbs),
+                CnvOps::<$be, $ring>::cnv_pvec_right_prepare_tmp_bytes(&m, limbs, limbs),
+                CnvOps::<$be, $ring>::cnv_apply_dft_tmp_bytes(&m, c.offset, c.res_size, c.a_size, limbs),
+                CnvOps::<$be, $ring>::cnv_pairwise_apply_dft_tmp_bytes(&m, c.offset, c.res_size, c.a_size, limbs),
+                CnvOps::<$be, $ring>::cnv_apply_dft_sum_tmp_bytes(&m, c.offset, c.res_size, c.a_size, limbs),
+                m.vec_znx_idft_apply_tmp_bytes(),
+            ]
+            .into_iter()
+            .max()
+            .unwrap();
+            let mut scratch = ScratchOwned::<$be>::alloc(bytes);
+            let mut l: CnvPVecLOwned<$be, $ring> = m.cnv_pvec_left_alloc(n, 2, c.a_size, PrepareHint::Reuse);
+            let mut r: CnvPVecROwned<$be, $ring> = m.cnv_pvec_right_alloc(c.b_n, 2, c.b_size, PrepareHint::Reuse);
+            let mut f: CnvPVecROwned<$be, $ring> = m.cnv_pvec_right_alloc(n, 2, c.a_size, PrepareHint::Reuse);
+            m.cnv_pvec_left_prepare(&mut l.to_backend_mut(), &vec_znx_backend_ref::<$be, $ring>(&xa), &mut scratch.arena());
+            m.cnv_pvec_right_prepare(&mut r.to_backend_mut(), &vec_znx_backend_ref::<$be, $ring>(&xb), &mut scratch.arena());
+            m.cnv_pvec_right_prepare(&mut f.to_backend_mut(), &vec_znx_backend_ref::<$be, $ring>(&xf), &mut scratch.arena());
+            let mut outputs = Vec::new();
+            for form in 0..4 {
+                let mut res: VecZnxDftOwned<$be, $ring> = m.vec_znx_dft_alloc(n, 2, c.res_size);
+                for col in 0..2 {
+                    m.vec_znx_dft_apply(1, 0, &mut res.to_backend_mut(), col, &vec_znx_backend_ref::<$be, $ring>(&xr), col);
+                }
+                let (lr, rr, fr) = (l.to_backend_ref(), r.to_backend_ref(), f.to_backend_ref());
+                match form {
+                    0 => m.cnv_apply_dft(c.offset, &mut res.to_backend_mut(), 1, &lr, c.a_col, &rr, c.b_col, c.galois, &mut scratch.arena()),
+                    1 => m.cnv_apply_dft_add(c.offset, &mut res.to_backend_mut(), 1, &lr, c.a_col, &rr, c.b_col, c.galois, &mut scratch.arena()),
+                    2 => m.cnv_pairwise_apply_dft(c.offset, &mut res.to_backend_mut(), 1, &lr, &fr, c.pair.0, c.pair.1, &mut scratch.arena()),
+                    _ => {
+                        let all = [
+                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: c.b_col, b_galois: c.galois },
+                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: 1 - c.a_col, b: f.to_backend_ref(), b_col: c.b_col, b_galois: 1 },
+                            CnvDftAccTerm { a: l.to_backend_ref(), a_col: c.a_col, b: r.to_backend_ref(), b_col: 1 - c.b_col, b_galois: -1 },
+                        ];
+                        let terms = if c.offset == 0 && c.b_size == 1 && c.res_size == c.a_size { &all[..1 + c.terms % 3] } else { &all[..c.terms] };
+                        m.cnv_apply_dft_sum(c.offset, &mut res.to_backend_mut(), 1, terms, &mut scratch.arena())
+                    }
+                }
+                let mut big: VecZnxBigOwned<$be, $ring> = m.vec_znx_big_alloc(n, 2, c.res_size);
+                for col in 0..2 {
+                    m.vec_znx_idft_apply(&mut big.to_backend_mut(), col, &res.to_backend_ref(), col, &mut scratch.arena());
+                }
+                outputs.push(big.data().as_ref().to_vec());
+            }
+            outputs
+        }};
+    }
+
+    macro_rules! conv_sweep {
+        ($ring:ty, $n:expr, $cases:expr, $max_limbs:expr) => {{
+            let (n, cases, max_limbs): (usize, usize, usize) = ($n, $cases, $max_limbs);
+            let m = Module::<P>::new(n as u64);
+            let mut state = 0x9e37_79b9_7f4a_7c15 ^ n as u64;
+            for case in 0..cases {
+                let c = Conv::draw(n, max_limbs, case, &mut state);
+                let host = |degree: usize, size: usize, state: &mut u64| {
+                    let mut h = download_vec_znx::<P, $ring>(&m.vec_znx_alloc(degree, 2, size));
+                    fill(h.data_mut().as_mut(), state);
+                    h
+                };
+                let (ha, hb, hf, hr) = (
+                    host(n, c.a_size, &mut state),
+                    host(c.b_n, c.b_size, &mut state),
+                    host(n, c.a_size, &mut state),
+                    host(n, c.res_size, &mut state),
+                );
+                let want = conv_outputs!(P, $ring, n, c, &ha, &hb, &hf, &hr);
+                let have = conv_outputs!(A, $ring, n, c, &ha, &hb, &hf, &hr);
+                for (form, (h, w)) in have.iter().zip(&want).enumerate() {
+                    assert!(h == w, "convolution form {form} n={n} case={case} {c:?}");
+                }
+                #[cfg(feature = "enable-rayon")]
+                {
+                    let have = conv_outputs!(R, $ring, n, c, &ha, &hb, &hf, &hr);
+                    for (form, (h, w)) in have.iter().zip(&want).enumerate() {
+                        assert!(h == w, "rayon convolution form {form} n={n} case={case} {c:?}");
+                    }
+                }
+            }
+        }};
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct Gadget {
+        rows: usize,
+        cols_in: usize,
+        cols_out: usize,
+        key: usize,
+        dsize: usize,
+        a_size: usize,
+        res_size: usize,
+        product_limbs: usize,
+    }
+
+    impl Gadget {
+        /// Every third shape is a rank-one key of 1, 3, 5 or 7 rows, the fast kernel's shape.
+        fn draw(max_rows: usize, max_limbs: usize, case: usize, state: &mut u64) -> Self {
+            let fast = case.is_multiple_of(3);
+            let rows = if fast {
+                [1, 3, 5, 7][below(state, 4)].min(max_rows)
+            } else {
+                1 + below(state, max_rows)
+            };
+            let dsize = if fast {
+                1 + below(state, (32 / rows).min(16))
+            } else {
+                1 + below(state, 20)
+            };
+            let key = if fast {
+                dsize + below(state, max_limbs.min(33) - dsize.min(max_limbs.min(33)) + 1)
+            } else {
+                1 + below(state, max_limbs)
+            };
+            let key = key.max(1);
+            Self {
+                rows,
+                cols_in: if fast { 1 } else { 1 + below(state, 3) },
+                cols_out: if fast { 2 } else { 1 + below(state, 3) },
+                key,
+                dsize,
+                a_size: 1 + below(state, (rows * dsize + 2).min(max_limbs)),
+                res_size: 1 + below(state, key),
+                product_limbs: below(state, dsize + 1),
+            }
+        }
+    }
+
+    /// The big-word result of the gadget product on backend `$be`, from a result first set to the transform of `$hr`.
+    macro_rules! gadget_output {
+        ($be:ty, $ring:ty, $n:expr, $g:expr, $ha:expr, $hm:expr, $hr:expr) => {{
+            let (n, g): (usize, Gadget) = ($n, $g);
+            let m = Module::<$be>::new(n as u64);
+            let (xa, xm, xr) = (upload_vec_znx::<$be, $ring>($ha), upload_mat_znx::<$be, $ring>($hm), upload_vec_znx::<$be, $ring>($hr));
+            let bytes = [
+                m.vmp_pmat_prepare_tmp_bytes(g.rows, g.cols_in, g.cols_out, g.key),
+                <$be as GGLWEProductDigitsStridedImpl<$ring>>::gglwe_product_digits_strided_tmp_bytes(
+                    &m, g.res_size, g.cols_in, g.a_size, g.dsize, g.rows, g.cols_in, g.cols_out, g.key,
+                ),
+                m.vec_znx_idft_apply_tmp_bytes(),
+            ]
+            .into_iter()
+            .max()
+            .unwrap();
+            let mut scratch = ScratchOwned::<$be>::alloc(bytes);
+            let mut pmat: VmpPMatOwned<$be, $ring> = m.vmp_pmat_alloc(n, g.rows, g.cols_in, g.cols_out, g.key, PrepareHint::Reuse);
+            m.vmp_pmat_prepare(&mut pmat.to_backend_mut(), &MatZnxToBackendRef::<$be, $ring>::to_backend_ref(&xm), &mut scratch.arena());
+            let mut a: VecZnxDftOwned<$be, $ring> = m.vec_znx_dft_alloc(n, g.cols_in, g.a_size);
+            for col in 0..g.cols_in {
+                m.vec_znx_dft_apply(1, 0, &mut a.to_backend_mut(), col, &vec_znx_backend_ref::<$be, $ring>(&xa), col);
+            }
+            let mut res: VecZnxDftOwned<$be, $ring> = m.vec_znx_dft_alloc(n, g.cols_out, g.res_size);
+            for col in 0..g.cols_out {
+                m.vec_znx_dft_apply(1, 0, &mut res.to_backend_mut(), col, &vec_znx_backend_ref::<$be, $ring>(&xr), col);
+            }
+            <$be as GGLWEProductDigitsStridedImpl<$ring>>::gglwe_product_digits_strided(
+                &m,
+                &mut res.to_backend_mut(),
+                &a.to_backend_ref(),
+                g.dsize,
+                g.product_limbs,
+                &pmat.to_backend_ref(),
+                &mut scratch.arena(),
+            );
+            let mut big: VecZnxBigOwned<$be, $ring> = m.vec_znx_big_alloc(n, g.cols_out, g.res_size);
+            for col in 0..g.cols_out {
+                m.vec_znx_idft_apply(&mut big.to_backend_mut(), col, &res.to_backend_ref(), col, &mut scratch.arena());
+            }
+            big.data().as_ref().to_vec()
+        }};
+    }
+
+    macro_rules! gadget_sweep {
+        ($ring:ty, $n:expr, $cases:expr, $max_rows:expr, $max_limbs:expr) => {{
+            let (n, cases): (usize, usize) = ($n, $cases);
+            let m = Module::<P>::new(n as u64);
+            let mut state = 0x6a09_e667_f3bc_c909 ^ n as u64;
+            for case in 0..cases {
+                let g = Gadget::draw($max_rows, $max_limbs, case, &mut state);
+                let mut ha = download_vec_znx::<P, $ring>(&m.vec_znx_alloc(n, g.cols_in, g.a_size));
+                fill(ha.data_mut().as_mut(), &mut state);
+                let mut hm = download_mat_znx::<P, $ring>(&m.mat_znx_alloc(n, g.rows, g.cols_in, g.cols_out, g.key));
+                fill(hm.data_mut().as_mut(), &mut state);
+                let mut hr = download_vec_znx::<P, $ring>(&m.vec_znx_alloc(n, g.cols_out, g.res_size));
+                fill(hr.data_mut().as_mut(), &mut state);
+                let want = gadget_output!(P, $ring, n, g, &ha, &hm, &hr);
+                assert!(gadget_output!(A, $ring, n, g, &ha, &hm, &hr) == want, "gadget product n={n} case={case} {g:?}");
+                #[cfg(feature = "enable-rayon")]
+                assert!(gadget_output!(R, $ring, n, g, &ha, &hm, &hr) == want, "rayon gadget product n={n} case={case} {g:?}");
+            }
+        }};
+    }
+
+    macro_rules! sweeps {
+        ($conv:ident, $gadget:ident, $ring:ty) => {
+            #[test]
+            fn $conv() {
+                conv_sweep!($ring, 8, 300, 40);
+                conv_sweep!($ring, 64, 120, 40);
+                conv_sweep!($ring, 1 << 12, 24, 20);
+                conv_sweep!($ring, 1 << 16, 4, 6);
+            }
+
+            #[test]
+            fn $gadget() {
+                gadget_sweep!($ring, 8, 300, 12, 40);
+                gadget_sweep!($ring, 64, 120, 12, 40);
+                gadget_sweep!($ring, 1 << 12, 24, 5, 12);
+                gadget_sweep!($ring, 1 << 16, 4, 3, 6);
+            }
+        };
+    }
+
+    sweeps!(convolutions_standard, gadget_product_standard, Standard);
+    sweeps!(
+        convolutions_conjugate_invariant,
+        gadget_product_conjugate_invariant,
+        ConjugateInvariant
+    );
 }

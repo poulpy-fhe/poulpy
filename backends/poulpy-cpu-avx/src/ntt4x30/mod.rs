@@ -25,7 +25,6 @@ mod conjugate_invariant;
 pub(crate) mod convolution;
 pub(crate) mod mat_vec_avx;
 mod module;
-pub(crate) mod ntt;
 mod prim;
 #[cfg(feature = "enable-rayon")]
 mod rayon;

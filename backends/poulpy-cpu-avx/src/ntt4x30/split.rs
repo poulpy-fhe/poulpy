@@ -63,7 +63,7 @@ impl Plan {
     }
 }
 /// The degrees the split transform takes on ring `R`: powers of two from 8, the packed group,
-/// to the largest degree a module and the stock transform take.
+/// to the largest degree a module takes.
 pub(super) fn supported<R: poulpy_hal::layouts::Ring>(n: usize) -> bool {
     use poulpy_cpu_portable::kernels::ntt4x30::ntt::max_ntt_degree_portable;
     let max = max_ntt_degree_portable::<Primes30, R>().min(poulpy_hal::layouts::MAX_RING_DEGREE as usize);
@@ -411,6 +411,11 @@ pub(super) fn reconstruct(tmp: &[u64], dst: &mut [i128]) {
 }
 
 pub(super) fn forward_ring<R: poulpy_hal::layouts::Ring>(src: &[i64], tmp: &mut [u64]) {
+    assert!(
+        supported::<R>(src.len()),
+        "split transform: degree {} out of range",
+        src.len()
+    );
     if R::WIRE_TAG == 1 {
         forward::<true, 1024>(src, tmp)
     } else {
@@ -418,6 +423,11 @@ pub(super) fn forward_ring<R: poulpy_hal::layouts::Ring>(src: &[i64], tmp: &mut 
     }
 }
 pub(super) fn inverse_ring<R: poulpy_hal::layouts::Ring>(src: &[u32], tmp: &mut [u64]) {
+    assert!(
+        supported::<R>(src.len() / 4),
+        "split transform: degree {} out of range",
+        src.len() / 4
+    );
     if R::WIRE_TAG == 1 {
         inverse::<true, 1024>(src, tmp)
     } else {
@@ -425,45 +435,52 @@ pub(super) fn inverse_ring<R: poulpy_hal::layouts::Ring>(src: &[u32], tmp: &mut 
     }
 }
 
-/// The packed forward transform of a full limb, as `vec_znx_dft::dft_limb` writes it. False on a
-/// degree [`supported`] rejects, or a source of another degree, which the caller transforms.
-pub(super) fn try_dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64]) -> bool {
-    if !supported::<R>(n) || src.len() != n {
-        return false;
-    }
-    assert!(dst.len() >= 4 * n);
-    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| {
-        forward_ring::<R>(src, tmp);
-        // SAFETY: `dst` holds 4*n words, written at stride one.
-        unsafe { pack(dst.as_mut_ptr(), tmp, n, 1) };
-    });
-    true
+/// The packed forward transform of a limb, as a `VecZnxDft` stores it. A smaller-degree `src` is read
+/// at degree `n`.
+pub(super) fn dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64]) {
+    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| dft_limb_with::<R>(n, dst, src, tmp));
 }
 
-/// The inverse transform of a packed limb, as `vec_znx_dft::idft_limb` writes it.
-pub(super) fn try_idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) -> bool {
-    if !supported::<R>(n) {
-        return false;
+/// [`dft_limb`] through the caller's `tmp` of `4 * n` words.
+pub(super) fn dft_limb_with<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
+    assert!(dst.len() >= 4 * n);
+    forward_ring_embedded::<R>(n, src, tmp);
+    // SAFETY: `dst` holds 4*n words, written at stride one.
+    unsafe { pack(dst.as_mut_ptr(), tmp, n, 1) };
+}
+
+/// The forward transform of a limb as canonical residues, one `u64` each, coefficient-major with the four
+/// primes adjacent. A smaller-degree `src` is read at degree `n`.
+pub(super) fn dft_limb_canonical<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u64], src: &[i64]) {
+    assert!(dst.len() >= 4 * n);
+    forward_ring_embedded::<R>(n, src, dst);
+    // SAFETY: `dst` holds n vectors of four lanes, each within the forward bound.
+    unsafe {
+        let q = load(&Q_VEC);
+        let bias = _mm256_slli_epi64::<33>(q);
+        let x = dst.as_mut_ptr().cast::<V>();
+        for j in 0..n {
+            let v = add(_mm256_loadu_si256(x.add(j)), bias);
+            _mm256_storeu_si256(x.add(j), super::center::canonical(v, q, load(&BARRETT_MU), load(&POW32)));
+        }
     }
+}
+
+/// The inverse transform of a packed limb into `n` coefficients.
+pub(super) fn idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
     assert_eq!(src.len(), 4 * n);
     inverse_ring::<R>(src, tmp);
     reconstruct(tmp, &mut dst[..n]);
-    true
 }
 
-/// [`try_idft_limb`] in place, as `vec_znx_dft::idft_compact_limb` writes it.
-pub(super) fn try_idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot: &mut [u32], tmp: &mut [u64]) -> bool {
-    if !supported::<R>(n) {
-        return false;
-    }
+/// [`idft_limb`] in place: the limb's storage receives its `n` coefficients as `i128`.
+pub(super) fn idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot: &mut [u32], tmp: &mut [u64]) {
     assert_eq!(slot.len(), 4 * n);
     inverse_ring::<R>(slot, tmp);
     reconstruct(tmp, bytemuck::cast_slice_mut(slot));
-    true
 }
 
-/// [`forward_ring`] of `src` read at degree `n` under `X -> X^(n / src.len())`, as the stock
-/// transform embeds a smaller-degree input.
+/// [`forward_ring`] of `src` read at degree `n` under `X -> X^(n / src.len())`.
 pub(super) fn forward_ring_embedded<R: poulpy_hal::layouts::Ring>(n: usize, src: &[i64], tmp: &mut [u64]) {
     if src.len() == n {
         return forward_ring::<R>(src, tmp);

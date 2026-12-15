@@ -1,5 +1,5 @@
 //! Convolutions and sums of convolutions that reduce each output once. All inputs are in the
-//! stock packed AVX layout, and every output equals the stock convolution's.
+//! packed AVX layout, and every output equals the reference convolution's.
 use super::{
     arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, cond_sub},
     center::{CENTERED_TERMS, LAZY, canonical},
@@ -31,23 +31,19 @@ unsafe fn pack(x: V, y: V) -> V {
 }
 /// `cnv_apply_dft_sum`: one-limb diagonals of the result's width at offset 0, four at most, take
 /// [`diag`]; every other sum takes [`sum`]. Each right operand is read through [`right_read_ntt`],
-/// as the stock convolution reads it. False only for a left operand of another degree, which the
-/// stock sum refuses.
+/// as a convolution reads it.
 pub(crate) fn cnv_apply_dft_sum<Rg: Ring, BE, E: TaskExecutor>(
     offset: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     col: usize,
     terms: &[CnvDftAccTerm<'_, BE, Rg>],
-) -> bool
-where
+) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
     let (n, o, cols) = (res.n(), res.size(), res.cols());
-    if !n.is_multiple_of(8) || terms.iter().any(|t| t.a.n() != n) {
-        return false;
-    }
+    assert!(n.is_multiple_of(8));
     check_cnv_dft_terms::<BE, Rg>(n, terms);
     assert!(col < cols, "convolution: result column out of range");
     let reads: Vec<RightRead> = terms
@@ -79,7 +75,7 @@ where
         assert!(buf.len() >= 4 * n * cols * o);
         // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
         unsafe { sum::<E, false, false>(n, SendPtr::new(buf.as_mut_ptr()), cols, col, o, offset, &parts) };
-        return true;
+        return;
     }
     let mut inputs = [(&[][..], &[][..]); 4];
     let mut lanes = [[[0u8; 8]; 8]; 4];
@@ -109,7 +105,6 @@ where
             _ => diag::<1>(n, o, cols, col, ptr, g, &inputs, &at),
         }
     });
-    true
 }
 
 /// One term of a sum of convolutions: `a[a0] (+ a[a1])` against `b[b0] (+ b[b1])`, columns of
@@ -157,7 +152,7 @@ impl<'a> Term<'a> {
 
 /// Limb `k` of `res[res_col]` gets `Σ_t a_t ⊛ b_t` at limb `k`, plus its old value with `ACC`, and 0 past
 /// every term's product. With `PAIR` each operand is the sum of its two columns. Limbs, offsets and
-/// zeroed limbs follow the stock convolution term by term.
+/// zeroed limbs follow the reference convolution term by term.
 ///
 /// # Safety
 /// `res` holds `res_cols * res_size` limbs of `4 * n` words and no other thread writes them.
@@ -382,8 +377,7 @@ pub(super) fn dense<E: TaskExecutor, const PAIR: bool>(
 /// `cnv_apply_dft` (`a[i]` against `b[u]`), `cnv_apply_dft_add` with `ACC`, and with `PAIR`
 /// `cnv_pairwise_apply_dft` (`a[i] + a[j]` against `b[u] + b[v]`). A full-degree right operand without a
 /// Galois element, of 32 limbs at most on each side and a result within the product, takes [`dense`];
-/// every other shape takes [`sum`]. False only for a left operand of another degree, which the stock
-/// convolution refuses.
+/// every other shape takes [`sum`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn convolve<Rg: Ring, BE, E: TaskExecutor, const PAIR: bool, const ACC: bool>(
     m: &Module<BE>,
@@ -397,16 +391,14 @@ pub(crate) fn convolve<Rg: Ring, BE, E: TaskExecutor, const PAIR: bool, const AC
     u: usize,
     v: usize,
     b_galois: i64,
-) -> bool
-where
+) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
     let (n, o, cols, al, bl) = (res.n(), res.size(), res.cols(), a.size(), b.size());
-    if !n.is_multiple_of(8) || a.n() != n {
-        return false;
-    }
+    assert!(n.is_multiple_of(8));
+    assert_eq!(a.n(), n, "a.n():{} != res.n():{n}", a.n());
     check_degree::<BE>(m.n(), n);
     let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
     assert!(col < cols, "convolution: result column out of range");
@@ -435,7 +427,7 @@ where
             bl,
             cast_slice_mut(res.raw_mut()),
         );
-        return true;
+        return;
     }
     let term = Term::new(n, a.raw(), al, i, j, b.raw(), b.n(), bl, u, v, read);
     let buf = cast_slice_mut::<_, u32>(res.raw_mut());
@@ -452,5 +444,4 @@ where
             std::slice::from_ref(&term),
         )
     };
-    true
 }

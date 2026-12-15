@@ -3,7 +3,7 @@ use core::arch::x86_64::{
     __m256i, _mm256_castsi256_si128, _mm256_cvtepu32_epi64, _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_mul_epu32,
     _mm256_storeu_si256,
 };
-use poulpy_cpu_portable::kernels::ntt4x30::{NttDFTExecute, NttFromZnx64, vec_znx_dft::NttModuleHandle};
+use poulpy_cpu_portable::kernels::ntt4x30::NttDFTExecute;
 use poulpy_cpu_portable::kernels::ntt4x30::{
     ntt::{NttTable, NttTableInv},
     primes::Primes30,
@@ -17,7 +17,7 @@ use poulpy_hal::layouts::{
 use super::{
     NTT4x30Avx,
     arithmetic_avx::{BARRETT_MU, Q_VEC, barrett_reduce},
-    vec_znx_dft::{check_operand, dft_limb_wide, pack_limb_q120, pack_two_q120, packed_limb, packed_limb_mut},
+    vec_znx_dft::{check_operand, pack_two_q120, packed_limb, packed_limb_mut},
 };
 
 #[target_feature(enable = "avx2")]
@@ -83,12 +83,7 @@ pub(crate) fn svp_ppol_prepare<R: Ring>(
     check_degree::<NTT4x30Avx>(module.n(), n);
     assert!(a.n() == n, "svp_ppol_prepare: a.n() != res.n()");
     let data: &mut [u32] = cast_slice_mut(res.data_mut());
-    // The q120 form takes twice the destination limb, and `svp_ppol_prepare` has no scratch.
-    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| {
-        NTT4x30Avx::ntt_from_znx64(tmp, a.at(a_col, 0));
-        NTT4x30Avx::ntt_dft_execute(NttModuleHandle::<R>::get_ntt_table_for(module, n), tmp);
-        unsafe { pack_limb_q120(n, &mut data[4 * n * res_col..][..4 * n], tmp) };
-    });
+    super::split::dft_limb::<R>(n, &mut data[4 * n * res_col..][..4 * n], a.at(a_col, 0));
 }
 
 pub(crate) fn svp_ppol_copy<R: Ring>(
@@ -146,11 +141,8 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, res_cols, res_col, limb);
         if limb < min_size {
-            dft_limb_wide(module, n, tmp, b.at(b_col, limb));
-            unsafe {
-                pack_limb_q120(n, dst, tmp);
-                mul_packed_limb_assign(n, dst, factor);
-            }
+            super::split::dft_limb_with::<R>(n, dst, b.at(b_col, limb), tmp);
+            unsafe { mul_packed_limb_assign(n, dst, factor) };
         } else {
             dst.fill(0);
         }

@@ -49,35 +49,13 @@ where
         pmat: &VmpPMatBackendRef<'_, Self, Rg>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if super::ntt4x30::center::try_gadget_product::<poulpy_hal::execution::SerialTaskExecutor, Rg, Self>(
+        let _ = (module, scratch);
+        super::ntt4x30::center::gadget_product::<poulpy_hal::execution::SerialTaskExecutor, Rg, Self>(
             res,
             a,
             dsize,
             product_limbs,
             pmat,
-        ) {
-            return;
-        }
-        let bytes = Self::gglwe_product_digits_strided_tmp_bytes(
-            module,
-            res.size(),
-            a.cols(),
-            a.size(),
-            dsize,
-            pmat.rows(),
-            pmat.cols_in(),
-            pmat.cols_out(),
-            pmat.size(),
-        );
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), bytes / std::mem::size_of::<u64>());
-        super::ntt4x30::vmp::vmp_apply_dft_to_dft_digits_strided_avx::<_, poulpy_hal::execution::SerialTaskExecutor>(
-            module,
-            res,
-            a,
-            dsize,
-            product_limbs,
-            pmat,
-            tmp,
         );
     }
 
