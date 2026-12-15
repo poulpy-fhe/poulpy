@@ -31,9 +31,9 @@ mod drivers {
         },
     };
 
-    use super::{NTT4x30Avx, convolution, vec_znx_dft};
-    use super::super::{dot,split};
     pub(super) use super::super::dot::diagonal;
+    use super::super::{dot, split};
+    use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
     pub(super) use super::vec_znx_dft::{
@@ -61,7 +61,11 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if let Some(s)=src && split::try_dft_limb::<R>(n,dst,s) {return}
+        if let Some(s) = src
+            && split::try_dft_limb::<R>(n, dst, s)
+        {
+            return;
+        }
         vec_znx_dft::dft_limb(module, n, dst, src)
     }
 
@@ -76,7 +80,9 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if split::try_idft_limb::<R>(n,dst,src,tmp) {return}
+        if split::try_idft_limb::<R>(n, dst, src, tmp) {
+            return;
+        }
         vec_znx_dft::idft_limb(module, n, dst, src, tmp)
     }
 
@@ -90,7 +96,9 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        if split::try_idft_limb_compact::<R>(n,slot,tmp) {return}
+        if split::try_idft_limb_compact::<R>(n, slot, tmp) {
+            return;
+        }
         vec_znx_dft::idft_compact_limb(module, n, slot, tmp)
     }
 
@@ -159,7 +167,10 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if b_galois==1 && dot::try_dense::<R,BE,E,false>(module,cnv_offset,res,res_col,a,a_col,a_col,b,b_col,b_col) {return;}
+        if b_galois == 1 && dot::try_dense::<R, BE, E, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col)
+        {
+            return;
+        }
         unsafe {
             convolution::cnv_apply_dft::<BE, E, R>(
                 module,
@@ -223,7 +234,9 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if i!=j && dot::try_dense::<R,BE,E,true>(module,cnv_offset,res,res_col,a,i,j,b,i,j) {return;}
+        if i != j && dot::try_dense::<R, BE, E, true>(module, cnv_offset, res, res_col, a, i, j, b, i, j) {
+            return;
+        }
         unsafe {
             convolution::cnv_pairwise_apply_dft::<BE, E, R>(module, base.get_bbc_meta(), cnv_offset, res, res_col, a, b, i, j)
         }
@@ -290,7 +303,9 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                if super::center::try_gadget_product::<RayonTaskExecutor,$ring,Self>(res,a,dsize,product_limbs,pmat) {return;}
+                if super::center::try_gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat) {
+                    return;
+                }
                 let metadata_bytes = 4 * dsize * size_of::<u64>();
                 let per_worker =
                     vmp::vmp_apply_digits_strided_tmp_bytes_avx(a.cols(), a.size(), dsize, pmat.rows(), pmat.cols_in(), 1)

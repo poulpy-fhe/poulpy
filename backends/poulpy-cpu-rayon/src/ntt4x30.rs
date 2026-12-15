@@ -201,11 +201,17 @@ pub trait PackedNtt4x30Base<Rg: Ring = Standard>: PackedWord + HalVecZnxDftImpl<
 
     /// Optional fused diagonal product. Return false to select the generic implementation.
     fn try_diagonal<BE: PackedWord, E: TaskExecutor>(
-        _offset:usize,_res:&mut VecZnxDftBackendMut<'_,BE,Rg>,_col:usize,_terms:&[CnvDftAccTerm<'_,BE,Rg>]
-    )->bool where
+        _offset: usize,
+        _res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        _col: usize,
+        _terms: &[CnvDftAccTerm<'_, BE, Rg>],
+    ) -> bool
+    where
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
-    { false }
+    {
+        false
+    }
 
     /// `res[res_col] = sum of a_t (x) sigma_{b_galois_t}(b_t)` over `terms`.
     ///

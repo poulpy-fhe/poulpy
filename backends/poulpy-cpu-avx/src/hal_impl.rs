@@ -462,7 +462,10 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        if i != j && super::ntt4x30::dot::try_dense::<Rg, Self, SerialTaskExecutor, true>(module, cnv_offset, res, res_col, a, i, j, b, i, j)
+        if i != j
+            && super::ntt4x30::dot::try_dense::<Rg, Self, SerialTaskExecutor, true>(
+                module, cnv_offset, res, res_col, a, i, j, b, i, j,
+            )
         {
             return;
         }

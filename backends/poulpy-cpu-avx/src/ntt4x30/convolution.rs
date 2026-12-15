@@ -247,9 +247,9 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
                 if split {
-                    super::split::forward_ring::<Rg>(a.at(col,limb),tmp);
-                    for (dst,row) in dst_l.into_iter().chain(dst_r) {
-                        super::split::pack(dst.add(32*row),tmp,n,size);
+                    super::split::forward_ring::<Rg>(a.at(col, limb), tmp);
+                    for (dst, row) in dst_l.into_iter().chain(dst_r) {
+                        super::split::pack(dst.add(32 * row), tmp, n, size);
                     }
                     return;
                 }

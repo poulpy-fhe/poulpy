@@ -2,54 +2,60 @@
 //! represent the same coefficient for the pin's four different primes.
 //! Each radix-four block uses three root table entries independent of
 //! coefficient position within its quarters.
+use super::arithmetic_avx::{BARRETT_MU, POW32, Q_VEC};
 use core::arch::x86_64::*;
+use poulpy_cpu_portable::kernels::ntt4x30::{
+    ntt::modq_pow_portable,
+    primes::{PrimeSet, Primes30},
+};
 use std::sync::OnceLock;
-use poulpy_cpu_portable::kernels::ntt4x30::{ntt::modq_pow_portable,primes::{PrimeSet,Primes30}};
-use super::arithmetic_avx::{Q_VEC,POW32, BARRETT_MU};
-type V=__m256i;
-type W=[u64;4];
+type V = __m256i;
+type W = [u64; 4];
 
-pub(super) struct Plan{
-    root:Vec<W>,
-    inv:Vec<W>,
-    scale:W,
-    i:W,
-    basis:Vec<W>,
-    undo:Vec<W>
+pub(super) struct Plan {
+    root: Vec<W>,
+    inv: Vec<W>,
+    scale: W,
+    i: W,
+    basis: Vec<W>,
+    undo: Vec<W>,
 }
-fn twiddle(r:u64,q:u64)->u64 {
-    let center=|v:u64|if v>q/2{v as i64-q as i64}else{v as i64};
-    center(r) as u32 as u64 | ((center((r<<32)%q) as u64)<<32)
+fn twiddle(r: u64, q: u64) -> u64 {
+    let center = |v: u64| if v > q / 2 { v as i64 - q as i64 } else { v as i64 };
+    center(r) as u32 as u64 | ((center((r << 32) % q) as u64) << 32)
 }
 impl Plan {
-    fn new(n:usize)->Self{
+    fn new(n: usize) -> Self {
         assert!(supported(n));
-        let mut p=Self{
-            root:vec![[0;4];n],inv:vec![[0;4];n],scale:[0;4],i:[0;4],
-            basis:vec![[0;4];n],undo:vec![[0;4];n]
+        let mut p = Self {
+            root: vec![[0; 4]; n],
+            inv: vec![[0; 4]; n],
+            scale: [0; 4],
+            i: [0; 4],
+            basis: vec![[0; 4]; n],
+            undo: vec![[0; 4]; n],
         };
-        for l in 0..4 {
-            let q=Q_VEC[l];
-            let pow=|x:u32,k:i64|modq_pow_portable(x,k,q as u32) as u64;
-            let order=1i64 << Primes30::MAX_LOG_N;
-            let omega=Primes30::OMEGA[l];
-            let w=pow(omega,order/n as i64);
-            let wi=pow(omega,-(order/n as i64));
-            let alpha_inv=pow(omega,-(order/2/n as i64));
-            let ni=pow(n as u32,q as i64-2)*super::arithmetic_avx::CRT_VEC[l]%q;
-            let ni2=ni*q.div_ceil(2)%q;
-            p.i[l]=twiddle(pow(omega,order/2),q);
-            p.scale[l]=twiddle(ni,q);
-            let (mut f,mut g,mut a)=(1,1,1);
+        for (l, &q) in Q_VEC.iter().enumerate() {
+            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
+            let order = 1i64 << Primes30::MAX_LOG_N;
+            let omega = Primes30::OMEGA[l];
+            let w = pow(omega, order / n as i64);
+            let wi = pow(omega, -(order / n as i64));
+            let alpha_inv = pow(omega, -(order / 2 / n as i64));
+            let ni = pow(n as u32, q as i64 - 2) * super::arithmetic_avx::CRT_VEC[l] % q;
+            let ni2 = ni * q.div_ceil(2) % q;
+            p.i[l] = twiddle(pow(omega, order / 2), q);
+            p.scale[l] = twiddle(ni, q);
+            let (mut f, mut g, mut a) = (1, 1, 1);
             for j in 0..n {
-                let b=j.reverse_bits()>>(usize::BITS-n.trailing_zeros());
-                p.root[b][l]=twiddle(f,q);
-                p.inv[b][l]=twiddle(g,q);
-                p.basis[j][l]=twiddle(a,q);
-                p.undo[j][l]=twiddle(a*ni2%q,q);
-                f=f*w%q;
-                g=g*wi%q;
-                a=a*alpha_inv%q;
+                let b = j.reverse_bits() >> (usize::BITS - n.trailing_zeros());
+                p.root[b][l] = twiddle(f, q);
+                p.inv[b][l] = twiddle(g, q);
+                p.basis[j][l] = twiddle(a, q);
+                p.undo[j][l] = twiddle(a * ni2 % q, q);
+                f = f * w % q;
+                g = g * wi % q;
+                a = a * alpha_inv % q;
             }
         }
         p
@@ -57,106 +63,119 @@ impl Plan {
 }
 /// The degrees the split transform takes: powers of two from 8, the packed group, to 2^17,
 /// the largest whose conjugate-invariant twist has a root in the primes.
-pub(super) fn supported(n:usize)->bool{
-    n.is_power_of_two() && (8..=1<<(Primes30::MAX_LOG_N-1)).contains(&n)
+pub(super) fn supported(n: usize) -> bool {
+    n.is_power_of_two() && (8..=1 << (Primes30::MAX_LOG_N - 1)).contains(&n)
 }
-pub(super) fn plan(n:usize)-> &'static Plan {
-    static PLANS:[OnceLock<Plan>;usize::BITS as usize]=[const {OnceLock::new()};usize::BITS as usize];
+pub(super) fn plan(n: usize) -> &'static Plan {
+    static PLANS: [OnceLock<Plan>; usize::BITS as usize] = [const { OnceLock::new() }; usize::BITS as usize];
     assert!(supported(n));
-    PLANS[n.trailing_zeros() as usize].get_or_init(||Plan::new(n))
+    PLANS[n.trailing_zeros() as usize].get_or_init(|| Plan::new(n))
 }
 #[inline(always)]
-unsafe fn load(x:*const W)->V{unsafe{_mm256_loadu_si256(x.cast())}}
+unsafe fn load(x: *const W) -> V {
+    unsafe { _mm256_loadu_si256(x.cast()) }
+}
 #[inline(always)]
-unsafe fn add(x:V,y:V)->V{unsafe{_mm256_add_epi64(x,y)}}
+unsafe fn add(x: V, y: V) -> V {
+    unsafe { _mm256_add_epi64(x, y) }
+}
 #[inline(always)]
-unsafe fn sub(x:V,y:V)->V{unsafe{_mm256_sub_epi64(x,y)}}
+unsafe fn sub(x: V, y: V) -> V {
+    unsafe { _mm256_sub_epi64(x, y) }
+}
 // Sign-extend the low half via vpmuldq. The high half gets the carry
 // induced by that recoding. For |x|/2^60 <= M, the result has magnitude
 // < (1 + M/8 + 2^-30)*2^60 provided x+2^31 fits a signed 64-bit lane.
 #[inline(always)]
-unsafe fn mul(x:V,w:V)->V{
+unsafe fn mul(x: V, w: V) -> V {
     unsafe {
-        let hi=_mm256_srli_epi64::<32>(add(x,_mm256_set1_epi64x(1<<31)));
+        let hi = _mm256_srli_epi64::<32>(add(x, _mm256_set1_epi64x(1 << 31)));
         // LLVM sometimes expands the high-half product into a general
         // four-lane 64-bit multiplication. Pin this to one instruction.
         let z: V;
         core::arch::asm!("vpmuldq {z}, {a}, {b}",z=lateout(ymm_reg)z,
             a=in(ymm_reg)hi,b=in(ymm_reg)_mm256_srli_epi64::<32>(w),options(pure,nomem,nostack,preserves_flags));
-        add(_mm256_mul_epi32(x,w),z)
+        add(_mm256_mul_epi32(x, w), z)
     }
 }
 // Unsigned low and signed high. Valid even at the i64 endpoints.
 // Max absolute value < 2^58 as 2^32 mod p < 2^26.6 for all four primes.
 #[inline(always)]
-unsafe fn fold(x:V)->V {
+unsafe fn fold(x: V) -> V {
     unsafe {
-        let h=_mm256_mul_epi32(_mm256_srli_epi64::<32>(x),load(&POW32));
-        add(h,_mm256_and_si256(x,_mm256_set1_epi64x(u32::MAX as i64)))
+        let h = _mm256_mul_epi32(_mm256_srli_epi64::<32>(x), load(&POW32));
+        add(h, _mm256_and_si256(x, _mm256_set1_epi64x(u32::MAX as i64)))
     }
 }
 
 #[inline(always)]
-unsafe fn four<const INV:bool>(x:*mut V,s:usize,w:V,u:V,v:V){
+unsafe fn four<const INV: bool>(x: *mut V, s: usize, w: V, u: V, v: V) {
     unsafe {
-        let a=_mm256_loadu_si256(x);
-        let b=_mm256_loadu_si256(x.add(s));
-        let c=_mm256_loadu_si256(x.add(2*s));
-        let d=_mm256_loadu_si256(x.add(3*s));
+        let a = _mm256_loadu_si256(x);
+        let b = _mm256_loadu_si256(x.add(s));
+        let c = _mm256_loadu_si256(x.add(2 * s));
+        let d = _mm256_loadu_si256(x.add(3 * s));
         // With m=2^60, forward entry |x| <=4m. The two products
         // using w are <=1.51m. The next products are <=1.70m.
         // Folding a alone gives outputs within (0.25+1.51+1.70)m.
         // Inverse entry |x| <=2m. Sums of four inputs are within
         // signed range by the strict margin in mul, with input
         // initially canonical. Both unweighted sums are folded.
-        let (p,q,r,t)=if INV {
-            let e=add(a,b);
-            let f=add(c,d);
-            let g=mul(sub(a,b),u);
-            let h=mul(sub(c,d),v);
-            (fold(add(e,f)),fold(add(g,h)),mul(sub(e,f),w),mul(sub(g,h),w))
-        }else{
-            let a=fold(a);
-            let c=mul(c,w);
-            let d=mul(d,w);
-            let e=add(a,c);
-            let f=sub(a,c);
-            let g=mul(add(b,d),u);
-            let h=mul(sub(b,d),v);
-            (add(e,g),sub(e,g),add(f,h),sub(f,h))
+        let (p, q, r, t) = if INV {
+            let e = add(a, b);
+            let f = add(c, d);
+            let g = mul(sub(a, b), u);
+            let h = mul(sub(c, d), v);
+            (fold(add(e, f)), fold(add(g, h)), mul(sub(e, f), w), mul(sub(g, h), w))
+        } else {
+            let a = fold(a);
+            let c = mul(c, w);
+            let d = mul(d, w);
+            let e = add(a, c);
+            let f = sub(a, c);
+            let g = mul(add(b, d), u);
+            let h = mul(sub(b, d), v);
+            (add(e, g), sub(e, g), add(f, h), sub(f, h))
         };
-        _mm256_storeu_si256(x,p);
-        _mm256_storeu_si256(x.add(s),q);
-        _mm256_storeu_si256(x.add(2*s),r);
-        _mm256_storeu_si256(x.add(3*s),t);
+        _mm256_storeu_si256(x, p);
+        _mm256_storeu_si256(x.add(s), q);
+        _mm256_storeu_si256(x.add(2 * s), r);
+        _mm256_storeu_si256(x.add(3 * s), t);
     }
 }
 #[inline(always)]
-unsafe fn level<const INV:bool>(x:*mut V,tw:*const W,m:usize,base:usize,len:usize,s:usize){
-    unsafe{
-        for j in base..base+len {
-            let w=load(tw.add(m+j));
-            let u=load(tw.add(2*(m+j)));
-            let v=load(tw.add(2*(m+j)+1));
-            let z=x.add(4*j*s);
-            if s==1 {four::<INV>(z,1,w,u,v);}
-            else {
-                for k in 0..s {four::<INV>(z.add(k),s,w,u,v);}
+unsafe fn level<const INV: bool>(x: *mut V, tw: *const W, m: usize, base: usize, len: usize, s: usize) {
+    unsafe {
+        for j in base..base + len {
+            let w = load(tw.add(m + j));
+            let u = load(tw.add(2 * (m + j)));
+            let v = load(tw.add(2 * (m + j) + 1));
+            let z = x.add(4 * j * s);
+            if s == 1 {
+                four::<INV>(z, 1, w, u, v);
+            } else {
+                for k in 0..s {
+                    four::<INV>(z.add(k), s, w, u, v);
+                }
             }
         }
     }
 }
 
 #[inline(always)]
-unsafe fn half<const INV:bool>(x:*mut V,n:usize,w:V){
+unsafe fn half<const INV: bool>(x: *mut V, n: usize, w: V) {
     unsafe {
-        for j in 0..n/2 {
-            let a=_mm256_loadu_si256(x.add(j));
-            let b=_mm256_loadu_si256(x.add(n/2+j));
-            let (l,r)=if INV {(add(a,b),mul(sub(a,b),w))}
-                      else {let z=mul(b,w);(add(a,z),sub(a,z))};
-            _mm256_storeu_si256(x.add(j),l);
-            _mm256_storeu_si256(x.add(n/2+j),r);
+        for j in 0..n / 2 {
+            let a = _mm256_loadu_si256(x.add(j));
+            let b = _mm256_loadu_si256(x.add(n / 2 + j));
+            let (l, r) = if INV {
+                (add(a, b), mul(sub(a, b), w))
+            } else {
+                let z = mul(b, w);
+                (add(a, z), sub(a, z))
+            };
+            _mm256_storeu_si256(x.add(j), l);
+            _mm256_storeu_si256(x.add(n / 2 + j), r);
         }
     }
 }
@@ -164,216 +183,240 @@ unsafe fn half<const INV:bool>(x:*mut V,n:usize,w:V){
 // One cache-local subtree at a time after the upper passes. n is first*4^L, with a
 // radix-two pass first when log2(n) is odd; the subtrees take at most the 4^L part.
 #[inline(never)]
-unsafe fn run<const INV:bool>(x:*mut V,n:usize,tw:*const W,block:usize){
-    unsafe{
-        let first=if n.trailing_zeros()%2==0 {1}else{2};
-        let block=block.min(n/first);
+unsafe fn run<const INV: bool>(x: *mut V, n: usize, tw: *const W, block: usize) {
+    unsafe {
+        let first = if n.trailing_zeros().is_multiple_of(2) { 1 } else { 2 };
+        let block = block.min(n / first);
         if !INV {
-            if first==2 {half::<false>(x,n,load(tw.add(1)))}
-            let mut m=first;
-            while m<n/block {
-                level::<false>(x,tw,m,0,m,n/(4*m));
-                m*=4;
+            if first == 2 {
+                half::<false>(x, n, load(tw.add(1)))
+            }
+            let mut m = first;
+            while m < n / block {
+                level::<false>(x, tw, m, 0, m, n / (4 * m));
+                m *= 4;
             }
         }
-        for b in 0..n/block{
+        for b in 0..n / block {
             if INV {
-                let mut s=1;
-                while s<block {
-                    let len=block/(4*s);
-                    level::<true>(x,tw,n/(4*s),b*len,len,s);
-                    s*=4;
+                let mut s = 1;
+                while s < block {
+                    let len = block / (4 * s);
+                    level::<true>(x, tw, n / (4 * s), b * len, len, s);
+                    s *= 4;
                 }
-            }else{
-                let mut s=block/4;
-                while s!=0 {
-                    let len=block/(4*s);
-                    level::<false>(x,tw,n/(4*s),b*len,len,s);
-                    s/=4;
+            } else {
+                let mut s = block / 4;
+                while s != 0 {
+                    let len = block / (4 * s);
+                    level::<false>(x, tw, n / (4 * s), b * len, len, s);
+                    s /= 4;
                 }
             }
         }
         if INV {
-            let mut m=n/block;
-            while m>first {
-                m/=4;
-                level::<true>(x,tw,m,0,m,n/(4*m));
+            let mut m = n / block;
+            while m > first {
+                m /= 4;
+                level::<true>(x, tw, m, 0, m, n / (4 * m));
             }
-            if first==2 {half::<true>(x,n,load(tw.add(1)))}
+            if first == 2 {
+                half::<true>(x, n, load(tw.add(1)))
+            }
         }
     }
 }
 /// Forward ends in signed q120b. Keep the signs private to this path.
-pub(super) fn forward<const CI:bool,const BLOCK:usize>(src:&[i64],tmp:&mut [u64]) {
-    let n=src.len();
-    let p=plan(n);
-    assert!(matches!(BLOCK,64|256|1024|4096|65536) && tmp.len()>=4*n);
+pub(super) fn forward<const CI: bool, const BLOCK: usize>(src: &[i64], tmp: &mut [u64]) {
+    let n = src.len();
+    let p = plan(n);
+    assert!(matches!(BLOCK, 64 | 256 | 1024 | 4096 | 65536) && tmp.len() >= 4 * n);
     unsafe {
-        let x=tmp.as_mut_ptr().cast::<V>();
-        let read=|j|fold(_mm256_set1_epi64x(*src.get_unchecked(j)));
+        let x = tmp.as_mut_ptr().cast::<V>();
+        let read = |j| fold(_mm256_set1_epi64x(*src.get_unchecked(j)));
         if CI {
-            let i=load(&p.i);
-            _mm256_storeu_si256(x,read(0));
-            for j in 1..=n/2{
-                let a=read(j);
-                let b=read(n-j);
-                let l=mul(sub(a,mul(b,i)),load(p.basis.as_ptr().add(j)));
-                let r=mul(sub(b,mul(a,i)),load(p.basis.as_ptr().add(n-j)));
-                _mm256_storeu_si256(x.add(j),l);
-                _mm256_storeu_si256(x.add(n-j),r);
+            let i = load(&p.i);
+            _mm256_storeu_si256(x, read(0));
+            for j in 1..=n / 2 {
+                let a = read(j);
+                let b = read(n - j);
+                let l = mul(sub(a, mul(b, i)), load(p.basis.as_ptr().add(j)));
+                let r = mul(sub(b, mul(a, i)), load(p.basis.as_ptr().add(n - j)));
+                _mm256_storeu_si256(x.add(j), l);
+                _mm256_storeu_si256(x.add(n - j), r);
             }
-        }else{
-            for j in 0..n {_mm256_storeu_si256(x.add(j),read(j));}
+        } else {
+            for j in 0..n {
+                _mm256_storeu_si256(x.add(j), read(j));
+            }
         }
-        run::<false>(x,n,p.root.as_ptr(),BLOCK);
+        run::<false>(x, n, p.root.as_ptr(), BLOCK);
     }
 }
 
 #[inline(always)]
-unsafe fn packed(l:V,r:V)->V{
-    unsafe{
-        let q=load(&Q_VEC);
-        let bias=_mm256_slli_epi64::<33>(q);
-        let canon=|v|super::center::canonical(add(v,bias),q,load(&BARRETT_MU),load(&POW32));
-        let x=_mm256_blend_epi32::<0xaa>(canon(l),_mm256_slli_epi64::<32>(canon(r)));
-        _mm256_permutevar8x32_epi32(x,_mm256_setr_epi32(0,2,4,6,1,3,5,7))
+unsafe fn packed(l: V, r: V) -> V {
+    unsafe {
+        let q = load(&Q_VEC);
+        let bias = _mm256_slli_epi64::<33>(q);
+        let canon = |v| super::center::canonical(add(v, bias), q, load(&BARRETT_MU), load(&POW32));
+        let x = _mm256_blend_epi32::<0xaa>(canon(l), _mm256_slli_epi64::<32>(canon(r)));
+        _mm256_permutevar8x32_epi32(x, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7))
     }
 }
 /// Same grouping of eight coefficients as a CnvPVec. Use stride one for VecZnxDft.
-pub(super) unsafe fn pack(dst:*mut u32,src:&[u64],n:usize,stride:usize) {
-    unsafe{
-        let input=src.as_ptr().cast::<V>();
-        for j in 0..n/8{
-            let z=dst.add(32*j*stride).cast::<V>();
+pub(super) unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize) {
+    unsafe {
+        let input = src.as_ptr().cast::<V>();
+        for j in 0..n / 8 {
+            let z = dst.add(32 * j * stride).cast::<V>();
             for t in 0..4 {
-                let w=input.add(8*j+2*t);
-                _mm256_storeu_si256(z.add(t),packed(_mm256_loadu_si256(w),_mm256_loadu_si256(w.add(1))));
+                let w = input.add(8 * j + 2 * t);
+                _mm256_storeu_si256(z.add(t), packed(_mm256_loadu_si256(w), _mm256_loadu_si256(w.add(1))));
             }
         }
     }
 }
 /// CRT weights are included in the inverse scale. Bias within [0,q*2^33).
-pub(super) fn inverse<const CI:bool,const BLOCK:usize>(src:&[u32],tmp:&mut[u64]){
-    let n=src.len()/4;
-    let p=plan(n);
-    assert!(matches!(BLOCK,64|256|1024|4096|65536) && tmp.len()>=4*n);
-    unsafe{
-        super::vec_znx_dft::unpack_limb_q120(n,tmp,src);
-        let x=tmp.as_mut_ptr().cast::<V>();
-        run::<true>(x,n,p.inv.as_ptr(),BLOCK);
-        let w=load(&p.scale);
-        let bias=_mm256_slli_epi64::<32>(load(&Q_VEC));
+pub(super) fn inverse<const CI: bool, const BLOCK: usize>(src: &[u32], tmp: &mut [u64]) {
+    let n = src.len() / 4;
+    let p = plan(n);
+    assert!(matches!(BLOCK, 64 | 256 | 1024 | 4096 | 65536) && tmp.len() >= 4 * n);
+    unsafe {
+        super::vec_znx_dft::unpack_limb_q120(n, tmp, src);
+        let x = tmp.as_mut_ptr().cast::<V>();
+        run::<true>(x, n, p.inv.as_ptr(), BLOCK);
+        let w = load(&p.scale);
+        let bias = _mm256_slli_epi64::<32>(load(&Q_VEC));
         if CI {
-            let i=load(&p.i);
-            _mm256_storeu_si256(x,add(bias,mul(_mm256_loadu_si256(x),w)));
-            for j in 1..=n/2{
-                let a=mul(_mm256_loadu_si256(x.add(j)),load(p.undo.as_ptr().add(n-j)));
-                let b=mul(_mm256_loadu_si256(x.add(n-j)),load(p.undo.as_ptr().add(j)));
-                _mm256_storeu_si256(x.add(j),add(bias,sub(mul(a,i),b)));
-                _mm256_storeu_si256(x.add(n-j),add(bias,sub(mul(b,i),a)));
+            let i = load(&p.i);
+            _mm256_storeu_si256(x, add(bias, mul(_mm256_loadu_si256(x), w)));
+            for j in 1..=n / 2 {
+                let a = mul(_mm256_loadu_si256(x.add(j)), load(p.undo.as_ptr().add(n - j)));
+                let b = mul(_mm256_loadu_si256(x.add(n - j)), load(p.undo.as_ptr().add(j)));
+                _mm256_storeu_si256(x.add(j), add(bias, sub(mul(a, i), b)));
+                _mm256_storeu_si256(x.add(n - j), add(bias, sub(mul(b, i), a)));
             }
-        }else{
+        } else {
             for j in 0..n {
-                let a=_mm256_loadu_si256(x.add(j));
-                _mm256_storeu_si256(x.add(j),add(bias,mul(a,w)));
+                let a = _mm256_loadu_si256(x.add(j));
+                _mm256_storeu_si256(x.add(j), add(bias, mul(a, w)));
             }
         }
     }
 }
 
-use super::arithmetic_avx::{QM_LO,QM_MID,QM_HI,TOTAL_Q,TOTAL_Q_MULT};
+use super::arithmetic_avx::{QM_HI, QM_LO, QM_MID, TOTAL_Q, TOTAL_Q_MULT};
 #[inline(always)]
-fn lift(z:u128)->i128{
+fn lift(z: u128) -> i128 {
     // z < 4Q. Subtract the high two bits times Q. The remainder
     // is in [0,4*2^120-3Q) which fits below 1.5Q since Q>8/9*2^120.
     // Thus one correction suffices to get the centered representative.
-    let r=z-TOTAL_Q_MULT[(z>>120) as usize];
-    if r>TOTAL_Q/2 {r as i128-TOTAL_Q as i128} else {r as i128}
+    let r = z - TOTAL_Q_MULT[(z >> 120) as usize];
+    if r > TOTAL_Q / 2 {
+        r as i128 - TOTAL_Q as i128
+    } else {
+        r as i128
+    }
 }
 #[inline(always)]
-unsafe fn weights(z:V)->V{
-    unsafe{super::center::canonical(z,load(&Q_VEC),load(&BARRETT_MU),load(&POW32))}
+unsafe fn weights(z: V) -> V {
+    unsafe { super::center::canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32)) }
 }
 
-pub(super) fn reconstruct<const VERTICAL:bool>(tmp:&[u64],dst:&mut[i128]){
-    assert!(dst.len()%4==0 && tmp.len()>=dst.len()*4);
+pub(super) fn reconstruct<const VERTICAL: bool>(tmp: &[u64], dst: &mut [i128]) {
+    assert!(dst.len().is_multiple_of(4) && tmp.len() >= dst.len() * 4);
     unsafe {
-        let p=tmp.as_ptr().cast::<V>();
+        let p = tmp.as_ptr().cast::<V>();
         if !VERTICAL {
-            for j in 0..dst.len(){
-                let t=weights(_mm256_loadu_si256(p.add(j)));
-                let a:W=std::mem::transmute(t);
-                let mut z=0;
-                for i in 0..4 {z+=a[i] as u128 * (TOTAL_Q / Q_VEC[i] as u128);}
-                *dst.get_unchecked_mut(j)=lift(z)
+            for j in 0..dst.len() {
+                let t = weights(_mm256_loadu_si256(p.add(j)));
+                let a: W = std::mem::transmute(t);
+                let mut z = 0;
+                for i in 0..4 {
+                    z += a[i] as u128 * (TOTAL_Q / Q_VEC[i] as u128);
+                }
+                *dst.get_unchecked_mut(j) = lift(z)
             }
             return;
         }
         for j in (0..dst.len()).step_by(4) {
-            let a=weights(_mm256_loadu_si256(p.add(j)));
-            let b=weights(_mm256_loadu_si256(p.add(j+1)));
-            let c=weights(_mm256_loadu_si256(p.add(j+2)));
-            let d=weights(_mm256_loadu_si256(p.add(j+3)));
-            let e=_mm256_unpacklo_epi64(a,b);
-            let f=_mm256_unpackhi_epi64(a,b);
-            let g=_mm256_unpacklo_epi64(c,d);
-            let h=_mm256_unpackhi_epi64(c,d);
-            let z0=_mm256_permute2x128_si256::<0x20>(e,g);
-            let z1=_mm256_permute2x128_si256::<0x20>(f,h);
-            let z2=_mm256_permute2x128_si256::<0x31>(e,g);
-            let z3=_mm256_permute2x128_si256::<0x31>(f,h);
-            let dot=|w:W|{
-                let m=|x:V,i:usize|_mm256_mul_epu32(x,_mm256_set1_epi64x(w[i] as i64));
-                add(add(m(z0,0),m(z1,1)),add(m(z2,2),m(z3,3)))
+            let a = weights(_mm256_loadu_si256(p.add(j)));
+            let b = weights(_mm256_loadu_si256(p.add(j + 1)));
+            let c = weights(_mm256_loadu_si256(p.add(j + 2)));
+            let d = weights(_mm256_loadu_si256(p.add(j + 3)));
+            let e = _mm256_unpacklo_epi64(a, b);
+            let f = _mm256_unpackhi_epi64(a, b);
+            let g = _mm256_unpacklo_epi64(c, d);
+            let h = _mm256_unpackhi_epi64(c, d);
+            let z0 = _mm256_permute2x128_si256::<0x20>(e, g);
+            let z1 = _mm256_permute2x128_si256::<0x20>(f, h);
+            let z2 = _mm256_permute2x128_si256::<0x31>(e, g);
+            let z3 = _mm256_permute2x128_si256::<0x31>(f, h);
+            let dot = |w: W| {
+                let m = |x: V, i: usize| _mm256_mul_epu32(x, _mm256_set1_epi64x(w[i] as i64));
+                add(add(m(z0, 0), m(z1, 1)), add(m(z2, 2), m(z3, 3)))
             };
-            let lo=dot(QM_LO);
-            let mid=add(dot(QM_MID),_mm256_srli_epi64::<32>(lo));
-            let hi=add(dot(QM_HI),_mm256_srli_epi64::<32>(mid));
-            let low:W=std::mem::transmute(_mm256_blend_epi32::<0xaa>(lo,_mm256_slli_epi64::<32>(mid)));
-            let high:W=std::mem::transmute(hi);
+            let lo = dot(QM_LO);
+            let mid = add(dot(QM_MID), _mm256_srli_epi64::<32>(lo));
+            let hi = add(dot(QM_HI), _mm256_srli_epi64::<32>(mid));
+            let low: W = std::mem::transmute(_mm256_blend_epi32::<0xaa>(lo, _mm256_slli_epi64::<32>(mid)));
+            let high: W = std::mem::transmute(hi);
             for k in 0..4 {
-                *dst.get_unchecked_mut(j+k)=lift(low[k] as u128 | ((high[k] as u128)<<64));
+                *dst.get_unchecked_mut(j + k) = lift(low[k] as u128 | ((high[k] as u128) << 64));
             }
         }
     }
 }
 
-pub(super) fn forward_ring<R:poulpy_hal::layouts::Ring>(src:&[i64],tmp:&mut [u64]){
-    if R::WIRE_TAG==1 {forward::<true,1024>(src,tmp)}
-    else {forward::<false,4096>(src,tmp)}
+pub(super) fn forward_ring<R: poulpy_hal::layouts::Ring>(src: &[i64], tmp: &mut [u64]) {
+    if R::WIRE_TAG == 1 {
+        forward::<true, 1024>(src, tmp)
+    } else {
+        forward::<false, 4096>(src, tmp)
+    }
 }
-pub(super) fn inverse_ring<R:poulpy_hal::layouts::Ring>(src:&[u32],tmp:&mut[u64]){
-    if R::WIRE_TAG==1 {inverse::<true,1024>(src,tmp)}
-    else {inverse::<false,1024>(src,tmp)}
+pub(super) fn inverse_ring<R: poulpy_hal::layouts::Ring>(src: &[u32], tmp: &mut [u64]) {
+    if R::WIRE_TAG == 1 {
+        inverse::<true, 1024>(src, tmp)
+    } else {
+        inverse::<false, 1024>(src, tmp)
+    }
 }
 
 /// The packed forward transform of a full limb, as `vec_znx_dft::dft_limb` writes it. False on a
 /// degree [`supported`] rejects, or a source of another degree, which the caller transforms.
-pub(super) fn try_dft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [u32],src:&[i64])->bool{
-    if !supported(n) || src.len()!=n {return false}
-    assert!(dst.len()>=4*n);
-    poulpy_cpu_portable::kernels::with_thread_buffer(4*n,|tmp|{
-        forward_ring::<R>(src,tmp);
+pub(super) fn try_dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64]) -> bool {
+    if !supported(n) || src.len() != n {
+        return false;
+    }
+    assert!(dst.len() >= 4 * n);
+    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| {
+        forward_ring::<R>(src, tmp);
         // SAFETY: `dst` holds 4*n words, written at stride one.
-        unsafe {pack(dst.as_mut_ptr(),tmp,n,1)};
+        unsafe { pack(dst.as_mut_ptr(), tmp, n, 1) };
     });
     true
 }
 
 /// The inverse transform of a packed limb, as `vec_znx_dft::idft_limb` writes it.
-pub(super) fn try_idft_limb<R:poulpy_hal::layouts::Ring>(n:usize,dst:&mut [i128],src:&[u32],tmp:&mut [u64])->bool{
-    if !supported(n) {return false}
-    assert_eq!(src.len(),4*n);
-    inverse_ring::<R>(src,tmp);
-    reconstruct::<true>(tmp,&mut dst[..n]);
+pub(super) fn try_idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) -> bool {
+    if !supported(n) {
+        return false;
+    }
+    assert_eq!(src.len(), 4 * n);
+    inverse_ring::<R>(src, tmp);
+    reconstruct::<true>(tmp, &mut dst[..n]);
     true
 }
 
 /// [`try_idft_limb`] in place, as `vec_znx_dft::idft_compact_limb` writes it.
-pub(super) fn try_idft_limb_compact<R:poulpy_hal::layouts::Ring>(n:usize,slot:&mut [u32],tmp:&mut [u64])->bool{
-    if !supported(n) {return false}
-    assert_eq!(slot.len(),4*n);
-    inverse_ring::<R>(slot,tmp);
-    reconstruct::<true>(tmp,bytemuck::cast_slice_mut(slot));
+pub(super) fn try_idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot: &mut [u32], tmp: &mut [u64]) -> bool {
+    if !supported(n) {
+        return false;
+    }
+    assert_eq!(slot.len(), 4 * n);
+    inverse_ring::<R>(slot, tmp);
+    reconstruct::<true>(tmp, bytemuck::cast_slice_mut(slot));
     true
 }

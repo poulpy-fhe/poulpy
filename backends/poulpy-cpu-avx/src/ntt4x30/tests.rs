@@ -519,7 +519,7 @@ mod diagonal_parity {
         for (j, v) in data.iter_mut().enumerate() {
             let q = Q_VEC[j % 4];
             let r = next(state);
-            *v = if r % 5 == 0 { q - 1 } else { r % q } as u32;
+            *v = if r.is_multiple_of(5) { q - 1 } else { r % q } as u32;
         }
     }
 
@@ -530,8 +530,10 @@ mod diagonal_parity {
         let module = Module::<NTT4x30Avx>::new(n as u64);
         let cols = 2;
         let mut state = 0x9e37_79b9_7f4a_7c15 ^ n as u64;
-        let degrees: Vec<usize> =
-            (0..).map(|g| n >> g).take_while(|&d| d >= <NTT4x30Avx as Backend>::MIN_DEGREE).collect();
+        let degrees: Vec<usize> = (0..)
+            .map(|g| n >> g)
+            .take_while(|&d| d >= <NTT4x30Avx as Backend>::MIN_DEGREE)
+            .collect();
         let galois = [1i64, -1, 3, 5, 25, -77];
         let mut calls = 0;
         for (di, &d) in degrees.iter().enumerate() {
@@ -577,7 +579,12 @@ mod diagonal_parity {
                     dot::diagonal::<Rg, NTT4x30Avx, RayonTaskExecutor>(0, &mut fused.to_backend_mut(), 1, &terms),
                     "fused path refused n={n} shapes={shapes:?}"
                 );
-                assert!(dot::diagonal::<Rg, NTT4x30Avx, SerialTaskExecutor>(0, &mut serial.to_backend_mut(), 1, &terms));
+                assert!(dot::diagonal::<Rg, NTT4x30Avx, SerialTaskExecutor>(
+                    0,
+                    &mut serial.to_backend_mut(),
+                    1,
+                    &terms
+                ));
                 <NTT4x30Avx as PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<NTT4x30Avx, RayonTaskExecutor>(
                     &module,
                     &module,
@@ -587,8 +594,14 @@ mod diagonal_parity {
                     &terms,
                     &mut [],
                 );
-                assert!(fused.data()[..] == stock.data()[..], "parity failed n={n} o={o} shapes={shapes:?}");
-                assert!(serial.data()[..] == stock.data()[..], "serial parity failed n={n} o={o} shapes={shapes:?}");
+                assert!(
+                    fused.data()[..] == stock.data()[..],
+                    "parity failed n={n} o={o} shapes={shapes:?}"
+                );
+                assert!(
+                    serial.data()[..] == stock.data()[..],
+                    "serial parity failed n={n} o={o} shapes={shapes:?}"
+                );
                 calls += 1;
             }
         }

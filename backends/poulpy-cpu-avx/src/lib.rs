@@ -302,5 +302,5 @@ mod bin_fhe_impl;
 #[cfg(all(feature = "enable-bin-fhe", not(feature = "enable-avx")))]
 compile_error!("feature `enable-bin-fhe` requires `enable-avx` so binary-FHE tests cannot silently run without a backend");
 
-#[cfg(feature="enable-rayon")]
+#[cfg(feature = "enable-rayon")]
 pub use ntt4x30::bench::components;
