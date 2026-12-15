@@ -12,12 +12,32 @@ use poulpy_hal::execution::TaskExecutor;
 type V = __m256i;
 type Pair = [V; 2];
 
-// q*2^33 + sum (x*y - floor(x/2)*q) fits in u64 for <=32 terms,
-// abs(x)<=floor(q/2), 0<=y<q. Though partial sums can wrap, the
-// complete sum differs from q*2^33 by <=8*q^2+16*q < q*2^33.
-// (2^32 mod q) < 2^27, so folding the high word gives t < 2^59.
-// floor((t>>28)*floor(2^61/q)/2^33) underestimates by <1 real unit:
-// 2^28/q + t/2^61 < 1. One correction suffices.
+/// Products a centred sum takes before its one reduction, in [`apply`] and the dense convolution.
+pub(super) const CENTERED_TERMS: usize = 32;
+/// Products of canonical residues a sum takes between two reductions.
+pub(super) const LAZY: usize = 15;
+
+// The bounds the reductions rest on, checked by the build for each prime. Inputs are canonical.
+const _: () = {
+    let max = u64::MAX as u128;
+    let mut p = 0;
+    while p < 4 {
+        let (q, mu, pow) = (Q_VEC[p] as u128, BARRETT_MU[p] as u128, POW32[p] as u128);
+        // canonical: for any u64, t = low word + high word * (2^32 mod q) and the products fit 64 bits.
+        let t = 0xffff_ffff + (max >> 32) * pow;
+        assert!(t >> 28 < 1 << 32 && mu < 1 << 32 && (t >> 28) * mu <= max && t / q < 1 << 32);
+        // canonical: quo falls short of t / q by less than 1 + 2^28 / q + t / 2^61, so t - quo * q < 2q.
+        assert!(q * t < (q - (1 << 28)) << 61);
+        // Centred sums: each x * y - floor(x / 2) * q, |x| <= (q - 1) / 2 and y < q (or |y| <= (q - 1) / 2,
+        // without the q term), is within q^2 / 4 + q / 4, so the total stays within u64 about q * 2^33.
+        let span = CENTERED_TERMS as u128 * (q * q / 4 + q);
+        assert!(span <= q << 33 && (q << 33) + span <= max);
+        // Lazy sums: a canonical value and LAZY products of canonical residues.
+        assert!((q - 1) + LAZY as u128 * (q - 1) * (q - 1) <= max);
+        p += 1;
+    }
+};
+
 #[inline(always)]
 pub(super) unsafe fn canonical(v: V, q: V, mu: V, pow: V) -> V {
     unsafe {
@@ -109,7 +129,7 @@ unsafe fn tile<const R: usize, const A: usize, const P: usize, const T: usize>(
 
 #[inline(always)]
 unsafe fn plane<const R: usize, const A: usize, const P: usize, const T: usize>(
-    x: &[Pair; 32],
+    x: &[Pair; CENTERED_TERMS],
     y: *const V,
     d: usize,
     k: usize,
@@ -158,7 +178,7 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
     out: *mut u32,
 ) {
     unsafe {
-        let mut lo = [[_mm256_setzero_si256(); 2]; 32];
+        let mut lo = [[_mm256_setzero_si256(); 2]; CENTERED_TERMS];
         let mut hi = lo;
         // Narrow inputs can reuse a wide key. Skip both absent
         // digits and absent rows, retaining the physical row stride.
@@ -209,7 +229,7 @@ pub(super) fn apply<E: TaskExecutor, const T: usize>(
         || k > 33
         || o > k - d.saturating_sub(spill)
         || o > k - d.saturating_sub(a)
-        || d * r > 32
+        || d * r > CENTERED_TERMS
         || !matches!(T, 2 | 4 | 6)
     {
         return false;
@@ -258,7 +278,7 @@ unsafe fn store_four(dst: *mut u32, c: [V; 4]) {
 /// `gglwe_product_digits_strided` for any shape, as the stock product computes it: digit `di` reads
 /// input limb `dsize - 1 - di + (r / a_cols) * dsize`, column `r % a_cols`, against key row `r`, and its
 /// output column `f` reads key column `f + di * cols_out`, over the digit's active output size.
-/// Canonical operands: a product is below 2^60, so the sums reduce every 15 products.
+/// Canonical operands: the sums reduce every [`LAZY`] products.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn general<E: TaskExecutor>(
     n: usize,
@@ -276,7 +296,6 @@ pub(crate) fn general<E: TaskExecutor>(
     cols_out: usize,
     k: usize,
 ) {
-    const LAZY: usize = 15;
     assert!(dsize > 0 && n.is_multiple_of(4));
     let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
     // Per digit: the output columns it reaches and the rows it reads.

@@ -2,7 +2,7 @@
 //! stock packed AVX layout, and every output equals the stock convolution's.
 use super::{
     arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, cond_sub},
-    center::canonical,
+    center::{CENTERED_TERMS, LAZY, canonical},
 };
 use bytemuck::{cast_slice, cast_slice_mut};
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
@@ -171,8 +171,6 @@ unsafe fn sum<E: TaskExecutor, const PAIR: bool, const ACC: bool>(
     cnv_offset: usize,
     terms: &[Term],
 ) {
-    // Canonical operands: a product is below 2^60, so 15 of them and a canonical value fit 64 bits.
-    const LAZY: usize = 15;
     spans::<E>(n / 8, |g| unsafe {
         let (q, mu, pow) = (load(&Q_VEC), load(&BARRETT_MU), load(&POW32));
         let read = |s: &[u32], i: usize| _mm256_cvtepu32_epi64(_mm_loadu_si128(s.as_ptr().add(i).cast()));
@@ -244,13 +242,13 @@ unsafe fn diag<const T: usize>(
     at: &[[usize; 8]; 4],
 ) {
     unsafe {
+        const { assert!(T <= LAZY) };
         // A group holds eight coefficients; `at` locates the right operand's.
         // Distinct output groups, sizes checked above.
         let read = |s: &[u32], i| _mm256_cvtepu32_epi64(_mm_loadu_si128(s.as_ptr().add(i).cast()));
         for k in 0..o {
             let z = dst.add(4 * n * (k * cols + col));
             for i in 0..4 {
-                // <=4*(q-1)^2 < 2^62.
                 let mut a = _mm256_setzero_si256();
                 let mut b = a;
                 for t in 0..T {
@@ -267,7 +265,14 @@ unsafe fn diag<const T: usize>(
 
 /// Expand four coefficients per row. Pairwise sums are reduced before centering.
 #[inline(always)]
-unsafe fn fill<const PAIR: bool>(dst: &mut [[V; 4]; 32], x: &[u32], y: &[u32], count: usize, group: usize, off: usize) {
+unsafe fn fill<const PAIR: bool>(
+    dst: &mut [[V; 4]; CENTERED_TERMS],
+    x: &[u32],
+    y: &[u32],
+    count: usize,
+    group: usize,
+    off: usize,
+) {
     unsafe {
         let q = _mm256_setr_epi32(
             Q_VEC[0] as i32,
@@ -312,7 +317,7 @@ unsafe fn conv4<const PAIR: bool>(
     dst: *mut u32,
 ) {
     unsafe {
-        let mut x = [[_mm256_setzero_si256(); 4]; 32];
+        let mut x = [[_mm256_setzero_si256(); 4]; CENTERED_TERMS];
         let mut y = x;
         fill::<PAIR>(&mut x, a0, a1, al, group, off);
         fill::<PAIR>(&mut y, b0, b1, bl, group, off);
@@ -322,8 +327,7 @@ unsafe fn conv4<const PAIR: bool>(
             let start = (k + offset + 1).saturating_sub(al);
             let l = k + offset + 1 - end;
             let r = bl - end;
-            // Each lane accumulates <=32 centered products. As in
-            // center.rs, the biased result is a non-wrapping u64.
+            // At most CENTERED_TERMS centred products, so the biased sum stays within u64.
             let mut z = [bias; 4];
             for i in 0..end - start {
                 for (h, zh) in z.iter_mut().enumerate() {
@@ -354,7 +358,14 @@ pub(super) fn dense<E: TaskExecutor, const PAIR: bool>(
     bl: usize,
     out: &mut [u32],
 ) {
-    assert!(n.is_multiple_of(8) && col < rcols && al <= 32 && bl <= 32 && min_size > 0 && offset + min_size < al + bl);
+    assert!(
+        n.is_multiple_of(8)
+            && col < rcols
+            && al <= CENTERED_TERMS
+            && bl <= CENTERED_TERMS
+            && min_size > 0
+            && offset + min_size < al + bl
+    );
     assert!(a0.len() >= 4 * n * al && a1.len() >= 4 * n * al && b0.len() >= 4 * n * bl && b1.len() >= 4 * n * bl);
     assert!(out.len() >= 4 * n * rcols * min_size);
     let dst = SendPtr::new(out.as_mut_ptr());
@@ -400,7 +411,11 @@ where
     let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
     assert!(col < cols, "convolution: result column out of range");
     assert!(i < a.cols() && j < a.cols() && u < b.cols() && v < b.cols());
-    let dense_shape = read.is_direct() && (1..=32).contains(&al) && (2..=32).contains(&bl) && o > 0 && offset + o < al + bl;
+    let dense_shape = read.is_direct()
+        && (1..=CENTERED_TERMS).contains(&al)
+        && (2..=CENTERED_TERMS).contains(&bl)
+        && o > 0
+        && offset + o < al + bl;
     if !ACC && dense_shape {
         let xs = cast_slice::<_, u32>(a.raw());
         let ys = cast_slice::<_, u32>(b.raw());

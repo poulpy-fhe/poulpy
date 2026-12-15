@@ -20,7 +20,8 @@ pub(super) struct Plan {
     basis: Vec<W>,
     undo: Vec<W>,
 }
-fn twiddle(r: u64, q: u64) -> u64 {
+/// Both words of a twiddle, `r` and `r * 2^32 mod q`, centred to within `(q - 1) / 2`.
+pub(super) fn twiddle(r: u64, q: u64) -> u64 {
     let center = |v: u64| if v > q / 2 { v as i64 - q as i64 } else { v as i64 };
     center(r) as u32 as u64 | ((center((r << 32) % q) as u64) << 32)
 }
@@ -84,11 +85,10 @@ unsafe fn add(x: V, y: V) -> V {
 unsafe fn sub(x: V, y: V) -> V {
     unsafe { _mm256_sub_epi64(x, y) }
 }
-// Sign-extend the low half via vpmuldq. The high half gets the carry
-// induced by that recoding. For |x|/2^60 <= M, the result has magnitude
-// < (1 + M/8 + 2^-30)*2^60 provided x+2^31 fits a signed 64-bit lane.
+// x = hi * 2^32 + lo with lo its signed low word, so the result lo * w + hi * (w * 2^32 mod q) is
+// x * w mod q, within `mul_bound(|x|)` when x + 2^31 fits a signed lane.
 #[inline(always)]
-unsafe fn mul(x: V, w: V) -> V {
+pub(super) unsafe fn mul(x: V, w: V) -> V {
     unsafe {
         let hi = _mm256_srli_epi64::<32>(add(x, _mm256_set1_epi64x(1 << 31)));
         // LLVM sometimes expands the high-half product into a general
@@ -99,15 +99,53 @@ unsafe fn mul(x: V, w: V) -> V {
         add(_mm256_mul_epi32(x, w), z)
     }
 }
-// Unsigned low and signed high. Valid even at the i64 endpoints.
-// Max absolute value < 2^58 as 2^32 mod p < 2^26.6 for all four primes.
+// Signed high word times 2^32 mod q plus the unsigned low word: x mod q within `FOLD`, for every i64.
 #[inline(always)]
-unsafe fn fold(x: V) -> V {
+pub(super) unsafe fn fold(x: V) -> V {
     unsafe {
         let h = _mm256_mul_epi32(_mm256_srli_epi64::<32>(x), load(&POW32));
         add(h, _mm256_and_si256(x, _mm256_set1_epi64x(u32::MAX as i64)))
     }
 }
+
+/// The largest centred twiddle word, `(q - 1) / 2`, over the four primes.
+const HALF_Q: u64 = (Q_VEC[0] - 1) / 2;
+/// `|mul(x, w)|` for `|x| <= x`: the signed low word is within 2^31, the high word within `(x + 2^31) / 2^32`.
+pub(super) const fn mul_bound(x: u64) -> u64 {
+    assert!(x <= i64::MAX as u64 - (1 << 31));
+    ((1 << 31) + ((x + (1 << 31)) >> 32)) * HALF_Q
+}
+/// `|fold(x)|` for every i64: the signed high word is within 2^31, 2^32 mod q below 2^27.
+pub(super) const FOLD: u64 = (1 << 31) * (1 << 27) + (1 << 32);
+/// Bounds on the entries of every forward and inverse pass.
+const FORWARD: u64 = 1 << 62;
+pub(super) const INVERSE: u64 = (1 << 61) - (1 << 30);
+// The transform's magnitudes, checked by the build for each prime.
+const _: () = {
+    let mut p = 0;
+    while p < 4 {
+        assert!(Q_VEC[p] <= Q_VEC[0] && POW32[p] < 1 << 27);
+        // Packing adds q * 2^33 to a forward output; the inverse adds q * 2^32 to its scaled output.
+        assert!(FORWARD <= Q_VEC[p] << 33 && (Q_VEC[p] << 33) as u128 + FORWARD as u128 <= u64::MAX as u128);
+        let last = if 2 * INVERSE > mul_bound(2 * INVERSE) {
+            2 * INVERSE
+        } else {
+            mul_bound(2 * INVERSE)
+        };
+        let scaled = mul_bound(mul_bound(last)) + mul_bound(last);
+        assert!(scaled <= Q_VEC[p] << 32 && (Q_VEC[p] << 32) + scaled <= i64::MAX as u64);
+        p += 1;
+    }
+    // Forward: the folded input, its conjugate-invariant twist, then the radix-2 pass.
+    let twisted = mul_bound(FOLD + mul_bound(FOLD));
+    let entry = if twisted > FOLD { twisted } else { FOLD };
+    assert!(entry + mul_bound(entry) <= FORWARD);
+    // Forward radix-4: a is folded, c and d are multiplied, then b + d.
+    assert!(FOLD + mul_bound(FORWARD) + mul_bound(FORWARD + mul_bound(FORWARD)) <= FORWARD);
+    // Inverse radix-4 from canonical input: both sums are folded, then e - f and g - h are multiplied.
+    assert!(Q_VEC[0] <= INVERSE && FOLD <= INVERSE);
+    assert!(mul_bound(4 * INVERSE) <= INVERSE && mul_bound(2 * mul_bound(2 * INVERSE)) <= INVERSE);
+};
 
 #[inline(always)]
 unsafe fn four<const INV: bool>(x: *mut V, s: usize, w: V, u: V, v: V) {
@@ -116,12 +154,7 @@ unsafe fn four<const INV: bool>(x: *mut V, s: usize, w: V, u: V, v: V) {
         let b = _mm256_loadu_si256(x.add(s));
         let c = _mm256_loadu_si256(x.add(2 * s));
         let d = _mm256_loadu_si256(x.add(3 * s));
-        // With m=2^60, forward entry |x| <=4m. The two products
-        // using w are <=1.51m. The next products are <=1.70m.
-        // Folding a alone gives outputs within (0.25+1.51+1.70)m.
-        // Inverse entry |x| <=2m. Sums of four inputs are within
-        // signed range by the strict margin in mul, with input
-        // initially canonical. Both unweighted sums are folded.
+        // Entries within FORWARD or INVERSE give outputs within them, as checked above.
         let (p, q, r, t) = if INV {
             let e = add(a, b);
             let f = add(c, d);
@@ -320,6 +353,25 @@ fn lift(z: u128) -> i128 {
         r as i128
     }
 }
+// Canonical residues keep the CRT partial sums and carries within u64 and their sum z below 4Q, which
+// `lift` reduces with one correction.
+const _: () = {
+    let (mut lo, mut mid, mut hi) = (0u128, 0u128, 0u128);
+    let mut k = 0;
+    while k < 4 {
+        let a = Q_VEC[k] as u128 - 1;
+        assert!(QM_LO[k] < 1 << 32 && QM_MID[k] < 1 << 32 && QM_HI[k] < 1 << 32);
+        (lo, mid, hi) = (
+            lo + a * QM_LO[k] as u128,
+            mid + a * QM_MID[k] as u128,
+            hi + a * QM_HI[k] as u128,
+        );
+        k += 1;
+    }
+    let max = u64::MAX as u128;
+    assert!(lo <= max && mid + (lo >> 32) <= max && hi + ((mid + (lo >> 32)) >> 32) <= max);
+    assert!(TOTAL_Q < 1 << 120 && (4 << 120) - 3 * TOTAL_Q < TOTAL_Q + TOTAL_Q / 2);
+};
 #[inline(always)]
 unsafe fn weights(z: V) -> V {
     unsafe { super::center::canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32)) }

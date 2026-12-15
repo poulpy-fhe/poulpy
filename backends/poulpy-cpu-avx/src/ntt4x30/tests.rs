@@ -1083,3 +1083,118 @@ mod gadget_parity {
         all::<ConjugateInvariant>();
     }
 }
+
+/// The instruction-level identities the build's bound checks rest on, at the ends of their input ranges:
+/// `canonical` on any u64, `fold` on any i64 and `mul` up to its signed-lane limit, with extreme twiddles.
+mod bound_extremes {
+    use std::arch::x86_64::__m256i;
+
+    use super::super::{
+        arithmetic_avx::{BARRETT_MU, POW32, Q_VEC},
+        center::canonical,
+        split::{FOLD, INVERSE, fold, mul, mul_bound, twiddle},
+    };
+
+    fn lanes(v: __m256i) -> [u64; 4] {
+        unsafe { std::mem::transmute(v) }
+    }
+    fn vector(x: [u64; 4]) -> __m256i {
+        unsafe { std::mem::transmute(x) }
+    }
+    fn random(count: usize) -> impl Iterator<Item = u64> {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        (0..count).map(move |_| {
+            s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let z = (s ^ (s >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        })
+    }
+
+    #[test]
+    fn canonical_any_word() {
+        let mut words = vec![0, 1, u32::MAX as u64, 1 << 32, (1 << 63) - 1, 1 << 63, u64::MAX - 1, u64::MAX];
+        for &q in &Q_VEC {
+            let top = u64::MAX - u64::MAX % q;
+            words.extend([q - 1, q, 2 * q - 1, 2 * q, top - 1, top, u64::MAX - q]);
+        }
+        words.extend(random(1 << 16));
+        for &v in &words {
+            let got = lanes(unsafe { canonical(vector([v; 4]), vector(Q_VEC), vector(BARRETT_MU), vector(POW32)) });
+            for (p, &q) in Q_VEC.iter().enumerate() {
+                assert_eq!(got[p], v % q, "canonical({v}) mod {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn fold_any_i64() {
+        let mut xs = vec![
+            i64::MIN,
+            i64::MIN + 1,
+            -(1 << 32),
+            -1,
+            0,
+            1,
+            u32::MAX as i64,
+            1 << 32,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        xs.extend(random(1 << 16).map(|v| v as i64));
+        for &x in &xs {
+            let got = lanes(unsafe { fold(vector([x as u64; 4])) });
+            for (p, &q) in Q_VEC.iter().enumerate() {
+                let g = got[p] as i64;
+                assert!(g.unsigned_abs() <= FOLD, "fold({x}) = {g}");
+                assert_eq!((g as i128 - x as i128).rem_euclid(q as i128), 0, "fold({x}) mod {q}");
+            }
+        }
+    }
+
+    /// Per prime, the r with r * 2^32 = (q - 1) / 2 + k mod q.
+    fn q_half(k: u64) -> [u64; 4] {
+        Q_VEC.map(|q| {
+            let pow = |mut b: u64, mut e: u64| {
+                let mut r = 1u64;
+                while e > 0 {
+                    if e & 1 == 1 {
+                        r = r * b % q;
+                    }
+                    b = b * b % q;
+                    e >>= 1;
+                }
+                r
+            };
+            (q / 2 + k) * pow((1 << 32) % q, q - 2) % q
+        })
+    }
+
+    #[test]
+    fn mul_to_signed_limit() {
+        let limit = i64::MAX - (1 << 31);
+        let inv = 4 * INVERSE as i64;
+        let mut xs = vec![-limit, -inv, -(1 << 31), -1, 0, 1, (1 << 31) - 1, 1 << 31, inv, limit];
+        xs.extend(random(1 << 12).map(|v| (v % limit as u64) as i64 * if v & 1 == 0 { 1 } else { -1 }));
+        let words: Vec<[u64; 4]> = [0u64, 1, 2]
+            .into_iter()
+            .map(|k| Q_VEC.map(|q| [1, q / 2, q - 1][k as usize]))
+            .chain([Q_VEC.map(|q| q / 2 + 1), Q_VEC.map(|q| q - 2)])
+            // Roots whose high word, r * 2^32 mod q, is at either end of the centred range.
+            .chain([q_half(0), q_half(1)])
+            .chain(random(64).map(|v| Q_VEC.map(|q| (v >> 3) % q)))
+            .collect();
+        for r in &words {
+            let w = vector(std::array::from_fn(|p| twiddle(r[p], Q_VEC[p])));
+            for &x in &xs {
+                let got = lanes(unsafe { mul(vector([x as u64; 4]), w) });
+                for (p, &q) in Q_VEC.iter().enumerate() {
+                    let g = got[p] as i64;
+                    assert!(g.unsigned_abs() <= mul_bound(x.unsigned_abs()), "mul({x}, {}) = {g}", r[p]);
+                    let want = x as i128 * r[p] as i128;
+                    assert_eq!((g as i128 - want).rem_euclid(q as i128), 0, "mul({x}, {}) mod {q}", r[p]);
+                }
+            }
+        }
+    }
+}
