@@ -361,11 +361,9 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        if b_galois == 1
-            && super::ntt4x30::dot::try_dense::<Rg, Self, SerialTaskExecutor, false>(
-                module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col,
-            )
-        {
+        if super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        ) {
             return;
         }
         unsafe {
@@ -408,6 +406,11 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
+        if super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, true>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        ) {
+            return;
+        }
         unsafe {
             super::ntt4x30::convolution::cnv_apply_dft_add::<_, SerialTaskExecutor, Rg>(
                 module,
@@ -433,7 +436,7 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         poulpy_hal::layouts::check_degree::<Self>(module.n(), res.n());
-        if super::ntt4x30::dot::diagonal::<Rg, Self, SerialTaskExecutor>(cnv_offset, res, res_col, terms) {
+        if super::ntt4x30::dot::cnv_apply_dft_sum::<Rg, Self, SerialTaskExecutor>(cnv_offset, res, res_col, terms) {
             return;
         }
         poulpy_hal::oep::cnv_apply_dft_sum_derived::<Self, Rg>(module, cnv_offset, res, res_col, terms, scratch)
@@ -462,11 +465,16 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        if i != j
-            && super::ntt4x30::dot::try_dense::<Rg, Self, SerialTaskExecutor, true>(
-                module, cnv_offset, res, res_col, a, i, j, b, i, j,
+        let fused = if i != j {
+            super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, true, false>(
+                module, cnv_offset, res, res_col, a, i, j, b, i, j, 1,
             )
-        {
+        } else {
+            super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+                module, cnv_offset, res, res_col, a, i, i, b, i, i, 1,
+            )
+        };
+        if fused {
             return;
         }
         unsafe {

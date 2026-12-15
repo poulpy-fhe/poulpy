@@ -10,8 +10,8 @@ use poulpy_hal::layouts::{
 
 use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
 
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, diagonal);
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers, diagonal);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, cnv_apply_dft_sum);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers, cnv_apply_dft_sum);
 
 /// The drivers bound by [`poulpy_cpu_rayon::impl_packed_ntt4x30_base!`], under the names and arguments of `PackedNtt4x30Base`.
 #[allow(clippy::too_many_arguments)]
@@ -31,7 +31,7 @@ mod drivers {
         },
     };
 
-    pub(super) use super::super::dot::diagonal;
+    pub(super) use super::super::dot::cnv_apply_dft_sum;
     use super::super::{dot, split};
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
@@ -167,8 +167,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if b_galois == 1 && dot::try_dense::<R, BE, E, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col)
-        {
+        if dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois) {
             return;
         }
         unsafe {
@@ -203,6 +202,9 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
+        if dot::convolve::<R, BE, E, false, true>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois) {
+            return;
+        }
         unsafe {
             convolution::cnv_apply_dft_add::<BE, E, R>(
                 module,
@@ -234,7 +236,12 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        if i != j && dot::try_dense::<R, BE, E, true>(module, cnv_offset, res, res_col, a, i, j, b, i, j) {
+        let fused = if i != j {
+            dot::convolve::<R, BE, E, true, false>(module, cnv_offset, res, res_col, a, i, j, b, i, j, 1)
+        } else {
+            dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1)
+        };
+        if fused {
             return;
         }
         unsafe {

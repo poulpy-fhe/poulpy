@@ -26,7 +26,7 @@ fn twiddle(r: u64, q: u64) -> u64 {
 }
 impl Plan {
     fn new(n: usize) -> Self {
-        assert!(supported(n));
+        assert!(n.is_power_of_two() && (8..=1 << Primes30::MAX_LOG_N).contains(&n));
         let mut p = Self {
             root: vec![[0; 4]; n],
             inv: vec![[0; 4]; n],
@@ -61,14 +61,15 @@ impl Plan {
         p
     }
 }
-/// The degrees the split transform takes: powers of two from 8, the packed group, to 2^17,
-/// the largest whose conjugate-invariant twist has a root in the primes.
-pub(super) fn supported(n: usize) -> bool {
-    n.is_power_of_two() && (8..=1 << (Primes30::MAX_LOG_N - 1)).contains(&n)
+/// The degrees the split transform takes on ring `R`: powers of two from 8, the packed group,
+/// to the largest degree a module and the stock transform take.
+pub(super) fn supported<R: poulpy_hal::layouts::Ring>(n: usize) -> bool {
+    use poulpy_cpu_portable::kernels::ntt4x30::ntt::max_ntt_degree_portable;
+    let max = max_ntt_degree_portable::<Primes30, R>().min(poulpy_hal::layouts::MAX_RING_DEGREE as usize);
+    n.is_power_of_two() && (8..=max).contains(&n)
 }
 pub(super) fn plan(n: usize) -> &'static Plan {
     static PLANS: [OnceLock<Plan>; usize::BITS as usize] = [const { OnceLock::new() }; usize::BITS as usize];
-    assert!(supported(n));
     PLANS[n.trailing_zeros() as usize].get_or_init(|| Plan::new(n))
 }
 #[inline(always)]
@@ -387,7 +388,7 @@ pub(super) fn inverse_ring<R: poulpy_hal::layouts::Ring>(src: &[u32], tmp: &mut 
 /// The packed forward transform of a full limb, as `vec_znx_dft::dft_limb` writes it. False on a
 /// degree [`supported`] rejects, or a source of another degree, which the caller transforms.
 pub(super) fn try_dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u32], src: &[i64]) -> bool {
-    if !supported(n) || src.len() != n {
+    if !supported::<R>(n) || src.len() != n {
         return false;
     }
     assert!(dst.len() >= 4 * n);
@@ -401,7 +402,7 @@ pub(super) fn try_dft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [u3
 
 /// The inverse transform of a packed limb, as `vec_znx_dft::idft_limb` writes it.
 pub(super) fn try_idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) -> bool {
-    if !supported(n) {
+    if !supported::<R>(n) {
         return false;
     }
     assert_eq!(src.len(), 4 * n);
@@ -412,11 +413,26 @@ pub(super) fn try_idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i
 
 /// [`try_idft_limb`] in place, as `vec_znx_dft::idft_compact_limb` writes it.
 pub(super) fn try_idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot: &mut [u32], tmp: &mut [u64]) -> bool {
-    if !supported(n) {
+    if !supported::<R>(n) {
         return false;
     }
     assert_eq!(slot.len(), 4 * n);
     inverse_ring::<R>(slot, tmp);
     reconstruct::<true>(tmp, bytemuck::cast_slice_mut(slot));
     true
+}
+
+/// [`forward_ring`] of `src` read at degree `n` under `X -> X^(n / src.len())`, as the stock
+/// transform embeds a smaller-degree input.
+pub(super) fn forward_ring_embedded<R: poulpy_hal::layouts::Ring>(n: usize, src: &[i64], tmp: &mut [u64]) {
+    if src.len() == n {
+        return forward_ring::<R>(src, tmp);
+    }
+    let gap = n / src.len();
+    assert!(n.is_power_of_two() && src.len() * gap == n);
+    let mut full = vec![0i64; n];
+    for (i, &v) in src.iter().enumerate() {
+        full[i * gap] = v;
+    }
+    forward_ring::<R>(&full, tmp)
 }

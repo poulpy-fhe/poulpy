@@ -225,8 +225,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
     }
     let min_size = size.min(a.size());
-    // A full-degree input takes the split transform; an embedded one takes `dft`.
-    let split = super::split::supported(n) && a.n() == n;
+    let split = super::split::supported::<Rg>(n);
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let mut right = right.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let task_count = cols * size;
@@ -247,7 +246,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
                 if split {
-                    super::split::forward_ring::<Rg>(a.at(col, limb), tmp);
+                    super::split::forward_ring_embedded::<Rg>(n, a.at(col, limb), tmp);
                     for (dst, row) in dst_l.into_iter().chain(dst_r) {
                         super::split::pack(dst.add(32 * row), tmp, n, size);
                     }
@@ -274,7 +273,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         let mut dst_r = right.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         for limb in 0..min_size {
             if split {
-                super::split::forward_ring::<Rg>(a.at(col, limb), tmp);
+                super::split::forward_ring_embedded::<Rg>(n, a.at(col, limb), tmp);
                 // SAFETY: each column holds `size` rows of 4 * n words; `pack` writes row `row` of every group.
                 for (dst, row) in [(dst_l.as_deref_mut(), limb), (dst_r.as_deref_mut(), size - 1 - limb)] {
                     if let Some(dst) = dst {

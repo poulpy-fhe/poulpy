@@ -316,7 +316,12 @@ fn convolutions(count: usize) {
                             }
                         }
                     } else if terms > 0 {
-                        assert!(dot::diagonal::<Standard, Avx, Pool>(0, &mut other.to_backend_mut(), 1, &args));
+                        assert!(dot::cnv_apply_dft_sum::<Standard, Avx, Pool>(
+                            0,
+                            &mut other.to_backend_mut(),
+                            1,
+                            &args
+                        ));
                     } else {
                         macro_rules! run {
                             ($pair:expr) => {

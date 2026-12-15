@@ -1,4 +1,5 @@
-//! Joint reduction for rank-one, interleaved digit products.
+//! Joint reduction for interleaved digit products: [`apply`] for rank-one keys of a few rows,
+//! [`general`] for every other shape.
 //!
 //! The key remains in the pin's two packed planes. For each digit we
 //! precompute a multiple of each prime to add to every dot product. This
@@ -45,16 +46,20 @@ unsafe fn pack<const P: usize>(a: Pair) -> V {
 }
 
 // One key vector serves all four coefficients, two primes at a time.
-// The high dword of an x lane is ignored by vpmuldq.
+// The high dword of an x lane is ignored by vpmuldq. `CENTER` maps the residues to [-q/2, q/2].
 #[inline(always)]
-unsafe fn inputs(p: *const u32) -> [V; 4] {
+unsafe fn inputs<const CENTER: bool>(p: *const u32) -> [V; 4] {
     unsafe {
         let q = _mm_setr_epi32(Q_VEC[0] as i32, Q_VEC[1] as i32, Q_VEC[2] as i32, Q_VEC[3] as i32);
         let half = _mm_srli_epi32::<1>(q);
         let mut v = [_mm_setzero_si128(); 4];
         for (i, t) in v.iter_mut().enumerate() {
             let a = _mm_loadu_si128(p.add(4 * i).cast());
-            *t = _mm_sub_epi32(a, _mm_and_si128(q, _mm_cmpgt_epi32(a, half)));
+            *t = if CENTER {
+                _mm_sub_epi32(a, _mm_and_si128(q, _mm_cmpgt_epi32(a, half)))
+            } else {
+                a
+            };
         }
         let a = _mm_unpacklo_epi32(v[0], v[1]);
         let b = _mm_unpacklo_epi32(v[2], v[3]);
@@ -161,7 +166,7 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
         let d = d - skip;
         let key = key.wrapping_add(2 * skip * R);
         for i in 0..a {
-            let v = inputs(src.add(i * 4 * n + 16 * bp));
+            let v = inputs::<true>(src.add(i * 4 * n + 16 * bp));
             let j = (d - 1 - i % d) * A + i / d;
             lo[j] = [v[0], v[1]];
             hi[j] = [v[2], v[3]];
@@ -214,8 +219,7 @@ pub(super) fn apply<E: TaskExecutor, const T: usize>(
     let dst = SendPtr::new(out.as_mut_ptr());
     // Each block writes 4 coefficients in each polynomial. All indices
     // are bounded by a, 2*k*r per key plane, and 2*o. Join before return.
-    let mut workers = [0u8; 6];
-    E::for_each_chunked(n / 4, &mut workers, 1, |_, bp| unsafe {
+    super::dot::spans::<E>(n / 4, |bp| unsafe {
         macro_rules! run {
             ($rows:expr) => {
                 if a <= d {
@@ -236,8 +240,114 @@ pub(super) fn apply<E: TaskExecutor, const T: usize>(
     true
 }
 
-/// `gglwe_product_digits_strided` of a rank-one key (one input column, two output columns), through
-/// [`apply`]. False on any other shape, which the caller computes.
+/// Stores the canonical residues `c[p]` of prime `p` for four coefficients, one per lane, as four
+/// packed coefficients at `dst`.
+#[inline(always)]
+unsafe fn store_four(dst: *mut u32, c: [V; 4]) {
+    unsafe {
+        let u = _mm256_or_si256(c[0], _mm256_slli_epi64::<32>(c[1]));
+        let v = _mm256_or_si256(c[2], _mm256_slli_epi64::<32>(c[3]));
+        let l = _mm256_unpacklo_epi64(u, v);
+        let h = _mm256_unpackhi_epi64(u, v);
+        let p = dst.cast::<V>();
+        _mm256_storeu_si256(p, _mm256_permute2x128_si256::<0x20>(l, h));
+        _mm256_storeu_si256(p.add(1), _mm256_permute2x128_si256::<0x31>(l, h));
+    }
+}
+
+/// `gglwe_product_digits_strided` for any shape, as the stock product computes it: digit `di` reads
+/// input limb `dsize - 1 - di + (r / a_cols) * dsize`, column `r % a_cols`, against key row `r`, and its
+/// output column `f` reads key column `f + di * cols_out`, over the digit's active output size.
+/// Canonical operands: a product is below 2^60, so the sums reduce every 15 products.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn general<E: TaskExecutor>(
+    n: usize,
+    out: &mut [u32],
+    res_cols: usize,
+    res_size: usize,
+    src: &[u32],
+    a_cols: usize,
+    a_size: usize,
+    dsize: usize,
+    product_limbs: usize,
+    key: &[u64],
+    rows: usize,
+    cols_in: usize,
+    cols_out: usize,
+    k: usize,
+) {
+    const LAZY: usize = 15;
+    assert!(dsize > 0 && n.is_multiple_of(4));
+    let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
+    // Per digit: the output columns it reaches and the rows it reads.
+    let digits: Vec<(usize, usize)> = (0..dsize)
+        .map(|di| {
+            let digit_limbs = ((a_size + di) / dsize).min(rows);
+            let active = poulpy_core::oep::gglwe_product_digit_output_size(res_size, k, dsize, di, product_limbs);
+            (
+                ncols.saturating_sub(di * cols_out).min(res_cols * active),
+                (a_cols * digit_limbs).min(nrows),
+            )
+        })
+        .collect();
+    let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
+    let pair_stride = n / 4 * bp_stride;
+    assert!(src.len() >= 4 * n * a_size * a_cols && key.len() >= 2 * pair_stride && out.len() >= 4 * n * res_flat);
+    let dst = SendPtr::new(out.as_mut_ptr());
+    let blocks = n / 4;
+    let chunk = blocks.div_ceil(1024);
+    // Each task writes the four coefficients of its blocks in every output column.
+    super::dot::spans::<E>(blocks.div_ceil(chunk), |task| unsafe {
+        let prime = |p: usize| {
+            (
+                _mm256_set1_epi64x(Q_VEC[p] as i64),
+                _mm256_set1_epi64x(BARRETT_MU[p] as i64),
+                _mm256_set1_epi64x(POW32[p] as i64),
+            )
+        };
+        let primes = [prime(0), prime(1), prime(2), prime(3)];
+        let reduce = |z: &mut [V; 4]| {
+            for (zp, &(q, mu, pow)) in z.iter_mut().zip(&primes) {
+                *zp = canonical(*zp, q, mu, pow);
+            }
+        };
+        let mut x = vec![[_mm256_setzero_si256(); 4]; a_size * a_cols];
+        for bp in task * chunk..((task + 1) * chunk).min(blocks) {
+            for (flat, xv) in x.iter_mut().enumerate() {
+                *xv = inputs::<false>(src.as_ptr().add(flat * 4 * n + 16 * bp));
+            }
+            for f in 0..res_flat {
+                let mut z = [_mm256_setzero_si256(); 4];
+                let mut lazy = 0;
+                for (di, &(reach, row_end)) in digits.iter().enumerate() {
+                    if f >= reach {
+                        continue;
+                    }
+                    let base = bp * bp_stride + (f + di * cols_out) * col_stride;
+                    for r in 0..row_end {
+                        let xv = x[(dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols];
+                        let y0 = _mm256_loadu_si256(key.as_ptr().add(base + 4 * r).cast());
+                        let y1 = _mm256_loadu_si256(key.as_ptr().add(pair_stride + base + 4 * r).cast());
+                        z[0] = _mm256_add_epi64(z[0], _mm256_mul_epu32(xv[0], y0));
+                        z[1] = _mm256_add_epi64(z[1], _mm256_mul_epu32(xv[1], _mm256_srli_epi64::<32>(y0)));
+                        z[2] = _mm256_add_epi64(z[2], _mm256_mul_epu32(xv[2], y1));
+                        z[3] = _mm256_add_epi64(z[3], _mm256_mul_epu32(xv[3], _mm256_srli_epi64::<32>(y1)));
+                        lazy += 1;
+                        if lazy == LAZY {
+                            reduce(&mut z);
+                            lazy = 0;
+                        }
+                    }
+                }
+                reduce(&mut z);
+                store_four(dst.get().add(f * 4 * n + 16 * bp), z);
+            }
+        }
+    });
+}
+
+/// `gglwe_product_digits_strided` through [`apply`] for the rank-one shapes it takes, else through
+/// [`general`]. False for operands of another degree or `dsize == 0`, which the stock product handles.
 pub(crate) fn try_gadget_product<E, Rg, BE>(
     res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, BE, Rg>,
     a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, BE, Rg>,
@@ -257,16 +367,40 @@ where
 {
     use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
     let n = res.n();
-    if !(a.n() == n && pmat.n() == n && res.cols() == 2 && pmat.cols_out() == 2 && pmat.cols_in() == 1 && a.cols() == 1) {
+    if a.n() != n || pmat.n() != n || dsize == 0 || !n.is_multiple_of(4) {
         return false;
     }
     let (rows, a_size, k, o) = (pmat.rows(), a.size(), pmat.size(), res.size());
+    let (res_cols, a_cols) = (res.cols(), a.cols());
+    let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
     let src: &[u32] = bytemuck::cast_slice(a.raw());
     let key: &[u32] = bytemuck::cast_slice(pmat.raw());
     let out: &mut [u32] = bytemuck::cast_slice_mut(res.raw_mut());
-    match rows {
-        7 => apply::<E, 6>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
-        5 => apply::<E, 4>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
-        _ => apply::<E, 2>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
+    if res_cols == 2 && cols_out == 2 && cols_in == 1 && a_cols == 1 {
+        let fast = match rows {
+            7 => apply::<E, 6>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
+            5 => apply::<E, 4>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
+            _ => apply::<E, 2>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out),
+        };
+        if fast {
+            return true;
+        }
     }
+    general::<E>(
+        n,
+        out,
+        res_cols,
+        o,
+        src,
+        a_cols,
+        a_size,
+        dsize,
+        product_limbs,
+        bytemuck::cast_slice(key),
+        rows,
+        cols_in,
+        cols_out,
+        k,
+    );
+    true
 }
