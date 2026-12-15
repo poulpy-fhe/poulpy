@@ -264,7 +264,7 @@ unsafe fn run<const INV: bool>(x: *mut V, n: usize, tw: *const W, block: usize) 
 pub(super) fn forward<const CI: bool, const BLOCK: usize>(src: &[i64], tmp: &mut [u64]) {
     let n = src.len();
     let p = plan(n);
-    assert!(matches!(BLOCK, 64 | 256 | 1024 | 4096 | 65536) && tmp.len() >= 4 * n);
+    assert!(matches!(BLOCK, 1024 | 4096) && tmp.len() >= 4 * n);
     unsafe {
         let x = tmp.as_mut_ptr().cast::<V>();
         let read = |j| fold(_mm256_set1_epi64x(*src.get_unchecked(j)));
@@ -315,7 +315,7 @@ pub(super) unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize) {
 pub(super) fn inverse<const CI: bool, const BLOCK: usize>(src: &[u32], tmp: &mut [u64]) {
     let n = src.len() / 4;
     let p = plan(n);
-    assert!(matches!(BLOCK, 64 | 256 | 1024 | 4096 | 65536) && tmp.len() >= 4 * n);
+    assert!(matches!(BLOCK, 1024 | 4096) && tmp.len() >= 4 * n);
     unsafe {
         super::vec_znx_dft::unpack_limb_q120(n, tmp, src);
         let x = tmp.as_mut_ptr().cast::<V>();
@@ -377,22 +377,10 @@ unsafe fn weights(z: V) -> V {
     unsafe { super::center::canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32)) }
 }
 
-pub(super) fn reconstruct<const VERTICAL: bool>(tmp: &[u64], dst: &mut [i128]) {
+pub(super) fn reconstruct(tmp: &[u64], dst: &mut [i128]) {
     assert!(dst.len().is_multiple_of(4) && tmp.len() >= dst.len() * 4);
     unsafe {
         let p = tmp.as_ptr().cast::<V>();
-        if !VERTICAL {
-            for j in 0..dst.len() {
-                let t = weights(_mm256_loadu_si256(p.add(j)));
-                let a: W = std::mem::transmute(t);
-                let mut z = 0;
-                for i in 0..4 {
-                    z += a[i] as u128 * (TOTAL_Q / Q_VEC[i] as u128);
-                }
-                *dst.get_unchecked_mut(j) = lift(z)
-            }
-            return;
-        }
         for j in (0..dst.len()).step_by(4) {
             let a = weights(_mm256_loadu_si256(p.add(j)));
             let b = weights(_mm256_loadu_si256(p.add(j + 1)));
@@ -459,7 +447,7 @@ pub(super) fn try_idft_limb<R: poulpy_hal::layouts::Ring>(n: usize, dst: &mut [i
     }
     assert_eq!(src.len(), 4 * n);
     inverse_ring::<R>(src, tmp);
-    reconstruct::<true>(tmp, &mut dst[..n]);
+    reconstruct(tmp, &mut dst[..n]);
     true
 }
 
@@ -470,7 +458,7 @@ pub(super) fn try_idft_limb_compact<R: poulpy_hal::layouts::Ring>(n: usize, slot
     }
     assert_eq!(slot.len(), 4 * n);
     inverse_ring::<R>(slot, tmp);
-    reconstruct::<true>(tmp, bytemuck::cast_slice_mut(slot));
+    reconstruct(tmp, bytemuck::cast_slice_mut(slot));
     true
 }
 

@@ -622,7 +622,7 @@ mod diagonal_parity {
 }
 
 /// The split transform returns the stock transform's residues at every degree it takes, on both rings and at
-/// every block size, forward, inverse and forward of an embedded input.
+/// both block sizes the backends use, forward, inverse and forward of an embedded input.
 mod split_parity {
     use poulpy_hal::layouts::*;
 
@@ -673,30 +673,20 @@ mod split_parity {
                     unsafe { split::pack(have.as_mut_ptr(), &tmp, n, 1) };
                     assert!(have == want, "embedded forward n={n} gap={gap}");
                 }
-                for (i, block) in [64usize, 256, 1024, 4096, 65536].into_iter().enumerate() {
+                for block in [1024usize, 4096] {
                     let mut have_fwd = vec![0u32; 4 * n];
                     match block {
-                        64 => split::forward::<$ci, 64>(&src, &mut tmp),
-                        256 => split::forward::<$ci, 256>(&src, &mut tmp),
                         1024 => split::forward::<$ci, 1024>(&src, &mut tmp),
-                        4096 => split::forward::<$ci, 4096>(&src, &mut tmp),
-                        _ => split::forward::<$ci, 65536>(&src, &mut tmp),
+                        _ => split::forward::<$ci, 4096>(&src, &mut tmp),
                     }
                     unsafe { split::pack(have_fwd.as_mut_ptr(), &tmp, n, 1) };
                     assert!(have_fwd == want_fwd, "forward n={n} block={block}");
                     let mut have_inv = vec![0i128; n];
                     match block {
-                        64 => split::inverse::<$ci, 64>(&raw, &mut tmp),
-                        256 => split::inverse::<$ci, 256>(&raw, &mut tmp),
                         1024 => split::inverse::<$ci, 1024>(&raw, &mut tmp),
-                        4096 => split::inverse::<$ci, 4096>(&raw, &mut tmp),
-                        _ => split::inverse::<$ci, 65536>(&raw, &mut tmp),
+                        _ => split::inverse::<$ci, 4096>(&raw, &mut tmp),
                     }
-                    if i % 2 == 0 {
-                        split::reconstruct::<true>(&tmp, &mut have_inv);
-                    } else {
-                        split::reconstruct::<false>(&tmp, &mut have_inv);
-                    }
+                    split::reconstruct(&tmp, &mut have_inv);
                     assert!(have_inv == want_inv, "inverse n={n} block={block}");
                 }
             }

@@ -83,7 +83,3 @@ required-features = ["enable-avx"]
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-avx", "enable-gbfv"]
-
-[[example]]
-name = "fused_kernel_parity"
-required-features = ["enable-rayon"]
