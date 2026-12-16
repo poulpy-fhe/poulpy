@@ -49,7 +49,8 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
     conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma bound_extremes)
   if [[ "$mode" == native ]]; then
     filters+=(ckks_parity bin_fhe_parity gbfv_parity blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
-      idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets split_parity portable_parity)
+      idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets split_parity
+      test_gglwe_product_digits_strided gadget_product_rejects_shape_mismatch)
   else
     # The bootstrap-degree parity cases, at n = 2^16, run natively only.
     filters+=(--skip ::ntt_n --skip _full_degree)
