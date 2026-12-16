@@ -200,6 +200,10 @@ where
             false,
         );
     }
+    // Rank-one outputs of 33 and 34 limbs, on both sides of the most outputs a fused rank-one kernel may hold.
+    for res_size in [33, 34] {
+        check(8, (1, 2), 2, 16, (40, res_size), 8, false);
+    }
 }
 
 /// Key layout for a `rank_in -> rank_out` switch covering `k` bits of input.

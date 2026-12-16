@@ -357,8 +357,30 @@ where
     convolution_shapes::<M, BE, Rg>(module, n, base2k);
 }
 
-/// [`test_convolution`] on operand sizes on both sides of the fused kernels' gates, 32 limbs on each side and a result
-/// within the product or past it, against the naive convolution.
+/// Operand and result sizes on both sides of 32 limbs, as `(a_size, b_size, res_size)`, where kernels may change path.
+const GATE_SHAPES: [(usize, usize, usize); 7] = [
+    (1, 2, 1),
+    (3, 5, 4),
+    (32, 2, 8),
+    (2, 32, 8),
+    (33, 4, 6),
+    (4, 33, 6),
+    (32, 32, 12),
+];
+
+/// Offsets that end the result within the product of `a_size` and `b_size` limbs and past it.
+fn gate_offsets(a_size: usize, b_size: usize, res_size: usize) -> Vec<usize> {
+    let mut offsets = vec![
+        0,
+        1,
+        (a_size + b_size).saturating_sub(res_size + 1),
+        a_size + b_size - res_size + 1,
+    ];
+    offsets.dedup();
+    offsets
+}
+
+/// [`test_convolution`] on [`GATE_SHAPES`], with a result within the product or past it, against the naive convolution.
 fn convolution_shapes<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
@@ -379,15 +401,7 @@ where
     let res_col = 1;
     // The naive model costs n^2 per pair of limbs, and the gates do not depend on the degree.
     let n = n.min(64);
-    for (a_size, b_size, res_size) in [
-        (1, 2, 1),
-        (3, 5, 4),
-        (32, 2, 8),
-        (2, 32, 8),
-        (33, 4, 6),
-        (4, 33, 6),
-        (32, 32, 12),
-    ] {
+    for (a_size, b_size, res_size) in GATE_SHAPES {
         let mut a_backend = module.vec_znx_alloc(n, 2, a_size);
         let mut b_backend = module.vec_znx_alloc(n, 2, b_size);
         module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
@@ -421,14 +435,7 @@ where
         let mut res_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 2, res_size);
         // A product of other columns, which every offset below overwrites.
         apply(0, &mut res_dft, 1, 0);
-        let mut offsets = vec![
-            0,
-            1,
-            (a_size + b_size).saturating_sub(res_size + 1),
-            a_size + b_size - res_size + 1,
-        ];
-        offsets.dedup();
-        for cnv_offset in offsets {
+        for cnv_offset in gate_offsets(a_size, b_size, res_size) {
             apply(cnv_offset, &mut res_dft, 0, 1);
             let have = idft_normalized(module, base2k, &res_dft, res_col);
             let mut want = VecZnx::alloc(n, 1, res_size);
@@ -783,12 +790,12 @@ where
     ]);
     for b_n in [n, n / 2].into_iter().filter(|&d| d >= BE::MIN_DEGREE) {
         for &(count, a_size, b_size, res_size, cnv_offset) in &shapes {
-            let mut a_backend = module.vec_znx_alloc(n, 2, a_size);
-            let mut b_backend = module.vec_znx_alloc(b_n, 2, b_size);
+            let mut a_backend = module.vec_znx_alloc(n, 3, a_size);
+            let mut b_backend = module.vec_znx_alloc(b_n, 3, b_size);
             module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
             module.vec_znx_fill_uniform_source_all(17, b_size * 17, &mut b_backend, &mut source);
-            let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, 2, a_size, PrepareHint::Reuse);
-            let mut b_prep: CnvPVecROwned<BE, Rg> = module.cnv_pvec_right_alloc(b_n, 2, b_size, PrepareHint::Reuse);
+            let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, 3, a_size, PrepareHint::Reuse);
+            let mut b_prep: CnvPVecROwned<BE, Rg> = module.cnv_pvec_right_alloc(b_n, 3, b_size, PrepareHint::Reuse);
             module.cnv_pvec_left_prepare(
                 &mut a_prep.to_backend_mut(),
                 &vec_znx_backend_ref::<BE, Rg>(&a_backend),
@@ -799,12 +806,13 @@ where
                 &vec_znx_backend_ref::<BE, Rg>(&b_backend),
                 &mut poisoned_arena::<BE>(module.cnv_pvec_right_prepare_tmp_bytes(b_size, b_size)).arena(),
             );
+            // Distinct terms below 24: a kernel dropping one term and doubling another cannot match.
             let terms: Vec<CnvDftAccTerm<'_, BE, Rg>> = (0..count)
                 .map(|t| CnvDftAccTerm {
                     a: a_prep.to_backend_ref(),
-                    a_col: t % 2,
+                    a_col: t % 3,
                     b: b_prep.to_backend_ref(),
-                    b_col: (t / 2) % 2,
+                    b_col: (t / 3) % 3,
                     b_galois: GALOIS[t % 4],
                 })
                 .collect();
@@ -1036,6 +1044,106 @@ where
                 );
 
                 assert_eq!(res_want, res_have);
+            }
+        }
+    }
+    convolution_pairwise_shapes::<M, BE, Rg>(module, n, base2k);
+}
+
+/// [`test_convolution_pairwise`] on [`GATE_SHAPES`], with a result within the product or past it, on two columns and
+/// on one, against the naive convolution of the column sums.
+fn convolution_pairwise_shapes<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
+where
+    M: ModuleN
+        + CnvOps<BE, Rg>
+        + CnvPVecAlloc<BE>
+        + VecZnxDftAlloc<BE>
+        + VecZnxIdftApply<BE, Rg>
+        + VecZnxIdftApplyTmpBytes
+        + VecZnxBigNormalize<BE, Rg>
+        + VecZnxBigNormalizeTmpBytes
+        + VecZnxNormalizeAssign<BE, Rg>
+        + VecZnxNormalizeTmpBytes
+        + VecZnxBigAlloc<BE>
+        + VecZnxAdd<BE, Rg>
+        + VecZnxAlloc<BE>
+        + VecZnxFillUniformSourceAll<BE, Rg>,
+{
+    let mut source: Source = Source::new([5u8; 32]);
+    let res_col = 1;
+    // The naive model costs n^2 per pair of limbs, and the gates do not depend on the degree.
+    let n = n.min(64);
+    for (a_size, b_size, res_size) in GATE_SHAPES {
+        let mut a_backend = module.vec_znx_alloc(n, 2, a_size);
+        let mut b_backend = module.vec_znx_alloc(n, 2, b_size);
+        module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
+        module.vec_znx_fill_uniform_source_all(17, b_size * 17, &mut b_backend, &mut source);
+        let mut a_sum = module.vec_znx_alloc(n, 1, a_size);
+        let mut b_sum = module.vec_znx_alloc(n, 1, b_size);
+        for (sum, operand) in [(&mut a_sum, &a_backend), (&mut b_sum, &b_backend)] {
+            let operand = vec_znx_backend_ref::<BE, Rg>(operand);
+            module.vec_znx_add(&mut vec_znx_backend_mut::<BE, Rg>(sum), 0, &operand, 0, &operand, 1);
+        }
+        let (a, b) = (download_vec_znx::<BE, Rg>(&a_backend), download_vec_znx::<BE, Rg>(&b_backend));
+        let (a_sum, b_sum) = (download_vec_znx::<BE, Rg>(&a_sum), download_vec_znx::<BE, Rg>(&b_sum));
+        let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, 2, a_size, PrepareHint::Reuse);
+        let mut b_prep: CnvPVecROwned<BE, Rg> = module.cnv_pvec_right_alloc(n, 2, b_size, PrepareHint::Reuse);
+        module.cnv_pvec_left_prepare(
+            &mut a_prep.to_backend_mut(),
+            &vec_znx_backend_ref::<BE, Rg>(&a_backend),
+            &mut poisoned_arena::<BE>(module.cnv_pvec_left_prepare_tmp_bytes(a_size, a_size)).arena(),
+        );
+        module.cnv_pvec_right_prepare(
+            &mut b_prep.to_backend_mut(),
+            &vec_znx_backend_ref::<BE, Rg>(&b_backend),
+            &mut poisoned_arena::<BE>(module.cnv_pvec_right_prepare_tmp_bytes(b_size, b_size)).arena(),
+        );
+        let mut res_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 2, res_size);
+        // A product of other columns, which the first offset below overwrites.
+        module.cnv_apply_dft(
+            0,
+            &mut res_dft.to_backend_mut(),
+            res_col,
+            &a_prep.to_backend_ref(),
+            1,
+            &b_prep.to_backend_ref(),
+            0,
+            1,
+            &mut poisoned_arena::<BE>(module.cnv_apply_dft_tmp_bytes(0, res_size, a_size, b_size)).arena(),
+        );
+        for cnv_offset in gate_offsets(a_size, b_size, res_size) {
+            // Columns (0, 1) convolve the column sums, columns (1, 1) the columns alone.
+            for (i, j, x, y, col) in [(0, 1, &a_sum, &b_sum, 0), (1, 1, &a, &b, 1)] {
+                module.cnv_pairwise_apply_dft(
+                    cnv_offset,
+                    &mut res_dft.to_backend_mut(),
+                    res_col,
+                    &a_prep.to_backend_ref(),
+                    &b_prep.to_backend_ref(),
+                    i,
+                    j,
+                    &mut poisoned_arena::<BE>(module.cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, res_size, a_size, b_size))
+                        .arena(),
+                );
+                let have = idft_normalized(module, base2k, &res_dft, res_col);
+                let mut want = VecZnx::alloc(n, 1, res_size);
+                bivariate_convolution_naive(
+                    module,
+                    base2k,
+                    (cnv_offset + 1) as i64,
+                    &mut want,
+                    0,
+                    x,
+                    col,
+                    y,
+                    col,
+                    &mut poisoned_arena::<BE>(module.vec_znx_normalize_tmp_bytes()).arena(),
+                );
+                assert_eq!(
+                    want, have,
+                    "cnv_pairwise_apply_dft i={i} j={j} a_size={a_size} b_size={b_size} res_size={res_size} \
+                     cnv_offset={cnv_offset}"
+                );
             }
         }
     }
