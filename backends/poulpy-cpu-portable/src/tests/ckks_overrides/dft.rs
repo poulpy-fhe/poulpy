@@ -850,6 +850,65 @@ fn dft_scratch_covers_factor_copy_with_working_buffer() {
     assert_eq!(ct.log_budget(), 20);
 }
 
+/// A transformation whose query charges its extra only below the input's width: the chain's query asks the second
+/// factor at the 52 bits the first leaves, and the two factors run on exactly that query.
+#[test]
+fn dft_query_sizes_each_factor_at_the_width_it_runs() {
+    use super::replicated::{LT_CALLS, LT_EXTRA, LT_EXTRA_BELOW, LT_EXTRA_RUN};
+    use poulpy_core::layouts::{LinearTransformationDiagonal, LinearTransformationGiantStep};
+    let module = Module::<OverrideBackend>::new(64);
+    let meta = CoeffsMeta::from_delta_budget(12, 2);
+    let identity = || {
+        let mut pt = module.ckks_plaintext_alloc_from_slots(
+            module.ckks_max_slots::<poulpy_hal::layouts::Standard>(),
+            16usize.into(),
+            meta.k,
+        );
+        pt.set_meta(meta.meta);
+        LinearTransformation {
+            baby_galois: vec![galois_of_rotation(0)],
+            rotations: Default::default(),
+            giant_steps: vec![LinearTransformationGiantStep {
+                galois: galois_of_rotation(0),
+                diagonals: vec![LinearTransformationDiagonal {
+                    baby_galois: galois_of_rotation(0),
+                    plaintext: pt,
+                }],
+            }],
+        }
+    };
+    let matrix = DFTMatrix::<OverrideBackend, Encode, Standard, _>::try_from_factor_operands(
+        &module,
+        DFTPlan::new(DFTType::Encode, vec![(1, 1), (1, 1)], DFTOutputFormat::Standard, meta).unwrap(),
+        vec![identity(), identity()],
+    )
+    .unwrap();
+    let mut ct = module.ckks_ciphertext_alloc(16usize.into(), 64usize.into());
+    ct.set_meta(CoeffsMeta::from_delta_budget(32, 32).meta);
+    let key = GLWETensorKeyLayout {
+        n: 64usize.into(),
+        base2k: 16usize.into(),
+        k_aux: 16usize.into(),
+        rank: 1usize.into(),
+        dnum: 4usize.into(),
+        k_digit: 16usize.into(),
+    };
+    LT_EXTRA_BELOW.set(64);
+    let query = || poulpy_ckks::reference::dft::ckks_dft_tmp_bytes_reference(&module, &ct, &ct, &matrix, &key);
+    super::carry::assert_query_takes_extra("ckks_dft_tmp_bytes", |bytes| LT_EXTRA.set(bytes), query);
+    LT_EXTRA.set(LT_EXTRA_RUN + query());
+    let bytes = query();
+    LT_CALLS.set(0);
+    let result = with_scratch::<OverrideBackend, _>(bytes, |s| {
+        poulpy_ckks::reference::dft::ckks_dft_matrix_eval_assign_reference(&module, &mut ct, &matrix, &NoAutomorphismKey, s)
+    });
+    LT_EXTRA.set(0);
+    LT_EXTRA_BELOW.set(0);
+    result.unwrap();
+    assert_eq!(LT_CALLS.get(), 2, "two factors, two selected evaluations");
+    assert_eq!(ct.log_budget(), 8);
+}
+
 #[test]
 fn dft_preparation_uses_selected_scratch() {
     let module = Module::<OverrideBackend>::new(64);

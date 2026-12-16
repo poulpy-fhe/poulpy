@@ -28,10 +28,18 @@ use std::cell::Cell;
 thread_local! {
     pub(super) static LT_CALLS: Cell<usize> = const { Cell::new(0) };
     pub(super) static LT_EXTRA: Cell<usize> = const { Cell::new(0) };
+    /// When not 0, the width below which alone the extra applies, so that the queries are not monotone in the width.
+    pub(super) static LT_EXTRA_BELOW: Cell<usize> = const { Cell::new(0) };
     static INNER_SUM_CALLS: Cell<usize> = const { Cell::new(0) };
     static INNER_SUM_EXTRA: Cell<usize> = const { Cell::new(0) };
 }
 pub(super) const LT_EXTRA_RUN: usize = 1088;
+
+/// The extra of an evaluation of an operand of `k` bits.
+fn lt_extra(k: usize) -> usize {
+    let below = LT_EXTRA_BELOW.get();
+    if below == 0 || k < below { LT_EXTRA.get() } else { 0 }
+}
 const INNER_SUM_EXTRA_RUN: usize = 1152;
 
 unsafe impl CKKSLinearTransformationImpl<Standard> for OverrideBackend {
@@ -60,7 +68,7 @@ unsafe impl CKKSLinearTransformationImpl<Standard> for OverrideBackend {
         tsk: &T,
         key: &K,
     ) -> usize {
-        LT_EXTRA.get()
+        lt_extra(ct.k().as_usize())
             + CKKSLinearTransformationReference::<Self, Standard>::ckks_linear_transformation_eval_tmp_bytes_reference(
                 module, ct, diagonal, plan, tsk, key,
             )
@@ -74,7 +82,7 @@ unsafe impl CKKSLinearTransformationImpl<Standard> for OverrideBackend {
         tsk: &T,
         key: &K,
     ) -> usize {
-        LT_EXTRA.get()
+        lt_extra(ct.k().as_usize())
             + CKKSLinearTransformationReference::<Self, Standard>::ckks_linear_transformation_eval_streamed_tmp_bytes_reference(
                 module, ct, diagonal, plan, tsk, key,
             )
@@ -152,7 +160,7 @@ unsafe impl CKKSLinearTransformationImpl<Standard> for OverrideBackend {
         H: GetAutomorphismKey<Self, Standard> + GetTensorKey<Self, Standard>,
     {
         LT_CALLS.set(LT_CALLS.get() + 1);
-        carry::with_marked_bytes(LT_EXTRA.get(), scratch, |rest| {
+        carry::with_marked_bytes(lt_extra(src.k().as_usize()), scratch, |rest| {
             CKKSLinearTransformationReference::<Self, Standard>::ckks_linear_transformation_eval_into_reference(
                 module, dst, src, babies, lt, keys, rest,
             )

@@ -39,7 +39,7 @@ use crate::{
     CKKSCompositionError, CKKSCtBounds, CoeffsMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
-        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps,
+        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, ckks_linear_transformation_output_layout,
     },
     encoding::ckks_linear_transformation_encode_from_diagonals,
     layouts::{
@@ -449,8 +449,10 @@ where
         at(dst, lift),
         at(src, lift),
     ];
+    // The split and repack forms finish on the chain's result, at the width its last factor leaves.
+    let results: Vec<_> = layouts.iter().filter_map(|ct| chain_layouts(dft, ct).pop()).collect();
     let mut bytes = module.ckks_copy_tmp_bytes(dst, src);
-    for ct in &layouts {
+    for ct in layouts.iter().chain(&results) {
         bytes = bytes
             .max(module.ckks_copy_tmp_bytes(ct, ct))
             .max(module.ckks_conjugate_tmp_bytes(ct, key))
@@ -474,8 +476,31 @@ where
     bytes.max(eval_tmp_bytes(module, &layouts, dft, key))
 }
 
+/// The full layouts the factors of `dft` run at in place on a ciphertext of layout `ct`, in order, then that of the
+/// result: each factor lowers the width before the next one runs.
+fn chain_layouts<BE, Dir, Fmt, D>(dft: &D, ct: &impl CKKSCtBounds) -> Vec<crate::CKKSLayout>
+where
+    BE: Backend,
+    D: CKKSDFTFactors<BE, Dir, Fmt>,
+{
+    // A replicated input leaves its layout through the trace.
+    let mut at = crate::CKKSLayout {
+        glwe_layout: ct.glwe_layout(),
+        meta: crate::GLWEPlaintextMeta {
+            slot_layout: SlotLayout::Full,
+            ..ct.meta()
+        },
+    };
+    let mut layouts = vec![at];
+    for factor in dft.factors() {
+        at = ckks_linear_transformation_output_layout(factor, at, at.k());
+        layouts.push(at);
+    }
+    layouts
+}
+
 /// Scratch of the evaluation of `dft` in place on a ciphertext of each of `layouts`: the trace of a replicated layout,
-/// and the selected `ckks_linear_transformation_eval_self_tmp_bytes` of each factor on the full layout.
+/// and the selected `ckks_linear_transformation_eval_self_tmp_bytes` of each factor at the layout it runs at.
 fn eval_tmp_bytes<BE, Dir, Fmt, D>(module: &Module<BE>, layouts: &[impl CKKSCtBounds], dft: &D, key: &impl GGLWEInfos) -> usize
 where
     BE: Backend,
@@ -487,15 +512,7 @@ where
         if dft.dft_plan().trace_levels(ct.n().as_usize().ilog2() as usize).is_some() {
             bytes = bytes.max(module.glwe_trace_assign_tmp_bytes(ct, key));
         }
-        // The factors run on the full layout, a replicated input leaving it through the trace.
-        let full = crate::CKKSLayout {
-            glwe_layout: ct.glwe_layout(),
-            meta: crate::GLWEPlaintextMeta {
-                slot_layout: SlotLayout::Full,
-                ..ct.meta()
-            },
-        };
-        for (factor, plan) in dft.factors().zip(dft.factor_plans()) {
+        for ((factor, plan), at) in dft.factors().zip(dft.factor_plans()).zip(chain_layouts(dft, ct)) {
             for pt in factor
                 .giant_steps
                 .iter()
@@ -505,7 +522,7 @@ where
                 // Prepared and streamed evaluation are selected independently, so
                 // neither query is assumed to cover the other.
                 for streamed in [false, true] {
-                    bytes = bytes.max(module.ckks_linear_transformation_eval_self_tmp_bytes(streamed, &full, pt, plan, key, key));
+                    bytes = bytes.max(module.ckks_linear_transformation_eval_self_tmp_bytes(streamed, &at, pt, plan, key, key));
                 }
             }
         }
